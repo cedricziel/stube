@@ -2104,4 +2104,62 @@ mod tests {
                 .with_account_id(AccountId::new());
         assert!(account(&principal).starts_with("stube:core:account:"));
     }
+
+    #[tokio::test]
+    async fn a_purge_keeps_a_link_whose_creation_began_before_it() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let f = folder();
+        let owner = owner(&fx, h, &f).await;
+        let ctx = context(&fx, &[]);
+        let api = handle(catalog(&[&f]));
+        // Holds the creation at its insert, after its transaction has begun.
+        let mut holder = fx.test_db.db().instance_tx().await.unwrap();
+        sqlx::query("LOCK TABLE core.share_links IN EXCLUSIVE MODE")
+            .execute(holder.conn())
+            .await
+            .unwrap();
+        let request = link_request(&f, "viewer");
+        let creation = create(&ctx, api.get().unwrap(), &owner, &request);
+        let purge = async {
+            let mut tx = fx.test_db.db().instance_tx().await.unwrap();
+            tokio::time::timeout(std::time::Duration::from_secs(8), async {
+                while !sqlx::query_scalar::<_, bool>(
+                    "SELECT EXISTS (SELECT 1 FROM pg_locks \
+                      WHERE relation = 'core.share_links'::regclass AND NOT granted)",
+                )
+                .fetch_one(tx.conn())
+                .await
+                .unwrap()
+                {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .unwrap();
+            tx.rollback().await.unwrap();
+            // The purge event's `created_at`, taken after the creation began.
+            let mut tx = fx.tx(h).await;
+            let before: OffsetDateTime = sqlx::query_scalar("SELECT now()")
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            holder.commit().await.unwrap();
+            before
+        };
+        let (created, before) = tokio::join!(creation, purge);
+        created.unwrap();
+
+        let mut tx = fx.tx(h).await;
+        crate::write::purge_module(&mut tx, &test_schema(), "files", before, 100)
+            .await
+            .unwrap();
+        let live: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM core.share_links WHERE revoked_at IS NULL")
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+        assert_eq!(live, 1);
+    }
 }

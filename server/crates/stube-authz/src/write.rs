@@ -2051,4 +2051,53 @@ mod tests {
         assert_eq!(count(&mut tx, "authz_tuples").await, 0);
         assert!(epoch(&mut tx).await > before);
     }
+
+    #[tokio::test]
+    async fn a_purge_keeps_tuples_written_later_in_an_older_transaction() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let schema = test_schema();
+        let removed = folder();
+        let grant = |object| TupleWrite::permanent(TupleKey::new(object, "viewer", account()));
+        let mut tx = fx.tx(h).await;
+        super::write(&mut tx, &schema, &actor(h), &[grant(removed.clone())], &[])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        // Began before the purge, as a request that is still running can.
+        let mut old = fx.tx(h).await;
+        // The purge event's `created_at`; the module is on again from here.
+        let mut purge = fx.tx(h).await;
+        let before: OffsetDateTime = sqlx::query_scalar("SELECT now()")
+            .fetch_one(purge.conn())
+            .await
+            .unwrap();
+        purge.commit().await.unwrap();
+
+        super::write(&mut old, &schema, &actor(h), &[grant(folder())], &[])
+            .await
+            .unwrap();
+        super::replace_share(
+            &mut old,
+            &schema,
+            &actor(h),
+            &folder(),
+            &account(),
+            "viewer",
+            None,
+        )
+        .await
+        .unwrap();
+        super::remove_object(&mut old, &schema, &actor(h), &removed)
+            .await
+            .unwrap();
+        old.commit().await.unwrap();
+
+        let mut tx = fx.tx(h).await;
+        super::purge_module(&mut tx, &schema, "files", before, 100)
+            .await
+            .unwrap();
+        assert_eq!(count(&mut tx, "authz_tuples").await, 2);
+        assert_eq!(count(&mut tx, "authz_removed_tuples").await, 1);
+    }
 }
