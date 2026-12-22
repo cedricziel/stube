@@ -49,6 +49,20 @@ class _Home {
         'expires_in': 3600,
       });
     }
+    if (path == '/.well-known/stube') {
+      return _json({
+        'name': 'Home',
+        'version': '0.1.0',
+        'modules': const <Object?>[],
+        'links': {
+          'openid-configuration':
+              '${request.url.origin}/.well-known/openid-configuration',
+        },
+        'search': {
+          'source_types': ['photos/asset'],
+        },
+      });
+    }
     if (path == '/api/photos/v1/timeline/buckets') {
       if (problem case (final type, final status)) {
         return _json({
@@ -170,6 +184,40 @@ void main() {
       await loaded(tester);
       expect(find.byType(StubeOfflineBanner), findsNothing);
       expect(find.byType(StubeMediaTile), findsWidgets);
+    });
+
+    testWidgets('search_goes_away_when_a_later_month_is_the_saved_copy', (
+      tester,
+    ) async {
+      await start(tester);
+      await tester.tap(find.text('Older'));
+      await settleOrFail(
+        tester,
+        done: () =>
+            savedPhotos().where((path) => path.endsWith('month.json')).length ==
+            2,
+        what: 'the older month to be saved',
+      );
+      await launch(tester);
+      expect(find.byTooltip('Search'), findsOneWidget);
+
+      home.reachable = false;
+      await tester.tap(find.text('Older'));
+      await settleOrFail(
+        tester,
+        done: () => find.byType(StubeOfflineBanner).evaluate().isNotEmpty,
+        what: 'the saved copy of the older month',
+      );
+      expect(find.byTooltip('Search'), findsNothing);
+
+      home.reachable = true;
+      await tester.tap(find.text('Retry').first);
+      await settleOrFail(
+        tester,
+        done: () => find.byTooltip('Search').evaluate().isNotEmpty,
+        what: 'Search to come back',
+      );
+      expect(find.byType(StubeOfflineBanner), findsNothing);
     });
 
     testWidgets('offline_with_nothing_saved_says_so', (tester) async {

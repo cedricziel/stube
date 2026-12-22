@@ -329,8 +329,12 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
 
   set _indexAccepted(bool accepted) {
     _indexAcceptedValue = accepted;
-    _readPublisher.publish(accepted && widget.offline?.value != true);
+    _publishRead();
   }
+
+  /// A saved copy, of the month list or of one month, is no successful read.
+  void _publishRead() =>
+      _readPublisher.publish(_indexAccepted && widget.offline?.value != true);
 
   late final _readPublisher = PhotosLibraryReadPublisher(
     sink: () => widget.readSucceeded,
@@ -385,6 +389,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    widget.offline?.addListener(_publishRead);
     _createLoader();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
@@ -398,6 +403,10 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   @override
   void didUpdateWidget(PhotosLibraryScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.offline, widget.offline)) {
+      oldWidget.offline?.removeListener(_publishRead);
+      widget.offline?.addListener(_publishRead);
+    }
     if (!identical(oldWidget.session, widget.session)) {
       _previewRetryDeadlines.clear();
       _albumDeadline = null;
@@ -483,6 +492,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     _disposedForPreview = true;
     _previewOwnership.invalidate();
     WidgetsBinding.instance.removeObserver(this);
+    widget.offline?.removeListener(_publishRead);
     _retryTimer?.cancel();
     final listener = _loaderListener;
     if (listener != null) _loader.removeListener(listener);
