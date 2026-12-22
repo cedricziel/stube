@@ -49,6 +49,7 @@ mod testing;
 
 pub use config::{SearchConfig, SearchConfigError};
 pub use index::{ApiHandle, DrainJob, SEARCH_INDEX_JOB, SearchService, contribute};
+pub use purge::purge_module;
 pub use query::{Candidate, Filters};
 pub use reindex::ReindexRun;
 pub use settings::Settings;

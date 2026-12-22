@@ -265,7 +265,7 @@ Multilingual choice: each document gets one stemmed config plus `simple` tokens 
 
 1. **Start.** The run's `PUT` or `POST` transaction does `UPDATE search_settings SET generation = generation + 1 RETURNING generation` to get `G`, inserts the run and enqueues `core.search-reindex` (`dedup_key = "reindex:<kind or *>"`). A unique-index violation maps to 409 `reindex-in-progress`.
 2. **Page.** The job pages each enabled `SearchSource` in scope through `DocumentSource::page` and submits every document with `refresh = true`.
-3. **Complete.** After the last page, the job drains inline. Then, in the final transaction under the exclusive advisory lock, it drains what is left and runs `DELETE FROM search_documents WHERE kind IN (scope) AND generation < G`. It sets the run `completed` and emits `dev.stube.core.reindex.completed`.
+3. **Complete.** After the last page, the job drains inline. Then, in the final transaction under the exclusive advisory lock, it drains what is left and runs `DELETE FROM search_documents WHERE kind IN (scope) AND generation < G`, leaving out the modules that are off and those it did not page to the end, even if they are on again (turning a module on starts no reindex). It sets the run `completed` and emits `dev.stube.core.reindex.completed`.
 
 Why live documents survive:
 
@@ -356,7 +356,10 @@ Discovery adds the top-level object `"search": {"full_text": true, "languages": 
 ### D9. Purges, retention and module enablement
 
 - **Household deletion (R40, R69).** Subscriber `core.search-household-deleted` (`dev.stube.core.household.deleted`) runs in an `InstanceTx`. It only enqueues the instance job `core.search-household-purge` (`household_id` NULL, `dedup_key = "household-purge:<hh>"`). Like every instance-scope subscriber, it retries with capped backoff and never dead-letters. The job walks the seven tables and deletes ~1,000 rows per `InstanceTx` (`DELETE … WHERE ctid IN (SELECT ctid … WHERE household_id = $hh LIMIT 1000)`), committing after each batch so the xmin horizon keeps moving, until no rows remain. Instance jobs are never cancelled by the household purge (R40), so data cannot be stranded, and a rerun resumes where the last one stopped.
-- **Module purge (R51).** Subscriber `core.search-module-purged` (`dev.stube.core.module.purged`) enqueues the household job `core.search-module-purge` (`dedup_key = "module-purge:<module>"`). The job deletes that module's documents, tombstones, pending rows and activities in batches of ~1,000 rows per `HouseholdTx`.
+- **Module purge (R51).** The core deletes the module's queued rows, tombstones, documents (embeddings with them) and activities through `stube_search::purge_module`, inside the module purge's own transaction and under the (household, module) lock (core-foundation D14). Nothing is deleted after the purge: the module may be on again by then, and the rows carry no write time a cutoff could use.
+  - The queue goes first. Deleting a row the drain has claimed waits for that drain, and the later statements see what it indexed.
+  - A reindex run is a core job the purge does not wait for. It submits a page only while the module is on, holding the lock's shared side, so a page read before the purge is dropped. It also drops a page whose module choice was written since the page read began, so a read that spans a whole purge and the module being turned on again is not submitted: a purge needs the module turned off, and each write of the choice moves `updated_at`.
+  - `core.search-module-purged` and the `core.search-module-purge` job stay as no-ops, so that a delivery position or a job of an earlier build is neither a stuck lane nor an unknown kind. They go one release later.
 - **Disabled modules** are filtered out of `T` and the feed at read time, and skipped by the index drain and by reindex. Their data is kept.
 - **Retention.** Recurring `core.activity-purge` (daily, per household) deletes activities older than `activity_retention_days` in batches of 10,000.
 

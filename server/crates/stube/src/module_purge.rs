@@ -5,7 +5,7 @@ use stube_sdk::{ModuleCtx, Problem, PurgeHook, default_purge};
 
 /// Removes `module`'s data of `tx`'s household: with `hook`, run in the module's context,
 /// when the module contributes one and with the default purge otherwise, and in both
-/// cases the household's settings of the module.
+/// cases the module's search rows and the household's settings of the module.
 ///
 /// # Errors
 ///
@@ -20,5 +20,7 @@ pub async fn purge_data(
         Some((hook, ctx)) => hook.purge(ctx, tx).await?,
         None => default_purge(tx, module).await?,
     }
+    // Here and not after the event: the module may be on again by then.
+    stube_search::purge_module(tx, module).await?;
     stube_db::settings::delete_module(tx, module).await
 }

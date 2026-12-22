@@ -112,10 +112,12 @@ impl HouseholdModulesStore {
             .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
         let previous = self.lock(tx, module).await?;
         sqlx::query(
-            "INSERT INTO core.household_modules (household_id, module_id, enabled, updated_by) \
-             VALUES ($1, $2, $3, $4) \
+            "INSERT INTO core.household_modules \
+               (household_id, module_id, enabled, updated_by, updated_at) \
+             VALUES ($1, $2, $3, $4, clock_timestamp()) \
              ON CONFLICT (household_id, module_id) DO UPDATE \
-             SET enabled = EXCLUDED.enabled, updated_at = now(), updated_by = EXCLUDED.updated_by",
+             SET enabled = EXCLUDED.enabled, updated_at = EXCLUDED.updated_at, \
+                 updated_by = EXCLUDED.updated_by",
         )
         .bind(tx.household())
         .bind(module)

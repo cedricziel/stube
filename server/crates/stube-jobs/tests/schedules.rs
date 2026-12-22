@@ -6,7 +6,9 @@ pub mod common;
 
 use common::Fixture;
 use stube_jobs::schedule::upsert_declared;
+use stube_sdk::HouseholdId;
 use stube_sdk::jobs::{JobError, Jobs, RecurringJob, ScheduleRequest};
+use stube_sdk::scope::HouseholdTx;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -379,4 +381,75 @@ async fn instance_schedule_of_module_kind_must_be_per_household() {
 
     assert!(result.is_err());
     assert_eq!(schedules(&fx).await, []);
+}
+
+/// What a module purge holds while it deletes: the module's lock, the module off.
+async fn purging(fx: &Fixture, household: HouseholdId) -> HouseholdTx {
+    fx.set_module(household, "files", false).await;
+    let mut tx = fx.tx("files", household).await;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("stube/household-module/{household}/files"))
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx
+}
+
+#[tokio::test]
+async fn a_purge_does_not_hold_up_other_households_schedules() {
+    let fx = Fixture::new().await;
+    let a = fx.household("A").await;
+    let b = fx.household("B").await;
+    let nightly =
+        RecurringJob::new("files.nightly", "files.thumbnail", "0 3 * * *").per_household();
+    upsert_declared(fx.db(), &fx.registry, [("files", &nightly)])
+        .await
+        .unwrap();
+    make_due(&fx, "1 minute").await;
+    let _purge = purging(&fx, b).await;
+
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        stube_jobs::schedule::run_due(fx.db(), &fx.registry),
+    )
+    .await
+    .expect("the round waited for the purge")
+    .unwrap();
+
+    assert_eq!(job_households(&fx).await, [Some(a.uuid())]);
+}
+
+#[tokio::test]
+async fn a_purge_can_delete_a_due_schedule_of_the_purged_module() {
+    let fx = Fixture::new().await;
+    let a = fx.household("A").await;
+    let mut tx = fx.tx("files", a).await;
+    fx.jobs("files")
+        .upsert_schedule(
+            &mut tx,
+            ScheduleRequest::new("files.rescan", "files.thumbnail", "{}", "*/5 * * * *"),
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    make_due(&fx, "1 minute").await;
+    let mut purge = purging(&fx, a).await;
+
+    let (due, deleted) = tokio::join!(
+        stube_jobs::schedule::run_due(fx.db(), &fx.registry),
+        async {
+            // Lets the round lock the schedule's row first.
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            let deleted = sqlx::query("DELETE FROM core.job_schedules WHERE household_id = $1")
+                .bind(a)
+                .execute(purge.conn())
+                .await;
+            purge.commit().await.unwrap();
+            deleted
+        }
+    );
+
+    deleted.unwrap();
+    due.unwrap();
+    assert_eq!(job_households(&fx).await, []);
 }

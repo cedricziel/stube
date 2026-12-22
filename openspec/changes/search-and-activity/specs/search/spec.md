@@ -265,8 +265,13 @@ Search SHALL NOT return documents of a module that is disabled for the caller's 
 
 #### Scenario: Module data purged
 
-- **WHEN** event `dev.stube.core.module.purged` for Photos in the household is delivered
-- **THEN** all Photos documents and embeddings of that household are deleted
+- **WHEN** the household purges the Photos module's data
+- **THEN** all Photos documents and embeddings of that household are deleted in the same transaction, including what the index worker was committing
+
+#### Scenario: Purged module turned on again
+
+- **WHEN** Photos is turned on again after the purge and indexes new photos
+- **THEN** no later cleanup removes them
 
 ### Requirement: Search filters by type, facet and time
 
@@ -393,7 +398,7 @@ Search settings and reindex SHALL NOT be exposed as MCP tools. They are househol
 
 ### Requirement: Owners and admins can reindex the household
 
-`POST /api/v1/search/reindex` (permission `manage` on the household, scope `core:admin`) SHALL start a run that re-reads every enabled search source (or one `type`) and returns 202 with the run's `id` and `state`. At completion, documents neither returned by the run nor written since it started SHALL be removed.
+`POST /api/v1/search/reindex` (permission `manage` on the household, scope `core:admin`) SHALL start a run that re-reads every enabled search source (or one `type`) and returns 202 with the run's `id` and `state`. At completion, documents neither returned by the run nor written since it started SHALL be removed, except those of a module that is off or that the run did not page to the end.
 
 #### Scenario: Reindex keeps live documents
 
@@ -419,6 +424,16 @@ Search settings and reindex SHALL NOT be exposed as MCP tools. They are househol
 
 - **WHEN** an admin repeats the identical `POST` with the same `Idempotency-Key`
 - **THEN** the response replays the same run `id` and no second run starts
+
+#### Scenario: Purged and turned on again while a page is read
+
+- **WHEN** Photos is turned off, purged and turned on again while a reindex reads a page of photos
+- **THEN** no document of that page enters the index
+
+#### Scenario: Module turned off and on again during a run
+
+- **WHEN** a reindex does not page all of Photos, because Photos is off when the run starts or is turned off during it, and Photos is on again before the run completes
+- **THEN** the photos that were in the index before the run are still there
 
 #### Scenario: Concurrent reindex
 
