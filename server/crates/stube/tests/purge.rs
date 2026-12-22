@@ -227,6 +227,46 @@ async fn purge_deletes_module_settings_of_the_household() {
     assert_eq!(settings(&db, b).await, [("notes".to_owned(), false)]);
 }
 
+/// A module whose delete trigger writes every deleted row back.
+const STICKY_MIGRATIONS: &[Migration] = &[Migration {
+    version: 1,
+    name: "sticky",
+    sql: "
+CREATE TABLE pins (household_id uuid NOT NULL, name text NOT NULL);
+SELECT core.enable_tenant_isolation('pins');
+CREATE FUNCTION pin_again() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO m_sticky.pins VALUES (OLD.household_id, OLD.name);
+  RETURN NULL;
+END $$;
+CREATE TRIGGER pins_stay AFTER DELETE ON pins FOR EACH ROW EXECUTE FUNCTION pin_again();
+",
+}];
+
+#[tokio::test]
+async fn default_purge_fails_when_a_row_survives() {
+    let (test_db, a, _) = households().await;
+    let db = test_db.db().clone();
+    migrate(&db, &[MigrationSource::module("sticky", STICKY_MIGRATIONS)])
+        .await
+        .unwrap();
+    let source = ModuleTxSource::new(db.clone(), "sticky").unwrap();
+    let scope = TxScope::for_job(a, "test");
+    let mut tx = source.begin(&scope).await.unwrap();
+    sqlx::query("INSERT INTO pins (household_id, name) VALUES ($1, 'keys')")
+        .bind(a)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let mut tx = source.begin(&scope).await.unwrap();
+
+    let result = stube::module_purge::purge_data(&mut tx, "sticky", None).await;
+
+    assert!(result.is_err(), "a purge that leaves rows must fail");
+    tx.rollback().await.unwrap();
+}
+
 /// A hook that removes the tags only and records whose purge it ran.
 #[derive(Default)]
 struct TagsOnly(Mutex<Vec<HouseholdId>>);
