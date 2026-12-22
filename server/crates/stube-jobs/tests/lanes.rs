@@ -10,7 +10,7 @@ pub mod common;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use common::Fixture;
+use common::{Fixture, finished_or_blocked, lock_module, turn_off_and_commit};
 use stube_jobs::events::{EventTypes, ModuleEvents};
 use stube_jobs::lanes::{Delivered, Lane, claim_lanes, deliver_lane, run_lanes};
 use stube_jobs::sequencer::run_sequencer;
@@ -777,6 +777,26 @@ async fn touch_refreshes_declared_subscribers() {
     .unwrap();
     tx.commit().await.unwrap();
     assert!(fresh);
+}
+
+#[tokio::test]
+async fn a_delivery_that_waited_for_a_purge_skips_the_module_it_turned_off() {
+    let _guard = SERIAL.lock().await;
+    let fx = Fixture::new().await;
+    let recorder = Recorder::new();
+    let (a, subs) = ready(&fx, Arc::new(recorder.clone())).await;
+    let lane = claim(&fx, "files.indexer", 1).await.pop().unwrap();
+    let info = subs.get("files.indexer").unwrap().clone();
+    // The purge holds the lock while the module still reads as on.
+    let purge = lock_module(&fx, a, "files").await;
+    let db = fx.db().clone();
+    let delivery = tokio::spawn(async move { deliver_lane(&db, &info, &[], &lane).await.unwrap() });
+    finished_or_blocked(&fx, &delivery).await;
+
+    turn_off_and_commit(purge, "files").await;
+    delivery.await.unwrap();
+
+    assert_eq!(recorder.seen(), []);
 }
 
 /// A subscriber whose lane is ready: registered, one event published, sequenced and

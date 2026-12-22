@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:test/test.dart';
 
@@ -396,6 +398,74 @@ void main() {
     expect(store.values['stube.refresh.account-1'], 'refresh-0');
     expect(store.writes, isEmpty);
     expect(manager.accessToken, isNull);
+    expect(manager.serverUnreachable, isTrue);
+  });
+
+  test('an_error_answer_to_a_refresh_is_not_an_unreachable_server', () async {
+    final store = _RecordingStore()
+      ..values['stube.refresh.account-1'] = 'refresh-0';
+    final server = await _TokenServer.start(status: (issued) => 503);
+    addTearDown(server.close);
+    final manager = TokenManager(
+      secrets: store,
+      accountKey: 'account-1',
+      tokenEndpoint: server.tokenEndpoint,
+      clientId: 'stube-app',
+      lockDirectory: temp,
+    );
+
+    expect(await manager.refresh(), isNull);
+    expect(manager.serverUnreachable, isFalse);
+  });
+
+  test('a_refresh_that_waited_reports_its_own_answer', () async {
+    final store = _RecordingStore()
+      ..values['stube.refresh.account-1'] = 'refresh-0';
+    var calls = 0;
+    final manager = TokenManager(
+      secrets: store,
+      accountKey: 'account-1',
+      tokenEndpoint: Uri.parse('https://home.example.org/oauth/token'),
+      clientId: 'stube-app',
+      lockDirectory: temp,
+      httpClient: MockClient((_) async {
+        if (calls++ == 0) throw http.ClientException('unreachable');
+        return http.Response('', 503);
+      }),
+    );
+
+    await Future.wait([manager.refresh(), manager.refresh()]);
+    expect(calls, 2);
+    expect(manager.serverUnreachable, isFalse);
+  });
+
+  test('a_starting_refresh_keeps_what_the_last_one_reported', () async {
+    final store = _RecordingStore()
+      ..values['stube.refresh.account-1'] = 'refresh-0';
+    var calls = 0;
+    final answer = Completer<http.Response>();
+    final asked = Completer<void>();
+    final manager = TokenManager(
+      secrets: store,
+      accountKey: 'account-1',
+      tokenEndpoint: Uri.parse('https://home.example.org/oauth/token'),
+      clientId: 'stube-app',
+      lockDirectory: temp,
+      httpClient: MockClient((_) async {
+        if (calls++ == 0) throw http.ClientException('unreachable');
+        asked.complete();
+        return answer.future;
+      }),
+    );
+
+    await manager.refresh();
+    final next = manager.refresh();
+    expect(manager.serverUnreachable, isTrue);
+    await asked.future;
+    expect(manager.serverUnreachable, isTrue);
+    answer.complete(http.Response('', 503));
+    await next;
+    expect(manager.serverUnreachable, isFalse);
   });
 
   test('invalid_grant_marks_account_signed_out', () async {

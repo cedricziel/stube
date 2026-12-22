@@ -15,6 +15,7 @@ use stube_sdk::scope::{TxScope, TxSource};
 use tokio::sync::watch;
 use uuid::Uuid;
 
+use crate::enqueue::lock_shared;
 use crate::events::{StoredEvent, next_after};
 use crate::subscriptions::{SubscriberInfo, Subscriptions, module_enabled};
 
@@ -188,8 +189,15 @@ async fn deliver_household_lane(
         let mut delivery = DeliveryTx::household(tx, scope);
         // A disabled module gets no deliveries, except the core's lifecycle events, so a
         // module's own subscriber learns that it was re-enabled (R51).
-        let enabled =
+        let mut enabled =
             module_enabled(delivery.conn(), lane.household, &sub.module, default_off).await?;
+        if enabled {
+            // A module purge waits for this delivery; one that waited for a purge reads
+            // the module as off.
+            lock_shared(delivery.conn(), lane.household, &sub.module).await?;
+            enabled =
+                module_enabled(delivery.conn(), lane.household, &sub.module, default_off).await?;
+        }
         let deliver = enabled || event.type_.starts_with("dev.stube.core.");
         if deliver
             && let Err(code) = sub

@@ -20,7 +20,7 @@ Replace the in-memory bucket list on each successful `200`, including a smaller 
 
 Timeline bucket responses contain complete months and no cursor. Retain at most three whole month bodies at a time: the active month and at most the nearest older and newer month. Keep the bucket index separately so older month headings remain reachable. Evict the farthest month body, pending work, thumbnail bytes, and decoded images when the active month moves. Build dense month contents with a lazy grid over every authorized row; do not truncate a month or request thumbnails for off-screen items. Limit concurrent month requests to three and thumbnail requests to six. Day groups use each item's local capture date and the device locale's date formatting.
 
-Keep bucket items, thumbnail bytes, and decoded images in memory only; do not write them to disk. When the active account changes or access is denied, clear the affected in-memory Library data and rendered images immediately. Ignore late responses and response-body completions after account change, refresh generation change, access loss, bucket eviction, or disposal.
+Keep bucket items, thumbnail bytes, and decoded images in memory only; do not write them to disk. (The Photos app has since gained the saved copy of mobile-apps A31.) When the active account changes or access is denied, clear the affected in-memory Library data and rendered images immediately. Ignore late responses and response-body completions after account change, refresh generation change, access loss, bucket eviction, or disposal.
 
 ## Navigation and layout
 
