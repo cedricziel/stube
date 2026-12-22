@@ -2473,6 +2473,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       if (!route.isActive) return;
       setState(() => still.route = null);
       route.navigator?.removeRoute(route);
+      _revealBeside(still);
     } else {
       setState(() => _pushStill(still, atOnce: true));
     }
@@ -2683,6 +2684,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     }
 
     still
+      ..current.addListener(() => _revealBeside(still))
       ..onPopped = returnToTile
       ..builder = (context) => ListenableBuilder(
         listenable: Listenable.merge([still.current, still.orderChanges]),
@@ -2707,6 +2709,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     widget.stillPreviewDriver?.attach(move, readOrder);
     if (_bothFit) {
       setState(() => _still = still);
+      _revealBeside(still);
     } else {
       _still = still;
       _pushStill(still);
@@ -2734,6 +2737,17 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         still.onPopped();
       }),
     );
+  }
+
+  /// Keeps the tile of the photo beside the grid in view, whatever moved either of them.
+  void _revealBeside(_OpenStill still) {
+    final item = still.current.value;
+    bool valid() =>
+        mounted &&
+        identical(_stillBeside, still) &&
+        !still.closed &&
+        identical(still.current.value, item);
+    if (valid()) unawaited(_tileReturn.reveal(item, valid: valid));
   }
 
   void _dismissStill(_StillPreviewRoute route) {

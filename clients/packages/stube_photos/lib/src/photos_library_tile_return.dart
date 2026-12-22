@@ -1,7 +1,8 @@
 import 'package:flutter/widgets.dart';
 import 'package:stube_core/stube_core.dart';
 
-/// Takes focus back to one Library tile after a viewer closes by Back.
+/// Takes focus back to one Library tile after a viewer closes by Back, and keeps the tile of a
+/// photo shown beside the grid in view.
 ///
 /// The grid registers each live tile's focus node and a way to scroll a tile
 /// into view; the screen asks [show] once the viewer is gone.
@@ -19,6 +20,18 @@ class PhotosLibraryTileReturn {
   /// The key one tile registers under.
   static String keyOf(PhotosTimelineBucketItem item) =>
       '${item.id}|${item.thumbV}';
+
+  /// Scrolls [item] into view after the next frame, and again once a tile that was not built has
+  /// been laid out. The focus stays where it is.
+  Future<void> reveal(
+    PhotosTimelineBucketItem item, {
+    required bool Function() valid,
+  }) async {
+    for (var pass = 0; pass < 2; pass++) {
+      await WidgetsBinding.instance.endOfFrame;
+      if (!valid() || (scrollTo?.call(keyOf(item), jump: true) ?? true)) return;
+    }
+  }
 
   /// Reveals [item] before focusing it unless [preserveOffsetAt] still
   /// matches the viewport in which the person opened it.
