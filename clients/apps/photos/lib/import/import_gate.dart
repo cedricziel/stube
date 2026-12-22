@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import '../sign_out_ledger.dart';
+import 'import_owner.dart';
 import 'import_queue.dart' show AccountScope;
 import 'import_queue_file.dart';
 import 'import_sign_out.dart';
@@ -47,13 +48,32 @@ final Map<String, Future<void>> _gates = {};
 /// A ledger that cannot be READ (the read throws) is [ImportGate.ambiguous] whether or not data
 /// exists; a ledger that was read and records nothing for an account with no data is clean (a
 /// legacy selection with old fences locks nobody out, and nothing is created). One settle at a
-/// time per folder in this isolate; no cross-process atomicity is claimed.
+/// time per folder in this isolate, and only while no other isolate or process owns the account's
+/// import ([ImportGate.ownedElsewhere] otherwise).
 Future<ImportGate> settleImportGate({
   required Directory durable,
   required AccountScope scope,
   required String accountKey,
   required ImportGateLedger ledger,
-}) => runOneAtATime(_gates, durable.path, () async {
+}) => runOneAtATime(
+  _gates,
+  durable.path,
+  () =>
+      // Only the owner of the account's import may look at, clean or acknowledge it: another isolate
+      // or process that owns it is waited out, not overruled.
+      ImportOwner.guarded(
+        durable,
+        refused: ImportGate.ownedElsewhere,
+        body: () => _settle(durable, scope, accountKey, ledger),
+      ),
+);
+
+Future<ImportGate> _settle(
+  Directory durable,
+  AccountScope scope,
+  String accountKey,
+  ImportGateLedger ledger,
+) async {
   final hasData = importFolderHasData(durable);
   final ImportGateRead read;
   try {
@@ -89,9 +109,10 @@ Future<ImportGate> settleImportGate({
           : ImportGate.owedExplicit;
     case ImportGate.waitForSignIn:
     case ImportGate.ambiguous:
+    case ImportGate.ownedElsewhere:
       return read.gate;
   }
-});
+}
 
 Future<bool> _acknowledged(
   ImportGateLedger ledger,

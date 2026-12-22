@@ -351,6 +351,11 @@ A batch SHALL be bound at confirmation to one server, account and household, and
 - **WHEN** the person signs the account out
 - **THEN** its queued batches are cancelled, in-flight uploads are aborted, and its staging and the extension's snapshot entries are deleted
 
+#### Scenario: A second engine of the same app
+
+- **WHEN** a second app engine (isolate or process) tries to import, clean up or sign out an account whose import another engine owns
+- **THEN** it writes, fences and deletes nothing, says the account is in use, and tries again later
+
 #### Scenario: Missing scope
 
 - **WHEN** an upload or link answers 403 `urn:stube:problem:forbidden` because the token lacks `core:write` or `files:write`

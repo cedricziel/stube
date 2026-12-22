@@ -202,6 +202,10 @@ enum ImportGate {
   /// What happened is not known (an explicit attempt with no definite outcome, an unknown
   /// cause, history that cannot be read) while data exists: no writer, no send, no deletion.
   ambiguous,
+
+  /// Another isolate or process owns the account's import now (see `ImportOwner`): nothing was
+  /// read, written, fenced or deleted, and the gate is asked again later.
+  ownedElsewhere,
 }
 
 /// The gate for an account whose entries are [attempts] (the ones that concern it, plus its
