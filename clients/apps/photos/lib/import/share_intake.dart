@@ -47,7 +47,13 @@ final class NativeItemInfo {
     required this.displayName,
     required this.mediaType,
     required this.size,
+    this.leftOut,
   });
+
+  /// Why the platform will not copy this item, or null when it will: `not_media` (it is not a
+  /// photo or video) or `type_unknown` (the provider says nothing of its type, so nothing is
+  /// claimed of it). The item is named to the person and never asked for.
+  final String? leftOut;
 
   /// Position in the share.
   final int index;
@@ -259,6 +265,7 @@ final class MethodChannelShareIntake implements ShareIntakeBridge {
           displayName: m['displayName'] as String,
           mediaType: m['mediaType'] as String,
           size: (m['size'] as num).toInt(),
+          leftOut: m['leftOut'] as String?,
         ),
     ];
   }
@@ -396,20 +403,47 @@ final class ShareIntake {
       final infos = await bridge.describe(share.shareId);
       final items = [
         for (final info in infos)
-          PlatformItem(
-            id: 's${info.index}',
-            displayName: info.displayName,
-            mediaType: info.mediaType,
-            part: 'single',
-            size: info.size,
-          ),
+          if (info.leftOut == null)
+            PlatformItem(
+              id: 's${info.index}',
+              displayName: info.displayName,
+              mediaType: info.mediaType,
+              part: 'single',
+              size: info.size,
+            ),
       ];
-      return await gate.stageNative(
+      final staged = await gate.stageNative(
         _newBatchId(),
         account,
         generation,
         items,
         (call) => _copy(share.shareId, call),
+      );
+      if (staged is! Staged) return staged;
+      final names = {for (final item in items) item.id: item.displayName};
+      final named = {
+        for (final info in infos)
+          if (info.leftOut != null) info.index,
+      };
+      List<String> refusedFor(StagingRefusal reason) => [
+        for (final e in staged.result.refused.entries)
+          if (e.value == reason) names[e.key] ?? _unnamed,
+      ];
+      return Staged(
+        staged.share,
+        unsupported: _named(infos, 'not_media'),
+        unidentified: _named(infos, 'type_unknown'),
+        unreadable: [
+          ...refusedFor(StagingRefusal.unreadable),
+          // The intent alone refused these (no address, not a content address, no type). A
+          // repeated item is the same item, not a loss, and one the provider named (a PDF the
+          // sender declared as one) is already told by its name.
+          for (final r in share.refused)
+            if (r.reason != 'duplicate' && !named.contains(r.index)) _unnamed,
+        ],
+        noSpace: refusedFor(StagingRefusal.noSpace),
+        overSize: refusedFor(StagingRefusal.cap),
+        pastCap: share.leftOut,
       );
     } on PlatformCopyFailed {
       return const StageRefused(Ineligible.unavailable);
@@ -424,6 +458,14 @@ final class ShareIntake {
       await _quietly(() => bridge.finish(share.shareId));
     }
   }
+
+  static const _unnamed = 'Unnamed item';
+
+  // The names of the items the platform left out for [reason], in the order of the share.
+  static List<String> _named(List<NativeItemInfo> infos, String reason) => [
+    for (final info in infos)
+      if (info.leftOut == reason) info.displayName,
+  ];
 
   // A platform that says no is an outcome, not an exception: the share is gone
   // (cancelled, not active, unknown, no permit) or the platform cannot say now.

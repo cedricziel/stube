@@ -77,8 +77,8 @@ String shareFailureWords({required bool confirmed}) => confirmed
 /// say nothing was sent and to share again. Anything else that closes the import ends the share at
 /// once, as before.
 ///
-/// The flow is not armed unless the app is given a bridge: the shipped app has
-/// none, so nothing here runs and nothing advertises the app as a share target.
+/// The flow is not armed unless the app is given a bridge: on Android the app is given one
+/// (`shareImportFor`), elsewhere nothing here runs.
 final class ShareFlow {
   /// A flow over [bridge], asking [host] for what the app knows.
   ShareFlow({
@@ -300,8 +300,8 @@ final class ShareFlow {
         host.tell(
           'Earlier shared items are still waiting. Add or cancel them first.',
         );
-      case Staged(:final share):
-        await _decide(session, pinned, composition, share);
+      case Staged():
+        await _decide(session, pinned, composition, outcome);
     }
   }
 
@@ -309,8 +309,9 @@ final class ShareFlow {
     ImportSession session,
     ImportSessionStamp pinned,
     ImportComposition composition,
-    StagedShare staged,
+    Staged outcome,
   ) async {
+    final staged = outcome.share;
     final decision = ShareDecision(share: staged, engine: composition.engine);
     if (staged.result.staged.isEmpty) {
       await decision.dismiss();
@@ -342,7 +343,12 @@ final class ShareFlow {
             copied: item.size,
           ),
       ],
-      overCap: staged.result.leftOut,
+      leftOut: outcome.unsupported,
+      unidentified: outcome.unidentified,
+      unreadable: outcome.unreadable,
+      noSpace: outcome.noSpace,
+      overSize: outcome.overSize,
+      overCap: staged.result.leftOut + outcome.pastCap,
       networkAllowed:
           now != null &&
           networkWait(now.network, cellularAllowed: false) == null,

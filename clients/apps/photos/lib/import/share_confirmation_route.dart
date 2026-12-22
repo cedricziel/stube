@@ -89,7 +89,7 @@ final class ShareRouteResult {
 /// under the one on top, and one that is gone (removed, disposed) takes no
 /// late answer.
 ///
-/// Nothing in the shipped app builds this route yet.
+/// The share flow builds this route when a share is held and the account is ready.
 ModalBottomSheetRoute<ShareRouteResult> shareConfirmationRoute({
   required BuildContext context,
   required ShareDecision decision,
@@ -98,6 +98,10 @@ ModalBottomSheetRoute<ShareRouteResult> shareConfirmationRoute({
   required List<ShareItem> items,
   required bool networkAllowed,
   List<String> leftOut = const [],
+  List<String> unidentified = const [],
+  List<String> unreadable = const [],
+  List<String> noSpace = const [],
+  List<String> overSize = const [],
   int overCap = 0,
   ShareIdentity? initial,
   DateTime Function() now = DateTime.now,
@@ -114,6 +118,10 @@ ModalBottomSheetRoute<ShareRouteResult> shareConfirmationRoute({
         albumsFor: albumsFor,
         items: items,
         leftOut: leftOut,
+        unidentified: unidentified,
+        unreadable: unreadable,
+        noSpace: noSpace,
+        overSize: overSize,
         overCap: overCap,
         networkAllowed: networkAllowed,
         initial: initial,

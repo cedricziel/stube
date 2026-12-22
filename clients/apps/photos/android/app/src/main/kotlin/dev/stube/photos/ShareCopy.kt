@@ -28,6 +28,18 @@ import kotlin.concurrent.withLock
  * source that lies about it stops at the budget and leaves nothing behind.
  */
 
+/**
+ * The last gate before the bytes: an address of one of the app's own providers is the item that
+ * cannot be read, whatever got it past the intent's parse. The app's own read right would open it.
+ */
+class GuardedProvider(private val inner: ShareProvider, private val ownPackage: String) : ShareProvider {
+    @Throws(IOException::class)
+    override fun open(uri: String, requireOriginal: Boolean): InputStream {
+        if (ShareIntake.isOwnContent(uri, ownPackage)) throw FileNotFoundException()
+        return inner.open(uri, requireOriginal)
+    }
+}
+
 /** Opens the content behind a shared URI; the Android adapter is `ContentResolver` (4.2b). */
 interface ShareProvider {
     /**

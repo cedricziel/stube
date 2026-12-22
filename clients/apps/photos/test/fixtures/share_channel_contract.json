@@ -21,7 +21,7 @@
     "errorDetails": {
       "cleanup_failed": ["retainedBytes"]
     },
-    "itemRefusals": ["no_uri", "not_content_uri", "type_unknown", "not_media", "duplicate"],
+    "itemRefusals": ["no_uri", "not_content_uri", "own_content", "type_unknown", "not_media", "duplicate"],
     "shareRefusals": ["empty", "too_many_shares", "too_many_items"]
   },
   "cases": [

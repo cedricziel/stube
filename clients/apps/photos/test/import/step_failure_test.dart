@@ -138,15 +138,19 @@ void main() {
       );
     });
 
-    test('backoff_is_the_backups_with_half_of_it_random', () {
-      expect(
-        [for (var i = 0; i < 4; i++) backoff(i, jitter: full).inSeconds],
-        [1, 2, 4, 8],
-      );
-      expect(backoff(2, jitter: () => 0), const Duration(seconds: 2));
-      expect(backoff(30, jitter: full), const Duration(minutes: 15));
-      expect(backoff(-1, jitter: full), const Duration(seconds: 1));
-    });
+    test(
+      'backoff_is_the_backups_with_half_of_it_random_cut_at_two_minutes',
+      () {
+        expect(
+          [for (var i = 0; i < 4; i++) backoff(i, jitter: full).inSeconds],
+          [1, 2, 4, 8],
+        );
+        expect(backoff(2, jitter: () => 0), const Duration(seconds: 2));
+        expect(backoff(30, jitter: full), longestWait);
+        expect(longestWait, const Duration(minutes: 2));
+        expect(backoff(-1, jitter: full), const Duration(seconds: 1));
+      },
+    );
 
     test('a_servers_own_wait_is_honoured_in_full', () {
       final action = actionFor(

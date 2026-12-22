@@ -12,6 +12,7 @@ import 'import_queue.dart';
 import 'import_uploader.dart';
 import 'landing_folder.dart';
 import 'remote_access.dart';
+import 'server_pace.dart';
 import 'share_eligibility.dart';
 import 'share_intake.dart';
 import 'staging_area.dart';
@@ -116,6 +117,16 @@ class _Run {
 
   // The first reason a step of this pass gave for leaving an item as it was.
   String? note;
+
+  // The run stopped on a failure that asking again does not mend (a defect, a staged file that
+  // cannot be read): nothing resumes it by itself.
+  bool failed = false;
+
+  // How many times the watch resumed the run for what the queue holds no wait for, and when it
+  // may do so again (on the engine's own clock).
+  int softTries = 0;
+  Duration softAt = Duration.zero;
+  int softSettled = 0;
 }
 
 /// The foreground import: one share at a time, from a staged and confirmed share
@@ -140,10 +151,14 @@ final class ForegroundImport {
     required this.cancellation,
     this.albumAdder,
     this.watchEvery = const Duration(seconds: 1),
+    this.refreshConditions,
+    this.networkRetryEvery = const Duration(seconds: 5),
+    DateTime Function()? now,
+    this.pace,
     @visibleForTesting this.beforeCheck,
     @visibleForTesting this.beforeRecover,
     @visibleForTesting this.beforeJoin,
-  }) {
+  }) : _now = now ?? DateTime.now {
     // Fail closed before any request: an adder over another handle would claim
     // and write rows this engine's generation does not own.
     final adder = albumAdder;
@@ -178,6 +193,22 @@ final class ForegroundImport {
   /// How often an upload in flight checks that its account's generation is
   /// still the live one.
   final Duration watchEvery;
+
+  /// Reads the phone's network again, so the queue's claim sees it as it is now and not as it
+  /// was a few seconds ago (a phone does not tell a background app about its network). Asked
+  /// before each run starts and before a paused batch is looked at again.
+  final Future<void> Function()? refreshConditions;
+
+  /// How often a batch that paused for the network is looked at again.
+  final Duration networkRetryEvery;
+
+  /// What the server has said about its pace. When it refuses (`429`), the first refusal ends the
+  /// pass over the items and the whole import waits once, then goes on by itself: the limit is on
+  /// the client, so the items waiting behind the refused one would only be refused too.
+  final ServerPace? pace;
+
+  // The clock the queue's waits are read on (the one its steps park items by).
+  final DateTime Function() _now;
 
   /// Confirms and adopts staged shares.
   final ShareIntake intake;
@@ -247,6 +278,140 @@ final class ForegroundImport {
     run.phase = phase;
     run.pausedFor = pausedFor;
     _events.add(_reading(run));
+    if (phase == ImportPhase.paused) _pauses++;
+    if (phase == ImportPhase.paused && !_disposed) {
+      _networkWatch ??= Timer.periodic(networkRetryEvery, (_) => _watchWaits());
+    }
+  }
+
+  // The reasons of the queue's send block that the phone's network clears by itself.
+  static const _networkReasons = {'offline', 'waiting_for_wifi', 'roaming'};
+
+  // How long the wait between two resumes of a run that got nowhere is: the network watch's period
+  // doubling, to [_softCap] times it (a minute at the default 5 s), for as long as the server is
+  // not there.
+  static const _softCap = 12;
+
+  Timer? _networkWatch;
+  bool _watching = false;
+  bool _disposed = false;
+  // How many times a run paused: a look at the paused runs that saw it change while it awaited
+  // the queue does not stop the watch.
+  int _pauses = 0;
+  final Stopwatch _elapsed = Stopwatch()..start();
+
+  // A paused batch goes on by itself when the queue says it can, whatever reason its row shows
+  // (spec "No network": uploads when a connection returns). What decides is the queue's state:
+  // - the batch may not send now for the network: the phone's network is read again, and the
+  //   batch goes on when the block is gone;
+  // - the batch may send and an item was parked with a wait (a lost connection, a busy server):
+  //   it goes on when that wait is over, never before;
+  // - the batch may send and an item has work no wait explains (a lookup that could not be made,
+  //   a landing folder the server could not be asked about): it goes on after a wait that
+  //   doubles up to a minute, for as long as that is all that is wrong; a wait that is over but
+  //   whose run stopped before reaching the item is treated the same;
+  // - anything else (a batch held for the person, held items, the session, the household,
+  //   storage, a failure that asking again does not mend) waits for the person and is not looked
+  //   at again until the next pause.
+  // One look at a time; the timer ends with the last run it watches, the sign-out and the queue
+  // (a queue that cannot be read).
+  Future<void> _watchWaits() async {
+    if (_watching) return;
+    _watching = true;
+    final pausesBefore = _pauses;
+    try {
+      final paused = [
+        for (final run in _runs.values)
+          if (run.phase == ImportPhase.paused && !run.failed) run,
+      ];
+      if (paused.isEmpty || _signedOut || queue.isClosing) {
+        _stopNetworkWatch();
+        return;
+      }
+      Future<Map<_Run, String?>> blocks() async => {
+        for (final run in paused) run: await queue.sendBlockFor(run.batchId),
+      };
+      var block = await blocks();
+      if (block.values.any(_networkReasons.contains)) {
+        await _refreshed();
+        block = await blocks();
+      }
+      var watched = false;
+      for (final MapEntry(key: run, value: reason) in block.entries) {
+        if (run.phase != ImportPhase.paused || _signedOut) continue;
+        if (_networkReasons.contains(reason)) {
+          run.softTries = 0;
+          watched = true;
+        } else if (reason == null && await _goesOn(run)) {
+          watched = true;
+        }
+      }
+      // A run that paused while this look was awaiting the queue was not asked about: the watch
+      // goes on and the next look asks.
+      if (!watched && _pauses == pausesBefore) _stopNetworkWatch();
+    } on Object {
+      // The queue cannot be read (closed with its store): nothing left to watch. The person's
+      // Resume and the next pause start the watch again.
+      _stopNetworkWatch();
+    } finally {
+      _watching = false;
+    }
+  }
+
+  // Whether the paused [run], which the queue lets send, goes on without the person: it is
+  // resumed when its time has come, and true says it is still to be looked at.
+  Future<bool> _goesOn(_Run run) async {
+    // A batch held for the person (a shared landing folder, a folder it may not read) is not
+    // looked at: the queue's send block does not report a hold, so it is read here. Only the
+    // hold of a server that could not be asked (`folder_unknown`) is a wait that ends by itself.
+    final owner = await queue.batch(run.batchId);
+    if (owner == null) return false;
+    final unreachable = owner.state == 'held';
+    if (unreachable && owner.reason != 'folder_unknown') return false;
+    DateTime? due;
+    var unexplained = unreachable;
+    for (final item in await queue.items(run.batchId)) {
+      if (!_wanted(item.state)) continue;
+      final reason = item.reason ?? '';
+      if (reason == ImportQueue.signInWait ||
+          reason.startsWith('insufficient_storage')) {
+        continue;
+      }
+      final at = item.nextAttemptAt;
+      if (at == null) {
+        unexplained = true;
+      } else {
+        final when = DateTime.fromMillisecondsSinceEpoch(at, isUtc: true);
+        if (due == null || when.isBefore(due)) due = when;
+      }
+    }
+    if (!unexplained && due == null) return false;
+    // A wait that is not over yet is waited out; one that is over, or none at all, is the watch's
+    // to act on, however often it was resumed: the time of an item stays in the past while the
+    // run stops before it (a held folder, a lookup that fails), so every resume that gets
+    // nowhere makes the next wait longer, and a resume that settled something starts it over.
+    if (!unexplained && _now().toUtc().isBefore(due!)) return true;
+    if (run.settled > run.softSettled) run.softTries = 0;
+    if (_elapsed.elapsed >= run.softAt) {
+      final wait =
+          networkRetryEvery * min(1 << min(run.softTries, 16), _softCap);
+      run.softTries++;
+      run.softSettled = run.settled;
+      run.softAt = _elapsed.elapsed + wait;
+      _requeue(run);
+    }
+    return true;
+  }
+
+  /// The account's import is over (its session ended): nothing looks at a paused run again.
+  void stopWatching() {
+    _disposed = true;
+    _stopNetworkWatch();
+  }
+
+  void _stopNetworkWatch() {
+    _networkWatch?.cancel();
+    _networkWatch = null;
   }
 
   /// Confirms [share] (the person's Add) and adopts it into the queue; the
@@ -377,11 +542,20 @@ final class ForegroundImport {
   /// Runs a paused batch again: its waits are due or the person fixed what held it.
   Future<void> resume(String batchId) async {
     final run = _runs[batchId];
-    if (run == null || run.phase != ImportPhase.paused || _signedOut) return;
+    if (run == null) return;
+    // The person asked: the watch counts its own tries afresh.
+    run.softTries = 0;
+    run.softAt = Duration.zero;
+    _requeue(run);
+  }
+
+  void _requeue(_Run run) {
+    if (run.phase != ImportPhase.paused || _signedOut) return;
     run.phase = ImportPhase.queued;
     // The reason of the last run is not this run's.
     run.note = null;
     run.pausedFor = null;
+    run.failed = false;
     _events.add(_reading(run));
     _waiting.add(run);
     _start();
@@ -412,7 +586,7 @@ final class ForegroundImport {
         if (run.phase != ImportPhase.queued) continue;
         _running = run;
         try {
-          await _execute(run);
+          await _executeThrough(run);
         } on ImportStaleGeneration {
           _set(run, ImportPhase.cancelled);
         } on ImportAccountClosing {
@@ -425,10 +599,12 @@ final class ForegroundImport {
           // One share failing must not orphan the ones behind it. The reason is
           // the engine's own word for the class of failure, never the error's
           // text, which can name a path.
+          run.failed = e is! RemoteFailure;
           _set(run, ImportPhase.paused, pausedFor: _classified(e));
         } on Error catch (e, st) {
           // A defect: the batch pauses so the rest go on, and the error is
           // reported to the zone, not swallowed.
+          run.failed = true;
           _set(run, ImportPhase.paused, pausedFor: 'internal');
           Zone.current.handleUncaughtError(e, st);
         }
@@ -455,12 +631,26 @@ final class ForegroundImport {
       queue.epoch == area.epoch &&
       !queue.isClosing;
 
+  Future<void> _refreshed() async {
+    try {
+      await refreshConditions?.call();
+    } on Object {
+      // The cache keeps what it had; a failed read counts as no network there.
+    }
+  }
+
   Future<bool> _live(_Run run) async =>
       _bound && !run.token.isCancelled && !await queue.isFenced() && _bound;
 
   Future<void> _execute(_Run run) async {
     final id = run.batchId;
     if (!await _live(run)) return _settle(run);
+    // The server's wait may still be open (a run before this one was cancelled or stopped while
+    // it waited): the import asks nothing of the server until it is over.
+    if (pace != null && !await _holdForServer(run)) return _settle(run);
+    // The claim reads the conditions from a cache that may be as old as the last time the app was
+    // in the foreground: read them now, so a batch is not paused for a network that is there.
+    await _refreshed();
 
     // Only the album step is left (a restart found the files linked): no
     // landing folder, plan, upload or link is made again.
@@ -503,29 +693,37 @@ final class ForegroundImport {
   Future<bool> _albums(_Run run) async {
     final adder = albumAdder;
     if (adder == null) return false;
-    final pass = AlbumRun();
-    for (final item in await queue.items(run.batchId)) {
-      if (!_albumStates.contains(item.state)) continue;
-      if (!await _live(run)) return true;
-      final out = await adder.step(
-        item.id,
-        run: pass,
-        wake: true,
-        epoch: area.epoch,
-        isCurrent: () => _bound && !run.token.isCancelled,
-      );
-      // An answer that came after the run lost its generation is not counted.
-      if (!await _live(run)) return true;
-      await _count(run);
-      // The batch may not send now (held, the session, the network): the rest
-      // would only be told the same, and the run pauses with that block's name.
-      if ((out.result == AlbumResult.blocked ||
-              out.result == AlbumResult.retryLater) &&
-          await queue.sendBlockFor(run.batchId) != null) {
-        return true;
+    pass:
+    while (true) {
+      final pass = AlbumRun();
+      for (final item in await queue.items(run.batchId)) {
+        if (!_albumStates.contains(item.state)) continue;
+        if (!await _live(run)) return true;
+        final before = pace?.refusals;
+        final out = await adder.step(
+          item.id,
+          run: pass,
+          wake: true,
+          epoch: area.epoch,
+          isCurrent: () => _bound && !run.token.isCancelled,
+        );
+        // An answer that came after the run lost its generation is not counted.
+        if (!await _live(run)) return true;
+        await _count(run);
+        if (_refusedSince(before)) {
+          if (!await _holdForServer(run)) return true;
+          continue pass;
+        }
+        // The batch may not send now (held, the session, the network): the rest
+        // would only be told the same, and the run pauses with that block's name.
+        if ((out.result == AlbumResult.blocked ||
+                out.result == AlbumResult.retryLater) &&
+            await queue.sendBlockFor(run.batchId) != null) {
+          return true;
+        }
       }
+      return !await _live(run);
     }
-    return !await _live(run);
   }
 
   static const _albumStates = {'waiting_asset', 'adding_to_album'};
@@ -536,27 +734,71 @@ final class ForegroundImport {
   // a hold, a block) is picked up by [_finish], with the step's reason.
   Future<bool> _send(_Run run) async {
     final signal = cancellation.signal(run.batchId);
-    for (final item in await queue.items(run.batchId)) {
-      if (!await _live(run)) return true;
-      var state = item.state;
-      if (state == 'uploading') {
-        final out = await _upload(run, item.id, signal);
-        await _count(run);
-        if (out.step == UploadStep.cancelled) return true;
-        run.note ??= out.reason;
-        if (out.step == UploadStep.uploaded ||
-            out.step == UploadStep.alreadyPresent) {
-          state = 'linking';
+    pass:
+    while (true) {
+      for (final item in await queue.items(run.batchId)) {
+        if (!await _live(run)) return true;
+        var state = item.state;
+        final before = pace?.refusals;
+        if (state == 'uploading') {
+          final out = await _upload(run, item.id, signal);
+          await _count(run);
+          if (out.step == UploadStep.cancelled) return true;
+          if (_refusedSince(before)) {
+            if (!await _holdForServer(run)) return true;
+            continue pass;
+          }
+          run.note ??= out.reason;
+          if (out.step == UploadStep.uploaded ||
+              out.step == UploadStep.alreadyPresent) {
+            state = 'linking';
+          }
+        }
+        if (state == 'linking') {
+          if (!await _live(run)) return true;
+          final out = await linker.link(item.id);
+          await _count(run);
+          if (_refusedSince(before)) {
+            if (!await _holdForServer(run)) return true;
+            continue pass;
+          }
+          run.note ??= out.reason;
         }
       }
-      if (state == 'linking') {
-        if (!await _live(run)) return true;
-        final out = await linker.link(item.id);
-        await _count(run);
-        run.note ??= out.reason;
+      return !await _live(run);
+    }
+  }
+
+  // Whether the server refused a request since [mark] was read.
+  bool _refusedSince(int? mark) => pace != null && pace!.refusals != mark;
+
+  // The server turned a request away for its pace: nothing is asked of it until its wait is over,
+  // and the run stays what it was (sending), for there is nothing for the person to do. False when
+  // the run was stopped while it waited.
+  Future<bool> _holdForServer(_Run run) async {
+    final waited = await pace!.waitOut(
+      () => _disposed || !_bound || run.token.isCancelled,
+    );
+    return waited && !_disposed && await _live(run);
+  }
+
+  // [_execute], and again for as long as the server turns it away for its pace: the pace's wait is
+  // not a failure of the run.
+  Future<void> _executeThrough(_Run run) async {
+    while (true) {
+      final mark = pace?.refusals;
+      try {
+        return await _execute(run);
+      } on RemoteFailure catch (failure) {
+        final held = pace;
+        if (held == null || failure.kind != RemoteFailureKind.rateLimited) {
+          rethrow;
+        }
+        // A refusal that did not pass through the transport (a fake) is told to the pace here.
+        if (held.refusals == mark) held.refused(failure.retryAfter);
+        if (!await _holdForServer(run)) return _settle(run);
       }
     }
-    return !await _live(run);
   }
 
   // Every stop of a run ends in a phase of its own, whatever stopped it. The
@@ -693,6 +935,7 @@ final class ForegroundImport {
   /// account's batches, uploads and staging are removed.
   Future<CancelReport> signOut() async {
     _signedOut = true;
+    _stopNetworkWatch();
     _waiting.clear();
     for (final run in _runs.values) {
       run.token.cancel();

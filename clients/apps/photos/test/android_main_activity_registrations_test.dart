@@ -1,35 +1,16 @@
-// The share intake's native activation is deferred (photos-share-import 4.2, ACTIVATION FOLLOW-UP):
-// until final activation `MainActivity` registers only the backup plugins and has no share hook, so
-// an explicit `ACTION_SEND` intent is neither consumed nor retained (no URI snapshot is kept without
-// a consumer) and nothing is copied or granted. The plugin code itself (`ShareIntakePlugin`,
-// `ShareChannel`, `IntentSnapshotReader`, ...) stays and is covered by its JVM tests.
+// The share intake is live (photos-share-import 4.2, final activation): `MainActivity` registers
+// `ShareIntakePlugin` beside the backup plugins and nothing else; a share is taken by
+// `ShareReceiverActivity`, which hands it to the plugin once and starts `MainActivity` with the
+// launcher's own intent, so a share never decides what happens to the app's task (a sign-in page
+// open in it stays open). The plugin code itself (`ShareIntakePlugin`, `ShareChannel`,
+// `IntentSnapshotReader`, `ShareHolder`, ...) is covered by its JVM tests.
 //
-// These are source-level checks: `MainActivity` cannot run on the JVM and the Kotlin is compiled
-// only by the adapter recipe in the pull request, never by Gradle on the machine that wrote this.
+// These are source-level checks: the activities cannot run on the JVM; Gradle compiles them.
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
 const _dir = 'android/app/src/main/kotlin/dev/stube/photos';
-
-/// What the final activation puts back into `MainActivity` (data, not applied): the registration
-/// and the two hooks that hand a share to the intake. The activation change adds exactly this and
-/// flips `main_activity_has_no_share_hook_before_final_activation` and
-/// `main_activity_registers_only_the_backup_plugins_before_final_activation`.
-const activation = '''
-        flutterEngine.plugins.add(ShareIntakePlugin())
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) consume(intent)
-    }
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        consume(intent)
-    }
-    private fun consume(received: Intent?) {
-        if (ShareIntakePlugin.deliver(received)) setIntent(Intent())
-    }
-''';
 
 String _strip(String source) => source
     .replaceAll(RegExp(r'/\*[\s\S]*?\*/'), '')
@@ -42,67 +23,128 @@ void main() {
       .map((m) => m[1]!)
       .toList();
 
-  test(
-    'main_activity_registers_only_the_backup_plugins_before_final_activation',
-    () {
+  test('main_activity_registers_the_backup_plugins_and_the_share_intake', () {
+    expect(registered, [
+      'MediaStoreBridgePlugin',
+      'PhotoSavePlugin',
+      'StagingSpacePlugin',
+      'DeviceConditionsPlugin',
+      'ShareIntakePlugin',
+    ], reason: 'the share intake is registered once, after the backup plugins');
+  });
+
+  test('main_activity_takes_no_part_in_a_share', () {
+    // The activity never reads an intent: the receiver does, and the plugin snapshots it as plain
+    // values. No hook here means no second engine and no second reading.
+    for (final part in [
+      'onCreate',
+      'onNewIntent',
+      'setIntent',
+      'consume',
+      'deliver',
+      'ACTION_SEND',
+      'EXTRA_STREAM',
+      'contentResolver',
+      'clipData',
+    ]) {
+      expect(activity, isNot(contains(part)), reason: part);
+    }
+  });
+
+  group('the share receiver', () {
+    final receiver = _strip(
+      File('$_dir/ShareReceiverActivity.kt').readAsStringSync(),
+    );
+    String collapse(String text) => text.replaceAll(RegExp(r'\s+'), ' ').trim();
+
+    test('hands_the_share_to_the_intake_once_and_only_on_a_fresh_start', () {
       expect(
-        registered,
-        [
-          'MediaStoreBridgePlugin',
-          'PhotoSavePlugin',
-          'StagingSpacePlugin',
-          'DeviceConditionsPlugin',
-        ],
+        collapse(receiver),
+        contains(
+          'if (savedInstanceState == null) { ProcessGrants.attach(this) '
+          'if (ShareIntakePlugin.deliver(intent, packageName)) startActivity(launcher()) } '
+          'finish()',
+        ),
         reason:
-            'ShareIntakePlugin is registered at final activation, not before',
+            'a recreation reads nothing again; the activity always finishes',
       );
+      for (final reader in ['contentResolver', 'EXTRA_STREAM', 'clipData']) {
+        expect(receiver, isNot(contains(reader)), reason: reader);
+      }
+    });
+
+    test('starts_the_app_with_the_intent_the_launcher_uses', () {
+      expect(
+        collapse(receiver),
+        contains(
+          'Intent(Intent.ACTION_MAIN) .addCategory(Intent.CATEGORY_LAUNCHER) '
+          '.setComponent(ComponentName(this, MainActivity::class.java)) '
+          '.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or '
+          'Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)',
+        ),
+      );
+      // Nothing of the share goes along, and nothing that would clear the task above the app.
+      for (final part in [
+        'putExtra',
+        'setData',
+        'setType',
+        'setClipData',
+        'CLEAR_TOP',
+        'CLEAR_TASK',
+        'SINGLE_TOP',
+        'GRANT_READ',
+      ]) {
+        expect(receiver, isNot(contains(part)), reason: part);
+      }
+    });
+  });
+
+  test('the_grant_is_taken_by_the_plugin_and_given_back_by_the_holder', () {
+    final plugin = File('$_dir/ShareIntakePlugin.kt').readAsStringSync();
+    final holder = File('$_dir/ShareHolder.kt').readAsStringSync();
+    expect(plugin, contains('holder.take(ShareIntake.parse(snapshot))'));
+    expect(
+      plugin,
+      contains('ShareHolder(grants = CountedGrants(ProcessGrants))'),
+    );
+    expect(plugin, contains('Intent.FLAG_GRANT_READ_URI_PERMISSION'));
+    expect(plugin, contains('revokeUriPermission(context.packageName'));
+    expect(holder, contains('release(ended.parsed)'));
+    expect(holder, contains('release(parsed)'));
+  });
+
+  test(
+    'nothing_outside_the_plugin_file_and_the_activity_reaches_the_share_intake',
+    () {
+      final files = Directory(_dir)
+          .listSync(recursive: true)
+          .whereType<File>()
+          .where((f) => f.path.endsWith('.kt'))
+          .where((f) => !f.path.endsWith('/ShareIntakePlugin.kt'))
+          .where((f) => !f.path.endsWith('/MainActivity.kt'))
+          .where((f) => !f.path.endsWith('/ShareReceiverActivity.kt'));
+      for (final file in files) {
+        final text = _strip(file.readAsStringSync());
+        expect(text, isNot(contains('ShareIntakePlugin')), reason: file.path);
+        expect(text, isNot(contains('IntentReader')), reason: file.path);
+      }
+      final lib = Directory('lib')
+          .listSync(recursive: true)
+          .whereType<File>()
+          .where(
+            (f) => f.path.endsWith('.dart') && !f.path.contains('lib/import/'),
+          );
+      for (final file in lib) {
+        expect(
+          file.readAsStringSync(),
+          isNot(contains('dev.stube.photos/share_intake')),
+          reason: file.path,
+        );
+      }
     },
   );
 
-  test('main_activity_has_no_share_hook_before_final_activation', () {
-    // No hook that could read an intent: an explicit SEND is not consumed, its URIs are not
-    // snapshotted and nothing is retained without a consumer.
-    for (final hook in [
-      'ShareIntakePlugin',
-      'deliver(',
-      'onNewIntent',
-      'onCreate',
-      'setIntent',
-      'consume',
-      'savedInstanceState',
-      'ACTION_SEND',
-    ]) {
-      expect(activity, isNot(contains(hook)), reason: hook);
-    }
-  });
-
-  test('nothing_outside_the_plugin_file_reaches_the_share_intake_before_final_activation', () {
-    final files = Directory(_dir)
-        .listSync(recursive: true)
-        .whereType<File>()
-        .where((f) => f.path.endsWith('.kt'))
-        .where((f) => !f.path.endsWith('/ShareIntakePlugin.kt'));
-    for (final file in files) {
-      final text = _strip(file.readAsStringSync());
-      expect(text, isNot(contains('ShareIntakePlugin')), reason: file.path);
-      expect(text, isNot(contains('IntentReader')), reason: file.path);
-    }
-    final lib = Directory('lib')
-        .listSync(recursive: true)
-        .whereType<File>()
-        .where(
-          (f) => f.path.endsWith('.dart') && !f.path.contains('lib/import/'),
-        );
-    for (final file in lib) {
-      expect(
-        file.readAsStringSync(),
-        isNot(contains('dev.stube.photos/share_intake')),
-        reason: file.path,
-      );
-    }
-  });
-
-  test('the_plugin_code_stays_for_final_activation', () {
+  test('the_plugin_code_the_activity_relies_on_is_there', () {
     final plugin = File('$_dir/ShareIntakePlugin.kt').readAsStringSync();
     expect(plugin, contains('class ShareIntakePlugin'));
     expect(plugin, contains('fun deliver('));
@@ -127,25 +169,4 @@ void main() {
       expect(text, contains('class $name'), reason: name);
     }
   });
-
-  test(
-    'the_activation_to_add_registers_the_share_plugin_and_reads_a_share_once',
-    () {
-      final lines = activation.trim().split('\n').map((l) => l.trim()).toList();
-      expect(lines.first, 'flutterEngine.plugins.add(ShareIntakePlugin())');
-      final body = activation;
-      expect(body, contains('if (savedInstanceState == null) consume(intent)'));
-      expect(body, contains('override fun onNewIntent(intent: Intent)'));
-      expect(
-        body,
-        contains(
-          'if (ShareIntakePlugin.deliver(received)) setIntent(Intent())',
-        ),
-      );
-      expect(
-        File('$_dir/ShareIntakePlugin.kt').readAsStringSync(),
-        contains('fun deliver(intent: Intent?): Boolean'),
-      );
-    },
-  );
 }

@@ -91,6 +91,8 @@ final class Harness {
     QueryExecutor? executor,
     Harness? restartOf,
     bool albumStep = false,
+    Future<void> Function()? refreshConditions,
+    Duration networkRetryEvery = const Duration(seconds: 5),
   }) async {
     final h = Harness._(
       await Rig.open(
@@ -147,6 +149,9 @@ final class Harness {
       landing: h.rig.landing,
       cancellation: h.rig.cancellation,
       watchEvery: watchEvery,
+      refreshConditions: refreshConditions,
+      networkRetryEvery: networkRetryEvery,
+      now: () => h.rig.clock,
       beforeCheck: beforeCheck,
       beforeRecover: beforeRecover,
       beforeJoin: beforeJoin,

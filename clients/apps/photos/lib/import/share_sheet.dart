@@ -157,6 +157,10 @@ class ShareConfirmationSheet extends StatefulWidget {
     required this.onConfirm,
     required this.onDismiss,
     this.leftOut = const [],
+    this.unidentified = const [],
+    this.unreadable = const [],
+    this.noSpace = const [],
+    this.overSize = const [],
     this.overCap = 0,
     this.busy = false,
     this.problem,
@@ -176,6 +180,19 @@ class ShareConfirmationSheet extends StatefulWidget {
 
   /// The names of the shared items that are not a photo or a video.
   final List<String> leftOut;
+
+  /// The names of the shared items whose type the provider did not say: left out, and not called
+  /// anything.
+  final List<String> unidentified;
+
+  /// The names of the items that could not be read.
+  final List<String> unreadable;
+
+  /// The names of the items the phone had no room for.
+  final List<String> noSpace;
+
+  /// The names of the items one share has no room for in bytes.
+  final List<String> overSize;
 
   /// How many items past the cap of one share were not staged (the first items were); zero
   /// shows nothing. Apart from [leftOut], which names unsupported media.
@@ -353,7 +370,8 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
                         ),
                       )
                     else ...<Widget>[
-                      ..._items(tokens),
+                      ..._notices(tokens),
+                      ..._items(),
                       _destinations(tokens),
                       _size(tokens),
                     ],
@@ -422,23 +440,60 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
     );
   }
 
-  List<Widget> _items(StubeTokens tokens) => <Widget>[
+  // What was left out, before the list: the list can be a hundred rows long and Add is always in
+  // view, so a notice below it is not seen by a person who taps Add.
+  List<Widget> _notices(StubeTokens tokens) => <Widget>[
+    if (widget.leftOut.isNotEmpty)
+      Padding(
+        padding: EdgeInsets.all(tokens.space4),
+        child: StubeMessageBlock.info(message: _leftOutText),
+      ),
+    if (widget.unidentified.isNotEmpty)
+      Padding(
+        padding: EdgeInsets.all(tokens.space4),
+        child: StubeMessageBlock.info(message: _unidentifiedText),
+      ),
+    if (widget.unreadable.isNotEmpty)
+      Padding(
+        padding: EdgeInsets.all(tokens.space4),
+        child: StubeMessageBlock.info(
+          message: _named(
+            widget.unreadable,
+            'could not be read and was left out',
+            'could not be read and were left out',
+          ),
+        ),
+      ),
+    if (widget.noSpace.isNotEmpty)
+      Padding(
+        padding: EdgeInsets.all(tokens.space4),
+        child: StubeMessageBlock.info(message: _noSpaceText),
+      ),
+    if (widget.overSize.isNotEmpty)
+      Padding(
+        padding: EdgeInsets.all(tokens.space4),
+        child: StubeMessageBlock.info(
+          message: _named(
+            widget.overSize,
+            'is over the size limit for one share and was left out',
+            'are over the size limit for one share and were left out',
+          ),
+        ),
+      ),
+    if (widget.overCap > 0)
+      Padding(
+        padding: EdgeInsets.all(tokens.space4),
+        child: StubeMessageBlock.info(message: _overCapText),
+      ),
+  ];
+
+  List<Widget> _items() => <Widget>[
     for (final item in widget.items)
       StubeProgressRow(
         label: item.name,
         done: item.copied,
         total: item.size,
         detail: item.copied >= item.size ? 'Ready' : 'Copying',
-      ),
-    if (widget.leftOut.isNotEmpty)
-      Padding(
-        padding: EdgeInsets.all(tokens.space4),
-        child: StubeMessageBlock.info(message: _leftOutText),
-      ),
-    if (widget.overCap > 0)
-      Padding(
-        padding: EdgeInsets.all(tokens.space4),
-        child: StubeMessageBlock.info(message: _overCapText),
       ),
   ];
 
@@ -449,9 +504,39 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
         : '$n more items are over the limit for one share and were left out.';
   }
 
+  // The first few names: a share of many items that all failed would otherwise push the list out
+  // of the sheet.
+  static String _listed(List<String> names) {
+    const shown = 5;
+    if (names.length <= shown) return names.join(', ');
+    return '${names.take(shown).join(', ')} and ${names.length - shown} more';
+  }
+
+  static String _named(List<String> names, String one, String many) {
+    final list = _listed(names);
+    return names.length == 1
+        ? '1 item $one: $list'
+        : '${names.length} items $many: $list';
+  }
+
+  String get _noSpaceText {
+    final names = _listed(widget.noSpace);
+    return widget.noSpace.length == 1
+        ? 'Not enough space on this phone for 1 item: $names'
+        : 'Not enough space on this phone for ${widget.noSpace.length} items: $names';
+  }
+
+  String get _unidentifiedText {
+    final n = widget.unidentified.length;
+    final names = _listed(widget.unidentified);
+    return n == 1
+        ? '1 item could not be identified and was left out: $names'
+        : '$n items could not be identified and were left out: $names';
+  }
+
   String get _leftOutText {
     final n = widget.leftOut.length;
-    final names = widget.leftOut.join(', ');
+    final names = _listed(widget.leftOut);
     return n == 1
         ? '1 item is not a photo or video and was left out: $names'
         : '$n items are not photos or videos and were left out: $names';

@@ -38,8 +38,20 @@ final class CreateFileRequest {
   /// The BLAKE3 of the bytes, lowercase hex.
   final String blob;
 
-  /// The media type.
+  /// The media type the platform gave: one concrete type, or empty or a whole family when it
+  /// could not say (see [wireMediaType]).
   final String mediaType;
+
+  /// What goes on the wire: the type when it is one concrete type, else none, so the server
+  /// decides by the file's name. A family such as `image/*` is never sent: the server would keep
+  /// it and the library would not take the file.
+  String? get wireMediaType {
+    final type = mediaType.trim();
+    if (type.isEmpty || type.startsWith('*') || type.endsWith('/*')) {
+      return null;
+    }
+    return type;
+  }
 
   /// What to do when the name is taken.
   final OnConflict onConflict;
@@ -49,7 +61,7 @@ final class CreateFileRequest {
     'parent': parent,
     'name': name,
     'blob': blob,
-    'media_type': mediaType,
+    'media_type': ?wireMediaType,
     'on_conflict': onConflict.wire,
   };
 }

@@ -52,7 +52,13 @@ final class StepSkip extends StepAction {
 /// at most 15 minutes) with half of it random, so a crowd of phones does not
 /// come back at once. [jitter] returns a number in `[0, 1]`.
 Duration backoff(int attempts, {required double Function() jitter}) =>
-    const BackupBackoff().delay(attempts < 0 ? 0 : attempts, jitter: jitter);
+    const BackupBackoff(cap: longestWait)
+        .delay(attempts < 0 ? 0 : attempts, jitter: jitter);
+
+/// The longest an item waits for what the import's own backoff decides (a lost connection, an
+/// unreachable server): the person is looking at this, and the other items of the share go on
+/// meanwhile. A wait the server asked for, and one for storage, are not cut.
+const longestWait = Duration(minutes: 2);
 
 /// What a failed request of the import does, from the upload SDK's failure
 /// shapes: one table for the link and the upload, so both treat a 429, a 507 or
@@ -85,8 +91,11 @@ StepAction actionFor(
       );
     case SkipTooLarge(:final limit):
       return StepSkip('too_large', maxSize: limit);
-    case WaitFor(:final wait):
-      return StepRetry(_waitReason(failure), wait);
+    case WaitFor(:final wait, :final askedByServer):
+      return StepRetry(
+        _waitReason(failure),
+        askedByServer || wait <= longestWait ? wait : longestWait,
+      );
     case null:
       return _other(failure, backoff(attempts, jitter: random));
   }

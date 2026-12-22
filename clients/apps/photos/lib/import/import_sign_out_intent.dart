@@ -141,7 +141,8 @@ Future<SignOutIntent?> recordSignOutIntent(Directory durable) {
 /// or replaced by a newer sign-out's, the pass is stale and must touch nothing. This catches a
 /// replacement that happened BEFORE the look. It does not make the look and the destructive step
 /// that follows one atomic step against another process or isolate: a replacement between the two
-/// can still go through (a pre-activation requirement, see the share-import tasks).
+/// can still go through. A pass that clears or replaces an intent holds the account's import
+/// owner (`ImportOwner`), which is what keeps two of them apart across engines and processes.
 Future<bool> signOutIntentStands(Directory durable, SignOutIntent? own) {
   return _serialized(durable, () async {
     final current = await _read(durable);
