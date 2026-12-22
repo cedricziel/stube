@@ -7,6 +7,7 @@ const _screens = [
   'library-320-short',
   'still-viewer',
   'still-viewer-320-short',
+  'still-viewer-wide',
   'library-empty',
   'library-error',
 ];
@@ -34,7 +35,7 @@ void main() {
       reason: 'one loop renders every screen',
     );
     expect(text, isNot(contains('PHOTOS_SCREEN_EXPORT_FONT=')));
-    expect(text, contains('All six images use the system Arial'));
+    expect(text, contains('All seven images use the system Arial'));
     expect(text, isNot(contains('DejaVu Sans (')));
 
     final images = RegExp(r'!\[[^\]]*\]\(([^)]+)\)')
