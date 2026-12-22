@@ -14,6 +14,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:photos/account_selection.dart';
 import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/import/import_composition.dart' show ImportSessionStamp;
+import 'package:photos/import/import_gate.dart';
 import 'package:photos/import/import_queue.dart';
 import 'package:photos/import/import_queue_file.dart';
 import 'package:photos/import/share_import_setup.dart';
@@ -290,6 +291,7 @@ void main() {
         await seed(tester, alex);
         await start(tester);
         await elapse(tester);
+        await openMenu(tester);
         expect(
           tile,
           findsNothing,
@@ -356,31 +358,33 @@ void main() {
           beas,
           reason: 'another account is as it was',
         );
-        expect(tile, findsNothing);
+        await openMenu(tester);
+        expect(tile, findsNothing, reason: 'the offer went with the folder');
       },
     );
 
     testWidgets(
-      'a failed removal says so, keeps the offer and can be tried again',
+      'a removal that cannot start says so, keeps the offer and can be tried again',
       (tester) async {
         await arrange(tester);
         await seed(tester, alex);
         ambiguousLedger(alex);
         await start(tester);
+        // The account's folder cannot be changed: the import cannot be detached from it.
         await tester.runAsync(
-          () => Process.run('chmod', ['-R', '555', stagingOf(alex).path]),
+          () => Process.run('chmod', ['555', durableOf(alex).path]),
         );
         await openDialog(tester);
 
         await remove(tester);
         await said(
           tester,
-          'Some unfinished imports could not be removed. Try again.',
+          'Some unfinished imports could not be removed yet. Try again later.',
         );
         expect(queueOf(alex).existsSync(), isTrue);
 
         await tester.runAsync(
-          () => Process.run('chmod', ['-R', '755', stagingOf(alex).path]),
+          () => Process.run('chmod', ['755', durableOf(alex).path]),
         );
         // The offer stands: the same action tries again.
         await elapse(tester);
@@ -390,6 +394,107 @@ void main() {
         expect(
           Directory('${durableOf(alex).path}/import').existsSync(),
           isFalse,
+        );
+      },
+    );
+
+    testWidgets(
+      'the offer comes when the app returns to the front after another engine let go',
+      (tester) async {
+        await arrange(tester);
+        await seed(tester, alex);
+        ambiguousLedger(alex);
+        final other = (await tester.runAsync(OtherEngine.start))!;
+        addTearDown(() => tester.runAsync(other.kill));
+        expect(
+          await tester.runAsync(() => other.call('acquire', durableOf(alex))),
+          'acquired',
+        );
+        await start(tester);
+        await elapse(tester);
+        await openMenu(tester);
+        expect(tile, findsNothing, reason: 'another engine owns the account');
+        await tester.tap(find.text('Cancel'));
+        await elapse(tester);
+
+        await tester.runAsync(() => other.call('release', durableOf(alex)));
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await elapse(tester);
+
+        await shown(tester);
+        expect(tile, findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'a folder a removal left behind is swept when the account is looked at',
+      (tester) async {
+        await arrange(tester);
+        // What a removal killed after detaching leaves: no import, an owner, the renamed folder.
+        final left = Directory(
+          '${durableOf(alex).path}/import-removed-0123456789abcdef',
+        )..createSync(recursive: true);
+        File('${left.path}/staged').writeAsStringSync('copy');
+        Directory('${durableOf(alex).path}/import-owner').createSync();
+        File('${durableOf(alex).path}/import-owner/owner.sqlite')
+            .writeAsBytesSync(const []);
+
+        await start(tester);
+        await settleOrFail(
+          tester,
+          done: () => !left.existsSync(),
+          what: 'the leftover to be swept',
+        );
+      },
+    );
+
+    testWidgets(
+      'a leftover that cannot be swept at first is swept when the app returns to the front',
+      (tester) async {
+        await arrange(tester);
+        final left = Directory(
+          '${durableOf(alex).path}/import-removed-0123456789abcdef',
+        );
+        final inner = Directory('${left.path}/inner')
+          ..createSync(recursive: true);
+        File('${inner.path}/staged').writeAsStringSync('copy');
+        Directory('${durableOf(alex).path}/import-owner').createSync();
+        File('${durableOf(alex).path}/import-owner/owner.sqlite')
+            .writeAsBytesSync(const []);
+        // Storage that refuses the delete.
+        await tester.runAsync(() => Process.run('chmod', ['555', inner.path]));
+
+        await start(tester);
+        await elapse(tester);
+
+        expect(
+          left.existsSync(),
+          isTrue,
+          reason: 'the sweep could not delete it',
+        );
+        // It is not import data: the account is not closed by it.
+        expect(
+          await tester.runAsync(
+            () => settleImportGate(
+              durable: durableOf(alex),
+              scope: scopeOf(alex),
+              accountKey: alex.record.accountKey,
+              ledger: AccountSelection(phone.accountsSelectionFile),
+            ),
+          ),
+          ImportGate.clean,
+        );
+
+        await tester.runAsync(() => Process.run('chmod', ['755', inner.path]));
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await settleOrFail(
+          tester,
+          done: () => !left.existsSync(),
+          what: 'the folder to be swept on the next look',
         );
       },
     );

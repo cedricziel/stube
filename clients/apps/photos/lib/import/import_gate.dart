@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 
 import '../sign_out_ledger.dart';
 import 'import_owner.dart';
@@ -26,6 +27,41 @@ bool importFolderHasData(Directory durable) {
     return staging.listSync(followLinks: false).isNotEmpty;
   } on Object {
     return true;
+  }
+}
+
+// What a removal of an account's import renames the folder to: a sibling of it in the account's
+// durable folder (so it is deleted with the account, and the rename is atomic), under a name that
+// is not the import folder and that nothing reads as import data. The nonce is 16 hex digits.
+const _discardedPrefix = 'import-removed-';
+final _discardedName = RegExp(r'^import-removed-[0-9a-f]{16}$');
+
+/// Whether a removal left a renamed import folder of the account of [durable] behind (a crash or
+/// a delete that failed): [settleImportGate] sweeps it, and nothing else looks at it.
+bool discardedImportsExist(Directory durable) => _discarded(durable).isNotEmpty;
+
+List<String> _discarded(Directory durable) {
+  try {
+    return [
+      for (final e in durable.listSync(followLinks: false))
+        if (_discardedName.hasMatch(
+          e.uri.pathSegments.lastWhere((p) => p.isNotEmpty),
+        ))
+          e.path,
+    ];
+  } on Object {
+    return const [];
+  }
+}
+
+// Deletes what removals left, links never followed; what cannot be deleted stays for the next look.
+Future<void> _sweepDiscardedImports(Directory durable) async {
+  for (final path in _discarded(durable)) {
+    try {
+      await _removePath(path);
+    } on Object {
+      // Kept for the next look: it holds the person's copies, and nothing reads it meanwhile.
+    }
   }
 }
 
@@ -64,8 +100,17 @@ Future<ImportGate> settleImportGate({
       ImportOwner.guarded(
         durable,
         refused: ImportGate.ownedElsewhere,
-        body: (owned) =>
-            _settle(durable, scope, accountKey, ledger, unowned: owned.isNone),
+        body: (owned) async {
+          // What a removal left behind (see [removeUnfinishedImport]) is the owner's to finish.
+          if (!owned.isNone) await _sweepDiscardedImports(durable);
+          return _settle(
+            durable,
+            scope,
+            accountKey,
+            ledger,
+            unowned: owned.isNone,
+          );
+        },
       ),
 );
 
@@ -142,7 +187,8 @@ Future<bool> _acknowledged(
 
 /// How [removeUnfinishedImport] ended.
 enum ImportRecoveryOutcome {
-  /// The account's import folder is gone and its ledger entries are settled: the gate is clean.
+  /// The account's import folder is gone for good, its ledger entries are settled and no
+  /// sign-out marker is left: the gate is clean.
   cleared,
 
   /// The gate is not ambiguous (any more): nothing was removed.
@@ -158,8 +204,10 @@ enum ImportRecoveryOutcome {
   /// The person, the account or the session moved on: nothing was removed.
   changed,
 
-  /// Something could not be deleted: what is left stays, the gate stays closed, and it can be
-  /// tried again.
+  /// Not everything went through: the account's folder could not be detached (nothing changed,
+  /// the gate stays closed), or its copies could not be deleted yet or the entries stored. What is
+  /// left holds no import for the account and is swept, and the entries settled, the next time the
+  /// account is looked at.
   failed,
 }
 
@@ -200,15 +248,22 @@ Future<ImportRecoveryOffer?> importRecoveryOffer({
 /// else, then the ledger entries [shown] (the ones the person was offered the removal for) are
 /// acknowledged, and no others.
 ///
-/// It never runs by itself. It removes nothing unless, under the account's ownership and from a
-/// ledger it could read, the gate is ambiguous right now (not waiting for a sign-in, whose work is
-/// kept), no import or pass of this process runs for the account, the open ledger entries are
-/// still exactly [shown] right before the removal (a newer sign-out attempt makes it `changed`,
-/// and is never acknowledged by it), and [stillCurrent] says the account the person confirmed for
-/// is still the one. Links inside the folder are removed, never followed. Originals on the phone
-/// and photos already in the library are not touched. The last check and the removal are not one
-/// atomic step against another engine's ledger write; that engine cannot take the account's import
-/// meanwhile, since this holds its ownership.
+/// It never runs by itself, and it has no side effect before the removal (it does not settle,
+/// clean or acknowledge anything the gate would). It removes nothing unless, under the account's
+/// ownership and from a ledger it could read, the gate is ambiguous right now (not waiting for a
+/// sign-in, whose work is kept; not owing an explicit cleanup, which is the gate's to finish), no
+/// import or pass of this process runs for the account, and [stillCurrent] says the account the
+/// person confirmed for is still the one.
+///
+/// The last check, the removal and the acknowledgement are ONE step under the ledger's lock
+/// ([ImportGateLedger.settleExactly]): the open entries are exactly [shown] when the folder is
+/// detached, and a sign-out another engine begins meanwhile waits for it, is never acknowledged
+/// by it, and finds the account without an import. Because the lock is kept short, the step only
+/// RENAMES the import folder to a uniquely named sibling; the sibling is deleted after the lock is
+/// released, still under the ownership, and a crash or a failed delete leaves it for
+/// [settleImportGate] to sweep. Links are removed, never followed. The sign-out intent that lives
+/// only in memory is cleared by its own id. Originals on the phone and photos already in the
+/// library are not touched.
 Future<ImportRecoveryOutcome> removeUnfinishedImport({
   required Directory durable,
   required AccountScope scope,
@@ -228,55 +283,98 @@ Future<ImportRecoveryOutcome> removeUnfinishedImport({
       if (owned.isNone) return ImportRecoveryOutcome.notNeeded;
       // A ledger that cannot be read hides what the account owes (the gate would call it
       // ambiguous too): nothing is removed on a guess.
-      if (await _openEntries(ledger, accountKey) == null) {
+      final ImportGateRead read;
+      try {
+        read = await ledger.read(accountKey, hasData: true);
+      } on Object {
         return ImportRecoveryOutcome.cannotCheck;
       }
       if (!stillCurrent()) return ImportRecoveryOutcome.changed;
-      final gate = await _settle(
-        durable,
-        scope,
-        accountKey,
-        ledger,
-        unowned: false,
-      );
-      if (gate != ImportGate.ambiguous) return ImportRecoveryOutcome.notNeeded;
-      // The entries again, right before the destructive step: whatever was added since the
-      // person was shown the offer is theirs to look at again.
-      final latest = await _openEntries(ledger, accountKey);
-      if (latest == null) return ImportRecoveryOutcome.cannotCheck;
-      final same = latest.length == shown.length && latest.containsAll(shown);
-      if (!stillCurrent() || !same) return ImportRecoveryOutcome.changed;
+      final ambiguous =
+          read.gate == ImportGate.ambiguous ||
+          (read.gate == ImportGate.clean && importSignOutPending(durable));
+      if (!ambiguous) return ImportRecoveryOutcome.notNeeded;
+      // Whatever was added since the person was shown the offer is theirs to look at again.
+      if (!_same(read.attemptIds, shown)) return ImportRecoveryOutcome.changed;
+      final intent = await readSignOutIntent(durable);
+      String? detached;
+      var moved = false;
+      final ImportSettled settled;
       try {
-        await _removeImportFolder(durable);
+        settled = await ledger.settleExactly(
+          accountKey,
+          shown,
+          detach: () async {
+            if (!stillCurrent()) {
+              moved = true;
+              throw StateError('moved on');
+            }
+            detached = await _detachImportFolder(durable);
+          },
+        );
       } on Object {
-        return ImportRecoveryOutcome.failed;
+        return ImportRecoveryOutcome.cannotCheck;
       }
-      if (shown.isEmpty) return ImportRecoveryOutcome.cleared;
-      try {
-        await ledger.acknowledge(accountKey, shown);
-      } on Object {
-        return ImportRecoveryOutcome.failed;
+      if (moved) return ImportRecoveryOutcome.changed;
+      switch (settled) {
+        case ImportSettled.changed:
+          return ImportRecoveryOutcome.changed;
+        case ImportSettled.detachFailed:
+          return ImportRecoveryOutcome.failed;
+        case ImportSettled.settled:
+        case ImportSettled.acknowledgeFailed:
+          break;
       }
-      return ImportRecoveryOutcome.cleared;
+      // The folder is detached: nothing in it can hold the account's entries open any more, and
+      // the marker that lived inside it went with it. One kept only in memory is cleared here, by
+      // the id it was read with: a newer one is never touched.
+      if (intent != null) await clearSignOutIntent(durable, intent);
+      var gone = true;
+      if (detached case final path?) {
+        try {
+          await _removePath(path);
+        } on Object {
+          gone = false;
+        }
+      }
+      return settled == ImportSettled.settled &&
+              gone &&
+              !importSignOutPending(durable)
+          ? ImportRecoveryOutcome.cleared
+          : ImportRecoveryOutcome.failed;
     },
   );
 });
 
-Future<Set<String>?> _openEntries(
-  ImportGateLedger ledger,
-  String accountKey,
-) async {
-  try {
-    return (await ledger.read(accountKey, hasData: true)).attemptIds;
-  } on Object {
-    return null;
+bool _same(Set<String> a, Set<String> b) =>
+    a.length == b.length && a.containsAll(b);
+
+final _random = Random.secure();
+
+// The import folder (a link at its place included) renamed to a sibling: atomic, same filesystem.
+// Returns where it went, or null when there was none.
+Future<String?> _detachImportFolder(Directory durable) async {
+  final from = '${durable.path}/$importQueueFolderName';
+  final type = FileSystemEntity.typeSync(from, followLinks: false);
+  if (type == FileSystemEntityType.notFound) return null;
+  final nonce = List.generate(
+    8,
+    (_) => _random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+  ).join();
+  final to = '${durable.path}/$_discardedPrefix$nonce';
+  switch (type) {
+    case FileSystemEntityType.link:
+      await Link(from).rename(to);
+    case FileSystemEntityType.directory:
+      await Directory(from).rename(to);
+    default:
+      await File(from).rename(to);
   }
+  return to;
 }
 
-// The account's whole import folder, a link at its place included: links are removed, never
-// followed.
-Future<void> _removeImportFolder(Directory durable) async {
-  final path = '${durable.path}/$importQueueFolderName';
+// A folder, file or link: links are removed, never followed.
+Future<void> _removePath(String path) async {
   switch (FileSystemEntity.typeSync(path, followLinks: false)) {
     case FileSystemEntityType.notFound:
       return;

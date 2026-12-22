@@ -259,4 +259,33 @@ abstract interface class ImportGateLedger {
   /// Acknowledges the import cleanup of [attemptIds] for [accountKey], durably. It rejects when
   /// it cannot be stored: nothing is acknowledged then.
   Future<void> acknowledge(String accountKey, Set<String> attemptIds);
+
+  /// Settles an ambiguous account as ONE step against every other writer of the ledger: it
+  /// re-reads the ledger, requires the account's gate to still be ambiguous (or clean, when
+  /// [shown] is empty: a marker no entry explains) and its open entries to be exactly [shown],
+  /// runs [detach], and only then acknowledges [shown]. A sign-out another engine begins cannot
+  /// land between the check and the acknowledgement; it waits, and its entry is never
+  /// acknowledged by this. [detach] must be quick (another engine waits for it) and is the only
+  /// destructive step. It rejects when the ledger cannot be read or locked; nothing is run then.
+  Future<ImportSettled> settleExactly(
+    String accountKey,
+    Set<String> shown, {
+    required Future<void> Function() detach,
+  });
+}
+
+/// How [ImportGateLedger.settleExactly] ended.
+enum ImportSettled {
+  /// [shown] was acknowledged after the detach.
+  settled,
+
+  /// The ledger no longer says what the person was shown: nothing ran and nothing changed.
+  changed,
+
+  /// The detach failed: nothing was acknowledged.
+  detachFailed,
+
+  /// The detach ran, and acknowledging could not be stored: the account has no import data left
+  /// to hold the entries open, so the next gate settles them.
+  acknowledgeFailed,
 }
