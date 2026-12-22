@@ -30,7 +30,7 @@ cleanup() {
   [ -n "$ml_pid" ] && { kill "$ml_pid" 2>/dev/null || true; wait "$ml_pid" 2>/dev/null || true; }
   [ -n "$worker_pid" ] && { kill "$worker_pid" 2>/dev/null || true; wait "$worker_pid" 2>/dev/null || true; }
   if [ -n "$container" ]; then
-    docker rm -f "$container" >/dev/null 2>&1 || true
+    docker rm -fv "$container" >/dev/null 2>&1 || true
   elif [ -n "${STUBE_TEST_DATABASE_URL:-}" ]; then
     psql "$STUBE_TEST_DATABASE_URL" -q -c "DROP DATABASE IF EXISTS $name WITH (FORCE)" -c "DROP ROLE IF EXISTS $name" >/dev/null 2>&1 || true
   fi
