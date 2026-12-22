@@ -10,6 +10,7 @@ use std::sync::Arc;
 use bytes::Bytes;
 use common::Views;
 use object_store::memory::InMemory;
+use stube_blobs::api::BlobsApiHandle;
 use stube_blobs::backend::Backend;
 use stube_blobs::config::Quota;
 use stube_blobs::handle::ModuleBlobs;
@@ -785,4 +786,44 @@ async fn job_reference_transfer_rejects_foreign_module_owners() {
         assert_eq!(error, BlobError::ForeignOwner);
     }
     assert_eq!(fx.refs().await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_purge_keeps_references_written_later_in_an_older_transaction() {
+    let fx = Fixture::new().await;
+    let m = fx.member();
+    let hash = fx.upload(&m, b"kept").await;
+    let [stale, renewed, added] = [file(), file(), file()];
+    for owner in [&stale, &renewed] {
+        fx.reference(&m, &hash, owner, Grant::Claim).await.unwrap();
+    }
+    // Began before the purge, as a request that is still running can.
+    let mut old = common::tx(fx.db(), fx.household).await;
+    // The purge event's `created_at`; the module is on again from here.
+    let purged_at: time::OffsetDateTime = fx.scalar("SELECT now()").await;
+
+    let blobs = fx.blobs("files");
+    for owner in [&renewed, &added] {
+        blobs
+            .reference(&mut old, &m, &hash, owner, Grant::Claim, None)
+            .await
+            .unwrap();
+    }
+    old.commit().await.unwrap();
+
+    let handle = BlobsApiHandle::default();
+    handle.set(fx.store.clone());
+    let scope = TxScope::for_job(fx.household, "files.test");
+    handle
+        .release_module_batch(&scope, "files", purged_at)
+        .await
+        .unwrap();
+    let mut owners: Vec<Uuid> = fx
+        .refs()
+        .await
+        .into_iter()
+        .map(|(owner, _)| owner)
+        .collect();
+    owners.sort_unstable();
+    assert_eq!(owners, [renewed.uuid(), added.uuid()]);
 }

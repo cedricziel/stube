@@ -453,9 +453,14 @@ When `dev.stube.core.household.deleted` is delivered, the system SHALL delete ev
 
 ### Requirement: Module data purge releases its references
 
-When `dev.stube.core.module.purged` is delivered for a module and household, the system SHALL remove every reference owned by that module's objects in that household, as if each owner had been released.
+When `dev.stube.core.module.purged` is delivered for a module and household, the system SHALL remove every reference owned by that module's objects in that household that was last written up to the purge, as if each owner had been released.
 
 #### Scenario: Household purges the Photos module
 
 - **WHEN** household H purges Photos data, and blob B is referenced only by a Photos object
 - **THEN** B is recorded as unreferenced and is collected after `gc_grace`, while blobs that Files objects also reference are kept
+
+#### Scenario: Photos is turned on again before the cleanup runs
+
+- **WHEN** household H purges Photos data, turns Photos on again and adds a photo before the cleanup runs
+- **THEN** the new photo's blob stays referenced
