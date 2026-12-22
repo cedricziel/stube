@@ -20,7 +20,7 @@ A tile can carry small marks on a contrasting background, so they read on any pi
 - A **heart** at the top left means the server has that photo or video marked as a favourite.
 - A **motion photo** has a circular badge at the bottom left. The second photo in the first row shows this badge and a favourite heart. Opening it shows the still image only.
 - A video shows a play glyph at the bottom left. When the server knows its length, the length sits beside the glyph, for example **1:23**. It is minutes and seconds, or hours, minutes and seconds from one hour, rounded to the nearest second, with 0:01 as the shortest. If the server has no length for the video, or a length of zero, only the play glyph shows. The app never guesses a length, and a photo never shows one.
-- The marks are not buttons and do not take keyboard focus. Tapping a tile does what it always did: a photo opens its still preview, and a video still does not open.
+- The marks are not buttons and do not take keyboard focus. Tapping a tile does what it always did: a photo opens its still preview, and a video plays.
 - A larger text setting makes the length larger up to 1.5 times, then the chip shrinks to fit the tile. The tile keeps its size.
 - A screen reader reads each tile once, as its date, then "motion photo" for a photo with a paired clip or "video" and the length in words (such as 1 minute 5 seconds) for a video that has one, then "favourite" for a favourite. The heart and the length are not read separately.
 
@@ -42,7 +42,7 @@ To see older photos, scroll past the end of the loaded month or tap **Older**. T
 
 ## Open one photo
 
-Tap a photo to open a still preview. Videos do not open. To select several photos, return to the Library grid and tap **Select**. The viewer loads screen-sized previews, not the original, and it never moves to another month: it steps only through the photos of the month you opened it from.
+Tap a photo to open a still preview, or a video to play it (see [Play a video](#play-a-video)). To select several photos, return to the Library grid and tap **Select**. The viewer loads screen-sized previews, not the original, and it never moves to another month: it steps only through the photos of the month you opened it from.
 
 ![The still preview on a 390 dp wide screen: a synthetic colour block, the Back to Library and Photo info buttons, Previous photo and Next photo with the label Photo 3 of 7 between them. A real-widget render with synthetic data.](images/photos-online-library/still-viewer.png)
 
@@ -105,6 +105,12 @@ In the question before **Choose where to send**, the switch **Remove metadata (J
 - If your phone does not say whether the photo was saved, the app says so and asks you to check your library; it never claims that nothing was saved in that case.
 
 The viewer supports still photos within one month. Going back drops the preview and keeps the months already loaded on screen.
+
+## Play a video
+
+Tap a video in the Library to play it. Use **Play** and **Pause**, and drag the slider to jump to another moment. The app streams the original from your server as you watch and keeps no copy, so playback needs a connection and uses data. Switching to another app pauses the video, and it continues when you return.
+
+If playback stops, choose **Retry** to continue where it stopped. Some phones can't play every video format; open those videos in Photos in your browser. Videos in **Albums** and **Search** don't open yet.
 
 ## Albums and your account
 

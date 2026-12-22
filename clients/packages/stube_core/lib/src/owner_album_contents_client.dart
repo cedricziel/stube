@@ -253,6 +253,26 @@ class OwnerAlbumContentsClient {
     );
   }
 
+  /// Where a player streams the video, after the server confirmed this account can see it.
+  ///
+  /// The headers carry the account's access token: hand them to a player for this URL only, and
+  /// never log them.
+  Future<({Uri url, Map<String, String> headers})> videoSource(
+    String assetId,
+  ) async {
+    final item = await linkedPhoto(assetId);
+    if (item.kind != 'video') throw const FormatException('Expected a video');
+    final token = await session.tokens.accessTokenFor();
+    _checkCurrent();
+    if (token == null) throw sessionRefreshUnavailable;
+    return (
+      url: session.server.origin.replace(
+        path: '/api/photos/v1/assets/${_localId(assetId, 'asset')}/original',
+      ),
+      headers: {'Authorization': 'Bearer $token'},
+    );
+  }
+
   /// Reads metadata for the exact Library still without requesting hidden items.
   Future<LibraryPhotoInfo> photoInfo(String assetId) async {
     final id = _localId(assetId, 'asset');

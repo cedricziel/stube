@@ -519,7 +519,7 @@ Hub SHALL open `<public_url>/app/photos/asset/<global id>` under the rules for a
 #### Scenario: The link names a video
 
 - **WHEN** the item is a video
-- **THEN** Photos SHALL say that Hub can't play it yet and point to the browser
+- **THEN** Photos SHALL play it as it does from the Library
 
 ### Requirement: The iOS private-use link opens an app tab or Files link
 

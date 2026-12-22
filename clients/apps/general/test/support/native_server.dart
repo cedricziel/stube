@@ -385,7 +385,7 @@ class NativeServer extends http.BaseClient {
               'favourite': false,
               'has_motion': false,
               'id': id,
-              'kind': 'photo',
+              'kind': assetKind,
               'taken_local': '2026-07-05T10:00:00',
               'thumb_v': 'v1',
             },

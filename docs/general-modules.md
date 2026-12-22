@@ -52,7 +52,7 @@ In **Settings → Open a link**, paste the address copied from **Modules** and c
 
 To go straight to one of your albums, open it in Photos in the browser and copy the address, `https://<your server>/app/photos/albums/…`. In Hub choose **Settings → Open a link**, paste it and choose **Open**. The album opens in the **Photos** tab. **Back to Albums** shows your other albums.
 
-A link to one photo, `https://<your server>/app/photos/asset/<photo id>`, opens that photo. Photos in the browser doesn't show this address, so you mostly meet it in a shortcut or a link that another tool builds. Hub can't play a linked video yet; open that link in your browser.
+A link to one photo, `https://<your server>/app/photos/asset/<photo id>`, opens that photo. Photos in the browser doesn't show this address, so you mostly meet it in a shortcut or a link that another tool builds. If it's a video, it plays.
 
 The same address works in a [phone shortcut](general-links.md). The link gives nobody access: if the album or photo was deleted or belongs to someone else, Hub says **Not found**.
 

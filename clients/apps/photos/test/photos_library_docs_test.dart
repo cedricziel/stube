@@ -98,7 +98,7 @@ void main() {
     expect(section, contains('only the play glyph shows'));
     expect(section, contains('never guesses a length'));
     expect(section, contains('The marks are not buttons'));
-    expect(section, contains('a video still does not open'));
+    expect(section, contains('a video plays'));
     expect(section, contains('1.5 times'));
     expect(section, contains('reads each tile once'));
     expect(section, contains('1 minute 5 seconds'));
@@ -209,7 +209,7 @@ void main() {
     'photos_library_guide_states_no_original_and_no_cross_month_navigation',
     () {
       final section = openOnePhoto();
-      expect(section, contains('Videos do not open'));
+      expect(section, contains('or a video to play it'));
       expect(
         section,
         contains('return to the Library grid and tap **Select**'),

@@ -112,6 +112,23 @@ The viewer SHALL page horizontally through the current list, zoom by pinch and d
 
 - **WHEN** the person drags the video position to minute 5 of 10
 - **THEN** playback continues from minute 5 without downloading the first half
+- **AND** the app seeks once, when the person lets go
+
+#### Scenario: Open a video from the Library
+
+- **WHEN** a person opens a video tile in Hub or Photos
+- **THEN** the app asks the server for that video first, then plays it from the server, with the account's token sent only to that server
+- **AND** a missing or denied video shows "Not found" and nothing is streamed
+
+#### Scenario: Video interrupted
+
+- **WHEN** the stream fails, for example because its token expired
+- **THEN** the app offers Retry, which reads the video again and continues where it stopped
+
+#### Scenario: Leave during a video
+
+- **WHEN** the app goes to the background, the account signs out, the household changes or Photos is turned off
+- **THEN** the video pauses in the first case and continues on return, and ends at once in the others
 
 #### Scenario: Photo deleted while open
 

@@ -18,6 +18,7 @@ import 'photos_library_thumbnail_loader.dart';
 import 'photos_library_tile_return.dart';
 import 'photos_library_visibility.dart';
 import 'photos_send_copy.dart' show PhotosSendCopyService;
+import 'photos_video_page.dart';
 
 /// Builds the currently accepted month from server-ordered items.
 ///
@@ -2322,6 +2323,15 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
                   generation: generation,
                   item: item,
                 ),
+      onOpenVideo: widget.createPreviewClient == null || selected != null
+          ? null
+          : (item) => _openVideo(
+              owner: owner,
+              accepted: accepted,
+              session: widget.session,
+              generation: generation,
+              item: item,
+            ),
       isVisible: _isDestinationVisible,
       now: widget.now,
     );
@@ -2382,6 +2392,51 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       return null;
     }
     return deadline;
+  }
+
+  void _openVideo({
+    required PhotosLibraryMonthLoader owner,
+    required PhotosLibraryAcceptedMonth? accepted,
+    required AccountSession session,
+    required int generation,
+    required PhotosTimelineBucketItem item,
+  }) {
+    final createClient = widget.createPreviewClient;
+    // The Library reloads when the app comes back, which must not end a video. The server checks
+    // access again for every range the player reads.
+    bool current() =>
+        mounted &&
+        !_disposedForPreview &&
+        _isCurrentSession() &&
+        identical(session, widget.session);
+    if (createClient == null ||
+        !current() ||
+        accepted == null ||
+        !identical(owner, _loader) ||
+        generation != _loadGeneration ||
+        !owner.containsAcceptedItem(accepted, item)) {
+      return;
+    }
+    unawaited(
+      Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => PhotosVideoPage(
+            assetId: item.id,
+            session: session,
+            isCurrent: current,
+            ownershipChanges: _previewOwnership,
+            createClient: createClient,
+            onReauthenticationRequired: () => unawaited(
+              _handleThumbnailReauthentication(
+                _loader,
+                session,
+                _loadGeneration,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   void _openStillPreview({

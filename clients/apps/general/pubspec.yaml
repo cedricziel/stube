@@ -29,6 +29,7 @@ dev_dependencies:
     sdk: flutter
   jose_plus: ^1.0.1
   lints: ^6.0.0
+  video_player_platform_interface: ^6.9.0
   webview_flutter_platform_interface: ^2.15.1
 
 flutter:

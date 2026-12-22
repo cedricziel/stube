@@ -18,12 +18,15 @@ import 'package:stube_module/module_web_view.dart'
     show HostPageAssets, bridgeChannelName;
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
+import 'package:video_player_platform_interface/video_player_platform_interface.dart'
+    show VideoPlayerPlatform;
 import 'package:webview_flutter/webview_flutter.dart' show WebViewPlatform;
 
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
 import 'support/household_server.dart';
 import 'support/native_server.dart';
+import 'support/video_platform.dart';
 import 'support/webview_platform.dart';
 
 /// The person's path into the Photos destination, from the real shell over a fake server: the
@@ -2582,11 +2585,134 @@ void main() {
     expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
   });
 
-  testWidgets('photo_link_to_a_video', (tester) async {
-    server.assetKind = 'video';
-    await open(tester);
-    await pasteLink(tester, photoLink());
-    expect(find.text("Hub can't play videos yet"), findsOneWidget);
+  group('video', () {
+    late FakeVideoPlatform player;
+    setUp(() {
+      server.preview = preview;
+      VideoPlayerPlatform.instance = player = FakeVideoPlatform();
+      server.assetKind = 'video';
+    });
+
+    Future<void> openVideo(WidgetTester tester) async {
+      await open(tester);
+      await openPhotos(tester);
+      await tester.tap(find.byType(StubeMediaTile));
+      await idle(tester);
+    }
+
+    /// The player lets go outside the test's fake clock.
+    Future<void> released(WidgetTester tester) async {
+      await settle(tester, done: () => player.alive == 0);
+      expect(player.alive, 0);
+    }
+
+    /// The page keeps a timer while it plays, so a test leaves it before it ends.
+    Future<void> leave(WidgetTester tester) async {
+      await tester.pageBack();
+      await idle(tester);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(PhotosVideoPage), findsNothing);
+      await released(tester);
+    }
+
+    testWidgets('video_plays_from_the_library', (tester) async {
+      await openVideo(tester);
+      final source = player.sources.single;
+      expect(
+        source.uri,
+        '${session.server.origin.origin}/api/photos/v1/assets/'
+        '${photosAsset.split(':').last}/original',
+      );
+      expect(source.httpHeaders, {
+        'Authorization': 'Bearer ${session.tokens.accessToken}',
+      });
+      expect(player.plays, 1);
+      await tester.tap(find.byTooltip('Pause'));
+      await idle(tester);
+      expect(find.byTooltip('Play'), findsOneWidget);
+      await leave(tester);
+      expect(find.byType(PhotosLibraryScreen), findsOneWidget);
+    });
+
+    testWidgets('video_seeks_once_when_released', (tester) async {
+      await openVideo(tester);
+      final slider = find.byType(Slider);
+      final drag = await tester.startGesture(tester.getCenter(slider));
+      await drag.moveBy(const Offset(20, 0));
+      await drag.moveBy(const Offset(-20, 0));
+      expect(player.seeks, isEmpty);
+      await drag.up();
+      await idle(tester);
+      expect(player.seeks, hasLength(1));
+      expect(player.seeks.single.inMinutes, 5);
+      await leave(tester);
+    });
+
+    testWidgets('video_retry_continues_with_a_fresh_read', (tester) async {
+      await openVideo(tester);
+      player.position = const Duration(minutes: 4);
+      await tester.pump(const Duration(seconds: 1));
+      await idle(tester);
+      player.fail();
+      await idle(tester);
+      expect(find.text("Can't play this video"), findsOneWidget);
+      await released(tester);
+      await tester.tap(find.text('Retry'));
+      await idle(tester);
+      expect(player.sources, hasLength(2));
+      expect(player.seeks, [const Duration(minutes: 4)]);
+      await leave(tester);
+    });
+
+    testWidgets('video_denied', (tester) async {
+      server.infoStatus = 403;
+      await openVideo(tester);
+      expect(find.text('Not found'), findsOneWidget);
+      expect(player.sources, isEmpty);
+    });
+
+    testWidgets('video_pauses_while_the_app_is_away', (tester) async {
+      await openVideo(tester);
+      final pauses = player.pauses;
+      for (final state in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+        await tester.pump();
+      }
+      expect(player.pauses, pauses + 1);
+      for (final state in [
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+        await tester.pump();
+      }
+      await idle(tester);
+      await settle(tester, done: () => false);
+      expect(find.byType(PhotosVideoPage), findsOneWidget);
+      expect(player.sources, hasLength(1));
+      expect(player.plays, 2);
+      await leave(tester);
+    });
+
+    testWidgets('video_ends_with_photos', (tester) async {
+      await openVideo(tester);
+      expect(player.alive, 1);
+      await turnOffPhotos(tester);
+      expect(find.byType(PhotosVideoPage), findsNothing);
+      await released(tester);
+    });
+
+    testWidgets('photo_link_to_a_video', (tester) async {
+      await open(tester);
+      await pasteLink(tester, photoLink());
+      expect(player.sources, hasLength(1));
+      await leave(tester);
+    });
   });
 
   testWidgets('photo_link_retired', (tester) async {
