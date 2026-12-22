@@ -8,7 +8,7 @@ Requires: core-foundation group 5 ("Contributions registry and core pseudo-modul
 
 The manifest work builds on client-architecture tasks 10.1 and 10.2, the UI manifest endpoint. Task 10.3, a parity test, is not a prerequisite.
 
-- [ ] 1.1 Add the optional provider contribution, versioned response types and registry checks. Update the module and core-extension skills for the v1 contract and test `activity_provider_rejects_foreign_read_and_route`, `activity_provider_rejects_oversized_manifest`, `module_contract_round_trips_activity_contribution`, and `manifest_omits_disabled_and_unauthorized_providers`.
+- [x] 1.1 Add the optional provider contribution, versioned response types and registry checks. Update the module and core-extension skills for the v1 contract and test `activity_provider_rejects_foreign_read_and_route`, `activity_provider_rejects_oversized_manifest`, `module_contract_round_trips_activity_contribution`, and `manifest_omits_disabled_and_unauthorized_providers`.
 
 ## 2. First provider from Files
 
