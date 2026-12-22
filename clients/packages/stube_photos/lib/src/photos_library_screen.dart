@@ -236,6 +236,7 @@ class PhotosLibraryScreen extends StatefulWidget {
     this.onDestinationVisibilityChanged,
     this.onReauthenticate,
     this.readSucceeded,
+    this.onOpenBackup,
     super.key,
   }) : assert(renderMonth != null || createThumbnailLoader != null);
 
@@ -294,6 +295,9 @@ class PhotosLibraryScreen extends StatefulWidget {
   /// Told whether the bucket list read succeeded in this session, so the app can offer Search
   /// only after it did. It is only written, and it changes nothing here.
   final ValueNotifier<bool>? readSucceeded;
+
+  /// Leads an empty Library to the phone's backup; null where none can start.
+  final VoidCallback? onOpenBackup;
 
   @override
   State<PhotosLibraryScreen> createState() => _PhotosLibraryScreenState();
@@ -2393,7 +2397,10 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       );
     } else if (_indexAccepted && _loader.monthKeys.isEmpty) {
       content = _scrollableStatus(
-        const PhotosLibraryStatusView(status: PhotosLibraryEmpty()),
+        PhotosLibraryStatusView(
+          status: const PhotosLibraryEmpty(),
+          onOpenBackup: widget.onOpenBackup,
+        ),
       );
     } else {
       if (active != null && items != null && _indexAccepted) {
@@ -2502,6 +2509,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       if (!route.canMove) return;
       setState(() => still.route = null);
       route.navigator?.removeRoute(route);
+      _revealBeside(still);
     } else {
       setState(() => _pushStill(still, atOnce: true));
     }
@@ -2766,6 +2774,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     }
 
     still
+      ..current.addListener(() => _revealBeside(still))
       ..onPopped = returnToTile
       ..builder = (context) => ListenableBuilder(
         listenable: Listenable.merge([still.current, still.orderChanges]),
@@ -2790,6 +2799,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     widget.stillPreviewDriver?.attach(move, readOrder);
     if (_bothFit) {
       setState(() => _still = still);
+      _revealBeside(still);
     } else {
       _still = still;
       _pushStill(still);
@@ -2821,6 +2831,17 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         still.onPopped();
       }),
     );
+  }
+
+  /// Keeps the tile of the photo beside the grid in view, whatever moved either of them.
+  void _revealBeside(_OpenStill still) {
+    final item = still.current.value;
+    bool valid() =>
+        mounted &&
+        identical(_stillBeside, still) &&
+        !still.closed &&
+        identical(still.current.value, item);
+    if (valid()) unawaited(_tileReturn.reveal(item, valid: valid));
   }
 
   void _dismissStill(_StillPreviewRoute route) {

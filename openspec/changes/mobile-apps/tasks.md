@@ -174,6 +174,7 @@ Requires: photos group 10 ("Asset reads, originals and lookup"); photos group 12
 - [x] 19.1d Keep the next row in place when resizing at a day heading or in the gap between rows. Extend `month_reflow_keeps_the_same_photo_at_the_top` across both boundaries.
 - [x] 19.1e Pinch the shared Library month grid one density step at a time without losing the top photo. Failing widget test `library_pinch_keeps_top_photo_without_opening_it`.
 - [ ] 19.2 Timeline screen on `StubeMediaGrid` with `?v=` thumbnail caching and offline banner; failing widget tests `timeline_offline_shows_cached_thumbnails`, `empty_timeline_offers_backup_setup`; integration benchmark `timeline_scroll_60k_no_jank` (frame build p90 under 8 ms on the reference emulator).
+- [x] 19.2b Lead an empty Library in the Photos app to the Backup screen where this phone can back up, and read the Library again on return. Tests `empty_timeline_offers_backup_setup` and `empty_timeline_offers_no_backup_where_none_can_start`. Hub has no backup, so its empty Library offers nothing.
 - [x] 19.3 Search screen through core search restricted to `photos/asset`; failing widget tests `search_results_render_in_grid`, `search_forbidden_shows_problem`.
 - [x] 19.3a Share the existing Photos search implementation with Hub (A23). Keep `photos_search_uses_no_persistence_api` inspecting the moved sources and run the standalone search suite.
 - [x] 19.3b Offer Search in Hub Photos only after discovery and a Library read. Prove with `search_results_render_in_grid`, `search_forbidden_shows_problem`, `unconfirmed_search_is_hidden` and `retiring_photos_clears_search`.
@@ -407,6 +408,7 @@ Requires: mobile-apps group 19 ("stube_photos: timeline and search (scope `app-p
 
 - [ ] 32.1 Adapt the shared Photos grid and viewer in both hosts. Prove with `photos_resize_keeps_selection_asset_zoom_and_video_position`, `photos_voiceover_announces_selection_count`, and `photos_resize_drops_asset_after_access_loss`.
 - [x] 32.1a Show a Library still beside the grid when both fit, and as a page otherwise (A33). Tests `a_wide_library_shows_the_photo_beside_the_grid`, `the_photo_gets_a_page_when_both_do_not_fit`, `photos_resize_keeps_selection_asset_and_zoom`, `photos_resize_drops_asset_after_access_loss`, `system_back_closes_the_photo_before_the_selection`, `escape_closes_the_photo_beside_the_grid`, `a_hidden_photo_becomes_a_page_only_with_its_library`, `a_hidden_photo_leaves_system_back_alone` and `a_hidden_photo_that_ends_leaves_focus_alone`. Video position and device speech stay in 32.1.
+- [x] 32.1b Keep the tile of the photo beside the grid in view. Tests `the_grid_follows_the_photo_beside_it` and `the_opened_photo_stays_in_view_in_the_narrower_grid`.
 
 ## 33. iPad Music library and Now Playing (scope `music`)
 

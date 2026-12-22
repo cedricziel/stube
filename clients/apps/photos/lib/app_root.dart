@@ -2860,8 +2860,9 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     );
   }
 
-  /// Pushes the Backup screen of the active [session]'s account on this phone.
-  void _openBackup(AccountSession session) {
+  /// Pushes the Backup screen of the active [session]'s account on this phone and says when the
+  /// person left it.
+  void _openBackup(AccountSession session, {VoidCallback? onLeft}) {
     final services = _services;
     if (services == null ||
         !_isActiveSession(session) ||
@@ -2901,6 +2902,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         _backupRoute = null;
         _backupRouteSession = null;
         _backupNavigator = null;
+        onLeft?.call();
       }),
     );
   }
@@ -2949,6 +2951,10 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       onDestinationVisibilityChanged: (visible) =>
           _libraryDestinationVisibilityChanged(session, visible),
       onReauthenticate: () => unawaited(_reauthenticateLibrary(session)),
+      onOpenBackup: _backupAllowed
+          ? () =>
+                _openBackup(session, onLeft: () => _onLibraryReturned(session))
+          : null,
     );
   }
 

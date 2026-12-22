@@ -9,7 +9,7 @@ All sample content in this guide is synthetic. The pictures are generated colour
 - The Library is online-only. It reads the server's timeline and thumbnails through your signed-in account.
 - It shows server-authorized photos, including photos that are in no album.
 - It keeps no offline copy. Thumbnails and month lists live in memory and are gone when you close the app.
-- It never asks for permission to your phone's own photo library, and it never reads that library. There is no backup or import action in it.
+- It never asks for permission to your phone's own photo library, and it never reads that library. It doesn’t back up or import anything itself. On an iPhone, an empty Library links to the Backup screen.
 
 ## Browse by month and day
 
@@ -57,7 +57,7 @@ On a 320 dp wide, short screen the controls keep the same size and stay inside t
 
 ![The still preview on a 320 dp wide, short screen with Photo info, Previous photo, Photo 3 of 7 and Next photo. A real-widget render with synthetic data.](images/photos-online-library/still-viewer-320-short.png)
 
-In a wide window, such as an iPad in landscape, the photo opens beside the grid instead of over it. Tap another photo in the grid to show it there, and choose **Close photo** (✕) to give the grid the full width again. If you make the window narrower, the photo moves to a page of its own and keeps its zoom.
+In a wide window, such as an iPad in landscape, the photo opens beside the grid instead of over it. Tap another photo in the grid to show it there. The grid scrolls along as you step through the month. Choose **Close photo** (✕) to give the grid the full width again. If you make the window narrower, the photo moves to a page of its own and keeps its zoom.
 
 ![The Library on a 1194 dp wide iPad screen: the July 2026 grid with three columns on the left, and the third photo beside it with Close photo, Photo info, Previous photo and Next photo. A real-widget render with synthetic data.](images/photos-online-library/still-viewer-wide.png)
 
@@ -150,7 +150,7 @@ The Library asks the server again when you open it, when you come back to it fro
 
 ## Empty is not the same as broken
 
-An empty Library says **No photos yet**. It offers no action, because the Library has nothing to back up or import:
+An empty Library says **No photos yet**. On an iPhone it also offers **Back up your photos**, which opens the Backup screen. The Library asks the server again when you come back. On other phones, where backup isn’t available yet, it offers no action:
 
 ![The empty Library with the message No photos yet and no action](images/photos-online-library/library-empty.png)
 
