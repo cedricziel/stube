@@ -200,6 +200,14 @@ void main() {
   Future<void> openBackup(WidgetTester tester) async {
     await tester.tap(find.byTooltip('Account'));
     await tester.pumpAndSettle();
+    // The menu is a sheet over the page: on a slow machine its entries come a frame or more
+    // after the tap, so wait (bounded) for the entry rather than tapping what is not there yet.
+    await settleOrFail(
+      tester,
+      done: () =>
+          find.widgetWithText(TextButton, 'Backup').evaluate().isNotEmpty,
+      what: 'the Backup entry of the account menu',
+    );
     await tester.tap(find.widgetWithText(TextButton, 'Backup'));
     // The page reads files, which only a real clock completes; it shows a spinner meanwhile.
     await tester.pump(const Duration(milliseconds: 400));
@@ -214,7 +222,11 @@ void main() {
 
   setUp(() => opens = _Opens());
 
-  Future<void> arrange(WidgetTester tester, {http.Client? tokenClient}) async {
+  Future<void> arrange(
+    WidgetTester tester, {
+    http.Client? tokenClient,
+    bool coldStart = false,
+  }) async {
     platform(TargetPlatform.android);
     phone = (await tester.runAsync(Phone.create))!;
     addTearDown(phone.dispose);
@@ -232,16 +244,35 @@ void main() {
       await phone.accounts.create(recursive: true);
       await FileServerStorage(File('${phone.root.path}/servers.json'))
           .save(servers);
-      final a =
-          (await manager.adopt(servers.first, signedIn())) as SessionAdopted;
+      // A cold start knows no household until the first token: the sign-in carries none and
+      // its access token has expired.
+      SignInSucceeded cold(SignInSucceeded s) => SignInSucceeded(
+        tokens: TokenSet(
+          accessToken: 'e30.e30.sig',
+          refreshToken: s.tokens.refreshToken,
+          expiresAt: DateTime.now().subtract(const Duration(minutes: 1)),
+          scopes: s.tokens.scopes,
+        ),
+        account: SignedInAccount(
+          subject: s.account.subject,
+          sessionId: s.account.sessionId,
+          name: s.account.name,
+        ),
+      );
+      final aIn = signedIn();
+      final bIn = signedIn(
+        account: 'stube:identity:account:bea',
+        name: 'Bea',
+        refresh: 'refresh-bea',
+        sid: 'session-bea',
+      );
+      final a = (await manager.adopt(
+        servers.first,
+        coldStart ? cold(aIn) : aIn,
+      )) as SessionAdopted;
       final b = (await manager.adopt(
         second,
-        signedIn(
-          account: 'stube:identity:account:bea',
-          name: 'Bea',
-          refresh: 'refresh-bea',
-          sid: 'session-bea',
-        ),
+        coldStart ? cold(bIn) : bIn,
       )) as SessionAdopted;
       phone.accountsSelectionFile.writeAsStringSync(
         jsonEncode({
@@ -714,6 +745,55 @@ void main() {
         expect(after, isFalse, reason: 'leaving closes it');
       },
     );
+
+    for (final answer in const ['a household', 'an error']) {
+      testWidgets(
+        'the account menu stays open when the first token comes in with $answer',
+        (tester) async {
+          final token = Completer<http.Response>();
+          final asked = Completer<void>();
+          final client = MockClient((request) async {
+            if (request.url.path == '/oauth/token') {
+              if (!asked.isCompleted) asked.complete();
+              return token.future;
+            }
+            return http.Response('', 404);
+          });
+          await arrange(tester, tokenClient: client, coldStart: true);
+          await start(tester, client, production: true);
+          await settleOrFail(
+            tester,
+            done: () => asked.isCompleted,
+            what: 'the first token request',
+          );
+
+          await tester.tap(find.byTooltip('Account'));
+          await tester.pumpAndSettle();
+          expect(find.widgetWithText(TextButton, 'Backup'), findsOneWidget);
+
+          token.complete(
+            answer == 'an error'
+                ? http.Response('', 503)
+                : http.Response(
+                    jsonEncode({
+                      'access_token':
+                          'e30.${base64Url.encode(utf8.encode(jsonEncode({'sub': alex.record.accountId, 'hh': 'stube:identity:household:h1'}))).replaceAll('=', '')}.sig',
+                      'refresh_token': 'refresh-next',
+                      'token_type': 'Bearer',
+                      'expires_in': 3600,
+                      'scope': 'openid',
+                    }),
+                    200,
+                    headers: {'content-type': 'application/json'},
+                  ),
+          );
+          await elapse(tester);
+          await tester.pumpAndSettle();
+
+          expect(find.widgetWithText(TextButton, 'Backup'), findsOneWidget);
+        },
+      );
+    }
 
     testWidgets('another account on the same phone starts with no ledger', (
       tester,
