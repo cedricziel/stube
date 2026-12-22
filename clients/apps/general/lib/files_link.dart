@@ -163,14 +163,15 @@ final RegExp _albumId = RegExp(
 );
 
 /// The path inside Photos of a canonical album link on [serverOrigin],
-/// `<server origin>/app/photos/album/<global id>`, or null for any other text. Checked like
+/// `<server origin>/app/photos/album/<global id>` or the `albums/<global id>` the web app's address
+/// bar shows, or null for any other text. Checked like
 /// [FilesLink.parse], without the network.
 String? photosAlbumPath(String text, Uri serverOrigin) {
   final (segments, _) = FilesLink._appSegments(text, serverOrigin);
   if (segments == null ||
       segments.length != 5 ||
       segments[2] != 'photos' ||
-      segments[3] != 'album') {
+      (segments[3] != 'album' && segments[3] != 'albums')) {
     return null;
   }
   final id = Uri.decodeComponent(segments[4]);

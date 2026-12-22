@@ -50,7 +50,7 @@ In **Settings → Open a link**, paste the address copied from **Modules** and c
 
 ## Open an album link
 
-To go straight to one of your albums, open it in Photos in the browser and copy the address, `https://<your server>/app/photos/album/…`. In Hub choose **Settings → Open a link**, paste it and choose **Open**. The album opens in the **Photos** tab. **Back to Albums** shows your other albums.
+To go straight to one of your albums, open it in Photos in the browser and copy the address, `https://<your server>/app/photos/albums/…`. In Hub choose **Settings → Open a link**, paste it and choose **Open**. The album opens in the **Photos** tab. **Back to Albums** shows your other albums.
 
 The same address works in a [phone shortcut](general-links.md). The link gives nobody access: if the album was deleted or belongs to someone else, Hub says **Not found**.
 

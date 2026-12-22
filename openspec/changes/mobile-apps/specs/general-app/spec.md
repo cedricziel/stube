@@ -479,7 +479,7 @@ The app SHALL accept a web URL `<public_url>/app<deep_link>`, where `deep_link` 
 
 ### Requirement: An album link opens in the native Photos tab
 
-While Hub has a native Photos tab, it SHALL open a canonical album address of the signed-in server, `<public_url>/app/photos/album/<global id>`, in that tab wherever it accepts an app address. Hub SHALL check the address without a request and SHALL never fetch it. Photos SHALL read the album as the signed-in account in the active household and SHALL decide access.
+While Hub has a native Photos tab, it SHALL open a canonical album address of the signed-in server, `<public_url>/app/photos/album/<global id>` or the web app's own `/app/photos/albums/<global id>`, in that tab wherever it accepts an app address. Hub SHALL check the address without a request and SHALL never fetch it. Photos SHALL read the album as the signed-in account in the active household and SHALL decide access.
 
 #### Scenario: Address that is not a plain album link
 
