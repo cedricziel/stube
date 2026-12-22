@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -589,6 +590,19 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
     if (pending.node.context?.mounted ?? false) pending.node.requestFocus();
   }
 
+  void _editQuery() {
+    if (_availabilityNow != _Availability.ready ||
+        ModalRoute.isCurrentOf(context) == false) {
+      return;
+    }
+    _deferredFocus = null;
+    _field.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: _field.text.length,
+    );
+    _fieldFocus.requestFocus();
+  }
+
   void _submit(String text) {
     if (_availabilityNow != _Availability.ready) return;
     _dropLoadingFocus();
@@ -626,7 +640,7 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final availability = _availabilityNow;
     final ready = availability == _Availability.ready;
-    return Scaffold(
+    final screen = Scaffold(
       appBar: AppBar(title: const Text('Search')),
       body: SafeArea(
         child: Column(
@@ -658,6 +672,23 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
           ],
         ),
       ),
+    );
+    return CallbackShortcuts(
+      bindings: {
+        if (ready) ...{
+          const SingleActivator(
+            LogicalKeyboardKey.keyF,
+            control: true,
+            includeRepeats: false,
+          ): _editQuery,
+          const SingleActivator(
+            LogicalKeyboardKey.keyF,
+            meta: true,
+            includeRepeats: false,
+          ): _editQuery,
+        },
+      },
+      child: screen,
     );
   }
 
@@ -917,13 +948,7 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
                       message: 'More results are no longer available for this search.',
                     ),
                     TextButton(
-                      onPressed: () {
-                        _field.selection = TextSelection(
-                          baseOffset: 0,
-                          extentOffset: _field.text.length,
-                        );
-                        _fieldFocus.requestFocus();
-                      },
+                      onPressed: _editQuery,
                       child: const Text('Start a new search'),
                     ),
                   ],

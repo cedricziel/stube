@@ -2393,6 +2393,26 @@ void main() {
     expect(inBar('Photos'), findsNothing);
   });
 
+  testWidgets('hub_find_edits_search_after_preview', (tester) async {
+    await startSearch(tester);
+    await tester.tap(find.byType(StubeMediaTile));
+    await idle(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await tester.pumpAndSettle();
+    final field = tester.widget<EditableText>(find.byType(EditableText));
+    expect(field.focusNode.hasFocus, isTrue);
+    expect(
+      field.controller.selection.textInside(field.controller.text),
+      'garden',
+    );
+    expect(server.searches, hasLength(1));
+    expect(find.byType(StubeMediaTile), findsOneWidget);
+  });
+
   testWidgets('hub_escape_keeps_search_results', (tester) async {
     await startSearch(tester);
     await tester.tap(find.byType(StubeMediaTile));

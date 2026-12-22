@@ -34,7 +34,7 @@ Open the Library and tap **Search** in the bar at the top. The action appears on
 
 ![The idle search screen on a 390 dp wide screen: the Search title with a Back button, the Search photos field and the message Search your photos, Type a word and press Enter. A real-widget render with synthetic data.](images/photos-online-search/search-idle.png)
 
-Type a word and press Enter (the search key on the keyboard). Nothing is sent while you type, and an empty or blank entry sends nothing and leaves the screen as it was.
+Type a word and press Enter (the search key on the keyboard). From the results, press **Ctrl+F** or **Command+F** to select the current search text. The results stay in place until you submit a new search. Nothing is sent while you type, and an empty or blank entry sends nothing and leaves the screen as it was.
 
 Results show as thumbnails in a grid under **Results for "your word"**. On a 390 dp wide screen the grid has three square columns with a 4 dp margin and gap; on a 320 dp wide, short screen it still has three, smaller ones:
 

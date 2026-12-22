@@ -1,5 +1,5 @@
 // Opening one result in the still preview (photos-online-search group 8, task 8.1): the preview
-// reads `preview` without a version, offers only Back, keeps nothing, and the results under it
+// reads `preview` without a version, offers local zoom and Back, keeps nothing, and the results under it
 // stay as they were.
 
 import 'dart:async';
@@ -274,6 +274,34 @@ void main() {
       await tester.tap(find.text('Reset zoom'));
       await tester.pumpAndSettle();
       expect(tester.getTopLeft(shownImage()), fitted);
+      expect(rig.seen, hasLength(reads));
+    });
+
+    testWidgets('search_find_selects_query', (tester) async {
+      await open(tester);
+      await results(tester);
+      await openPreview(tester, 1);
+      await rig.until(() => shownImage().evaluate().isNotEmpty, 'the picture');
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(shownImage(), findsOneWidget);
+      await backFromPreview(tester);
+      await tester.pumpAndSettle();
+      expect(focusedTile()?.item.id, searchAssetUuid(1));
+      final reads = rig.seen.length;
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      final field = tester.widget<TextField>(find.byType(TextField));
+      expect(field.focusNode!.hasFocus, isTrue);
+      expect(
+        field.controller!.selection.textInside(field.controller!.text),
+        'sunset',
+      );
+      expect(tile(1), findsOneWidget);
       expect(rig.seen, hasLength(reads));
     });
 
