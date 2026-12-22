@@ -89,7 +89,7 @@ Each module MAY contribute a client surface: a navigation entry (name and icon f
 
 ### Requirement: Owners purge a module's household data
 
-`DELETE /api/v1/household/modules/{id}/data` SHALL, for an owner and a module that is off for the household, start a purge that runs the module's purge hook for that household, deletes that household's `core.settings` rows for the module (household and account scoped) in the same job transaction, and then emits `dev.stube.core.module.purged`. It SHALL answer `202` with the purge job and accept an `Idempotency-Key`.
+`DELETE /api/v1/household/modules/{id}/data` SHALL require the `core:admin` scope and, for an owner and a module that is off for the household, start a purge that runs the module's purge hook for that household, deletes that household's `core.settings` rows for the module (household and account scoped) in the same job transaction, and then emits `dev.stube.core.module.purged`. It SHALL answer `202` with the purge job and accept an `Idempotency-Key`.
 
 #### Scenario: Owner purges a disabled module
 
@@ -100,6 +100,11 @@ Each module MAY contribute a client surface: a navigation entry (name and icon f
 
 - **WHEN** the owner purges `notes` while it is on for A
 - **THEN** the response is `409` with problem type `urn:stube:problem:conflict` and nothing is deleted
+
+#### Scenario: Owner token without core:admin
+
+- **WHEN** the owner sends the purge request with a token that lacks `core:admin`
+- **THEN** the response is `403` with problem type `urn:stube:problem:forbidden` and nothing is deleted
 
 #### Scenario: Admin denied
 
