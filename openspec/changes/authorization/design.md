@@ -405,7 +405,7 @@ Consumed (tasks group 14), each subscriber running in an `InstanceTx` (R40):
 
 - Purge subscribers do not dead-letter (R69). Each one enqueues an instance job, deduplicated per household, that does the bulk deletion outside the delivery transaction.
 - `dev.stube.core.household.deleted` → `core.authz-household-purge` deletes the household's tuples, revisions, links, groups and audit rows.
-- `dev.stube.core.module.purged` → `core.authz-module-purge` deletes, in that household, the tuples that name one of the module's types as object or subject, and the retained tuples of its removed objects, and revokes the share links to its objects. Each deleted tuple is audited as a system removal and the ACL epoch moves. Its instance job is deduplicated per household, module and event, deletes in `HouseholdTx` batches, and touches only what was written up to the purge event's `created_at`, because the owner may have turned the module on again before it runs.
+- `dev.stube.core.module.purged` → `core.authz-module-purge` deletes, in that household, the tuples that name one of the module's types as object or subject, and the retained tuples of its removed objects, and revokes the share links to its objects. Each deleted tuple is audited as a system removal and the ACL epoch moves. Its instance job is never dead-lettered (R69: unlimited attempts), is deduplicated per household, module and event, deletes in `HouseholdTx` batches, and touches only what was written up to the purge event's `created_at`, because the owner may have turned the module on again before it runs.
 - `dev.stube.core.membership.removed` is not consumed: the purge trigger already ran in identity's transaction.
 
 Recurring instance job `core.authz.prune` runs daily. It deletes:
