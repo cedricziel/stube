@@ -597,6 +597,12 @@ The app SHALL search the household's photos through the core search endpoint res
 - **WHEN** the person searches "beach"
 - **THEN** the results contain visible photos whose indexed text matches the lexical query, and none the person cannot view
 
+#### Scenario: Inspect a search result
+
+- **WHEN** a person double-taps a loaded search image or activates Zoom in
+- **THEN** Hub and Photos magnify the loaded preview to 2× and allow dragging or arrow-key panning with Reset zoom focused, without another request
+- **AND** Reset zoom or a second double-tap restores the fit. Closing the preview discards zoom. An unavailable image offers no zoom controls.
+
 #### Scenario: Escape returns to search results
 
 - **WHEN** a person presses Escape in a search preview in Photos or Hub

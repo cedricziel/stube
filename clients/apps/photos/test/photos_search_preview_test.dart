@@ -254,6 +254,29 @@ void main() {
       },
     );
 
+    testWidgets('search_zoom_uses_loaded_preview', (tester) async {
+      await open(tester);
+      await results(tester);
+      await openPreview(tester, 1);
+      await rig.until(() => shownImage().evaluate().isNotEmpty, 'the picture');
+      await tester.pumpAndSettle();
+      final reads = rig.seen.length;
+      final fitted = tester.getTopLeft(shownImage());
+      await tester.tap(find.text('Zoom in'));
+      await tester.pumpAndSettle();
+      final zoomed = tester.getTopLeft(shownImage());
+      expect(zoomed.dx, lessThan(fitted.dx));
+      Focus.of(tester.element(find.text('Reset zoom'))).requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(shownImage()).dx, lessThan(zoomed.dx));
+      await tester.tap(find.text('Reset zoom'));
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(shownImage()), fitted);
+      expect(rig.seen, hasLength(reads));
+    });
+
     testWidgets('photos_search_escape_returns_to_tile', (tester) async {
       await open(tester);
       await results(tester);
@@ -424,7 +447,7 @@ void main() {
           expect(
             find.descendant(of: shown(), matching: find.byType(type)),
             findsNothing,
-            reason: '$type would be a timeline, pager or zoom',
+            reason: '$type would be a timeline, pager or separate viewer',
           );
         }
         final texts = tester
@@ -433,11 +456,15 @@ void main() {
             )
             .map((t) => t.data)
             .toList();
-        expect(texts, ['Photo 1'], reason: 'the title, no month and no count');
+        expect(
+          texts,
+          unorderedEquals(['Photo 1', 'Zoom in']),
+          reason: 'the title and zoom, no month or count',
+        );
       },
     );
 
-    testWidgets('photos_search_preview_offers_only_back', (tester) async {
+    testWidgets('photos_search_preview_offers_back_and_zoom', (tester) async {
       final semantics = tester.ensureSemantics();
       await open(tester);
       await results(tester);
@@ -470,7 +497,7 @@ void main() {
           find.descendant(of: shown(), matching: find.byType(Scaffold)).first,
         ),
       );
-      expect(buttons.map((n) => n.label), ['Back']);
+      expect(buttons.map((n) => n.label), unorderedEquals(['Back', 'Zoom in']));
       semantics.dispose();
     });
   });

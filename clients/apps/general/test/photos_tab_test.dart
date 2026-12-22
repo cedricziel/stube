@@ -2398,6 +2398,9 @@ void main() {
     await tester.tap(find.byType(StubeMediaTile));
     await idle(tester);
     expect(find.byType(PhotosSearchStillPreview), findsOneWidget);
+    await tester.tap(find.text('Zoom in'));
+    await idle(tester);
+    expect(find.text('Reset zoom'), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(find.byType(PhotosSearchStillPreview), findsNothing);

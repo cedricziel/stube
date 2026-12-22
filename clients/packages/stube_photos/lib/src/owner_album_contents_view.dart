@@ -8,7 +8,7 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'photo_capture_time.dart';
-import 'photo_zoom_pivot.dart';
+import 'zoomable_still.dart';
 
 /// A session-scoped view of one owner's album contents.
 class OwnerAlbumContentsView extends StatefulWidget {
@@ -1117,7 +1117,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             now: widget.now ?? DateTime.now,
           ),
         if (_previewImage case final image?)
-          _AlbumStill(
+          ZoomableStill(
+            imageHeight: MediaQuery.sizeOf(context).height * 0.62,
             key: ObjectKey(image),
             canZoom: !_confirmRemoval && !_removing,
             previous: previous,
@@ -1355,116 +1356,6 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           ),
         ],
         ..._moreButton(),
-      ],
-    );
-  }
-}
-
-class _AlbumStill extends StatefulWidget {
-  const _AlbumStill({
-    required super.key,
-    required this.canZoom,
-    required this.previous,
-    required this.next,
-    required this.child,
-  });
-
-  final bool canZoom;
-  final VoidCallback? previous;
-  final VoidCallback? next;
-  final Widget child;
-
-  @override
-  State<_AlbumStill> createState() => _AlbumStillState();
-}
-
-class _AlbumStillState extends State<_AlbumStill> {
-  Alignment? _pivot;
-
-  Alignment _tapPivot = Alignment.center;
-
-  void _toggle([Alignment at = Alignment.center]) => setState(() {
-    _pivot = _pivot == null ? at : null;
-  });
-
-  void _pan(double dx, double dy) {
-    final current = _pivot;
-    if (current == null || !widget.canZoom) return;
-    setState(() {
-      _pivot = Alignment(
-        (current.x + dx).clamp(-1.0, 1.0),
-        (current.y + dy).clamp(-1.0, 1.0),
-      );
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final pivot = widget.canZoom ? _pivot : null;
-    return Column(
-      children: [
-        CallbackShortcuts(
-          bindings: {
-            if (pivot != null) ...{
-              const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
-                  _pan(-0.5, 0),
-              const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
-                  _pan(0.5, 0),
-              const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
-                  _pan(0, -0.5),
-              const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
-                  _pan(0, 0.5),
-            },
-          },
-          child: TextButton(
-            onPressed: widget.canZoom ? _toggle : null,
-            child: Text(pivot == null ? 'Zoom in' : 'Reset zoom'),
-          ),
-        ),
-        SizedBox(
-          height: MediaQuery.sizeOf(context).height * 0.62,
-          width: double.infinity,
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final size = constraints.biggest;
-              return GestureDetector(
-                excludeFromSemantics: true,
-                onDoubleTapDown: widget.canZoom
-                    ? (details) => _tapPivot = photoZoomPivot(
-                        details.localPosition,
-                        size,
-                      )
-                    : null,
-                onDoubleTap: widget.canZoom ? () => _toggle(_tapPivot) : null,
-                onHorizontalDragEnd:
-                    pivot != null ||
-                        (widget.previous == null && widget.next == null)
-                    ? null
-                    : (details) {
-                        final velocity = details.primaryVelocity!;
-                        if (velocity < 0) widget.next?.call();
-                        if (velocity > 0) widget.previous?.call();
-                      },
-                onPanUpdate: pivot == null
-                    ? null
-                    : (details) {
-                        if (size.isEmpty) return;
-                        _pan(
-                          -2 * details.delta.dx / size.width,
-                          -2 * details.delta.dy / size.height,
-                        );
-                      },
-                child: ClipRect(
-                  child: Transform.scale(
-                    scale: pivot == null ? 1 : 2,
-                    alignment: pivot ?? Alignment.center,
-                    child: widget.child,
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
       ],
     );
   }
