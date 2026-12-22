@@ -116,9 +116,22 @@ pub async fn default_purge(tx: &mut HouseholdTx, module: &str) -> Result<(), Pro
             format!("WITH {} SELECT 1", deletes.join(", "))
         })
         .collect();
-    let household = tx.household();
     // Twice: a delete trigger may write rows into a table that was already emptied.
-    for statement in statements.iter().chain(&statements) {
+    delete_household(tx, &statements).await?;
+    // A deferred trigger would otherwise write at commit, after the check below. This
+    // runs the pending ones now, and those of the second pass at once.
+    sqlx::query("SET CONSTRAINTS ALL IMMEDIATE")
+        .execute(tx.conn())
+        .await
+        .map_err(internal)?;
+    delete_household(tx, &statements).await?;
+    require_empty(tx, &tables).await
+}
+
+/// Runs each of `statements`, the delete steps of [`default_purge`], for `tx`'s household.
+async fn delete_household(tx: &mut HouseholdTx, statements: &[String]) -> Result<(), Problem> {
+    let household = tx.household();
+    for statement in statements {
         // Only quoted catalog names are spliced in.
         sqlx::query(sqlx::AssertSqlSafe(statement.as_str()))
             .bind(household)
@@ -126,7 +139,7 @@ pub async fn default_purge(tx: &mut HouseholdTx, module: &str) -> Result<(), Pro
             .await
             .map_err(internal)?;
     }
-    require_empty(tx, &tables).await
+    Ok(())
 }
 
 /// Fails when one of `tables`, as `(name, quoted name)`, still holds a row of `tx`'s
