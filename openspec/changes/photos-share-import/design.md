@@ -204,7 +204,7 @@ Spec amendment (2.5b): `photos_module_off_stages_nothing` moves to task 3.3. Not
 
 ### D8: Platform entry points
 
-**Android.** The Photos app's `MainActivity` (`clients/apps/photos/android/app/src/main/AndroidManifest.xml`, `singleTop`) gains, at final activation, an intent filter for `ACTION_SEND` and `ACTION_SEND_MULTIPLE` with `image/*` and `video/*` only (the filters are recorded as tested data from task 4.1; the manifest registers no share target before then, so the app never advertises a target that cannot yet import). A `MethodChannel` hands the URIs to Dart; a small Kotlin helper copies each into app-private staging with `ContentResolver.openInputStream` and a streaming copy while the sender's grant lives (the grant lasts until the receiving task ends and cannot be persisted for `ACTION_SEND`). No third-party sharing plugin: the surface is a few lines, and a plugin would add a dependency that sees every shared file.
+**Android.** The Photos app's `MainActivity` (`clients/apps/photos/android/app/src/main/AndroidManifest.xml`, `singleTask` since the activation change) has an intent filter for `ACTION_SEND` and `ACTION_SEND_MULTIPLE` with `image/*` and `video/*` only (the filters are recorded as tested data from task 4.1 and registered once the flow was live, so the app never advertised a target that could not import; correctness does not depend on `singleTask`, which only keeps a share while the app is open on the running engine). A `MethodChannel` hands the URIs to Dart; a small Kotlin helper copies each into app-private staging with `ContentResolver.openInputStream` and a streaming copy while the sender's grant lives (the grant lasts until the receiving task ends and cannot be persisted for `ACTION_SEND`). No third-party sharing plugin: the surface is a few lines, and a plugin would add a dependency that sees every shared file.
 
 No new permission. `MediaStore.setRequireOriginal` is used only when the app already holds `ACCESS_MEDIA_LOCATION` (it does not today) and the URI is a MediaStore URI; the share flow never asks for it.
 
@@ -369,7 +369,7 @@ Copying a shared file is the costly and sensitive step, so it comes last. On bot
 
 **Android:**
 
-- Exported intent filter on `MainActivity` for the two actions and the two MIME families, registered at final activation (task 4.1 records and tests it; the manifest has none before); no new permission; `taskAffinity ""` and `singleTop` already set, so the handoff must handle `onNewIntent`.
+- Exported intent filter on `MainActivity` for the two actions and the two MIME families, registered by the activation change (task 4.1 records and tests it); no new permission; `taskAffinity ""` kept and `launchMode` `singleTask` (was `singleTop`; amendment A9), so the handoff handles `onNewIntent`.
 - Foreground-service and background limits (Android 14/15) apply to the last group only.
 
 ## Risks / Trade-offs
@@ -400,6 +400,7 @@ Eight amendments. A1, narrow, edits `mobile-apps`' own file in this PR (listed i
 - A6: the selection file is written under a cross-isolate lock (D11, task 2.10): `selection.lock` beside it, a SQLite exclusive transaction, so two engines cannot lose each other's sign-out ledger entries. A lock that is busy or unusable fails the write visibly with `SelectionUnavailable`; the lock order is import owner, then selection lock.
 - A7: a share that meets another engine's ownership of the account stays held and is offered again for a bounded time (D11, task 2.11), and is ended with words when the wait runs out. The spec gains the scenario "A share arrives while another engine owns the account".
 - A8: the person can remove the unfinished import copies of an account whose gate is ambiguous, by an explicit, confirmed action that acts only on the ledger entries shown to them (D11, task 2.12). The last check, the removal and the acknowledgement are one step under the selection file's lock; the removal inside it is an atomic rename of the import folder to a sibling that is deleted afterwards, and what is left is swept under the owner. The spec gains the scenario "Recovering an account whose cleanup state is unknown".
+- A9: `MainActivity` is `singleTask` instead of `singleTop` and Android arms the share intake by default (design D8, tasks 4.1 to 4.3). The sign-in callback is a separate activity that returns to the auth task by id, so the launch mode does not change it; the device check is listed in `clients/TESTING.md` ("Share to Photos").
 
 ## Open Questions
 

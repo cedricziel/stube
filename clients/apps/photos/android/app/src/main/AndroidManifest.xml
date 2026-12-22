@@ -46,7 +46,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:launchMode="singleTop"
+            android:launchMode="singleTask"
             android:taskAffinity=""
             android:theme="@style/LaunchTheme"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
@@ -64,14 +64,27 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
-            <!-- No share target is registered yet (photos-share-import design D8,
-                 task 4.1): the Android side of a share is built and tested, but
-                 the Dart side, the route and the confirmation sheet are not live,
-                 so advertising the app in the share sheet would offer a share
-                 that goes nowhere. The filters to add at final activation, one
-                 for each of SEND and SEND_MULTIPLE, pictures and videos only and
-                 no permission, are recorded as data in
-                 test/photo_library_declarations_test.dart ("share target"). -->
+            <!-- The share target (photos-share-import design D8, tasks 4.1 and
+                 4.2): pictures and videos only, one filter for each of SEND and
+                 SEND_MULTIPLE, DEFAULT only (never BROWSABLE) and no permission.
+                 The same two filters are recorded as data in
+                 test/photo_library_declarations_test.dart ("share target"), which
+                 compares them to this file. singleTask: a share while the app is
+                 open reaches the engine that is running (onNewIntent) instead of
+                 starting a second task; correctness does not depend on it, since
+                 the process reads and holds a share once whichever engine asks. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="image/*"/>
+                <data android:mimeType="video/*"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="image/*"/>
+                <data android:mimeType="video/*"/>
+            </intent-filter>
             <meta-data
                 android:name="flutter_deeplinking_enabled"
                 android:value="true"/>

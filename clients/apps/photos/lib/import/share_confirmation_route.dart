@@ -89,7 +89,7 @@ final class ShareRouteResult {
 /// under the one on top, and one that is gone (removed, disposed) takes no
 /// late answer.
 ///
-/// Nothing in the shipped app builds this route yet.
+/// The share flow builds this route when a share is held and the account is ready.
 ModalBottomSheetRoute<ShareRouteResult> shareConfirmationRoute({
   required BuildContext context,
   required ShareDecision decision,

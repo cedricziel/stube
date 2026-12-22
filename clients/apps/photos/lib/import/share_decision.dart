@@ -92,7 +92,7 @@ enum DecisionOutcome {
 /// Cancel for another try.
 ///
 /// Nothing here constructs the engine or the gate: they are injected, and
-/// nothing in the shipped app builds a [ShareDecision] yet.
+/// the share flow builds one for each share it shows.
 final class ShareDecision extends ChangeNotifier {
   /// Binds the decisions to [share], taken by [engine].
   ShareDecision({required this.share, required this.engine})

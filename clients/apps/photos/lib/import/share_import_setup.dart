@@ -1,19 +1,18 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show TargetPlatform;
 import 'package:stube_core/stube_core.dart' show AccountSession;
 
 import '../backup/backup_policy.dart' show DeviceConditions;
 import 'import_session.dart' show OpenImportWriter;
-import 'share_intake.dart' show ShareIntakeBridge;
+import 'share_intake.dart' show MethodChannelShareIntake, ShareIntakeBridge;
 import 'staging_area.dart' show StagingBounds;
 
 /// What arms the share intake of the app (photos-share-import 4.2 and 4.3).
 ///
-/// The shipped app is given none: without a setup nothing here is constructed,
-/// no platform channel is listened to, no queue file or staging folder is
-/// made, and the manifest names no share target, so the OS never offers Stube
-/// as one. Arming it is a separate, reviewed change that names the platform
-/// [bridge] and the answer for [photosModuleOn].
+/// Without a setup nothing here is constructed, no platform channel is listened to and no queue
+/// file or staging folder is made: that is how every test and every platform that is not armed
+/// runs. The shipped app is armed by [shareImportFor].
 final class ShareImportSetup {
   /// A setup over [bridge]; every other part defaults to the platform's own.
   const ShareImportSetup({
@@ -84,3 +83,15 @@ final class ShareImportSetup {
   /// See [resumeEvery].
   final int resumeRetries;
 }
+
+/// What the shipped app arms on [platform]: on Android the share intake over its platform channel,
+/// with the Photos module on for a session only when its server lists the module (an unknown or
+/// missing module is off, and the answer is asked per session, so it follows the session that is
+/// shown). Every other platform is not armed: iOS has its own extension, activated separately.
+ShareImportSetup? shareImportFor(TargetPlatform platform) =>
+    platform == TargetPlatform.android
+    ? ShareImportSetup(
+        bridge: MethodChannelShareIntake(),
+        photosModuleOn: (session) => session.server.info.hasModule('photos'),
+      )
+    : null;
