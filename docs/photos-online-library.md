@@ -9,7 +9,7 @@ All sample content in this guide is synthetic. The pictures are generated colour
 - The Library is online-only. It reads the server's timeline and thumbnails through your signed-in account.
 - It shows server-authorized photos, including photos that are in no album.
 - It keeps no offline copy. Thumbnails and month lists live in memory and are gone when you close the app.
-- It never asks for permission to your phone's own photo library, and it never reads that library. There is no backup or import action in it.
+- It never asks for permission to your phone's own photo library, and it never reads that library. It doesn’t back up or import anything itself. On an iPhone, an empty Library links to the Backup screen.
 
 ## Browse by month and day
 
