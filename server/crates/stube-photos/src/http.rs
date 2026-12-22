@@ -3539,6 +3539,7 @@ pub(crate) mod tests {
                 "/albums",
                 "/albums/{id}",
                 "/albums/{id}",
+                "/albums/{id}",
                 "/albums/{id}/assets",
                 "/albums/{id}/assets",
                 "/albums/{id}/assets/remove"

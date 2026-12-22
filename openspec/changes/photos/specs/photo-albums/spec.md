@@ -226,6 +226,17 @@ Until album sharing exists, an album SHALL be private to its owner: its only tup
 - **WHEN** a removal removes at least one photo, or removes none
 - **THEN** the first bumps `revision` and `updated_at`, records one `Remove` activity (the album is its object, origin and target) and one `dev.stube.photos.album.updated` event `{revision, change: "assets-removed", assets: [removed]}`, and writes the change last; the second changes and records nothing; no `If-Match` is read, and removing and adding to one album run one after the other
 
+#### Scenario: An owner deletes an album while albums are owner-only
+
+- **WHEN** an owner sends `DELETE /api/photos/v1/albums/{id}`
+- **THEN** the answer is 204, the album, its item rows, its tuples and its share links go in one transaction with one `dev.stube.photos.album.deleted` event and one destroyed change, and every photo and file stays; no `If-Match` is read, a retry with the same `Idempotency-Key` replays the 204 and any other repeat is `not-found`
+- **AND** everyone but the owner is refused with 404, a link principal with 403, and nothing changes
+
+#### Scenario: Deleting an album has no tool until the host can confirm it
+
+- **WHEN** an agent lists the tools before mcp-host can ask its user to confirm a destructive call
+- **THEN** `photos_delete_album` is not offered, a deliberate exception to REST and MCP parity that ends with mcp-host tasks 9.1 and 9.2
+
 #### Scenario: A guest former owner
 
 - **WHEN** an account that owns an album is made a guest, or loses its household role, and reads

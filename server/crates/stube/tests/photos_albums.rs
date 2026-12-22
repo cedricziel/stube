@@ -767,3 +767,45 @@ async fn removed_item_leaves_the_list_count_cover_and_listing() {
     assert_eq!(still_there.status, 200, "{}", still_there.text);
     f.stop().await;
 }
+
+/// A deleted album is gone from its owner's view and change log, stays invisible to everyone
+/// else, and leaves its photo in the library.
+#[tokio::test(flavor = "multi_thread")]
+async fn album_delete_shows_in_the_owners_changes_only_and_keeps_the_photo() {
+    let f = fixture().await;
+    let (ring, _) = KeyRing::generate(1).unwrap();
+    let changes = PgChanges::new(Arc::new(PgSealer::new(ring)), Arc::new(ZeroEpoch));
+    let people = [
+        principal(f.account, &f, Role::Owner),
+        principal(member(&f, "member").await, &f, Role::Member),
+        principal(member(&f, "admin").await, &f, Role::Admin),
+    ];
+    let album = create_album(&f);
+    let (asset, _) = seed_photo(&f).await;
+    assert_eq!(add_to(&f, &album, asset).status, 200);
+    let mut states = Vec::new();
+    for who in &people {
+        let mut tx = tx(&f).await;
+        states.push(changes.state(&mut tx, who, "photos/albums").await.unwrap());
+        tx.commit().await.unwrap();
+    }
+    let owner = token(&f, f.account);
+
+    let deleted = f.rest(&owner, "DELETE", &album_path(&album), None);
+
+    assert_eq!(deleted.status, 204, "{}", deleted.text);
+    assert_eq!(f.rest(&owner, "GET", &album_path(&album), None).status, 404);
+    let photo = format!("/api/photos/v1/assets/{asset}");
+    assert_eq!(f.rest(&owner, "GET", &photo, None).status, 200);
+    let album: GlobalId = album["id"].as_str().unwrap().parse().unwrap();
+    for (index, (who, state)) in people.iter().zip(&states).enumerate() {
+        let delta = created_since(&f, &changes, who, state).await;
+        let expected = if index == 0 {
+            vec![album.clone()]
+        } else {
+            vec![]
+        };
+        assert_eq!(delta.destroyed, expected, "{who:?}: {delta:?}");
+    }
+    f.stop().await;
+}
