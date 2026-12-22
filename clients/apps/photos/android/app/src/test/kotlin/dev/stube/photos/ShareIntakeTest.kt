@@ -16,7 +16,8 @@ class ShareIntakeTest {
         action: String? = ShareIntake.ACTION_SEND_MULTIPLE,
         type: String? = "image/*",
         clip: List<IntentStream> = emptyList(),
-    ) = IntentSnapshot(action, type, streams.toList(), clip)
+        ownPackage: String = "",
+    ) = IntentSnapshot(action, type, streams.toList(), clip, ownPackage)
 
     private fun jpeg(n: Int) = IntentStream("content://media/external/images/media/$n", "image/jpeg")
 
@@ -87,6 +88,12 @@ class ShareIntakeTest {
             ),
         )
         assertEquals(listOf(3), parsed.items.map { it.index })
+        // Kept to be named once the permit exists; never copied.
+        assertEquals(listOf(0, 1, 2), parsed.unsupported.map { it.index })
+        assertEquals(
+            listOf("application/pdf", "text/plain", "audio/mpeg"),
+            parsed.unsupported.map { it.type },
+        )
         assertEquals(
             listOf(0 to ItemRefusal.NotMedia, 1 to ItemRefusal.NotMedia, 2 to ItemRefusal.NotMedia),
             parsed.refused.map { it.index to it.reason },
@@ -94,11 +101,22 @@ class ShareIntakeTest {
     }
 
     @Test
-    fun an_unknown_or_malformed_type_is_refused_not_guessed() {
+    fun items_of_another_type_are_kept_for_naming_only_up_to_the_same_cap() {
+        // Each one kept takes a grant and a provider query for its name: the bound is the items'.
+        val streams = (0 until 150).map { IntentStream("content://p/$it", "application/pdf") }
+        val parsed = ShareIntake.parse(share(*streams.toTypedArray()))
+
+        assertEquals(ShareIntake.MAX_ITEMS, parsed.unsupported.size)
+        assertEquals((0 until ShareIntake.MAX_ITEMS).toList(), parsed.unsupported.map { it.index })
+        assertTrue(parsed.items.isEmpty())
+        assertEquals(3, ShareIntake.parse(share(*streams.toTypedArray()), maxItems = 3).unsupported.size)
+    }
+
+    @Test
+    fun a_malformed_type_is_refused_not_guessed() {
         val parsed = ShareIntake.parse(
             share(
-                IntentStream("content://p/1", "*/*"),
-                IntentStream("content://p/2", ""),
+                IntentStream("content://p/1", ""),
                 IntentStream("content://p/3", "image"),
                 IntentStream("content://p/4", "image/"),
                 IntentStream("content://p/5", "image/jp eg"),
@@ -106,7 +124,41 @@ class ShareIntakeTest {
             ),
         )
         assertTrue(parsed.items.isEmpty())
-        assertEquals(List(5) { ItemRefusal.TypeUnknown }, parsed.refused.map { it.reason })
+        assertEquals(List(4) { ItemRefusal.TypeUnknown }, parsed.refused.map { it.reason })
+    }
+
+    @Test
+    fun a_mixed_selection_declares_a_wildcard_and_each_item_waits_for_the_provider() {
+        // Pictures and a video, or pictures and a PDF, arrive as `*/*`: nothing here may ask the
+        // provider, so every item is kept as undecided and the channel decides after the permit.
+        val parsed = ShareIntake.parse(
+            share(
+                IntentStream("content://p/1", null),
+                IntentStream("content://p/2", null),
+                IntentStream("content://p/3", "*/*"),
+                type = "*/*",
+            ),
+        )
+        assertNull(parsed.refusal)
+        assertTrue(parsed.refused.isEmpty())
+        assertEquals(List(3) { ShareIntake.UNDECIDED }, parsed.items.map { it.type })
+    }
+
+    @Test
+    fun an_item_with_no_declared_type_at_all_waits_for_the_provider_too() {
+        val parsed = ShareIntake.parse(share(IntentStream("content://p/1", null), type = null))
+        assertEquals(listOf(ShareIntake.UNDECIDED), parsed.items.map { it.type })
+    }
+
+    @Test
+    fun the_providers_type_decides_an_undecided_item_only_when_it_is_an_image_or_a_video() {
+        assertEquals("image/jpeg", ShareIntake.mediaTypeOf("Image/JPEG; x=y"))
+        assertEquals("video/mp4", ShareIntake.mediaTypeOf("video/mp4"))
+        assertNull(ShareIntake.mediaTypeOf("application/pdf"))
+        assertNull(ShareIntake.mediaTypeOf("audio/mpeg"))
+        assertNull(ShareIntake.mediaTypeOf("*/*"))
+        assertNull(ShareIntake.mediaTypeOf(null))
+        assertNull(ShareIntake.mediaTypeOf("garbage"))
     }
 
     @Test
@@ -224,5 +276,128 @@ class ShareIntakeTest {
         assertEquals("ab.jpg", ShareIntake.sanitizedName("a\u0000b\n.jpg"))
         assertFalse(ShareIntake.sanitizedName("x".repeat(500)).length > 128)
         assertEquals("IMG 1 (2).jpg", ShareIntake.sanitizedName("IMG 1 (2).jpg"))
+    }
+
+    @Test
+    fun an_address_of_the_apps_own_providers_is_refused() {
+        // Another app can name one of this app's providers; the app's own read right would open it.
+        val own = "dev.stube.photos"
+        val streams = arrayOf(
+            IntentStream("content://dev.stube.photos.flutter.share_provider/cache/a.jpg", "image/jpeg"),
+            IntentStream("content://dev.stube.photos/x/1", "image/jpeg"),
+            IntentStream("content://DEV.Stube.Photos.flutter.share_provider/cache/b.jpg", "image/jpeg"),
+            IntentStream("content://someone@dev.stube.photos.androidx-startup/y", "image/jpeg"),
+            IntentStream("content://dev.stube.photos.other:8080/z", "image/jpeg"),
+            jpeg(5),
+        )
+        val parsed = ShareIntake.parse(share(*streams, ownPackage = own))
+        assertEquals(listOf(5), parsed.items.map { it.index })
+        assertEquals(listOf(0, 1, 2, 3, 4), parsed.refused.map { it.index })
+        assertTrue(parsed.refused.all { it.reason == ItemRefusal.OwnContent })
+        assertTrue(parsed.unsupported.isEmpty())
+    }
+
+    @Test
+    fun another_apps_provider_that_only_looks_alike_is_taken() {
+        val parsed = ShareIntake.parse(
+            share(
+                IntentStream("content://dev.stube.photosx/a", "image/jpeg"),
+                IntentStream("content://dev.stube/a", "image/jpeg"),
+                ownPackage = "dev.stube.photos",
+            ),
+        )
+        assertEquals(2, parsed.items.size)
+    }
+
+    @Test
+    fun an_encoded_address_of_the_apps_own_providers_is_refused_too() {
+        // Android looks a provider up by the decoded authority: an encoded dot, letter, at sign or
+        // colon names the same provider.
+        val own = "dev.stube.photos"
+        val encoded = listOf(
+            "content://dev%2Estube.photos.flutter.share_provider/cache/a.jpg",
+            "content://dev%2estube.photos.flutter.share_provider/cache/a.jpg",
+            "content://%64ev.stube.photos.flutter.share_provider/cache/a.jpg",
+            "content://dev.stube.photos%2Eflutter.share_provider/cache/a.jpg",
+            "content://someone%40dev.stube.photos/y",
+            "content://dev.stube.photos%3A8080/z",
+            "content://dev%252Estube.photos.flutter.share_provider/cache/a.jpg",
+            "content://dev%25252Estube.photos.flutter.share_provider/cache/a.jpg",
+            "content://%44EV.stube.photos/x",
+        )
+        val parsed = ShareIntake.parse(
+            share(*encoded.map { IntentStream(it, "image/jpeg") }.toTypedArray(), jpeg(7), ownPackage = own),
+        )
+        assertEquals(listOf(encoded.size), parsed.items.map { it.index })
+        assertTrue(parsed.refused.all { it.reason == ItemRefusal.OwnContent })
+        assertEquals(encoded.size, parsed.refused.size)
+    }
+
+    @Test
+    fun an_encoded_address_of_another_app_is_taken() {
+        val parsed = ShareIntake.parse(
+            share(
+                IntentStream("content://dev%2Estube.photosx/a", "image/jpeg"),
+                IntentStream("content://com%2Eexample.files/b", "image/jpeg"),
+                IntentStream("content://dev.stube.photos%zz/c", "image/jpeg"),
+                ownPackage = "dev.stube.photos",
+            ),
+        )
+        assertEquals("a malformed escape is left as it is", 3, parsed.items.size)
+    }
+
+    @Test
+    fun the_last_gate_before_the_bytes_refuses_an_own_address_that_got_past_the_parser() {
+        val opened = ArrayList<String>()
+        val inner = object : ShareProvider {
+            override fun open(uri: String, requireOriginal: Boolean): java.io.InputStream {
+                opened += uri
+                return java.io.ByteArrayInputStream(ByteArray(0))
+            }
+        }
+        val guarded = GuardedProvider(inner, "dev.stube.photos")
+
+        guarded.open("content://other.app/1", false)
+        for (own in listOf("content://dev%2Estube.photos.flutter.share_provider/a", "content://dev.stube.photos/b")) {
+            try {
+                guarded.open(own, false)
+                org.junit.Assert.fail("opened $own")
+            } catch (e: java.io.FileNotFoundException) {
+                // The item is the one that cannot be read.
+            }
+        }
+        assertEquals(listOf("content://other.app/1"), opened)
+    }
+
+    @Test
+    fun an_authority_that_ends_at_a_backslash_is_read_both_ways() {
+        // Android may end an authority at a backslash where the parse reads on to the next slash:
+        // an address that names the app's own provider either way is refused.
+        val own = listOf(
+            "content://dev.stube.photos.flutter.share_provider\\x@evil/cache/a.jpg",
+            "content://dev.stube.photos.flutter.share_provider%5Cx@evil/cache/a.jpg",
+            "content://dev.stube.photos\\.evil/a.jpg",
+        )
+        val parsed = ShareIntake.parse(
+            share(
+                *own.map { IntentStream(it, "image/jpeg") }.toTypedArray(),
+                IntentStream("content://evil\\dev.stube.photos/a.jpg", "image/jpeg"),
+                ownPackage = "dev.stube.photos",
+            ),
+        )
+        assertEquals(listOf(0, 1, 2), parsed.refused.map { it.index })
+        assertTrue(parsed.refused.all { it.reason == ItemRefusal.OwnContent })
+        assertEquals("another app's address stays", listOf(3), parsed.items.map { it.index })
+    }
+
+    @Test
+    fun an_authority_as_android_parsed_it_is_judged_the_same() {
+        val own = "dev.stube.photos"
+        assertTrue(ShareIntake.isOwnAuthority("dev.stube.photos.flutter.share_provider", own))
+        assertTrue(ShareIntake.isOwnAuthority("x@DEV.stube.photos:80", own))
+        assertTrue(ShareIntake.isOwnAuthority("dev.stube.photos\\x@evil", own))
+        assertFalse(ShareIntake.isOwnAuthority("dev.stube.photosx", own))
+        assertFalse(ShareIntake.isOwnAuthority(null, own))
+        assertFalse(ShareIntake.isOwnAuthority("dev.stube.photos", ""))
     }
 }

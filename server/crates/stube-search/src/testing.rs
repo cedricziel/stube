@@ -30,6 +30,10 @@ impl EnabledModules {
         self.0.write().unwrap().insert(module.to_owned());
     }
 
+    pub(crate) fn disable(&self, module: &str) {
+        self.0.write().unwrap().remove(module);
+    }
+
     pub(crate) fn for_sources(contributions: &AllContributions) -> Self {
         let modules = contributions
             .get::<SearchSource>()

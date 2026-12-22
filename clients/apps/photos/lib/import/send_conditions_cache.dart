@@ -75,6 +75,7 @@ final class SendConditionsCache {
   /// dropped. A failed read forgets the last answer, so the next claim sees no
   /// network.
   Future<void> refresh() async {
+    if (_stopped) return;
     final askedAt = _clock();
     final ask = ++_asked;
     NetworkState? answer;

@@ -504,6 +504,31 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   ImportSessionStamp? Function(AccountSession) get _importStampOf =>
       widget.importStamp ?? _liveImportStamp;
 
+  AccountSession? _bindingAwaited;
+
+  /// A cold start knows no household until the first token exists, and nothing else says when it
+  /// does: a session that shows with no binding is given its token once (a refresh the library
+  /// makes shares it), and the import is looked at again when it answers, whatever it says. Asked
+  /// again on every return to the front.
+  void _awaitBinding(AccountSession session) {
+    if (identical(_bindingAwaited, session)) return;
+    if (!_isActiveSession(session)) return;
+    _bindingAwaited = session;
+    unawaited(() async {
+      try {
+        await session.tokens.accessTokenFor();
+      } on Object {
+        // No token (offline, signed out): the binding stays absent until the next return.
+      }
+      final page = _page;
+      if (!mounted || page is! _SignedIn || !identical(page.session, session)) {
+        return;
+      }
+      _reevaluateShareImport(poll: false);
+      _reevaluateImports();
+    }());
+  }
+
   /// What the Imports entry offers for [session]: its own holder, replaced (and the old one
   /// disposed) when another session shows, none does, or the session's binding is no longer the
   /// one the holder was made under (another household). The queue file is looked for once the
@@ -521,6 +546,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     }
     _dropImports();
     final services = _services;
+    if (now == null) _awaitBinding(session);
     if (now == null || services == null) return null;
     final record = session.record;
     final holder = ImportQueueHolder(
@@ -587,6 +613,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     }
     _endShareImport();
     final services = _services;
+    if (now == null) _awaitBinding(session);
     if (now == null || services == null) return null;
     final record = session.record;
     final made = ImportSession(
@@ -650,6 +677,9 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     // the rebuild after does not ask for it again.
     final first = _firstPollFor(import);
     if (first || poll) _resumeConfirmedImport(import);
+    // The phone's network, as it is now: what the cache holds is as old as the last time the app
+    // was in front, and a batch paused for the network goes on once it reads right.
+    if (poll) unawaited(import?.refreshConditions());
     if (poll || first) _shareFlow?.poll();
   }
 
@@ -897,6 +927,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     // resumes it by itself when the app comes back (the person presses "Back up now").
     if (state == AppLifecycleState.paused) _backup?.stop();
     if (state == AppLifecycleState.resumed) {
+      _bindingAwaited = null;
       _reevaluateImports();
       _reevaluateShareImport(poll: true);
       _lookAgainAtOwedImport();
@@ -2352,6 +2383,21 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       _page is _SignedIn &&
       isCurrentSignOutSession(session, (_page as _SignedIn).session);
 
+  /// Clients for reads whose 401 asks to sign in again instead of ending the account.
+  PhotosLibraryPreviewClientFactory _previewClientFor(
+    AccountSession activeSession,
+  ) =>
+      ({required session, required isCurrent}) => OwnerAlbumContentsClient(
+        session: session,
+        httpClient: widget.httpClient,
+        isCurrent: () =>
+            identical(session, activeSession) &&
+            _isActiveSession(activeSession) &&
+            isCurrent(),
+        onAuthenticationFailure: (_) async {},
+        endSessionOnAuthenticationFailure: false,
+      );
+
   int _libraryRefreshRequestFor(AccountSession session) =>
       identical(_libraryRefreshSession, session) ? _libraryRefreshRequest : 0;
 
@@ -2604,6 +2650,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           return PhotosSearchScreen(
             key: ObjectKey(session),
             accountKey: session.record.accountId,
+            session: session,
+            createVideoClient: _previewClientFor(session),
             identity: DiscoveryIdentity(
               origin: session.server.origin,
               accountKey: session.record.accountKey,
@@ -2947,17 +2995,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         now: widget.now,
       ),
       sendCopy: _sendCopy,
-      createPreviewClient: ({required session, required isCurrent}) =>
-          OwnerAlbumContentsClient(
-            session: session,
-            httpClient: widget.httpClient,
-            isCurrent: () =>
-                identical(session, activeSession) &&
-                _isActiveSession(activeSession) &&
-                isCurrent(),
-            onAuthenticationFailure: (_) async {},
-            endSessionOnAuthenticationFailure: false,
-          ),
+      createPreviewClient: _previewClientFor(activeSession),
       now: widget.now,
       readSucceeded: _searchScopeOf(session)?.libraryRead,
       refreshRequest: _libraryRefreshRequestFor(session),

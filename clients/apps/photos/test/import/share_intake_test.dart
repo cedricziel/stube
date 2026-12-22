@@ -53,6 +53,162 @@ void main() {
     epoch: rig.queue.epoch,
   );
 
+  group('items the platform leaves out', () {
+    test(
+      'the_names_of_what_is_not_a_photo_or_video_reach_the_staged_outcome',
+      () async {
+        bridge
+          ..items = 4
+          ..active = const NativeShare(shareId: 1, itemCount: 4)
+          ..names[1] = 'report.pdf'
+          ..leftOut[1] = 'not_media'
+          ..names[3] = 'mystery'
+          ..leftOut[3] = 'type_unknown';
+
+        final out = await stage();
+
+        out as Staged;
+        expect(out.unsupported, ['report.pdf']);
+        expect(out.unidentified, [
+          'mystery',
+        ], reason: 'nothing is claimed of it');
+        expect(
+          [for (final i in out.result.staged) i.displayName],
+          ['IMG_0.jpg', 'IMG_2.jpg'],
+        );
+        expect(
+          [for (final c in bridge.copies) c.index],
+          [0, 2],
+          reason: 'an item left out is never asked for',
+        );
+      },
+    );
+
+    test(
+      'an_item_the_intent_refused_and_the_provider_named_is_counted_once',
+      () async {
+        // A PDF declared as one at the intent is refused there and is also named by its provider.
+        bridge
+          ..items = 2
+          ..active = const NativeShare(
+            shareId: 1,
+            itemCount: 2,
+            refused: [(index: 1, reason: 'not_media')],
+          )
+          ..names[1] = 'report.pdf'
+          ..leftOut[1] = 'not_media';
+
+        final out = await stage();
+
+        out as Staged;
+        expect(out.unsupported, ['report.pdf']);
+        expect(out.unreadable, isEmpty, reason: 'not again as an unnamed item');
+      },
+    );
+
+    test('an_item_the_intent_refused_with_no_name_is_still_counted', () async {
+      bridge
+        ..items = 2
+        ..active = const NativeShare(
+          shareId: 1,
+          itemCount: 2,
+          refused: [(index: 1, reason: 'no_uri')],
+        );
+
+      final out = await stage();
+
+      out as Staged;
+      expect(out.unreadable, ['Unnamed item']);
+    });
+
+    test(
+      'a_share_with_nothing_left_to_add_stages_nothing_and_names_what_it_left',
+      () async {
+        bridge
+          ..items = 1
+          ..active = const NativeShare(shareId: 1, itemCount: 1)
+          ..names[0] = 'report.pdf'
+          ..leftOut[0] = 'not_media';
+
+        final out = await stage();
+
+        out as Staged;
+        expect(out.result.staged, isEmpty);
+        expect(out.unsupported, ['report.pdf']);
+        expect(bridge.copies, isEmpty);
+      },
+    );
+  });
+
+  group('what could not be staged is carried to the sheet', () {
+    test('items_the_platform_cut_at_its_cap_are_counted', () async {
+      bridge.active = const NativeShare(shareId: 1, itemCount: 2, leftOut: 30);
+
+      final out = await stage();
+
+      expect((out as Staged).pastCap, 30);
+    });
+
+    test('an_unreadable_item_and_one_without_room_are_named', () async {
+      bridge
+        ..items = 4
+        ..active = const NativeShare(shareId: 1, itemCount: 4)
+        ..names[1] = 'broken.jpg'
+        ..names[2] = 'huge.mov'
+        ..onCopy = (index, directory, name) async => switch (index) {
+          1 => const NativeUnreadable('denied'),
+          2 => const NativeBudgetStop('no_space'),
+          _ => null,
+        };
+
+      final out = await stage();
+
+      out as Staged;
+      expect(out.unreadable, ['broken.jpg']);
+      expect(out.noSpace, ['huge.mov']);
+      expect(
+        [for (final i in out.result.staged) i.displayName],
+        ['IMG_0.jpg', 'IMG_3.jpg'],
+      );
+    });
+
+    test('an_item_over_the_staging_byte_cap_is_named', () async {
+      bridge
+        ..items = 2
+        ..active = const NativeShare(shareId: 1, itemCount: 2)
+        ..names[1] = 'big.mov'
+        ..declared[0] = 10
+        ..declared[1] = 90;
+      intake = make(small(maxBytes: 50));
+
+      final out = await stage();
+
+      out as Staged;
+      expect(out.overSize, ['big.mov']);
+    });
+
+    test('items_the_intent_alone_refused_are_counted_as_unreadable', () async {
+      bridge.active = const NativeShare(
+        shareId: 1,
+        itemCount: 2,
+        refused: [
+          (index: 2, reason: 'no_uri'),
+          (index: 3, reason: 'not_content_uri'),
+          (index: 4, reason: 'duplicate'),
+        ],
+      );
+
+      final out = await stage();
+
+      out as Staged;
+      expect(
+        out.unreadable,
+        hasLength(2),
+        reason: 'a repeated item is the same item, not a loss',
+      );
+    });
+  });
+
   group('the eligibility check comes first', () {
     for (final entry in {
       'no_account': view(accounts: const []),

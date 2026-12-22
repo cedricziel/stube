@@ -18,11 +18,18 @@ data class IntentSnapshot(
     val type: String?,
     val extraStreams: List<IntentStream>,
     val clipItems: List<IntentStream>,
+    /**
+     * The package of this app. Another app can name this app's own providers in a share; the app's
+     * own read right on the items of a share would open them. Empty: nothing is known, nothing is
+     * refused for it (a test, never the app).
+     */
+    val ownPackage: String = "",
 )
 
 enum class ItemRefusal(val code: String) {
     NoUri("no_uri"),
     NotContentUri("not_content_uri"),
+    OwnContent("own_content"),
     TypeUnknown("type_unknown"),
     NotMedia("not_media"),
     Duplicate("duplicate"),
@@ -42,12 +49,25 @@ data class ParsedShare(
     val refused: List<RefusedMedia>,
     val leftOut: Int,
     val refusal: ShareRefusal?,
+    /**
+     * The items whose declared type says they are not a picture or a video. They are never copied;
+     * they are kept so the person can be told, by name, that they were left out (the name is asked
+     * of the provider only once the permit exists).
+     */
+    val unsupported: List<IncomingMedia> = emptyList(),
 )
 
 object ShareIntake {
     const val ACTION_SEND = "android.intent.action.SEND"
     const val ACTION_SEND_MULTIPLE = "android.intent.action.SEND_MULTIPLE"
     const val MAX_ITEMS = 100
+
+    /**
+     * The type of an item whose sender declared none, or the wildcard of every type (star slash star):
+     * Android declares that for a selection of mixed kinds (pictures with a video, pictures with a PDF). Nothing here may ask
+     * the provider, so the item is kept and the channel reads its type once the permit exists.
+     */
+    const val UNDECIDED = "*/*"
 
     private const val MAX_NAME = 128
     private val SCHEME = Regex("^[A-Za-z][A-Za-z0-9+.-]*:")
@@ -57,7 +77,8 @@ object ShareIntake {
      * The items of [intent] that can be copied, the ones refused with a reason and how many were
      * left out past [maxItems] (the staging area's cap, 100). A URI must be a `content:` URI with
      * an authority; the type is the declared one (the item's, else the intent's) and must be an
-     * image or a video; the same URI twice is one item. A refusal never repeats the URI.
+     * image or a video, or be left open ([UNDECIDED]) for the provider to say later; the same URI
+     * twice is one item. A refusal never repeats the URI.
      */
     fun parse(intent: IntentSnapshot, maxItems: Int = MAX_ITEMS): ParsedShare {
         if (intent.action != ACTION_SEND && intent.action != ACTION_SEND_MULTIPLE) {
@@ -71,6 +92,7 @@ object ShareIntake {
         if (all.isEmpty()) return ParsedShare(emptyList(), emptyList(), 0, ShareRefusal.Empty)
 
         val items = ArrayList<IncomingMedia>()
+        val unsupported = ArrayList<IncomingMedia>()
         val refused = ArrayList<RefusedMedia>()
         val seen = HashSet<String>()
         var leftOut = 0
@@ -79,6 +101,7 @@ object ShareIntake {
             val reason = when {
                 uri.isNullOrEmpty() -> ItemRefusal.NoUri
                 !isContentUri(uri) -> ItemRefusal.NotContentUri
+                isOwnContent(uri, intent.ownPackage) -> ItemRefusal.OwnContent
                 !seen.add(uri) -> ItemRefusal.Duplicate
                 else -> null
             }
@@ -89,18 +112,84 @@ object ShareIntake {
             val type = mediaType(stream.type ?: intent.type)
             if (type is TypeCheck.Refused) {
                 refused += RefusedMedia(index, type.reason)
+                if (type.reason == ItemRefusal.NotMedia && unsupported.size < maxItems) unsupported += IncomingMedia(index, uri!!, type.declared)
             } else if (items.size >= maxItems) {
                 leftOut++
             } else {
                 items += IncomingMedia(index, uri!!, (type as TypeCheck.Media).type)
             }
         }
-        return ParsedShare(items, refused, leftOut, null)
+        return ParsedShare(items, refused, leftOut, null, unsupported)
     }
 
     private sealed class TypeCheck {
         class Media(val type: String) : TypeCheck()
-        class Refused(val reason: ItemRefusal) : TypeCheck()
+        class Refused(val reason: ItemRefusal, val declared: String = "") : TypeCheck()
+    }
+
+    /**
+     * Whether [uri]'s authority is one of this app's: the package name or the package name and a
+     * dot and more, whatever the case, user info or port (the providers the app and its libraries
+     * declare are all named that way). Android looks a provider up by the decoded authority, so an
+     * authority is looked at as written and at every stage of percent-decoding (an encoded dot,
+     * letter, at sign or colon, even encoded twice, names the same provider); one that is still
+     * changing after [MAX_DECODES] stages is refused.
+     */
+    fun isOwnContent(uri: String, ownPackage: String): Boolean {
+        if (ownPackage.isEmpty()) return false
+        val scheme = SCHEME.find(uri)?.value ?: return false
+        return isOwnAuthority(authorityOf(uri.substring(scheme.length)), ownPackage)
+    }
+
+    /**
+     * [isOwnContent] for an authority already cut out of an address, such as the one Android's own
+     * parse of it gives: the last gate in front of the provider reads the address that way too.
+     */
+    fun isOwnAuthority(authority: String?, ownPackage: String): Boolean {
+        if (authority == null || ownPackage.isEmpty()) return false
+        val own = ownPackage.lowercase()
+        var current = authorityOf(authority)
+        repeat(MAX_DECODES + 1) {
+            if (readings(current).any { names(it, own) }) return true
+            val decoded = authorityOf(percentDecoded(current))
+            if (decoded == current) return false
+            current = decoded
+        }
+        return true
+    }
+
+    /** Whether the host of [authority] (past user info, before a port) is [own] or one of its dotted children. */
+    private fun names(authority: String, own: String): Boolean {
+        val host = authority.substringAfterLast('@').substringBefore(':').lowercase()
+        return host == own || host.startsWith("$own.")
+    }
+
+    /** The authority as a parser that ends it at a slash reads it, and as one that also ends it at a backslash does. */
+    private fun readings(authority: String): List<String> = listOf(authority, authority.substringBefore('\\'))
+
+    private const val MAX_DECODES = 4
+
+    private fun authorityOf(afterScheme: String): String =
+        afterScheme.removePrefix("//").takeWhile { it != '/' && it != '?' && it != '#' }
+
+    /** [text] with every well-formed `%XX` read as one byte of UTF-8; a malformed escape stays as it is. */
+    private fun percentDecoded(text: String): String {
+        if ('%' !in text) return text
+        val out = java.io.ByteArrayOutputStream()
+        var i = 0
+        while (i < text.length) {
+            val c = text[i]
+            val hi = if (c == '%' && i + 2 < text.length) Character.digit(text[i + 1], 16) else -1
+            val lo = if (hi >= 0) Character.digit(text[i + 2], 16) else -1
+            if (hi >= 0 && lo >= 0) {
+                out.write(hi * 16 + lo)
+                i += 3
+            } else {
+                out.write(c.toString().toByteArray(Charsets.UTF_8))
+                i += 1
+            }
+        }
+        return String(out.toByteArray(), Charsets.UTF_8)
     }
 
     private fun isContentUri(uri: String): Boolean {
@@ -113,11 +202,44 @@ object ShareIntake {
     }
 
     private fun mediaType(declared: String?): TypeCheck {
-        val type = declared?.substringBefore(';')?.trim()?.lowercase()
-        val match = type?.let { TYPE.matchEntire(it) } ?: return TypeCheck.Refused(ItemRefusal.TypeUnknown)
+        val type = declared?.substringBefore(';')?.trim()?.lowercase() ?: return TypeCheck.Media(UNDECIDED)
+        if (type == UNDECIDED) return TypeCheck.Media(UNDECIDED)
+        val match = TYPE.matchEntire(type) ?: return TypeCheck.Refused(ItemRefusal.TypeUnknown)
         return when (match.groupValues[1]) {
             "image", "video" -> TypeCheck.Media(type)
-            else -> TypeCheck.Refused(ItemRefusal.NotMedia)
+            else -> TypeCheck.Refused(ItemRefusal.NotMedia, type)
+        }
+    }
+
+    /** Whether [type] names a whole family of types (any subtype, or every type) and not one type. */
+    fun isOpen(type: String): Boolean = type.substringAfter('/', "") == "*"
+
+    /**
+     * The image or video type [providerType] names, for an item whose declared type was left open;
+     * null when the provider says something else (a PDF, audio), says nothing, or names only a
+     * family. The result is always one concrete type.
+     */
+    fun mediaTypeOf(providerType: String?): String? =
+        (mediaType(providerType ?: return null) as? TypeCheck.Media)?.type?.takeIf { !isOpen(it) }
+
+    /** What an item whose declared type is [declared] is, once the provider says [providerType]. */
+    sealed class Resolved {
+        /** A picture or a video; [type] is empty when it is one but no concrete type is known. */
+        class Media(val type: String) : Resolved()
+        object NotMedia : Resolved()
+        object Unknown : Resolved()
+    }
+
+    fun resolve(declared: String, providerType: String?): Resolved {
+        if (!isOpen(declared)) return Resolved.Media(declared)
+        mediaTypeOf(providerType)?.let { return Resolved.Media(it) }
+        // The provider names a concrete type that is neither: it knows better than the sender.
+        val named = providerType?.substringBefore(';')?.trim()?.lowercase()
+        if (named != null && TYPE.matchEntire(named) != null && !isOpen(named)) return Resolved.NotMedia
+        // The provider names no type, or only a family: the sender's kind stands, and no type is made up.
+        return when (declared.substringBefore('/')) {
+            "image", "video" -> Resolved.Media("")
+            else -> Resolved.Unknown
         }
     }
 

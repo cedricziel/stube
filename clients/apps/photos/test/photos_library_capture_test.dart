@@ -353,16 +353,14 @@ void main() {
       done: () => find.text('Motion photo').evaluate().isNotEmpty,
     );
     expect(find.text('Motion photo'), findsOneWidget);
-    expect(
-      find.bySemanticsLabel('Motion photo, still image only'),
-      findsOneWidget,
-    );
+    expect(find.text('Play motion'), findsOneWidget);
     await tester.tap(find.byTooltip('Next photo'));
     await settleOrFail(
       tester,
       what: 'the selected Library preview',
       done: () => find.text('Photo 3 of 7').evaluate().isNotEmpty,
     );
+    expect(find.text('Play motion'), findsNothing);
     expect(find.text('Motion photo'), findsNothing);
     expect(find.text('Still preview'), findsOneWidget);
     expectSyntheticAndQuiet(tester, fixture);

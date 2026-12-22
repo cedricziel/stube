@@ -327,10 +327,38 @@ sealed class StageOutcome {
 /// The share was eligible and went to staging.
 final class Staged extends StageOutcome {
   /// The staged share.
-  const Staged(this.share);
+  const Staged(
+    this.share, {
+    this.unsupported = const [],
+    this.unidentified = const [],
+    this.unreadable = const [],
+    this.noSpace = const [],
+    this.overSize = const [],
+    this.pastCap = 0,
+  });
 
   /// What confirmation takes.
   final StagedShare share;
+
+  /// The names of the items that are not a photo or video and were left out.
+  final List<String> unsupported;
+
+  /// The names of the items the provider said nothing of the type of, left out without claiming
+  /// anything about them.
+  final List<String> unidentified;
+
+  /// The names of the items that could not be read; an item the intent named no address for is
+  /// called "Unnamed item".
+  final List<String> unreadable;
+
+  /// The names of the items left out because the phone has no room for them.
+  final List<String> noSpace;
+
+  /// The names of the items left out because one share may not hold more bytes.
+  final List<String> overSize;
+
+  /// How many items the platform cut at its own cap before any was described.
+  final int pastCap;
 
   /// What staging did.
   ShareStaged get result => share.result;

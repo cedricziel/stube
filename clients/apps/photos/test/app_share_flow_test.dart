@@ -10,6 +10,7 @@ import 'dart:io';
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/testing.dart' show MockClient;
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/account_selection.dart';
 import 'package:photos/app_root.dart' show AppRoot;
@@ -201,19 +202,28 @@ void main() {
     await elapse(tester);
   }
 
-  Future<void> arrange(WidgetTester tester) async {
+  // [tokenClient] answers the accounts' token requests; [expired] signs them in with an access
+  // token that is already over, as after a cold start: the first use of it refreshes.
+  Future<void> arrange(
+    WidgetTester tester, {
+    http.Client? tokenClient,
+    bool expired = false,
+  }) async {
     platform(TargetPlatform.android);
     phone = (await tester.runAsync(Phone.create))!;
     addTearDown(phone.dispose);
     final accounts = (await tester.runAsync(() async {
       final second = serverAt(_secondServer, name: 'Second server');
       final servers = [serverAt(home, name: 'Home server'), second];
-      final manager = phone.sessions();
+      final manager = phone.sessions(tokenClient: tokenClient);
+      final lifetime = expired ? Duration.zero : const Duration(hours: 1);
       await phone.accounts.create(recursive: true);
       await FileServerStorage(File('${phone.root.path}/servers.json'))
           .save(servers);
-      final a =
-          (await manager.adopt(servers.first, signedIn())) as SessionAdopted;
+      final a = (await manager.adopt(
+        servers.first,
+        signedIn(lifetime: lifetime),
+      )) as SessionAdopted;
       final b = (await manager.adopt(
         second,
         signedIn(
@@ -221,6 +231,7 @@ void main() {
           name: 'Bea',
           refresh: 'refresh-bea',
           sid: 'session-bea',
+          lifetime: lifetime,
         ),
       )) as SessionAdopted;
       phone.accountsSelectionFile.writeAsStringSync(
@@ -391,6 +402,57 @@ void main() {
         );
         expect(wire.log.every((r) => r.auth), isTrue);
         expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'a type that is only a family never reaches the server as a media type',
+      (tester) async {
+        await arrange(tester);
+        await start(tester, armed: setup());
+        // What a platform may hand on: a whole family, nothing, and one concrete type.
+        bridge
+          ..types[0] = 'image/*'
+          ..types[1] = ''
+          ..types[2] = 'image/png';
+
+        // Different bytes for each, so none is a copy of another.
+        bridge
+          ..items = 3
+          ..declared[0] = 40
+          ..declared[1] = 41
+          ..declared[2] = 42
+          ..active = const NativeShare(shareId: 1, itemCount: 3);
+        bridge.controller.add(ShareArrived(bridge.active!));
+        await until(
+          tester,
+          () => confirm.evaluate().isNotEmpty,
+          'the confirmation sheet',
+        );
+        await addAndWait(tester);
+        await until(
+          tester,
+          () => wire.fileBodies.length >= 3,
+          'the three files to be created',
+        );
+
+        final byName = {
+          for (final b in wire.fileBodies) b['name']: b['media_type'],
+        };
+        expect(byName.length, 3);
+        expect(
+          byName.values,
+          unorderedEquals(<Object?>[null, null, 'image/png']),
+          reason: 'no wildcard and no empty type is sent; the server decides by name',
+        );
+        expect(
+          wire.fileBodies.any(
+            (b) =>
+                b.containsKey('media_type') &&
+                '${b['media_type']}'.contains('*'),
+          ),
+          isFalse,
+        );
       },
     );
 
@@ -1617,6 +1679,44 @@ void main() {
         },
       );
 
+      testWidgets(
+        'a cold start whose token is refreshed after the first look: the share is shown, with no other trigger',
+        (tester) async {
+          final refreshing = Completer<void>();
+          await arrange(
+            tester,
+            expired: true,
+            tokenClient: MockClient((_) async {
+              await refreshing.future;
+              // The household is known once the refresh answered.
+              bindingGone = false;
+              return http.Response(
+                jsonEncode({
+                  'access_token': 'refreshed-token',
+                  'refresh_token': 'rotated-token',
+                  'expires_in': 3600,
+                }),
+                200,
+                headers: {'content-type': 'application/json'},
+              );
+            }),
+          );
+          bindingGone = true;
+          hold();
+          await start(tester, armed: setup());
+          await elapse(tester);
+          expect(confirm, findsNothing, reason: 'no household yet');
+
+          refreshing.complete();
+
+          await until(
+            tester,
+            () => confirm.evaluate().isNotEmpty,
+            'the sheet once the refresh gave the household',
+          );
+        },
+      );
+
       testWidgets('another account that shows is polled for itself', (
         tester,
       ) async {
@@ -1903,6 +2003,102 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('UNRELATED'), findsNothing);
         expect(confirm, findsNothing);
+      });
+    });
+
+    group('items that are not a photo or video', () {
+      testWidgets('the sheet says which were left out, apart from the cap', (
+        tester,
+      ) async {
+        await arrange(tester);
+        await start(tester, armed: setup());
+        bridge
+          ..names[1] = 'report.pdf'
+          ..leftOut[1] = 'not_media';
+
+        await openSheet(tester, items: 2);
+
+        expect(
+          find.text(
+            '1 item is not a photo or video and was left out: report.pdf',
+          ),
+          findsOneWidget,
+        );
+        expect(confirm, findsOneWidget);
+        expect(find.textContaining('over the limit'), findsNothing);
+      });
+
+      testWidgets(
+        'an item the provider says nothing of is not called a non-photo',
+        (tester) async {
+          await arrange(tester);
+          await start(tester, armed: setup());
+          bridge
+            ..names[1] = 'mystery'
+            ..leftOut[1] = 'type_unknown';
+
+          await openSheet(tester, items: 2);
+
+          expect(
+            find.text(
+              '1 item could not be identified and was left out: mystery',
+            ),
+            findsOneWidget,
+          );
+          expect(find.textContaining('not a photo or video'), findsNothing);
+        },
+      );
+    });
+
+    group('what the platform cut and what could not be copied', () {
+      testWidgets(
+        'the sheet counts the platform\'s cut with the staging cap\'s',
+        (tester) async {
+          await arrange(tester);
+          await start(
+            tester,
+            armed: setup(bounds: const StagingBounds(maxItems: 3)),
+          );
+          bridge
+            ..items = 5
+            ..declared.addAll({0: 40, 1: 41, 2: 42, 3: 43, 4: 44})
+            ..active = const NativeShare(shareId: 1, itemCount: 5, leftOut: 20);
+          bridge.controller.add(ShareArrived(bridge.active!));
+          await until(tester, () => confirm.evaluate().isNotEmpty, 'the sheet');
+
+          expect(
+            find.text(
+              '22 more items are over the limit for one share and were left out.',
+            ),
+            findsOneWidget,
+          );
+        },
+      );
+
+      testWidgets('an item that could not be read or had no room is named', (
+        tester,
+      ) async {
+        await arrange(tester);
+        await start(tester, armed: setup());
+        bridge
+          ..names[1] = 'broken.jpg'
+          ..names[2] = 'huge.mov'
+          ..onCopy = (index, directory, name) async => switch (index) {
+            1 => const NativeUnreadable('denied'),
+            2 => const NativeBudgetStop('no_space'),
+            _ => null,
+          };
+
+        await openSheet(tester, items: 3);
+
+        expect(
+          find.text('1 item could not be read and was left out: broken.jpg'),
+          findsOneWidget,
+        );
+        expect(
+          find.text('Not enough space on this phone for 1 item: huge.mov'),
+          findsOneWidget,
+        );
       });
     });
 

@@ -20,12 +20,37 @@ import java.io.File
  */
 
 /** What the content provider says about one shared item; the adapter is `ContentResolver` (4.2b). */
-data class ItemMetadata(val displayName: String?, val size: Long?)
+data class ItemMetadata(val displayName: String?, val size: Long?, val mediaType: String? = null)
 
-/** Asks the provider for an item's name and size. Called only through a permit. */
+/** Asks the provider for an item's name, size and type. Called only through a permit. */
 interface ShareDescriber {
     /** The metadata, or null when the provider could not say (a denied grant, a missing item). */
     fun describe(uri: String): ItemMetadata?
+}
+
+/**
+ * What a provider answers about an item, each question on its own: one that fails (a refused
+ * query, a type it will not give) does not take the answer to the other with it.
+ */
+object ItemDescription {
+    /** The name and size columns of the item's row. */
+    class Row(val displayName: String?, val size: Long?)
+
+    fun of(type: () -> String?, row: () -> Row?): ItemMetadata? {
+        val mediaType = attempt(type)
+        val columns = attempt(row)
+        return when {
+            columns != null -> ItemMetadata(columns.displayName, columns.size, mediaType)
+            mediaType != null -> ItemMetadata(null, null, mediaType)
+            else -> null
+        }
+    }
+
+    private fun <T> attempt(read: () -> T?): T? = try {
+        read()
+    } catch (e: Exception) {
+        null
+    }
 }
 
 sealed class ChannelReply {
@@ -43,12 +68,12 @@ class ShareChannel(
     private val roots: () -> List<File>,
     private val notify: (method: String, args: Map<String, Any?>) -> Unit,
     private val describeOpener: java.util.concurrent.Executor = ShareWorkers.describes,
-) {
+) : ShareSink {
     /**
      * A new intent arrived. A share is held (and announced if it became the active one) or refused
      * with a reason; an intent that is not a share (the launcher's) is ignored.
      */
-    fun onIntent(intent: IntentSnapshot) {
+    override fun onIntent(intent: IntentSnapshot) {
         val parsed = ShareIntake.parse(intent)
         if (parsed.refusal == ShareRefusal.UnsupportedAction) return
         parsed.refusal?.let {
@@ -105,23 +130,40 @@ class ShareChannel(
         val permit = holder.permitOf(id) ?: return ChannelReply.Error("not_eligible")
         val share = holder.active?.takeIf { it.id == id } ?: return ChannelReply.Error("not_active")
         val items = ArrayList<Map<String, Any?>>()
-        for (item in share.parsed.items) {
+        // The items to copy and the ones left out by their declared type, in the order of the share:
+        // the person is told what was left out, by name.
+        val all = (share.parsed.items.map { it to false } + share.parsed.unsupported.map { it to true })
+            .sortedBy { it.first.index }
+        for ((item, unsupported) in all) {
             // Asked before every query and again once it returns: a share that was cancelled or
             // finished meanwhile is asked nothing more, and what a held query said is dropped.
             if (!live(id, permit)) return ChannelReply.Error("cancelled")
-            val uri = permit.uriFor(id, item.index) ?: return ChannelReply.Error("not_eligible")
+            val uri = (if (unsupported) permit.unsupportedUriFor(id, item.index) else permit.uriFor(id, item.index))
+                ?: return ChannelReply.Error("not_eligible")
             val meta = when (val read = readMetadata(permit, uri)) {
                 is Read.Meta -> read.value
                 Read.Cancelled -> return ChannelReply.Error("cancelled")
                 Read.Busy -> return ChannelReply.Error("busy")
             }
             if (!live(id, permit)) return ChannelReply.Error("cancelled")
+            // A selection of mixed kinds declares a whole family (the wildcard of every type, or
+            // `image/*`): the provider's own type says what this item is. Only a concrete type is
+            // handed on; where none is known the item is still a picture or a video, with no type.
+            val resolved = if (unsupported) ShareIntake.Resolved.NotMedia else ShareIntake.resolve(item.type, meta?.mediaType)
+            val type = (resolved as? ShareIntake.Resolved.Media)?.type
+            // Left out: what the sender or the provider says is not a picture or a video ("not_media"),
+            // or what nothing says anything about ("type_unknown": nothing is claimed).
+            val leftOut = when (resolved) {
+                is ShareIntake.Resolved.Media -> null
+                ShareIntake.Resolved.NotMedia -> "not_media"
+                ShareIntake.Resolved.Unknown -> "type_unknown"
+            }
             items += mapOf(
                 "index" to item.index,
                 "displayName" to ShareIntake.sanitizedName(meta?.displayName),
-                "mediaType" to item.type,
+                "mediaType" to (type ?: if (unsupported) item.type else ""),
                 "size" to (meta?.size?.takeIf { it >= 0 } ?: -1L),
-            )
+            ) + (if (leftOut == null) emptyMap() else mapOf("leftOut" to leftOut))
         }
         return ChannelReply.Ok(items)
     }

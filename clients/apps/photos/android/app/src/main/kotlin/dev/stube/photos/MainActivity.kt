@@ -3,10 +3,9 @@ package dev.stube.photos
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 
-// The share intake is not wired in yet (photos-share-import 4.2, ACTIVATION FOLLOW-UP): no
-// `ShareIntakePlugin` registration and no `onCreate` / `onNewIntent` hook, so an explicit SEND
-// intent is neither consumed nor retained. The hooks to re-add at final activation are recorded as
-// data in test/android_main_activity_registrations_test.dart.
+// A share does not arrive here: ShareReceiverActivity takes it (photos-share-import 4.2, design D8)
+// and only brings this activity's task to the front, as the launcher does. A share held by the
+// process is found by the share intake plugin as soon as an engine attaches it.
 class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -14,5 +13,6 @@ class MainActivity : FlutterActivity() {
         flutterEngine.plugins.add(PhotoSavePlugin())
         flutterEngine.plugins.add(StagingSpacePlugin())
         flutterEngine.plugins.add(DeviceConditionsPlugin())
+        flutterEngine.plugins.add(ShareIntakePlugin())
     }
 }

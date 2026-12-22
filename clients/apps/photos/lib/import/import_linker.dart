@@ -184,8 +184,8 @@ final class _Run {
       children = await allChildren(files, folder);
     } on RemoteAccessDenied {
       return _hold('access');
-    } on RemoteFailure {
-      return _retry('unavailable');
+    } on RemoteFailure catch (failure) {
+      return _unreachable(failure);
     } on ListingIncomplete {
       // Names that are not all known cannot be avoided: nothing is renamed or
       // sent on a partial listing.
@@ -278,8 +278,11 @@ final class _Run {
       children = await allChildren(files, oldParent);
     } on RemoteAccessDenied {
       return _hold('unconfirmed');
-    } on RemoteFailure {
-      return _hold('unconfirmed');
+    } on RemoteFailure catch (failure) {
+      // A refusal for pace says nothing of the folder: ask again.
+      return failure.kind == RemoteFailureKind.rateLimited
+          ? _unreachable(failure)
+          : _hold('unconfirmed');
     } on ListingIncomplete {
       return _hold('unconfirmed');
     }
@@ -335,8 +338,8 @@ final class _Run {
       node = await files.node(conflict.existing);
     } on RemoteAccessDenied {
       return _hold('existing_unreadable');
-    } on RemoteFailure {
-      return _retry('unavailable');
+    } on RemoteFailure catch (failure) {
+      return _unreachable(failure);
     }
     if (node != null && !node.isFolder && node.blake3 == blake3) {
       // The bytes are the item's, but the name was taken in the folder this
@@ -405,8 +408,8 @@ final class _Run {
       children = await allChildren(files, folder);
     } on RemoteAccessDenied {
       return _hold('access');
-    } on RemoteFailure {
-      return _retry('unavailable');
+    } on RemoteFailure catch (failure) {
+      return _unreachable(failure);
     } on ListingIncomplete {
       return _hold('unconfirmed');
     }
@@ -446,6 +449,18 @@ final class _Run {
         ? LinkOutcome(LinkResult.held, reason: reason)
         : _stale;
   }
+
+  // A server that could not be asked: a refusal for pace waits as long as the server says and is
+  // not a failed attempt of the item; anything else backs off.
+  Future<LinkOutcome> _unreachable(RemoteFailure failure) =>
+      failure.kind == RemoteFailureKind.rateLimited
+      ? _apply(
+          StepRetry(
+            ImportQueue.rateLimited,
+            failure.retryAfter ?? const Duration(seconds: 1),
+          ),
+        )
+      : _retry('unavailable');
 
   Future<LinkOutcome> _retry(String reason) =>
       _apply(StepRetry(reason, backoff(item.attempts, jitter: linker._jitter)));

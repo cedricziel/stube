@@ -214,6 +214,9 @@ final class AlbumAdder {
     var claim = await _claim(itemId, identity, wake: wake);
     if (claim.kind != SendClaimKind.go) return _refused(claim);
     var row = claim.item!;
+    // Whether the item was tried or parked before this call: the asset's arrival clears its
+    // attempts and reason, but the list is read again for it all the same.
+    final retried = row.attempts > 0 || row.reason != null;
     // Past the deadline nothing is asked and nothing is added.
     if (_expired(row)) return _end(row, identity);
     if (row.state == 'waiting_asset') {
@@ -230,7 +233,7 @@ final class AlbumAdder {
       if (claim.kind != SendClaimKind.go) return _refused(claim);
       row = claim.item!;
     }
-    final guarded = await _guard(row, identity, run);
+    final guarded = await _guard(row, identity, run, retried: retried);
     if (guarded.outcome != null) return guarded.outcome!;
     // The list was read some time ago: the album, the consent, the item, its
     // keys, its asset, its waits and the holds are decided again, in one
@@ -254,8 +257,9 @@ final class AlbumAdder {
   Future<({AlbumOutcome? outcome, AlbumConsent consent})> _guard(
     ImportItemRow row,
     AlbumIdentity identity,
-    AlbumRun? run,
-  ) async {
+    AlbumRun? run, {
+    required bool retried,
+  }) async {
     final owner = await queue.batch(row.batchId);
     if (owner == null) {
       return (
@@ -272,9 +276,10 @@ final class AlbumAdder {
       );
     }
     final consent = AlbumConsent.of(owner);
-    // A retry of an item reads the list again: rights may have changed while
-    // it waited. Only first adds of a run share one verdict.
-    final kept = row.attempts == 0 ? run?._verdicts[consent] : null;
+    // A retry of an item reads the list again: rights may have changed while it waited, after a
+    // refusal for pace (which is no failed attempt) or for its asset included. Only first adds of
+    // a run share one verdict.
+    final kept = retried ? null : run?._verdicts[consent];
     if (kept == null && !_current(identity)) {
       return (outcome: const AlbumOutcome(AlbumResult.stale), consent: consent);
     }
@@ -364,8 +369,15 @@ final class AlbumAdder {
       found = await library.lookup([hash]);
     } on RemoteAccessDenied {
       return _hold(row, identity, 'access');
-    } on RemoteFailure {
-      return _retry(row, identity, 'unavailable');
+    } on RemoteFailure catch (failure) {
+      return failure.kind == RemoteFailureKind.rateLimited
+          ? _retry(
+              row,
+              identity,
+              ImportQueue.rateLimited,
+              after: failure.retryAfter ?? const Duration(seconds: 1),
+            )
+          : _retry(row, identity, 'unavailable');
     }
     // The answer comes after the time the request took: an asset that shows up
     // past the deadline is not added.

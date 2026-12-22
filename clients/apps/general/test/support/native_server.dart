@@ -36,6 +36,9 @@ class NativeServer extends http.BaseClient {
   int? sessionStatus;
   final creates = <({String? key, Map<String, dynamic> body})>[];
   int? infoStatus;
+
+  /// How the server answers a request for a video or a motion clip.
+  int clipStatus = 200;
   String assetKind = 'photo';
   Completer<void>? holdInfo;
   String? sourceFile;
@@ -96,6 +99,7 @@ class NativeServer extends http.BaseClient {
 
   List<int>? preview;
   int originalStatus = 200;
+  int thumbnailStatus = 200;
   int? previewStatus;
   bool hidden = false;
 
@@ -302,7 +306,7 @@ class NativeServer extends http.BaseClient {
               'archived': false,
               'favourite': false,
               'has_motion': motionPhoto,
-              'kind': 'photo',
+              'kind': assetKind,
               'taken_local': '2026-01-01T00:00:00',
               'thumb_v': 'v1',
             },
@@ -319,7 +323,7 @@ class NativeServer extends http.BaseClient {
               'id': photosAsset,
               'title': 'Garden',
               'type': 'photos/asset',
-              'mime': 'image/jpeg',
+              'mime': assetKind == 'video' ? 'video/mp4' : 'image/jpeg',
               'deep_link': '/photos',
               'icon': 'photo',
               'score': 1.0,
@@ -385,9 +389,9 @@ class NativeServer extends http.BaseClient {
             {
               'archived': false,
               'favourite': false,
-              'has_motion': false,
+              'has_motion': motionPhoto,
               'id': id,
-              'kind': 'photo',
+              'kind': assetKind,
               'taken_local': '2026-07-05T10:00:00',
               'thumb_v': 'v1',
             },
@@ -410,7 +414,7 @@ class NativeServer extends http.BaseClient {
         'revision': 1,
         'media_type': 'image/jpeg',
         'state': 'ready',
-        'has_motion': false,
+        'has_motion': motionPhoto,
         'taken_local': '2026-07-05 9:17:00.0',
         'taken_at': '2026-07-05T07:17:00Z',
         'camera': {'make': 'Example', 'model': 'Lens 2'},
@@ -424,6 +428,16 @@ class NativeServer extends http.BaseClient {
         },
       }, request);
     }
+    if (path == '$asset/motion' ||
+        (path == '$asset/original' && assetKind == 'video')) {
+      if (clipStatus != 200) return _problem(clipStatus, request);
+      return http.StreamedResponse(
+        Stream.value([0]),
+        200,
+        request: request,
+        headers: {'content-type': 'video/mp4'},
+      );
+    }
     if (photo != null &&
         (path.endsWith('/thumbnail/thumb') ||
             path == '$asset/thumbnail/preview' ||
@@ -433,6 +447,9 @@ class NativeServer extends http.BaseClient {
       }
       if (path == '$asset/original' && originalStatus != 200) {
         return _problem(originalStatus, request);
+      }
+      if (path.endsWith('/thumbnail/thumb') && thumbnailStatus != 200) {
+        return _problem(thumbnailStatus, request);
       }
       return http.StreamedResponse(
         Stream.value(photo),

@@ -1,6 +1,6 @@
 //! Reindex runs (search-and-activity D4).
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -9,6 +9,7 @@ use serde_json::json;
 use stube_sdk::events::NewEvent;
 use stube_sdk::jobs::{EnqueueRequest, JobCtx, JobHandler, JobKind, JobOutcome, Jobs};
 use stube_sdk::problem::{CoreProblem, Problem};
+use stube_sdk::search::DocumentSource;
 use stube_sdk::{BoxFuture, Contributions, GlobalId, HouseholdId, Principal, TxScope, TxSource};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -243,6 +244,14 @@ impl SearchService {
             }
             return Err("reindex run is missing or not runnable".to_owned());
         };
+        // Modules whose documents this run does not page to the end; the final delete
+        // leaves them alone, even if they are on again by then.
+        let mut unpaged: BTreeSet<String> = self
+            .disabled_modules(&mut tx)
+            .await
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .collect();
         tx.commit().await.map_err(|error| format!("{error:?}"))?;
 
         let enabled = self
@@ -250,49 +259,26 @@ impl SearchService {
             .enabled_set(household)
             .await
             .map_err(|problem| format!("{problem:?}"))?;
-        let sources: BTreeMap<_, _> = self
-            .document_sources
-            .iter()
-            .filter(|(source_kind, _)| {
-                kind.as_deref()
-                    .is_none_or(|selected| selected == source_kind.as_str())
-                    && source_kind
-                        .split_once('/')
-                        .is_some_and(|(module, _)| enabled.contains(module))
-            })
-            .map(|(source_kind, source)| (source_kind.clone(), Arc::clone(source)))
-            .collect();
+        let mut sources = BTreeMap::new();
+        for (source_kind, source) in &self.document_sources {
+            if kind
+                .as_deref()
+                .is_some_and(|selected| selected != source_kind)
+            {
+                continue;
+            }
+            if enabled.contains(module_of(source_kind)) {
+                sources.insert(source_kind.clone(), Arc::clone(source));
+            } else {
+                unpaged.insert(module_of(source_kind).to_owned());
+            }
+        }
         for (source_kind, source) in sources {
-            let mut cursor = None;
-            let mut seen_cursors = HashSet::new();
-            loop {
-                let page = source
-                    .page(&scope, cursor.clone())
-                    .await
-                    .map_err(|problem| format!("source {source_kind} failed: {problem:?}"))?;
-                if !page.documents.is_empty() {
-                    let mut tx = self
-                        .tx_source
-                        .begin(&scope)
-                        .await
-                        .map_err(|p| format!("{p:?}"))?;
-                    for document in page.documents {
-                        let document_kind =
-                            format!("{}/{}", document.id.module(), document.id.type_name());
-                        if document_kind != source_kind {
-                            return Err(format!("source {source_kind} returned {document_kind}"));
-                        }
-                        self.submit(&mut tx, document, true)
-                            .await
-                            .map_err(|error| error.to_string())?;
-                    }
-                    tx.commit().await.map_err(|error| format!("{error:?}"))?;
-                }
-                let Some(next) = page.next_cursor else { break };
-                if !seen_cursors.insert(next.clone()) {
-                    return Err(format!("source {source_kind} repeated its cursor"));
-                }
-                cursor = Some(next);
+            if !self
+                .page_source(&scope, &source_kind, source.as_ref())
+                .await?
+            {
+                unpaged.insert(module_of(&source_kind).to_owned());
             }
         }
 
@@ -303,8 +289,103 @@ impl SearchService {
                 Progress::Failed => return Err("one or more search rows failed".to_owned()),
             }
         }
-        self.finish_reindex(ctx, household, run_id, generation, kind.as_deref())
+        self.finish_reindex(ctx, household, run_id, generation, kind.as_deref(), unpaged)
             .await
+    }
+
+    /// Pages `source` and queues its documents. `false` when its module was turned
+    /// off, or its choice written, before the last page was queued.
+    async fn page_source(
+        &self,
+        scope: &TxScope,
+        source_kind: &str,
+        source: &dyn DocumentSource,
+    ) -> Result<bool, String> {
+        let module = module_of(source_kind);
+        let mut cursor = None;
+        let mut seen_cursors = HashSet::new();
+        loop {
+            let written = self.choice_written(scope, module).await?;
+            let page = source
+                .page(scope, cursor.clone())
+                .await
+                .map_err(|problem| format!("source {source_kind} failed: {problem:?}"))?;
+            let mut tx = self
+                .tx_source
+                .begin(scope)
+                .await
+                .map_err(|p| format!("{p:?}"))?;
+            if !self
+                .hold_unchanged(&mut tx, module, written.as_deref())
+                .await?
+            {
+                return Ok(false);
+            }
+            for document in page.documents {
+                let document_kind = format!("{}/{}", document.id.module(), document.id.type_name());
+                if document_kind != source_kind {
+                    return Err(format!("source {source_kind} returned {document_kind}"));
+                }
+                self.submit(&mut tx, document, true)
+                    .await
+                    .map_err(|error| error.to_string())?;
+            }
+            tx.commit().await.map_err(|error| format!("{error:?}"))?;
+            let Some(next) = page.next_cursor else {
+                return Ok(true);
+            };
+            if !seen_cursors.insert(next.clone()) {
+                return Err(format!("source {source_kind} repeated its cursor"));
+            }
+            cursor = Some(next);
+        }
+    }
+
+    /// When the household last wrote its choice for `module`, if it ever did.
+    async fn choice_written(
+        &self,
+        scope: &TxScope,
+        module: &str,
+    ) -> Result<Option<String>, String> {
+        let mut tx = self
+            .tx_source
+            .begin(scope)
+            .await
+            .map_err(|p| format!("{p:?}"))?;
+        let written = written_at(&mut tx, module).await?;
+        tx.commit().await.map_err(|error| format!("{error:?}"))?;
+        Ok(written)
+    }
+
+    /// Whether `module` is still on and its choice untouched since `written`, holding
+    /// it so until `tx` ends. A module purge does not wait for this core job, so a
+    /// page it read may be from before a purge; a purge needs the module turned off,
+    /// which writes the choice.
+    async fn hold_unchanged(
+        &self,
+        tx: &mut stube_sdk::HouseholdTx,
+        module: &str,
+        written: Option<&str>,
+    ) -> Result<bool, String> {
+        let unchanged = async |tx: &mut stube_sdk::HouseholdTx| {
+            let disabled = self
+                .disabled_modules(tx)
+                .await
+                .map_err(|error| error.to_string())?;
+            Ok::<_, String>(
+                !disabled.iter().any(|candidate| candidate == module)
+                    && written_at(tx, module).await?.as_deref() == written,
+            )
+        };
+        // Read before locking: a purge holds the lock for as long as it deletes.
+        if !unchanged(tx).await? {
+            return Ok(false);
+        }
+        let household = tx.household();
+        stube_jobs::lock_shared(tx.conn(), household, module)
+            .await
+            .map_err(|error| error.to_string())?;
+        unchanged(tx).await
     }
 
     async fn fail_reindex(&self, ctx: &JobCtx, run_id: Uuid) -> Result<(), String> {
@@ -333,6 +414,7 @@ impl SearchService {
         run_id: Uuid,
         generation: i64,
         kind: Option<&str>,
+        mut kept: BTreeSet<String>,
     ) -> Result<(), String> {
         let scope = ctx.scope().ok_or("reindex job has no household scope")?;
         let mut tx = self
@@ -370,12 +452,9 @@ impl SearchService {
                 apply_row(&mut tx, &row, current_generation, &language).await?;
             }
         }
+        kept.extend(disabled);
         if let Some(kind) = kind {
-            let module = kind.split_once('/').map_or(kind, |(module, _)| module);
-            if !disabled
-                .iter()
-                .any(|disabled_module| disabled_module == module)
-            {
+            if !kept.contains(module_of(kind)) {
                 sqlx::query(
                 "DELETE FROM core.search_documents WHERE household_id = $1 AND kind = $2 AND generation < $3",
             )
@@ -393,7 +472,7 @@ impl SearchService {
             )
             .bind(household)
             .bind(generation)
-            .bind(&disabled)
+            .bind(kept.into_iter().collect::<Vec<_>>())
             .execute(tx.conn())
             .await
             .map_err(|error| error.to_string())?;
@@ -447,6 +526,25 @@ struct ReindexJob(ApiHandle);
 #[derive(Deserialize)]
 struct RunPayload {
     run_id: Uuid,
+}
+
+fn module_of(kind: &str) -> &str {
+    kind.split_once('/').map_or(kind, |(module, _)| module)
+}
+
+async fn written_at(
+    tx: &mut stube_sdk::HouseholdTx,
+    module: &str,
+) -> Result<Option<String>, String> {
+    sqlx::query_scalar(
+        "SELECT updated_at::text FROM core.household_modules \
+         WHERE household_id = $1 AND module_id = $2",
+    )
+    .bind(tx.household())
+    .bind(module)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|error| error.to_string())
 }
 
 fn require_manager(principal: &Principal) -> Result<(), Problem> {
@@ -606,6 +704,7 @@ mod tests {
         source: Arc<TestSource>,
         service: Arc<SearchService>,
         handle: ApiHandle,
+        enabled: Arc<crate::testing::EnabledModules>,
     }
 
     impl Fixture {
@@ -644,6 +743,7 @@ mod tests {
                 EventType::new(REINDEX_COMPLETED).client_visible("manage"),
             );
             let handle = ApiHandle::default();
+            let enabled = Arc::new(crate::testing::EnabledModules::for_sources(&contributions));
             let mut kinds = KindRegistry::from_contributions(&contributions, |_| true);
             kinds.register(
                 stube_sdk::CORE_ID,
@@ -661,7 +761,7 @@ mod tests {
                     &SharedMetrics::default(),
                     &SearchConfig::default(),
                     Arc::new(crate::testing::Grants::allowing(&["manage"])),
-                    Arc::new(crate::testing::EnabledModules::for_sources(&contributions)),
+                    enabled.clone(),
                 )
                 .with_events(Arc::new(ModuleEvents::new(
                     stube_sdk::CORE_ID,
@@ -675,7 +775,72 @@ mod tests {
                 source,
                 service,
                 handle,
+                enabled,
             }
+        }
+
+        async fn household_tx(&self) -> HouseholdTx {
+            stube_db::ModuleTxSource::core(self.db.db().clone())
+                .begin(&TxScope::for_job(self.household, "test"))
+                .await
+                .unwrap()
+        }
+
+        /// Stores the household's choice for the module, as `PUT` does.
+        async fn choose(&self, enabled: bool) {
+            let mut tx = self.household_tx().await;
+            modules_store(&self.db)
+                .set(&mut tx, MODULE, enabled, None)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        }
+
+        /// Holds the lock the run's drain and final delete need, so a test can act
+        /// after the run paged and before it deletes.
+        async fn hold_index(&self) -> HouseholdTx {
+            let mut tx = self.household_tx().await;
+            sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+                .bind(format!("core.search-index:{}", self.household))
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            tx
+        }
+
+        /// Waits until something in this database waits for an advisory lock.
+        async fn blocked(&self) {
+            let waiting = async {
+                loop {
+                    let mut tx = self.db.db().instance_tx().await.unwrap();
+                    let waiters: i64 = sqlx::query_scalar(
+                        "SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database \
+                         WHERE d.datname = current_database() AND l.locktype = 'advisory' \
+                         AND NOT l.granted",
+                    )
+                    .fetch_one(tx.conn())
+                    .await
+                    .unwrap();
+                    tx.commit().await.unwrap();
+                    if waiters > 0 {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+            };
+            tokio::time::timeout(std::time::Duration::from_secs(20), waiting)
+                .await
+                .expect("the run never waited for the lock");
+        }
+
+        async fn pending(&self) -> i64 {
+            let mut tx = self.household_tx().await;
+            let count = sqlx::query_scalar("SELECT count(*) FROM core.search_pending")
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            count
         }
 
         fn admin(&self) -> Principal {
@@ -784,6 +949,17 @@ mod tests {
         }
     }
 
+    fn modules_store(db: &TestDb) -> stube_db::household_modules::HouseholdModulesStore {
+        stube_db::household_modules::HouseholdModulesStore::new(
+            db.db().clone(),
+            [stube_db::household_modules::ModuleAvailability {
+                id: MODULE.to_owned(),
+                default_enabled: true,
+                instance_enabled: true,
+            }],
+        )
+    }
+
     fn note(id: Uuid, revision: i64, title: &str) -> IndexDocument {
         let now = OffsetDateTime::now_utc();
         IndexDocument::new(
@@ -845,6 +1021,130 @@ mod tests {
             fixture.document(id).await,
             Some(("new during scan".to_owned(), 2))
         );
+    }
+
+    /// The purge does not wait for this core job, which may hold a page it read before.
+    #[tokio::test]
+    async fn a_page_read_before_a_module_purge_is_not_queued() {
+        let fixture = Fixture::new().await;
+        let id = Uuid::now_v7();
+        fixture.source.replace(vec![note(id, 1, "purged")]);
+        let gate = fixture.source.pause_first_page();
+        let run = fixture.start().await;
+        let purge = async {
+            gate.entered.wait().await;
+            fixture.choose(false).await;
+            let mut tx = fixture.household_tx().await;
+            crate::purge_module(&mut tx, MODULE).await.unwrap();
+            tx.commit().await.unwrap();
+            gate.release.wait().await;
+        };
+
+        let (outcome, ()) = tokio::join!(fixture.run(run), purge);
+
+        assert!(matches!(outcome, JobOutcome::Done));
+        assert_eq!(fixture.pending().await, 0);
+        assert_eq!(fixture.document(id).await, None);
+    }
+
+    #[tokio::test]
+    async fn a_page_read_before_a_purge_and_a_reenable_is_not_queued() {
+        let fixture = Fixture::new().await;
+        let id = Uuid::now_v7();
+        fixture.source.replace(vec![note(id, 1, "purged")]);
+        let gate = fixture.source.pause_first_page();
+        let run = fixture.start().await;
+        let purge = async {
+            gate.entered.wait().await;
+            fixture.choose(false).await;
+            let mut tx = fixture.household_tx().await;
+            crate::purge_module(&mut tx, MODULE).await.unwrap();
+            tx.commit().await.unwrap();
+            fixture.choose(true).await;
+            gate.release.wait().await;
+        };
+
+        let (outcome, ()) = tokio::join!(fixture.run(run), purge);
+
+        assert!(matches!(outcome, JobOutcome::Done));
+        assert_eq!(fixture.pending().await, 0);
+        assert_eq!(fixture.document(id).await, None);
+    }
+
+    /// The first read says the module is on; only the lock and the read after it see
+    /// the purge that was already running.
+    #[tokio::test]
+    async fn a_page_waits_for_a_running_purge_and_is_not_queued() {
+        let fixture = Fixture::new().await;
+        let id = Uuid::now_v7();
+        fixture.source.replace(vec![note(id, 1, "purged")]);
+        let run = fixture.start().await;
+        let mut purging = fixture.household_tx().await;
+        modules_store(&fixture.db)
+            .lock(&mut purging, MODULE)
+            .await
+            .unwrap();
+        let purge = async {
+            fixture.blocked().await;
+            modules_store(&fixture.db)
+                .set(&mut purging, MODULE, false, None)
+                .await
+                .unwrap();
+            crate::purge_module(&mut purging, MODULE).await.unwrap();
+            purging.commit().await.unwrap();
+        };
+
+        let (outcome, ()) = tokio::join!(fixture.run(run), purge);
+
+        assert!(matches!(outcome, JobOutcome::Done));
+        assert_eq!(fixture.pending().await, 0);
+    }
+
+    #[tokio::test]
+    async fn a_module_turned_off_and_on_during_a_page_keeps_its_documents() {
+        let fixture = Fixture::new().await;
+        let id = Uuid::now_v7();
+        fixture.seed(id, "still there").await;
+        fixture.source.replace(vec![note(id, 1, "still there")]);
+        let gate = fixture.source.pause_first_page();
+        let run = fixture.start().await;
+        let toggle = async {
+            gate.entered.wait().await;
+            fixture.choose(false).await;
+            let held = fixture.hold_index().await;
+            gate.release.wait().await;
+            fixture.blocked().await;
+            fixture.choose(true).await;
+            held.commit().await.unwrap();
+        };
+
+        let (outcome, ()) = tokio::join!(fixture.run(run), toggle);
+
+        assert!(matches!(outcome, JobOutcome::Done));
+        assert!(fixture.document(id).await.is_some());
+    }
+
+    #[tokio::test]
+    async fn a_module_off_at_the_start_and_turned_on_during_the_run_keeps_its_documents() {
+        let fixture = Fixture::new().await;
+        let id = Uuid::now_v7();
+        fixture.seed(id, "still there").await;
+        fixture.source.replace(vec![note(id, 1, "still there")]);
+        let run = fixture.start().await;
+        fixture.choose(false).await;
+        fixture.enabled.disable(MODULE);
+        let held = fixture.hold_index().await;
+        let toggle = async {
+            fixture.blocked().await;
+            fixture.choose(true).await;
+            fixture.enabled.enable(MODULE);
+            held.commit().await.unwrap();
+        };
+
+        let (outcome, ()) = tokio::join!(fixture.run(run), toggle);
+
+        assert!(matches!(outcome, JobOutcome::Done));
+        assert!(fixture.document(id).await.is_some());
     }
 
     #[tokio::test]
