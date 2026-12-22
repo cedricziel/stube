@@ -477,6 +477,31 @@ The app SHALL accept a web URL `<public_url>/app<deep_link>`, where `deep_link` 
 - **WHEN** a link's object belongs to household B while the app is in household A, and the API answers 404 `urn:stube:problem:not-found`
 - **THEN** the app shows "Not found in <A>" and offers to switch household when the account is a member of other households
 
+### Requirement: An album link opens in the native Photos tab
+
+While Hub has a native Photos tab, it SHALL open a canonical album address of the signed-in server, `<public_url>/app/photos/album/<global id>`, in that tab wherever it accepts an app address. Hub SHALL check the address without a request and SHALL never fetch it. Photos SHALL read the album as the signed-in account in the active household and SHALL decide access.
+
+#### Scenario: Address that is not a plain album link
+
+- **WHEN** an address has another origin, user information, a query, a fragment, an extra segment or an id that is not an album's, or Hub has no native Photos tab
+- **THEN** Hub SHALL handle it as any other link it does not host
+
+#### Scenario: Open an album link
+
+- **WHEN** a person opens the address of an album they own
+- **THEN** Hub SHALL select Photos and show that album, replacing an album or Search page already open there
+- **AND** Back to Albums SHALL show the album list, and leaving Albums SHALL show the Library
+
+#### Scenario: Album the account cannot read
+
+- **WHEN** Photos answers that the album is missing or denied
+- **THEN** Photos SHALL show "Not found", nothing about the album, and a way to the album list
+
+#### Scenario: Album link fails for now
+
+- **WHEN** Photos cannot answer
+- **THEN** Photos SHALL offer Retry, and a retry that succeeds SHALL show the album
+
 ### Requirement: The iOS private-use link opens an app tab or Files link
 
 On iOS, General SHALL accept `dev.stube.general:/open?url=<percent-encoded web URL>`, and nothing else on its private-use scheme, and SHALL open the decoded web URL as a pasted link is opened, so the signed-in server, the active household's manifest and its lookup decide whether it opens. The link SHALL never be fetched or used as a redirect, SHALL stay out of logs and messages, and SHALL share nothing with the claimed HTTPS sign-in callback.

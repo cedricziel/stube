@@ -53,6 +53,7 @@ class NativeServer extends http.BaseClient {
   String albumTitle = 'Hillside';
   int revision = 3;
   int? renameStatus;
+  int? albumStatus;
   int? deleteStatus;
   Completer<void>? holdDelete;
   int deletes = 0;
@@ -236,6 +237,7 @@ class NativeServer extends http.BaseClient {
           albumDescription = body['description'] as String? ?? albumDescription;
           revision++;
         }
+        if (albumStatus != null) return _problem(albumStatus!, request);
         return _json({
           'id': 'stube:photos:album:$albumUuid',
           'role': 'owner',
