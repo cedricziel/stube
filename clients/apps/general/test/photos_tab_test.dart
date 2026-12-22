@@ -855,11 +855,51 @@ void main() {
     expect(find.byType(StubeMediaTile), findsNothing);
   });
 
+  Future<void> findPhotos(
+    WidgetTester tester,
+    LogicalKeyboardKey modifier,
+  ) async {
+    await tester.sendKeyDownEvent(modifier);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.sendKeyUpEvent(modifier);
+    await idle(tester);
+  }
+
+  for (final modifier in [
+    LogicalKeyboardKey.controlLeft,
+    LogicalKeyboardKey.metaLeft,
+  ]) {
+    testWidgets('hub_library_find_${modifier.keyLabel}', (tester) async {
+      await open(tester, nativeModules: hubModulesFor(registry));
+      await openPhotos(tester);
+      expect(find.byTooltip('Search'), findsOneWidget);
+      await findPhotos(tester, modifier);
+      final field = tester.widget<EditableText>(find.byType(EditableText));
+      expect(field.focusNode.hasFocus, isTrue);
+      expect(field.controller.text, isEmpty);
+      expect(server.searches, isEmpty);
+      await tester.pageBack();
+      await idle(tester);
+      expect(find.byType(PhotosLibraryScreen), findsOneWidget);
+    });
+  }
+
+  testWidgets('hub_hidden_library_ignores_find', (tester) async {
+    await open(tester, nativeModules: hubModulesFor(registry));
+    await openPhotos(tester);
+    await openSettings(tester);
+    await findPhotos(tester, LogicalKeyboardKey.metaLeft);
+    expect(find.byType(PhotosSearchScreen), findsNothing);
+    expect(server.searches, isEmpty);
+  });
+
   testWidgets('unconfirmed_search_is_hidden', (tester) async {
     server.searchable = false;
     await open(tester, nativeModules: hubModulesFor(registry));
     await openPhotos(tester);
     expect(find.byTooltip('Search'), findsNothing);
+    await findPhotos(tester, LogicalKeyboardKey.controlLeft);
+    expect(find.byType(PhotosSearchScreen), findsNothing);
     expect(server.searches, isEmpty);
   });
 

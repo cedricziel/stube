@@ -187,32 +187,37 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
       onReauthenticate: _module.onSignInAgain,
     );
     final offer = _offer;
-    return Column(
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.end,
-          children: [
-            Flexible(
-              child: TextButton(
-                onPressed: _openAlbums,
-                child: const Text('Albums'),
+    return ListenableBuilder(
+      listenable: offer ?? _read,
+      child: library,
+      builder: (_, child) {
+        final shown = offer?.value == true;
+        return photoFindShortcuts(
+          onFind: shown ? () => unawaited(_openSearch(focusQuery: true)) : null,
+          child: Column(
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  Flexible(
+                    child: TextButton(
+                      onPressed: _openAlbums,
+                      child: const Text('Albums'),
+                    ),
+                  ),
+                  if (shown)
+                    IconButton(
+                      tooltip: 'Search',
+                      icon: const StubeIcon('search'),
+                      onPressed: _openSearch,
+                    ),
+                ],
               ),
-            ),
-            if (offer != null)
-              ValueListenableBuilder<bool>(
-                valueListenable: offer,
-                builder: (_, shown, _) => shown
-                    ? IconButton(
-                        tooltip: 'Search',
-                        icon: const StubeIcon('search'),
-                        onPressed: _openSearch,
-                      )
-                    : const SizedBox.shrink(),
-              ),
-          ],
-        ),
-        Expanded(child: library),
-      ],
+              Expanded(child: child!),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -305,7 +310,8 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
     _route = null;
   }
 
-  Future<void> _openSearch() async {
+  Future<void> _openSearch({bool focusQuery = false}) async {
+    if (ModalRoute.isCurrentOf(context) == false) return;
     final discovery = _module.discovery!;
     if (!_live ||
         _route != null ||
@@ -315,6 +321,7 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
     }
     final route = MaterialPageRoute<void>(
       builder: (_) => PhotosSearchScreen(
+        focusQueryOnOpen: focusQuery,
         accountKey: _session.record.accountId,
         identity: _identity,
         snapshot: () => discovery.snapshot,
