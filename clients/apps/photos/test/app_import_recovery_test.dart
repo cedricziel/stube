@@ -442,9 +442,11 @@ void main() {
             .writeAsBytesSync(const []);
 
         await start(tester);
-        await elapse(tester);
-
-        expect(left.existsSync(), isFalse);
+        await settleOrFail(
+          tester,
+          done: () => !left.existsSync(),
+          what: 'the leftover to be swept',
+        );
       },
     );
 
@@ -489,9 +491,11 @@ void main() {
         tester.binding.handleAppLifecycleStateChanged(
           AppLifecycleState.resumed,
         );
-        await elapse(tester);
-
-        expect(left.existsSync(), isFalse, reason: 'swept on the next look');
+        await settleOrFail(
+          tester,
+          done: () => !left.existsSync(),
+          what: 'the folder to be swept on the next look',
+        );
       },
     );
 
