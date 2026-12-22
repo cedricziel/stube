@@ -355,7 +355,9 @@ void main() {
       await start(tester);
       Map<String, String> withoutSelection() => {
         for (final e in phone.files().entries)
-          if (!e.key.endsWith('/selection.json')) e.key: e.value,
+          if (!e.key.endsWith('/selection.json') &&
+              !e.key.endsWith('/selection.lock'))
+            e.key: e.value,
       };
       final before = withoutSelection();
 
