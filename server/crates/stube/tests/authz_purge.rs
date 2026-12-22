@@ -424,11 +424,12 @@ fn the_shipped_core_removes_the_tuples_of_a_purged_module() {
             .any(|(_, subscriber)| subscriber.name == SUBSCRIBER
                 && subscriber.patterns == ["dev.stube.core.module.purged"])
     );
-    assert!(
-        contributions
-            .get::<JobKind>()
-            .any(|(_, job)| job.kind == KIND)
-    );
+    let (_, job) = contributions
+        .get::<JobKind>()
+        .find(|(_, job)| job.kind == KIND)
+        .unwrap();
+    // A purge is never dead-lettered (R69): the shares would stay for good.
+    assert_eq!(job.max_attempts, i32::MAX.unsigned_abs());
 }
 
 /// A `stube worker` on the default queue removes them too.
