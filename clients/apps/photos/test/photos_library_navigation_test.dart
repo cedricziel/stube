@@ -23,7 +23,7 @@ Widget _app({
     accountName: accountName,
     onAccount: onAccount ?? () {},
     searchOffered: searchOffered,
-    onSearch: () {},
+    onSearch: ({required focusQuery}) {},
   ),
 );
 

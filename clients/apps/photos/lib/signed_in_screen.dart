@@ -86,7 +86,8 @@ class SignedInScreen extends StatefulWidget {
   final ValueListenable<bool>? Function(AccountSession session)? searchOffered;
 
   /// Opens the search screen for [session].
-  final void Function(AccountSession session)? onSearch;
+  final void Function(AccountSession session, {required bool focusQuery})?
+  onSearch;
 
   /// Opens the Backup screen for [session]; null offers none.
   final void Function(AccountSession session)? onBackup;
@@ -265,7 +266,8 @@ class _SignedInScreenState extends State<SignedInScreen> {
           searchOffered: widget.searchOffered?.call(renderedSession),
           onSearch: widget.onSearch == null
               ? null
-              : () => widget.onSearch!(renderedSession),
+              : ({required focusQuery}) =>
+                    widget.onSearch!(renderedSession, focusQuery: focusQuery),
         );
       }
     }

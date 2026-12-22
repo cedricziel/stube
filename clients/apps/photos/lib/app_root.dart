@@ -2385,7 +2385,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   }
 
   /// Pushes the search screen for the active [session]; it reads no more than the Library does.
-  void _openSearch(AccountSession session) {
+  void _openSearch(AccountSession session, {required bool focusQuery}) {
     final view = discoveryView;
     final services = _services;
     if (view == null || services == null || !_isActiveSession(session)) return;
@@ -2412,6 +2412,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
             now: widget.now,
             gate: _searchGate,
             focusLoadingOnOpen: current.rebound,
+            focusQueryOnOpen: focusQuery && !current.rebound,
             foregroundStarted: _foregroundStarted.stream,
             foregroundConfirmed: _foregroundConfirmed.stream,
             createClient: (generation) => PhotosSearchClient(

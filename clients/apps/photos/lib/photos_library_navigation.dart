@@ -50,7 +50,7 @@ class PhotosLibraryNavigation extends StatefulWidget {
   final ValueListenable<bool>? searchOffered;
 
   /// Opens the search screen; the Search action calls it.
-  final VoidCallback? onSearch;
+  final void Function({required bool focusQuery})? onSearch;
 
   @override
   State<PhotosLibraryNavigation> createState() =>
@@ -142,7 +142,7 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
       pages: pages,
       notice: widget.notice,
     );
-    return PrimaryScrollController(
+    final screen = PrimaryScrollController(
       controller: _current == 0 ? _libraryController : _albumsController,
       child: StubeScaffold(
         current: _current,
@@ -161,10 +161,21 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
           ),
         ],
         actions: <Widget>[
-          if (_searchShown) _SearchAction(onPressed: widget.onSearch!),
+          if (_searchShown)
+            _SearchAction(onPressed: () => widget.onSearch!(focusQuery: false)),
           _AccountAvatar(name: widget.accountName, onPressed: widget.onAccount),
         ],
       ),
+    );
+    return photoFindShortcuts(
+      onFind: _searchShown
+          ? () {
+              if (_searchShown && ModalRoute.isCurrentOf(context) != false) {
+                widget.onSearch!(focusQuery: true);
+              }
+            }
+          : null,
+      child: screen,
     );
   }
 }

@@ -603,10 +603,10 @@ The app SHALL search the household's photos through the core search endpoint res
 - **THEN** Hub and Photos magnify the loaded preview to 2× and allow dragging or arrow-key panning with Reset zoom focused, without another request
 - **AND** Reset zoom or a second double-tap restores the fit. Closing the preview discards zoom. An unavailable image offers no zoom controls.
 
-#### Scenario: Find from the Hub Library
+#### Scenario: Find from the Library
 
-- **WHEN** a person presses Control+F or Command+F in Hub’s active Photos Library with Search offered
-- **THEN** Hub opens Search with the empty field focused without submitting a query
+- **WHEN** a person presses Control+F or Command+F in the active Library in Hub or Photos with Search offered
+- **THEN** the app opens Search with the empty field focused without submitting a query
 - **AND** the shortcut cannot open Search when the action is unavailable or another destination is active
 
 #### Scenario: Edit the search from the keyboard
