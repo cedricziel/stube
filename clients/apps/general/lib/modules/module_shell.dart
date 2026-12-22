@@ -518,6 +518,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     final route = MaterialPageRoute<void>(
       builder: (context) => OpenLinkPage(
         hostsFiles: _hostsFiles,
+        hostsPhotos: _hostsPhotos,
         appNameForAddress: (text) {
           final app = _appForAddress(text);
           return app == null ? null : moduleDestination(app)?.name;
@@ -540,6 +541,17 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
             // A browser tab shows its own confirmation. Never launch the pasted URL.
             if (_selectTab(module)) return null;
             return 'That app has no tab in Hub. Check Settings → Modules.';
+          }
+          if (_photosPath(text) case final path?) {
+            // This page closes itself next; a page opened before that would close instead.
+            unawaited(
+              ModalRoute.of(context)!.popped.then((_) {
+                if (household != null && _isCurrentHousehold(household)) {
+                  _showPhotos(path);
+                }
+              }),
+            );
+            return null;
           }
           if (!_hostsFiles) {
             final (file, _) = FilesLink.parse(
@@ -618,6 +630,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         if (current() && !_selectIncomingTab(module)) {
           message = 'That app has no tab in Hub. Check Settings → Modules.';
         }
+      } else if (_photosPath(web) case final path?) {
+        if (current()) _showPhotos(path);
       } else if (widget.loadHostPage == null) {
         message = filesLinkMessage(
           FilesLinkRefusal.filesUnsupported,
@@ -659,6 +673,10 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
 
     final module = _appForAddress(link);
     if (module != null && current() && _selectIncomingTab(module)) return null;
+    if (_photosPath(link) case final path?) {
+      if (current()) _showPhotos(path);
+      return null;
+    }
 
     Future<String?> inBrowser() async {
       if (!current()) return null;
@@ -751,6 +769,26 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   static const _filesUnavailable =
       "Hub can't open that link. Files isn't available here.";
 
+  static const _photosId = 'photos';
+
+  bool get _hostsPhotos =>
+      widget.nativeModules.containsKey(_photosId) &&
+      moduleDestinations(_modules.value ?? const <ModuleItem>[])
+          .any((m) => m.id == _photosId);
+
+  /// The path in Photos when [text] is a Photos link this household's Photos tab can take.
+  String? _photosPath(String text) =>
+      _hostsPhotos ? photosLinkPath(text, widget.session.server.origin) : null;
+
+  /// Selects Photos and shows what [path] names. Photos reads it as this account and says when it can't.
+  void _showPhotos(String path) {
+    if (!mounted || _signingOut || _switching != null || !_hostsPhotos) return;
+    // A Settings screen above the tabs would hide it.
+    _closeModules();
+    setState(() => _open = _photosId);
+    _nativeMountFor(_photosId).openRoute(path);
+  }
+
   bool get _hostsFiles =>
       widget.loadHostPage != null &&
       moduleDestinations(_modules.value ?? const <ModuleItem>[])
@@ -774,8 +812,10 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     }
     _sharedText = null;
     if (!_hostsFiles) {
-      final app = _appForAddress(addressInMessage(text) ?? text);
-      if (app == null || moduleDestination(app) == null) {
+      final address = addressInMessage(text) ?? text;
+      final app = _appForAddress(address);
+      if ((app == null || moduleDestination(app) == null) &&
+          _photosPath(address) == null) {
         final earlier = _linkRoute;
         if (earlier != null && earlier.isActive) {
           _linkRun++;

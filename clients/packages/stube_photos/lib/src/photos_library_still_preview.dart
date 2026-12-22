@@ -226,6 +226,7 @@ class PhotosLibraryStillPreview extends StatefulWidget {
     required this.ownershipChanges,
     required this.createClient,
     required this.onAssetDenied,
+    this.closeOnDenial = true,
     required this.onReauthenticationRequired,
     required this.retryDeadline,
     required this.onRetryAfter,
@@ -260,6 +261,9 @@ class PhotosLibraryStillPreview extends StatefulWidget {
 
   /// Removes only this exact item from its still-current accepted month.
   final VoidCallback onAssetDenied;
+
+  /// Whether a denial closes the page; false when [onAssetDenied] replaces it with an answer.
+  final bool closeOnDenial;
 
   /// Clears the Library into its scoped reauthentication state.
   final VoidCallback onReauthenticationRequired;
@@ -306,7 +310,21 @@ class PhotosLibraryStillPreview extends StatefulWidget {
 
 void _noRetireHook() {}
 
-const _maxZoom = 2.0;
+/// What a double tap, Enter or Space zooms to, and the most the preview alone is enlarged.
+const _previewZoom = 2.0;
+
+/// The most a pinch or the + key zooms to, with the original once it has loaded.
+const _maxZoom = 5.0;
+
+/// The longest side the original is decoded at, so a large photo cannot exhaust memory.
+const _originalSide = 4096;
+
+/// A larger original is not read into memory; the preview stays.
+const _originalMaxBytes = 100 * 1024 * 1024;
+
+/// `failed` can be asked for again; `unshowable` is too large or not decodable here.
+enum _Original { none, loading, shown, failed, unshowable }
+
 typedef _Zoom = ({double scale, Alignment pivot});
 const _fit = (scale: 1.0, pivot: Alignment.center);
 
@@ -349,6 +367,10 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   StreamIterator<List<int>>? _iterator;
   MemoryImage? _image;
   MemoryImage? _retiredImage;
+  ImageProvider? _original;
+  ImageProvider? _retiredOriginal;
+  _Original _originalState = _Original.none;
+  ThumbnailTransfer? _originalTransfer;
   StubeProblem? _problem;
   var _generation = 0;
   var _loading = true;
@@ -540,17 +562,17 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     if (!_canZoom || !_isCurrent(_generation)) return;
     if (_zoomed) return _resetZoom();
     final center = _size!.center(Offset.zero);
-    _zoomAt(center, center, _fit, _maxZoom);
+    _zoomAt(center, center, _fit, _previewZoom);
   }
 
   void _onDoubleTap() {
     if (_zoomed) return _resetZoom();
     if (!_canZoom) return;
     final at = _box!.globalToLocal(_tapAt);
-    _zoomAt(at, at, _fit, _maxZoom);
+    _zoomAt(at, at, _fit, _previewZoom);
   }
 
-  /// Zooms to [scale] (1x to 2x) keeping the point at [from] under [focal].
+  /// Zooms to [scale] (1x to 5x) keeping the point at [from] under [focal].
   void _zoomAt(Offset focal, Offset from, _Zoom start, double scale) {
     if (scale < 1.02) return _resetZoom();
     final size = _size!;
@@ -561,6 +583,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     // to the image so resizing preserves the visible region on the first frame.
     final pivot = (focal - held * s) / (1 - s);
     _zoom.value = (scale: s, pivot: photoZoomPivot(pivot, size));
+    if (s > _previewZoom) unawaited(_loadOriginal());
     if (_zoomed) return;
     setState(() => _zoomed = true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -575,6 +598,89 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     });
   }
 
+  /// Zooms around the centre one keyboard step in or out.
+  void _stepZoom(double factor) {
+    final center = _size!.center(Offset.zero);
+    _zoomAt(center, center, _zoom.value, _zoom.value.scale * factor);
+  }
+
+  /// Reads the original of the shown still once, for detail the preview does not have. The
+  /// preview stays under it, so nothing moves and a photo this phone can't decode stays visible.
+  Future<void> _loadOriginal() async {
+    final generation = _generation;
+    if (_originalState != _Original.none || !_isCurrent(generation)) return;
+    final wait = widget.retryDeadline()?.difference(widget.now());
+    if (wait != null && wait > Duration.zero) {
+      return _setOriginal(_Original.failed);
+    }
+    final transfer = _originalTransfer = ThumbnailTransfer();
+    bool current() => _isCurrent(generation) && !transfer.isCancelled;
+    _setOriginal(_Original.loading);
+    StreamIterator<List<int>>? iterator;
+    try {
+      final client = widget.createClient(
+        session: widget.session,
+        isCurrent: current,
+      );
+      final stream = await client.getAssetOriginal(
+        assetId: widget.item.id,
+        transfer: transfer,
+      );
+      if (!current()) return await _discard(stream);
+      iterator = StreamIterator(stream);
+      final bytes = BytesBuilder(copy: false);
+      while (await iterator.moveNext()) {
+        if (!current()) return;
+        bytes.add(iterator.current);
+        if (bytes.length > _originalMaxBytes) {
+          return _setOriginal(_Original.unshowable);
+        }
+      }
+      if (!current()) return;
+      _original = ResizeImage(
+        MemoryImage(bytes.takeBytes()),
+        width: _originalSide,
+        height: _originalSide,
+        policy: ResizeImagePolicy.fit,
+      );
+      setState(() {});
+    } on Object catch (error) {
+      if (!current()) return;
+      if (error is StubeProblem && _handleReadProblem(error)) return;
+      _setOriginal(_Original.failed);
+    } finally {
+      if (iterator != null) await _cancelIterator(iterator);
+      if (identical(_originalTransfer, transfer)) _originalTransfer = null;
+    }
+  }
+
+  void _evictRetiredOriginal() {
+    final original = _retiredOriginal;
+    if (original != null) unawaited(original.evict());
+  }
+
+  void _setOriginal(_Original state) {
+    if (mounted && _originalState != state) {
+      setState(() => _originalState = state);
+    }
+  }
+
+  /// Drops the original and any request for it.
+  void _dropOriginal() {
+    _originalTransfer?.cancel();
+    _originalTransfer = null;
+    _originalState = _Original.none;
+    final original = _original;
+    _original = null;
+    if (original == null) return;
+    _retiredOriginal = original;
+    _evictRetiredOriginal();
+    // Again once the displaced image has left the tree, as for the preview.
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _evictRetiredOriginal(),
+    );
+  }
+
   /// Back to 1x. Focus on Reset follows it to the image; any other focus stays.
   void _resetZoom() {
     if (!_zoomed) return;
@@ -585,6 +691,10 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
 
   void _clearZoom() {
     _zoomed = false;
+    // Zooming in again asks again.
+    if (_originalState == _Original.failed) {
+      _originalState = _Original.none;
+    }
     _zoom.value = _fit;
   }
 
@@ -596,6 +706,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     _choosingAlbum = false;
     ++_generation;
     _cancelRequest();
+    _dropOriginal();
     _sendCopy?.stop();
     final image = _image;
     if (image != null) PaintingBinding.instance.imageCache.evict(image);
@@ -630,7 +741,8 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       final stream = await client.getAssetThumbnail(
         assetId: widget.item.id,
         variant: 'preview',
-        version: widget.item.thumbV,
+        // A photo opened from a link has no version yet.
+        version: widget.item.thumbV.isEmpty ? null : widget.item.thumbV,
         transfer: transfer,
       );
       if (!_isCurrent(generation)) {
@@ -690,7 +802,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       widget.onAutomaticRetire();
       widget.onAssetDenied();
       _handlingTerminalResult = false;
-      _dismissOwnedRoute();
+      if (widget.closeOnDenial) _dismissOwnedRoute();
       return true;
     }
     final wait = problem.retryAfter;
@@ -948,6 +1060,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     _clearInfo();
     ++_generation;
     _cancelRequest();
+    _dropOriginal();
     _sendCopy?.stop();
     final image = _image;
     _image = null;
@@ -1255,15 +1368,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
                                           alignment: _zoom.value.pivot,
                                           child: image,
                                         ),
-                                        child: Image(
-                                          image: _image!,
-                                          fit: BoxFit.contain,
-                                          errorBuilder:
-                                              (context, error, stackTrace) {
-                                                _showDecodeFailure(_image!);
-                                                return const SizedBox.shrink();
-                                              },
-                                        ),
+                                        child: _pixels(),
                                       ),
                                     ),
                                   ),
@@ -1273,6 +1378,11 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
                 ),
               ),
             ),
+            if (showImage && _originalNotice != null)
+              Align(
+                alignment: Alignment.topCenter,
+                child: _noticeOf(tokens, _originalNotice!),
+              ),
             if (canRender && _sendCopy != null)
               Align(
                 alignment: Alignment.bottomCenter,
@@ -1286,6 +1396,75 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       ),
     );
   }
+
+  /// The preview, with the original over it once that has loaded and decoded.
+  Widget _pixels() {
+    final preview = _image!;
+    final original = _original;
+    return Stack(
+      children: [
+        Image(
+          image: preview,
+          fit: BoxFit.contain,
+          errorBuilder: (context, error, stackTrace) {
+            _showDecodeFailure(preview);
+            return const SizedBox.shrink();
+          },
+        ),
+        if (original != null)
+          Positioned.fill(
+            child: Image(
+              key: const ValueKey('photos-library-still-original'),
+              image: original,
+              excludeFromSemantics: true,
+              fit: BoxFit.contain,
+              frameBuilder: (_, child, frame, _) {
+                if (frame != null) _settleOriginal(original, _Original.shown);
+                return child;
+              },
+              errorBuilder: (_, _, _) {
+                _settleOriginal(original, _Original.unshowable);
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+      ],
+    );
+  }
+
+  void _settleOriginal(ImageProvider original, _Original state) {
+    if (_originalState == state) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (identical(_original, original)) _setOriginal(state);
+    });
+  }
+
+  String? get _originalNotice => !_zoomed
+      ? null
+      : switch (_originalState) {
+          _Original.loading => 'Loading full detail…',
+          _Original.failed => 'Couldn’t load full detail',
+          _Original.unshowable => 'Full detail isn’t available for this photo',
+          _Original.none || _Original.shown => null,
+        };
+
+  Widget _noticeOf(StubeTokens tokens, String notice) => IgnorePointer(
+    child: Semantics(
+      liveRegion: true,
+      child: Container(
+        margin: EdgeInsets.all(tokens.space2),
+        padding: EdgeInsets.symmetric(
+          horizontal: tokens.space3,
+          vertical: tokens.space1,
+        ),
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surface,
+          borderRadius: BorderRadius.circular(tokens.radiusSm),
+        ),
+        child: Text(notice, style: Theme.of(context).textTheme.bodySmall),
+      ),
+    ),
+  );
 
   // Move the viewport by a quarter of its size. The same clamp as touch
   // panning keeps the edge visible even when the key is held.
@@ -1333,6 +1512,15 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
                 : PhotosLibraryStillDirection.last,
           );
         }
+        return KeyEventResult.handled;
+      }
+      final zoom = switch (event.character) {
+        '+' || '=' => 1.5,
+        '-' => 1 / 1.5,
+        _ => null,
+      };
+      if (zoom != null) {
+        _stepZoom(zoom);
         return KeyEventResult.handled;
       }
       final direction = switch (key) {

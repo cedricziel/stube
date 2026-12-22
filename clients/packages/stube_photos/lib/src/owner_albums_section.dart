@@ -8,6 +8,7 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'owner_album_contents_view.dart';
+import 'photos_link_problem.dart';
 import 'photos_search_screen.dart' show photoFindShortcuts;
 
 /// A session-scoped view of albums the active account owns.
@@ -22,6 +23,7 @@ class OwnerAlbumsSection extends StatefulWidget {
     required this.onRetryAfter,
     this.addAssetIds,
     this.loadOnOpen = false,
+    this.openAlbumId,
     this.findRequests,
     this.now,
     super.key,
@@ -51,6 +53,9 @@ class OwnerAlbumsSection extends StatefulWidget {
   /// Start the first page when the person explicitly opened this route.
   final bool loadOnOpen;
 
+  /// The album a link names. It opens first, with the list behind its Back button.
+  final String? openAlbumId;
+
   /// Focuses the filter on each notification, for a host whose shortcut works outside this list.
   final Listenable? findRequests;
 
@@ -69,6 +74,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   bool _failedFirstPage = false;
   StubeProblem? _error;
   bool _started = false;
+  late String? _linkedId = widget.openAlbumId;
+  StubeProblem? _linkProblem;
   bool _loading = false;
   bool _loadingMore = false;
   int _generation = 0;
@@ -96,6 +103,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   String? _notice;
   bool _busy = false;
   bool _needsRefresh = false;
+
+  /// A link opened an album, so the list behind it was never read.
+  bool _listUnread = false;
   Timer? _deadlineTimer;
 
   DateTime get _now => widget.now?.call() ?? DateTime.now();
@@ -117,7 +127,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
       setState(() {});
       if (_remaining == null) {
         timer.cancel();
-        if (!_started &&
+        if (_linkedId != null) {
+          if (_linkProblem == null) unawaited(_openLinkedAlbum());
+        } else if (!_started &&
             _needsRefresh &&
             identical(widget.session, session) &&
             widget.isSessionActive(session)) {
@@ -134,7 +146,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _watchDeadline();
-      if (widget.loadOnOpen &&
+      if (_linkedId != null) {
+        unawaited(_openLinkedAlbum());
+      } else if (widget.loadOnOpen &&
           !_started &&
           widget.isSessionActive(widget.session)) {
         if (widget.addAssetIds != null) _sectionFocus.requestFocus();
@@ -183,6 +197,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     setState(() {
       _started = true;
       _needsRefresh = false;
+      _listUnread = false;
       _failedCursor = null;
       _failedFirstPage = false;
       _error = null;
@@ -193,6 +208,89 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     if (opener != null && _current(generation, session)) {
       _restoreOpener(opener);
     }
+  }
+
+  Future<void> _openLinkedAlbum() async {
+    final id = _linkedId;
+    final session = widget.session;
+    if (id == null || _remaining != null) return;
+    final generation = ++_generation;
+    setState(() => _linkProblem = null);
+    try {
+      final album = await OwnerAlbumContentsClient(
+        session: session,
+        httpClient: widget.httpClient,
+        isCurrent: () => _current(generation, session),
+        onAuthenticationFailure: widget.onAuthenticationFailure,
+      ).ownedAlbum(id);
+      if (!_current(generation, session)) return;
+      setState(() {
+        _linkedId = null;
+        _listUnread = true;
+        // Only the list shows a count, and it reloads before it is shown.
+        _openAlbum = PhotosAlbumSummary(
+          id: album.id,
+          title: album.title,
+          description: album.description,
+          role: album.role,
+          count: 0,
+          shared: false,
+          updatedAt: album.updatedAt,
+        );
+      });
+    } on Object catch (error) {
+      if (!_current(generation, session)) return;
+      final problem = error is StubeProblem ? error : null;
+      final delay = problem?.retryAfter;
+      if (delay != null && delay > Duration.zero) {
+        widget.onRetryAfter(session, _now.add(delay));
+        _watchDeadline();
+      }
+      setState(
+        () => _linkProblem =
+            problem ??
+            const StubeProblem(
+              type: 'urn:stube:problem:internal',
+              title: 'Could not open this album',
+              status: 500,
+            ),
+      );
+    }
+  }
+
+  void _leaveLinkedAlbum() {
+    _linkedId = null;
+    unawaited(_loadFirstPage());
+  }
+
+  Widget _linkedAlbum() {
+    final problem = _linkProblem;
+    if (problem == null && _remaining == null) {
+      return const StubeLoading(label: 'Opening album');
+    }
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (problem != null)
+          PhotosLinkProblem(
+            thing: 'album',
+            problem: problem,
+            onRetry: _openLinkedAlbum,
+            now: widget.now ?? DateTime.now,
+          )
+        else ...[
+          const Text('Try again later'),
+          TextButton(
+            onPressed: _remaining == null ? _openLinkedAlbum : null,
+            child: const Text('Retry'),
+          ),
+        ],
+        TextButton(
+          onPressed: _remaining == null ? _leaveLinkedAlbum : null,
+          child: const Text('Show albums'),
+        ),
+      ],
+    );
   }
 
   void _openOwnerAlbum(PhotosAlbumSummary album) {
@@ -409,7 +507,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   }
 
   void _returnToList(FocusNode? opener) {
-    if (_needsRefresh) {
+    if (_needsRefresh || _listUnread) {
+      _needsRefresh = true;
       _albums.clear();
       _nextCursor = null;
       _started = false;
@@ -904,6 +1003,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
         onEdit: _loading || _loadingMore ? null : () => _edit(openAlbum.id),
       );
     }
+    if (_linkedId != null) return _linkedAlbum();
     final remaining = _remaining;
     if (!_started) {
       return Align(
