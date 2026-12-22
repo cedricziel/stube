@@ -31,6 +31,7 @@ use stube_sdk::{
     ModulesConfig, Principal, PrincipalKind, Problem, PurgeHook, Registry, Role, TokenVerifier,
     Validators,
 };
+use stube_testkit::fakes::{AllModulesOn, NoCursors, NoSealer};
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
@@ -280,6 +281,9 @@ async fn custom_hook_is_called_instead_of_default() {
         ModuleMetrics::new("notes", Arc::new(SharedMetrics::default())),
     )
     .tx_source(Arc::new(notes_source(&db)))
+    .sealer(Arc::new(NoSealer))
+    .household_modules(Arc::new(AllModulesOn))
+    .cursors(Arc::new(NoCursors))
     .build()
     .unwrap();
     let hook = TagsOnly::default();
@@ -369,6 +373,27 @@ struct Fixture {
     b: HouseholdId,
 }
 
+fn member(
+    name: &str,
+    account: AccountId,
+    household: HouseholdId,
+    role: Role,
+    administers: bool,
+) -> Principal {
+    let admin = administers.then_some("core:admin");
+    Principal::mint(
+        PrincipalKind::User,
+        Jti::new(name),
+        ["core:read", "core:write"]
+            .into_iter()
+            .chain(admin)
+            .collect(),
+    )
+    .with_account_id(account)
+    .with_household_id(household)
+    .with_membership_role(role)
+}
+
 async fn fixture() -> Fixture {
     fixture_with(true).await
 }
@@ -404,17 +429,15 @@ async fn fixture_with(instance_enabled: bool) -> Fixture {
         .await
         .unwrap();
         tx.commit().await.unwrap();
-        tokens.0.insert(
-            name,
-            Principal::mint(
-                PrincipalKind::User,
-                Jti::new(name),
-                ["core:read", "core:write"].into_iter().collect(),
-            )
-            .with_account_id(account)
-            .with_household_id(a)
-            .with_membership_role(role),
-        );
+        tokens
+            .0
+            .insert(name, member(name, account, a, role, role != Role::Member));
+        if role == Role::Owner {
+            tokens.0.insert(
+                "alice-without-admin",
+                member("alice-without-admin", account, a, role, false),
+            );
+        }
     }
     tokens.0.insert(
         "instance-admin",
@@ -736,6 +759,17 @@ async fn admin_purge_is_forbidden() {
     }
     assert_eq!(purge_jobs(&fx.db).await, []);
     assert_eq!(rows(&fx.db, fx.a).await, UNTOUCHED);
+}
+
+#[tokio::test]
+async fn purge_without_core_admin_is_forbidden() {
+    let fx = fixture().await;
+    turn_off(&fx).await;
+
+    let answer = delete_data(&fx.server, "alice-without-admin", None).await;
+
+    assert_eq!(answer.status, StatusCode::FORBIDDEN, "{}", answer.body);
+    assert_eq!(purge_jobs(&fx.db).await, []);
 }
 
 #[tokio::test]
