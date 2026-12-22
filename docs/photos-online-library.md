@@ -1,14 +1,15 @@
 # Browse your photos online with the Photos Library
 
-The Library tab in the Stube Photos app shows the photos your server lets you see, whether or not they belong to an album. It works online only: the app reads your photos from your server each time you look and keeps nothing on the phone.
+The Library tab in the Stube Photos app shows the photos your server lets you see, whether or not they belong to an album. The app reads your photos from your server each time you look. When it can't reach the server, the Photos app shows the photos you have already looked at.
 
 All sample content in this guide is synthetic. The pictures are generated colour blocks, the account is a made-up one at `https://home.example.org`, and no real household data, place or person appears in it.
 
 ## What the Library keeps and asks for
 
-- The Library is online-only. It reads the server's timeline and thumbnails through your signed-in account.
+- It reads the server's timeline and thumbnails through your signed-in account.
 - It shows server-authorized photos, including photos that are in no album.
-- It keeps no offline copy. Thumbnails and month lists live in memory and are gone when you close the app.
+- The Photos app keeps the month lists and thumbnails you have looked at on your phone, in its private storage and outside phone backups, using up to 1 GiB. Signing out deletes them. When a month changes on the server, the app deletes its saved copy the next time it connects.
+- Full-size photos, previews, albums and searches are not kept. Hub keeps nothing.
 - It never asks for permission to your phone's own photo library, and it never reads that library. There is no backup or import action in it.
 
 ## Browse by month and day
@@ -160,6 +161,10 @@ Retry repeats only the request that failed. The photos already on screen stay wh
 | Sign in again | Your session on this server expired. | Tap **Sign in again** and sign in as the same account. Your other accounts and Albums stay signed in. |
 
 If one photo cannot be shown, the rest of the Library is not affected. A photo the server no longer lets you see, or that is denied to you, is dropped from the grid and not asked for again. If a thumbnail is not ready yet, its tile stays and shows **Retry**.
+
+### Without a connection
+
+When the Photos app can't reach your server, it shows **Offline, showing saved items** above the Library, with the months you have opened before. If the server doesn't answer at all, this can take about 10 seconds. Opening a photo at full size, albums and Search need the connection. Tap **Retry** when you are back online.
 
 ## Reproduce the captures
 

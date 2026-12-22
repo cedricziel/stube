@@ -132,6 +132,27 @@ When requests fail with network errors, the apps SHALL show cached metadata and 
 - **WHEN** the person opens the Photos app in airplane mode
 - **THEN** the timeline shows cached thumbnails, an "Offline, showing saved items" banner, and "Create album" is disabled
 
+#### Scenario: Only what was seen is saved
+
+- **WHEN** the Photos app is offline
+- **THEN** the Library lists only the months this account opened on this phone, and Retry on the banner asks the server again
+- **AND** Search is not offered
+
+#### Scenario: Home server out of reach
+
+- **WHEN** the server does not answer the month index within 10 seconds and months are saved
+- **THEN** the app shows the saved months with the banner
+
+#### Scenario: Saved photos follow the server's answer
+
+- **WHEN** the server lists a month with another ETag or no longer lists it, or answers that Photos is turned off
+- **THEN** the app deletes that month's saved items and thumbnails, or all of them
+
+#### Scenario: Sign-out deletes saved photos
+
+- **WHEN** the person signs out
+- **THEN** no saved month or thumbnail of that account is left on the phone, and nothing is written after the deletion
+
 #### Scenario: Server error is not offline
 
 - **WHEN** the server answers 500 `urn:stube:problem:internal`
