@@ -260,7 +260,8 @@ impl Fixture {
     async fn jobs(&self) -> Vec<(Uuid, String)> {
         let mut tx = self.db.instance_tx().await.unwrap();
         let jobs = sqlx::query_as(
-            "SELECT (payload->>'household')::uuid, state::text FROM core.jobs \
+            // The payload holds the household's global ID, the UUID its last part.
+            "SELECT split_part(payload->>'household', ':', 4)::uuid, state::text FROM core.jobs \
              WHERE kind = $1 ORDER BY 1",
         )
         .bind(KIND)
