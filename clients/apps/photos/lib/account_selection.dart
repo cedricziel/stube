@@ -399,11 +399,13 @@ class AccountSelection implements ImportGateLedger {
     if (recovery?.attemptId case final attemptId?) {
       signOutFences.putIfAbsent(recovery!.accountKey, () => attemptId);
     }
-    final signOutAttempts = _attempts(
-      decoded['signOutAttempts'],
-      fenced: signOutFences.values,
-    );
-    _separateFences(signOutFences, signOutAttempts, recovery);
+    // Every id the file names, once the whole file is read: nothing made up takes one of them.
+    final reserved = <String>{_damagedEntry.attemptId, ...signOutFences.values};
+    final signOutAttempts = {
+      ..._attempts(decoded['signOutAttempts'], reserved: reserved),
+    };
+    _separateFences(signOutFences, signOutAttempts, recovery, reserved);
+    _recordLegacyMarker(signOutFences, signOutAttempts, recovery, reserved);
     return _lastReadable = _current = Selection(
       account: _field(decoded['account'], 'selection_account_invalid', (v) {
         return v.trim().isNotEmpty;
@@ -441,12 +443,12 @@ class AccountSelection implements ImportGateLedger {
     Map<String, String> fences,
     Map<String, SignOutAttempt> attempts,
     SignOutRecovery? recovery,
+    Set<String> reserved,
   ) {
     final holders = <String, List<String>>{};
     for (final e in fences.entries) {
       (holders[e.value] ??= []).add(e.key);
     }
-    final reserved = <String>{...attempts.keys, ...fences.values};
     var separated = false;
     for (final id in holders.keys.toList()..sort()) {
       final accounts = holders[id]!..sort();
@@ -477,11 +479,41 @@ class AccountSelection implements ImportGateLedger {
     if (separated) _note('selection_sign_out_fences_shared');
   }
 
+  // A recovery marker of an older build carries no attempt id, so no fence points at it and nothing
+  // in the ledger records it: it would read as clean, and the next attempt would replace it
+  // unrecorded. It is history that nothing explains, so it becomes an unresolved entry of unknown
+  // cause for its account, and the account's fence points at it (which also keeps it once it is
+  // settled, so that a file that still carries the marker does not bring it back). It is made up
+  // from the account alone, free of every id the file uses, so the same file reads the same.
+  void _recordLegacyMarker(
+    Map<String, String> fences,
+    Map<String, SignOutAttempt> attempts,
+    SignOutRecovery? recovery,
+    Set<String> reserved,
+  ) {
+    if (recovery == null ||
+        recovery.attemptId != null ||
+        fences.containsKey(recovery.accountKey)) {
+      return;
+    }
+    var name = 'marker-${recovery.accountKey}';
+    for (var n = 2; reserved.contains(name); n++) {
+      name = 'marker-${recovery.accountKey}#$n';
+    }
+    reserved.add(name);
+    fences[recovery.accountKey] = name;
+    attempts[name] = SignOutAttempt(
+      attemptId: name,
+      accountKey: recovery.accountKey,
+      server: recovery.server,
+    );
+  }
+
   // The ledger of attempts. A value that cannot be read is never dropped: that would erase what
   // an attempt owed. It stays as an unresolved entry of unknown cause.
   Map<String, SignOutAttempt> _attempts(
     Object? value, {
-    required Iterable<String> fenced,
+    required Set<String> reserved,
   }) {
     if (value == null) return const {};
     if (value is! List) {
@@ -489,9 +521,9 @@ class AccountSelection implements ImportGateLedger {
       return {_damagedEntry.attemptId: _damagedEntry};
     }
     final attempts = <String, SignOutAttempt>{};
-    // Every id the file names, the conflicting ones and every fence (the stored ones and the one the
-    // recovery marker gives) included: nothing made up below takes one, or it would stand for a fence.
-    final reserved = <String>{_damagedEntry.attemptId, ...fenced};
+    // [reserved] holds every fence (the stored ones and the one the recovery marker gives) and grows
+    // with every id the file names, the conflicting ones included: nothing made up takes one, or it
+    // would stand for a fence.
     // The accounts that two entries of one id, saying different things, name: for these the file
     // has no entry to believe. Which one comes first in the file decides nothing.
     final conflicts = <String, Set<String>>{};
@@ -851,7 +883,6 @@ class AccountSelection implements ImportGateLedger {
               next.suppressedAccounts.contains(key);
           if (next == current) return (shouldSuppress, null);
           final written = await _persist(next);
-          _current = next;
           _consumePendingAuthenticationReleases();
           return (shouldSuppress, written);
         });
@@ -988,7 +1019,6 @@ class AccountSelection implements ImportGateLedger {
         );
         if (!owns && next == current) return (false, null);
         final contents = await _persist(next);
-        _current = next;
         _consumePendingAuthenticationReleases();
         return (owns, contents);
       });
@@ -1061,7 +1091,6 @@ class AccountSelection implements ImportGateLedger {
       );
       if (!owns && next == current) return (false, null);
       final written = await _persist(next);
-      _current = next;
       _consumePendingAuthenticationReleases();
       return (owns, written);
     });
@@ -1328,7 +1357,6 @@ class AccountSelection implements ImportGateLedger {
           onPersistenceFailure?.call(latest);
           rethrow;
         }
-        _current = next;
         _consumePendingAuthenticationReleases();
       });
       await afterWrite?.call(file, contents);
@@ -1471,8 +1499,19 @@ class AccountSelection implements ImportGateLedger {
       // A file that could not be read as a whole leaves its ledger unknown: that is written down
       // (for every account, acknowledged one account at a time) and never forgotten by a write.
       final attempts = {...selection.signOutAttempts};
-      if (_ledgerDamaged) {
-        attempts.putIfAbsent(_damagedEntry.attemptId, () => _damagedEntry);
+      var published = selection;
+      if (_ledgerDamaged && !attempts.containsKey(_damagedEntry.attemptId)) {
+        attempts[_damagedEntry.attemptId] = _damagedEntry;
+        published = Selection(
+          account: selection.account,
+          pendingServer: selection.pendingServer,
+          signOutRecovery: selection.signOutRecovery,
+          suppressedAccounts: selection.suppressedAccounts,
+          authenticatedAccounts: selection.authenticatedAccounts,
+          revokedAccounts: selection.revokedAccounts,
+          signOutFences: selection.signOutFences,
+          signOutAttempts: attempts,
+        );
       }
       final contents = <String, Object?>{
         'account': selection.account,
@@ -1504,8 +1543,9 @@ class AccountSelection implements ImportGateLedger {
       };
       final encoded = jsonEncode(contents);
       await _writeFile(file, encoded);
+      // What was written is what is published, for the next read and for [attemptOf] alike.
       _ledgerDamaged = false;
-      _lastReadable = selection;
+      _lastReadable = _current = published;
       return encoded;
     } on Object {
       throw const SelectionWriteException();
