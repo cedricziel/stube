@@ -223,9 +223,24 @@ struct Repr {
     detail: Option<String>,
     extensions: Map<String, Value>,
     headers: HeaderMap,
+    replayable: bool,
 }
 
+/// Marks the response of a refusal that must not be stored under an
+/// `Idempotency-Key`: the same request may succeed later.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy)]
+pub struct NotReplayable;
+
 impl Problem {
+    /// Keeps the gateway from replaying this response to a retry.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn not_replayable(mut self) -> Self {
+        self.0.replayable = false;
+        self
+    }
+
     /// A core problem with its fixed type, title and status.
     #[must_use]
     pub fn core(problem: CoreProblem) -> Self {
@@ -310,6 +325,7 @@ impl Problem {
             detail: None,
             extensions: Map::new(),
             headers: HeaderMap::new(),
+            replayable: true,
         }))
     }
 
@@ -399,6 +415,9 @@ impl IntoResponse for Problem {
         let headers = response.headers_mut();
         headers.extend(self.0.headers);
         headers.insert(CONTENT_TYPE, HeaderValue::from_static(PROBLEM_JSON));
+        if !self.0.replayable {
+            response.extensions_mut().insert(NotReplayable);
+        }
         response
     }
 }

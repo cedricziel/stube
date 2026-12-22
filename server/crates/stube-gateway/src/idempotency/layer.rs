@@ -12,6 +12,7 @@
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::time::Duration;
+use stube_sdk::problem::NotReplayable;
 
 use axum::Router;
 use axum::body::{Body, Bytes};
@@ -151,8 +152,9 @@ fn mark_authorized_replay(response: Response) -> Response {
     Response::from_parts(parts, body)
 }
 
-/// Runs the request and completes or abandons its ticket: 5xx (timeouts included),
-/// panics and bodies over 1 MiB are abandoned, so a retry runs again.
+/// Runs the request and completes or abandons its ticket: refusals that may pass later,
+/// 5xx (timeouts included), panics and bodies over 1 MiB are abandoned, so a retry runs
+/// again.
 async fn execute(
     completion: IdempotencyCompletion,
     next: Next,
@@ -166,6 +168,10 @@ async fn execute(
             std::panic::resume_unwind(panic);
         }
     };
+    if response.extensions().get::<NotReplayable>().is_some() {
+        completion.abandon().await;
+        return response;
+    }
     let (parts, body) = response.into_parts();
     let body = match tokio::time::timeout(timeout, read_capped(body)).await {
         Ok(Ok(Capped::Whole(body))) => body,

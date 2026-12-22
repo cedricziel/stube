@@ -158,6 +158,7 @@ pub async fn create(
     };
     let scope = TxScope::from_principal(principal)?;
     let mut tx = ctx.begin(&scope).await?;
+    crate::shares::guard_object_writes(&mut tx, &object);
     api.engine()
         .access(&mut tx, principal, "share", &object)
         .await?
@@ -424,6 +425,7 @@ pub async fn revoke(
     if !crate::shares::module_enabled(ctx, household, &object).await? {
         return Err(Problem::core(CoreProblem::NotFound));
     }
+    crate::shares::guard_object_writes(&mut tx, &object);
     api.engine()
         .access(&mut tx, principal, "share", &object)
         .await?

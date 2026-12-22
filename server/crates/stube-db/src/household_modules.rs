@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use stube_sdk::household_modules::HouseholdModules;
 use stube_sdk::problem::{CoreProblem, Problem};
 use stube_sdk::scope::HouseholdTx;
+use stube_sdk::scope::module_lock_name;
 use stube_sdk::{AccountId, BoxFuture, HouseholdId};
 
 use crate::{Db, DbError};
@@ -76,7 +77,7 @@ impl HouseholdModulesStore {
         // A transaction-scoped advisory lock works whether or not the row
         // exists yet, without storing a choice the household did not make.
         sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
-            .bind(format!("stube/household-module/{household}/{module}"))
+            .bind(module_lock_name(household, module))
             .execute(tx.conn())
             .await
             .map_err(internal)?;
