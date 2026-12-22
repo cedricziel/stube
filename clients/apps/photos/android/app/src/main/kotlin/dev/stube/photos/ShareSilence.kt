@@ -19,14 +19,18 @@ data class SilenceLimits(
  * The calls given up on in a provider that have not returned, by authority, for the whole process.
  * The platform cannot interrupt a blocked call: its thread, and so its place on the bounded set of
  * threads, is held until the provider returns, maybe never. An authority that holds one gets no
- * further place (its items are left out at once), so a broken provider cannot take every place from
- * the good ones.
+ * further place (its items are left out at once) once it holds [MAX_HELD], so a broken provider cannot
+ * take every place from the good ones.
  */
 class BlockedProviders {
     private val counts = HashMap<String, Int>()
 
     @Synchronized
-    fun isBlocked(uri: String): Boolean = (counts[ShareIntake.authorityKey(uri)] ?: 0) > 0
+    fun isBlocked(uri: String): Boolean = held(uri) >= MAX_HELD
+
+    /** How many abandoned calls of [uri]'s authority have not returned. */
+    @Synchronized
+    fun held(uri: String): Int = counts[ShareIntake.authorityKey(uri)] ?: 0
 
     /** Forgets every call: the tests that share the process's registry start and end with none. */
     @Synchronized
@@ -71,6 +75,14 @@ class BlockedProviders {
     }
 
     companion object {
+        /**
+         * The abandoned calls of one authority that are let to stand: from this many on it gets no
+         * further place. One is let to stand because a call that was only cancelled (a share
+         * ended while a read was in flight) is no sign of a broken provider, and the next share
+         * must not leave out every picture of a library that was merely busy.
+         */
+        const val MAX_HELD = 2
+
         /** The process's: the threads it guards are the process's too. */
         val process = BlockedProviders()
     }

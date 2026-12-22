@@ -141,6 +141,7 @@ void main() {
   ShareImportSetup setup({
     StagingBounds bounds = const StagingBounds(),
     int holdRetries = 5,
+    Duration prepareAfter = const Duration(hours: 1),
     int resumeRetries = 12,
     Duration resumeEvery = const Duration(seconds: 5),
   }) => ShareImportSetup(
@@ -161,6 +162,7 @@ void main() {
     newBatchId: () => 'b1',
     holdEvery: const Duration(milliseconds: 100),
     holdRetries: holdRetries,
+    prepareAfter: prepareAfter,
     resumeEvery: resumeEvery,
     resumeRetries: resumeRetries,
   );
@@ -622,6 +624,97 @@ void main() {
   });
 
   group('a provider that is slow', () {
+    // Items whose copy waits for the test to let it go.
+    Completer<void> slowCopy() {
+      final release = Completer<void>();
+      final real = bridge.onCopy;
+      bridge.onCopy = (index, directory, name) async {
+        if (index == 0) await release.future;
+        return real?.call(index, directory, name);
+      };
+      return release;
+    }
+
+    final preparing = find.text('Preparing the shared items…');
+
+    testWidgets(
+      'a share that takes a while shows the preparing screen, which becomes the sheet',
+      (tester) async {
+        await arrange(tester);
+        final release = slowCopy();
+        await start(
+          tester,
+          armed: setup(prepareAfter: const Duration(milliseconds: 100)),
+        );
+
+        arrive(2);
+        await until(
+          tester,
+          () => preparing.evaluate().isNotEmpty,
+          'the preparing screen',
+        );
+        expect(find.text('0 of 2 items ready'), findsOneWidget);
+        expect(find.text('Cancel'), findsOneWidget);
+        expect(confirm, findsNothing);
+
+        release.complete();
+        await until(
+          tester,
+          () => confirm.evaluate().isNotEmpty,
+          'the confirmation sheet',
+        );
+
+        expect(preparing, findsNothing, reason: 'one screen, not two');
+        expect(find.text('IMG_0.jpg'), findsOneWidget);
+        expect(sent(), isEmpty);
+      },
+    );
+
+    testWidgets(
+      'cancelling the preparing screen stops the platform and leaves nothing behind',
+      (tester) async {
+        await arrange(tester);
+        final release = slowCopy();
+        await start(
+          tester,
+          armed: setup(prepareAfter: const Duration(milliseconds: 100)),
+        );
+
+        arrive(2);
+        await until(
+          tester,
+          () => preparing.evaluate().isNotEmpty,
+          'the preparing screen',
+        );
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        expect(bridge.log, contains('cancel'));
+        expect(preparing, findsNothing);
+
+        release.complete();
+        await until(
+          tester,
+          () => bridge.log.contains('finish'),
+          'the share to end',
+        );
+        await elapse(tester);
+
+        expect(confirm, findsNothing);
+        final left = await tester.runAsync(
+          () async => stagingOf(alex)
+              .listSync(recursive: true)
+              .whereType<File>()
+              .where(
+                (f) =>
+                    !f.path.endsWith('/manifest') && !f.path.endsWith('/lease'),
+              )
+              .toList(),
+        );
+        expect(left, isEmpty, reason: 'what was copied is deleted');
+        expect(sent(), isEmpty);
+      },
+    );
+
     testWidgets(
       'when only some items took too long, the sentence stays the general one',
       (tester) async {

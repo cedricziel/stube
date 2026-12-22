@@ -28,6 +28,7 @@ final class ShareImportSetup {
     this.newBatchId,
     this.holdEvery = const Duration(seconds: 3),
     this.holdRetries = 5,
+    this.prepareAfter = const Duration(milliseconds: 500),
     this.resumeEvery = const Duration(seconds: 5),
     this.resumeRetries = 12,
   });
@@ -74,6 +75,9 @@ final class ShareImportSetup {
 
   /// See [holdEvery].
   final int holdRetries;
+
+  /// How long a share may be read from its providers before the preparing screen shows (design D15).
+  final Duration prepareAfter;
 
   /// How long the cold-start resume of confirmed work waits between two tries while another engine
   /// owns the account, and how many times it tries again before it gives up until the app next

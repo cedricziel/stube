@@ -28,6 +28,8 @@ class ShareSilenceTest {
     private val gates = CopyOnWriteArrayList<CountDownLatch>()
     private val blocked = BlockedProviders()
 
+    private fun BlockedProviders.holds(uri: String) = held(uri) > 0
+
     @After
     fun tidy() = gates.forEach { it.countDown() }
 
@@ -150,7 +152,7 @@ class ShareSilenceTest {
                 .single()
             // The abandoned open returns on its interrupt, a moment later: nothing holds the provider.
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
-            while (blocked.isBlocked("content://slow/0") && System.nanoTime() < deadline) Thread.sleep(2)
+            while (blocked.holds("content://slow/0") && System.nanoTime() < deadline) Thread.sleep(2)
             outcome
         }
 
@@ -162,15 +164,16 @@ class ShareSilenceTest {
     fun a_provider_that_still_holds_a_call_gets_no_place_from_a_later_share_and_the_good_ones_still_work() {
         val stuck = gate()
         val provider = Provider { uri -> if (uri.startsWith("content://slow/")) { stuck.stubborn(); bytes(1) } else bytes(10) }
-        // Two places only: more repeats of the same broken share than there are places.
-        val opener = BoundedOpener(2)
+        // Three places: two may be held by the broken provider, one is left for the good ones, and
+        // there are more repeats of the broken share than places.
+        val opener = BoundedOpener(3)
         repeat(6) {
             val (permit, id) = permitOf("content://slow/0")
             val outcome = copy(provider, permit, id, 1, opener).single()
             assertEquals(ItemOutcome.Unreadable(0, UnreadableCause.Silent), outcome)
         }
-        assertEquals("one call is stuck in the provider, no more were started", 1, provider.opened.size)
-        assertEquals(1, opener.outstanding)
+        assertEquals("two calls are stuck in the provider, no more were started", 2, provider.opened.size)
+        assertEquals(2, opener.outstanding)
 
         val (permit, id) = permitOf("content://good/0")
         assertEquals(listOf<ItemOutcome>(ItemOutcome.Copied(0, 10)), copy(provider, permit, id, 1, opener))
@@ -185,8 +188,8 @@ class ShareSilenceTest {
 
         stuck.countDown()
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
-        while (blocked.isBlocked("content://slow/0") && System.nanoTime() < deadline) Thread.sleep(5)
-        assertFalse(blocked.isBlocked("content://slow/0"))
+        while (blocked.holds("content://slow/0") && System.nanoTime() < deadline) Thread.sleep(5)
+        assertFalse(blocked.holds("content://slow/0"))
 
         val (second, secondId) = permitOf("content://slow/0")
         assertEquals(listOf<ItemOutcome>(ItemOutcome.Copied(0, 5)), copy(provider, second, secondId, 1))
@@ -200,7 +203,7 @@ class ShareSilenceTest {
         copy(provider, first, firstId, 1)
 
         for (alias in listOf("content://SLOW.example/1", "content://user@slow.example:80/1", "content://slow%2Eexample/1", "content://sl%6Fw.example/1")) {
-            assertTrue(alias, blocked.isBlocked(alias))
+            assertTrue(alias, blocked.holds(alias))
         }
     }
 
@@ -252,12 +255,12 @@ class ShareSilenceTest {
         val stuck = gate()
         val describer = Describer { uri -> if (uri.startsWith("content://slow/")) { stuck.stubborn(); null } else ItemMetadata("good.jpg", 3, "image/jpeg") }
         val holder = ShareHolder()
-        val opener = BoundedOpener(2)
+        val opener = BoundedOpener(3)
         val channel = channel(holder, describer, opener)
 
         repeat(6) { describe(channel, holder, "content://slow/0") }
-        assertEquals("one call is stuck, no more were started", 1, describer.asked.size)
-        assertEquals(1, opener.outstanding)
+        assertEquals("two calls are stuck, no more were started", 2, describer.asked.size)
+        assertEquals(2, opener.outstanding)
 
         val items = describe(channel, holder, "content://good/0")
         assertEquals(listOf<Any?>(null), items.map { it["leftOut"] })
@@ -285,8 +288,8 @@ class ShareSilenceTest {
 
     private fun waitUnblocked(uri: String) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-        while (blocked.isBlocked(uri) && System.nanoTime() < deadline) Thread.sleep(2)
-        assertFalse("the provider still holds a call: $uri", blocked.isBlocked(uri))
+        while (blocked.holds(uri) && System.nanoTime() < deadline) Thread.sleep(2)
+        assertFalse("the provider still holds a call: $uri", blocked.holds(uri))
     }
 
     @Test
@@ -334,7 +337,7 @@ class ShareSilenceTest {
         permit.cancel()
 
         assertEquals(listOf<ItemOutcome>(ItemOutcome.Cancelled(0)), result.get(5, TimeUnit.SECONDS))
-        assertTrue("the thread is still in the provider", blocked.isBlocked("content://deaf/0"))
+        assertTrue("the thread is still in the provider", blocked.holds("content://deaf/0"))
         stuck.countDown()
         waitUnblocked("content://deaf/0")
         assertEquals(emptyList<String>(), dir.list()!!.toList())
@@ -356,7 +359,7 @@ class ShareSilenceTest {
         permit.cancel()
 
         assertEquals(listOf<ItemOutcome>(ItemOutcome.Cancelled(0)), result.get(5, TimeUnit.SECONDS))
-        assertTrue("four cancels must not use up every place", blocked.isBlocked("content://slow/0"))
+        assertTrue("four cancels must not use up every place", blocked.holds("content://slow/0"))
         stuck.countDown()
         waitUnblocked("content://slow/0")
     }
@@ -382,7 +385,7 @@ class ShareSilenceTest {
         holder.cancel(share.id)
 
         assertEquals(ChannelReply.Error("cancelled"), reply.get(5, TimeUnit.SECONDS))
-        assertTrue(blocked.isBlocked("content://slow/0"))
+        assertTrue(blocked.holds("content://slow/0"))
         stuck.countDown()
         waitUnblocked("content://slow/0")
     }
@@ -399,7 +402,7 @@ class ShareSilenceTest {
                 val back = pool.submit { barrier.await(); call.returned() }
                 giveUp.get()
                 back.get()
-                assertFalse("round $n", registry.isBlocked("content://race/$n"))
+                assertFalse("round $n", registry.holds("content://race/$n"))
             }
         } finally {
             pool.shutdownNow()
@@ -415,7 +418,7 @@ class ShareSilenceTest {
 
         assertEquals(listOf("timeout", "timeout"), items.map { it["leftOut"] })
         assertTrue("nothing was asked of the provider", describer.asked.isEmpty())
-        assertFalse("a busy place says nothing of the provider", blocked.isBlocked("content://busy/0"))
+        assertFalse("a busy place says nothing of the provider", blocked.holds("content://busy/0"))
     }
 
     // ---- a cancel that comes before the read has started ----
@@ -429,7 +432,7 @@ class ShareSilenceTest {
         assertEquals(ReadWorker.Waited.Abandoned, worker.read(1_000, call))
         call.timedOut()
 
-        assertFalse("nothing was ever asked of the provider", blocked.isBlocked("content://fast/0"))
+        assertFalse("nothing was ever asked of the provider", blocked.holds("content://fast/0"))
     }
 
     @Test
@@ -474,5 +477,24 @@ class ShareSilenceTest {
         } finally {
             pool.shutdownNow()
         }
+    }
+
+    @Test
+    fun one_held_call_does_not_stop_the_next_share_and_a_second_does() {
+        val stuck = gate()
+        val provider = Provider { stuck.stubborn(); bytes(1) }
+        val (first, firstId) = permitOf("content://media/0")
+        assertEquals(ItemOutcome.Unreadable(0, UnreadableCause.Silent), copy(provider, first, firstId, 1).single())
+        assertEquals(1, blocked.held("content://media/0"))
+        assertFalse("one held call is let to stand", blocked.isBlocked("content://media/0"))
+
+        val (second, secondId) = permitOf("content://media/1")
+        assertEquals(ItemOutcome.Unreadable(0, UnreadableCause.Silent), copy(provider, second, secondId, 1).single())
+        assertEquals("the next share was asked", 2, provider.opened.size)
+        assertTrue("two held calls stop it", blocked.isBlocked("content://media/2"))
+
+        val (third, thirdId) = permitOf("content://media/2")
+        copy(provider, third, thirdId, 1)
+        assertEquals("the third share was not asked", 2, provider.opened.size)
     }
 }
