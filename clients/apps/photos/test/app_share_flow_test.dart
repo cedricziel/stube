@@ -25,7 +25,8 @@ import 'package:photos/import/import_session.dart';
 import 'package:photos/import/share_decision.dart' show removeFailedWords;
 import 'package:photos/import/share_eligibility.dart'
     show EligibleAccount, Staged;
-import 'package:photos/import/share_flow.dart' show shareFailureWords;
+import 'package:photos/import/share_flow.dart'
+    show shareFailureWords, signInFirstWords;
 import 'package:photos/import/share_import_setup.dart';
 import 'package:photos/import/share_intake.dart';
 import 'package:photos/import/staging_area.dart' show StagingBounds;
@@ -1523,28 +1524,65 @@ void main() {
       },
     );
 
-    testWidgets('leaves the share held when the restore ends with no account', (
-      tester,
-    ) async {
-      await arrange(tester);
-      noAccounts = true;
-      bridge
-        ..items = 2
-        ..active = const NativeShare(shareId: 1, itemCount: 2);
-      await mount(tester, armed: setup());
-      await elapse(tester);
-      await elapse(tester);
-      bridge.controller.add(ShareArrived(bridge.active!));
-      await elapse(tester);
+    const signInFirst = signInFirstWords;
 
-      expect(asks(), 0);
-      expect(bridge.log, isEmpty);
-      expect(bridge.active, isNotNull);
-      expect(wire.log, isEmpty);
-      expect(queueOf(alex).existsSync(), isFalse);
-      expect(queueOf(bea).existsSync(), isFalse);
-      expect(queues, isEmpty);
-    });
+    testWidgets(
+      'a share made while signed out says to sign in first, once, and leaves it held',
+      (tester) async {
+        await arrange(tester);
+        noAccounts = true;
+        bridge
+          ..items = 2
+          ..active = const NativeShare(shareId: 1, itemCount: 2);
+        await mount(tester, armed: setup());
+        await until(
+          tester,
+          () => find.text(signInFirst).evaluate().isNotEmpty,
+          'the words that say to sign in first',
+        );
+        bridge.controller.add(ShareArrived(bridge.active!));
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await elapse(tester);
+        await elapse(tester);
+
+        expect(
+          find.text(signInFirst),
+          findsOneWidget,
+          reason: 'once per share',
+        );
+        expect(
+          bridge.log,
+          everyElement('activeShare'),
+          reason: 'only asked what is held',
+        );
+        expect(bridge.active, isNotNull, reason: 'held for the sign-in');
+        expect(wire.log, isEmpty);
+        expect(queueOf(alex).existsSync(), isFalse);
+        expect(queueOf(bea).existsSync(), isFalse);
+        expect(queues, isEmpty);
+      },
+    );
+
+    testWidgets(
+      'a share made while the accounts are still being restored says nothing',
+      (tester) async {
+        await arrange(tester);
+        restoreGate = Completer<void>();
+        bridge
+          ..items = 2
+          ..active = const NativeShare(shareId: 1, itemCount: 2);
+        await mount(tester, armed: setup());
+        bridge.controller.add(ShareArrived(bridge.active!));
+        await elapse(tester);
+        await elapse(tester);
+
+        expect(find.text(signInFirst), findsNothing);
+        expect(bridge.log, isEmpty);
+        restoreGate!.complete();
+      },
+    );
 
     testWidgets(
       'takes up what the person confirmed before the app stopped, once, with no new share',

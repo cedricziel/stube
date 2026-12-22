@@ -670,6 +670,9 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     if (!mounted || page is! _SignedIn) {
       _endShareImport();
       _polledImport = null;
+      // A share held while nobody is signed in is looked at on a return to the front, to tell the
+      // person to sign in.
+      if (poll) _shareFlow?.poll();
       return;
     }
     final import = _shareImportOf(page.session);
@@ -889,6 +892,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           accountOf: _shareAccountOf,
           tell: _tellShare,
           showProgress: _showShareProgress,
+          signedOut: () => _page is _Connect || _page is _SignIn,
         ),
       );
     }
@@ -1416,6 +1420,10 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   void _show(int turn, _Page page) {
     if (mounted && turn == _choice) {
       setState(() => _page = page);
+      // The sign-in or server screen: a share that is held is told to the person.
+      if (page is _Connect || page is _SignIn) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _shareFlow?.poll());
+      }
     }
   }
 
