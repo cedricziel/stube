@@ -247,6 +247,14 @@ void main() {
     );
   });
 
+  test('android_release_builds_reach_the_server', () {
+    // Flutter declares INTERNET only in the debug and profile manifests.
+    final permissions = _permissions(
+      File('android/app/src/main/AndroidManifest.xml').readAsStringSync(),
+    );
+    expect(permissions, contains('INTERNET'));
+  });
+
   test('android_manifest_adds_no_write_permission_for_save_to_device', () {
     final manifest = _read('android/app/src/main/AndroidManifest.xml');
 
@@ -401,16 +409,17 @@ void main() {
       final xml = _withoutComments(photos);
 
       expect(_permissions(photos).keys, [
+        'INTERNET',
         'READ_MEDIA_IMAGES',
         'READ_MEDIA_VIDEO',
         'READ_MEDIA_VISUAL_USER_SELECTED',
         'ACCESS_MEDIA_LOCATION',
         'READ_EXTERNAL_STORAGE',
         'ACCESS_NETWORK_STATE',
-      ], reason: 'the backup permissions of main, none for sharing');
+      ], reason: 'the network and backup permissions, none for sharing');
       expect(
         RegExp(r'<uses-permission').allMatches(xml),
-        hasLength(6),
+        hasLength(7),
         reason: 'every permission element is one of those',
       );
       expect(xml, isNot(contains('<uses-permission-sdk-23')));
