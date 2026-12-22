@@ -499,7 +499,11 @@ internal class ReadWorker(private val stream: InputStream) {
     fun read(ms: Long, track: BlockedProviders.Call): Waited {
         lock.lock()
         try {
-            if (ended) return Waited.Abandoned
+            if (ended) {
+                // No read was started: nothing is in the provider, so nothing is held.
+                track.returned()
+                return Waited.Abandoned
+            }
             done = null
             asked = track
             if (thread == null) {
@@ -510,6 +514,7 @@ internal class ReadWorker(private val stream: InputStream) {
                     }
                 } catch (e: Throwable) {
                     asked = null
+                    track.returned()
                     return Waited.Got(Done(-1, IOException("no thread", e)))
                 }
             }
@@ -538,10 +543,21 @@ internal class ReadWorker(private val stream: InputStream) {
 
     private fun loop() {
         while (true) {
+            var unasked: BlockedProviders.Call? = null
             val track = lock.withLock {
                 while (asked == null && !ended) changed.awaitUninterruptibly()
-                if (ended) return
-                asked!!.also { asked = null }
+                if (ended) {
+                    // Ended before this read began: it never reaches the provider, so it holds nothing.
+                    unasked = asked
+                    asked = null
+                    null
+                } else {
+                    asked!!.also { asked = null }
+                }
+            }
+            if (track == null) {
+                unasked?.returned()
+                return
             }
             val result = try {
                 Done(stream.read(buffer, 0, ShareCopy.CHUNK), null)

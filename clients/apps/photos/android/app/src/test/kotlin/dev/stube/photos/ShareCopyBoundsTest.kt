@@ -27,6 +27,9 @@ import org.junit.rules.TemporaryFolder
  * of a slow stream never holds the thread that cancels nor a lock.
  */
 class ShareCopyBoundsTest {
+    @get:org.junit.Rule
+    val freshBlocked = FreshBlockedProviders()
+
     @get:Rule
     val folder = TemporaryFolder()
 

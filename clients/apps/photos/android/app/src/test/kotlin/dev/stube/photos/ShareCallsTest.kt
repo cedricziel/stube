@@ -28,6 +28,9 @@ import org.junit.rules.TemporaryFolder
  * nothing is posted to an engine that has gone.
  */
 class ShareCallsTest {
+    @get:org.junit.Rule
+    val freshBlocked = FreshBlockedProviders()
+
     @get:Rule
     val folder = TemporaryFolder()
 

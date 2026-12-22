@@ -16,6 +16,9 @@ import org.junit.rules.TemporaryFolder
 
 /** The streaming copy into the directory the staging area hands over (photos-share-import 4.2a). */
 class ShareCopyTest {
+    @get:org.junit.Rule
+    val freshBlocked = FreshBlockedProviders()
+
     @get:Rule
     val folder = TemporaryFolder()
 

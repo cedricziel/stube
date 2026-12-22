@@ -27,6 +27,9 @@ import org.junit.rules.TemporaryFolder
  * calling thread, and the places come back as the closes finish.
  */
 class ShareClosersTest {
+    @get:org.junit.Rule
+    val freshBlocked = FreshBlockedProviders()
+
     @get:Rule
     val folder = TemporaryFolder()
 

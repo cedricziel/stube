@@ -622,6 +622,31 @@ void main() {
   });
 
   group('a provider that is slow', () {
+    testWidgets(
+      'when only some items took too long, the sentence stays the general one',
+      (tester) async {
+        await arrange(tester);
+        bridge
+          ..leftOut[0] = 'timeout'
+          ..leftOut[1] = 'not_media';
+        await start(tester, armed: setup());
+
+        arrive(2);
+        await until(
+          tester,
+          () => find
+              .text(
+                'None of the shared items could be added. Nothing was sent.',
+              )
+              .evaluate()
+              .isNotEmpty,
+          'the general words',
+        );
+
+        expect(find.textContaining('took too long'), findsNothing);
+      },
+    );
+
     testWidgets('when every item took too long, the person is told so', (
       tester,
     ) async {

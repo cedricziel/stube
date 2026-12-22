@@ -24,6 +24,9 @@ import org.junit.rules.TemporaryFolder
  * call works.
  */
 class ShareOpenFailureTest {
+    @get:org.junit.Rule
+    val freshBlocked = FreshBlockedProviders()
+
     @get:Rule
     val folder = TemporaryFolder()
 

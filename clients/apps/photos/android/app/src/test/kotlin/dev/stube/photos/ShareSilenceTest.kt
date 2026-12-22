@@ -417,4 +417,62 @@ class ShareSilenceTest {
         assertTrue("nothing was asked of the provider", describer.asked.isEmpty())
         assertFalse("a busy place says nothing of the provider", blocked.isBlocked("content://busy/0"))
     }
+
+    // ---- a cancel that comes before the read has started ----
+
+    @Test
+    fun a_read_ended_before_it_started_holds_nothing_in_its_provider() {
+        val worker = ReadWorker(bytes(10))
+        worker.abandon()
+        val call = blocked.call("content://fast/0")
+
+        assertEquals(ReadWorker.Waited.Abandoned, worker.read(1_000, call))
+        call.timedOut()
+
+        assertFalse("nothing was ever asked of the provider", blocked.isBlocked("content://fast/0"))
+    }
+
+    @Test
+    fun a_cancel_at_any_point_of_a_read_leaves_the_provider_free_when_it_returns() {
+        val pool = java.util.concurrent.Executors.newCachedThreadPool { Thread(it).apply { isDaemon = true } }
+        try {
+            repeat(3_000) { n ->
+                val uri = "content://fast/$n"
+                val worker = ReadWorker(bytes(10))
+                val call = blocked.call(uri)
+                val barrier = java.util.concurrent.CyclicBarrier(2)
+                val cancel = pool.submit { barrier.await(); worker.abandon() }
+                barrier.await()
+                val waited = worker.read(5_000, call)
+                cancel.get()
+                if (waited == ReadWorker.Waited.Abandoned) call.timedOut()
+                worker.abandon()
+                waitUnblocked(uri)
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun a_copy_cancelled_at_any_point_leaves_its_provider_free() {
+        val pool = java.util.concurrent.Executors.newCachedThreadPool { Thread(it).apply { isDaemon = true } }
+        try {
+            repeat(300) { n ->
+                val uri = "content://many/$n"
+                val provider = Provider { ByteArrayInputStream(ByteArray(40 * ShareCopy.CHUNK) { 3 }) }
+                val (permit, id) = permitOf(uri)
+                val copy = pool.submit<List<ItemOutcome>> {
+                    ShareCopy(provider, false, limits = limits, blocked = blocked)
+                        .copy(permit, folder.newFolder(), listOf(CopyRequest(id, 0, "s0")), ShareBudget(Long.MAX_VALUE / 4, Long.MAX_VALUE / 4))
+                }
+                Thread.sleep(0, (n % 50) * 20_000)
+                permit.cancel()
+                copy.get(10, TimeUnit.SECONDS)
+                waitUnblocked(uri)
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
 }

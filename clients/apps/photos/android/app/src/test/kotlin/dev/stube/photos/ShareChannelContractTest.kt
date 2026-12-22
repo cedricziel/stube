@@ -18,6 +18,9 @@ import org.junit.rules.TemporaryFolder
  * case without one (or a set-up without a case) fails, so the two sides cannot drift apart.
  */
 class ShareChannelContractTest {
+    @get:org.junit.Rule
+    val freshBlocked = FreshBlockedProviders()
+
     @get:Rule
     val folder = TemporaryFolder()
 

@@ -28,6 +28,10 @@ class BlockedProviders {
     @Synchronized
     fun isBlocked(uri: String): Boolean = (counts[ShareIntake.authorityKey(uri)] ?: 0) > 0
 
+    /** Forgets every call: the tests that share the process's registry start and end with none. */
+    @Synchronized
+    internal fun resetForTests() = counts.clear()
+
     private fun add(key: String) {
         counts[key] = (counts[key] ?: 0) + 1
     }

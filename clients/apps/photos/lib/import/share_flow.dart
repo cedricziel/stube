@@ -335,9 +335,9 @@ final class ShareFlow {
     if (staged.result.staged.isEmpty) {
       await decision.dismiss();
       host.tell(
-        outcome.tooSlow.isEmpty
-            ? 'None of the shared items could be added. Nothing was sent.'
-            : 'The shared items took too long to open. Nothing was sent.',
+        _allTooSlow(outcome)
+            ? 'The shared items took too long to open. Nothing was sent.'
+            : 'None of the shared items could be added. Nothing was sent.',
       );
       return;
     }
@@ -394,6 +394,15 @@ final class ShareFlow {
         });
     }
   }
+
+  // Every item was lost to a provider that took too long, and to nothing else.
+  static bool _allTooSlow(Staged outcome) =>
+      outcome.tooSlow.isNotEmpty &&
+      outcome.unreadable.isEmpty &&
+      outcome.unsupported.isEmpty &&
+      outcome.unidentified.isEmpty &&
+      outcome.noSpace.isEmpty &&
+      outcome.overSize.isEmpty;
 
   static String _words(Ineligible reason) => switch (reason) {
     Ineligible.noAccount => 'Sign in to Stube to add shared photos.',
