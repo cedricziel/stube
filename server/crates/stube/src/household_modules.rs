@@ -279,6 +279,15 @@ pub async fn toggle(
         refuse_enable_during_purge(api, &mut tx, id).await?;
         api.store.lock(&mut tx, id).await?;
         refuse_enable_during_purge(api, &mut tx, id).await?;
+    } else if crate::module_purge::pending_job(&mut tx, id)
+        .await?
+        .is_some()
+        && !household_choice(api, &mut tx, id).await?
+    {
+        // Already off, and the purge holds the lock: nothing to write or wait for.
+        tx.commit().await?;
+        let effective = api.store.is_enabled(scope.household(), id).await?;
+        return Ok(module.item(effective));
     }
     // `set` locks the (household, module) pair, writes the choice and reports whether the
     // effective value moved; only then does the change deserve an event.
@@ -312,21 +321,25 @@ async fn refuse_enable_during_purge(
     tx: &mut HouseholdTx,
     module: &str,
 ) -> Result<(), Problem> {
-    if !crate::module_purge::is_pending(tx, module).await? {
+    if crate::module_purge::pending_job(tx, module)
+        .await?
+        .is_none()
+    {
         return Ok(());
     }
-    let default_enabled = api.store.availability(module)?.default_enabled;
-    if api
-        .store
-        .choice(tx, module)
-        .await?
-        .unwrap_or(default_enabled)
-    {
+    if household_choice(api, tx, module).await? {
         // Already on as far as the household goes: this turns nothing on.
         return Ok(());
     }
     Err(Problem::core(CoreProblem::Conflict)
         .with_detail("the module's data is being purged; turn it on once that finished"))
+}
+
+/// The household's own value of `module`, whatever the instance says.
+async fn household_choice(api: &Api, tx: &mut HouseholdTx, module: &str) -> Result<bool, Problem> {
+    let availability = api.store.availability(module)?;
+    let choice = api.store.choice(tx, module).await?;
+    Ok(availability.household_choice(choice))
 }
 
 /// `core/household:<uuid>`, the subject of the module events.

@@ -27,6 +27,8 @@ use stube_sdk::openapi::openapi::response::Response;
 use stube_sdk::openapi::openapi::schema::{ObjectBuilder, Schema, Type};
 use stube_sdk::openapi::openapi::{Components, Content, Ref};
 use stube_sdk::scope::{HouseholdTx, TxSource as _};
+use uuid::Uuid;
+
 use stube_sdk::{
     AllContributions, BoxFuture, CORE_ID, Contributions, CoreProblem, EventType, GlobalId,
     ModuleCtx, ModuleError, Principal, PrincipalKind, Problem, PurgeHook, RouteMeta, RouteSpec,
@@ -40,17 +42,20 @@ pub const MODULE_PURGED: &str = "dev.stube.core.module.purged";
 /// How long the purge waits before it looks again for a running job of the module.
 const JOBS_WAIT: Duration = Duration::from_secs(5);
 
-/// Whether a purge of `module` is queued or running in `tx`'s household.
-pub(crate) async fn is_pending(tx: &mut HouseholdTx, module: &str) -> Result<bool, Problem> {
+/// The job of the purge of `module` that is queued or running in `tx`'s household.
+pub(crate) async fn pending_job(
+    tx: &mut HouseholdTx,
+    module: &str,
+) -> Result<Option<Uuid>, Problem> {
     sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM core.jobs \
+        "SELECT id FROM core.jobs \
          WHERE household_id = $1 AND kind = $2 AND dedup_key = $3 \
-           AND state IN ('scheduled', 'pending', 'running'))",
+           AND state IN ('scheduled', 'pending', 'running')",
     )
     .bind(tx.household())
     .bind(PURGE_JOB)
     .bind(module)
-    .fetch_one(tx.conn())
+    .fetch_optional(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))
 }
@@ -165,6 +170,14 @@ impl Api {
             return Err(Problem::core(CoreProblem::Forbidden));
         }
         let availability = self.0.store.availability(module)?;
+        // Asked before the lock: a running purge holds it until it is done.
+        if let Some(job) = pending_job(&mut tx, module).await? {
+            let job = GlobalId::from_parts(CORE_ID, "job", job)
+                .map_err(|error| Problem::internal(&error))?;
+            return Ok(ModulePurgeAccepted {
+                job: job.to_string(),
+            });
+        }
         // Held until commit, so the module cannot be turned on between check and enqueue.
         let choice = self.0.store.lock(&mut tx, module).await?;
         if availability.household_choice(choice) {

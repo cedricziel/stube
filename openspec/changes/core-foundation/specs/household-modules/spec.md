@@ -169,6 +169,11 @@ While a purge of a module is queued or running for a household, the server SHALL
 - **WHEN** the purge of `notes` for A has finished and the admin sends `{"enabled": true}`
 - **THEN** the response is `200` with `enabled: true` and `m_notes` holds no rows of A from before the purge
 
+#### Scenario: Purging or turning off again while a purge runs
+
+- **WHEN** the owner sends the purge request again, or `{"enabled": false}`, while a purge of `notes` for A is running
+- **THEN** the server answers without waiting for it: the purge request with `202` and the running purge's job, the `PUT` with `200` and `enabled: false`
+
 #### Scenario: Member denied while a purge is pending
 
 - **WHEN** a `member` of household A sends `{"enabled": true}` for `notes` while its purge is pending

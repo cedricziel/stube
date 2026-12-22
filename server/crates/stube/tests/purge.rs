@@ -1097,34 +1097,134 @@ async fn enable_after_finished_purge_succeeds() {
     assert_eq!(rows(&fx.db, fx.a).await, EMPTY);
 }
 
+/// A transaction holding A's `notes` lock, as a purge or a toggle does.
+async fn lock_notes(fx: &Fixture) -> HouseholdTx {
+    let mut tx = begin(&fx.db, fx.a).await;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("stube/household-module/{}/notes", fx.a))
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx
+}
+
+/// Waits until `count` transactions of this database wait for an advisory lock.
+async fn lock_waiters(db: &stube_db::Db, count: i64) {
+    let waiting = async {
+        loop {
+            let mut tx = db.instance_tx().await.unwrap();
+            let waiters: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database \
+                 WHERE d.datname = current_database() AND l.locktype = 'advisory' \
+                 AND NOT l.granted",
+            )
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            if waiters == count {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), waiting)
+        .await
+        .unwrap();
+}
+
+/// Both orders, each forced: the lock is granted in the order the requests asked.
 #[tokio::test]
 async fn concurrent_enable_and_purge_never_delete_new_rows() {
-    let fx = fixture().await;
-    for _ in 0..10 {
+    for purge_first in [true, false] {
+        let fx = fixture().await;
         turn_off(&fx).await;
-
-        let (delete, enable) = tokio::join!(
-            delete_data(&fx.server, "alice", None),
-            set_enabled(&fx.server, "carol", true),
-        );
-
-        match (delete.status, enable.status) {
-            // The purge came first: the module stays off until it is done.
-            (StatusCode::ACCEPTED, StatusCode::CONFLICT) => {
-                let enabled_and_written = async {
-                    while set_enabled(&fx.server, "carol", true).await.status != StatusCode::OK {
-                        tokio::time::sleep(Duration::from_millis(5)).await;
-                    }
-                    add_notes(&fx.db, fx.a).await;
-                };
-                tokio::join!(run_jobs(&fx.db, &fx.server), enabled_and_written);
-                assert_eq!(rows(&fx.db, fx.a).await, UNTOUCHED);
+        let holding = lock_notes(&fx).await;
+        let delete = async {
+            if !purge_first {
+                lock_waiters(&fx.db, 1).await;
             }
+            delete_data(&fx.server, "alice", None).await
+        };
+        let enable = async {
+            if purge_first {
+                lock_waiters(&fx.db, 1).await;
+            }
+            set_enabled(&fx.server, "carol", true).await
+        };
+        let release = async {
+            lock_waiters(&fx.db, 2).await;
+            holding.rollback().await.unwrap();
+        };
+
+        let (delete, enable, ()) = tokio::join!(delete, enable, release);
+
+        if purge_first {
+            // The module stays off until the purge is done.
+            assert_eq!(delete.status, StatusCode::ACCEPTED, "{}", delete.body);
+            assert_eq!(enable.status, StatusCode::CONFLICT, "{}", enable.body);
+            let enabled_and_written = async {
+                while set_enabled(&fx.server, "carol", true).await.status != StatusCode::OK {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                add_notes(&fx.db, fx.a).await;
+            };
+            tokio::join!(run_jobs(&fx.db, &fx.server), enabled_and_written);
+            assert_eq!(rows(&fx.db, fx.a).await, UNTOUCHED);
+        } else {
             // The module was on first: nothing to purge.
-            (StatusCode::CONFLICT, StatusCode::OK) => {}
-            other => panic!("purge and enabling did not serialize: {other:?}"),
+            assert_eq!(enable.status, StatusCode::OK, "{}", enable.body);
+            assert_eq!(delete.status, StatusCode::CONFLICT, "{}", delete.body);
+            assert_eq!(purge_jobs(&fx.db).await, []);
         }
     }
+}
+
+/// A purge accepted and running: its job is claimed and it holds the module's lock.
+async fn running_purge(fx: &Fixture) -> (Answer, HouseholdTx) {
+    turn_off(fx).await;
+    let accepted = delete_data(&fx.server, "alice", None).await;
+    let mut instance = fx.db.instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.jobs SET state = 'running' WHERE kind = 'core.module-purge'")
+        .execute(instance.conn())
+        .await
+        .unwrap();
+    instance.commit().await.unwrap();
+    (accepted, lock_notes(fx).await)
+}
+
+#[tokio::test]
+async fn a_second_purge_request_answers_with_the_running_purge() {
+    let fx = fixture().await;
+    let (first, purging) = running_purge(&fx).await;
+
+    let second = tokio::time::timeout(
+        Duration::from_secs(5),
+        delete_data(&fx.server, "alice", None),
+    )
+    .await
+    .expect("the request waited for the purge");
+
+    assert_eq!(second.status, StatusCode::ACCEPTED, "{}", second.body);
+    assert_eq!(second.field("job"), first.field("job"));
+    purging.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn turning_off_during_a_running_purge_answers_without_waiting() {
+    let fx = fixture().await;
+    let (_, purging) = running_purge(&fx).await;
+
+    let answer = tokio::time::timeout(
+        Duration::from_secs(5),
+        set_enabled(&fx.server, "carol", false),
+    )
+    .await
+    .expect("the request waited for the purge");
+
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    assert_eq!(choice(&fx.db, fx.a).await, Some(false));
+    purging.rollback().await.unwrap();
 }
 
 /// A job of `module` on a queue no worker of these tests serves.
