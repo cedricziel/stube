@@ -8,20 +8,28 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Body;
-use http::{HeaderMap, Request, StatusCode};
+use axum::routing::MethodRouter;
+use http::{HeaderMap, Method, Request, StatusCode};
 use http_body_util::BodyExt as _;
 use stube_db::households::Households;
 use stube_db::migrate::migrate;
 use stube_db::sealer::{KeyRing, PgSealer};
 use stube_db::testing::TestDb;
 use stube_identity::accounts::{Accounts, NewAccount};
+use stube_sdk::background_activity::{Audience, BackgroundActivityProvider};
+use stube_sdk::contributions::{
+    AllContributions, ContributionError, ContributionValidator, Validators, collect,
+};
 use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
 use stube_sdk::household_modules::HouseholdModules;
+use stube_sdk::mcp::{ToolAnnotations, ToolSpec};
+use stube_sdk::openapi::openapi::path::Operation;
 use stube_sdk::surface::ClientSurface;
 use stube_sdk::web::{Runtime, WebBundle, WebBundleMeta, WebFile, WindowDefaults};
 use stube_sdk::{
-    AccountId, BoxFuture, GlobalId, HouseholdId, Id, Jti, Manifest, Principal, PrincipalKind,
-    Problem, Role, WEB_CONTRACT_VERSION,
+    AccountId, BoxFuture, Contributions, GlobalId, HouseholdId, Id, Jti, Manifest, Module,
+    ModuleError, ModulesConfig, Principal, PrincipalKind, Problem, Registry, Role, RouteSpec,
+    WEB_CONTRACT_VERSION,
 };
 use stube_web::Shell;
 use stube_web::manifest::{Features, ManifestBuild, ManifestHandle, ManifestModule};
@@ -74,6 +82,80 @@ fn modules() -> Vec<ManifestModule> {
     ]
 }
 
+/// A module with a status read, its tool and a background activity provider.
+struct Busy(&'static str, Audience);
+
+impl Busy {
+    fn provider(&self) -> BackgroundActivityProvider {
+        let Self(id, audience) = *self;
+        BackgroundActivityProvider::new(
+            format!("{id}.scan"),
+            "Scans",
+            "folder",
+            audience,
+            format!("/api/{id}/v1/status"),
+            format!("{id}_status"),
+        )
+    }
+}
+
+impl Module for Busy {
+    fn manifest(&self) -> Manifest {
+        Manifest::new(self.0, "0.1.0").contract("^1")
+    }
+
+    fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
+        contributions.add(RouteSpec::new(
+            1,
+            Method::GET,
+            "/status",
+            MethodRouter::new(),
+            Operation::new(),
+        ));
+        contributions.add(
+            ToolSpec::builder("status", "Status", "Reads the status")
+                .input_schema(serde_json::json!({"type": "object"}))
+                .output_schema(serde_json::json!({"type": "object"}))
+                .annotations(ToolAnnotations::new(true, false, true, false))
+                .rest_counterpart("GET", "/status")
+                .build()
+                .map_err(|e| ModuleError(e.to_string()))?,
+        );
+        contributions.add(self.provider());
+        Ok(())
+    }
+}
+
+/// Routes and tools are validated by other crates; here they only need to be known.
+struct Known;
+
+impl ContributionValidator for Known {
+    fn validate(&self, _: &AllContributions) -> Result<(), Vec<ContributionError>> {
+        Ok(())
+    }
+}
+
+const CALENDAR: Busy = Busy("calendar", Audience::ModuleReader);
+const FILES: Busy = Busy("files", Audience::HouseholdManager);
+
+/// Calendar, Files and Notes as the server builds them: from their contributions.
+fn busy_modules() -> Vec<ManifestModule> {
+    let mut registry = Registry::default();
+    for module in [CALENDAR, FILES, Busy("notes", Audience::ModuleReader)] {
+        registry.register(Box::new(module)).unwrap();
+    }
+    let order = registry.resolve(&ModulesConfig::default()).unwrap();
+    let mut validators = Validators::new();
+    validators.register::<RouteSpec>(Box::new(Known)).unwrap();
+    validators.register::<ToolSpec>(Box::new(Known)).unwrap();
+    let collected = collect(&order, &validators).unwrap();
+    assert_eq!(collected.refused, []);
+    let versions = ["calendar", "files", "notes"]
+        .map(|id| (id, "0.1.0"))
+        .into();
+    ManifestModule::from_contributions(&collected.contributions, &versions)
+}
+
 /// Files and Calendar on, Notes off.
 struct On;
 
@@ -102,6 +184,10 @@ struct Fixture {
 /// The manifest route over a database with household "Ziel"; requests carry
 /// the principal a test puts in [`principal`]'s extension.
 async fn fixture() -> Fixture {
+    fixture_with(modules()).await
+}
+
+async fn fixture_with(modules: Vec<ManifestModule>) -> Fixture {
     let test_db = TestDb::new().await.unwrap();
     let db = test_db.db().clone();
     migrate(
@@ -115,7 +201,7 @@ async fn fixture() -> Fixture {
     let handle = ManifestHandle::default();
     handle.start(
         db.clone(),
-        ManifestBuild::new(&shell, modules(), Features::default()),
+        ManifestBuild::new(&shell, modules, Features::default()),
     );
     let (keys, _) = KeyRing::generate(1).unwrap();
     let manifest = Manifest::new("core", "0.1.0").contract("^1");
@@ -223,6 +309,7 @@ async fn member_sees_enabled_modules_with_bundles() {
     );
     assert_eq!(bundle["accepts"][0], "files/file");
     assert_eq!(files["content_reads"], serde_json::json!([]));
+    assert_eq!(files.get("background_activity"), None);
     assert_eq!(
         manifest["features"],
         serde_json::json!({"notifications": false, "web_push": false, "semantic_search": false})
@@ -323,6 +410,36 @@ async fn unbuilt_bundle_listed_with_reason() {
     assert_eq!(calendar["id"], "calendar");
     assert_eq!(calendar["bundle"], serde_json::Value::Null);
     assert_eq!(calendar["reason"], "not-built");
+}
+
+#[tokio::test]
+async fn manifest_omits_disabled_and_unauthorized_providers() {
+    let fx = fixture_with(busy_modules()).await;
+    let both = ["calendar:read", "files:read", "notes:read"];
+    // Whether each listed module carries a provider; Notes is off for the household.
+    for (role, scopes, expected) in [
+        (Role::Owner, &both[..], [true, true]),
+        (Role::Admin, &both[..], [true, true]),
+        (Role::Member, &both[..], [true, false]),
+        (Role::Guest, &both[..], [true, false]),
+        (Role::Owner, &both[..1], [true, false]),
+    ] {
+        let answer = get(&fx, Some(user(fx.household, role, scopes)), &[]).await;
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+        let listed: Vec<bool> = answer.json()["modules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|module| module.get("background_activity").is_some())
+            .collect();
+        assert_eq!(listed, expected, "{role:?} {scopes:?}");
+        assert!(!answer.body.contains("notes"), "{}", answer.body);
+    }
+    let owner = get(&fx, Some(user(fx.household, Role::Owner, &both)), &[]).await;
+    assert_eq!(
+        owner.json()["modules"][1]["background_activity"],
+        serde_json::to_value(FILES.provider()).unwrap()
+    );
 }
 
 #[tokio::test]
