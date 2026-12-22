@@ -15,6 +15,7 @@ use axum::http::Method;
 use axum::routing::{get, post};
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
+use stube_db::ModuleTxSource;
 use stube_sdk::authz::ObjectRef;
 use stube_sdk::http::HouseholdPrincipal;
 use stube_sdk::openapi::openapi::path::{OperationBuilder, Parameter, ParameterIn};
@@ -24,6 +25,7 @@ use stube_sdk::openapi::openapi::schema::{ObjectBuilder, Schema, Type};
 use stube_sdk::openapi::openapi::{Components, Content, Ref, Required};
 use stube_sdk::page::query_fingerprint;
 use stube_sdk::principal::{Jti, Role, Scopes};
+use stube_sdk::scope::TxSource as _;
 use stube_sdk::time::OffsetDateTime;
 use stube_sdk::time::format_description::well_known::Rfc3339;
 use stube_sdk::{
@@ -170,6 +172,29 @@ impl ApiHandle {
         self.0
             .get()
             .ok_or_else(|| Problem::core(CoreProblem::NotReady))
+    }
+
+    /// One batch of the module data purge (D17), in one transaction of `scope`'s
+    /// household: removes at most 1,000 of `module`'s tuples, revokes at most 1,000
+    /// links to its objects and drops at most 1,000 of their retained tuples, all written
+    /// at or before `before`; later rows belong to a module that was turned on again.
+    /// Returns how many rows it changed; zero means none are left.
+    ///
+    /// # Errors
+    ///
+    /// `not-ready` before the core started and `internal` when the database fails.
+    pub async fn purge_module_batch(
+        &self,
+        scope: &TxScope,
+        module: &str,
+        before: OffsetDateTime,
+    ) -> Result<u64, Problem> {
+        let api = self.get()?;
+        let mut tx = ModuleTxSource::core(api.db()?.clone()).begin(scope).await?;
+        let schema = api.engine.schema();
+        let removed = crate::write::purge_module(&mut tx, schema, module, before, 1_000).await?;
+        tx.commit().await?;
+        Ok(removed)
     }
 }
 

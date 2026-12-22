@@ -23,8 +23,22 @@ void main() {
       if (!entry.key.contains('/locks/')) entry.key: entry.value,
   };
 
+  bool librarySaved() {
+    final names = saved().keys.map((p) => p.split('/').last);
+    return names.contains('index.json') &&
+        !names.any((n) => n.endsWith('.part'));
+  }
+
   testWidgets('photos_search_writes_nothing_durable', (tester) async {
     await app.open(tester);
+    // The Library saves its own index as it opens. Search starts from there.
+    for (var i = 0; i < 50 && !librarySaved(); i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+    }
+    expect(librarySaved(), isTrue);
     final files = saved();
     final secrets = Map.of(app.phone.secrets.values);
     final folders = app.phone.support

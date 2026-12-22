@@ -63,6 +63,7 @@ class PhotosLibraryStatusView extends StatelessWidget {
   const PhotosLibraryStatusView({
     required this.status,
     this.onRetry,
+    this.onOpenBackup,
     this.now,
     super.key,
   });
@@ -73,16 +74,25 @@ class PhotosLibraryStatusView extends StatelessWidget {
   /// Repeats the failed request; used only by [PhotosLibraryRetryable].
   final VoidCallback? onRetry;
 
+  /// Leads to the phone's backup; used only by [PhotosLibraryEmpty], and null where none can start.
+  final VoidCallback? onOpenBackup;
+
   /// Clock for the Retry-After countdown; apps use wall time.
   final DateTime Function()? now;
 
   @override
   Widget build(BuildContext context) => switch (status) {
     PhotosLibraryLoading() => const StubeLoading(label: 'Loading your library'),
-    PhotosLibraryEmpty() => const StubeEmptyState(
+    PhotosLibraryEmpty() => StubeEmptyState(
       title: 'No photos yet',
       icon: 'photos',
       description: 'Photos in your household library will show up here.',
+      action: onOpenBackup == null
+          ? null
+          : FilledButton(
+              onPressed: onOpenBackup,
+              child: const Text('Back up your photos'),
+            ),
     ),
     PhotosLibraryDisabled() => const StubeEmptyState(
       title: 'Photos is turned off',

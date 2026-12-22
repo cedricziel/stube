@@ -699,4 +699,11 @@ final class _ProbedLedger implements ImportGateLedger {
   @override
   Future<void> acknowledge(String accountKey, Set<String> attemptIds) =>
       _inner.acknowledge(accountKey, attemptIds);
+
+  @override
+  Future<ImportSettled> settleExactly(
+    String accountKey,
+    Set<String> shown, {
+    required Future<void> Function() detach,
+  }) => _inner.settleExactly(accountKey, shown, detach: detach);
 }

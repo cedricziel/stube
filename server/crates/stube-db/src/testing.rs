@@ -1,22 +1,34 @@
 //! A throwaway database per test.
 //!
 //! Uses the server named by `STUBE_TEST_DATABASE_URL` (an admin URL) when
-//! set, else starts a `pgvector/pgvector:0.8.7-pg19-trixie` container with the `docker`
-//! command (removed again when the test ends). Each [`TestDb`]
-//! creates its own database and a login role that is neither superuser nor
-//! `BYPASSRLS` and has no `TEMP` privilege, and drops both when dropped.
+//! set, else starts a `pgvector/pgvector:0.8.7-pg19-trixie` container through
+//! `testcontainers`, which needs a Docker socket or `DOCKER_HOST`. Each
+//! [`TestDb`] creates its own database and a login role that is neither
+//! superuser nor `BYPASSRLS` and has no `TEMP` privilege, and drops both, or
+//! the container holding them, when dropped.
+//!
+//! Containers are not shared between tests: `testcontainers` removes one only
+//! when its handle drops, and a handle kept in a `static` never drops.
 
-use std::time::Duration;
-
+use std::fmt::Display;
 use std::str::FromStr;
+use std::time::Duration;
 
 use sqlx::postgres::{PgConnectOptions, PgConnection};
 use sqlx::{AssertSqlSafe, ConnectOptions, Connection, Executor};
+use testcontainers::bollard::models::PortBinding;
+use testcontainers::core::{IntoContainerPort, Mount, WaitFor};
+use testcontainers::runners::AsyncRunner;
+use testcontainers::{ContainerAsync, GenericImage, ImageExt, TestcontainersError};
 
 use crate::{Db, DbError, DbSettings};
 
 /// The environment variable naming an admin URL of a test server.
 pub const TEST_DATABASE_URL: &str = "STUBE_TEST_DATABASE_URL";
+
+/// The server a test container runs. One literal, because the `search-latency`
+/// harness reads it from this file.
+const IMAGE: &str = "pgvector/pgvector:0.8.7-pg19-trixie";
 
 /// A database and role created for one test and dropped with it.
 #[derive(Debug)]
@@ -34,7 +46,7 @@ pub struct TestDb {
 struct Cleanup {
     server_admin_url: String,
     name: String,
-    container: Option<String>,
+    container: Option<ContainerAsync<GenericImage>>,
 }
 
 impl TestDb {
@@ -56,7 +68,9 @@ impl TestDb {
         let (admin_url, container) = if let Ok(url) = std::env::var(TEST_DATABASE_URL) {
             (url, None)
         } else {
-            let (url, container) = start_container().await?;
+            let (url, container) = retry_port_clash(start_container)
+                .await
+                .map_err(|e| container_error(&e))?;
             (url, Some(container))
         };
         let name = format!("stube_test_{}", uuid::Uuid::now_v7().simple());
@@ -149,6 +163,11 @@ impl Drop for Cleanup {
                 return;
             };
             runtime.block_on(async {
+                // The database and role go with their container.
+                if let Some(container) = container {
+                    let _ = container.rm().await;
+                    return;
+                }
                 let Ok(mut admin) = PgConnection::connect(&admin_url).await else {
                     return;
                 };
@@ -161,64 +180,89 @@ impl Drop for Cleanup {
                     .execute(AssertSqlSafe(format!("DROP ROLE IF EXISTS {name}")))
                     .await;
             });
-            if let Some(id) = container {
-                let _ = std::process::Command::new("docker")
-                    .args(["rm", "--force", "--volumes", &id])
-                    .output();
-            }
         });
         let _ = cleanup.join();
     }
 }
 
-/// Starts a throwaway PostgreSQL container; returns its admin URL and id.
-async fn start_container() -> Result<(String, String), DbError> {
-    let docker = |args: &[&str]| {
-        let output = std::process::Command::new("docker").args(args).output();
-        match output {
-            Ok(o) if o.status.success() => Ok(String::from_utf8_lossy(&o.stdout).trim().to_owned()),
-            Ok(o) => Err(container_error(&String::from_utf8_lossy(&o.stderr))),
-            Err(e) => Err(container_error(&format!(
-                "{TEST_DATABASE_URL} is not set and docker is unavailable: {e}"
-            ))),
+/// Rootless Docker can pick a published port that a client socket on the host
+/// already holds; the next attempt gets another port.
+async fn retry_port_clash<T, E: Display>(
+    mut start: impl AsyncFnMut() -> Result<T, E>,
+) -> Result<T, E> {
+    for _ in 1..5 {
+        match start().await {
+            Err(e) if e.to_string().contains("address already in use") => {}
+            result => return result,
         }
-    };
-    let id = docker(&[
-        "run",
-        "--detach",
-        "--rm",
-        "--env",
-        "POSTGRES_PASSWORD=postgres",
-        "--publish",
-        "127.0.0.1::5432",
-        "pgvector/pgvector:0.8.7-pg19-trixie",
-    ])?;
-    let address = match docker(&["port", &id, "5432/tcp"]) {
-        Ok(address) => address,
-        Err(e) => {
-            let _ = docker(&["rm", "--force", "--volumes", &id]);
-            return Err(e);
-        }
-    };
-    let url = format!("postgres://postgres:postgres@{address}/postgres");
-    // The image restarts the server once after initialization; wait until
-    // it accepts connections twice in a row.
-    let mut ready = 0;
-    for _ in 0..150 {
-        if PgConnection::connect(&url).await.is_ok() {
-            ready += 1;
-            if ready == 2 {
-                return Ok((url, id));
-            }
-        } else {
-            ready = 0;
-        }
-        tokio::time::sleep(Duration::from_millis(200)).await;
     }
-    let _ = docker(&["rm", "--force", "--volumes", &id]);
-    Err(container_error("the test container did not become ready"))
+    start().await
 }
 
-fn container_error(message: &str) -> DbError {
-    DbError::Sqlx(sqlx::Error::Configuration(message.to_owned().into()))
+/// Starts a throwaway PostgreSQL container; returns its admin URL and handle.
+/// Dropping the handle removes the container.
+async fn start_container() -> Result<(String, ContainerAsync<GenericImage>), TestcontainersError> {
+    let (name, tag) = IMAGE.split_once(':').unwrap_or((IMAGE, "latest"));
+    let container = GenericImage::new(name, tag)
+        // The image first runs a temporary server that logs to stdout; only
+        // the final one logs to stderr.
+        .with_wait_for(WaitFor::message_on_stderr(
+            "database system is ready to accept connections",
+        ))
+        .with_env_var("POSTGRES_PASSWORD", "postgres")
+        // Throwaway data: kept in memory, so startup does not wait for the disk.
+        .with_mount(Mount::tmpfs_mount("/var/lib/postgresql"))
+        // Parallel tests start containers at once; the default is 60 s.
+        .with_startup_timeout(Duration::from_secs(120))
+        // Publish on loopback only; the default is every interface.
+        .with_host_config_modifier(|host| {
+            let loopback = PortBinding {
+                host_ip: Some("127.0.0.1".to_owned()),
+                host_port: Some(String::new()),
+            };
+            host.publish_all_ports = Some(false);
+            host.port_bindings = Some([("5432/tcp".to_owned(), Some(vec![loopback]))].into());
+        })
+        .start()
+        .await?;
+    let port = container.get_host_port_ipv4(5432.tcp()).await?;
+    let url = format!("postgres://postgres:postgres@127.0.0.1:{port}/postgres");
+    Ok((url, container))
+}
+
+fn container_error(error: &TestcontainersError) -> DbError {
+    let message =
+        format!("{TEST_DATABASE_URL} is not set and the test container did not start: {error}");
+    DbError::Sqlx(sqlx::Error::Configuration(message.into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::retry_port_clash;
+
+    const CLASH: &str = "error while calling RootlessKit PortManager.AddPort(): \
+                         listen tcp4 127.0.0.1:32836: bind: address already in use";
+
+    /// Starts that fail with `error` `failures` times; returns the result and
+    /// the number of attempts.
+    async fn start(failures: u32, error: &str) -> (Result<(), String>, u32) {
+        let mut attempts = 0;
+        let result = retry_port_clash(async || {
+            attempts += 1;
+            if attempts > failures {
+                Ok(())
+            } else {
+                Err(error.to_owned())
+            }
+        })
+        .await;
+        (result, attempts)
+    }
+
+    #[tokio::test]
+    async fn a_taken_port_is_retried_a_few_times_and_nothing_else_is() {
+        assert_eq!(start(2, CLASH).await, (Ok(()), 3));
+        assert_eq!(start(9, CLASH).await, (Err(CLASH.to_owned()), 5));
+        assert_eq!(start(9, "no such image").await.1, 1);
+    }
 }

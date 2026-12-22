@@ -26,6 +26,7 @@ use stube_sdk::{
     BlobError, BlobHash, BlobMeta, ByteRange, CoreProblem, GlobalId, ModuleCtx, Problem, RouteMeta,
     RouteSpec, TxScope,
 };
+use time::OffsetDateTime;
 
 use crate::store::BlobStore;
 
@@ -53,6 +54,32 @@ impl BlobsApiHandle {
         self.0
             .get()
             .ok_or_else(|| Problem::core(CoreProblem::NotReady))
+    }
+
+    /// Releases, in one transaction of `scope`'s household, `module`'s references last
+    /// written at or before `before`, of at most 1,000 blobs. Returns how many blobs
+    /// that was; zero means none are left. For the module data purge (design 11), where
+    /// later references belong to a module that was turned on again.
+    ///
+    /// # Errors
+    ///
+    /// `not-ready` before the core started and `internal` when the database fails.
+    pub async fn release_module_batch(
+        &self,
+        scope: &TxScope,
+        module: &str,
+        before: OffsetDateTime,
+    ) -> Result<u64, Problem> {
+        let store = self.get()?;
+        let mut tx = store
+            .begin(scope)
+            .await
+            .map_err(|error| Problem::internal(&error))?;
+        let released = crate::refs::release_module(&mut tx, module, before, 1_000)
+            .await
+            .map_err(|error| Problem::internal(&error))?;
+        tx.commit().await?;
+        Ok(released)
     }
 }
 

@@ -31,7 +31,17 @@ pub async fn remove_module_jobs(
     module: &str,
 ) -> Result<Vec<String>, sqlx::Error> {
     let household = tx.household();
-    // Deleting first waits for a claim in flight, which the next statement then sees.
+    // Locking every row first waits for a claim or a finish in flight, so no job changes
+    // state between the next statements. Newest first: a retrying finish holds its own
+    // row and then updates older ones with its dedup key.
+    sqlx::query(
+        "SELECT id FROM core.jobs WHERE household_id = $1 AND module = $2 \
+         ORDER BY id DESC FOR UPDATE",
+    )
+    .bind(household)
+    .bind(module)
+    .execute(tx.conn())
+    .await?;
     sqlx::query(
         "DELETE FROM core.jobs WHERE household_id = $1 AND module = $2 AND state <> 'running'",
     )

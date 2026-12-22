@@ -7,19 +7,20 @@ const _screens = [
   'library-320-short',
   'still-viewer',
   'still-viewer-320-short',
+  'still-viewer-wide',
   'library-empty',
   'library-error',
 ];
 
 void main() {
-  test('photos_library_guide_names_online_only_scope_and_synthetic_data', () {
+  test('photos_library_guide_names_what_is_saved_and_synthetic_data', () {
     final guide = File('../../../docs/photos-online-library.md');
     expect(guide.existsSync(), isTrue);
     final text = guide.readAsStringSync();
 
-    expect(text, contains('online-only'));
+    expect(text, contains('Offline, showing saved items'));
     expect(text, contains('server-authorized photos'));
-    expect(text, contains('keeps no offline copy'));
+    expect(text, contains('Signing out deletes them.'));
     expect(text, contains('All sample content in this guide is synthetic.'));
     expect(text, contains('https://home.example.org'));
 
@@ -34,7 +35,7 @@ void main() {
       reason: 'one loop renders every screen',
     );
     expect(text, isNot(contains('PHOTOS_SCREEN_EXPORT_FONT=')));
-    expect(text, contains('All six images use the system Arial'));
+    expect(text, contains('All seven images use the system Arial'));
     expect(text, isNot(contains('DejaVu Sans (')));
 
     final images = RegExp(r'!\[[^\]]*\]\(([^)]+)\)')

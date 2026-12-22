@@ -15,9 +15,9 @@ The Photos app SHALL provide an online-only Library using the current signed-in 
 - **WHEN** a signed-in person opens Library
 - **THEN** the app requests the existing timeline bucket list and visible bucket contents through the active account session and requests visible `thumb` renditions with each asset's current `thumb_v`
 
-### Requirement: Library reflects server library grants without durable caching
+### Requirement: Library reflects server library grants
 
-Library SHALL display assets authorized by the Photos server's library grant, whether or not they belong to an album. It SHALL NOT include assets visible only through album membership, access the device photo library, request device photo permission, or persist timeline bodies or thumbnails to durable storage.
+Library SHALL display assets authorized by the Photos server's library grant, whether or not they belong to an album. It SHALL NOT include assets visible only through album membership, access the device photo library, or request device photo permission. In Hub, Library SHALL NOT persist timeline bodies or thumbnails. The Photos app MAY keep months and thumbnails it has shown, only as `mobile-sync` "Saved items are shown offline" describes.
 
 #### Scenario: Include visible assets outside albums
 
@@ -34,9 +34,9 @@ Library SHALL display assets authorized by the Photos server's library grant, wh
 - **WHEN** the current app session is a guest or share-link session rather than a signed-in account session
 - **THEN** the app makes no Library bucket or thumbnail request and shows no retained account data
 
-#### Scenario: Library makes no durable local copy
+#### Scenario: Library in Hub makes no durable local copy
 
-- **WHEN** the person scrolls Library, leaves the screen, or closes the app
+- **WHEN** the person scrolls Library in Hub, leaves the screen, or closes the app
 - **THEN** the app writes no bucket body, thumbnail, validator, or decoded image to durable storage
 
 ### Requirement: Library navigation has no inactive actions

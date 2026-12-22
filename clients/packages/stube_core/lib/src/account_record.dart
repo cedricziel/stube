@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'atomic_file.dart';
 import 'canonical_origin.dart';
@@ -30,9 +31,10 @@ class AccountRecord {
     this.name,
     this.email,
     this.sessionId,
+    this.signInId,
   });
 
-  /// Records [account], who signed in to [server].
+  /// Records [account], who signed in to [server], under a new [signInId].
   factory AccountRecord.fromSignedIn(Uri server, SignedInAccount account) =>
       AccountRecord(
         server: canonicalOrigin(server),
@@ -41,6 +43,7 @@ class AccountRecord {
         name: account.name,
         email: account.email,
         sessionId: account.sessionId.isEmpty ? null : account.sessionId,
+        signInId: _newSignInId(),
       );
 
   /// Restores a persisted record.
@@ -51,6 +54,7 @@ class AccountRecord {
     name: json['name'] as String?,
     email: json['email'] as String?,
     sessionId: json['session_id'] as String?,
+    signInId: json['sign_in_id'] as String?,
   );
 
   /// Restores one persisted entry, or null when it cannot be parsed.
@@ -89,6 +93,21 @@ class AccountRecord {
   /// token's session differs from the new one.
   final String? sessionId;
 
+  /// A random name for this sign-in on this device, new even when the server
+  /// reuses [sessionId]; null for a sign-in recorded before it existed.
+  ///
+  /// It goes with the record at sign-out, so files kept under it that a failed
+  /// cleanup left are never read by a later sign-in. It is never sent anywhere.
+  final String? signInId;
+
+  static String _newSignInId() {
+    final random = Random.secure();
+    return List.generate(
+      16,
+      (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ).join();
+  }
+
   /// The key this account's secret and lock are stored under.
   String get accountKey => accountKeyFor(server, accountId);
 
@@ -100,6 +119,7 @@ class AccountRecord {
     if (name != null) 'name': name,
     if (email != null) 'email': email,
     if (sessionId != null) 'session_id': sessionId,
+    if (signInId != null) 'sign_in_id': signInId,
   };
 
   @override
