@@ -139,6 +139,10 @@ void main() {
     return bindingGone ? null : boundStamp(s);
   }
 
+  // How soon the app asks again for the token that gives a cold start its household.
+  var bindingRetry = const Duration(milliseconds: 200);
+  var bindingRetryLongest = const Duration(seconds: 2);
+
   ShareImportSetup setup({
     StagingBounds bounds = const StagingBounds(),
     int holdRetries = 5,
@@ -182,6 +186,8 @@ void main() {
       children: [Text('Library for ${s.record.name}')],
     ),
     importStamp: stampOf,
+    bindingRetryEvery: bindingRetry,
+    bindingRetryLongest: bindingRetryLongest,
     shareImport: shareImport,
     openImportQueue: openImports,
   );
@@ -252,6 +258,8 @@ void main() {
   }
 
   setUp(() {
+    bindingRetry = const Duration(milliseconds: 200);
+    bindingRetryLongest = const Duration(seconds: 2);
     bridge = FakeBridge()..active = null;
     wire = CompositionWire();
     queues = [];
@@ -2215,6 +2223,253 @@ void main() {
             () => confirm.evaluate().isNotEmpty,
             'the sheet once the refresh gave the household',
           );
+        },
+      );
+
+      testWidgets(
+        'a cold start that is offline takes the held share when the network returns, with no resume',
+        (tester) async {
+          var online = false;
+          var asked = 0;
+          await arrange(
+            tester,
+            expired: true,
+            tokenClient: MockClient((_) async {
+              asked++;
+              if (!online) throw http.ClientException('offline');
+              bindingGone = false;
+              return http.Response(
+                jsonEncode({
+                  'access_token': 'refreshed-token',
+                  'refresh_token': 'rotated-token',
+                  'expires_in': 3600,
+                }),
+                200,
+                headers: {'content-type': 'application/json'},
+              );
+            }),
+          );
+          bindingGone = true;
+          hold();
+          await start(tester, armed: setup());
+          await until(tester, () => asked > 0, 'the first try of the token');
+          expect(confirm, findsNothing, reason: 'offline: no household');
+
+          online = true;
+
+          await until(
+            tester,
+            () => confirm.evaluate().isNotEmpty,
+            'the sheet once the network is back, without a resume',
+          );
+        },
+      );
+
+      // The token request counts itself and answers [answer].
+      MockClient failingToken(
+        List<int> asked,
+        http.Response Function() answer,
+      ) => MockClient((_) async {
+        asked.add(1);
+        return answer();
+      });
+
+      Future<void> passFakeTime(WidgetTester tester, Duration time) async {
+        for (var left = time; left > Duration.zero;) {
+          const step = Duration(milliseconds: 250);
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 20)),
+          );
+          await tester.pump(step);
+          left -= step;
+        }
+      }
+
+      testWidgets(
+        'a server that answers with an error is asked again after twice the wait, not after the first',
+        (tester) async {
+          bindingRetry = const Duration(seconds: 5);
+          bindingRetryLongest = const Duration(minutes: 1);
+          final asked = <int>[];
+          await arrange(
+            tester,
+            expired: true,
+            tokenClient: failingToken(asked, () => http.Response('', 503)),
+          );
+          bindingGone = true;
+          hold();
+          await start(tester, armed: setup());
+          expect(asked, hasLength(1));
+
+          await passFakeTime(tester, const Duration(seconds: 6));
+          expect(
+            asked,
+            hasLength(1),
+            reason: 'not after 5 s: the wait doubled',
+          );
+
+          await passFakeTime(tester, const Duration(seconds: 12));
+          expect(asked, hasLength(2), reason: 'after the doubled wait');
+        },
+      );
+
+      testWidgets('a return starts the waits again from the first', (
+        tester,
+      ) async {
+        bindingRetry = const Duration(seconds: 5);
+        bindingRetryLongest = const Duration(minutes: 10);
+        final asked = <int>[];
+        await arrange(
+          tester,
+          expired: true,
+          tokenClient: failingToken(asked, () => http.Response('', 503)),
+        );
+        bindingGone = true;
+        hold();
+        await start(tester, armed: setup());
+        // Waits so far: 10 s, then 20 s: the third ask comes after about 30 s.
+        for (var i = 0; i < 40 && asked.length < 3; i++) {
+          await passFakeTime(tester, const Duration(seconds: 2));
+        }
+        expect(asked.length, greaterThanOrEqualTo(3));
+        // Let the third answer be handled, so the next wait (40 s) is armed.
+        await elapse(tester);
+
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await elapse(tester);
+        final afterReturn = asked.length;
+        expect(afterReturn, greaterThan(3), reason: 'the return asks');
+
+        // The first wait again is 10 s; the next one would have been 40 s.
+        await passFakeTime(tester, const Duration(seconds: 14));
+        expect(asked.length, greaterThan(afterReturn));
+      });
+
+      testWidgets(
+        'another account that shows starts the waits again from the first',
+        (tester) async {
+          bindingRetry = const Duration(seconds: 5);
+          bindingRetryLongest = const Duration(minutes: 10);
+          final asked = <int>[];
+          await arrange(
+            tester,
+            expired: true,
+            tokenClient: failingToken(asked, () => http.Response('', 503)),
+          );
+          bindingGone = true;
+          await start(tester, armed: setup());
+          for (var i = 0; i < 40 && asked.length < 3; i++) {
+            await passFakeTime(tester, const Duration(seconds: 2));
+          }
+          expect(asked.length, greaterThanOrEqualTo(3));
+          await elapse(tester);
+
+          await switchToBea(tester);
+          await elapse(tester);
+          final afterSwitch = asked.length;
+          expect(afterSwitch, greaterThan(3), reason: 'the other account asks');
+
+          await passFakeTime(tester, const Duration(seconds: 14));
+          expect(asked.length, greaterThan(afterSwitch));
+        },
+      );
+
+      testWidgets(
+        'nothing is asked of the server while the app is in the background, and the return asks again',
+        (tester) async {
+          bindingRetry = const Duration(seconds: 5);
+          final asked = <int>[];
+          var online = false;
+          await arrange(
+            tester,
+            expired: true,
+            tokenClient: MockClient((_) async {
+              asked.add(1);
+              if (!online) throw http.ClientException('offline');
+              bindingGone = false;
+              return http.Response(
+                jsonEncode({
+                  'access_token': 'refreshed-token',
+                  'refresh_token': 'rotated-token',
+                  'expires_in': 3600,
+                }),
+                200,
+                headers: {'content-type': 'application/json'},
+              );
+            }),
+          );
+          bindingGone = true;
+          hold();
+          await start(tester, armed: setup());
+          expect(asked, isNotEmpty);
+
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.paused,
+          );
+          final before = asked.length;
+          await passFakeTime(tester, const Duration(seconds: 7));
+          expect(
+            asked.length,
+            before,
+            reason: 'no timer runs in the background',
+          );
+
+          online = true;
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.resumed,
+          );
+          await until(
+            tester,
+            () => confirm.evaluate().isNotEmpty,
+            'the sheet after the return',
+          );
+        },
+      );
+
+      testWidgets(
+        'a return that asks for the token again does not leave an older retry to ask a second time',
+        (tester) async {
+          bindingRetry = const Duration(seconds: 5);
+          final asked = <int>[];
+          var online = false;
+          await arrange(
+            tester,
+            expired: true,
+            tokenClient: MockClient((_) async {
+              asked.add(1);
+              if (!online) throw http.ClientException('offline');
+              bindingGone = false;
+              return http.Response(
+                jsonEncode({
+                  'access_token': 'refreshed-token',
+                  'refresh_token': 'rotated-token',
+                  'expires_in': 3600,
+                }),
+                200,
+                headers: {'content-type': 'application/json'},
+              );
+            }),
+          );
+          bindingGone = true;
+          hold();
+          await start(tester, armed: setup());
+          final first = asked.length;
+
+          // The retry is pending (200 ms); the return asks at once and succeeds.
+          online = true;
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.resumed,
+          );
+          await until(
+            tester,
+            () => confirm.evaluate().isNotEmpty,
+            'the sheet after the return',
+          );
+          await passFakeTime(tester, const Duration(seconds: 7));
+
+          expect(asked.length, first + 1, reason: 'only the return asked');
         },
       );
 
