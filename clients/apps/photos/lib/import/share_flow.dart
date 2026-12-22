@@ -110,6 +110,10 @@ final class ShareFlow {
   ShareDecision? _decision;
   ImportSession? _deciding;
 
+  // The share being read from its providers, and the session it is read for.
+  NativeShare? _staging;
+  ImportSession? _stagingFor;
+
   /// Whether a share is being handled.
   bool get busy => _busy;
 
@@ -121,15 +125,25 @@ final class ShareFlow {
   /// The session [ended]: a sheet open for it is dismissed, so no decision is
   /// taken for an account that is not shown any more.
   void sessionEnded(ImportSession ended) {
+    if (identical(_stagingFor, ended)) _cancelStaging();
     if (!identical(_deciding, ended)) return;
     final decision = _decision;
     if (decision != null) unawaited(decision.sessionEnded());
+  }
+
+  // The platform stops asking the providers and its copies end as cancelled; the intake then
+  // deletes what was staged and ends the share.
+  void _cancelStaging() {
+    final share = _staging;
+    if (share == null) return;
+    unawaited(bridge.cancel(share.shareId).catchError((Object _) {}));
   }
 
   /// Stops listening. A sheet that is open is dismissed.
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _cancelStaging();
     unawaited(_events.cancel());
     final decision = _decision;
     if (decision != null) unawaited(decision.sessionEnded());
@@ -282,6 +296,8 @@ final class ShareFlow {
     // happens.
     _delegated = true;
     final StageOutcome outcome;
+    _staging = share;
+    _stagingFor = session;
     try {
       outcome = await composition.intake.stage(
         share,
@@ -292,6 +308,9 @@ final class ShareFlow {
       // The intake ended the share on the platform itself.
       host.tell(_words(Ineligible.unavailable));
       return;
+    } finally {
+      _staging = null;
+      _stagingFor = null;
     }
     switch (outcome) {
       case StageRefused(:final reason):
@@ -315,7 +334,11 @@ final class ShareFlow {
     final decision = ShareDecision(share: staged, engine: composition.engine);
     if (staged.result.staged.isEmpty) {
       await decision.dismiss();
-      host.tell('None of the shared items could be added. Nothing was sent.');
+      host.tell(
+        outcome.tooSlow.isEmpty
+            ? 'None of the shared items could be added. Nothing was sent.'
+            : 'The shared items took too long to open. Nothing was sent.',
+      );
       return;
     }
     final context = host.context();

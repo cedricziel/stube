@@ -199,6 +199,21 @@ void main() {
       },
     );
 
+    test('an_item_without_a_free_place_to_open_is_named_as_too_slow', () async {
+      bridge
+        ..items = 2
+        ..active = const NativeShare(shareId: 1, itemCount: 2)
+        ..names[1] = 'busy.mov'
+        ..onCopy = (index, directory, name) async =>
+            index == 1 ? const NativeUnreadable('busy') : null;
+
+      final out = await stage();
+
+      out as Staged;
+      expect(out.tooSlow, ['busy.mov']);
+      expect(out.unreadable, isEmpty);
+    });
+
     test('an_item_over_the_staging_byte_cap_is_named', () async {
       bridge
         ..items = 2

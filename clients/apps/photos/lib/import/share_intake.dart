@@ -528,7 +528,8 @@ final class ShareIntake {
         case NativeCopied(:final size):
           return PlatformCopied(size);
         case NativeUnreadable(:final cause):
-          if (cause == 'timeout') slow.add(call.item.id);
+          // No place free for the open is the same to the person as a provider that is slow.
+          if (cause == 'timeout' || cause == 'busy') slow.add(call.item.id);
           return const PlatformSkipped(StagingRefusal.unreadable);
         case NativeBudgetStop(:final which):
           return PlatformSkipped(
