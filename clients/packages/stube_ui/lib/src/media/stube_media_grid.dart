@@ -17,6 +17,7 @@ class StubeMediaItem {
     this.thumb,
     this.thumbhash,
     this.video = false,
+    this.hasMotion = false,
     this.favourite = false,
     this.duration,
     this.failed = false,
@@ -37,6 +38,9 @@ class StubeMediaItem {
   /// Whether the item is a video.
   final bool video;
 
+  /// Whether this still photo has a paired motion clip.
+  final bool hasMotion;
+
   /// Whether the person marked the item as a favourite; the tile then shows a heart.
   final bool favourite;
 
@@ -52,7 +56,7 @@ class StubeMediaItem {
   String get label => <String>[
     ?caption,
     if (failed) "couldn't load",
-    if (video) 'video',
+    if (video) 'video' else if (hasMotion) 'motion photo',
     if (video) ?speakMediaDuration(duration),
     if (favourite) 'favourite',
   ].join(', ');
@@ -425,6 +429,22 @@ class StubeMediaTile extends StatelessWidget {
                     child: _BadgeBacking(
                       child: StubeIcon(
                         'favourite',
+                        size: tokens?.iconSm,
+                        color: scheme.onInverseSurface,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            if (item.hasMotion && !item.video)
+              Align(
+                alignment: Alignment.bottomLeft,
+                child: Padding(
+                  padding: EdgeInsets.all(tokens?.space1 ?? 0),
+                  child: ExcludeSemantics(
+                    child: _BadgeBacking(
+                      child: Icon(
+                        Icons.motion_photos_on,
                         size: tokens?.iconSm,
                         color: scheme.onInverseSurface,
                       ),

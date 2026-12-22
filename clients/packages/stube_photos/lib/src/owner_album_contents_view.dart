@@ -1074,6 +1074,11 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         if (_previewImage != null && asset != null)
           if (photoCaptureTime(asset.takenLocal) case final taken?)
             Text('Taken $taken', textAlign: TextAlign.center),
+        if (_previewImage != null && asset != null && asset.hasMotion)
+          const Text(
+            'Motion photo · Still image only',
+            textAlign: TextAlign.center,
+          ),
         if (_previewPosition() case final position?)
           Wrap(
             alignment: WrapAlignment.center,
@@ -1330,6 +1335,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
                             ?photoCaptureTime(asset.takenLocal),
                           ].join(', '),
                           favourite: asset.favourite,
+                          hasMotion: asset.hasMotion,
                           duration:
                               asset.kind == 'video' && asset.durationMs != null
                               ? Duration(milliseconds: asset.durationMs!)

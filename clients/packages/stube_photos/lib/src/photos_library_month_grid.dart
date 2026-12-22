@@ -745,6 +745,7 @@ class _PhotosLibraryTileState extends State<_PhotosLibraryTile> {
       thumb: widget.thumb,
       thumbhash: item.thumbhash,
       video: video,
+      hasMotion: item.hasMotion,
       favourite: item.favourite,
       duration: video && durationMs != null
           ? Duration(milliseconds: durationMs)

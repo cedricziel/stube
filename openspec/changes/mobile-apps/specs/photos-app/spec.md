@@ -445,6 +445,12 @@ The app SHALL preview one still selected from current owner album contents by fe
 - **THEN** each visible tile announces its position in the grid, media type and available local capture time without reading the asset identifier. Favourite and video duration badges use the same labels as the Library.
 - **AND** unavailable tiles leave no spoken metadata. No extra details request is made.
 
+#### Scenario: Recognize a motion photo before opening it
+
+- **WHEN** a visible Library or album photo has a paired motion clip
+- **THEN** its tile displays a motion badge and announces “motion photo” once alongside any favourite label. Videos keep their video badge instead.
+- **AND** a loaded album still explains that only the still is shown. Denial clears this notice. No clip or additional metadata is fetched.
+
 #### Scenario: Step through loaded album photos
 
 - **WHEN** a member swipes left for next or right for previous on a loaded album still, uses Previous photo or Next photo, or presses the corresponding arrow key
