@@ -1743,6 +1743,107 @@ void main() {
       },
     );
 
+    // A signed-out screen that offers Bea, a share held, and the sign-in notice shown for it.
+    Future<void> signedOutWithBea(WidgetTester tester) async {
+      await arrange(tester);
+      alexSignedOut = true;
+      bridge
+        ..items = 2
+        ..active = const NativeShare(shareId: 1, itemCount: 2);
+      await mount(tester, armed: setup());
+      await until(
+        tester,
+        () => find.text(openOrSignInWords).evaluate().isNotEmpty,
+        'the words that say to open an account or sign in',
+      );
+    }
+
+    ScaffoldMessengerState messenger(WidgetTester tester) =>
+        ScaffoldMessenger.of(tester.element(find.byType(Scaffold).first));
+
+    testWidgets(
+      'an account that opens after the notice timed out neither throws nor hides another notice',
+      (tester) async {
+        await signedOutWithBea(tester);
+        // The browser sign-in takes longer than the notice stays up, and something else is said.
+        await tester.pump(const Duration(seconds: 6));
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.text(openOrSignInWords), findsNothing);
+        messenger(tester).showSnackBar(
+          const SnackBar(
+            content: Text('Another notice'),
+            duration: Duration(minutes: 1),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.text('Another notice'), findsOneWidget);
+
+        await tester.tap(find.textContaining('Open Bea'));
+        await until(
+          tester,
+          () => confirm.evaluate().isNotEmpty,
+          'the sheet once the account opens',
+        );
+
+        expect(tester.takeException(), isNull);
+        expect(find.text('Another notice'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'a notice queued behind another one is dropped when an account opens, and the other stays',
+      (tester) async {
+        await arrange(tester);
+        alexSignedOut = true;
+        bridge
+          ..items = 2
+          ..active = null;
+        await mount(tester, armed: setup());
+        await until(
+          tester,
+          () => find.textContaining('Open Bea').evaluate().isNotEmpty,
+          'the page that offers Bea',
+        );
+        messenger(tester).showSnackBar(
+          const SnackBar(
+            content: Text('Another notice'),
+            duration: Duration(minutes: 1),
+          ),
+        );
+        await tester.pump();
+        // The share arrives while that notice is up: ours waits behind it.
+        bridge.active = const NativeShare(shareId: 1, itemCount: 2);
+        bridge.controller.add(ShareArrived(bridge.active!));
+        await elapse(tester);
+        expect(find.text('Another notice'), findsOneWidget);
+        expect(find.text(openOrSignInWords), findsNothing);
+
+        await tester.tap(find.textContaining('Open Bea'));
+        await until(
+          tester,
+          () => confirm.evaluate().isNotEmpty,
+          'the sheet once the account opens',
+        );
+        expect(
+          find.text('Another notice'),
+          findsOneWidget,
+          reason: 'not ours to close',
+        );
+        messenger(tester).hideCurrentSnackBar();
+        for (var i = 0; i < 20; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+
+        expect(tester.takeException(), isNull);
+        expect(
+          find.text(openOrSignInWords),
+          findsNothing,
+          reason: 'it never shows once an account has opened',
+        );
+      },
+    );
+
     testWidgets(
       'a share made while the accounts are still being restored says nothing',
       (tester) async {

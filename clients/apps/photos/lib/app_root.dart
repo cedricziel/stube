@@ -189,6 +189,30 @@ class _SignedIn extends _Page {
   final String? notice;
 }
 
+/// The notice that tells a held share to wait for an account. A snack bar can be closed only
+/// while it is the one shown (a queued one, or one that already went, cannot be closed through its
+/// controller), so a notice that is not shown yet is closed the moment it would be, and one that is
+/// gone is left alone: whatever else is shown then is not ours.
+final class _SignInNotice {
+  _SignInNotice(this.messenger);
+
+  final ScaffoldMessengerState messenger;
+  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? controller;
+  bool visible = false;
+  bool _dropped = false;
+
+  void becameVisible() {
+    visible = true;
+    // It is the one shown now; it was dropped while it waited, so it goes without being seen.
+    if (_dropped) messenger.removeCurrentSnackBar();
+  }
+
+  void drop() {
+    _dropped = true;
+    if (visible) controller?.close();
+  }
+}
+
 /// Whether a confirmation still refers to the exact session shown before the dialog opened.
 @visibleForTesting
 bool isCurrentSignOutSession(
@@ -751,20 +775,33 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   }
 
   // The notice that tells a held share to wait for an account; it goes when one opens.
-  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _signInNotice;
+  _SignInNotice? _signInNotice;
 
   void _tellShare(String words) {
     if (!mounted) return;
-    final shown = ScaffoldMessenger.maybeOf(context)
-        ?.showSnackBar(SnackBar(content: Text(words)));
-    if (words == signInFirstWords || words == openOrSignInWords) {
-      _signInNotice = shown;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    if (words != signInFirstWords && words != openOrSignInWords) {
+      messenger.showSnackBar(SnackBar(content: Text(words)));
+      return;
     }
+    final notice = _SignInNotice(messenger);
+    _signInNotice = notice;
+    notice.controller = messenger.showSnackBar(
+      SnackBar(content: Text(words), onVisible: notice.becameVisible),
+    );
+    unawaited(
+      notice.controller!.closed.then((_) {
+        notice.visible = false;
+        if (identical(_signInNotice, notice)) _signInNotice = null;
+      }),
+    );
   }
 
   void _hideSignInNotice() {
-    _signInNotice?.close();
+    final notice = _signInNotice;
     _signInNotice = null;
+    notice?.drop();
   }
 
   void _retireShareProgress() {
