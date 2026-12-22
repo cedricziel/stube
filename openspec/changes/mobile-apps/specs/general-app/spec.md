@@ -720,6 +720,12 @@ On Android Hub SHALL accept plain text only from the Share sheet. It MAY hold te
 - **WHEN** the shared text carries more than one link or words around it, names another origin, or the person shares a file or image
 - **THEN** the text stays in the field with the pasted-link message and nothing opens, and the text filter does not accept file streams
 
+#### Scenario: Paste a message from another app
+
+- **WHEN** a person pastes several lines into Settings → Open a link
+- **THEN** Hub SHALL preserve line breaks so a title and an address on separate lines can be reviewed with "Use link only"
+- **AND** Hub SHALL NOT join fragments across lines to form an address for opening, copying or sharing
+
 #### Scenario: Keep one Files link or app address from a message
 
 - **WHEN** a person reviews a message containing a single web address separated from other words by whitespace, and it matches an enabled tab on this server or a Files object on this server when Hub hosts Files

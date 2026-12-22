@@ -224,8 +224,8 @@ class _OpenLinkPageState extends State<OpenLinkPage> with AddressSharing {
               focusNode: _focus,
               readOnly: _busy,
               keyboardType: TextInputType.url,
-              // A share can carry more than one line; show them so the person can fix it.
-              maxLines: widget.sharedText == null ? 1 : 4,
+              // A single-line field silently joins pasted URL fragments.
+              maxLines: 4,
               minLines: 1,
               autocorrect: false,
               enableSuggestions: false,
