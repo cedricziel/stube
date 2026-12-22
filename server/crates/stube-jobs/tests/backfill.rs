@@ -7,11 +7,11 @@ pub mod common;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use common::{Done, Fixture};
+use common::{Done, Fixture, finished_or_blocked, lock_module, turn_off_and_commit};
 use serde_json::Value;
 use stube_jobs::KindRegistry;
 use stube_jobs::backfill::{
-    BackfillWorker, KIND, SnapshotPager, on_lifecycle, start, start_for_new_lanes,
+    BackfillResult, BackfillWorker, KIND, SnapshotPager, on_lifecycle, start, start_for_new_lanes,
 };
 use stube_jobs::events::{EventTypes, ModuleEvents};
 use stube_jobs::sequencer::sequence;
@@ -1054,6 +1054,69 @@ async fn snapshot_delivery_exposes_the_page_transaction_scope() {
     .unwrap();
     tx.commit().await.unwrap();
     assert_eq!(state, "none");
+}
+
+#[tokio::test]
+async fn a_backfill_page_that_waited_for_a_purge_delivers_nothing() {
+    let fx = Fixture::from_registry(8, registry()).await;
+    let household = fx.household("a").await;
+    let recorder = Arc::new(Ignore::default());
+    let mut subscriptions = Subscriptions::new();
+    subscriptions
+        .register(
+            "files",
+            EventSubscriber::new(
+                "files.indexer",
+                ["dev.stube.files.file.**"],
+                recorder.clone(),
+            )
+            .backfill(),
+        )
+        .unwrap();
+    let subscriber = subscriptions.get("files.indexer").unwrap().clone();
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    register_subscriptions(&mut tx, &subscriptions)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO core.event_lanes \
+         (subscriber, household_id, position, target, backfill_state, backfill_from) \
+         VALUES ('files.indexer', $1, 0, 0, 'pending', 0)",
+    )
+    .bind(household)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let worker = BackfillWorker::new(
+        fx.db().clone(),
+        [subscriber],
+        [("files".to_owned(), "dev.stube.files.file".to_owned())],
+        [],
+        Arc::new(OnePage(vec![
+            format!("stube:files:file:{}", Uuid::now_v7())
+                .parse::<GlobalId>()
+                .unwrap(),
+        ])),
+    );
+    // The purge holds the lock while the module still reads as on.
+    let purge = lock_module(&fx, household, "files").await;
+    let run = tokio::spawn(async move { worker.run("files.indexer", household).await });
+    finished_or_blocked(&fx, &run).await;
+
+    turn_off_and_commit(purge, "files").await;
+    let result = run.await.unwrap().unwrap();
+
+    assert_eq!(result, BackfillResult::Disabled);
+    assert!(recorder.0.lock().unwrap().is_empty());
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    let lane: (String, Option<String>, i64) =
+        sqlx::query_as("SELECT backfill_state, backfill_cursor, position FROM core.event_lanes")
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+    tx.rollback().await.unwrap();
+    assert_eq!(lane, ("pending".to_owned(), None, 0));
 }
 
 #[tokio::test]

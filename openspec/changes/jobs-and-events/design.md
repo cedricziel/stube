@@ -298,7 +298,7 @@ FROM c WHERE j.id = c.id
 RETURNING id, household_id, kind, payload, attempt, max_attempts, claim_token;
 ```
 
-Jobs of a module disabled for a household are skipped and stay `pending` (R51). They run again once the module is re-enabled, or they are deleted by `module.purged` (D9).
+Jobs of a module disabled for a household are skipped and stay `pending` (R51). They run again once the module is re-enabled, or a module purge deletes them (D9).
 
 **Fencing.** Every later write is fenced on `(id, claim_token)`. A reclaim mints a new token, so a stale attempt can never complete or fail a job that another claim owns, even inside the same process.
 
@@ -515,11 +515,11 @@ data: {"@type":"Reauth"}
 
   H's events are **not** deleted: they age out through D7 retention, which keeps `household.deleted` until every subscriber has passed it. `core.events` has no FK to `core.households`, so the household row's hard delete does not cascade into the log.
 
-- **`dev.stube.core.module.purged`** (R51), subscriber `core.jobs-module-purge`: enqueues the deduplicated instance job `core.jobs-module-purge` (`module:<M>:<H>`), which in batches cancels and deletes the module's jobs and schedules in H, and deletes the module's subscribers' lanes in H.
+- **Module purge** (R51). M's jobs and schedules in H go **before** its data does, while M is off: the purge calls `stube_jobs::module_purge::remove_module_jobs` under M's lock (`HouseholdModulesStore::lock`). It deletes M's jobs, finished ones included, and schedules, sets `cancel_requested` on running jobs and returns their kinds; the purge deletes nothing else until none is left. It first locks all of M's job rows in H, so a claim or a finish in flight is waited for and no job changes state before the call returns. It locks them newest first, because a retrying finish holds its own row and then updates older ones with its dedup key. A handler calls `complete_in` last: an enqueue for M after it would wait for M's lock while the purge waits for the job's row, and PostgreSQL would abort one of the two. A job that ignores cancellation keeps the purge pending, which the purge logs. Nothing new appears meanwhile: M cannot be turned on while its purge is pending, and every enqueue and schedule firing for a module that is off fails with `ModuleDisabled`. Lane delivery and backfill pages take M's lock shared before running M's subscriber while M is on, so their writes cannot land behind the purge. Subscriber `core.jobs-module-purge`, on `dev.stube.core.module.purged`, moves the lanes of M's subscribers in H (matched by the `<M>.` prefix) up to just before the purge event instead of deleting them, because a lane also holds later events.
 
 `dev.stube.core.module.disabled` needs no handler here, and `module.enabled` needs one only for backfill subscribers (D12). Pending jobs resume on their own once the claim filter sees the module enabled. The lane loop always passes `dev.stube.core.*` events through, so a module's own subscriber receives `module.enabled` for its household and reconciles the events it skipped while disabled.
 
-Core job kinds: `core.event-redeliver`, `core.event-backfill`, `core.jobs-household-purge`, `core.jobs-module-purge`, `core.events.prune`, `core.prune`. Household export (R56) runs as a job of the exporting crate. This change only provides the queue.
+Core job kinds: `core.event-redeliver`, `core.event-backfill`, `core.jobs-household-purge`, `core.events.prune`, `core.prune`. Household export (R56) runs as a job of the exporting crate. This change only provides the queue.
 
 ### D10. Observability
 

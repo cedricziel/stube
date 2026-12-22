@@ -14,6 +14,7 @@ use crate::exports::{Exporter, ExporterValidator, Importer};
 use crate::jobs::{JobKind, JobKindValidator, RecurringJob, RecurringJobValidator};
 use crate::module::{Capability, Manifest};
 use crate::objects::{ObjectResolver, ObjectResolverValidator};
+use crate::purge::{PurgeHook, PurgeHookValidator};
 use crate::registry::StartupOrder;
 use crate::search::{SearchSource, SearchSourceValidator};
 use crate::settings::{
@@ -176,8 +177,8 @@ impl Validators {
     /// The validators for the kinds the SDK itself defines: [`WellKnownClaim`],
     /// snapshot sources, [`BackfillDecl`], [`ClientSurface`], [`JobKind`],
     /// [`RecurringJob`], [`EventType`], [`EventSubscriber`], content sources, object
-    /// resolvers, [`SearchSource`], [`SettingsSchema`], [`InstanceSettingsSchema`] and
-    /// [`BackgroundActivityProvider`].
+    /// resolvers, [`PurgeHook`]s, [`SearchSource`], [`SettingsSchema`],
+    /// [`InstanceSettingsSchema`] and [`BackgroundActivityProvider`].
     #[must_use]
     pub fn new() -> Self {
         let mut validators = Self {
@@ -195,6 +196,7 @@ impl Validators {
         validators.insert::<Box<dyn ObjectResolver>>(Box::new(ObjectResolverValidator));
         validators.insert::<Box<dyn Exporter>>(Box::new(ExporterValidator));
         validators.insert::<Box<dyn Importer>>(Box::new(ExporterValidator));
+        validators.insert::<Box<dyn PurgeHook>>(Box::new(PurgeHookValidator));
         validators.insert::<SearchSource>(Box::new(SearchSourceValidator));
         validators.insert::<SettingsSchema>(Box::new(SettingsSchemaValidator));
         validators.insert::<InstanceSettingsSchema>(Box::new(InstanceSettingsSchemaValidator));
