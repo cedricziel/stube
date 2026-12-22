@@ -246,9 +246,11 @@ async fn revoked_grant_signs_browser_out_within_30s() {
         .unwrap();
     sqlx::query(
         "INSERT INTO core.revoked_sids (sid, revoked_at, expires_at) \
-         VALUES ($1, now(), now() + interval '1 day')",
+         VALUES ($1, $2, $2 + interval '1 day')",
     )
     .bind(sid)
+    // The harness clock, not `now()`: identity's sweep deletes what expired by that clock.
+    .bind(h.clock.now())
     .execute(tx.conn())
     .await
     .unwrap();
