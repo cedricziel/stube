@@ -151,6 +151,7 @@ final class Harness {
       watchEvery: watchEvery,
       refreshConditions: refreshConditions,
       networkRetryEvery: networkRetryEvery,
+      now: () => h.rig.clock,
       beforeCheck: beforeCheck,
       beforeRecover: beforeRecover,
       beforeJoin: beforeJoin,

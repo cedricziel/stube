@@ -62,7 +62,7 @@ void main() {
         collapse(receiver),
         contains(
           'if (savedInstanceState == null) { ProcessGrants.attach(this) '
-          'if (ShareIntakePlugin.deliver(intent)) startActivity(launcher()) } '
+          'if (ShareIntakePlugin.deliver(intent, packageName)) startActivity(launcher()) } '
           'finish()',
         ),
         reason:

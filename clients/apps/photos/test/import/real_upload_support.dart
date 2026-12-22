@@ -42,6 +42,9 @@ final class MiniUploadServer {
   /// Drops the connection after the server acted, for a request this selects.
   bool Function(Seen request)? loseResponse;
 
+  /// Answers a request this selects with just that status, before the server acts.
+  int? Function(Seen request)? failWith;
+
   /// Holds the answer to the next request this selects until released.
   bool Function(Seen request)? holdWhen;
 
@@ -138,6 +141,8 @@ final class MiniUploadServer {
       body: await body.toBytes(),
     );
     seen.add(s);
+    final status = failWith?.call(s);
+    if (status != null) return _respond(status);
     final response = _route(s);
     if (holdWhen?.call(s) ?? false) {
       holdWhen = null;

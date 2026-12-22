@@ -540,6 +540,7 @@ final class ImportSession {
     final opening = _opening;
     _composition = null;
     _published.value = null;
+    composition?.engine.stopWatching();
     if (composition != null && queue != null) {
       // Every request of a run stops at its next look (the composition's checks all say no now)
       // and the ones in flight are cut by [ended]; the wait for them is bounded.

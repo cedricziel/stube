@@ -116,6 +116,16 @@ class _Run {
 
   // The first reason a step of this pass gave for leaving an item as it was.
   String? note;
+
+  // The run stopped on a failure that asking again does not mend (a defect, a staged file that
+  // cannot be read): nothing resumes it by itself.
+  bool failed = false;
+
+  // How many times the watch resumed the run for what the queue holds no wait for, and when it
+  // may do so again (on the engine's own clock).
+  int softTries = 0;
+  Duration softAt = Duration.zero;
+  int softSettled = 0;
 }
 
 /// The foreground import: one share at a time, from a staged and confirmed share
@@ -142,10 +152,11 @@ final class ForegroundImport {
     this.watchEvery = const Duration(seconds: 1),
     this.refreshConditions,
     this.networkRetryEvery = const Duration(seconds: 5),
+    DateTime Function()? now,
     @visibleForTesting this.beforeCheck,
     @visibleForTesting this.beforeRecover,
     @visibleForTesting this.beforeJoin,
-  }) {
+  }) : _now = now ?? DateTime.now {
     // Fail closed before any request: an adder over another handle would claim
     // and write rows this engine's generation does not own.
     final adder = albumAdder;
@@ -188,6 +199,9 @@ final class ForegroundImport {
 
   /// How often a batch that paused for the network is looked at again.
   final Duration networkRetryEvery;
+
+  // The clock the queue's waits are read on (the one its steps park items by).
+  final DateTime Function() _now;
 
   /// Confirms and adopts staged shares.
   final ShareIntake intake;
@@ -257,44 +271,67 @@ final class ForegroundImport {
     run.phase = phase;
     run.pausedFor = pausedFor;
     _events.add(_reading(run));
-    if (phase == ImportPhase.paused && _networkReasons.contains(pausedFor)) {
-      _networkWatch ??= Timer.periodic(
-        networkRetryEvery,
-        (_) => _watchNetwork(),
-      );
+    if (phase == ImportPhase.paused && !_disposed) {
+      _networkWatch ??= Timer.periodic(networkRetryEvery, (_) => _watchWaits());
     }
   }
 
   // The reasons of the queue's send block that the phone's network clears by itself.
   static const _networkReasons = {'offline', 'waiting_for_wifi', 'roaming'};
 
+  // Steps the watch resumes a run for what the queue holds no wait for (the server could not be
+  // asked), and how long the first wait between them is (it doubles, to [_softCap] times it).
+  static const _softTries = 8;
+  static const _softCap = 60;
+
   Timer? _networkWatch;
   bool _watching = false;
+  bool _disposed = false;
+  final Stopwatch _elapsed = Stopwatch()..start();
 
-  // A batch paused for the network continues when the network allows it, with no tap (spec "No
-  // network": uploads when a connection returns). One look at a time; the timer ends with the last
-  // such batch, the sign-out and the queue (a queue that cannot be read).
-  Future<void> _watchNetwork() async {
+  // A paused batch goes on by itself when the queue says it can, whatever reason its row shows
+  // (spec "No network": uploads when a connection returns). What decides is the queue's state:
+  // - the batch may not send now for the network: the phone's network is read again, and the
+  //   batch goes on when the block is gone;
+  // - the batch may send and an item was parked with a wait (a lost connection, a busy server):
+  //   it goes on when that wait is over, never before;
+  // - the batch may send and an item has work no wait explains (a lookup that could not be made):
+  //   it goes on after a wait that doubles, a few times, then the person decides;
+  // - anything else (held items, the session, the household, storage, a failure that asking again
+  //   does not mend) waits for the person and is not looked at again until the next pause.
+  // One look at a time; the timer ends with the last run it watches, the sign-out and the queue
+  // (a queue that cannot be read).
+  Future<void> _watchWaits() async {
     if (_watching) return;
     _watching = true;
     try {
-      final waiting = [
+      final paused = [
         for (final run in _runs.values)
-          if (run.phase == ImportPhase.paused &&
-              _networkReasons.contains(run.pausedFor))
-            run,
+          if (run.phase == ImportPhase.paused && !run.failed) run,
       ];
-      if (waiting.isEmpty || _signedOut || queue.isClosing) {
+      if (paused.isEmpty || _signedOut || queue.isClosing) {
         _stopNetworkWatch();
         return;
       }
-      await _refreshed();
-      for (final run in waiting) {
+      Future<Map<_Run, String?>> blocks() async => {
+        for (final run in paused) run: await queue.sendBlockFor(run.batchId),
+      };
+      var block = await blocks();
+      if (block.values.any(_networkReasons.contains)) {
+        await _refreshed();
+        block = await blocks();
+      }
+      var watched = false;
+      for (final MapEntry(key: run, value: reason) in block.entries) {
         if (run.phase != ImportPhase.paused || _signedOut) continue;
-        if (await queue.sendBlockFor(run.batchId) == null) {
-          unawaited(resume(run.batchId));
+        if (_networkReasons.contains(reason)) {
+          run.softTries = 0;
+          watched = true;
+        } else if (reason == null && await _goesOn(run)) {
+          watched = true;
         }
       }
+      if (!watched) _stopNetworkWatch();
     } on Object {
       // The queue cannot be read (closed with its store): nothing left to watch. The person's
       // Resume and the next pause start the watch again.
@@ -302,6 +339,50 @@ final class ForegroundImport {
     } finally {
       _watching = false;
     }
+  }
+
+  // Whether the paused [run], which the queue lets send, goes on without the person: it is
+  // resumed when its time has come, and true says it is still to be looked at.
+  Future<bool> _goesOn(_Run run) async {
+    DateTime? due;
+    var unexplained = false;
+    for (final item in await queue.items(run.batchId)) {
+      if (!_wanted(item.state)) continue;
+      final reason = item.reason ?? '';
+      if (reason == ImportQueue.signInWait ||
+          reason.startsWith('insufficient_storage')) {
+        continue;
+      }
+      final at = item.nextAttemptAt;
+      if (at == null) {
+        unexplained = true;
+      } else {
+        final when = DateTime.fromMillisecondsSinceEpoch(at, isUtc: true);
+        if (due == null || when.isBefore(due)) due = when;
+      }
+    }
+    if (due != null && !_now().toUtc().isBefore(due)) {
+      _requeue(run);
+      return true;
+    }
+    if (due != null) return true;
+    if (!unexplained) return false;
+    if (run.settled > run.softSettled) run.softTries = 0;
+    if (run.softTries >= _softTries) return false;
+    if (_elapsed.elapsed >= run.softAt) {
+      final wait = networkRetryEvery * min(1 << run.softTries, _softCap);
+      run.softTries++;
+      run.softSettled = run.settled;
+      run.softAt = _elapsed.elapsed + wait;
+      _requeue(run);
+    }
+    return true;
+  }
+
+  /// The account's import is over (its session ended): nothing looks at a paused run again.
+  void stopWatching() {
+    _disposed = true;
+    _stopNetworkWatch();
   }
 
   void _stopNetworkWatch() {
@@ -437,11 +518,20 @@ final class ForegroundImport {
   /// Runs a paused batch again: its waits are due or the person fixed what held it.
   Future<void> resume(String batchId) async {
     final run = _runs[batchId];
-    if (run == null || run.phase != ImportPhase.paused || _signedOut) return;
+    if (run == null) return;
+    // The person asked: the watch counts its own tries afresh.
+    run.softTries = 0;
+    run.softAt = Duration.zero;
+    _requeue(run);
+  }
+
+  void _requeue(_Run run) {
+    if (run.phase != ImportPhase.paused || _signedOut) return;
     run.phase = ImportPhase.queued;
     // The reason of the last run is not this run's.
     run.note = null;
     run.pausedFor = null;
+    run.failed = false;
     _events.add(_reading(run));
     _waiting.add(run);
     _start();
@@ -485,10 +575,12 @@ final class ForegroundImport {
           // One share failing must not orphan the ones behind it. The reason is
           // the engine's own word for the class of failure, never the error's
           // text, which can name a path.
+          run.failed = e is! RemoteFailure;
           _set(run, ImportPhase.paused, pausedFor: _classified(e));
         } on Error catch (e, st) {
           // A defect: the batch pauses so the rest go on, and the error is
           // reported to the zone, not swallowed.
+          run.failed = true;
           _set(run, ImportPhase.paused, pausedFor: 'internal');
           Zone.current.handleUncaughtError(e, st);
         }
