@@ -94,15 +94,17 @@ class ShareIntakePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         private var live: ShareChannel? = null
 
         /** The share the process holds; it outlives an engine. */
-        private val holder = ShareHolder()
+        private val holder = ShareHolder(grants = CountedGrants(ProcessGrants))
 
         /**
-         * Reads [intent] once, as plain values (no provider is asked), and hands it to the share
-         * intake; a share that arrives before an engine is attached waits for it. Returns whether
-         * the intent was a share, so the activity can clear it and never read it a second time.
+         * Reads [intent] once, as plain values (no provider is asked), takes the app's own read
+         * right on its items (the sender's ends with the activity that received it) and hands it to
+         * the share intake; a share that arrives before an engine is attached waits for it. Returns
+         * whether the intent was a share. Called by `ShareReceiverActivity` and nothing else.
          */
         fun deliver(intent: Intent?): Boolean {
             val snapshot = IntentReader.snapshot(intent ?: return false) ?: return false
+            holder.take(ShareIntake.parse(snapshot))
             synchronized(lock) {
                 val target = live
                 if (target == null) backlog += snapshot else target.onIntent(snapshot)
@@ -180,5 +182,39 @@ class ContentResolverDescriber(private val resolver: ContentResolver) : ShareDes
             }
         }
         return type?.let { ItemMetadata(null, null, it) }
+    }
+}
+
+/**
+ * The app's own read right on a URI of another app, as a grant to its own package: it does not end
+ * with the activity that received the share, and ends with [release] (or a restart of the phone).
+ * A URI that will not let it is the item that cannot be read; nothing else fails.
+ */
+object ProcessGrants : UriGrants {
+    @Volatile
+    private var app: Context? = null
+
+    /** The application context, from the activity that receives a share. */
+    fun attach(context: Context) {
+        app = context.applicationContext
+    }
+
+    override fun take(uri: String): Boolean {
+        val context = app ?: return false
+        return try {
+            context.grantUriPermission(context.packageName, Uri.parse(uri), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            true
+        } catch (e: RuntimeException) {
+            false
+        }
+    }
+
+    override fun release(uri: String) {
+        val context = app ?: return
+        try {
+            context.revokeUriPermission(context.packageName, Uri.parse(uri), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (e: RuntimeException) {
+            // Nothing left to give back.
+        }
     }
 }

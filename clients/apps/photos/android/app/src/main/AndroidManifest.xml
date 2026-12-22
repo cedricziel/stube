@@ -46,7 +46,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:launchMode="singleTask"
+            android:launchMode="singleTop"
             android:taskAffinity=""
             android:theme="@style/LaunchTheme"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
@@ -64,15 +64,28 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
-            <!-- The share target (photos-share-import design D8, tasks 4.1 and
-                 4.2): pictures and videos only, one filter for each of SEND and
-                 SEND_MULTIPLE, DEFAULT only (never BROWSABLE) and no permission.
-                 The same two filters are recorded as data in
-                 test/photo_library_declarations_test.dart ("share target"), which
-                 compares them to this file. singleTask: a share while the app is
-                 open reaches the engine that is running (onNewIntent) instead of
-                 starting a second task; correctness does not depend on it, since
-                 the process reads and holds a share once whichever engine asks. -->
+            <meta-data
+                android:name="flutter_deeplinking_enabled"
+                android:value="true"/>
+        </activity>
+        <!-- The share target (photos-share-import design D8, tasks 4.1 and 4.2):
+             pictures and videos only, one filter for each of SEND and
+             SEND_MULTIPLE, DEFAULT only (never BROWSABLE) and no permission. The
+             same two filters are recorded as data in
+             test/photo_library_declarations_test.dart ("share target"), which
+             compares them to this file. They are on this activity and not on
+             MainActivity so that a share never moves the app's own task: this
+             activity hands the share to the process and starts MainActivity with
+             the launcher's own intent, which brings the task forward as it is
+             (a sign-in page open in it stays open). It has a task of its own, is
+             translucent, keeps no history and is never in Recents. -->
+        <activity
+            android:name=".ShareReceiverActivity"
+            android:exported="true"
+            android:taskAffinity="dev.stube.photos.share"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@style/ShareReceiverTheme">
             <intent-filter>
                 <action android:name="android.intent.action.SEND"/>
                 <category android:name="android.intent.category.DEFAULT"/>
@@ -85,9 +98,6 @@
                 <data android:mimeType="image/*"/>
                 <data android:mimeType="video/*"/>
             </intent-filter>
-            <meta-data
-                android:name="flutter_deeplinking_enabled"
-                android:value="true"/>
         </activity>
         <!-- The app's own claimed sign-in callback (mobile-apps design D2,
              amendment A1). flutter_web_auth_2 hands the URL back through this

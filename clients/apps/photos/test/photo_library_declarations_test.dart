@@ -307,7 +307,7 @@ void main() {
     final photos = _read('android/app/src/main/AndroidManifest.xml');
     final components = _components(photos);
 
-    // The two filters the app registers on .MainActivity, as data: the Kotlin
+    // The two filters the app registers on .ShareReceiverActivity, as data: the Kotlin
     // side (ShareIntake, ShareHolder, ShareCopy) is built and tested for exactly
     // this set, and the manifest is compared to it below.
     const activation = '''
@@ -325,23 +325,31 @@ void main() {
 </intent-filter>
 ''';
 
-    test('manifest_registers_the_share_target_on_the_main_activity_only', () {
+    test('manifest_registers_the_share_target_on_the_receiver_only', () {
       expect(components.keys, [
         '.MainActivity',
+        '.ShareReceiverActivity',
         'com.linusu.flutter_web_auth_2.CallbackActivity',
-      ], reason: 'no alias and no second share activity');
+      ], reason: 'no alias; one activity takes the share and hands it on');
       final main = components['.MainActivity']!;
       expect(
         [for (final f in _filters(main)) f.actions],
         [
           ['MAIN'],
+        ],
+        reason: 'MainActivity is the launcher only: no share filter on it',
+      );
+      final receiver = components['.ShareReceiverActivity']!;
+      expect(
+        [for (final f in _filters(receiver)) f.actions],
+        [
           ['SEND'],
           ['SEND_MULTIPLE'],
         ],
-        reason: 'the launcher filter and one filter for each share action',
+        reason: 'one filter for each share action',
       );
       expect(
-        _texts(main).skip(1),
+        _texts(receiver),
         _texts(activation),
         reason: 'exactly the recorded filters: images and videos, DEFAULT only',
       );
@@ -351,7 +359,7 @@ void main() {
       final xml = _withoutComments(photos);
       for (final wider in ['*/*', 'audio/', 'text/', 'application/']) {
         expect(
-          _withoutComments(main),
+          _withoutComments(receiver),
           isNot(contains('mimeType="$wider')),
           reason: wider,
         );
@@ -360,6 +368,7 @@ void main() {
       expect(xml, isNot(contains('android.app.shortcuts')));
       expect(main, contains('android:exported="true"'));
       expect(main, contains('android:taskAffinity=""'));
+      expect(receiver, contains('android:exported="true"'));
       final resources = Directory('android/app/src/main/res');
       for (final f in resources.listSync(recursive: true)) {
         if (f is File && f.path.endsWith('.xml')) {
@@ -372,15 +381,40 @@ void main() {
       }
     });
 
-    test('the_main_activity_is_single_task_so_one_engine_takes_every_share', () {
-      // Correctness never depends on this (a share is held and read once by the
-      // process, however many engines exist); with singleTop a share while the
-      // app is open could still start a second task and a second engine. The
-      // sign-in callback is its own activity with its own empty affinity and
-      // does not start MainActivity (it returns to the auth task by id).
+    test('the_receiver_is_a_task_of_its_own_that_leaves_no_trace', () {
+      // A share must not move the app's task (a sign-in page open in it would be
+      // lost), so the share is taken by an activity in a task of its own that
+      // forwards it and finishes at once: translucent, no history, not in Recents.
+      final receiver = components['.ShareReceiverActivity']!;
+      expect(
+        receiver,
+        contains('android:taskAffinity="dev.stube.photos.share"'),
+      );
+      expect(receiver, contains('android:excludeFromRecents="true"'));
+      expect(receiver, contains('android:noHistory="true"'));
+      expect(receiver, contains('android:theme="@style/ShareReceiverTheme"'));
+      expect(receiver, isNot(contains('launchMode')));
+      expect(receiver, isNot(contains('LAUNCHER')));
+      expect(
+        File('android/app/src/main/res/values/styles.xml').readAsStringSync(),
+        contains(
+          '<style name="ShareReceiverTheme" '
+          'parent="@android:style/Theme.Translucent.NoTitleBar">',
+        ),
+      );
+    });
+
+    test('the_main_activity_is_single_top_and_keeps_a_sign_in_page_alive', () {
+      // Opening the app from the launcher while the browser sign-in page is on
+      // top of its task must bring that page back, never destroy it: singleTask
+      // clears what is above MainActivity, singleTop does not. Correctness of a
+      // share never depends on the launch mode (a share is held and read once by
+      // the process, however many engines exist). The sign-in callback is its own
+      // activity with its own empty affinity and does not start MainActivity (it
+      // returns to the auth task by id).
       final main = components['.MainActivity']!;
-      expect(main, contains('android:launchMode="singleTask"'));
-      expect(main, isNot(contains('singleTop')));
+      expect(main, contains('android:launchMode="singleTop"'));
+      expect(main, isNot(contains('singleTask')));
       expect(main, isNot(contains('singleInstance')));
       final callback =
           components['com.linusu.flutter_web_auth_2.CallbackActivity']!;

@@ -1,32 +1,16 @@
-// The share intake is live in `MainActivity` (photos-share-import 4.2, final activation): it registers
-// `ShareIntakePlugin` beside the backup plugins and hands every share intent to it once, from
-// `onCreate` (a fresh start only: a recreated activity must not read the same intent again) and
-// `onNewIntent`. The plugin code itself (`ShareIntakePlugin`, `ShareChannel`, `IntentSnapshotReader`,
-// ...) is covered by its JVM tests.
+// The share intake is live (photos-share-import 4.2, final activation): `MainActivity` registers
+// `ShareIntakePlugin` beside the backup plugins and nothing else; a share is taken by
+// `ShareReceiverActivity`, which hands it to the plugin once and starts `MainActivity` with the
+// launcher's own intent, so a share never decides what happens to the app's task (a sign-in page
+// open in it stays open). The plugin code itself (`ShareIntakePlugin`, `ShareChannel`,
+// `IntentSnapshotReader`, `ShareHolder`, ...) is covered by its JVM tests.
 //
-// These are source-level checks: `MainActivity` cannot run on the JVM; Gradle compiles it.
+// These are source-level checks: the activities cannot run on the JVM; Gradle compiles them.
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
 const _dir = 'android/app/src/main/kotlin/dev/stube/photos';
-
-/// What final activation put into `MainActivity`: the registration and the two hooks that hand a
-/// share to the intake.
-const activation = '''
-        flutterEngine.plugins.add(ShareIntakePlugin())
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) consume(intent)
-    }
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        consume(intent)
-    }
-    private fun consume(received: Intent?) {
-        if (ShareIntakePlugin.deliver(received)) setIntent(Intent())
-    }
-''';
 
 String _strip(String source) => source
     .replaceAll(RegExp(r'/\*[\s\S]*?\*/'), '')
@@ -49,28 +33,84 @@ void main() {
     ], reason: 'the share intake is registered once, after the backup plugins');
   });
 
-  test('main_activity_hands_a_share_to_the_intake_once', () {
-    String collapse(String text) => text.replaceAll(RegExp(r'\s+'), ' ').trim();
-    final hooks = collapse(activation.substring(activation.indexOf('\n') + 1));
-
-    expect(
-      collapse(activity),
-      contains(hooks),
-      reason: 'onCreate (fresh start only), onNewIntent and consume, exactly',
-    );
-    expect(activity, contains('import android.content.Intent'));
-    expect(activity, contains('import android.os.Bundle'));
-    // The activity never reads an intent itself: the plugin snapshots it, as plain values.
-    for (final reader in [
+  test('main_activity_takes_no_part_in_a_share', () {
+    // The activity never reads an intent: the receiver does, and the plugin snapshots it as plain
+    // values. No hook here means no second engine and no second reading.
+    for (final part in [
+      'onCreate',
+      'onNewIntent',
+      'setIntent',
+      'consume',
+      'deliver',
       'ACTION_SEND',
       'EXTRA_STREAM',
       'contentResolver',
       'clipData',
     ]) {
-      expect(activity, isNot(contains(reader)), reason: reader);
+      expect(activity, isNot(contains(part)), reason: part);
     }
-    // A consumed intent is replaced, so a recreation cannot deliver it again.
-    expect('setIntent('.allMatches(activity).length, 1);
+  });
+
+  group('the share receiver', () {
+    final receiver = _strip(
+      File('$_dir/ShareReceiverActivity.kt').readAsStringSync(),
+    );
+    String collapse(String text) => text.replaceAll(RegExp(r'\s+'), ' ').trim();
+
+    test('hands_the_share_to_the_intake_once_and_only_on_a_fresh_start', () {
+      expect(
+        collapse(receiver),
+        contains(
+          'if (savedInstanceState == null) { ProcessGrants.attach(this) '
+          'if (ShareIntakePlugin.deliver(intent)) startActivity(launcher()) } '
+          'finish()',
+        ),
+        reason:
+            'a recreation reads nothing again; the activity always finishes',
+      );
+      for (final reader in ['contentResolver', 'EXTRA_STREAM', 'clipData']) {
+        expect(receiver, isNot(contains(reader)), reason: reader);
+      }
+    });
+
+    test('starts_the_app_with_the_intent_the_launcher_uses', () {
+      expect(
+        collapse(receiver),
+        contains(
+          'Intent(Intent.ACTION_MAIN) .addCategory(Intent.CATEGORY_LAUNCHER) '
+          '.setComponent(ComponentName(this, MainActivity::class.java)) '
+          '.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or '
+          'Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)',
+        ),
+      );
+      // Nothing of the share goes along, and nothing that would clear the task above the app.
+      for (final part in [
+        'putExtra',
+        'setData',
+        'setType',
+        'setClipData',
+        'CLEAR_TOP',
+        'CLEAR_TASK',
+        'SINGLE_TOP',
+        'GRANT_READ',
+      ]) {
+        expect(receiver, isNot(contains(part)), reason: part);
+      }
+    });
+  });
+
+  test('the_grant_is_taken_by_the_plugin_and_given_back_by_the_holder', () {
+    final plugin = File('$_dir/ShareIntakePlugin.kt').readAsStringSync();
+    final holder = File('$_dir/ShareHolder.kt').readAsStringSync();
+    expect(plugin, contains('holder.take(ShareIntake.parse(snapshot))'));
+    expect(
+      plugin,
+      contains('ShareHolder(grants = CountedGrants(ProcessGrants))'),
+    );
+    expect(plugin, contains('Intent.FLAG_GRANT_READ_URI_PERMISSION'));
+    expect(plugin, contains('revokeUriPermission(context.packageName'));
+    expect(holder, contains('release(ended.parsed)'));
+    expect(holder, contains('release(parsed)'));
   });
 
   test(
@@ -81,7 +121,8 @@ void main() {
           .whereType<File>()
           .where((f) => f.path.endsWith('.kt'))
           .where((f) => !f.path.endsWith('/ShareIntakePlugin.kt'))
-          .where((f) => !f.path.endsWith('/MainActivity.kt'));
+          .where((f) => !f.path.endsWith('/MainActivity.kt'))
+          .where((f) => !f.path.endsWith('/ShareReceiverActivity.kt'));
       for (final file in files) {
         final text = _strip(file.readAsStringSync());
         expect(text, isNot(contains('ShareIntakePlugin')), reason: file.path);
@@ -127,21 +168,5 @@ void main() {
     for (final name in registered) {
       expect(text, contains('class $name'), reason: name);
     }
-  });
-
-  test('the_activation_registers_the_share_plugin_and_reads_a_share_once', () {
-    final lines = activation.trim().split('\n').map((l) => l.trim()).toList();
-    expect(lines.first, 'flutterEngine.plugins.add(ShareIntakePlugin())');
-    final body = activation;
-    expect(body, contains('if (savedInstanceState == null) consume(intent)'));
-    expect(body, contains('override fun onNewIntent(intent: Intent)'));
-    expect(
-      body,
-      contains('if (ShareIntakePlugin.deliver(received)) setIntent(Intent())'),
-    );
-    expect(
-      File('$_dir/ShareIntakePlugin.kt').readAsStringSync(),
-      contains('fun deliver(intent: Intent?): Boolean'),
-    );
   });
 }

@@ -3,12 +3,12 @@ package dev.stube.photos
 /*
  * The share the app is working on and the ones that arrived meanwhile (photos-share-import 4.2a).
  *
- * `MainActivity` is `singleTop`, so a second share arrives in `onNewIntent` while the first is
- * still on screen or copying. The second is kept beside the first, within a bound, and never
- * replaces it: one active share and at most [ShareHolder.maxPending] waiting, at most
- * [ShareHolder.maxItems] items in all. Anything past that is refused with a reason, so the active
- * share's state is never overwritten. The holder is memory only: a process death loses what it
- * holds, and the sender's read grant is lost with the process anyway.
+ * A second share can arrive while the first is still on screen or copying. The second is kept
+ * beside the first, within a bound, and never replaces it: one active share and at most
+ * [ShareHolder.maxPending] waiting, at most [ShareHolder.maxItems] items in all. Anything past that
+ * is refused with a reason, so the active share's state is never overwritten. The holder is memory
+ * only: a process death loses what it holds. The app's own read right on the items (see
+ * [UriGrants]) is taken once per share and given back when the share ends, however it ends.
  */
 
 /**
@@ -204,6 +204,7 @@ class ShareHolder(
     val maxPending: Int = 1,
     val maxItems: Int = 200,
     private val closer: java.util.concurrent.Executor = ShareClosers.default,
+    private val grants: UriGrants = UriGrants.None,
 ) {
     private var next = 1L
     private var current: HeldShare? = null
@@ -215,9 +216,24 @@ class ShareHolder(
 
     val pending: List<HeldShare> @Synchronized get() = waiting.toList()
 
+    /**
+     * Takes the app's own read right on the items of [parsed], while the activity the share was sent
+     * to still holds the sender's. Each [take] is paired with one end of the share: [finish], or an
+     * [offer] that refuses it.
+     */
+    fun take(parsed: ParsedShare) {
+        parsed.items.forEach { grants.take(it.uri) }
+    }
+
+    private fun release(parsed: ParsedShare) {
+        parsed.items.forEach { grants.release(it.uri) }
+    }
+
     /** Keeps [parsed] as the active share if there is none, else beside it; refuses it past the bound. */
     @Synchronized
-    fun offer(parsed: ParsedShare): Offer {
+    fun offer(parsed: ParsedShare): Offer = offered(parsed).also { if (it is Offer.Refused) release(parsed) }
+
+    private fun offered(parsed: ParsedShare): Offer {
         if (parsed.refusal != null) return Offer.Refused(HoldRefusal.NothingToShare)
         val held = (current?.parsed?.items?.size ?: 0) + waiting.sumOf { it.parsed.items.size }
         if (held + parsed.items.size > maxItems) return Offer.Refused(HoldRefusal.TooManyItems)
@@ -265,12 +281,15 @@ class ShareHolder(
     @Synchronized
     fun finish(shareId: Long): HeldShare? {
         if (current?.id == shareId) {
+            val ended = current!!
             permit?.revoke()
             permit = null
             cancelled = false
             current = if (waiting.isEmpty()) null else waiting.removeAt(0)
+            release(ended.parsed)
             return current
         }
+        waiting.filter { it.id == shareId }.forEach { release(it.parsed) }
         waiting.removeAll { it.id == shareId }
         return null
     }

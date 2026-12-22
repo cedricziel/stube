@@ -171,52 +171,87 @@ verification remains **PENDING**.
 
 ## Share to Photos (Android, photos-share-import group 4)
 
-Photos is a share target for pictures and videos on Android: `.MainActivity`
+Photos is a share target for pictures and videos on Android: `.ShareReceiverActivity`
 carries one `SEND` and one `SEND_MULTIPLE` filter for `image/*` and `video/*`
-(no permission), and is `singleTask`. The automated tests pin the manifest, the
-`MainActivity` hooks as source, the intake and the flow over fakes and a second
-isolate. **Every item here is PENDING: nothing below is claimed to work until a
-person has run it on a phone or an emulator.** Use a debug build (`flutter build
-apk --debug --target-platform android-arm64` in `clients/apps/photos`), a
-household whose server has the Photos module, and a gallery app with a few
-pictures, a video and a Live/motion photo.
+(no permission). It is a translucent activity in a task of its own that is never in
+Recents: it hands the share to the process, takes the app's own read right on the
+shared items, and starts `.MainActivity` (`singleTop`, launcher filter only) with
+the launcher's own intent, so a share brings the app's task forward as it is. The
+automated tests pin the manifest, the two activities as source, the grants, the
+intake and the flow over fakes and a second isolate.
 
-- [ ] **one photo** — share one picture from the gallery to Photos: the app
-      opens on the confirmation sheet, Add uploads it once, and it appears in the
-      library with its original bytes.
-- [ ] **several photos** — select several and share: the sheet counts them, and
-      each arrives once.
-- [ ] **a video** — share one: it arrives as a video, not re-encoded.
-- [ ] **a non-media item** — share a text, a PDF or a contact: Photos is not
-      offered in the share sheet; a mixed selection (pictures and a PDF) shows
-      the unsupported names apart and imports only the media.
-- [ ] **signed out** — share while signed out: the share is kept, nothing is
-      sent, and after signing in the sheet appears for it (nothing is lost, and
-      no second copy of the share is made).
+Ticked items were run by a person on an **emulator, Android 16**, on the first
+build that carried the share target (`MainActivity` with `singleTask`, before the
+receiver activity existed); everything about the receiver is **PENDING** and the
+first round is to be repeated on the build that has it. Use a debug build
+(`flutter build apk --debug --target-platform android-arm64` in
+`clients/apps/photos`), a household whose server has the Photos module, and a
+gallery app with a few pictures, a video and a Live/motion photo.
+
+- [x] **one photo** (emulator, Android 16, first build) — share one picture from
+      the gallery to Photos: the app opens on the confirmation sheet, Add uploads
+      it once, and it appears in the library with its original bytes.
+- [x] **several photos** (emulator, Android 16, first build) — select several and
+      share: the sheet counts them, and each arrives once.
+- [x] **a video** (emulator, Android 16, first build) — share one, small and
+      110 MB: it arrives as a video once, with identical bytes, and the staged
+      copy is removed.
+- [x] **a non-media item** (emulator, Android 16, first build) — share a text, a
+      PDF, a contact or audio: Photos is not offered in the share sheet.
+- [ ] **a mixed selection** — pictures with a video, and pictures with a PDF:
+      Android declares the wildcard type, each item takes the provider's own type
+      after the permit, the media arrives and the PDF is left out. (First build:
+      all were refused; fixed, not yet run.)
+- [x] **signed out** (emulator, Android 16, first build) — share while signed
+      out: the share is kept, nothing is sent, and after signing in the sheet
+      appears for it.
 - [ ] **cold start** — force-stop Photos, share a picture: one engine starts, the
-      sheet appears, one upload happens. Also: confirm a share, force-stop the
-      app while it uploads, open Photos again with no new share: the confirmed
-      work resumes by itself.
-- [ ] **warm start** — with Photos open on the library, share a picture: no
-      second Photos task appears in recents (`singleTask`), the sheet shows over
-      the running app and one upload happens.
-- [ ] **second share during an upload** — share again while the first is
-      uploading: the second waits behind the first, nothing is mixed up, and
-      both arrive once.
-- [ ] **cancel** — cancel from the sheet (nothing is staged or sent) and cancel
-      from the progress row while uploading (the upload stops, staged copies go).
-- [ ] **sign-out during an upload** — sign out while a share uploads: the upload
-      stops, the staged copies of that account are removed, and nothing of it is
-      offered after signing in again.
-- [ ] **sign-in still returns** — with `singleTask`, sign in through the browser
-      (passkey and password) and return through the app link: the code reaches
-      Photos, and a tapped Stube link opened from another app still opens it.
+      sheet appears (the household is known once the first token exists, with no
+      need to leave and return), one upload happens. Also: confirm a share,
+      force-stop the app while it uploads, open Photos again with no new share:
+      the confirmed work resumes by itself. (First build: only after leaving and
+      returning; fixed, not yet run.)
+- [ ] **app open** — with Photos open on the library, share a picture: no second
+      Photos task appears in Recents, the sheet shows over the running app and
+      one upload happens.
+- [ ] **app closed** — force-stop Photos, share a picture: the app starts once and
+      shows the sheet; Recents holds one Photos task and no share activity.
+- [ ] **share during the browser sign-in** — start the sign-in, press Home while
+      the browser page is open, share a picture from the gallery: the app comes
+      forward on the browser page, which is still there; finish the sign-in: it
+      completes in that same app and the sheet appears for the share. No second
+      signed-out app is seen.
+- [ ] **sign-in with the launcher icon** — start the sign-in, press Home, tap the
+      Photos icon: the browser page is still there ("Sign-in didn't complete" is
+      not shown).
+- [ ] **the shared items stay readable** — share three pictures from the Files
+      app (a provider that grants per item) and, before tapping Add, leave the
+      app for a minute: Add still copies every item; after the share ends (Add or
+      Cancel), `adb shell dumpsys activity providers` / the provider's own
+      permission list shows no grant left for Photos.
+- [x] **second share during an upload** (emulator, Android 16, first build) —
+      share again while the first is uploading: the second waits behind the first
+      and both arrive once.
+- [x] **cancel** (emulator, Android 16, first build) — cancel from the sheet
+      (nothing is staged or sent) and cancel from the progress row while uploading
+      (the upload is cancelled, the staged copy is gone, no asset is made).
+- [x] **sign-out during an upload** (emulator, Android 16, first build) — sign
+      out while a share uploads: the upload stops, the staged copies of that
+      account are removed, and nothing of it is offered after signing in again.
+- [ ] **network** — with Wi-Fi on all the time, put Photos in the background for
+      a minute, return and share: the upload does not pause for "a connection". An
+      upload that is running when the app is opened for a second share keeps
+      running. Turn Wi-Fi off during an upload: it pauses for the connection and
+      goes on by itself within a few seconds of Wi-Fi returning.
+- [x] **password sign-in returns** (emulator, Android 16, first build) — sign in
+      through the browser with a password and return through the app link: the
+      code reaches Photos.
+- [ ] **passkey sign-in returns** — the same with a passkey.
 - [ ] **two engines** — start a share from a cold start and, at once, open the
-      app from the launcher (so two activities race): the share is read once and
-      only one import runs; the other waits ("Photos is busy with this account")
-      or finds nothing.
-- [ ] **no new permission** — Settings > Apps > Photos > Permissions lists no
-      new entry after installing.
+      app from the launcher: the share is read once and only one import runs; the
+      other waits ("Photos is busy with this account") or finds nothing.
+- [x] **no new permission** (emulator, Android 16, first build) — Settings > Apps
+      > Photos > Permissions lists no new entry after installing.
 
 ## Screen readers on the start screens (mobile-apps group 17)
 
