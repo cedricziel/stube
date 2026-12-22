@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:test/test.dart';
 
@@ -413,6 +415,27 @@ void main() {
     );
 
     expect(await manager.refresh(), isNull);
+    expect(manager.serverUnreachable, isFalse);
+  });
+
+  test('a_refresh_that_waited_reports_its_own_answer', () async {
+    final store = _RecordingStore()
+      ..values['stube.refresh.account-1'] = 'refresh-0';
+    var calls = 0;
+    final manager = TokenManager(
+      secrets: store,
+      accountKey: 'account-1',
+      tokenEndpoint: Uri.parse('https://home.example.org/oauth/token'),
+      clientId: 'stube-app',
+      lockDirectory: temp,
+      httpClient: MockClient((_) async {
+        if (calls++ == 0) throw http.ClientException('unreachable');
+        return http.Response('', 503);
+      }),
+    );
+
+    await Future.wait([manager.refresh(), manager.refresh()]);
+    expect(calls, 2);
     expect(manager.serverUnreachable, isFalse);
   });
 

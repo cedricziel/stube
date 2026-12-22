@@ -26,23 +26,35 @@ class SavedPhotosLibrary {
     this.maxThumbnailBytes = 1 << 30,
     this.patience = const Duration(seconds: 10),
   }) : _session = session,
-       _root = Directory(
-         '${directory.path}/photos-library/${_name(session.record.household ?? '')}',
+       _base = Directory('${directory.path}/photos-library'),
+       _scope = _name(
+         '${session.record.sessionId ?? ''} ${session.record.household ?? ''}',
        );
 
   final PhotosLibraryClient _client;
   final AccountSession _session;
   final bool Function() _isCurrent;
-  final Directory _root;
+  final Directory _base;
 
-  /// The most the thumbnails may use; the oldest months go first.
+  /// This sign-in and household: a later sign-in never reads what an incomplete sign-out left.
+  final String _scope;
+
+  late final _root = Directory('${_base.path}/$_scope');
+
+  /// The most the saved months may use; the oldest months go first.
   final int maxThumbnailBytes;
 
   /// How long an unanswered month index may hold back a saved one.
   final Duration patience;
 
   final _offline = ValueNotifier<bool>(false);
+
+  /// The months the server last listed, newest first, with their ETags.
   var _etags = <String, String>{};
+
+  /// Months given up for the size limit since then; they are not saved again.
+  final _evicted = <String>{};
+  var _used = 0;
   final _monthOf = <String, String>{};
   Future<void> _disk = Future.value();
   var _suspended = false;
@@ -90,12 +102,24 @@ class SavedPhotosLibrary {
       if (saved != null) return _remember(key, saved.$2);
     }
     final etag = _etags[key];
-    final contents = await _client.getTimelineBucket(key: key);
+    final generation = _client.refreshGeneration();
+    final PhotosTimelineBucketContents contents;
+    try {
+      contents = await _client.getTimelineBucket(key: key);
+    } on Object catch (error) {
+      if (!_unreachable(error)) rethrow;
+      final saved = await _read(() => _savedMonth(key));
+      _check(generation);
+      if (saved == null || saved.$1 != etag) rethrow;
+      _offline.value = true;
+      return _remember(key, saved.$2);
+    }
     if (etag != null) {
       _write(() async {
         // A newer index may have replaced this month since.
         if (_etags[key] != etag) return;
-        await _put(
+        await _add(
+          key,
           _monthFile(key),
           utf8.encode(jsonEncode({'etag': etag, 'body': contents.toJson()})),
         );
@@ -146,7 +170,7 @@ class SavedPhotosLibrary {
           _write(() async {
             if (body.isEmpty || _etags[month] != etag) return;
 
-            await _put(file, body);
+            await _add(month!, file, body);
           });
           sink.close();
         },
@@ -255,6 +279,13 @@ class SavedPhotosLibrary {
     final current = {
       for (final bucket in list.buckets) _month(bucket.key).path: bucket,
     };
+    if (await _base.exists()) {
+      await for (final entry in _base.list()) {
+        if (entry is Directory && entry.path != _root.path) {
+          await _delete(entry);
+        }
+      }
+    }
     if (await _root.exists()) {
       await for (final entry in _root.list()) {
         if (entry is! Directory) continue;
@@ -262,15 +293,41 @@ class SavedPhotosLibrary {
         if (bucket == null || !await _unchanged(bucket)) await _delete(entry);
       }
     }
-    await _put(_indexFile, utf8.encode(jsonEncode(list.toJson())));
-    var used = 0;
-    for (final bucket in list.buckets) {
-      final month = _month(bucket.key);
+    final index = jsonEncode(list.toJson());
+    if (!await _indexFile.exists() ||
+        await _indexFile.readAsString() != index) {
+      await _put(_indexFile, utf8.encode(index));
+    }
+    _evicted.clear();
+    await _trim();
+  }
+
+  /// Saves [bytes] for month [key] and keeps to the size limit.
+  Future<void> _add(String key, File file, List<int> bytes) async {
+    if (_evicted.contains(key)) return;
+    await _put(file, bytes);
+    _used += bytes.length;
+    if (_used > maxThumbnailBytes) await _trim();
+  }
+
+  /// Measures the saved months, newest first, and deletes those past the limit.
+  Future<void> _trim() async {
+    _used = 0;
+    var full = false;
+    for (final key in _etags.keys) {
+      final month = _month(key);
       if (!await month.exists()) continue;
+      var size = 0;
       await for (final entry in month.list()) {
-        used += (await entry.stat()).size;
+        size += (await entry.stat()).size;
       }
-      if (used > maxThumbnailBytes) await _delete(month);
+      full = full || _used + size > maxThumbnailBytes;
+      if (full) {
+        await _delete(month);
+        _evicted.add(key);
+      } else {
+        _used += size;
+      }
     }
   }
 

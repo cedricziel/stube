@@ -2918,6 +2918,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
             recoveryStatus = SignOutRecoveryStatus.revokedSecret;
             recoveryNotice = 'The server ended this session, but Photos could not remove its saved sign-out token. Choose an account or sign in again.';
           } else {
+            saved?.resume();
             final markerRestored = await rollbackAttempt();
             if (markerRestored && wasAuthenticatedThisRun) {
               _authenticatedThisRun.add(session.record.accountKey);

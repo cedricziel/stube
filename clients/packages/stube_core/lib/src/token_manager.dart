@@ -408,6 +408,8 @@ class TokenManager {
     } on LockFileIOError {
       return null;
     }
+    // The refresh that held the lock may have set it.
+    _serverUnreachable = false;
     try {
       final stored = await _secrets.read(_refreshKey);
       if (stored == null) {

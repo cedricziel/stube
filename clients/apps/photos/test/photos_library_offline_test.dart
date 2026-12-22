@@ -193,6 +193,34 @@ void main() {
       expect(find.text('Something went wrong'), findsOneWidget);
     });
 
+    testWidgets('a_sign_out_that_kept_the_account_keeps_saving', (
+      tester,
+    ) async {
+      await start(tester);
+      phone.secrets.failDeletes = true;
+      await tester.tap(find.byTooltip('Account'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, 'Sign out'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
+      await settleOrFail(
+        tester,
+        done: () => find
+            .textContaining('This account is still signed in')
+            .evaluate()
+            .isNotEmpty,
+        what: 'the notice',
+      );
+      final before = savedPhotos().where((path) => path.contains('/m-')).length;
+      await tester.tap(find.text('Older'));
+      await settleOrFail(
+        tester,
+        done: () =>
+            savedPhotos().where((path) => path.contains('/m-')).length > before,
+        what: 'the older month to be saved',
+      );
+    });
+
     testWidgets('sign_out_deletes_the_saved_photos', (tester) async {
       await start(tester);
 
@@ -377,6 +405,47 @@ void main() {
             : const <File>[],
         isEmpty,
       );
+    });
+
+    test('a_later_sign_in_never_reads_what_a_sign_out_left', () async {
+      await browse(library());
+      session = (await phone.seed(account: signedIn(sid: 'session-2')))!;
+      home.reachable = false;
+      await expectLater(
+        library().listTimelineBuckets(),
+        throwsA(isA<http.ClientException>()),
+      );
+      home.reachable = true;
+      final next = library();
+      await next.listTimelineBuckets();
+      await next.written;
+      expect(
+        cache.listSync(recursive: true).whereType<File>(),
+        hasLength(1),
+        reason: 'the leftovers are deleted, only the new index is there',
+      );
+    });
+
+    test('a_month_is_read_from_the_phone_when_the_connection_drops', () async {
+      await browse(library());
+      final dropping = library();
+      await dropping.listTimelineBuckets();
+      home.reachable = false;
+      final month = await dropping.getTimelineBucket('2026-07');
+      expect(month.items.single.id, _july);
+      expect(dropping.offline.value, isTrue);
+    });
+
+    test('the_limit_holds_while_browsing', () async {
+      final small = library(limit: 400);
+      await browse(small);
+      final used = cache
+          .listSync(recursive: true)
+          .whereType<File>()
+          .where((file) => file.path.contains('/m-'))
+          .fold(0, (sum, file) => sum + file.lengthSync());
+      expect(used, inExclusiveRange(0, 401));
+      expect(await offlineMonths(), ['2026-07']);
     });
 
     test('a_damaged_file_counts_as_not_saved', () async {

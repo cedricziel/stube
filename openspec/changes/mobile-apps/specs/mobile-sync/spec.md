@@ -152,6 +152,7 @@ When requests fail with network errors, the apps SHALL show cached metadata and 
 
 - **WHEN** the person signs out
 - **THEN** no saved month or thumbnail of that account is left on the phone, and nothing is written after the deletion
+- **AND** if the deletion fails, the app says so and a later sign-in neither shows the leftovers nor keeps them once it has listed the months
 
 #### Scenario: Server error is not offline
 
