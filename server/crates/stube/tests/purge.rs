@@ -535,11 +535,9 @@ fn server(db: &stube_db::Db, tokens: Tokens, instance_enabled: bool) -> Server {
     let sealer: Arc<dyn stube_sdk::sealer::Sealer> = Arc::new(PgSealer::new(keys));
     let store = Arc::new(stube_db::household_modules::HouseholdModulesStore::new(
         db.clone(),
-        [stube_db::household_modules::ModuleAvailability {
-            id: "notes".to_owned(),
-            default_enabled: true,
-            instance_enabled,
-        }],
+        stube::household_modules::availability(registry.manifests(), |id| {
+            id != "notes" || instance_enabled
+        }),
     ));
     let modules: Arc<dyn stube_sdk::household_modules::HouseholdModules> = store.clone();
     let events: Arc<dyn stube_sdk::Events> = Arc::new(ModuleEvents::new(
@@ -774,16 +772,21 @@ async fn purge_while_enabled_is_conflict() {
     assert_eq!(answer.field("type"), "urn:stube:problem:conflict");
     assert_eq!(purge_jobs(&fx.db).await, []);
     assert_eq!(rows(&fx.db, fx.a).await, UNTOUCHED);
-    let unknown = send(
-        &fx.server,
-        Method::DELETE,
-        "/api/v1/household/modules/nonexistent/data",
-        "alice",
-        None,
-        None,
-    )
-    .await;
-    assert_eq!(unknown.status, StatusCode::NOT_FOUND, "{}", unknown.body);
+}
+
+#[tokio::test]
+async fn core_and_unknown_modules_cannot_be_purged() {
+    let fx = fixture().await;
+    add_settings(&fx.db, fx.a, "core", None).await;
+
+    for module in ["core", "nonexistent"] {
+        let path = format!("/api/v1/household/modules/{module}/data");
+        let answer = send(&fx.server, Method::DELETE, &path, "alice", None, None).await;
+
+        assert_eq!(answer.status, StatusCode::NOT_FOUND, "{}", answer.body);
+    }
+    assert_eq!(purge_jobs(&fx.db).await, []);
+    assert_eq!(settings(&fx.db, fx.a).await, [("core".to_owned(), false)]);
 }
 
 #[tokio::test]
