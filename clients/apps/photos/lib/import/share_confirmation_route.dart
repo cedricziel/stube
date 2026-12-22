@@ -226,7 +226,8 @@ class _ReplacedState extends State<_Replaced> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      // Another route that came on top meanwhile has the person's attention: it keeps it.
+      if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
       _focus.requestFocus();
       unawaited(
         SemanticsService.sendAnnouncement(

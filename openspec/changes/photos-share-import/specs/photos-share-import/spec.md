@@ -386,6 +386,11 @@ A batch SHALL be bound at confirmation to one server, account and household, and
 - **THEN** the share stays held, and when the network returns while the app is in front the household is asked again and the share is taken, without the person leaving and returning to the app
 - **AND** a server that answers without a token, or not in time, is asked again at growing intervals, a refresh token the server declared dead is not asked again, and nothing is asked while the app is in the background
 
+#### Scenario: A share another engine is copying
+
+- **WHEN** a share is held by the platform and one app engine has begun to copy it while another engine, which found the account's import owned, runs out of waiting
+- **THEN** the second engine leaves the share alone and says nothing about it, and the first one ends it and tells the person what became of it; a share the platform no longer holds is not ended again; a share whose copy was cancelled is ended by the engine that is left, which is told of it; a share whose engine went away while it copied is given back, so the next engine, the same app after its activity was recreated included, takes it again; and the share that is promoted next is announced to the engine that ended the old one while it is there, else to the newest
+
 #### Scenario: Recovering an account whose cleanup state is unknown
 
 - **WHEN** an account's import stays closed because what its sign-out left is unknown, and the person asks to remove the unfinished imports and confirms a message that says copies held by Photos for that account are deleted and that originals and photos already in the library are not

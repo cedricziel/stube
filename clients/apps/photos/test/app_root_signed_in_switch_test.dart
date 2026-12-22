@@ -180,12 +180,15 @@ void main() {
     BrowserAuthenticator? browser,
     DateTime Function()? now,
   }) async {
+    // The earlier app of a test may still hold an account's lock for a moment (a refresh in
+    // flight): the restore waits for it as the app does, and a busy machine must not turn that
+    // wait into a locked account. No test here expects a locked restore.
     final actualRestore = realRestore
         ? await real(
             tester,
-            () => phone
-                .sessions(lock: const Duration(milliseconds: 60))
-                .restore(restoreServers ?? [serverAt(home), serverAt(_second)]),
+            () => phone.sessions().restore(
+              restoreServers ?? [serverAt(home), serverAt(_second)],
+            ),
           )
         : null;
     phone.accounts.createSync(recursive: true);
@@ -434,6 +437,10 @@ void main() {
       [alex, bea],
       realRestore: true,
       selectedAccount: bea.record.accountKey,
+    );
+    await settle(
+      tester,
+      done: () => find.bySemanticsLabel('Account, Bea').evaluate().isNotEmpty,
     );
     expect(find.bySemanticsLabel('Account, Bea'), findsOneWidget);
   });
