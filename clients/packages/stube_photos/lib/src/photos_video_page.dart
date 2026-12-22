@@ -1,0 +1,300 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:material_ui/material_ui.dart';
+import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart';
+import 'package:video_player/video_player.dart';
+
+import 'photos_library_still_preview.dart';
+import 'photos_link_problem.dart';
+
+/// One video, streamed from the server in ranges as it plays.
+///
+/// The server is asked for the video before the player opens it, so the player starts with a fresh
+/// token and a video this account can't see shows "Not found". The player keeps that token for
+/// later ranges; when it no longer works, Retry reads the video again and continues where it
+/// stopped.
+class PhotosVideoPage extends StatefulWidget {
+  /// Creates the page for [assetId].
+  const PhotosVideoPage({
+    required this.assetId,
+    required this.session,
+    required this.isCurrent,
+    required this.createClient,
+    required this.onReauthenticationRequired,
+    this.ownershipChanges,
+    this.onDenied,
+    this.motion = false,
+    super.key,
+  });
+
+  /// The global id of the video, or of the photo when [motion] is set.
+  final String assetId;
+
+  /// Plays the clip paired with a motion photo.
+  final bool motion;
+
+  /// The account that opened it.
+  final AccountSession session;
+
+  /// Whether the page still belongs to the account and household that opened it.
+  final bool Function() isCurrent;
+
+  /// Says when [isCurrent] may have changed; the page closes once it is false.
+  final Listenable? ownershipChanges;
+
+  /// Called when the server no longer shows this account the video.
+  final VoidCallback? onDenied;
+
+  /// Builds a client that returns a 401 instead of ending the session.
+  final PhotosLibraryPreviewClientFactory createClient;
+
+  /// Starts sign-in again.
+  final VoidCallback onReauthenticationRequired;
+
+  @override
+  State<PhotosVideoPage> createState() => _PhotosVideoPageState();
+}
+
+class _PhotosVideoPageState extends State<PhotosVideoPage> {
+  VideoPlayerController? _player;
+
+  /// The player that still loads.
+  VideoPlayerController? _opening;
+  StubeProblem? _problem;
+  Duration _position = Duration.zero;
+  double? _dragging;
+  ModalRoute<dynamic>? _route;
+  var _run = 0;
+
+  bool _live(int run) => mounted && run == _run && widget.isCurrent();
+
+  @override
+  void initState() {
+    super.initState();
+    widget.ownershipChanges?.addListener(_checkOwnership);
+    unawaited(_open());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _route = ModalRoute.of(context);
+  }
+
+  @override
+  void dispose() {
+    _run++;
+    widget.ownershipChanges?.removeListener(_checkOwnership);
+    _release();
+    super.dispose();
+  }
+
+  void _release() {
+    for (final player in [_player, _opening].nonNulls) {
+      player.removeListener(_playerChanged);
+      unawaited(_dispose(player));
+    }
+    _player = _opening = null;
+  }
+
+  /// The player resumes itself when the app returns. Disposed during that call, it starts a timer
+  /// that never ends, so the call is sent first and a pause waits for it.
+  static Future<void> _dispose(VideoPlayerController player) async {
+    await Future<void>.value();
+    try {
+      await player.pause();
+    } finally {
+      await player.dispose();
+    }
+  }
+
+  void _checkOwnership() {
+    if (!mounted || widget.isCurrent()) return;
+    // No setState: this can fire while the Library underneath is building.
+    _run++;
+    _release();
+    final route = _route;
+    WidgetsBinding.instance.ensureVisualUpdate();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (route != null && route.isActive) route.navigator?.removeRoute(route);
+    });
+  }
+
+  Future<void> _open() async {
+    final run = ++_run;
+    setState(() {
+      _release();
+      _problem = null;
+    });
+    try {
+      final source = await _client(run)
+          .videoSource(widget.assetId, motion: widget.motion);
+      if (!_live(run)) return;
+      final player = _opening = VideoPlayerController.networkUrl(
+        source.url,
+        httpHeaders: source.headers,
+      );
+      await player.initialize();
+      if (_position > Duration.zero) await player.seekTo(_position);
+      if (!_live(run)) return;
+      setState(() {
+        _opening = null;
+        _player = player..addListener(_playerChanged);
+      });
+      await player.play();
+    } on StubeProblem catch (problem) {
+      if (_live(run)) return _refused(problem);
+      // A revoked sign-in ends the account's hold on this page before the answer arrives.
+      if (run == _run) _checkOwnership();
+    } on Object {
+      if (_live(run)) return _fail(run);
+      if (run == _run) _checkOwnership();
+    }
+  }
+
+  OwnerAlbumContentsClient _client(int run) =>
+      widget.createClient(session: widget.session, isCurrent: () => _live(run));
+
+  void _refused(StubeProblem problem) {
+    if (problem.status == 401) widget.onReauthenticationRequired();
+    setState(() => _problem = problem);
+    if (problem.status == 403 || problem.status == 404) {
+      widget.onDenied?.call();
+    }
+  }
+
+  /// The player doesn't say why it failed, so the server is asked whether it refused.
+  Future<void> _fail(int run) async {
+    setState(() {
+      _release();
+      _problem = const StubeProblem(
+        type: 'urn:stube:problem:internal',
+        title: "Can't play this video",
+        detail: 'Check your connection, or open the video in your browser.',
+        status: 500,
+      );
+    });
+    try {
+      await _client(run).checkVideo(widget.assetId, motion: widget.motion);
+    } on StubeProblem catch (problem) {
+      if (!_live(run)) {
+        if (run == _run) _checkOwnership();
+      } else if (const {401, 403, 404}.contains(problem.status)) {
+        _refused(problem);
+      }
+    } on Object {
+      // Out of reach: the player's own failure stands.
+    }
+  }
+
+  void _playerChanged() {
+    final value = _player!.value;
+    if (value.hasError) {
+      unawaited(_fail(_run));
+      return;
+    }
+    setState(() => _position = value.position);
+  }
+
+  void _toggle() {
+    final player = _player;
+    if (player == null) return;
+    final value = player.value;
+    if (value.isPlaying) {
+      unawaited(player.pause());
+      return;
+    }
+    // A finished video starts over.
+    if (value.position >= value.duration) {
+      unawaited(player.seekTo(Duration.zero).then((_) => player.play()));
+    } else {
+      unawaited(player.play());
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => CallbackShortcuts(
+    bindings: {
+      const SingleActivator(
+        LogicalKeyboardKey.escape,
+        includeRepeats: false,
+      ): () =>
+          unawaited(Navigator.of(context).maybePop()),
+    },
+    child: Focus(
+      autofocus: true,
+      child: Scaffold(
+        appBar: AppBar(title: Text(widget.motion ? 'Motion photo' : 'Video')),
+        body: SafeArea(child: _body(context)),
+      ),
+    ),
+  );
+
+  Widget _body(BuildContext context) {
+    final problem = _problem;
+    if (problem != null) {
+      return Center(
+        child: PhotosLinkProblem(
+          thing: widget.motion ? 'clip' : 'video',
+          problem: problem,
+          onRetry: _open,
+        ),
+      );
+    }
+    final player = _player;
+    if (player == null) {
+      return const Center(child: StubeLoading(label: 'Loading video'));
+    }
+    final value = player.value;
+    final total = value.duration;
+    final end = total.inMilliseconds.toDouble();
+    final at = (_dragging ?? value.position.inMilliseconds.toDouble()).clamp(
+      0.0,
+      end,
+    );
+    String time(double ms) =>
+        formatMediaDuration(Duration(milliseconds: ms.round())) ?? '0:00';
+    return Column(
+      children: [
+        Expanded(
+          child: Center(
+            child: Semantics(
+              label: 'Video',
+              child: AspectRatio(
+                aspectRatio: value.aspectRatio,
+                child: VideoPlayer(player),
+              ),
+            ),
+          ),
+        ),
+        Row(
+          children: [
+            IconButton(
+              tooltip: value.isPlaying ? 'Pause' : 'Play',
+              icon: Icon(value.isPlaying ? Icons.pause : Icons.play_arrow),
+              onPressed: _toggle,
+            ),
+            Expanded(
+              child: Slider(
+                value: at,
+                max: end,
+                semanticFormatterCallback: (ms) =>
+                    '${time(ms)} of ${time(end)}',
+                // One seek when the person lets go, not a request per pixel.
+                onChanged: (ms) => setState(() => _dragging = ms),
+                onChangeEnd: (ms) {
+                  setState(() => _dragging = null);
+                  unawaited(player.seekTo(Duration(milliseconds: ms.round())));
+                },
+              ),
+            ),
+            ExcludeSemantics(child: Text('${time(at)} / ${time(end)}')),
+            SizedBox(width: Theme.of(context).extension<StubeTokens>()!.space4),
+          ],
+        ),
+      ],
+    );
+  }
+}

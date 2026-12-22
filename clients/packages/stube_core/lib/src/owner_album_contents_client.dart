@@ -108,6 +108,9 @@ final class ThumbnailTransfer {
 
   Future<void> get _abortTrigger => _abort.future;
 
+  /// Completes [released] for a call answered without the network, from a saved copy.
+  void settleWithoutRequest() => _settle();
+
   void _settle() {
     _settled = true;
     _checkReleased();
@@ -258,6 +261,49 @@ class OwnerAlbumContentsClient {
       takenLocal: asset.takenLocal,
       thumbV: '',
     );
+  }
+
+  /// Where a player streams the video, or with [motion] a photo's paired clip, after the server
+  /// confirmed this account can see it.
+  ///
+  /// The headers carry the account's access token: hand them to a player for this URL only, and
+  /// never log them.
+  Future<({Uri url, Map<String, String> headers})> videoSource(
+    String assetId, {
+    bool motion = false,
+  }) async {
+    final item = await linkedPhoto(assetId);
+    if (motion && !item.hasMotion) {
+      throw const StubeProblem(
+        type: 'urn:stube:problem:not-found',
+        title: 'Not found',
+        status: 404,
+      );
+    }
+    if (!motion && item.kind != 'video') {
+      throw const FormatException('Expected a video');
+    }
+    final token = await _prepareRequest();
+    return (
+      url: session.server.origin.replace(
+        path:
+            '/api/photos/v1/assets/${_localId(assetId, 'asset')}/${motion ? 'motion' : 'original'}',
+      ),
+      headers: {'Authorization': 'Bearer $token'},
+    );
+  }
+
+  /// Asks for what [videoSource] named and throws the server's refusal, which a player that
+  /// failed doesn't tell. The answer's body is not read.
+  Future<void> checkVideo(String assetId, {bool motion = false}) async {
+    final body = await _openStream(
+      assetId: assetId,
+      open: (api, id) =>
+          motion ? api.getAssetMotion(id: id) : api.getAssetOriginal(id: id),
+      canSendRequest: null,
+      isFresh: null,
+    );
+    unawaited(_cancelStream(body));
   }
 
   /// Reads metadata for the exact Library still without requesting hidden items.
@@ -656,7 +702,8 @@ class OwnerAlbumContentsClient {
     }
   }
 
-  Future<void> _prepareRequest({bool Function()? isFresh}) async {
+  /// Checks the session and returns its access token.
+  Future<String> _prepareRequest({bool Function()? isFresh}) async {
     _checkCurrent(isFresh: isFresh);
     final String? token;
     try {
@@ -686,6 +733,7 @@ class OwnerAlbumContentsClient {
       throw sessionRefreshUnavailable;
     }
     _checkCurrent(isFresh: isFresh);
+    return token;
   }
 
   void _checkCurrent({bool Function()? isFresh}) {

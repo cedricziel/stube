@@ -34,6 +34,7 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
     this.onSelect,
     this.selectedIds,
     this.onOpen,
+    this.onOpenVideo,
     this.onLoadOlder,
     this.scrollIdentity = 0,
     this.headingFocus,
@@ -69,6 +70,9 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
 
   /// Opens or selects a still.
   final ValueChanged<PhotosTimelineBucketItem>? onOpen;
+
+  /// Plays a video; without it a video tile is not a button.
+  final ValueChanged<PhotosTimelineBucketItem>? onOpenVideo;
 
   /// Requests the next older month after a deliberate user scroll reaches the
   /// end of this loaded month. The caller owns request and cursor state.
@@ -182,6 +186,7 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
                       retry: retryForAsset?.call(group.items[index]),
                       selected: selectedIds?.contains(group.items[index].id),
                       onOpen: onOpen,
+                      onOpenVideo: onOpenVideo,
                       semanticsEpoch: semanticsEpoch,
                       tileReturn: tileReturn,
                       dayLabel: localizations.formatFullDate(group.day),
@@ -640,6 +645,7 @@ class _PhotosLibraryTile extends StatefulWidget {
     this.onThumbnailDemand,
     this.retry,
     this.onOpen,
+    this.onOpenVideo,
     this.semanticsEpoch = 0,
     this.tileReturn,
   });
@@ -653,6 +659,9 @@ class _PhotosLibraryTile extends StatefulWidget {
   final ImageProvider? thumb;
   final ValueChanged<PhotosTimelineBucketItem>? onThumbnailDemand;
   final ValueChanged<PhotosTimelineBucketItem>? onOpen;
+
+  /// Plays a video; without it a video tile is not a button.
+  final ValueChanged<PhotosTimelineBucketItem>? onOpenVideo;
 
   @override
   State<_PhotosLibraryTile> createState() => _PhotosLibraryTileState();
@@ -752,9 +761,8 @@ class _PhotosLibraryTileState extends State<_PhotosLibraryTile> {
           : null,
     );
     final caption = mediaItem.label;
-    final open = item.kind == 'photo' && widget.onOpen != null
-        ? () => widget.onOpen!(item)
-        : null;
+    final onOpen = video ? widget.onOpenVideo : widget.onOpen;
+    final open = onOpen == null ? null : () => onOpen(item);
     final tile = KeyedSubtree(
       key: ValueKey(widget.semanticsEpoch),
       child: Material(
@@ -765,7 +773,7 @@ class _PhotosLibraryTileState extends State<_PhotosLibraryTile> {
           label: open == null
               ? caption
               : switch (widget.selected) {
-                  null => 'Open photo, $caption',
+                  null => video ? 'Open $caption' : 'Open photo, $caption',
                   false => 'Select photo, $caption',
                   true => 'Deselect photo, $caption',
                 },

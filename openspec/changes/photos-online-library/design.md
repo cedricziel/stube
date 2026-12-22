@@ -2,7 +2,7 @@
 
 ## Scope and dependencies
 
-The Library is a native Photos app surface backed by the existing Photos API. It does not add a server route, MCP tool or resource, database schema, migration, CloudEvent, SDK authorization rule, or durable client store. Every request goes through the generated `stube_api` client and the current account-bound `AccountSession`; the Photos server remains authoritative for visibility and authorization.
+The Library is a native Photos app surface backed by the existing Photos API. It does not add a server route, MCP tool or resource, database schema, migration, CloudEvent, SDK authorization rule, or durable client store. (The Photos app has since gained a saved copy of what was shown, from mobile-apps A31; Hub has none.) Every request goes through the generated `stube_api` client and the current account-bound `AccountSession`; the Photos server remains authoritative for visibility and authorization.
 
 The screen reads:
 
@@ -20,7 +20,7 @@ Replace the in-memory bucket list on each successful `200`, including a smaller 
 
 Timeline bucket responses contain complete months and no cursor. Retain at most three whole month bodies at a time: the active month and at most the nearest older and newer month. Keep the bucket index separately so older month headings remain reachable. Evict the farthest month body, pending work, thumbnail bytes, and decoded images when the active month moves. Build dense month contents with a lazy grid over every authorized row; do not truncate a month or request thumbnails for off-screen items. Limit concurrent month requests to three and thumbnail requests to six. Day groups use each item's local capture date and the device locale's date formatting.
 
-Keep bucket items, thumbnail bytes, and decoded images in memory only; do not write them to disk. When the active account changes or access is denied, clear the affected in-memory Library data and rendered images immediately. Ignore late responses and response-body completions after account change, refresh generation change, access loss, bucket eviction, or disposal.
+In Hub, keep bucket items, thumbnail bytes, and decoded images in memory only; do not write them to disk. The Photos app also keeps the months and thumbnails it has shown in the account's session cache, as mobile-apps A31 and `mobile-sync` describe; decoded images stay in memory there too. When the active account changes or access is denied, clear the affected in-memory Library data and rendered images immediately. Ignore late responses and response-body completions after account change, refresh generation change, access loss, bucket eviction, or disposal.
 
 ## Navigation and layout
 
@@ -37,8 +37,8 @@ At 390dp width, use three square columns with 20dp content insets and 4dp gutter
 - `503 urn:stube:problem:photos:library-too-large` shows a distinct limit state and is not treated as an empty library or generic transient error. `429 urn:stube:problem:rate-limited`, `503 urn:stube:problem:unavailable`, and transient transport failures show the retry state for the failed request. Respect `Retry-After` when supplied.
 - `401 urn:stube:problem:unauthenticated` clears only the active session's in-memory Library and shows the existing reauthentication state. The Library does not call sign-out, revoke credentials, or change another account. Active-account replacement and access loss also clear data and prevent stale responses from restoring it.
 
-Errors use the problem `type`, `title`, and `detail`; no error path infers access from a status alone. RFC 9457 remains the problem format. The existing screen remains online-only and requests no device photo permission.
+Errors use the problem `type`, `title`, and `detail`; no error path infers access from a status alone. RFC 9457 remains the problem format. The screen requests no device photo permission. In Hub it remains online-only; the Photos app shows its saved copy when the server can't be reached.
 
 ## Portability and rollback
 
-There is no new data owned by this change and nothing new written to disk or exported. Rolling back removes the Library screen and its client facade; the existing Photos API and stored user data remain unchanged.
+There is no new data owned by this change and nothing new exported. The Photos app's saved copy (mobile-apps A31) is a cache of server data: signing out deletes it with the account's session cache, and a version without it ignores the files until then. Rolling back removes the Library screen and its client facade; the existing Photos API and stored user data remain unchanged.

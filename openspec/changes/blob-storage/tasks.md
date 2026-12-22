@@ -99,7 +99,7 @@ Each numbered group is one PR of under ~500 changed lines. This is change 7, and
 
 - [ ] 15.1 Subscribe to `dev.stube.core.household.deleted` by only enqueueing the deduplicated instance job `core.blobs.purge-household`, and implement the job's household mode (one transaction per batch, resumable cursor); prove with `household_deleted_delivery_only_enqueues_deduplicated_purge_job`, `household_deleted_purges_objects_staging_and_rows`, `household_purge_rerun_is_noop` and `household_purge_leaves_other_household_untouched`
 - [ ] 15.2 Subscribe to `dev.stube.core.membership.removed` and move charges to the household owner; prove with `member_removal_moves_charges_to_owner_once`, `member_removal_cancels_open_uploads_and_drops_claims` and `membership_removed_redelivered_is_idempotent`
-- [ ] 15.3 Subscribe to `dev.stube.core.module.purged` by enqueueing `core.blobs.purge-household` in module mode, which releases that module's references in batched transactions; prove with `module_purged_delivery_only_enqueues_purge_job` and `module_purge_releases_only_that_modules_references`
+- [x] 15.3 Subscribe to `dev.stube.core.module.purged` by enqueueing `core.blobs.purge-household` in module mode, which releases, in batched transactions, that module's references last written up to the purge; prove with `module_purged_delivery_only_enqueues_purge_job`, `module_purge_releases_only_that_modules_references` and `module_purge_keeps_references_made_after_the_purge`
 
 ## 16. OpenAPI and Dart client
 

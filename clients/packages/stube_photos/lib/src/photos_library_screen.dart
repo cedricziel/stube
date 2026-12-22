@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' show max, min;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/rendering.dart' show RenderProxyBox;
 import 'package:flutter/scheduler.dart' show SchedulerPhase;
 import 'package:flutter/semantics.dart' show SemanticsService;
@@ -21,6 +22,7 @@ import 'photos_library_thumbnail_loader.dart';
 import 'photos_library_tile_return.dart';
 import 'photos_library_visibility.dart';
 import 'photos_send_copy.dart' show PhotosSendCopyService;
+import 'photos_video_page.dart';
 
 /// Builds the currently accepted month from server-ordered items.
 ///
@@ -79,8 +81,8 @@ class _OpenStill {
   var retired = false;
   var closed = false;
 
-  /// Whether it waits off screen, in a window too narrow for both, for the hidden Library to
-  /// come back.
+  /// Whether it waits off screen, in a window too narrow for both, for the hidden or covered
+  /// Library to come back.
   var waiting = false;
 
   void dispose() {
@@ -95,6 +97,7 @@ class _StillPreviewRoute extends MaterialPageRoute<void> {
   _StillPreviewRoute({
     required super.builder,
     required this.onDispose,
+    required this.onUncovered,
     required this.entersAtOnce,
   })
     // A route transition paints a cached snapshot of the page, so a photo revoked
@@ -104,11 +107,20 @@ class _StillPreviewRoute extends MaterialPageRoute<void> {
   /// Called once, when the route is disposed.
   final VoidCallback onDispose;
 
+  /// Called once the page over this one is gone.
+  final VoidCallback onUncovered;
+
   /// Completes when the route is disposed.
   final gone = Completer<void>();
 
   /// Whether a photo that was already on screen moves here, which needs no transition.
   final bool entersAtOnce;
+
+  Route<dynamic>? _uncovering;
+
+  /// Whether nothing is over it. The navigator keeps a page it was asked to remove for as long as
+  /// one above it is leaving, and two places can't show the viewer.
+  bool get canMove => isActive && isCurrent && _uncovering == null;
 
   @override
   Duration get transitionDuration =>
@@ -116,6 +128,20 @@ class _StillPreviewRoute extends MaterialPageRoute<void> {
 
   @override
   Duration get reverseTransitionDuration => super.transitionDuration;
+
+  @override
+  void didPopNext(Route<dynamic> nextRoute) {
+    super.didPopNext(nextRoute);
+    if (nextRoute is! TransitionRoute<dynamic>) return;
+    _uncovering = nextRoute;
+    unawaited(
+      nextRoute.completed.then((_) {
+        if (!identical(_uncovering, nextRoute)) return;
+        _uncovering = null;
+        if (isActive) onUncovered();
+      }),
+    );
+  }
 
   @override
   void dispose() {
@@ -211,6 +237,7 @@ class PhotosLibraryScreen extends StatefulWidget {
     this.onDestinationVisibilityChanged,
     this.onReauthenticate,
     this.readSucceeded,
+    this.offline,
     this.onOpenBackup,
     super.key,
   }) : assert(renderMonth != null || createThumbnailLoader != null);
@@ -271,6 +298,9 @@ class PhotosLibraryScreen extends StatefulWidget {
   /// only after it did. It is only written, and it changes nothing here.
   final ValueNotifier<bool>? readSucceeded;
 
+  /// Whether the months shown are the saved copy; the screen then says so and offers Retry.
+  final ValueListenable<bool>? offline;
+
   /// Leads an empty Library to the phone's backup; null where none can start.
   final VoidCallback? onOpenBackup;
 
@@ -324,8 +354,12 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
 
   set _indexAccepted(bool accepted) {
     _indexAcceptedValue = accepted;
-    _readPublisher.publish(accepted);
+    _publishRead();
   }
+
+  /// A saved copy, of the month list or of one month, is no successful read.
+  void _publishRead() =>
+      _readPublisher.publish(_indexAccepted && widget.offline?.value != true);
 
   late final _readPublisher = PhotosLibraryReadPublisher(
     sink: () => widget.readSucceeded,
@@ -380,6 +414,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    widget.offline?.addListener(_publishRead);
     _createLoader();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
@@ -393,6 +428,10 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   @override
   void didUpdateWidget(PhotosLibraryScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.offline, widget.offline)) {
+      oldWidget.offline?.removeListener(_publishRead);
+      widget.offline?.addListener(_publishRead);
+    }
     if (!identical(oldWidget.session, widget.session)) {
       _previewRetryDeadlines.clear();
       _albumDeadline = null;
@@ -429,6 +468,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     }
     // Larger text may no longer leave room for both.
     MediaQuery.textScalerOf(context);
+    ModalRoute.isCurrentOf(context);
     _schedulePlaceStill();
   }
 
@@ -449,13 +489,16 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     if (still == null) return;
     if (_windowWidth < _bothFitWidth) return _placeStill();
     final route = still.route;
-    if (route == null || !route.isActive) return;
+    if (route == null || !route.canMove) return;
     final page = route.overlayEntries.first..opaque = false;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _placeStill();
       if (identical(_still?.route, route) && route.isActive) page.opaque = true;
     });
   }
+
+  /// Whether no other page, such as a playing clip, is over the Library.
+  bool get _onTop => ModalRoute.isCurrentOf(context) ?? true;
 
   bool get _isDestinationVisible =>
       _destinationVisibility?.value ?? _destinationVisible;
@@ -478,6 +521,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     _disposedForPreview = true;
     _previewOwnership.invalidate();
     WidgetsBinding.instance.removeObserver(this);
+    widget.offline?.removeListener(_publishRead);
     _retryTimer?.cancel();
     final listener = _loaderListener;
     if (listener != null) _loader.removeListener(listener);
@@ -2235,6 +2279,25 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     }
   }
 
+  Widget _withOfflineBanner(Widget content) {
+    final offline = widget.offline;
+    if (offline == null) return content;
+    return ValueListenableBuilder<bool>(
+      valueListenable: offline,
+      child: content,
+      builder: (_, isOffline, child) => Column(
+        children: [
+          if (isOffline)
+            StubeOfflineBanner(
+              onRetry: () =>
+                  unawaited(_loadLatest(resetMissingMonthRetries: true)),
+            ),
+          Expanded(child: child!),
+        ],
+      ),
+    );
+  }
+
   Widget _scrollableStatus(Widget child) => CustomScrollView(
     physics: const AlwaysScrollableScrollPhysics(),
     slivers: <Widget>[
@@ -2396,7 +2459,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       child: Focus(
         focusNode: _regionFocus,
         includeSemantics: false,
-        child: content,
+        child: _withOfflineBanner(content),
       ),
     );
     final still = _stillBeside;
@@ -2466,20 +2529,21 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   }
 
   /// Moves the open still between its page and the pane when the window's width asks for it. A
-  /// hidden Library opens no page, which would cover the destination shown.
+  /// hidden or covered Library opens no page, which would cover what is shown.
   ///
   /// The viewer keeps its state, so nothing is read again.
   void _placeStill() {
     final still = _still;
     if (!mounted || still == null || still.closed || still.retired) return;
     final route = still.route;
-    final waiting = route == null && !_bothFit && !_onScreen;
+    final waiting = route == null && !_bothFit && !(_onScreen && _onTop);
     if (still.waiting != waiting) setState(() => still.waiting = waiting);
     if (waiting || _bothFit == (route == null)) return;
     if (route != null) {
-      if (!route.isActive) return;
+      if (!route.canMove) return;
       setState(() => still.route = null);
       route.navigator?.removeRoute(route);
+      _revealBeside(still);
     } else {
       setState(() => _pushStill(still, atOnce: true));
     }
@@ -2533,6 +2597,15 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
                   generation: generation,
                   item: item,
                 ),
+      onOpenVideo: widget.createPreviewClient == null || selected != null
+          ? null
+          : (item) => _openVideo(
+              owner: owner,
+              accepted: accepted,
+              session: widget.session,
+              generation: generation,
+              item: item,
+            ),
       isVisible: _isDestinationVisible,
       now: widget.now,
     );
@@ -2594,6 +2667,57 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       return null;
     }
     return deadline;
+  }
+
+  void _openVideo({
+    required PhotosLibraryMonthLoader owner,
+    required PhotosLibraryAcceptedMonth? accepted,
+    required AccountSession session,
+    required int generation,
+    required PhotosTimelineBucketItem item,
+  }) {
+    final createClient = widget.createPreviewClient;
+    // The Library reloads when the app comes back, which must not end a video. The server checks
+    // access again for every range the player reads.
+    bool current() =>
+        mounted &&
+        !_disposedForPreview &&
+        _isCurrentSession() &&
+        identical(session, widget.session);
+    if (createClient == null ||
+        !current() ||
+        accepted == null ||
+        !identical(owner, _loader) ||
+        generation != _loadGeneration ||
+        !owner.containsAcceptedItem(accepted, item)) {
+      return;
+    }
+    late final Route<void> route;
+    route = MaterialPageRoute<void>(
+      builder: (_) => PhotosVideoPage(
+        assetId: item.id,
+        session: session,
+        isCurrent: current,
+        ownershipChanges: _previewOwnership,
+        createClient: createClient,
+        onReauthenticationRequired: () {
+          unawaited(
+            _handleThumbnailReauthentication(_loader, session, _loadGeneration),
+          );
+          // The Library offers to sign in.
+          if (route.isActive) route.navigator?.removeRoute(route);
+        },
+      ),
+    );
+    unawaited(
+      Navigator.of(context).push<void>(route).then((_) {
+        if (mounted &&
+            identical(session, widget.session) &&
+            !_isCurrentSession()) {
+          _clearForSessionLoss();
+        }
+      }),
+    );
   }
 
   void _openStillPreview({
@@ -2690,6 +2814,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     }
 
     still
+      ..current.addListener(() => _revealBeside(still))
       ..onPopped = returnToTile
       ..builder = (context) => ListenableBuilder(
         listenable: Listenable.merge([still.current, still.orderChanges]),
@@ -2714,6 +2839,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     widget.stillPreviewDriver?.attach(move, readOrder);
     if (_bothFit) {
       setState(() => _still = still);
+      _revealBeside(still);
     } else {
       _still = still;
       _pushStill(still);
@@ -2726,6 +2852,10 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     route = still.route = _StillPreviewRoute(
       entersAtOnce: atOnce,
       builder: still.builder,
+      // The window may have changed under a playing clip.
+      onUncovered: () {
+        if (mounted) didChangeMetrics();
+      },
       onDispose: () {
         // Beside the grid now, or on a later page: it is still open.
         if (!identical(still.route, route)) return;
@@ -2741,6 +2871,17 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         still.onPopped();
       }),
     );
+  }
+
+  /// Keeps the tile of the photo beside the grid in view, whatever moved either of them.
+  void _revealBeside(_OpenStill still) {
+    final item = still.current.value;
+    bool valid() =>
+        mounted &&
+        identical(_stillBeside, still) &&
+        !still.closed &&
+        identical(still.current.value, item);
+    if (valid()) unawaited(_tileReturn.reveal(item, valid: valid));
   }
 
   void _dismissStill(_StillPreviewRoute route) {

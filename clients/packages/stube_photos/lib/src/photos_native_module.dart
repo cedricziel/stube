@@ -369,6 +369,8 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
       builder: (_) => PhotosSearchScreen(
         focusQueryOnOpen: focusQuery,
         accountKey: _session.record.accountId,
+        session: _session,
+        createVideoClient: _previewClient,
         identity: _identity,
         snapshot: () => discovery.snapshot,
         snapshots: discovery.snapshots,

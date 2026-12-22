@@ -283,9 +283,6 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(ValueKey('photos-library-item-${video.id}')));
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('Still preview'), findsNothing);
     await openPreview(tester, item);
 
     expect(find.text('Still preview'), findsOneWidget);

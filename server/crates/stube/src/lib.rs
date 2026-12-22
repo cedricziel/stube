@@ -1,6 +1,8 @@
 //! HTTP surface of the Stube server.
 
 pub mod activity;
+pub mod authz_purge;
+pub mod blob_purge;
 pub mod config;
 pub mod core_module;
 mod ctx;
@@ -11,6 +13,7 @@ pub mod household_modules;
 pub mod instance_settings;
 mod mcp_dispatch;
 pub mod metrics;
+pub mod module_purge;
 pub mod objects;
 mod scratch;
 pub mod search;

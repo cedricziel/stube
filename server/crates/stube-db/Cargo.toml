@@ -13,7 +13,7 @@ kind = "core"
 
 [features]
 # Test harness: `testing::TestDb`, a fresh database per test.
-testing = ["dep:uuid", "tokio/rt"]
+testing = ["dep:testcontainers", "dep:uuid", "tokio/rt"]
 
 [dependencies]
 base64.workspace = true
@@ -28,6 +28,7 @@ stube-sdk = { workspace = true, features = ["core-mint"] }
 thiserror = { workspace = true }
 time = { workspace = true }
 tokio = { workspace = true, features = ["time"] }
+testcontainers = { workspace = true, optional = true }
 tracing = { workspace = true }
 uuid = { workspace = true, optional = true, features = ["v7"] }
 zeroize.workspace = true

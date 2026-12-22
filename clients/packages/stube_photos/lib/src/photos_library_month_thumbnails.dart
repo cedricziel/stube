@@ -31,6 +31,7 @@ class PhotosLibraryMonthThumbnails extends StatefulWidget {
     this.onSelect,
     this.selectedIds,
     this.onOpen,
+    this.onOpenVideo,
     this.isVisible = true,
     this.now,
     super.key,
@@ -84,6 +85,9 @@ class PhotosLibraryMonthThumbnails extends StatefulWidget {
 
   /// Opens or selects a still.
   final ValueChanged<PhotosTimelineBucketItem>? onOpen;
+
+  /// Plays a video; without it a video tile is not a button.
+  final ValueChanged<PhotosTimelineBucketItem>? onOpenVideo;
 
   /// Whether this retained destination may request visible thumbnail bytes.
   final bool isVisible;
@@ -255,6 +259,7 @@ class _PhotosLibraryMonthThumbnailsState
           onSelect: widget.onSelect,
           selectedIds: widget.selectedIds,
           onOpen: widget.onOpen,
+          onOpenVideo: widget.onOpenVideo,
           retryForAsset: (item) {
             final failure = _failureFor(item);
             if (failure is! PhotosThumbnailRetryable) return null;

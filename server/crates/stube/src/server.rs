@@ -163,12 +163,14 @@ impl Loaded {
             sections,
             web,
             blobs,
+            blobs_api,
             scratch: scratch_config,
             search_config,
             jobs,
             subscriptions,
             kinds,
             schemas,
+            authz_http,
             ..
         } = self;
         let order = registry.resolve(&modules_config)?;
@@ -215,6 +217,8 @@ impl Loaded {
             schemas,
             &search_config,
         );
+        // Core jobs release blobs here too, such as the module purge's.
+        blobs_api.set(services.blobs.clone());
 
         let mut handlers = Vec::new();
         for (manifest, module) in order.iter().filter(|(m, _)| context_modules.contains(m.id)) {
@@ -224,6 +228,11 @@ impl Loaded {
                 handlers.push((manifest.id, module, context));
             }
         }
+        // The module purge's cleanup on the default queue removes tuples through this.
+        authz_http.set(
+            stube_authz::http::Api::new(Arc::clone(&services.authz_engine))
+                .with_db(services.db.clone()),
+        );
         for (id, module, context) in handlers {
             module
                 .worker_context_ready(context)
@@ -824,8 +833,11 @@ pub(crate) fn core_module(
         .with_part("web", stube_web::manifest::contribute(manifest))
         .with_part("authz", stube_authz::builtins::contribute)
         .with_part("authz-http", stube_authz::http::contribute(authz_http))
+        .with_part("authz-purge", crate::authz_purge::contribute(authz_http))
         .with_part("blobs", stube_blobs::contribute(blobs_api, blobs_max))
+        .with_part("blob-purge", crate::blob_purge::contribute(blobs_api))
         .with_part("jobs", stube_jobs::events::contribute)
+        .with_part("jobs-purge", stube_jobs::module_purge::contribute)
         .with_part(
             "household-modules",
             crate::household_modules::contribute(household_modules),

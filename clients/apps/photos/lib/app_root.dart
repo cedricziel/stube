@@ -899,6 +899,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     // The coordinator has no dispose; unbinding abandons the round in flight, so no late reply is
     // applied and nothing is left to send.
     _services?.discovery.unbind(reason: DiscoveryUnbind.signOut);
+    _savedLibrary?.$2.dispose();
     _searchScope?.dispose();
     _searchScope = null;
     _shareFlow?.dispose();
@@ -2382,6 +2383,21 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       _page is _SignedIn &&
       isCurrentSignOutSession(session, (_page as _SignedIn).session);
 
+  /// Clients for reads whose 401 asks to sign in again instead of ending the account.
+  PhotosLibraryPreviewClientFactory _previewClientFor(
+    AccountSession activeSession,
+  ) =>
+      ({required session, required isCurrent}) => OwnerAlbumContentsClient(
+        session: session,
+        httpClient: widget.httpClient,
+        isCurrent: () =>
+            identical(session, activeSession) &&
+            _isActiveSession(activeSession) &&
+            isCurrent(),
+        onAuthenticationFailure: (_) async {},
+        endSessionOnAuthenticationFailure: false,
+      );
+
   int _libraryRefreshRequestFor(AccountSession session) =>
       identical(_libraryRefreshSession, session) ? _libraryRefreshRequest : 0;
 
@@ -2634,6 +2650,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           return PhotosSearchScreen(
             key: ObjectKey(session),
             accountKey: session.record.accountId,
+            session: session,
+            createVideoClient: _previewClientFor(session),
             identity: DiscoveryIdentity(
               origin: session.server.origin,
               accountKey: session.record.accountKey,
@@ -2921,6 +2939,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     );
   }
 
+  (AccountSession, SavedPhotosLibrary)? _savedLibrary;
+
   Widget _buildLibraryContent(AccountSession session) {
     final activeSession = session;
     final libraryClient = PhotosLibraryClient(
@@ -2929,11 +2949,30 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       isCurrent: () => _isActiveSession(session),
       refreshGeneration: () => _libraryRequestGenerationFor(session),
     );
+    final record = session.record;
+    var saved = _savedLibrary;
+    if (saved == null || !identical(saved.$1, session)) {
+      saved?.$2.dispose();
+      saved = _savedLibrary = (
+        session,
+        SavedPhotosLibrary(
+          client: libraryClient,
+          session: session,
+          isCurrent: () => _isActiveSession(session),
+          directory: _services!.directories.sessionCacheFor(
+            record.server,
+            record.accountId,
+          ),
+        ),
+      );
+    }
+    final library = saved.$2;
     return PhotosLibraryScreen(
       session: session,
+      offline: library.offline,
       createLoader: (activeSession) => PhotosLibraryMonthLoader(
-        readBuckets: libraryClient.listTimelineBuckets,
-        readMonth: (key) => libraryClient.getTimelineBucket(key: key),
+        readBuckets: library.listTimelineBuckets,
+        readMonth: library.getTimelineBucket,
         isSessionCurrent: () =>
             identical(activeSession, session) && _isActiveSession(session),
         refreshGeneration: () => _libraryRequestGenerationFor(session),
@@ -2947,7 +2986,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
               required thumbV,
               required transfer,
               required canSendRequest,
-            }) => libraryClient.getAssetThumbnail(
+            }) => library.getAssetThumbnail(
               assetId: assetId,
               thumbV: thumbV,
               transfer: transfer,
@@ -2956,17 +2995,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         now: widget.now,
       ),
       sendCopy: _sendCopy,
-      createPreviewClient: ({required session, required isCurrent}) =>
-          OwnerAlbumContentsClient(
-            session: session,
-            httpClient: widget.httpClient,
-            isCurrent: () =>
-                identical(session, activeSession) &&
-                _isActiveSession(activeSession) &&
-                isCurrent(),
-            onAuthenticationFailure: (_) async {},
-            endSessionOnAuthenticationFailure: false,
-          ),
+      createPreviewClient: _previewClientFor(activeSession),
       now: widget.now,
       readSucceeded: _searchScopeOf(session)?.libraryRead,
       refreshRequest: _libraryRefreshRequestFor(session),
@@ -3056,8 +3085,11 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     final run = SignOutRun(session, attempt);
     _signOutRuns.register(run);
     try {
+      final saved = _savedLibrary?.$2;
+      await saved?.suspend();
       final outcome = await _services!.sessions.signOut(session);
       if (outcome is AccountSignOutBlocked) {
+        saved?.resume();
         if (serverConfirmedRevocation) {
           recoveryStatus = SignOutRecoveryStatus.revokedSecret;
           recoveryNotice = 'The server ended this session, but Photos could not verify or remove its saved sign-out token. Choose an account or sign in again.';
@@ -3083,6 +3115,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
             recoveryStatus = SignOutRecoveryStatus.revokedSecret;
             recoveryNotice = 'The server ended this session, but Photos could not remove its saved sign-out token. Choose an account or sign in again.';
           } else {
+            saved?.resume();
             final markerRestored = await rollbackAttempt();
             if (markerRestored && wasAuthenticatedThisRun) {
               _authenticatedThisRun.add(session.record.accountKey);

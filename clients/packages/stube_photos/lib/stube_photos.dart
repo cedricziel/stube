@@ -27,3 +27,5 @@ export 'src/photos_search_screen.dart';
 export 'src/photos_search_still_preview.dart';
 export 'src/photos_send_copy.dart';
 export 'src/photos_send_copy_panel.dart';
+export 'src/photos_video_page.dart';
+export 'src/saved_photos_library.dart';
