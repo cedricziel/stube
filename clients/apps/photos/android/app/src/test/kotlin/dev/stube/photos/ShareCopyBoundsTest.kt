@@ -159,11 +159,11 @@ class ShareCopyBoundsTest {
         val opener = BoundedOpener(2, newThread = { created.incrementAndGet(); Thread(it, "share-open").apply { isDaemon = true } })
         val release = gate()
         val provider = Stuck(release)
-        val copy = ShareCopy(provider, false, opener = opener, closer = closer)
+        val copy = ShareCopy(provider, false, opener = opener, closer = closer, blocked = BlockedProviders())
 
         // Two copies, each blocked in an open that ignores interrupts, each cancelled: abandoned.
         repeat(2) { n ->
-            val uri = "content://p/$n"
+            val uri = "content://p$n/x"
             provider.blocking += uri
             val permit = freshPermit(uri)
             val running = copyOne(copy, permit, "blocked$n")
@@ -174,7 +174,8 @@ class ShareCopyBoundsTest {
         assertEquals("both abandoned opens still hold a place", 2, opener.outstanding)
 
         // The next open has no place: refused at once as a typed outcome, with nothing left behind.
-        val uri = "content://p/third"
+        // Another authority: the one of the abandoned opens is asked no more (design D15).
+        val uri = "content://q/third"
         val permit = freshPermit(uri)
         val budget = big()
         val before = provider.opens.get()
@@ -358,9 +359,9 @@ class ShareCopyBoundsTest {
         assertTrue("a small, fixed bound", ShareCopy.MAX_OPENS in 1..16)
         val release = gate()
         val provider = Stuck(release)
-        val copy = ShareCopy(provider, false, closer = closer)
+        val copy = ShareCopy(provider, false, closer = closer, blocked = BlockedProviders())
         repeat(ShareCopy.MAX_OPENS) { n ->
-            val uri = "content://p/d$n"
+            val uri = "content://p$n/d"
             provider.blocking += uri
             val permit = freshPermit(uri)
             val running = copyOne(copy, permit, "d$n")
@@ -369,7 +370,7 @@ class ShareCopyBoundsTest {
             shortly(running)
         }
 
-        val permit = freshPermit("content://p/over")
+        val permit = freshPermit("content://q/over")
         assertEquals(listOf<ItemOutcome>(ItemOutcome.Unreadable(0, UnreadableCause.Busy)), shortly(copyOne(copy, permit, "over")))
         assertEquals(ShareCopy.MAX_OPENS, provider.opens.get())
 

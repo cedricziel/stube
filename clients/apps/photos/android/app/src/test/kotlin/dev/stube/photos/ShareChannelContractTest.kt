@@ -171,7 +171,7 @@ class ShareChannelContractTest {
             "describe_unknown_share" to spec(given = { three(); eligible() }),
             "describe_bad_args" to spec(given = { three(); eligible() }),
             "describe_error_cancelled" to spec(given = { three(); eligible(); channel.call("cancel", mapOf("shareId" to 1L)) }),
-            "describe_error_busy" to spec(describeOpener = BoundedOpener(0), given = { three(); eligible() }),
+            "describe_ok_busy_item" to spec(describeOpener = BoundedOpener(0), given = { three(); eligible() }),
             "copy_copied" to spec(given = { three(); eligible(); serve() }),
             "copy_unreadable_denied" to spec(given = { three(); eligible(); fail("content://p/0") { SecurityException("grant") } }),
             "copy_unreadable_missing" to spec(given = { three(); eligible() }),

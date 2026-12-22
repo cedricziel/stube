@@ -97,6 +97,8 @@ class ShareCallsTest {
     private val holder = ShareHolder()
     private val pings = CopyOnWriteArrayList<Pair<String, Map<String, Any?>>>()
 
+    private fun timeoutItem() = mapOf("index" to 0, "displayName" to "shared", "mediaType" to "", "size" to -1L, "leftOut" to "timeout")
+
     private fun channel(
         roots: () -> List<File> = { listOf(root) },
         copier: () -> ShareCopy = { ShareCopy(provider, false) },
@@ -109,6 +111,7 @@ class ShareCallsTest {
         roots,
         { m, a -> calls?.postLive { pings += m to a } ?: run { pings += m to a } },
         describeOpener,
+        blocked = BlockedProviders(),
     )
 
     private fun eventually(what: String, limitMs: Long = 5000, check: () -> Boolean) {
@@ -344,8 +347,9 @@ class ShareCallsTest {
         ch.call("markEligible", mapOf("shareId" to b))
         val second = replies()
         calls.handle(ch, "describe", mapOf("shareId" to b)) { second += it }
-        eventually("refused") { second.isNotEmpty() }
-        assertEquals(ChannelReply.Error("busy"), second.single())
+        eventually("answered") { second.isNotEmpty() }
+        // No place is free: the item is left out as one that took too long, the share goes on.
+        assertEquals(listOf(timeoutItem()), (second.single() as ChannelReply.Ok).value)
 
         release.countDown()
         val third = replies()
@@ -353,7 +357,7 @@ class ShareCallsTest {
             third.clear()
             calls.handle(ch, "describe", mapOf("shareId" to b)) { third += it }
             eventually("answered") { third.isNotEmpty() }
-            third.single() is ChannelReply.Ok
+            (third.single() as? ChannelReply.Ok)?.value != listOf(timeoutItem())
         }
     }
 

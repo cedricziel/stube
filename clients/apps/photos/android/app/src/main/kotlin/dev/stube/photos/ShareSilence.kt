@@ -1,9 +1,5 @@
 package dev.stube.photos
 
-import java.io.Closeable
-import java.util.concurrent.ScheduledThreadPoolExecutor
-import java.util.concurrent.TimeUnit
-
 /*
  * A provider that is slow or does not answer (photos-share-import design D15). What is bounded is
  * silence, never the total time: a provider that keeps sending bytes is never cut off.
@@ -32,12 +28,10 @@ class BlockedProviders {
     @Synchronized
     fun isBlocked(uri: String): Boolean = (counts[ShareIntake.authorityKey(uri)] ?: 0) > 0
 
-    @Synchronized
     private fun add(key: String) {
         counts[key] = (counts[key] ?: 0) + 1
     }
 
-    @Synchronized
     private fun remove(key: String) {
         val left = (counts[key] ?: return) - 1
         if (left <= 0) counts.remove(key) else counts[key] = left
@@ -46,26 +40,29 @@ class BlockedProviders {
     /** A call to [uri]'s provider: told when it is given up on, and when the provider returns from it. */
     fun call(uri: String): Call = Call(ShareIntake.authorityKey(uri))
 
+    /**
+     * A call to a provider. Its state and the count move under one lock, so a return that comes
+     * between the giving up and the counting is never lost: whichever comes first, the count ends
+     * where it started.
+     */
     inner class Call internal constructor(private val key: String) {
         private var timedOut = false
         private var returned = false
 
-        /** The call was given up on while the provider still holds it. */
-        fun timedOut() {
-            synchronized(this) {
-                if (returned || timedOut) return
-                timedOut = true
-            }
+        /** The call was given up on (silent, or cancelled) while the provider may still hold it. */
+        fun timedOut() = synchronized(this@BlockedProviders) {
+            if (returned || timedOut) return
+            timedOut = true
             add(key)
         }
 
         /** The provider returned from the call, whatever it answered. */
-        fun returned() {
-            val release = synchronized(this) {
-                returned = true
-                timedOut.also { timedOut = false }
+        fun returned() = synchronized(this@BlockedProviders) {
+            returned = true
+            if (timedOut) {
+                timedOut = false
+                remove(key)
             }
-            if (release) remove(key)
         }
     }
 
@@ -105,23 +102,5 @@ class SilentAuthorities {
 
     companion object {
         const val COPIES_IN_A_ROW = 2
-    }
-}
-
-/** Runs [action] once after a delay unless the returned handle is closed first. */
-interface SilenceTimer {
-    fun after(delayMs: Long, action: () -> Unit): Closeable
-
-    companion object {
-        val default: SilenceTimer = object : SilenceTimer {
-            private val pool = ScheduledThreadPoolExecutor(1) { r ->
-                Thread(r, "share-silence").apply { isDaemon = true }
-            }.apply { removeOnCancelPolicy = true }
-
-            override fun after(delayMs: Long, action: () -> Unit): Closeable {
-                val task = pool.schedule({ action() }, delayMs, TimeUnit.MILLISECONDS)
-                return Closeable { task.cancel(false) }
-            }
-        }
     }
 }

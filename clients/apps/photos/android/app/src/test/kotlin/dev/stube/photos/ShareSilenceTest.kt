@@ -263,4 +263,158 @@ class ShareSilenceTest {
         assertEquals(listOf<Any?>(null), items.map { it["leftOut"] })
         assertEquals("good.jpg", items.single()["displayName"])
     }
+
+    // ---- a read that no close wakes, and the calls that are still in a provider ----
+
+    /** A stream that gives [first] bytes, then blocks in its next read and ignores close, as a proxy file descriptor's does. */
+    private fun deaf(stuck: CountDownLatch, first: Int = 5, late: () -> Unit = {}) = object : InputStream() {
+        private var gave = false
+        override fun read() = -1
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (!gave) {
+                gave = true
+                java.util.Arrays.fill(b, off, off + first, 9)
+                return first
+            }
+            stuck.stubborn()
+            late()
+            java.util.Arrays.fill(b, off, off + 3, 9)
+            return 3
+        }
+    }
+
+    private fun waitUnblocked(uri: String) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (blocked.isBlocked(uri) && System.nanoTime() < deadline) Thread.sleep(2)
+        assertFalse("the provider still holds a call: $uri", blocked.isBlocked(uri))
+    }
+
+    @Test
+    fun a_read_that_no_close_wakes_leaves_out_that_item_and_the_share_goes_on() {
+        val stuck = gate()
+        var touched = false
+        val provider = Provider { uri -> if (uri.startsWith("content://deaf/")) deaf(stuck) { touched = true } else bytes(10) }
+        val holder = ShareHolder()
+        val share = (holder.offer(parsed("content://deaf/0", "content://good/1")) as Offer.Active).share
+        val permit = holder.markEligible(share.id)!!
+        val dir = folder.newFolder()
+        val budget = ShareBudget(1_000_000, 1_000_000)
+
+        val outcomes = ShareCopy(provider, false, limits = limits, blocked = blocked)
+            .copy(permit, dir, listOf(CopyRequest(share.id, 0, "s0"), CopyRequest(share.id, 1, "s1")), budget)
+
+        assertEquals(listOf(ItemOutcome.Unreadable(0, UnreadableCause.Silent), ItemOutcome.Copied(1, 10)), outcomes)
+        assertEquals("only the good item is in the batch", listOf("s1"), dir.list()!!.toList())
+        assertEquals("only the good item is charged", 10L, budget.spent)
+        holder.finish(share.id)
+
+        // The read that comes back late touches nothing: no byte reaches the batch or the budget.
+        stuck.countDown()
+        waitUnblocked("content://deaf/0")
+        assertTrue(touched)
+        assertEquals(listOf("s1"), dir.list()!!.toList())
+        assertEquals(10L, budget.spent)
+    }
+
+    @Test
+    fun a_cancel_frees_the_wait_of_a_read_that_no_close_wakes_and_the_provider_stays_blocked_until_it_returns() {
+        val stuck = gate()
+        val provider = Provider { deaf(stuck) }
+        val (permit, id) = permitOf("content://deaf/0")
+        val running = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it).apply { isDaemon = true } }
+        val dir = folder.newFolder()
+        val result = running.submit<List<ItemOutcome>> {
+            ShareCopy(provider, false, limits = SilenceLimits(metadataMs = 80, openMs = 80, readMs = 60_000), blocked = blocked)
+                .copy(permit, dir, listOf(CopyRequest(id, 0, "s0")), ShareBudget(1_000_000, 1_000_000))
+        }
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (provider.opened.isEmpty() && System.nanoTime() < deadline) Thread.sleep(2)
+        Thread.sleep(100)
+
+        permit.cancel()
+
+        assertEquals(listOf<ItemOutcome>(ItemOutcome.Cancelled(0)), result.get(5, TimeUnit.SECONDS))
+        assertTrue("the thread is still in the provider", blocked.isBlocked("content://deaf/0"))
+        stuck.countDown()
+        waitUnblocked("content://deaf/0")
+        assertEquals(emptyList<String>(), dir.list()!!.toList())
+    }
+
+    @Test
+    fun a_cancelled_open_keeps_its_provider_blocked_until_the_open_returns() {
+        val stuck = gate()
+        val provider = Provider { stuck.stubborn(); bytes(1) }
+        val (permit, id) = permitOf("content://slow/0")
+        val running = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it).apply { isDaemon = true } }
+        val result = running.submit<List<ItemOutcome>> {
+            ShareCopy(provider, false, limits = SilenceLimits(metadataMs = 80, openMs = 60_000, readMs = 80), blocked = blocked)
+                .copy(permit, folder.newFolder(), listOf(CopyRequest(id, 0, "s0")), ShareBudget(1_000_000, 1_000_000))
+        }
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (provider.opened.isEmpty() && System.nanoTime() < deadline) Thread.sleep(2)
+
+        permit.cancel()
+
+        assertEquals(listOf<ItemOutcome>(ItemOutcome.Cancelled(0)), result.get(5, TimeUnit.SECONDS))
+        assertTrue("four cancels must not use up every place", blocked.isBlocked("content://slow/0"))
+        stuck.countDown()
+        waitUnblocked("content://slow/0")
+    }
+
+    @Test
+    fun a_cancelled_name_query_keeps_its_provider_blocked_until_it_returns() {
+        val stuck = gate()
+        val describer = Describer { stuck.stubborn(); null }
+        val holder = ShareHolder()
+        val channel = ShareChannel(
+            holder, { ShareCopy(Provider { bytes(1) }, false) }, describer, { listOf(folder.root) }, { _, _ -> },
+            describeOpener = BoundedOpener(4),
+            limits = SilenceLimits(metadataMs = 60_000, openMs = 80, readMs = 80),
+            blocked = blocked,
+        )
+        val share = (holder.offer(parsed("content://slow/0")) as Offer.Active).share
+        holder.markEligible(share.id)!!
+        val running = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it).apply { isDaemon = true } }
+        val reply = running.submit<ChannelReply> { channel.call("describe", mapOf("shareId" to share.id)) }
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (describer.asked.isEmpty() && System.nanoTime() < deadline) Thread.sleep(2)
+
+        holder.cancel(share.id)
+
+        assertEquals(ChannelReply.Error("cancelled"), reply.get(5, TimeUnit.SECONDS))
+        assertTrue(blocked.isBlocked("content://slow/0"))
+        stuck.countDown()
+        waitUnblocked("content://slow/0")
+    }
+
+    @Test
+    fun a_call_given_up_on_as_it_returns_never_leaves_its_provider_blocked() {
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(2) { Thread(it).apply { isDaemon = true } }
+        try {
+            repeat(150_000) { n ->
+                val registry = BlockedProviders()
+                val call = registry.call("content://race/$n")
+                val barrier = java.util.concurrent.CyclicBarrier(2)
+                val giveUp = pool.submit { barrier.await(); call.timedOut() }
+                val back = pool.submit { barrier.await(); call.returned() }
+                giveUp.get()
+                back.get()
+                assertFalse("round $n", registry.isBlocked("content://race/$n"))
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun a_busy_place_for_a_name_leaves_out_that_item_without_marking_its_provider() {
+        val describer = Describer { ItemMetadata("good.jpg", 3, "image/jpeg") }
+        val holder = ShareHolder()
+
+        val items = describe(channel(holder, describer, BoundedOpener(0)), holder, "content://busy/0", "content://busy/1")
+
+        assertEquals(listOf("timeout", "timeout"), items.map { it["leftOut"] })
+        assertTrue("nothing was asked of the provider", describer.asked.isEmpty())
+        assertFalse("a busy place says nothing of the provider", blocked.isBlocked("content://busy/0"))
+    }
 }

@@ -145,10 +145,10 @@ class ShareChannel(
             val meta = when (val read = readMetadata(permit, uri)) {
                 is Read.Meta -> read.value
                 Read.Cancelled -> return ChannelReply.Error("cancelled")
-                Read.Busy -> return ChannelReply.Error("busy")
-                // Nothing came within the limit, or the provider still holds a call: this item is
-                // left out as one that took too long, and nothing more is asked of its authority.
-                Read.Silent -> if (unsupported) null else {
+                // Nothing came within the limit, the provider still holds a call, or no place is free
+                // for another (the ones of providers that hold them): this item is left out as one that
+                // took too long. Only a silent provider is asked no more; a busy place says nothing of one.
+                Read.Silent, Read.Busy -> if (unsupported) null else {
                     items += mapOf("index" to item.index, "displayName" to ShareIntake.sanitizedName(null), "mediaType" to "", "size" to -1L, "leftOut" to "timeout")
                     continue
                 }
@@ -210,7 +210,11 @@ class ShareChannel(
                 return Read.Busy
             }
             return when (val waited = call.awaitFor(limits.metadataMs)) {
-                AbandonableValue.Waited.Abandoned -> Read.Cancelled
+                AbandonableValue.Waited.Abandoned -> {
+                    // Cancelled while the provider may still hold the call: its place stays taken.
+                    track.timedOut()
+                    Read.Cancelled
+                }
                 AbandonableValue.Waited.TimedOut -> {
                     // The thread stays in the provider until it returns; nothing waits for it.
                     track.timedOut()

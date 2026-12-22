@@ -151,7 +151,6 @@ class ShareCopy(
     private val admission: StreamAdmission = ShareClosers.admission,
     private val limits: SilenceLimits = SilenceLimits(),
     private val blocked: BlockedProviders = BlockedProviders.process,
-    private val timer: SilenceTimer = SilenceTimer.default,
 ) {
     /**
      * Copies [requests] in order into [directory], one outcome each. A failed item never stops the
@@ -181,7 +180,6 @@ class ShareCopy(
         if (!files.isPlainDirectory(directory)) throw ShareWriteFailed("bad_directory")
         val taken = HashSet<String>()
         files.names(directory).forEach { taken += it.lowercase() }
-        val buffer = ByteArray(CHUNK)
         val outcomes = ArrayList<ItemOutcome>(requests.size)
         var stopped = false
         for (request in requests) {
@@ -190,7 +188,7 @@ class ShareCopy(
                 outcomes += ItemOutcome.Cancelled(request.index)
                 continue
             }
-            val outcome = one(request, directory, taken, budget, buffer, permit, isCancelled, onProgress)
+            val outcome = one(request, directory, taken, budget, permit, isCancelled, onProgress)
             if (outcome is ItemOutcome.Cancelled) stopped = true
             outcomes += outcome
         }
@@ -202,7 +200,6 @@ class ShareCopy(
         directory: File,
         taken: MutableSet<String>,
         budget: ShareBudget,
-        buffer: ByteArray,
         permit: EligibilityPermit,
         isCancelled: () -> Boolean,
         onProgress: (Int, Long) -> Unit,
@@ -219,7 +216,7 @@ class ShareCopy(
         val key = directory.absolutePath + "/" + request.name.lowercase()
         if (!inFlight.add(key)) return ItemOutcome.Refused(index, CopyRefusal.NameTaken)
         try {
-            return write(request, uri, directory, budget, buffer, permit, isCancelled, onProgress)
+            return write(request, uri, directory, budget, permit, isCancelled, onProgress)
         } finally {
             inFlight.remove(key)
         }
@@ -230,7 +227,6 @@ class ShareCopy(
         uri: String,
         directory: File,
         budget: ShareBudget,
-        buffer: ByteArray,
         permit: EligibilityPermit,
         isCancelled: () -> Boolean,
         onProgress: (Int, Long) -> Unit,
@@ -249,6 +245,8 @@ class ShareCopy(
         }
         var written = 0L
         var input: InputStream? = null
+        var reader: ReadWorker? = null
+        var stopReading: java.io.Closeable? = null
         var finished = false
 
         try {
@@ -266,42 +264,39 @@ class ShareCopy(
             }
             input = stream
             var sinceProgress = 0
-            val track = blocked.call(uri)
-            val silent = java.util.concurrent.atomic.AtomicBoolean(false)
+            // The reads are made on a thread of their own, into its own buffer, and waited for here:
+            // a read that the close of its stream does not wake costs that thread and nothing else.
+            val worker = ReadWorker(stream)
+            reader = worker
+            val stop = java.io.Closeable { worker.abandon() }
+            stopReading = stop
+            if (!permit.control.register(stop, quick = true)) return ItemOutcome.Cancelled(index)
             while (true) {
                 if (stopped(permit, isCancelled)) return ItemOutcome.Cancelled(index)
                 // Silence is the time between two reads that return, never the time a file takes:
-                // every read that returns starts the limit over. A read that stays silent has its
-                // stream closed under it, and its authority is not asked until the read returns.
-                val watch = timer.after(limits.readMs) {
-                    if (silent.compareAndSet(false, true)) {
+                // every read that returns starts the limit over. A read that stays silent is given up
+                // on, and its authority is not asked until the read returns.
+                val track = blocked.call(uri)
+                val done = when (val waited = worker.read(limits.readMs, track)) {
+                    // Ended by a cancel or a finish: the read may still be in the provider.
+                    ReadWorker.Waited.Abandoned -> {
                         track.timedOut()
-                        if (permit.control.unregister(stream)) closeSoon(closer, stream)
+                        return ItemOutcome.Cancelled(index)
                     }
+                    ReadWorker.Waited.TimedOut -> {
+                        track.timedOut()
+                        worker.abandon()
+                        permit.silence.copySilent(uri)
+                        return ItemOutcome.Unreadable(index, UnreadableCause.Silent)
+                    }
+                    is ReadWorker.Waited.Got -> waited.done
                 }
-                var failure: Throwable? = null
-                val read = try {
-                    stream.read(buffer, 0, CHUNK)
-                } catch (e: IOException) {
-                    failure = e
-                    -1
-                } catch (e: RuntimeException) {
-                    failure = e
-                    -1
-                } finally {
-                    watch.close()
-                }
-                if (silent.get()) {
-                    track.returned()
-                    if (stopped(permit, isCancelled)) return ItemOutcome.Cancelled(index)
-                    permit.silence.copySilent(uri)
-                    return ItemOutcome.Unreadable(index, UnreadableCause.Silent)
-                }
-                if (failure != null) {
+                done.failure?.let {
                     // A close made by the cancel fails the read: that is the cancel, not a bad source.
                     if (stopped(permit, isCancelled)) return ItemOutcome.Cancelled(index)
-                    return ItemOutcome.Unreadable(index, causeOf(failure))
+                    return ItemOutcome.Unreadable(index, causeOf(it))
                 }
+                val read = done.count
                 // A read can block for long: a cancel or a finish that came meanwhile is seen now,
                 // also on the read that returns the end of the stream.
                 if (stopped(permit, isCancelled)) return ItemOutcome.Cancelled(index)
@@ -310,7 +305,7 @@ class ShareCopy(
                 budget.charge(read)?.let { return ItemOutcome.BudgetExceeded(index, it) }
                 written += read
                 try {
-                    val bytes = java.nio.ByteBuffer.wrap(buffer, 0, read)
+                    val bytes = java.nio.ByteBuffer.wrap(worker.buffer, 0, read)
                     while (bytes.hasRemaining()) sink.write(bytes)
                 } catch (e: IOException) {
                     throw ShareWriteFailed("write_failed", e)
@@ -343,6 +338,8 @@ class ShareCopy(
             // The one that ends the stream closes it, once: a cancel that took it has handed it to the
             // closers already; otherwise it goes there now. Never on this thread, which a close that
             // blocks would hold.
+            stopReading?.let { permit.control.unregister(it) }
+            reader?.abandon()
             input?.let { if (permit.control.unregister(it)) closeSoon(closer, it) }
             if (!finished) {
                 // Every way out but a finished copy ends here. The partial file is ours: it goes, and
@@ -423,7 +420,11 @@ class ShareCopy(
                 return Opened.Busy
             }
             val result = when (val waited = call.awaitFor(limits.openMs)) {
-                OpenCall.Waited.Abandoned -> return Opened.Stopped
+                OpenCall.Waited.Abandoned -> {
+                    // Cancelled while the provider may still hold the call: its place stays taken.
+                    track.timedOut()
+                    return Opened.Stopped
+                }
                 OpenCall.Waited.TimedOut -> {
                     // Given up on: the thread stays in the provider until it returns, and until then
                     // nothing else is asked of this authority.
@@ -465,6 +466,99 @@ class ShareCopy(
 
         /** The staging area's id rule (`_safe` and `_reserved` in `staging_area.dart`). */
         fun isSafeName(name: String): Boolean = SAFE_NAME.matches(name) && name.lowercase() != "lease"
+    }
+}
+
+/**
+ * Reads one stream on a thread of its own, one read at a time, into [buffer]: the copy waits for a
+ * read with a limit and gives up on it ([abandon]) when it does not come, or when the share ends.
+ * A read that the close of its stream does not wake costs this thread and nothing more: when it
+ * returns it tells its [BlockedProviders.Call], touches nothing of the copy (not its sink, not its
+ * buffers, not its admission) and the thread ends.
+ */
+internal class ReadWorker(private val stream: InputStream) {
+    class Done(val count: Int, val failure: Throwable?)
+
+    sealed class Waited {
+        class Got(val done: Done) : Waited()
+        object Abandoned : Waited()
+        object TimedOut : Waited()
+    }
+
+    /** What the last read put in, valid until the next one is asked for. */
+    val buffer = ByteArray(ShareCopy.CHUNK)
+
+    private val lock = java.util.concurrent.locks.ReentrantLock()
+    private val changed = lock.newCondition()
+    private var asked: BlockedProviders.Call? = null
+    private var done: Done? = null
+    private var ended = false
+    private var thread: Thread? = null
+
+    /** The next read, waited for at most [ms]; [track] is told when the provider returns from it. */
+    fun read(ms: Long, track: BlockedProviders.Call): Waited {
+        lock.lock()
+        try {
+            if (ended) return Waited.Abandoned
+            done = null
+            asked = track
+            if (thread == null) {
+                try {
+                    thread = Thread(::loop, "share-read").apply {
+                        isDaemon = true
+                        start()
+                    }
+                } catch (e: Throwable) {
+                    asked = null
+                    return Waited.Got(Done(-1, IOException("no thread", e)))
+                }
+            }
+            changed.signalAll()
+            var left = java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(ms)
+            while (true) {
+                done?.let { return Waited.Got(it) }
+                if (ended) return Waited.Abandoned
+                if (left <= 0) return Waited.TimedOut
+                left = changed.awaitNanos(left)
+            }
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    /** Stops waiting and ends the thread once its read returns; a read that is back later is dropped. */
+    fun abandon() {
+        lock.withLock {
+            if (ended) return
+            ended = true
+            changed.signalAll()
+            thread?.interrupt()
+        }
+    }
+
+    private fun loop() {
+        while (true) {
+            val track = lock.withLock {
+                while (asked == null && !ended) changed.awaitUninterruptibly()
+                if (ended) return
+                asked!!.also { asked = null }
+            }
+            val result = try {
+                Done(stream.read(buffer, 0, ShareCopy.CHUNK), null)
+            } catch (t: Throwable) {
+                Done(-1, t)
+            }
+            track.returned()
+            lock.withLock {
+                if (ended) {
+                    // The interrupt that abandoned the call must not outlive it.
+                    Thread.interrupted()
+                    return
+                }
+                done = result
+                changed.signalAll()
+            }
+        }
     }
 }
 
