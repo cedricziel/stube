@@ -126,6 +126,7 @@ class TokenManager {
   DateTime? _expiresAt;
   String? _household;
   bool _serverConfirmedRevocation = false;
+  bool _serverUnreachable = false;
 
   /// The household the current access token is bound to, from its `hh` claim.
   String? get household => _household;
@@ -136,6 +137,10 @@ class TokenManager {
   /// Whether this manager has observed the server reject its refresh token
   /// with `invalid_grant`; temporary refresh failures never set this.
   bool get serverConfirmedRevocation => _serverConfirmedRevocation;
+
+  /// Whether the last token request of a [refresh] got no answer from the server at all, as
+  /// opposed to a refusal or an error answer. A refresh that only starts leaves it as it is.
+  bool get serverUnreachable => _serverUnreachable;
 
   /// When [accessToken] expires, when one is held.
   DateTime? get accessTokenExpiresAt => _expiresAt;
@@ -425,10 +430,13 @@ class TokenManager {
             )
             .timeout(_timeout);
       } on http.ClientException {
+        _serverUnreachable = true;
         return null;
       } on TimeoutException {
+        _serverUnreachable = true;
         return null;
       }
+      _serverUnreachable = false;
       if (response.statusCode == 400 && _isInvalidGrant(response)) {
         // Reuse was detected or the family was revoked: the token is dead.
         await _revoked();
