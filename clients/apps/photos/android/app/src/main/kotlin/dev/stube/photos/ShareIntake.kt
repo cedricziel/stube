@@ -49,6 +49,13 @@ object ShareIntake {
     const val ACTION_SEND_MULTIPLE = "android.intent.action.SEND_MULTIPLE"
     const val MAX_ITEMS = 100
 
+    /**
+     * The type of an item whose sender declared none, or the wildcard of every type (star slash star):
+     * Android declares that for a selection of mixed kinds (pictures with a video, pictures with a PDF). Nothing here may ask
+     * the provider, so the item is kept and the channel reads its type once the permit exists.
+     */
+    const val UNDECIDED = "*/*"
+
     private const val MAX_NAME = 128
     private val SCHEME = Regex("^[A-Za-z][A-Za-z0-9+.-]*:")
     private val TYPE = Regex("^([a-z0-9][a-z0-9!#$&^_.+-]*)/(\\*|[a-z0-9][a-z0-9!#$&^_.+-]*)$")
@@ -57,7 +64,8 @@ object ShareIntake {
      * The items of [intent] that can be copied, the ones refused with a reason and how many were
      * left out past [maxItems] (the staging area's cap, 100). A URI must be a `content:` URI with
      * an authority; the type is the declared one (the item's, else the intent's) and must be an
-     * image or a video; the same URI twice is one item. A refusal never repeats the URI.
+     * image or a video, or be left open ([UNDECIDED]) for the provider to say later; the same URI
+     * twice is one item. A refusal never repeats the URI.
      */
     fun parse(intent: IntentSnapshot, maxItems: Int = MAX_ITEMS): ParsedShare {
         if (intent.action != ACTION_SEND && intent.action != ACTION_SEND_MULTIPLE) {
@@ -113,13 +121,21 @@ object ShareIntake {
     }
 
     private fun mediaType(declared: String?): TypeCheck {
-        val type = declared?.substringBefore(';')?.trim()?.lowercase()
-        val match = type?.let { TYPE.matchEntire(it) } ?: return TypeCheck.Refused(ItemRefusal.TypeUnknown)
+        val type = declared?.substringBefore(';')?.trim()?.lowercase() ?: return TypeCheck.Media(UNDECIDED)
+        if (type == UNDECIDED) return TypeCheck.Media(UNDECIDED)
+        val match = TYPE.matchEntire(type) ?: return TypeCheck.Refused(ItemRefusal.TypeUnknown)
         return when (match.groupValues[1]) {
             "image", "video" -> TypeCheck.Media(type)
             else -> TypeCheck.Refused(ItemRefusal.NotMedia)
         }
     }
+
+    /**
+     * The image or video type [providerType] names, for an item whose declared type was left open;
+     * null when the provider says something else (a PDF, audio), says nothing, or is not clear.
+     */
+    fun mediaTypeOf(providerType: String?): String? =
+        (mediaType(providerType ?: return null) as? TypeCheck.Media)?.type?.takeIf { it != UNDECIDED }
 
     /**
      * A sender's file name made fit to show: the last path segment, no control characters, at most

@@ -94,11 +94,10 @@ class ShareIntakeTest {
     }
 
     @Test
-    fun an_unknown_or_malformed_type_is_refused_not_guessed() {
+    fun a_malformed_type_is_refused_not_guessed() {
         val parsed = ShareIntake.parse(
             share(
-                IntentStream("content://p/1", "*/*"),
-                IntentStream("content://p/2", ""),
+                IntentStream("content://p/1", ""),
                 IntentStream("content://p/3", "image"),
                 IntentStream("content://p/4", "image/"),
                 IntentStream("content://p/5", "image/jp eg"),
@@ -106,7 +105,41 @@ class ShareIntakeTest {
             ),
         )
         assertTrue(parsed.items.isEmpty())
-        assertEquals(List(5) { ItemRefusal.TypeUnknown }, parsed.refused.map { it.reason })
+        assertEquals(List(4) { ItemRefusal.TypeUnknown }, parsed.refused.map { it.reason })
+    }
+
+    @Test
+    fun a_mixed_selection_declares_a_wildcard_and_each_item_waits_for_the_provider() {
+        // Pictures and a video, or pictures and a PDF, arrive as `*/*`: nothing here may ask the
+        // provider, so every item is kept as undecided and the channel decides after the permit.
+        val parsed = ShareIntake.parse(
+            share(
+                IntentStream("content://p/1", null),
+                IntentStream("content://p/2", null),
+                IntentStream("content://p/3", "*/*"),
+                type = "*/*",
+            ),
+        )
+        assertNull(parsed.refusal)
+        assertTrue(parsed.refused.isEmpty())
+        assertEquals(List(3) { ShareIntake.UNDECIDED }, parsed.items.map { it.type })
+    }
+
+    @Test
+    fun an_item_with_no_declared_type_at_all_waits_for_the_provider_too() {
+        val parsed = ShareIntake.parse(share(IntentStream("content://p/1", null), type = null))
+        assertEquals(listOf(ShareIntake.UNDECIDED), parsed.items.map { it.type })
+    }
+
+    @Test
+    fun the_providers_type_decides_an_undecided_item_only_when_it_is_an_image_or_a_video() {
+        assertEquals("image/jpeg", ShareIntake.mediaTypeOf("Image/JPEG; x=y"))
+        assertEquals("video/mp4", ShareIntake.mediaTypeOf("video/mp4"))
+        assertNull(ShareIntake.mediaTypeOf("application/pdf"))
+        assertNull(ShareIntake.mediaTypeOf("audio/mpeg"))
+        assertNull(ShareIntake.mediaTypeOf("*/*"))
+        assertNull(ShareIntake.mediaTypeOf(null))
+        assertNull(ShareIntake.mediaTypeOf("garbage"))
     }
 
     @Test

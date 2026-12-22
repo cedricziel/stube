@@ -20,9 +20,9 @@ import java.io.File
  */
 
 /** What the content provider says about one shared item; the adapter is `ContentResolver` (4.2b). */
-data class ItemMetadata(val displayName: String?, val size: Long?)
+data class ItemMetadata(val displayName: String?, val size: Long?, val mediaType: String? = null)
 
-/** Asks the provider for an item's name and size. Called only through a permit. */
+/** Asks the provider for an item's name, size and type. Called only through a permit. */
 interface ShareDescriber {
     /** The metadata, or null when the provider could not say (a denied grant, a missing item). */
     fun describe(uri: String): ItemMetadata?
@@ -116,10 +116,14 @@ class ShareChannel(
                 Read.Busy -> return ChannelReply.Error("busy")
             }
             if (!live(id, permit)) return ChannelReply.Error("cancelled")
+            // A mixed selection declared no type of its own: the provider's says what this item is,
+            // and an item that is not a picture or a video is left out of what the app is told.
+            val type = if (item.type == ShareIntake.UNDECIDED) ShareIntake.mediaTypeOf(meta?.mediaType) else item.type
+            if (type == null) continue
             items += mapOf(
                 "index" to item.index,
                 "displayName" to ShareIntake.sanitizedName(meta?.displayName),
-                "mediaType" to item.type,
+                "mediaType" to type,
                 "size" to (meta?.size?.takeIf { it >= 0 } ?: -1L),
             )
         }

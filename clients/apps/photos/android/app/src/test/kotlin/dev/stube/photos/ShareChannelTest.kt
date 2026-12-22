@@ -187,6 +187,41 @@ class ShareChannelTest {
     }
 
     @Test
+    fun an_undecided_item_takes_the_providers_type_and_a_non_media_one_is_left_out() {
+        // A mixed selection declares `*/*`; the provider's own type is read after the permit.
+        channel.onIntent(send("content://p/0", "content://p/1", "content://p/2", "content://p/3", type = "*/*"))
+        val id = (ok(channel.call("activeShare", emptyMap())) as Map<*, *>)["shareId"] as Long
+        describer.meta["content://p/0"] = ItemMetadata("a.jpg", 10, "image/jpeg")
+        describer.meta["content://p/1"] = ItemMetadata("b.mp4", 20, "video/mp4")
+        describer.meta["content://p/2"] = ItemMetadata("c.pdf", 30, "application/pdf")
+        describer.meta["content://p/3"] = ItemMetadata("d.bin", 40, null)
+        assertTrue("nothing is asked before the permit", describer.asked.isEmpty())
+        channel.call("markEligible", mapOf("shareId" to id))
+
+        val items = ok(channel.call("describe", mapOf("shareId" to id))) as List<*>
+
+        assertEquals(
+            listOf(
+                mapOf("index" to 0, "displayName" to "a.jpg", "mediaType" to "image/jpeg", "size" to 10L),
+                mapOf("index" to 1, "displayName" to "b.mp4", "mediaType" to "video/mp4", "size" to 20L),
+            ),
+            items,
+        )
+        assertTrue("describe never opens the content", provider.opened.isEmpty())
+    }
+
+    @Test
+    fun a_declared_type_is_not_asked_of_the_provider() {
+        val id = arrive("content://p/0")
+        describer.meta["content://p/0"] = ItemMetadata("a.jpg", 10, "application/pdf")
+        channel.call("markEligible", mapOf("shareId" to id))
+
+        val items = ok(channel.call("describe", mapOf("shareId" to id))) as List<*>
+
+        assertEquals("image/jpeg", (items.single() as Map<*, *>)["mediaType"])
+    }
+
+    @Test
     fun the_media_type_is_the_one_the_sender_declared() {
         channel.onIntent(
             IntentSnapshot(

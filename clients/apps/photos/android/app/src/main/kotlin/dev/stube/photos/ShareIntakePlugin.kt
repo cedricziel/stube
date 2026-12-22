@@ -159,18 +159,26 @@ class ContentResolverProvider(private val resolver: ContentResolver) : ShareProv
     }
 }
 
-/** The provider's display name and size of an item; null when it will not say. */
+/** The provider's display name, size and type of an item; null when it will not say any of them. */
 class ContentResolverDescriber(private val resolver: ContentResolver) : ShareDescriber {
     override fun describe(uri: String): ItemMetadata? {
-        val columns = arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
-        resolver.query(Uri.parse(uri), columns, null, null, null)?.use { cursor ->
-            if (!cursor.moveToFirst()) return null
-            val name = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 }
-                ?.let { if (cursor.isNull(it)) null else cursor.getString(it) }
-            val size = cursor.getColumnIndex(OpenableColumns.SIZE).takeIf { it >= 0 }
-                ?.let { if (cursor.isNull(it)) null else cursor.getLong(it) }
-            return ItemMetadata(name, size)
+        val target = Uri.parse(uri)
+        // Only an item that declared no type uses it (the channel decides); a refusal is no answer.
+        val type = try {
+            resolver.getType(target)
+        } catch (e: Exception) {
+            null
         }
-        return null
+        val columns = arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
+        resolver.query(target, columns, null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val name = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 }
+                    ?.let { if (cursor.isNull(it)) null else cursor.getString(it) }
+                val size = cursor.getColumnIndex(OpenableColumns.SIZE).takeIf { it >= 0 }
+                    ?.let { if (cursor.isNull(it)) null else cursor.getLong(it) }
+                return ItemMetadata(name, size, type)
+            }
+        }
+        return type?.let { ItemMetadata(null, null, it) }
     }
 }
