@@ -662,6 +662,7 @@ pub(crate) fn global_id(id: Uuid) -> Result<GlobalId, Problem> {
 pub(crate) fn contribute(contributions: &mut Contributions) {
     contributions.add(EventType::new(ALBUM_CREATED));
     contributions.add(EventType::new(crate::album_items::ALBUM_UPDATED));
+    contributions.add(EventType::new(crate::album_delete::ALBUM_DELETED));
 }
 
 #[cfg(test)]

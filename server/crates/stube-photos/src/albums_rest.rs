@@ -1,16 +1,17 @@
 //! `POST /albums`, `GET /albums`, `GET /albums/{id}`, `PATCH /albums/{id}`,
-//! `POST /albums/{id}/assets`, `POST /albums/{id}/assets/remove` and `GET /albums/{id}/assets`
+//! `DELETE /albums/{id}`, `POST /albums/{id}/assets`, `POST /albums/{id}/assets/remove` and `GET /albums/{id}/assets`
 //! (photo-albums, owner-only phase):
 //! the routes over the album services, which the MCP tools `photos_create_album`,
 //! `photos_list_albums`, `photos_get_album`, `photos_update_album`,
-//! `photos_list_album_assets`, `photos_add_to_album` and `photos_remove_from_album` share.
+//! `photos_list_album_assets`, `photos_add_to_album` and `photos_remove_from_album` share. The delete has no tool yet:
+//! an agent must be asked to confirm it, which waits on mcp-host 9.1 and 9.2.
 
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Extension, Path, Query, State};
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, patch, post};
+use axum::routing::{delete, get, patch, post};
 use stube_sdk::http::HouseholdPrincipal;
 use stube_sdk::openapi::PartialSchema as _;
 use stube_sdk::openapi::openapi::header::Header;
@@ -27,6 +28,7 @@ use stube_sdk::{ETag, IdempotencyCompletion, IfMatch, ModuleCtx, Page, PageReque
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::album_delete;
 use crate::album_edit::{self, PhotosUpdateAlbum};
 use crate::album_items::{
     self, PhotosAddAssets, PhotosAddedAssets, PhotosRemoveAssets, PhotosRemoveSkipReason,
@@ -72,6 +74,15 @@ pub(crate) fn routes() -> Vec<RouteSpec> {
         )
         .with_components(components())
         .with_meta(RouteMeta::rest(&Method::PATCH).with_scope(ScopeLevel::Write)),
+        RouteSpec::new(
+            1,
+            Method::DELETE,
+            "/albums/{id}",
+            delete(delete_route),
+            delete_operation(),
+        )
+        .with_components(components())
+        .with_meta(RouteMeta::rest(&Method::DELETE).with_scope(ScopeLevel::Write)),
         RouteSpec::new(
             1,
             Method::POST,
@@ -552,6 +563,49 @@ fn remove_operation() -> stube_sdk::openapi::openapi::path::Operation {
         .build()
 }
 
+fn delete_operation() -> stube_sdk::openapi::openapi::path::Operation {
+    let mut id = Parameter::new("id");
+    id.parameter_in = ParameterIn::Path;
+    id.required = Required::True;
+    id.description = Some("The local Photos album UUID".to_owned());
+    id.schema = Some(string_schema());
+    OperationBuilder::new()
+        .operation_id(Some("deleteAlbum"))
+        .tag("photos")
+        .description(Some(
+            "Deletes the caller's own album for good, whatever its revision, and ends its share \
+             links. The photos in it stay in the library and their files are untouched. Retried \
+             with the same `Idempotency-Key` it replays; without one, a second delete is \
+             `not-found`.",
+        ))
+        .parameter(id)
+        .response("204", ApiResponse::new("The album is deleted"))
+        .response(
+            "400",
+            problem_response("`validation`: the album id is not a UUID"),
+        )
+        .response(
+            "403",
+            problem_response(
+                "`forbidden`: a share link or a principal without an account; an album that is not \
+                 the caller's is `404`, never `403`",
+            ),
+        )
+        .response(
+            "404",
+            problem_response(
+                "`not-found`: the album is unknown or not the caller's, whatever the reason",
+            ),
+        )
+        .response(
+            "409",
+            problem_response(
+                "`conflict`: a request with the same `Idempotency-Key` is still running",
+            ),
+        )
+        .build()
+}
+
 /// `POST /albums`; the counterpart is `photos_create_album`.
 async fn create_route(
     State(ctx): State<ModuleCtx>,
@@ -630,6 +684,20 @@ async fn update_route(
     )
     .await
     .map(|album| (album.etag(), Json(album)))
+}
+
+/// `DELETE /albums/{id}`; no tool until the host can ask an agent's user to confirm.
+async fn delete_route(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    completion: Option<Extension<IdempotencyCompletion>>,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, Problem> {
+    let scope = TxScope::from_principal(&principal)?;
+    let completion = completion.map(|Extension(completion)| completion);
+    album_delete::delete_album(&ctx, &scope, &principal, id, completion.as_ref())
+        .await
+        .map(|()| StatusCode::NO_CONTENT)
 }
 
 /// `GET /albums/{id}/assets`; the counterpart is `photos_list_album_assets`.
@@ -1503,6 +1571,121 @@ mod tests {
 
         assert_eq!(status, http::StatusCode::FORBIDDEN, "{problem}");
         assert_eq!(problem["type"], "urn:stube:problem:forbidden");
+        assert_eq!(rows(db.db(), home, album).await, 1);
+    }
+
+    async fn delete(app: &Router, album: Uuid, key: Option<&str>) -> Reply {
+        let uri = format!("/api/photos/v1/albums/{album}");
+        send(app, http::Method::DELETE, &uri, key, "").await
+    }
+
+    /// The albums and assets in `home`.
+    async fn kept(db: &stube_db::Db, home: stube_sdk::HouseholdId) -> (i64, i64) {
+        let mut tx = begin(db, home).await;
+        sqlx::query_as("SELECT (SELECT count(*) FROM albums), (SELECT count(*) FROM assets)")
+            .fetch_one(tx.conn())
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn delete_keeps_photos_and_drops_the_albums_tuple() {
+        let db = database().await;
+        let (home, owner, album, _) = album_holding(db.db(), 3).await;
+        let h = harness(db.db());
+        let app = app_over(db.db(), owner, &h);
+
+        let (status, _, body) = delete(&app, album, None).await;
+
+        assert_eq!(status, http::StatusCode::NO_CONTENT, "{body}");
+        assert_eq!(kept(db.db(), home).await, (0, 3));
+        assert_eq!(rows(db.db(), home, album).await, 0);
+        assert_eq!(
+            get(&app, &album.to_string()).await.0,
+            http::StatusCode::NOT_FOUND
+        );
+        let mut tx = begin(db.db(), home).await;
+        let object = stube_sdk::authz::ObjectRef::new("photos/album", album);
+        let holders = h
+            .authz
+            .list_subjects(&mut tx, &object, "view")
+            .await
+            .unwrap();
+        assert!(holders.is_empty(), "{holders:?}");
+        let events = h.events.0.lock().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].type_, crate::album_delete::ALBUM_DELETED);
+        assert_eq!(events[0].subject.uuid(), album);
+        let changes = h.changes.0.lock().unwrap();
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].0, "photos/albums");
+        assert_eq!(changes[0].1[0].1, stube_sdk::ChangeKind::Destroyed);
+    }
+
+    #[tokio::test]
+    async fn retried_delete_with_same_key_replays() {
+        let db = database().await;
+        let (_, owner, album, _) = album_holding(db.db(), 1).await;
+        let app = app(db.db(), owner);
+
+        assert_eq!(
+            delete(&app, album, Some("k1")).await.0,
+            http::StatusCode::NO_CONTENT
+        );
+        let again = delete(&app, album, Some("k1")).await;
+        assert_eq!(again.0, http::StatusCode::NO_CONTENT);
+        assert_eq!(again.1["idempotency-replayed"], "true");
+        assert_eq!(
+            delete(&app, album, None).await.0,
+            http::StatusCode::NOT_FOUND
+        );
+    }
+
+    #[tokio::test]
+    async fn delete_rolls_back_when_replay_cannot_be_stored() {
+        let db = database().await;
+        let (home, owner, album, _) = album_holding(db.db(), 1).await;
+        let broken: Arc<dyn stube_sdk::Idempotency> =
+            Arc::new(CannotStore(pg_idempotency(db.db())));
+
+        let failed = delete(
+            &app_with(db.db(), owner.clone(), &broken),
+            album,
+            Some("k1"),
+        )
+        .await;
+
+        assert_eq!(failed.0, http::StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(kept(db.db(), home).await, (1, 1));
+        let retried = delete(&app(db.db(), owner), album, Some("k1")).await;
+        assert_eq!(retried.0, http::StatusCode::NO_CONTENT);
+    }
+
+    #[tokio::test]
+    async fn delete_by_anyone_but_the_owner_is_refused() {
+        let db = database().await;
+        let (home, owner, album, _) = album_holding(db.db(), 1).await;
+        let elsewhere = household(db.db(), "B").await;
+        let id = GlobalId::from_parts("core", "link", Uuid::now_v7()).unwrap();
+        let scopes = ["core:read", "photos:read", "photos:write"]
+            .into_iter()
+            .collect();
+        let link = Principal::mint_link(id, home, Jti::new("link"), scopes);
+
+        for (who, expected) in [
+            (member(db.db(), home, "member").await, 404),
+            (member(db.db(), home, "admin").await, 404),
+            (member(db.db(), elsewhere, "owner").await, 404),
+            (
+                owner.with_membership_role(stube_sdk::principal::Role::Guest),
+                404,
+            ),
+            (link, 403),
+        ] {
+            let (status, _, problem) = delete(&app(db.db(), who), album, None).await;
+            assert_eq!(status.as_u16(), expected, "{problem}");
+        }
+        assert_eq!(kept(db.db(), home).await, (1, 1));
         assert_eq!(rows(db.db(), home, album).await, 1);
     }
 
