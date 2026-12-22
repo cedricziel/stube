@@ -403,6 +403,7 @@ Requires: files group 28 ("Web UI: bundle, views and live updates"); files group
 Requires: mobile-apps group 19 ("stube_photos: timeline and search (scope `app-photos`)"); mobile-apps group 20 ("stube_photos: viewer and share (scope `app-photos`)"); mobile-apps group 21 ("stube_photos: albums and NativeModule (scope `app-photos`)"); mobile-apps group 30 ("Shared iPad layout and input (scope `ui`)").
 
 - [ ] 32.1 Adapt the shared Photos grid and viewer in both hosts. Prove with `photos_resize_keeps_selection_asset_zoom_and_video_position`, `photos_voiceover_announces_selection_count`, and `photos_resize_drops_asset_after_access_loss`.
+- [x] 32.1a Show a Library still beside the grid when both fit, and as a page otherwise (A33). Tests `a_wide_library_shows_the_photo_beside_the_grid`, `the_photo_gets_a_page_when_both_do_not_fit`, `photos_resize_keeps_selection_asset_and_zoom`, `photos_resize_drops_asset_after_access_loss`, `system_back_closes_the_photo_before_the_selection`, `escape_closes_the_photo_beside_the_grid`, `a_hidden_photo_becomes_a_page_only_with_its_library`, `a_hidden_photo_leaves_system_back_alone` and `a_hidden_photo_that_ends_leaves_focus_alone`. Video position and device speech stay in 32.1.
 
 ## 33. iPad Music library and Now Playing (scope `music`)
 
