@@ -1721,7 +1721,7 @@ void main() {
   testWidgets('album_tile_labels', (t) async {
     final client = previewClient(
       contents: (_) => page([
-        {...asset('one'), 'favourite': true},
+        {...asset('one'), 'favourite': true, 'has_motion': true},
         {...asset('two'), 'kind': 'video', 'duration_ms': 65000},
         {...asset('sibling'), 'taken_local': ''},
       ]),
@@ -1729,7 +1729,9 @@ void main() {
     addTearDown(client.close);
     await startPreviewTest(t, client);
     expect(
-      find.bySemanticsLabel('Photo 1, 2026-01-01 00:00, favourite'),
+      find.bySemanticsLabel(
+        'Photo 1, 2026-01-01 00:00, motion photo, favourite',
+      ),
       findsOneWidget,
     );
     expect(
@@ -1740,10 +1742,13 @@ void main() {
     );
     expect(find.bySemanticsLabel('Photo 3'), findsOneWidget);
     expect(find.bySemanticsLabel(RegExp('stube:photos:')), findsNothing);
+    expect(find.byIcon(Icons.motion_photos_on), findsOneWidget);
     expect(find.text('1:05'), findsOneWidget);
     await tapAndSettle(
       t,
-      find.bySemanticsLabel('Photo 1, 2026-01-01 00:00, favourite'),
+      find.bySemanticsLabel(
+        'Photo 1, 2026-01-01 00:00, motion photo, favourite',
+      ),
     );
     await waitForStill(t);
   });
@@ -2149,7 +2154,10 @@ void main() {
 
   testWidgets('album_preview_step_denial_clears_selection', (t) async {
     final client = previewClient(
-      contents: (_) => page([asset('one'), asset('two')]),
+      contents: (_) => page([
+        {...asset('one'), 'has_motion': true},
+        asset('two'),
+      ]),
       preview: (call) => call == 2
           ? previewProblem('urn:stube:problem:forbidden', 'Denied', 403)
           : previewImage(),
@@ -2158,11 +2166,13 @@ void main() {
     await startPreviewTest(t, client);
     await openPreview(t);
     await waitForStill(t);
+    expect(find.text('Motion photo · Still image only'), findsOneWidget);
     await tapAndSettle(t, find.byTooltip('Next photo'));
     await settle(
       t,
       done: () => find.text('Preview unavailable').evaluate().isNotEmpty,
     );
+    expect(find.text('Motion photo · Still image only'), findsNothing);
     expect(find.text('Zoom in'), findsNothing);
     expect(find.text('Reset zoom'), findsNothing);
     expect(find.textContaining('Taken '), findsNothing);

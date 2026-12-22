@@ -954,8 +954,8 @@ void main() {
     final opened = <String>[];
     final items = <PhotosTimelineBucketItem>[
       _badged(0, 'photo'),
-      _badged(1, 'photo', favourite: true),
-      _badged(2, 'video', durationMs: 24000),
+      _badged(1, 'photo', favourite: true, hasMotion: true),
+      _badged(2, 'video', durationMs: 24000, hasMotion: true),
       _badged(3, 'video', durationMs: 65000, favourite: true),
       _badged(4, 'video'),
       _badged(5, 'video', durationMs: 0),
@@ -1023,7 +1023,8 @@ void main() {
 
     const day = 'Sunday, July 5, 2026';
     expect(label(0), 'Open photo, $day');
-    expect(label(1), 'Open photo, $day, favourite');
+    expect(label(1), 'Open photo, $day, motion photo, favourite');
+    expect(find.byIcon(Icons.motion_photos_on), findsOneWidget);
     expect(label(2), '$day, video, 24 seconds');
     expect(label(3), '$day, video, 1 minute 5 seconds, favourite');
     expect(label(4), '$day, video');
@@ -1226,12 +1227,13 @@ PhotosTimelineBucketItem _badged(
   int index,
   String kind, {
   bool favourite = false,
+  bool hasMotion = false,
   int? durationMs,
 }) => PhotosTimelineBucketItem(
   archived: false,
   durationMs: durationMs,
   favourite: favourite,
-  hasMotion: false,
+  hasMotion: hasMotion,
   id: _assetId(index),
   kind: kind,
   takenLocal: '2026-07-05T09:${index.toString().padLeft(2, '0')}:00',
