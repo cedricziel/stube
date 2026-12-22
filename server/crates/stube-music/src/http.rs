@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use stube_sdk::authz::{MAX_BATCH, ObjectRef};
 use stube_sdk::db::sqlx;
 use stube_sdk::http::{HouseholdPrincipal, IdPath};
+use stube_sdk::jobs::JobError;
 use stube_sdk::openapi::openapi::path::{OperationBuilder, Parameter, ParameterIn};
 use stube_sdk::openapi::openapi::schema::{ObjectBuilder, Schema, Type};
 use stube_sdk::openapi::openapi::{Components, Content, Ref, Required, Response as ApiResponse};
@@ -738,7 +739,13 @@ async fn library_rescan_route(
     }
     let job = crate::library::enqueue(&ctx, &mut tx)
         .await
-        .map_err(|_| Problem::core(CoreProblem::Internal))?;
+        .map_err(|code| {
+            if code.as_str() == crate::library::MODULE_DISABLED {
+                JobError::ModuleDisabled.into_problem()
+            } else {
+                Problem::core(CoreProblem::Internal)
+            }
+        })?;
     let response = RescanJob {
         job: job.to_string(),
     };

@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::db::sqlx;
 use stube_sdk::http::HouseholdPrincipal;
+use stube_sdk::jobs::JobError;
 use stube_sdk::jobs::{EnqueueRequest, ErrorCode, JobCtx, JobKind, JobOutcome, JobPayload};
 use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::openapi::openapi::request_body::RequestBody;
@@ -286,7 +287,7 @@ async fn copy(
             .map_err(|error| Problem::internal(&error))?
             .enqueue(&mut tx, request)
             .await
-            .map_err(|error| Problem::internal(&error))?;
+            .map_err(JobError::into_problem)?;
         let folder = crate::nodes::item_in(ctx, &mut tx, principal, root_id).await?;
         (
             StatusCode::ACCEPTED,

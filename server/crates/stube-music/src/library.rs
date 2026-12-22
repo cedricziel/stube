@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use stube_sdk::db::sqlx;
+use stube_sdk::jobs::JobError;
 use stube_sdk::jobs::{EnqueueRequest, ErrorCode, JobCtx, JobId, JobKind, JobOutcome, JobPayload};
 use stube_sdk::scope::HouseholdTx;
 use stube_sdk::time::OffsetDateTime;
@@ -15,6 +16,9 @@ use stube_sdk::{Contributions, CoreProblem, ModuleCtx, Principal, Problem, TxSco
 use uuid::Uuid;
 
 use crate::index::IndexPayload;
+
+/// [`enqueue`] was refused because the household turned Music off.
+pub(crate) const MODULE_DISABLED: &str = "module-disabled";
 
 /// The household job that re-reads every track's tags.
 pub const RESCAN_JOB: &str = "music.rescan";
@@ -202,7 +206,10 @@ pub async fn enqueue(ctx: &ModuleCtx, tx: &mut HouseholdTx) -> Result<JobId, Err
         .await
         .map_err(|error| {
             tracing::warn!(?error, "Music rescan enqueue failed");
-            error_code("rescan-enqueue-failed")
+            match error {
+                JobError::ModuleDisabled => error_code(MODULE_DISABLED),
+                _ => error_code("rescan-enqueue-failed"),
+            }
         })
 }
 

@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use stube_sdk::db::sqlx;
+use stube_sdk::jobs::JobError;
 use stube_sdk::jobs::{
     EnqueueRequest, ErrorCode, JobCtx, JobKind, JobOutcome, JobPayload, typed_handler,
 };
@@ -82,7 +83,7 @@ pub async fn enqueue(ctx: &ModuleCtx, tx: &mut HouseholdTx, folder: Uuid) -> Res
             EnqueueRequest::new(KIND, payload).dedup_key(format!("subtree:{folder}")),
         )
         .await
-        .map_err(|error| Problem::internal(&error))?;
+        .map_err(JobError::into_problem)?;
     Ok(())
 }
 
@@ -163,7 +164,7 @@ async fn enqueue_index(
         .map_err(|error| Problem::internal(&error))?
         .enqueue(tx, request)
         .await
-        .map_err(|error| Problem::internal(&error))?;
+        .map_err(JobError::into_problem)?;
     Ok(())
 }
 
