@@ -614,7 +614,7 @@ The host makes the boundary hold for untrusted guests (review finding 3): `tx-sc
 - RLS adds a predicate to every query → tenant indexes lead with `household_id`.
 - Losing the master key makes sealed data unrecoverable → startup refuses rather than regenerating; docs require backing up the key file.
 - Database tests need `STUBE_TEST_DATABASE_URL` (an admin URL; CI runs a Postgres service) or a Docker daemon → `make check` fails loudly with neither.
-- `testcontainers` finds the daemon through `DOCKER_HOST`, `~/.testcontainers.properties` or the usual socket paths, not through the active `docker context` → set `DOCKER_HOST` for any other socket.
+- `testcontainers` finds the daemon through `DOCKER_HOST` or the usual socket paths, not through the active `docker context` → set `DOCKER_HOST` for any other socket.
 - Every test starts its own container, because a handle in a `static` never drops and so never removes its container → a shared server comes from `STUBE_TEST_DATABASE_URL`; a killed test process leaves its containers behind.
 - The change is large (23 groups) because it carries the module contract; groups 17 to 22 can land late without blocking other changes.
 

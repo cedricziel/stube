@@ -6,6 +6,8 @@ use std::str::FromStr;
 use sqlx::postgres::{PgConnectOptions, PgConnection};
 use sqlx::{Connection, Row};
 use stube_db::testing::{TEST_DATABASE_URL, TestDb};
+use testcontainers::bollard::query_parameters::ListContainersOptions;
+use testcontainers::core::client::docker_client_instance;
 
 #[tokio::test]
 async fn container_listens_on_loopback_and_is_removed_on_drop() {
@@ -16,6 +18,25 @@ async fn container_listens_on_loopback_and_is_removed_on_drop() {
     let test_db = TestDb::new().await.unwrap();
     let admin = PgConnectOptions::from_str(test_db.admin_url()).unwrap();
     assert_eq!(admin.get_host(), "127.0.0.1");
+    // Docker's own view: the URL says nothing about the other interfaces.
+    let docker = docker_client_instance().await.unwrap();
+    let (id, addresses) = docker
+        .list_containers(None::<ListContainersOptions>)
+        .await
+        .unwrap()
+        .into_iter()
+        .find_map(|container| {
+            let ports = container.ports?;
+            ports
+                .iter()
+                .any(|p| p.public_port == Some(admin.get_port()))
+                .then(|| {
+                    let addresses: Vec<_> = ports.into_iter().filter_map(|p| p.ip).collect();
+                    (container.id.unwrap(), addresses)
+                })
+        })
+        .unwrap();
+    assert_eq!(addresses, ["127.0.0.1"]);
     let mut conn = PgConnection::connect_with(&admin).await.unwrap();
     let row = sqlx::query(
         "SELECT current_setting('server_version_num')::int / 10000, \
@@ -42,4 +63,6 @@ async fn container_listens_on_loopback_and_is_removed_on_drop() {
     drop(test_db);
 
     assert!(PgConnection::connect_with(&admin).await.is_err());
+    // Removed, not merely stopped.
+    assert!(docker.inspect_container(&id, None).await.is_err());
 }
