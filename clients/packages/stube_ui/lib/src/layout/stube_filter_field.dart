@@ -9,6 +9,7 @@ class StubeFilterField extends StatelessWidget {
     required this.label,
     required this.clearTooltip,
     required this.onChanged,
+    this.focusNode,
     this.enabled = true,
     this.onSubmitted,
     super.key,
@@ -16,6 +17,9 @@ class StubeFilterField extends StatelessWidget {
 
   /// Query owned by the list.
   final TextEditingController controller;
+
+  /// Optional focus target for keyboard Find.
+  final FocusNode? focusNode;
 
   /// Names the list being filtered.
   final String label;
@@ -58,6 +62,7 @@ class StubeFilterField extends StatelessWidget {
     enabled: enabled,
     onChanged: onChanged,
     child: TextField(
+      focusNode: focusNode,
       controller: controller,
       enabled: enabled,
       textInputAction: onSubmitted == null ? null : TextInputAction.go,
