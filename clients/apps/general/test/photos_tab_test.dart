@@ -2567,6 +2567,101 @@ void main() {
     expect(server.libraryReads(), 0);
   });
 
+  String photoLink() =>
+      '${session.server.origin.origin}/app/photos/asset/$photosAsset';
+
+  testWidgets('photo_link_opens_the_photo', (tester) async {
+    server.preview = preview;
+    await open(tester);
+    await pasteLink(tester, photoLink());
+    expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
+    expect(
+      server.requests.where((r) => r.path.endsWith('/thumbnail/preview')),
+      hasLength(1),
+    );
+    expect(households.resolves, isEmpty);
+    expect(launched, isEmpty);
+    await tester.tap(find.byTooltip('Back to Library'));
+    await idle(tester);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(PhotosLibraryStillPreview), findsNothing);
+    expect(find.byType(PhotosLibraryScreen), findsOneWidget);
+  });
+
+  testWidgets('photo_link_hidden', (tester) async {
+    server
+      ..preview = preview
+      ..hidden = true;
+    await open(tester);
+    await pasteLink(tester, photoLink());
+    expect(find.text('Not found'), findsOneWidget);
+    expect(find.text('Retry'), findsNothing);
+    expect(
+      server.requests.where((r) => r.path.endsWith('/thumbnail/preview')),
+      isEmpty,
+    );
+  });
+
+  testWidgets('photo_link_denied_after_its_details', (tester) async {
+    server
+      ..preview = preview
+      ..previewStatus = 403;
+    await open(tester);
+    await pasteLink(tester, photoLink());
+    await idle(tester);
+    expect(find.text('Not found'), findsOneWidget);
+    expect(find.byType(PhotosLibraryStillPreview), findsNothing);
+    await tester.pageBack();
+    await idle(tester);
+    expect(find.byType(PhotosLibraryScreen), findsOneWidget);
+  });
+
+  testWidgets('photo_link_not_found', (tester) async {
+    server.preview = preview;
+    server.infoStatus = 404;
+    await open(tester);
+    await pasteLink(tester, photoLink());
+    expect(find.text('Not found'), findsOneWidget);
+    expect(
+      server.requests.where((r) => r.path.endsWith('/thumbnail/preview')),
+      isEmpty,
+    );
+  });
+
+  testWidgets('photo_link_retry', (tester) async {
+    server.preview = preview;
+    server.infoStatus = 503;
+    await open(tester);
+    await pasteLink(tester, photoLink());
+    expect(find.byType(PhotosLibraryStillPreview), findsNothing);
+    server.infoStatus = null;
+    await tester.tap(find.text('Retry'));
+    await idle(tester);
+    expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
+  });
+
+  testWidgets('photo_link_to_a_video', (tester) async {
+    server.assetKind = 'video';
+    await open(tester);
+    await pasteLink(tester, photoLink());
+    expect(find.text("Hub can't play videos yet"), findsOneWidget);
+  });
+
+  testWidgets('photo_link_retired', (tester) async {
+    server.preview = preview;
+    await open(tester);
+    server.holdInfo = Completer<void>();
+    await pasteLink(tester, photoLink());
+    await turnOffPhotos(tester);
+    server.holdInfo!.complete();
+    await idle(tester);
+    expect(find.byType(PhotosLibraryStillPreview), findsNothing);
+    expect(
+      server.requests.where((r) => r.path.endsWith('/thumbnail/preview')),
+      isEmpty,
+    );
+  });
+
   testWidgets('delete_album_confirmed_once', (tester) async {
     await askToDelete(tester);
     server.holdDelete = Completer<void>();

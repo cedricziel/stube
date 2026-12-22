@@ -232,6 +232,34 @@ class OwnerAlbumContentsClient {
   /// Library reads disable this and return the 401 to their scoped caller.
   final bool endSessionOnAuthenticationFailure;
 
+  /// Reads the photo or video a link names, as a Library item without its thumbnail version.
+  Future<PhotosTimelineBucketItem> linkedPhoto(String assetId) async {
+    final id = _localId(assetId, 'asset');
+    await _prepareRequest();
+    final api = PhotosApi(_client(transport: _guardedTransport(isCurrent)));
+    final asset = await api.getAsset(id: id);
+    _checkCurrent();
+    if (asset.id != 'stube:photos:asset:$id') {
+      throw const FormatException('Unexpected photo');
+    }
+    if (asset.accountState.hidden) {
+      throw const StubeProblem(
+        type: 'urn:stube:problem:not-found',
+        title: 'Not found',
+        status: 404,
+      );
+    }
+    return PhotosTimelineBucketItem(
+      archived: asset.accountState.archived,
+      favourite: asset.accountState.favourite,
+      hasMotion: asset.hasMotion,
+      id: asset.id,
+      kind: asset.kind,
+      takenLocal: asset.takenLocal,
+      thumbV: '',
+    );
+  }
+
   /// Reads metadata for the exact Library still without requesting hidden items.
   Future<LibraryPhotoInfo> photoInfo(String assetId) async {
     final id = _localId(assetId, 'asset');

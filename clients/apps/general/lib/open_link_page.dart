@@ -27,7 +27,7 @@ class OpenLinkPage extends StatefulWidget {
     required this.hostsFiles,
     required this.open,
     required this.appNameForAddress,
-    this.hostsAlbums = false,
+    this.hostsPhotos = false,
     this.sharedText,
     super.key,
   });
@@ -35,8 +35,8 @@ class OpenLinkPage extends StatefulWidget {
   /// Whether this household can open Files object links in Hub.
   final bool hostsFiles;
 
-  /// Whether this household can open Photos album links in Hub.
-  final bool hostsAlbums;
+  /// Whether this household can open Photos links in Hub.
+  final bool hostsPhotos;
 
   /// The enabled tab matching this exact address on the signed-in server.
   final String? Function(String text) appNameForAddress;
@@ -143,8 +143,8 @@ class _OpenLinkPageState extends State<OpenLinkPage> with AddressSharing {
     final address = addressInMessage(_link.text);
     if (address == null) return null;
     if (widget.appNameForAddress(address) != null) return address;
-    if (widget.hostsAlbums &&
-        photosAlbumPath(address, widget.serverOrigin) != null) {
+    if (widget.hostsPhotos &&
+        photosLinkPath(address, widget.serverOrigin) != null) {
       return address;
     }
     if (!widget.hostsFiles) return null;
@@ -208,10 +208,10 @@ class _OpenLinkPageState extends State<OpenLinkPage> with AddressSharing {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final text = Theme.of(context).textTheme;
     final error = _error;
-    final accepted = switch ((widget.hostsFiles, widget.hostsAlbums)) {
-      (true, true) => 'an address from Modules, a Files link or an album link',
+    final accepted = switch ((widget.hostsFiles, widget.hostsPhotos)) {
+      (true, true) => 'an address from Modules, a Files link or a Photos link',
       (true, false) => 'an address from Modules or a Files link',
-      (false, true) => 'an address from Modules or an album link',
+      (false, true) => 'an address from Modules or a Photos link',
       (false, false) => 'an address from Modules',
     };
     return StubeActionPage(

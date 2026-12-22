@@ -36,6 +36,7 @@ class NativeServer extends http.BaseClient {
   int? sessionStatus;
   final creates = <({String? key, Map<String, dynamic> body})>[];
   int? infoStatus;
+  String assetKind = 'photo';
   Completer<void>? holdInfo;
   String? sourceFile;
   String infoId = photosAsset;
@@ -95,6 +96,8 @@ class NativeServer extends http.BaseClient {
 
   List<int>? preview;
   int originalStatus = 200;
+  int? previewStatus;
+  bool hidden = false;
 
   /// Every request with the household its token was bound to.
   final requests = <({String method, String path, String? household})>[];
@@ -399,7 +402,7 @@ class NativeServer extends http.BaseClient {
       return _json({
         'id': infoId,
         if (sourceFile != null) 'source': {'file': sourceFile},
-        'kind': 'photo',
+        'kind': assetKind,
         'file_name': 'Harbour.jpg',
         'width': 2048,
         'height': 1536,
@@ -416,7 +419,7 @@ class NativeServer extends http.BaseClient {
         'sources': {'taken': 'exif'},
         'account_state': {
           'favourite': false,
-          'hidden': false,
+          'hidden': hidden,
           'archived': false,
         },
       }, request);
@@ -425,6 +428,9 @@ class NativeServer extends http.BaseClient {
         (path.endsWith('/thumbnail/thumb') ||
             path == '$asset/thumbnail/preview' ||
             path == '$asset/original')) {
+      if (path == '$asset/thumbnail/preview' && previewStatus != null) {
+        return _problem(previewStatus!, request);
+      }
       if (path == '$asset/original' && originalStatus != 200) {
         return _problem(originalStatus, request);
       }

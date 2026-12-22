@@ -508,6 +508,25 @@ While Hub has a native Photos tab, it SHALL open a canonical album address of th
 - **WHEN** the server's Photos can't run in this Hub
 - **THEN** the Photos tab's "Open in browser" SHALL open the album's address, not the start of Photos
 
+### Requirement: A photo link opens in the native Photos tab
+
+Hub SHALL open `<public_url>/app/photos/asset/<global id>` under the rules for an album link. Photos SHALL read the item before it requests an image, and SHALL show a photo in the Library's viewer without neighbouring photos.
+
+#### Scenario: Open a photo link
+
+- **WHEN** a person opens the address of a photo they can see
+- **THEN** Hub SHALL select Photos and show it with the viewer's own actions, and Back SHALL show the Library
+
+#### Scenario: Photo the account cannot read
+
+- **WHEN** Photos answers that the photo is missing, hidden or denied
+- **THEN** Photos SHALL show "Not found" and SHALL request no image
+
+#### Scenario: The link names a video
+
+- **WHEN** the item is a video
+- **THEN** Photos SHALL say that Hub can't play it yet and point to the browser
+
 ### Requirement: The iOS private-use link opens an app tab or Files link
 
 On iOS, General SHALL accept `dev.stube.general:/open?url=<percent-encoded web URL>`, and nothing else on its private-use scheme, and SHALL open the decoded web URL as a pasted link is opened, so the signed-in server, the active household's manifest and its lookup decide whether it opens. The link SHALL never be fetched or used as a redirect, SHALL stay out of logs and messages, and SHALL share nothing with the claimed HTTPS sign-in callback.

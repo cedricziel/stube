@@ -48,11 +48,13 @@ On iPhone and Android, you can also copy or share the web address of an enabled 
 
 In **Settings → Open a link**, paste the address copied from **Modules** and choose **Open**. On Android you can also share the address as plain text to Hub. If the message includes a title, choose **Use link only** to keep the single app address, then review it before choosing **Open**. A Photos address on your server opens the Photos tab, even on your first visit or when Files is turned off. Hub checks access just as it does when you tap **Photos**. If Photos or Files is already open, you’ll return to the tab where you left it. You can also paste or share an app address when all your tabs open in the browser. Hub shows the app name and server. Check both, then choose **Open in browser**. You can leave the tab without opening the browser. If the app has no tab or Settings doesn’t offer **Open a link**, use **Settings → Modules → Open in browser**.
 
-## Open an album link
+## Open an album or photo link
 
 To go straight to one of your albums, open it in Photos in the browser and copy the address, `https://<your server>/app/photos/albums/…`. In Hub choose **Settings → Open a link**, paste it and choose **Open**. The album opens in the **Photos** tab. **Back to Albums** shows your other albums.
 
-The same address works in a [phone shortcut](general-links.md). The link gives nobody access: if the album was deleted or belongs to someone else, Hub says **Not found**.
+A link to one photo, `https://<your server>/app/photos/asset/<photo id>`, opens that photo. Photos in the browser doesn't show this address, so you mostly meet it in a shortcut or a link that another tool builds. Hub can't play a linked video yet; open that link in your browser.
+
+The same address works in a [phone shortcut](general-links.md). The link gives nobody access: if the album or photo was deleted or belongs to someone else, Hub says **Not found**.
 
 ## Open a Files link
 

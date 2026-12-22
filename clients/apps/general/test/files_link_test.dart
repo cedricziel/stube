@@ -69,15 +69,22 @@ void main() {
     const base = 'https://home.example.org/app/photos/album';
     // The address bar of the web app says `albums`.
     expect(
-      photosAlbumPath('${base}s/stube%3Aphotos%3Aalbum%3A$uuid', origin),
+      photosLinkPath('${base}s/stube%3Aphotos%3Aalbum%3A$uuid', origin),
       '/album/$album',
     );
     for (final text in [
       '$base/$album',
       '$base/stube%3Aphotos%3Aalbum%3A$uuid/',
     ]) {
-      expect(photosAlbumPath(text, origin), '/album/$album', reason: text);
+      expect(photosLinkPath(text, origin), '/album/$album', reason: text);
     }
+    expect(
+      photosLinkPath(
+        'https://home.example.org/app/photos/asset/stube:photos:asset:$uuid',
+        origin,
+      ),
+      '/asset/stube:photos:asset:$uuid',
+    );
     for (final text in [
       'https://other.example.org/app/photos/album/$album',
       'http://home.example.org/app/photos/album/$album',
@@ -88,9 +95,10 @@ void main() {
       '$base/$uuid',
       '$base/stube:photos:asset:$uuid',
       '$base/..%2F$album',
+      'https://home.example.org/app/photos/asset/$album',
       'https://home.example.org/app/files/album/$album',
     ]) {
-      expect(photosAlbumPath(text, origin), isNull, reason: text);
+      expect(photosLinkPath(text, origin), isNull, reason: text);
     }
   });
 
