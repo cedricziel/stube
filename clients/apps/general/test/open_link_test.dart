@@ -766,6 +766,47 @@ void main() {
     );
   }
 
+  testWidgets('keep_app_address_without_files', (tester) async {
+    final inbox = SharedLinkInbox();
+    await openShell(tester, hosted: false, shared: inbox);
+    const message = 'Shopping list\n$home/app/notes';
+    inbox.offer(message);
+    await idle(tester);
+    final field = tester.widget<TextField>(find.byType(TextField));
+    expect(field.controller!.text, message);
+    await tester.tap(find.text('Use link only'));
+    await idle(tester);
+    expect(field.controller!.text, '$home/app/notes');
+    expect(field.focusNode!.hasFocus, isTrue);
+    expect(onLinkScreen(), isTrue);
+    expect(find.text('Use link only'), findsNothing);
+    expect(launched, isEmpty);
+    await submit(tester);
+    expect(launched, isEmpty);
+    await tester.tap(find.text('Open in browser'));
+    await idle(tester);
+    expect(launched, [Uri.parse('$home/app/notes')]);
+    expect(server.resolves, isEmpty);
+  });
+
+  testWidgets('reject_unavailable_app_messages', (tester) async {
+    final inbox = SharedLinkInbox();
+    await openShell(tester, hosted: false, shared: inbox);
+    for (final message in [
+      'Visit $home/app/missing',
+      'Visit $home/app/notes?secret=1',
+      'Visit https://other.example/app/notes',
+      'Visit $home/app/notes $folderLink',
+      'Visit $folderLink',
+    ]) {
+      inbox.offer(message);
+      await idle(tester);
+      expect(onLinkScreen(), isFalse);
+    }
+    expect(launched, isEmpty);
+    expect(server.resolves, isEmpty);
+  });
+
   testWidgets('no_tab_has_no_link_action', (tester) async {
     server.modules[homeId] = [];
     await openShell(tester, hosted: false);

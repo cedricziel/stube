@@ -10,6 +10,7 @@ import 'copy_address_button.dart';
 import 'files_link.dart';
 import 'private_link.dart';
 import 'share_address_button.dart';
+import 'shared_link.dart';
 
 /// Settings → Open a link (mobile-apps task 26.1a): the person pastes an app address
 /// or a Files folder or file link from their own server.
@@ -133,18 +134,12 @@ class _OpenLinkPageState extends State<OpenLinkPage> with AddressSharing {
     _showAddress(web);
   }
 
-  String? _filesLinkInMessage() {
-    final message = _link.text;
-    if (_busy ||
-        !widget.hostsFiles ||
-        message.length > PrivateLink.maxUrlLength ||
-        message.toLowerCase().contains('${PrivateLink.scheme}:') ||
-        '://'.allMatches(message).length != 1) {
-      return null;
-    }
-    final words = message.trim().split(RegExp(r'\s+'));
-    if (words.length < 2) return null;
-    final address = words.firstWhere((word) => word.contains('://'));
+  String? _addressInMessage() {
+    if (_busy) return null;
+    final address = addressInMessage(_link.text);
+    if (address == null) return null;
+    if (widget.appNameForAddress(address) != null) return address;
+    if (!widget.hostsFiles) return null;
     final (file, _) = FilesLink.parse(address, widget.serverOrigin);
     return file == null ? null : address;
   }
@@ -260,7 +255,7 @@ class _OpenLinkPageState extends State<OpenLinkPage> with AddressSharing {
               ),
             ),
           ),
-          if (_filesLinkInMessage() case final address?)
+          if (_addressInMessage() case final address?)
             TextButton(
               onPressed: () => _showAddress(address),
               child: const Text('Use link only'),
