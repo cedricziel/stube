@@ -129,8 +129,7 @@ class _PhotosVideoPageState extends State<PhotosVideoPage> {
       _problem = null;
     });
     try {
-      final source = await widget
-          .createClient(session: widget.session, isCurrent: () => _live(run))
+      final source = await _client(run)
           .videoSource(widget.assetId, motion: widget.motion);
       if (!_live(run)) return;
       final player = _opening = VideoPlayerController.networkUrl(
@@ -146,31 +145,54 @@ class _PhotosVideoPageState extends State<PhotosVideoPage> {
       });
       await player.play();
     } on StubeProblem catch (problem) {
-      if (!_live(run)) return;
-      if (problem.status == 401) widget.onReauthenticationRequired();
-      setState(() => _problem = problem);
-      if (problem.status == 403 || problem.status == 404) {
-        widget.onDenied?.call();
-      }
+      if (_live(run)) return _refused(problem);
+      // A revoked sign-in ends the account's hold on this page before the answer arrives.
+      if (run == _run) _checkOwnership();
     } on Object {
-      if (_live(run)) setState(_fail);
+      if (_live(run)) return _fail(run);
+      if (run == _run) _checkOwnership();
     }
   }
 
-  void _fail() {
-    _release();
-    _problem = const StubeProblem(
-      type: 'urn:stube:problem:internal',
-      title: "Can't play this video",
-      detail: 'Check your connection, or open the video in your browser.',
-      status: 500,
-    );
+  OwnerAlbumContentsClient _client(int run) =>
+      widget.createClient(session: widget.session, isCurrent: () => _live(run));
+
+  void _refused(StubeProblem problem) {
+    if (problem.status == 401) widget.onReauthenticationRequired();
+    setState(() => _problem = problem);
+    if (problem.status == 403 || problem.status == 404) {
+      widget.onDenied?.call();
+    }
+  }
+
+  /// The player doesn't say why it failed, so the server is asked whether it refused.
+  Future<void> _fail(int run) async {
+    setState(() {
+      _release();
+      _problem = const StubeProblem(
+        type: 'urn:stube:problem:internal',
+        title: "Can't play this video",
+        detail: 'Check your connection, or open the video in your browser.',
+        status: 500,
+      );
+    });
+    try {
+      await _client(run).checkVideo(widget.assetId, motion: widget.motion);
+    } on StubeProblem catch (problem) {
+      if (!_live(run)) {
+        if (run == _run) _checkOwnership();
+      } else if (const {401, 403, 404}.contains(problem.status)) {
+        _refused(problem);
+      }
+    } on Object {
+      // Out of reach: the player's own failure stands.
+    }
   }
 
   void _playerChanged() {
     final value = _player!.value;
     if (value.hasError) {
-      setState(_fail);
+      unawaited(_fail(_run));
       return;
     }
     setState(() => _position = value.position);

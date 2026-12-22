@@ -283,9 +283,7 @@ class OwnerAlbumContentsClient {
     if (!motion && item.kind != 'video') {
       throw const FormatException('Expected a video');
     }
-    final token = await session.tokens.accessTokenFor();
-    _checkCurrent();
-    if (token == null) throw sessionRefreshUnavailable;
+    final token = await _prepareRequest();
     return (
       url: session.server.origin.replace(
         path:
@@ -293,6 +291,19 @@ class OwnerAlbumContentsClient {
       ),
       headers: {'Authorization': 'Bearer $token'},
     );
+  }
+
+  /// Asks for what [videoSource] named and throws the server's refusal, which a player that
+  /// failed doesn't tell. The answer's body is not read.
+  Future<void> checkVideo(String assetId, {bool motion = false}) async {
+    final body = await _openStream(
+      assetId: assetId,
+      open: (api, id) =>
+          motion ? api.getAssetMotion(id: id) : api.getAssetOriginal(id: id),
+      canSendRequest: null,
+      isFresh: null,
+    );
+    unawaited(_cancelStream(body));
   }
 
   /// Reads metadata for the exact Library still without requesting hidden items.
@@ -691,7 +702,8 @@ class OwnerAlbumContentsClient {
     }
   }
 
-  Future<void> _prepareRequest({bool Function()? isFresh}) async {
+  /// Checks the session and returns its access token.
+  Future<String> _prepareRequest({bool Function()? isFresh}) async {
     _checkCurrent(isFresh: isFresh);
     final String? token;
     try {
@@ -721,6 +733,7 @@ class OwnerAlbumContentsClient {
       throw sessionRefreshUnavailable;
     }
     _checkCurrent(isFresh: isFresh);
+    return token;
   }
 
   void _checkCurrent({bool Function()? isFresh}) {

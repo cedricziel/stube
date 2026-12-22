@@ -2733,6 +2733,35 @@ void main() {
       expect(player.sources, isEmpty);
     });
 
+    testWidgets('video_denied_while_it_plays', (tester) async {
+      await openVideo(tester);
+      server.clipStatus = 403;
+      player.fail();
+      await settle(
+        tester,
+        done: () => find.text('Not found').evaluate().isNotEmpty,
+      );
+      expect(find.text('Not found'), findsOneWidget);
+      await released(tester);
+    });
+
+    testWidgets('video_expired_session_leads_to_sign_in', (tester) async {
+      await open(tester);
+      await openPhotos(tester);
+      server
+        ..infoStatus = 401
+        ..revoked = true;
+      await tester.tap(find.byType(StubeMediaTile));
+      await idle(tester);
+      await settle(
+        tester,
+        done: () => find.byType(PhotosVideoPage).evaluate().isEmpty,
+      );
+      expect(find.byType(PhotosVideoPage), findsNothing);
+      expect(find.byType(StubeMediaTile), findsNothing);
+      expect(find.text('Sign in again'), findsOneWidget);
+    });
+
     testWidgets('video_pauses_while_the_app_is_away', (tester) async {
       await openVideo(tester);
       final pauses = player.pauses;
@@ -3006,6 +3035,20 @@ void main() {
       await playMotion(tester);
       expect(find.text('Not found'), findsOneWidget);
       expect(player.sources, isEmpty);
+    });
+
+    testWidgets('motion_clip_refused_by_the_player', (tester) async {
+      await openMotion(tester);
+      server.clipStatus = 404;
+      player.stalled = true;
+      await playMotion(tester);
+      player.fail();
+      await settle(
+        tester,
+        done: () => find.text('Not found').evaluate().isNotEmpty,
+      );
+      expect(find.text('Not found'), findsOneWidget);
+      await released(tester);
     });
 
     testWidgets('motion_ends_with_photos', (tester) async {

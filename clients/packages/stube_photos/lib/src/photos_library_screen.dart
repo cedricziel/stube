@@ -2692,25 +2692,31 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         !owner.containsAcceptedItem(accepted, item)) {
       return;
     }
-    unawaited(
-      Navigator.of(context).push<void>(
-        MaterialPageRoute<void>(
-          builder: (_) => PhotosVideoPage(
-            assetId: item.id,
-            session: session,
-            isCurrent: current,
-            ownershipChanges: _previewOwnership,
-            createClient: createClient,
-            onReauthenticationRequired: () => unawaited(
-              _handleThumbnailReauthentication(
-                _loader,
-                session,
-                _loadGeneration,
-              ),
-            ),
-          ),
-        ),
+    late final Route<void> route;
+    route = MaterialPageRoute<void>(
+      builder: (_) => PhotosVideoPage(
+        assetId: item.id,
+        session: session,
+        isCurrent: current,
+        ownershipChanges: _previewOwnership,
+        createClient: createClient,
+        onReauthenticationRequired: () {
+          unawaited(
+            _handleThumbnailReauthentication(_loader, session, _loadGeneration),
+          );
+          // The Library offers to sign in.
+          if (route.isActive) route.navigator?.removeRoute(route);
+        },
       ),
+    );
+    unawaited(
+      Navigator.of(context).push<void>(route).then((_) {
+        if (mounted &&
+            identical(session, widget.session) &&
+            !_isCurrentSession()) {
+          _clearForSessionLoss();
+        }
+      }),
     );
   }
 

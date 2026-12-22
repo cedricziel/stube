@@ -320,7 +320,8 @@ class SavedPhotosLibrary {
   Future<void> _trim() async {
     _used = 0;
     var full = false;
-    for (final key in _etags.keys) {
+    // A month can go while the files are read.
+    for (final key in _etags.keys.toList()) {
       final month = _month(key);
       if (!await month.exists()) continue;
       var size = 0;

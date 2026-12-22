@@ -36,6 +36,9 @@ class NativeServer extends http.BaseClient {
   int? sessionStatus;
   final creates = <({String? key, Map<String, dynamic> body})>[];
   int? infoStatus;
+
+  /// How the server answers a request for a video or a motion clip.
+  int clipStatus = 200;
   String assetKind = 'photo';
   Completer<void>? holdInfo;
   String? sourceFile;
@@ -424,6 +427,16 @@ class NativeServer extends http.BaseClient {
           'archived': false,
         },
       }, request);
+    }
+    if (path == '$asset/motion' ||
+        (path == '$asset/original' && assetKind == 'video')) {
+      if (clipStatus != 200) return _problem(clipStatus, request);
+      return http.StreamedResponse(
+        Stream.value([0]),
+        200,
+        request: request,
+        headers: {'content-type': 'video/mp4'},
+      );
     }
     if (photo != null &&
         (path.endsWith('/thumbnail/thumb') ||
