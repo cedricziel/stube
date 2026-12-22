@@ -1235,7 +1235,7 @@ fn described(description: &str, name: &str) -> Response {
     response
 }
 
-fn problem_response(description: &str) -> Response {
+pub(crate) fn problem_response(description: &str) -> Response {
     let mut response = Response::new(description);
     response.content.insert(
         "application/problem+json".to_owned(),

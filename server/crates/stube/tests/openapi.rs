@@ -45,3 +45,19 @@ fn authz_paths_present() {
         );
     }
 }
+
+#[test]
+fn module_purge_documents_its_refusals() {
+    let modules: Vec<Box<dyn stube_sdk::Module>> = Vec::new();
+    let document: serde_json::Value =
+        serde_json::from_str(&stube::server::openapi_document(modules, "0.0.0").unwrap()).unwrap();
+
+    let responses =
+        &document["paths"]["/api/v1/household/modules/{id}/data"]["delete"]["responses"];
+    for status in ["202", "404", "409"] {
+        assert!(
+            responses[status].is_object(),
+            "`{status}` is documented: {responses:#}"
+        );
+    }
+}

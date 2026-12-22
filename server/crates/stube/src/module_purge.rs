@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+use crate::household_jobs::problem_response;
 use axum::Extension;
 use axum::Json;
 use axum::extract::{Path, State};
@@ -383,6 +384,13 @@ fn route(handle: &ApiHandle) -> RouteSpec {
         .tag("household")
         .parameter(id)
         .response("202", accepted)
+        .response("404", problem_response("No such module"))
+        .response(
+            "409",
+            problem_response(
+                "The household has not turned the module off, or its purge hook cannot run",
+            ),
+        )
         .build();
     let mut components = Components::new();
     components.schemas.insert(
