@@ -175,6 +175,7 @@ Requires: photos group 10 ("Asset reads, originals and lookup"); photos group 12
 - [x] 19.1e Pinch the shared Library month grid one density step at a time without losing the top photo. Failing widget test `library_pinch_keeps_top_photo_without_opening_it`.
 - [ ] 19.2 Timeline screen on `StubeMediaGrid` with `?v=` thumbnail caching and offline banner; failing widget tests `timeline_offline_shows_cached_thumbnails`, `empty_timeline_offers_backup_setup`; integration benchmark `timeline_scroll_60k_no_jank` (frame build p90 under 8 ms on the reference emulator).
 - [x] 19.2a Show the saved Library in the Photos app when the server can't be reached (A31). Tests in `photos_library_offline_test.dart`: `timeline_offline_shows_cached_thumbnails`, `server_error_is_not_offline`, `sign_out_deletes_the_saved_photos`, `offline_with_nothing_saved_says_so`, and the `the saved Library` group. In `token_manager_test.dart`: `an_error_answer_to_a_refresh_is_not_an_unreachable_server`.
+- [x] 19.2b Lead an empty Library in the Photos app to the Backup screen where this phone can back up, and read the Library again on return. Tests `empty_timeline_offers_backup_setup` and `empty_timeline_offers_no_backup_where_none_can_start`. Hub has no backup, so its empty Library offers nothing.
 - [x] 19.3 Search screen through core search restricted to `photos/asset`; failing widget tests `search_results_render_in_grid`, `search_forbidden_shows_problem`.
 - [x] 19.3a Share the existing Photos search implementation with Hub (A23). Keep `photos_search_uses_no_persistence_api` inspecting the moved sources and run the standalone search suite.
 - [x] 19.3b Offer Search in Hub Photos only after discovery and a Library read. Prove with `search_results_render_in_grid`, `search_forbidden_shows_problem`, `unconfirmed_search_is_hidden` and `retiring_photos_clears_search`.
@@ -404,6 +405,7 @@ Requires: files group 28 ("Web UI: bundle, views and live updates"); files group
 Requires: mobile-apps group 19 ("stube_photos: timeline and search (scope `app-photos`)"); mobile-apps group 20 ("stube_photos: viewer and share (scope `app-photos`)"); mobile-apps group 21 ("stube_photos: albums and NativeModule (scope `app-photos`)"); mobile-apps group 30 ("Shared iPad layout and input (scope `ui`)").
 
 - [ ] 32.1 Adapt the shared Photos grid and viewer in both hosts. Prove with `photos_resize_keeps_selection_asset_zoom_and_video_position`, `photos_voiceover_announces_selection_count`, and `photos_resize_drops_asset_after_access_loss`.
+- [x] 32.1a Show a Library still beside the grid when both fit, and as a page otherwise (A33). Tests `a_wide_library_shows_the_photo_beside_the_grid`, `the_photo_gets_a_page_when_both_do_not_fit`, `photos_resize_keeps_selection_asset_and_zoom`, `photos_resize_drops_asset_after_access_loss`, `system_back_closes_the_photo_before_the_selection`, `escape_closes_the_photo_beside_the_grid`, `a_hidden_photo_becomes_a_page_only_with_its_library`, `a_hidden_photo_leaves_system_back_alone` and `a_hidden_photo_that_ends_leaves_focus_alone`. Video position and device speech stay in 32.1.
 
 ## 33. iPad Music library and Now Playing (scope `music`)
 

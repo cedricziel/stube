@@ -5,6 +5,7 @@
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:photos/account_selection.dart';
 import 'package:photos/import/import_owner.dart';
 import 'package:photos/import/import_queue.dart';
 import 'package:photos/import/import_sign_out.dart';
@@ -49,6 +50,18 @@ Future<void> otherEngineMain(SendPort ready) async {
           File('${durable.path}/import/staging/b1/file')
               .writeAsStringSync('staged');
           reply.send('planted');
+        }
+      case 'beginSignOut':
+        // The other engine's person signs out: it records the attempt in the shared selection
+        // file, under the file's lock, and never takes the account's import ownership.
+        try {
+          await AccountSelection(
+            File(command[2]! as String),
+            log: (_) {},
+          ).beginSignOut(command[3]! as String, command[4]! as String);
+          reply.send('begun');
+        } on Object catch (e) {
+          reply.send('failed:$e');
         }
       case 'signOut':
         final result = await ImportSignOut(

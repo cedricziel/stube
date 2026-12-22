@@ -201,6 +201,7 @@ void main() {
         break;
       case 'still-viewer':
       case 'still-viewer-320-short':
+      case 'still-viewer-wide':
         expect(find.text('Photo 3 of 7'), findsOneWidget);
         expect(find.byTooltip('Reset zoom'), findsNothing);
         break;
