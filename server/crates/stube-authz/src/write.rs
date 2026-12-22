@@ -497,10 +497,11 @@ async fn remove_object_as(
     Ok(changed)
 }
 
-/// Removes up to `limit` tuples written at or before `before` that name a type of
-/// `module` as object or subject (D17), auditing each, and moves the ACL epoch. The links
-/// to the module's objects are revoked and the retained tuples of its removed objects
-/// dropped. Returns how many tuples it removed; zero means none are left.
+/// One batch of a module's purge (D17), of rows written at or before `before`: removes up
+/// to `limit` tuples that name a type of `module` as object or subject, auditing each and
+/// moving the ACL epoch, revokes up to `limit` links to the module's objects and drops up
+/// to `limit` retained tuples of its removed objects. Returns how many rows it changed;
+/// zero means none are left.
 ///
 /// Inserts set `created_at` and `removed_at` to `clock_timestamp()`: the columns' `now()`
 /// default is the start of the writing transaction, which can precede the purge.
@@ -513,28 +514,36 @@ pub(crate) async fn purge_module(
 ) -> Result<u64, AuthzError> {
     let household = tx.household();
     lock_household(tx.conn(), household).await?;
-    sqlx::query(
-        "UPDATE core.share_links SET revoked_at = now() \
-          WHERE household_id = $1 AND starts_with(object_type, $2 || '/') \
-            AND created_at <= $3 AND revoked_at IS NULL",
+    let links = sqlx::query(
+        "UPDATE core.share_links SET revoked_at = now() WHERE id IN ( \
+           SELECT id FROM core.share_links \
+            WHERE household_id = $1 AND starts_with(object_type, $2 || '/') \
+              AND created_at <= $3 AND revoked_at IS NULL \
+            LIMIT $4)",
     )
     .bind(household)
     .bind(module)
     .bind(before)
+    .bind(limit)
     .execute(tx.conn())
     .await
-    .map_err(internal)?;
-    sqlx::query(
-        "DELETE FROM core.authz_removed_tuples \
-          WHERE household_id = $1 AND removed_at <= $3 \
-            AND (starts_with(object_type, $2 || '/') OR starts_with(subject_type, $2 || '/'))",
+    .map_err(internal)?
+    .rows_affected();
+    let retained = sqlx::query(
+        "DELETE FROM core.authz_removed_tuples WHERE id IN ( \
+           SELECT id FROM core.authz_removed_tuples \
+            WHERE household_id = $1 AND removed_at <= $3 \
+              AND (starts_with(object_type, $2 || '/') OR starts_with(subject_type, $2 || '/')) \
+            LIMIT $4)",
     )
     .bind(household)
     .bind(module)
     .bind(before)
+    .bind(limit)
     .execute(tx.conn())
     .await
-    .map_err(internal)?;
+    .map_err(internal)?
+    .rows_affected();
     let removed: Vec<TupleRow> = sqlx::query_as(
         "DELETE FROM core.authz_tuples WHERE id IN ( \
            SELECT id FROM core.authz_tuples \
@@ -552,7 +561,7 @@ pub(crate) async fn purge_module(
     .await
     .map_err(internal)?;
     if removed.is_empty() {
-        return Ok(0);
+        return Ok(links + retained);
     }
     let mut changed = Changed::default();
     let keys: Vec<(TupleKey, Option<OffsetDateTime>)> = removed
@@ -566,7 +575,7 @@ pub(crate) async fn purge_module(
     bump(tx.conn(), schema, household, &changed).await?;
     // The module's types may be undeclared here, so their visibility is unknown.
     bump_epoch(tx.conn(), household).await?;
-    Ok(keys.len() as u64)
+    Ok(links + retained + keys.len() as u64)
 }
 
 /// A stored tuple as `DELETE … RETURNING` yields it.
@@ -2104,5 +2113,62 @@ mod tests {
             .unwrap();
         assert_eq!(count(&mut tx, "authz_tuples").await, 2);
         assert_eq!(count(&mut tx, "authz_removed_tuples").await, 1);
+    }
+
+    #[tokio::test]
+    async fn a_purge_batch_bounds_links_and_retained_tuples() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let schema = test_schema();
+        let mut tx = fx.tx(h).await;
+        for _ in 0..5 {
+            let object = folder();
+            let grant = TupleWrite::permanent(TupleKey::new(object.clone(), "viewer", account()));
+            super::write(&mut tx, &schema, &actor(h), &[grant], &[])
+                .await
+                .unwrap();
+            super::remove_object(&mut tx, &schema, &actor(h), &object)
+                .await
+                .unwrap();
+            sqlx::query(
+                "INSERT INTO core.share_links (id, household_id, object_type, object_id, \
+                   relation, token_hash, expires_at, created_by) \
+                 VALUES ($1, $2, $3, $4, 'viewer', $5, now() + interval '1 day', $6)",
+            )
+            .bind(Uuid::now_v7())
+            .bind(h)
+            .bind(&object.type_name)
+            .bind(object.id)
+            .bind(Uuid::now_v7().as_bytes().to_vec())
+            .bind(Uuid::now_v7())
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        }
+        let before: OffsetDateTime = sqlx::query_scalar("SELECT clock_timestamp()")
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+        assert_eq!(count(&mut tx, "authz_tuples").await, 0);
+
+        let mut batches = Vec::new();
+        loop {
+            let changed = super::purge_module(&mut tx, &schema, "files", before, 2)
+                .await
+                .unwrap();
+            if changed == 0 {
+                break;
+            }
+            batches.push(changed);
+        }
+
+        assert_eq!(batches, [4, 4, 2]);
+        assert_eq!(count(&mut tx, "authz_removed_tuples").await, 0);
+        let live: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM core.share_links WHERE revoked_at IS NULL")
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+        assert_eq!(live, 0);
     }
 }

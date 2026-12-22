@@ -174,10 +174,11 @@ impl ApiHandle {
             .ok_or_else(|| Problem::core(CoreProblem::NotReady))
     }
 
-    /// Removes, in one transaction of `scope`'s household, at most 1,000 of `module`'s
-    /// tuples written at or before `before`, with the links and retained tuples of its
-    /// objects. Returns how many tuples; zero means none are left. For the module data
-    /// purge (D17), where later tuples belong to a module that was turned on again.
+    /// One batch of the module data purge (D17), in one transaction of `scope`'s
+    /// household: removes at most 1,000 of `module`'s tuples, revokes at most 1,000
+    /// links to its objects and drops at most 1,000 of their retained tuples, all written
+    /// at or before `before`; later rows belong to a module that was turned on again.
+    /// Returns how many rows it changed; zero means none are left.
     ///
     /// # Errors
     ///
