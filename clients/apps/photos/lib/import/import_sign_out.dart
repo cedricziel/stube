@@ -100,10 +100,30 @@ final class ImportSignOut {
   File get file => importQueueFileFor(durable);
 
   /// Fences the account's queue and deletes its staging, now. The intent is recorded first.
-  Future<ImportSignOutResult> run() => _oneAtATime(() async {
-    await recordSignOutIntent(durable);
-    return _pass(unconditional: true);
-  });
+  ///
+  /// [stillMine], when given, is asked again after every wait (the lane, the marker, the queue
+  /// open) and right before the first fence, deletion or advance: a pass whose caller is no longer
+  /// the sign-out it was made for touches nothing and says [ImportSignOutState.superseded]. It
+  /// catches a replacement BEFORE the look; no atomicity against another process is claimed.
+  Future<ImportSignOutResult> run({Future<bool> Function()? stillMine}) =>
+      _oneAtATime(() async {
+        if (stillMine != null && !await stillMine()) return _superseded;
+        final before = await readSignOutIntent(durable);
+        final written = await recordSignOutIntent(durable);
+        if (stillMine != null && !await stillMine()) {
+          // A marker this stale call just wrote would block an account it no longer speaks for:
+          // it is taken back (only when it made it, and only its own id).
+          if (before == null && written != null) {
+            await clearSignOutIntent(durable, written);
+          }
+          return _superseded;
+        }
+        return _pass(
+          unconditional: true,
+          stillMine: stillMine,
+          madeHere: before == null ? written : null,
+        );
+      });
 
   /// Finishes a sign-out that was left owed: when an intent stands (whatever the file says: the
   /// fence may never have been written) or the file's fence stands. A queue with neither is not
@@ -123,7 +143,18 @@ final class ImportSignOut {
 
   static final Map<String, Future<void>> _passes = {};
 
-  Future<ImportSignOutResult> _pass({required bool unconditional}) async {
+  Future<ImportSignOutResult> _pass({
+    required bool unconditional,
+    Future<bool> Function()? stillMine,
+    SignOutIntent? madeHere,
+  }) async {
+    // A pass that is no longer its caller's takes back the marker it made (only that one) and
+    // touches nothing else.
+    Future<ImportSignOutResult> stale() async {
+      if (madeHere != null) await clearSignOutIntent(durable, madeHere);
+      return _superseded;
+    }
+
     final intent = await readSignOutIntent(durable);
     final ImportQueue? queue;
     try {
@@ -136,6 +167,7 @@ final class ImportSignOut {
       // The same look as with a queue: a marker another pass replaced or cleared since it was
       // read is not this pass's to act on, so nothing is deleted for it.
       if (!await signOutIntentStands(durable, intent)) return _superseded;
+      if (stillMine != null && !await stillMine()) return await stale();
       return _noQueue(intent);
     }
     try {
@@ -171,6 +203,7 @@ final class ImportSignOut {
           return const ImportSignOutResult(ImportSignOutState.owed);
         }
       }
+      if (stillMine != null && !await stillMine()) return await stale();
       final area = _area(queue.epoch);
       final cancellation = ImportCancellation(
         queue: queue,

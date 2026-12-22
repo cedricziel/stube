@@ -1,0 +1,107 @@
+import 'dart:async';
+import 'dart:io';
+
+import '../sign_out_ledger.dart';
+import 'import_queue.dart' show AccountScope;
+import 'import_queue_file.dart';
+import 'import_sign_out.dart';
+import 'import_sign_out_intent.dart';
+
+export '../sign_out_ledger.dart'
+    show ImportGate, ImportGateLedger, ImportGateRead;
+
+/// Whether the account has anything of an import on disk: a queue file, staged bytes or a
+/// sign-out marker. It looks and creates nothing.
+bool importFolderHasData(Directory durable) {
+  if (importSignOutPending(durable)) return true;
+  final folder = '${durable.path}/$importQueueFolderName';
+  bool exists(String path) =>
+      FileSystemEntity.typeSync(path, followLinks: false) !=
+      FileSystemEntityType.notFound;
+  if (exists(importQueueFileFor(durable).path)) return true;
+  final staging = Directory('$folder/$importStagingFolderName');
+  if (!exists(staging.path)) return false;
+  try {
+    return staging.listSync(followLinks: false).isNotEmpty;
+  } on Object {
+    return true;
+  }
+}
+
+/// The in-process lanes of [settleImportGate], one per account folder.
+final Map<String, Future<void>> _gates = {};
+
+/// Settles what the ledger leaves open for the account of [durable] and says where the gate
+/// stands afterwards. It is the one place that acts on the ledger for an import:
+///
+/// * [ImportGate.clean]: nothing is done; a sign-out marker or fence that no ledger entry
+///   explains is unknown history WITH data and is [ImportGate.ambiguous] (nothing is deleted).
+/// * [ImportGate.settle]: no import data exists, so the entries are acknowledged and nothing is
+///   created.
+/// * [ImportGate.owedExplicit]: the cleanup an explicit sign-out left owed is finished (the whole
+///   import folder of the account, no writer is open for it), and only then acknowledged; when
+///   either step fails the gate stays shut.
+/// * [ImportGate.waitForSignIn] and [ImportGate.ambiguous]: nothing is written, fenced or
+///   deleted.
+///
+/// A ledger that cannot be READ (the read throws) is [ImportGate.ambiguous] whether or not data
+/// exists; a ledger that was read and records nothing for an account with no data is clean (a
+/// legacy selection with old fences locks nobody out, and nothing is created). One settle at a
+/// time per folder in this isolate; no cross-process atomicity is claimed.
+Future<ImportGate> settleImportGate({
+  required Directory durable,
+  required AccountScope scope,
+  required String accountKey,
+  required ImportGateLedger ledger,
+}) => runOneAtATime(_gates, durable.path, () async {
+  final hasData = importFolderHasData(durable);
+  final ImportGateRead read;
+  try {
+    read = await ledger.read(accountKey, hasData: hasData);
+  } on Object {
+    // An actual read error hides what the ledger owes (it may be a completed explicit cleanup),
+    // so the gate fails CLOSED whether or not there is data: no writer, no send, no deletion, no
+    // queue made, and nothing remembered as clean: the next ask reads again.
+    return ImportGate.ambiguous;
+  }
+  switch (read.gate) {
+    case ImportGate.clean:
+      return importSignOutPending(durable)
+          ? ImportGate.ambiguous
+          : ImportGate.clean;
+    case ImportGate.settle:
+      return await _acknowledged(ledger, accountKey, read)
+          ? ImportGate.clean
+          : ImportGate.ambiguous;
+    case ImportGate.owedExplicit:
+      final ImportSignOutResult result;
+      try {
+        result = await ImportSignOut(durable: durable, scope: scope).run();
+      } on Object {
+        return ImportGate.owedExplicit;
+      }
+      final cleaned =
+          result.state == ImportSignOutState.clean ||
+          result.state == ImportSignOutState.absent;
+      if (!cleaned) return ImportGate.owedExplicit;
+      return await _acknowledged(ledger, accountKey, read)
+          ? ImportGate.clean
+          : ImportGate.owedExplicit;
+    case ImportGate.waitForSignIn:
+    case ImportGate.ambiguous:
+      return read.gate;
+  }
+});
+
+Future<bool> _acknowledged(
+  ImportGateLedger ledger,
+  String accountKey,
+  ImportGateRead read,
+) async {
+  try {
+    await ledger.acknowledge(accountKey, read.attemptIds);
+    return true;
+  } on Object {
+    return false;
+  }
+}
