@@ -31,7 +31,15 @@ impl ModuleAvailability {
     /// The effective value given the household's choice, if any.
     #[must_use]
     pub fn effective(&self, choice: Option<bool>) -> bool {
-        self.instance_enabled && choice.unwrap_or(self.default_enabled)
+        self.instance_enabled && self.household_choice(choice)
+    }
+
+    /// The household's own value: its stored choice, else the manifest default.
+    /// What deletes data for good asks this, because a module off only on the
+    /// instance comes back with its data.
+    #[must_use]
+    pub fn household_choice(&self, choice: Option<bool>) -> bool {
+        choice.unwrap_or(self.default_enabled)
     }
 }
 

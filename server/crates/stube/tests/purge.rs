@@ -478,7 +478,6 @@ struct Server {
 struct Fixture {
     _test_db: TestDb,
     db: stube_db::Db,
-    tokens: Tokens,
     server: Server,
     a: HouseholdId,
     b: HouseholdId,
@@ -560,11 +559,10 @@ async fn fixture_with(instance_enabled: bool) -> Fixture {
         .with_account_id(AccountId::new())
         .with_auth_time(time::OffsetDateTime::now_utc()),
     );
-    let server = server(&db, tokens.clone(), instance_enabled);
+    let server = server(&db, tokens, instance_enabled);
     Fixture {
         _test_db: test_db,
         db,
-        tokens,
         server,
         a,
         b,
@@ -930,18 +928,53 @@ async fn idempotent_retry_returns_same_job() {
 }
 
 #[tokio::test]
-async fn job_skips_module_enabled_before_it_runs() {
-    // Off only because the instance disables it.
+async fn an_instance_disabled_module_is_purged_only_once_the_household_turned_it_off() {
     let fx = fixture_with(false).await;
+
+    let refused = delete_data(&fx.server, "alice", None).await;
+
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+    assert!(
+        refused
+            .field("detail")
+            .contains("turn the module off for this household first"),
+        "{}",
+        refused.body
+    );
+    assert_eq!(purge_jobs(&fx.db).await, []);
+    assert_eq!(rows(&fx.db, fx.a).await, UNTOUCHED);
+
+    turn_off(&fx).await;
+    let accepted = delete_data(&fx.server, "alice", None).await;
+
+    assert_eq!(accepted.status, StatusCode::ACCEPTED, "{}", accepted.body);
+    run_jobs(&fx.db, &fx.server).await;
+    assert_eq!(rows(&fx.db, fx.a).await, EMPTY);
+}
+
+#[tokio::test]
+async fn job_skips_module_the_household_turned_on_before_it_runs() {
+    let fx = fixture_with(false).await;
+    turn_off(&fx).await;
     let answer = delete_data(&fx.server, "alice", None).await;
     assert_eq!(answer.status, StatusCode::ACCEPTED, "{}", answer.body);
-    // The operator enables it again and members write notes before the job runs.
-    let restarted = server(&fx.db, fx.tokens.clone(), true);
-    add_notes(&fx.db, fx.a).await;
+    // Written past the API: the instance keeps the module off in the process that runs the job.
+    let mut tx = ModuleTxSource::core(fx.db.clone())
+        .begin(&TxScope::for_job(fx.a, "test"))
+        .await
+        .unwrap();
+    let turned_on =
+        sqlx::query("UPDATE core.household_modules SET enabled = true WHERE household_id = $1")
+            .bind(fx.a)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+    assert_eq!(turned_on.rows_affected(), 1);
+    tx.commit().await.unwrap();
 
-    run_jobs(&fx.db, &restarted).await;
+    run_jobs(&fx.db, &fx.server).await;
 
-    assert_eq!(rows(&fx.db, fx.a).await, [0, 2, 4, 2]);
+    assert_eq!(rows(&fx.db, fx.a).await, UNTOUCHED);
     assert_eq!(purged_events(&fx.db).await, []);
     assert_eq!(purge_jobs(&fx.db).await[0].1, "succeeded");
 }

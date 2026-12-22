@@ -117,13 +117,13 @@ impl Api {
         Ok(())
     }
 
-    /// `DELETE /household/modules/{id}/data`: enqueues the purge of `module`, which must
-    /// be off for the caller's household.
+    /// `DELETE /household/modules/{id}/data`: enqueues the purge of `module`, which the
+    /// caller's household must have turned off.
     ///
     /// # Errors
     ///
     /// `forbidden` without `core/household#own`, `not-found` for a module that is not
-    /// compiled in, `conflict` while the module is on, and `internal` when the database
+    /// compiled in, `conflict` unless the household turned the module off, and `internal` when the database
     /// or jobs fail.
     pub async fn request(
         &self,
@@ -151,9 +151,9 @@ impl Api {
         let availability = self.0.store.availability(module)?;
         // Held until commit, so the module cannot be turned on between check and enqueue.
         let choice = self.0.store.lock(&mut tx, module).await?;
-        if availability.effective(choice) {
+        if availability.household_choice(choice) {
             return Err(Problem::core(CoreProblem::Conflict)
-                .with_detail("turn the module off before purging its data"));
+                .with_detail("turn the module off for this household first"));
         }
         self.require_reachable_hook(module)?;
         let payload = serde_json::json!({ "module": module }).to_string();
@@ -173,7 +173,7 @@ impl Api {
     }
 
     /// A transaction of the purge job that holds `module`'s lock, or `None` when the
-    /// module is on again.
+    /// household turned the module on again.
     async fn begin_while_off(
         &self,
         scope: &TxScope,
@@ -190,7 +190,7 @@ impl Api {
             .map_err(|error| Problem::internal(&error))?;
         let availability = self.0.store.availability(module)?;
         let choice = self.0.store.lock(&mut tx, module).await?;
-        if availability.effective(choice) {
+        if availability.household_choice(choice) {
             let household = scope.household();
             tracing::warn!(%household, module, "module is on again; nothing purged");
             return Ok(None);
