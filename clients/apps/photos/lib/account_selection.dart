@@ -6,6 +6,8 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:stube_core/stube_core.dart';
 
+import 'sign_out_ledger.dart';
+
 /// Which account the app opens, and which server the person chose to follow but has not signed in
 /// to yet. Neither is a secret: this is a key and an origin.
 @immutable
@@ -19,6 +21,7 @@ class Selection {
     this.authenticatedAccounts = const {},
     this.revokedAccounts = const {},
     this.signOutFences = const {},
+    this.signOutAttempts = const {},
   });
 
   /// Nothing chosen: the app falls back to its default order.
@@ -39,7 +42,8 @@ class Selection {
       setEquals(other.suppressedAccounts, suppressedAccounts) &&
       setEquals(other.authenticatedAccounts, authenticatedAccounts) &&
       setEquals(other.revokedAccounts, revokedAccounts) &&
-      mapEquals(other.signOutFences, signOutFences);
+      mapEquals(other.signOutFences, signOutFences) &&
+      mapEquals(other.signOutAttempts, signOutAttempts);
 
   @override
   int get hashCode => Object.hash(
@@ -52,6 +56,10 @@ class Selection {
     Object.hashAll([
       for (final key in signOutFences.keys.toList()..sort())
         Object.hash(key, signOutFences[key]),
+    ]),
+    Object.hashAll([
+      for (final key in signOutAttempts.keys.toList()..sort())
+        Object.hash(key, signOutAttempts[key]),
     ]),
   );
 
@@ -70,6 +78,11 @@ class Selection {
   /// Latest sign-out attempt ID for each account, retained when another account replaces the
   /// single recovery marker so delayed authentication releases cannot outrun newer intent.
   final Map<String, String> signOutFences;
+
+  /// Every sign-out attempt still relevant, by attempt ID: the exact attempt, why it was begun,
+  /// how it ended and whether its import cleanup was acknowledged. An entry stays until nothing is
+  /// owed for it; a later attempt for the same account never replaces or erases an earlier one.
+  final Map<String, SignOutAttempt> signOutAttempts;
 }
 
 /// A durable, non-secret sign-out route. The origin is canonical and the key scopes it to one
@@ -118,7 +131,14 @@ class SignOutRecoveryAttempt {
   const SignOutRecoveryAttempt._({
     required this.marker,
     required this.previous,
+    required this.cause,
   });
+
+  /// Why this sign-out was begun; it travels with the attempt, never through the account key.
+  final SignOutCause cause;
+
+  /// The attempt's own identity.
+  String get attemptId => marker.attemptId!;
 
   /// The marker persisted for this sign-out attempt.
   final SignOutRecovery marker;
@@ -179,16 +199,28 @@ class SelectionUnavailable implements Exception {
   String toString() => 'SelectionUnavailable';
 }
 
+/// A genuine sign-in whose write did not happen, kept in this isolate until a later write of the
+/// same file takes it over (isolate-local: nothing here reaches another process).
 class _PendingAuthenticationRelease {
   const _PendingAuthenticationRelease(
     this.accountKey,
     this.intentFence,
-    this.observedRecovery,
-  );
+    this.observedRecovery, {
+    this.observedFailures = const {},
+    this.adopts = true,
+  });
 
   final String accountKey;
   final String? intentFence;
   final SignOutRecovery? observedRecovery;
+
+  /// The ids of the authentication failures the sign-in followed, exactly as observed when it
+  /// happened. Only these are released when the write is taken over, never the account's others.
+  final Set<String> observedFailures;
+
+  /// Whether the sign-in also adopts the account (releases its suppression); false when it only
+  /// owes the release of [observedFailures].
+  final bool adopts;
 }
 
 /// Whether [value] is a canonical origin: an http(s) address with a host and nothing after it,
@@ -240,7 +272,7 @@ Future<void> writeSelectionFile(File file, String contents) async {
 /// change is a function of the state when its turn comes, never of the state when it was asked
 /// for. The state in memory changes only after a write succeeded. A file that cannot be used
 /// reads as nothing chosen, and each cause is logged once as a code with no path or value in it.
-class AccountSelection {
+class AccountSelection implements ImportGateLedger {
   /// Creates the store over [file]; [log] takes a code and is called once per code. A test passes
   /// [writeFile] to make a write fail or to watch it, and [readFile] to make a read fail.
   AccountSelection(
@@ -249,13 +281,16 @@ class AccountSelection {
     Future<void> Function(File file, String contents)? writeFile,
     Future<String> Function(File file)? readFile,
     this.afterWrite,
-  }) : _log = log ?? ((code) => debugPrint('photos.selection:$code')),
+    @visibleForTesting String Function()? newAttemptId,
+  }) : _newId = newAttemptId,
+       _log = log ?? ((code) => debugPrint('photos.selection:$code')),
        _writeFile = writeFile ?? writeSelectionFile,
        _readFile = readFile ?? ((file) => file.readAsString());
 
   /// The selection file.
   final File file;
 
+  final String Function()? _newId;
   final void Function(String code) _log;
   final Future<void> Function(File file, String contents) _writeFile;
   final Future<String> Function(File file) _readFile;
@@ -271,6 +306,7 @@ class AccountSelection {
   var _loaded = false;
   Selection _current = Selection.none;
   Selection? _lastReadable;
+  var _ledgerDamaged = false;
 
   /// Reports whether a later change can safely preserve the stored choice.
   Future<bool> ensureReadable() => load().then((_) => _loaded);
@@ -335,6 +371,7 @@ class AccountSelection {
       return _lastReadable = _current = Selection.none;
     } on FormatException {
       _loaded = true;
+      _ledgerDamaged = true;
       _note('selection_invalid');
       return _lastReadable = _current = Selection.none;
     } on Object {
@@ -347,18 +384,33 @@ class AccountSelection {
     try {
       decoded = jsonDecode(text);
     } on FormatException {
+      _ledgerDamaged = true;
       _note('selection_invalid');
       return _lastReadable = _current = Selection.none;
     }
     if (decoded is! Map<String, dynamic>) {
+      _ledgerDamaged = true;
       _note('selection_invalid');
       return _lastReadable = _current = Selection.none;
     }
+    _ledgerDamaged = false;
     final recovery = _recovery(decoded['signOutRecovery']);
     final signOutFences = _signOutFences(decoded['signOutFences']);
     if (recovery?.attemptId case final attemptId?) {
       signOutFences.putIfAbsent(recovery!.accountKey, () => attemptId);
     }
+    // Every id the file names, once the whole file is read: nothing made up takes one of them.
+    // The marker's id counts even when its account already has a fence of another id.
+    final reserved = <String>{
+      _damagedEntry.attemptId,
+      ...signOutFences.values,
+      ?recovery?.attemptId,
+    };
+    final signOutAttempts = {
+      ..._attempts(decoded['signOutAttempts'], reserved: reserved),
+    };
+    _separateFences(signOutFences, signOutAttempts, recovery, reserved);
+    _recordLegacyMarker(signOutFences, signOutAttempts, recovery, reserved);
     return _lastReadable = _current = Selection(
       account: _field(decoded['account'], 'selection_account_invalid', (v) {
         return v.trim().isNotEmpty;
@@ -379,8 +431,152 @@ class AccountSelection {
         'selection_revoked_invalid',
       ),
       signOutFences: signOutFences,
+      signOutAttempts: signOutAttempts,
     );
   }
+
+  // An attempt id belongs to one account, and so does the fence that points at it: the ledger names
+  // an attempt by its id alone, so an entry of that id, or another account's fence of it, would let
+  // one account's entry or acknowledgement stand for the history of another. The app writes a fresh
+  // id per attempt, so only a file edited by hand or damaged breaks this. A fence is explained by
+  // an entry of the same account only (a wildcard entry speaks for every account). The account an
+  // id belongs to keeps it: the one an entry names, else (no entry, several holders) the one whose
+  // recovery marker carries it, else the first by key. Every other holder, and every holder of an
+  // id an entry of an unrelated account carries, gets an id of its own, made up from the old one
+  // and free of every id in use. The same file always reads the same.
+  void _separateFences(
+    Map<String, String> fences,
+    Map<String, SignOutAttempt> attempts,
+    SignOutRecovery? recovery,
+    Set<String> reserved,
+  ) {
+    final holders = <String, List<String>>{};
+    for (final e in fences.entries) {
+      (holders[e.value] ??= []).add(e.key);
+    }
+    var separated = false;
+    for (final id in holders.keys.toList()..sort()) {
+      final accounts = holders[id]!..sort();
+      final entry = attempts[id];
+      final String? owner;
+      if (entry == null) {
+        if (accounts.length < 2) continue;
+        owner =
+            recovery?.attemptId == id && accounts.contains(recovery!.accountKey)
+            ? recovery.accountKey
+            : accounts.first;
+      } else if (entry.accountKey == damagedLedgerAccount) {
+        continue;
+      } else {
+        owner = accounts.contains(entry.accountKey) ? entry.accountKey : null;
+      }
+      for (final account in accounts) {
+        if (account == owner) continue;
+        var name = 'fence-$id-$account';
+        for (var n = 2; reserved.contains(name); n++) {
+          name = 'fence-$id-$account#$n';
+        }
+        reserved.add(name);
+        fences[account] = name;
+        separated = true;
+      }
+    }
+    if (separated) _note('selection_sign_out_fences_shared');
+  }
+
+  // A recovery marker of an older build carries no attempt id, so no fence points at it and nothing
+  // in the ledger records it: it would read as clean, and the next attempt would replace it
+  // unrecorded. It is history that nothing explains, so it becomes an unresolved entry of unknown
+  // cause for its account, and the account's fence points at it (which also keeps it once it is
+  // settled, so that a file that still carries the marker does not bring it back). It is made up
+  // from the account alone, free of every id the file uses, so the same file reads the same.
+  void _recordLegacyMarker(
+    Map<String, String> fences,
+    Map<String, SignOutAttempt> attempts,
+    SignOutRecovery? recovery,
+    Set<String> reserved,
+  ) {
+    if (recovery == null ||
+        recovery.attemptId != null ||
+        fences.containsKey(recovery.accountKey)) {
+      return;
+    }
+    var name = 'marker-${recovery.accountKey}';
+    for (var n = 2; reserved.contains(name); n++) {
+      name = 'marker-${recovery.accountKey}#$n';
+    }
+    reserved.add(name);
+    fences[recovery.accountKey] = name;
+    attempts[name] = SignOutAttempt(
+      attemptId: name,
+      accountKey: recovery.accountKey,
+      server: recovery.server,
+    );
+  }
+
+  // The ledger of attempts. A value that cannot be read is never dropped: that would erase what
+  // an attempt owed. It stays as an unresolved entry of unknown cause.
+  Map<String, SignOutAttempt> _attempts(
+    Object? value, {
+    required Set<String> reserved,
+  }) {
+    if (value == null) return const {};
+    if (value is! List) {
+      _note('selection_sign_out_attempts_invalid');
+      return {_damagedEntry.attemptId: _damagedEntry};
+    }
+    final attempts = <String, SignOutAttempt>{};
+    // [reserved] holds every fence (the stored ones and the one the recovery marker gives) and grows
+    // with every id the file names, the conflicting ones included: nothing made up takes one, or it
+    // would stand for a fence.
+    // The accounts that two entries of one id, saying different things, name: for these the file
+    // has no entry to believe. Which one comes first in the file decides nothing.
+    final conflicts = <String, Set<String>>{};
+    for (var i = 0; i < value.length; i++) {
+      final attempt = SignOutAttempt.fromJson(value[i], position: i);
+      if (attempt.cause == null && attempt.accountKey == damagedLedgerAccount) {
+        _note('selection_sign_out_attempts_invalid');
+      }
+      reserved.add(attempt.attemptId);
+      final known = attempts[attempt.attemptId];
+      if (known == null) {
+        attempts[attempt.attemptId] = attempt;
+      } else if (known != attempt) {
+        (conflicts[attempt.attemptId] ??= {
+          known.accountKey,
+        }).add(attempt.accountKey);
+      }
+    }
+    if (conflicts.isNotEmpty) _note('selection_sign_out_attempts_invalid');
+    // In a fixed order (by id, then account), so that the ids made up do not depend on the order
+    // of the file. A name made of the id and the account can come out the same for different pairs
+    // (`a-b` and `c`, `a` and `b-c`) or be an id of the file: the next free variant is taken.
+    for (final id in conflicts.keys.toList()..sort()) {
+      attempts.remove(id);
+      for (final account in conflicts[id]!.toList()..sort()) {
+        // Unresolved history of unknown cause, one for each account named (every account when one
+        // of the entries does not say). It is written back as an entry of its own and settled as
+        // other unknown history is: by an acknowledgement, never by the order of the file.
+        var name = 'conflict-$id-$account';
+        for (var n = 2; reserved.contains(name); n++) {
+          name = 'conflict-$id-$account#$n';
+        }
+        reserved.add(name);
+        attempts[name] = SignOutAttempt(
+          attemptId: name,
+          accountKey: account,
+          server: '',
+        );
+      }
+    }
+    return attempts;
+  }
+
+  static const _damagedEntry = SignOutAttempt(
+    attemptId: 'damaged-ledger',
+    accountKey: damagedLedgerAccount,
+    server: '',
+  );
 
   Set<String> _suppressed(Object? value) {
     if (value == null) return const {};
@@ -482,6 +678,8 @@ class AccountSelection {
       value is String && value.isNotEmpty ? value : null;
 
   String _newAttemptId() {
+    final injected = _newId;
+    if (injected != null) return injected();
     final random = Random.secure();
     return [
       for (var i = 0; i < 16; i++)
@@ -518,6 +716,7 @@ class AccountSelection {
         authenticatedAccounts: s.authenticatedAccounts,
         revokedAccounts: s.revokedAccounts,
         signOutFences: s.signOutFences,
+        signOutAttempts: s.signOutAttempts,
       );
     });
   }
@@ -531,6 +730,11 @@ class AccountSelection {
     final lastReadable = _lastReadable;
     final intentFence = lastReadable?.signOutFences[accountKey];
     final observedRecovery = lastReadable?.signOutRecovery;
+    // The authentication failures this sign-in follows: the ones recorded before it, never one
+    // that began after. A sign-in that read nothing observed none, so it releases none.
+    final observedFailures = lastReadable == null
+        ? const <String>{}
+        : _failuresOf(lastReadable.signOutAttempts, accountKey);
     var pendingReleaseNeeded = false;
     await _change(
       (s) {
@@ -549,6 +753,11 @@ class AccountSelection {
             authenticatedAccounts: s.authenticatedAccounts,
             revokedAccounts: s.revokedAccounts,
             signOutFences: s.signOutFences,
+            signOutAttempts: _released(
+              s.signOutAttempts,
+              accountKey,
+              observedFailures,
+            ),
           );
         }
         final suppressed = {...s.suppressedAccounts};
@@ -576,26 +785,48 @@ class AccountSelection {
           authenticatedAccounts: authenticated,
           revokedAccounts: revoked,
           signOutFences: s.signOutFences,
+          signOutAttempts: _released(
+            s.signOutAttempts,
+            accountKey,
+            observedFailures,
+          ),
         );
       },
-      onPersistenceFailure: (_) {
-        if (pendingReleaseNeeded) {
+      onPersistenceFailure: (latest) {
+        // What this sign-in released in the state it read, kept as the ids themselves.
+        final failures = _releasing(
+          latest.signOutAttempts,
+          accountKey,
+          observedFailures,
+        );
+        if (pendingReleaseNeeded || failures.isNotEmpty) {
           _rememberAuthenticationRelease(
             accountKey,
             intentFence,
             observedRecovery,
+            failures: failures,
+            adopts: pendingReleaseNeeded,
           );
         }
       },
       onReadFailure: () {
-        if (lastReadable != null &&
-            (lastReadable.suppressedAccounts.contains(accountKey) ||
-                lastReadable.revokedAccounts.contains(accountKey) ||
-                lastReadable.signOutRecovery?.accountKey == accountKey)) {
+        if (lastReadable == null) return;
+        final adopts =
+            lastReadable.suppressedAccounts.contains(accountKey) ||
+            lastReadable.revokedAccounts.contains(accountKey) ||
+            lastReadable.signOutRecovery?.accountKey == accountKey;
+        final failures = _releasing(
+          lastReadable.signOutAttempts,
+          accountKey,
+          observedFailures,
+        );
+        if (adopts || failures.isNotEmpty) {
           _rememberAuthenticationRelease(
             accountKey,
             intentFence,
             observedRecovery,
+            failures: failures,
+            adopts: adopts,
           );
         }
       },
@@ -644,6 +875,11 @@ class AccountSelection {
               authenticatedAccounts: current.authenticatedAccounts,
               revokedAccounts: revoked,
               signOutFences: current.signOutFences,
+              signOutAttempts: _ledgerAfter(
+                current,
+                attempt,
+                SignOutAttemptOutcome.partial,
+              ),
             ),
             current,
           );
@@ -652,7 +888,6 @@ class AccountSelection {
               next.suppressedAccounts.contains(key);
           if (next == current) return (shouldSuppress, null);
           final written = await _persist(next);
-          _current = next;
           _consumePendingAuthenticationReleases();
           return (shouldSuppress, written);
         });
@@ -676,6 +911,7 @@ class AccountSelection {
         authenticatedAccounts: s.authenticatedAccounts,
         revokedAccounts: s.revokedAccounts,
         signOutFences: s.signOutFences,
+        signOutAttempts: s.signOutAttempts,
       ),
     );
   }
@@ -689,14 +925,19 @@ class AccountSelection {
       authenticatedAccounts: s.authenticatedAccounts,
       revokedAccounts: s.revokedAccounts,
       signOutFences: s.signOutFences,
+      signOutAttempts: s.signOutAttempts,
     ),
   );
 
   /// Persists the chooser before any irreversible sign-out work starts.
+  ///
+  /// The attempt is recorded in the ledger in this same write, bound to its own ID, [cause] and
+  /// account, with the outcome "begun". Nothing else is written to the ledger here.
   Future<SignOutRecoveryAttempt> beginSignOut(
     String accountKey,
-    String server,
-  ) async {
+    String server, {
+    SignOutCause cause = SignOutCause.explicit,
+  }) async {
     if (accountKey.trim().isEmpty || !isCanonicalOrigin(server)) {
       throw ArgumentError('A valid account and origin are needed.');
     }
@@ -714,17 +955,38 @@ class AccountSelection {
         suppressed.add(prior.accountKey);
       }
       final authenticated = {...s.authenticatedAccounts}..remove(accountKey);
+      final fences = {...s.signOutFences, accountKey: marker.attemptId!};
+      // The fence this attempt overwrites, when an older file left no entry behind it.
+      final history = <String, SignOutAttempt>{};
+      final legacy = _legacyHistory(s, accountKey);
+      if (legacy != null) {
+        history[legacy.attemptId] = legacy;
+      }
       return Selection(
         account: s.account,
         pendingServer: s.pendingServer,
         suppressedAccounts: suppressed,
         authenticatedAccounts: authenticated,
         revokedAccounts: s.revokedAccounts,
-        signOutFences: {...s.signOutFences, accountKey: marker.attemptId!},
+        signOutFences: fences,
+        signOutAttempts: _pruned({
+          ...s.signOutAttempts,
+          ...history,
+          marker.attemptId!: SignOutAttempt(
+            attemptId: marker.attemptId!,
+            accountKey: accountKey,
+            server: server,
+            cause: cause,
+          ),
+        }, fences),
         signOutRecovery: marker,
       );
     }, invalidatesAuthenticationFor: accountKey);
-    return SignOutRecoveryAttempt._(marker: marker, previous: previous);
+    return SignOutRecoveryAttempt._(
+      marker: marker,
+      previous: previous,
+      cause: cause,
+    );
   }
 
   /// Restores the prior recovery marker only while [attempt]'s marker is still current.
@@ -737,23 +999,33 @@ class AccountSelection {
       final (restored, written) = await _withFileLock(() async {
         final current = await _read();
         if (!_loaded) throw const SelectionUnavailable();
-        if (current.signOutRecovery != attempt.marker) {
-          return (false, null);
-        }
+        // The attempt itself is rolled back whoever owns the marker now: nothing is owed for it.
+        // Every other entry (an explicit cleanup still owed, an authentication failure) stays
+        // exactly as it is, except for the releases this write takes over: the ledger written is
+        // the one they produced, never the one read before them.
         final effective = _withPendingAuthenticationReleases(current, current);
+        final ledger = _ledgerAfter(
+          effective,
+          attempt,
+          SignOutAttemptOutcome.rolledBack,
+        );
+        final owns = current.signOutRecovery == attempt.marker;
         final next = Selection(
           account: effective.account,
           pendingServer: effective.pendingServer,
-          signOutRecovery: _restoredMarker(attempt.previous, effective),
+          signOutRecovery: owns
+              ? _restoredMarker(attempt.previous, effective)
+              : effective.signOutRecovery,
           suppressedAccounts: effective.suppressedAccounts,
           authenticatedAccounts: effective.authenticatedAccounts,
           revokedAccounts: effective.revokedAccounts,
           signOutFences: effective.signOutFences,
+          signOutAttempts: ledger,
         );
+        if (!owns && next == current) return (false, null);
         final contents = await _persist(next);
-        _current = next;
         _consumePendingAuthenticationReleases();
-        return (true, contents);
+        return (owns, contents);
       });
       if (written != null) await afterWrite?.call(file, written);
       return restored;
@@ -779,17 +1051,29 @@ class AccountSelection {
     );
   }
 
-  /// Updates the outcome only while [attempt] still owns the durable marker.
+  /// Updates the outcome of [attempt]. The marker changes only while [attempt] still owns it; the
+  /// attempt's own ledger entry gets its outcome whoever owns the marker, in the same write.
+  ///
+  /// [importCleaned] says the import cleanup of an explicit sign-out finished clean (the whole
+  /// import folder of the account was removed): it acknowledges that attempt and the earlier
+  /// open entries of the account, which that cleanup also settled.
   Future<bool> updateSignOutStatus(
     SignOutRecoveryAttempt attempt,
-    SignOutRecoveryStatus status,
-  ) => _enqueue(() async {
+    SignOutRecoveryStatus status, {
+    bool importCleaned = false,
+    Set<String> covered = const {},
+  }) => _enqueue(() async {
     final (updated, contents) = await _withFileLock(() async {
       final current = await _read();
       if (!_loaded) throw const SelectionUnavailable();
-      if (!_sameSignOutAttempt(current.signOutRecovery, attempt.marker)) {
-        return (false, null);
-      }
+      final owns = _sameSignOutAttempt(current.signOutRecovery, attempt.marker);
+      final ledger = _ledgerAfter(
+        current,
+        attempt,
+        _outcomeOf(status),
+        importCleaned: importCleaned,
+        covered: covered,
+      );
       final next = _withPendingAuthenticationReleases(
         Selection(
           account: current.account,
@@ -798,19 +1082,22 @@ class AccountSelection {
           authenticatedAccounts: current.authenticatedAccounts,
           revokedAccounts: current.revokedAccounts,
           signOutFences: current.signOutFences,
-          signOutRecovery: SignOutRecovery(
-            accountKey: attempt.marker.accountKey,
-            server: attempt.marker.server,
-            status: status,
-            attemptId: attempt.marker.attemptId,
-          ),
+          signOutAttempts: ledger,
+          signOutRecovery: owns
+              ? SignOutRecovery(
+                  accountKey: attempt.marker.accountKey,
+                  server: attempt.marker.server,
+                  status: status,
+                  attemptId: attempt.marker.attemptId,
+                )
+              : current.signOutRecovery,
         ),
         current,
       );
+      if (!owns && next == current) return (false, null);
       final written = await _persist(next);
-      _current = next;
       _consumePendingAuthenticationReleases();
-      return (true, written);
+      return (owns, written);
     });
     if (contents != null) await afterWrite?.call(file, contents);
     return updated;
@@ -825,8 +1112,228 @@ class AccountSelection {
       authenticatedAccounts: s.authenticatedAccounts,
       revokedAccounts: s.revokedAccounts,
       signOutFences: s.signOutFences,
+      signOutAttempts: s.signOutAttempts,
     ),
   );
+
+  /// The ids of the entries nothing has settled yet for [accountKey], read from the file now: what
+  /// a cleanup that starts now would cover (the snapshot it hands to [updateSignOutStatus]).
+  Future<Set<String>> openEntries(String accountKey) async {
+    final s = await load();
+    if (!_loaded) throw const SelectionUnavailable();
+    return _openIds(s, accountKey);
+  }
+
+  // What is open for [accountKey] in [s]: the same answer for [openEntries] and [read]. A file
+  // that could not be read as a whole owes the wildcard entry to every account until it is written.
+  Set<String> _openIds(Selection s, String accountKey) {
+    if (_ledgerDamaged && !s.signOutAttempts.containsKey('damaged-ledger')) {
+      return {_damagedEntry.attemptId};
+    }
+    return {
+      for (final a in _attemptsOf(s, accountKey))
+        if (a.concerns(accountKey) && !a.resolvedFor(accountKey)) a.attemptId,
+    };
+  }
+
+  /// The ledger entry of [attemptId] as last read or written; null when there is none.
+  SignOutAttempt? attemptOf(String attemptId) =>
+      _current.signOutAttempts[attemptId];
+
+  @override
+  Future<ImportGateRead> read(
+    String accountKey, {
+    required bool hasData,
+  }) async {
+    final s = await load();
+    if (!_loaded) throw const SelectionUnavailable();
+    if (_ledgerDamaged && !s.signOutAttempts.containsKey('damaged-ledger')) {
+      // The file could not be read as a whole: what it owed is unknown, for every account.
+      return ImportGateRead(
+        hasData ? ImportGate.ambiguous : ImportGate.settle,
+        _openIds(s, accountKey),
+      );
+    }
+    return ImportGateRead(
+      evaluateImportGate(
+        accountKey,
+        _attemptsOf(s, accountKey),
+        hasData: hasData,
+      ),
+      _openIds(s, accountKey),
+    );
+  }
+
+  // The entries that speak for [accountKey], plus its history that no entry explains: a fence of
+  // an older file with no attempt behind it is an unresolved attempt of unknown cause.
+  List<SignOutAttempt> _attemptsOf(Selection s, String accountKey) {
+    final attempts = [
+      for (final a in s.signOutAttempts.values)
+        if (a.concerns(accountKey)) a,
+    ];
+    if (_legacyHistory(s, accountKey) case final legacy?) attempts.add(legacy);
+    return attempts;
+  }
+
+  // The history of [accountKey] that no entry explains: the fence of an older file with no attempt
+  // behind it. It is the one slot the next attempt overwrites, so that attempt first writes it
+  // down as an entry of its own (at most one per account: afterwards an entry explains the fence).
+  SignOutAttempt? _legacyHistory(Selection s, String accountKey) {
+    final fence = s.signOutFences[accountKey];
+    if (fence == null) return null;
+    // Explained by an entry of this account (or the wildcard) only, never by another's of that id.
+    if (s.signOutAttempts[fence]?.concerns(accountKey) ?? false) return null;
+    return SignOutAttempt(
+      attemptId: fence,
+      accountKey: accountKey,
+      server: s.signOutRecovery?.accountKey == accountKey
+          ? s.signOutRecovery!.server
+          : '',
+    );
+  }
+
+  @override
+  Future<void> acknowledge(String accountKey, Set<String> attemptIds) =>
+      _change(
+        (s) => Selection(
+          account: s.account,
+          pendingServer: s.pendingServer,
+          signOutRecovery: s.signOutRecovery,
+          suppressedAccounts: s.suppressedAccounts,
+          authenticatedAccounts: s.authenticatedAccounts,
+          revokedAccounts: s.revokedAccounts,
+          signOutFences: s.signOutFences,
+          signOutAttempts: _pruned({
+            ...s.signOutAttempts,
+            if (_ledgerDamaged) _damagedEntry.attemptId: _damagedEntry,
+            for (final a in [
+              ..._attemptsOf(s, accountKey),
+              if (_ledgerDamaged) _damagedEntry,
+            ])
+              if (attemptIds.contains(a.attemptId))
+                a.attemptId: _resolvedFor(a, accountKey),
+          }, s.signOutFences),
+        ),
+      );
+
+  /// Drops what nothing is owed for any more, except the entry a fence still points at (the
+  /// latest attempt of an account), so that history cannot be mistaken for an older file's.
+  Map<String, SignOutAttempt> _pruned(
+    Map<String, SignOutAttempt> attempts,
+    Map<String, String> fences,
+  ) {
+    final kept = fences.values.toSet();
+    return {
+      for (final e in attempts.entries)
+        if (kept.contains(e.key) || !e.value.resolvedFor(e.value.accountKey))
+          e.key: e.value,
+    };
+  }
+
+  // The ids of the account's authentication failures that are not yet released.
+  Set<String> _failuresOf(Map<String, SignOutAttempt> attempts, String key) => {
+    for (final a in attempts.values)
+      if (a.accountKey == key &&
+          a.cause == SignOutCause.authFailure &&
+          !a.resolvedFor(key))
+        a.attemptId,
+  };
+
+  // The failures a sign-in of [accountKey] releases: the open ones it observed ([observed]).
+  Set<String> _releasing(
+    Map<String, SignOutAttempt> attempts,
+    String accountKey,
+    Set<String> observed,
+  ) => _failuresOf(attempts, accountKey).intersection(observed);
+
+  /// A genuine new sign-in of [accountKey] releases the authentication failures it follows
+  /// ([observed]) and nothing else: an explicit cleanup stays owed.
+  Map<String, SignOutAttempt> _released(
+    Map<String, SignOutAttempt> attempts,
+    String accountKey,
+    Set<String> observed,
+  ) {
+    final releasing = _releasing(attempts, accountKey, observed);
+    if (releasing.isEmpty) return attempts;
+    return {
+      for (final e in attempts.entries)
+        e.key: releasing.contains(e.key)
+            ? e.value.copyWith(acknowledged: true)
+            : e.value,
+    };
+  }
+
+  SignOutAttempt _resolvedFor(SignOutAttempt a, String accountKey) =>
+      a.accountKey == damagedLedgerAccount
+      ? a.copyWith(
+          acknowledgedAccounts: {...a.acknowledgedAccounts, accountKey},
+        )
+      : a.copyWith(acknowledged: true);
+
+  /// The ledger after [attempt] ended as [outcome]: its own entry only, except that a clean
+  /// import cleanup of an explicit one ([importCleaned]) also settles the account's earlier open
+  /// entries (it removed the whole import folder, after every one of them was recorded).
+  Map<String, SignOutAttempt> _ledgerAfter(
+    Selection s,
+    SignOutRecoveryAttempt attempt,
+    SignOutAttemptOutcome outcome, {
+    bool importCleaned = false,
+    Set<String> covered = const {},
+  }) {
+    final key = attempt.marker.accountKey;
+    final attempts = {...s.signOutAttempts};
+    // An attempt the ledger no longer holds and the account's fence no longer points at was
+    // settled and pruned while a newer one began: a late write of it brings nothing back. (Bounded:
+    // it needs no record of what was pruned, only the entries and the fence that exist now.)
+    if (!attempts.containsKey(attempt.attemptId) &&
+        s.signOutFences[key] != attempt.attemptId) {
+      return _pruned(attempts, s.signOutFences);
+    }
+    // A rollback only undoes an attempt that recorded nothing: a recorded outcome (the server
+    // revoked it, the secret is gone) is never turned back into "nothing happened".
+    final recorded = attempts[attempt.attemptId];
+    if (outcome == SignOutAttemptOutcome.rolledBack &&
+        recorded != null &&
+        recorded.outcome != SignOutAttemptOutcome.begun) {
+      return _pruned(attempts, s.signOutFences);
+    }
+    attempts[attempt.attemptId] =
+        (attempts[attempt.attemptId] ??
+                SignOutAttempt(
+                  attemptId: attempt.attemptId,
+                  accountKey: key,
+                  server: attempt.marker.server,
+                  cause: attempt.cause,
+                ))
+            .copyWith(outcome: outcome);
+    if (importCleaned && attempt.cause == SignOutCause.explicit) {
+      // Exactly what the cleanup covered: this attempt and the entries its hook listed when the
+      // cleanup began (its snapshot, [covered]). Nothing is inferred from the order of the
+      // entries, which the file keeps by id and not by time. An attempt that began after the
+      // snapshot, whatever it is, was not covered and stays exactly as it is. The state [s] is
+      // the one read under the file lock.
+      final known = {for (final a in _attemptsOf(s, key)) a.attemptId: a};
+      for (final id in {attempt.attemptId, ...covered}) {
+        final a = attempts[id] ?? known[id];
+        if (a != null && a.concerns(key) && !a.resolvedFor(key)) {
+          attempts[id] = _resolvedFor(a, key);
+        }
+      }
+    }
+    return _pruned(attempts, s.signOutFences);
+  }
+
+  SignOutAttemptOutcome _outcomeOf(SignOutRecoveryStatus status) =>
+      switch (status) {
+        SignOutRecoveryStatus.completed ||
+        SignOutRecoveryStatus.revocationUnconfirmed ||
+        SignOutRecoveryStatus.record ||
+        SignOutRecoveryStatus.cache => SignOutAttemptOutcome.completed,
+        SignOutRecoveryStatus.pending => SignOutAttemptOutcome.begun,
+        SignOutRecoveryStatus.secret ||
+        SignOutRecoveryStatus.revokedSecret ||
+        SignOutRecoveryStatus.interrupted => SignOutAttemptOutcome.partial,
+      };
 
   /// Applies [transform] to the state when its turn comes, loading the file first when it has not
   /// been read yet, and writes the result.
@@ -855,7 +1362,6 @@ class AccountSelection {
           onPersistenceFailure?.call(latest);
           rethrow;
         }
-        _current = next;
         _consumePendingAuthenticationReleases();
       });
       await afterWrite?.call(file, contents);
@@ -873,9 +1379,18 @@ class AccountSelection {
     final authenticated = {...selection.authenticatedAccounts};
     final revoked = {...selection.revokedAccounts};
     var recovery = selection.signOutRecovery;
+    var attempts = selection.signOutAttempts;
     for (final entry in pending.values.expand((candidates) => candidates)) {
       final key = entry.accountKey;
+      // The failures the sign-in observed, by their ids and only those: a failure of the account
+      // that began after it, an explicit cleanup and every other account stay as they are. This
+      // waits for neither the fence nor the attempt that is beginning: the ids are the evidence
+      // that the sign-in followed them.
+      attempts = _released(attempts, key, entry.observedFailures);
+      // Adopting the account and lifting its suppression is another matter: an attempt that
+      // begins for the account blocks it, and the sign-in is no longer the latest word.
       if (key == invalidatesAuthenticationFor ||
+          !entry.adopts ||
           !_releaseIsCurrent(entry, latest)) {
         continue;
       }
@@ -896,26 +1411,45 @@ class AccountSelection {
       authenticatedAccounts: authenticated,
       revokedAccounts: revoked,
       signOutFences: selection.signOutFences,
+      signOutAttempts: attempts,
     );
   }
 
   void _rememberAuthenticationRelease(
     String accountKey,
     String? intentFence,
-    SignOutRecovery? observedRecovery,
-  ) {
+    SignOutRecovery? observedRecovery, {
+    Set<String> failures = const {},
+    bool adopts = true,
+  }) {
     final path = file.absolute.path;
     final candidates =
         ((_pendingAuthenticationReleases[path] ??= {})[accountKey] ??= []);
-    if (candidates.any(
+    final same = candidates.indexWhere(
       (candidate) =>
           candidate.intentFence == intentFence &&
           _sameSignOutAttempt(candidate.observedRecovery, observedRecovery),
-    )) {
+    );
+    if (same >= 0) {
+      // The same sign-in seen again: what it observed is kept, nothing it did not observe is added.
+      final known = candidates[same];
+      candidates[same] = _PendingAuthenticationRelease(
+        accountKey,
+        intentFence,
+        observedRecovery,
+        observedFailures: {...known.observedFailures, ...failures},
+        adopts: known.adopts || adopts,
+      );
       return;
     }
     candidates.add(
-      _PendingAuthenticationRelease(accountKey, intentFence, observedRecovery),
+      _PendingAuthenticationRelease(
+        accountKey,
+        intentFence,
+        observedRecovery,
+        observedFailures: failures,
+        adopts: adopts,
+      ),
     );
   }
 
@@ -967,6 +1501,23 @@ class AccountSelection {
 
   Future<String> _persist(Selection selection) async {
     try {
+      // A file that could not be read as a whole leaves its ledger unknown: that is written down
+      // (for every account, acknowledged one account at a time) and never forgotten by a write.
+      final attempts = {...selection.signOutAttempts};
+      var published = selection;
+      if (_ledgerDamaged && !attempts.containsKey(_damagedEntry.attemptId)) {
+        attempts[_damagedEntry.attemptId] = _damagedEntry;
+        published = Selection(
+          account: selection.account,
+          pendingServer: selection.pendingServer,
+          signOutRecovery: selection.signOutRecovery,
+          suppressedAccounts: selection.suppressedAccounts,
+          authenticatedAccounts: selection.authenticatedAccounts,
+          revokedAccounts: selection.revokedAccounts,
+          signOutFences: selection.signOutFences,
+          signOutAttempts: attempts,
+        );
+      }
       final contents = <String, Object?>{
         'account': selection.account,
         'pendingServer': selection.pendingServer,
@@ -989,10 +1540,17 @@ class AccountSelection {
             for (final key in selection.signOutFences.keys.toList()..sort())
               key: selection.signOutFences[key],
           },
+        if (attempts.isNotEmpty)
+          'signOutAttempts': [
+            for (final id in attempts.keys.toList()..sort())
+              attempts[id]!.toJson(),
+          ],
       };
       final encoded = jsonEncode(contents);
       await _writeFile(file, encoded);
-      _lastReadable = selection;
+      // What was written is what is published, for the next read and for [attemptOf] alike.
+      _ledgerDamaged = false;
+      _lastReadable = _current = published;
       return encoded;
     } on Object {
       throw const SelectionWriteException();

@@ -32,6 +32,7 @@ import 'import/share_sheet.dart' show ShareAccount, ShareIdentity;
 import 'photos_backup_composition.dart';
 import 'photos_backup_onboarding.dart';
 import 'photos_backup_page.dart';
+import 'sign_out_ledger.dart' show SignOutCause;
 import 'signed_in_screen.dart';
 
 /// What Photos asks the server for when it signs in: its own claimed callback and the scopes of
@@ -2778,6 +2779,9 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       attempt = await store.beginSignOut(
         session.record.accountKey,
         canonicalOrigin(session.record.server).toString(),
+        cause: authenticationFailure
+            ? SignOutCause.authFailure
+            : SignOutCause.explicit,
       );
     } on Object {
       _show(
