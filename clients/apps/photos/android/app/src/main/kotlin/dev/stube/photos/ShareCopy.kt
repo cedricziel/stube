@@ -280,7 +280,7 @@ class ShareCopy(
                 val done = when (val waited = worker.read(limits.readMs, track)) {
                     // Ended by a cancel or a finish: the read may still be in the provider.
                     ReadWorker.Waited.Abandoned -> {
-                        track.timedOut()
+                        track.cancelled()
                         return ItemOutcome.Cancelled(index)
                     }
                     ReadWorker.Waited.TimedOut -> {
@@ -422,7 +422,7 @@ class ShareCopy(
             val result = when (val waited = call.awaitFor(limits.openMs)) {
                 OpenCall.Waited.Abandoned -> {
                     // Cancelled while the provider may still hold the call: its place stays taken.
-                    track.timedOut()
+                    track.cancelled()
                     return Opened.Stopped
                 }
                 OpenCall.Waited.TimedOut -> {
