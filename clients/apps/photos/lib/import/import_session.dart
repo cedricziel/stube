@@ -12,9 +12,9 @@ import '../backup/backup_policy.dart' show DeviceConditions;
 import 'album_guard.dart' show AlbumList;
 import 'albums_adapter.dart' show SdkAlbums;
 import 'import_composition.dart';
+import 'import_gate.dart';
 import 'import_queue.dart';
 import 'import_queue_file.dart';
-import 'import_sign_out.dart';
 import 'import_sign_out_intent.dart';
 import 'send_conditions_cache.dart';
 import 'share_eligibility.dart';
@@ -63,6 +63,7 @@ final class ImportSession {
     required this._conditions,
     required this._freeSpace,
     required this._onAuthenticationFailure,
+    required this._ledger,
     this._photosModuleOn,
     OpenImportWriter? openWriter,
     this._clock,
@@ -94,6 +95,7 @@ final class ImportSession {
   final Future<DeviceConditions> Function() _conditions;
   final Future<int> Function(Directory directory) _freeSpace;
   final Future<void> Function(AccountSession session) _onAuthenticationFailure;
+  final ImportGateLedger _ledger;
   final bool Function(AccountSession session)? _photosModuleOn;
   final OpenImportWriter _openWriter;
   final Duration Function()? _clock;
@@ -207,9 +209,10 @@ final class ImportSession {
     if (started == null || started.scope != scope) return null;
     await _earlierEnded();
     if (_over(started)) return null;
-    // A sign-out of this account that is not finished is finished first; while it is not, the
-    // queue is not opened and nothing is staged for it.
-    if (!await _signOutFinished()) return null;
+    // What the sign-out ledger leaves open for this account is settled first (an explicit
+    // sign-out's cleanup, then its acknowledgement); while the gate is not clean the queue is
+    // not opened, nothing is staged and nothing is sent. A kept or unknown history deletes nothing.
+    if (!await _gateOpen()) return null;
     if (_over(started)) return null;
     final folder = Directory('${durable.path}/$importQueueFolderName');
     final cache = SendConditionsCache(
@@ -330,15 +333,16 @@ final class ImportSession {
     }
   }
 
-  // Whether the account has no unfinished sign-out cleanup, after trying to finish one.
-  Future<bool> _signOutFinished() async {
-    if (!importSignOutPending(durable)) return true;
-    try {
-      await ImportSignOut(durable: durable, scope: scope).finishOwed();
-    } on Object {
-      // Still pending below.
-    }
-    return !importSignOutPending(durable);
+  // Whether the ledger lets the account's import open, after settling what it can settle (see
+  // [settleImportGate]). A marker the ledger does not explain also keeps the gate shut.
+  Future<bool> _gateOpen() async {
+    final gate = await settleImportGate(
+      durable: durable,
+      scope: scope,
+      accountKey: session.record.accountKey,
+      ledger: _ledger,
+    );
+    return gate == ImportGate.clean && !importSignOutPending(durable);
   }
 
   /// The caller's own albums as the confirmation sheet lists them, over this

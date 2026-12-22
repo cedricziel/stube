@@ -18,6 +18,7 @@ import 'backup/ledger_file.dart' show openExistingBackupLedger;
 import 'backup/staging_space.dart' show freeBytesOf;
 import 'import/import_binding.dart';
 import 'import/import_composition.dart' show ImportSessionStamp;
+import 'import/import_gate.dart';
 import 'import/import_queue_file.dart';
 import 'import/import_queue_holder.dart';
 import 'import/import_queue_screen.dart';
@@ -32,6 +33,8 @@ import 'import/share_sheet.dart' show ShareAccount, ShareIdentity;
 import 'photos_backup_composition.dart';
 import 'photos_backup_onboarding.dart';
 import 'photos_backup_page.dart';
+import 'sign_out_import_hook.dart';
+import 'sign_out_ledger.dart';
 import 'signed_in_screen.dart';
 
 /// What Photos asks the server for when it signs in: its own claimed callback and the scopes of
@@ -228,6 +231,7 @@ class AppRoot extends StatefulWidget {
     this.selectionWrite,
     this.selectionRead,
     this.selectionAfterWrite,
+    this.signOutRuns,
     this.storedServerGone,
     this.now,
     this.sendCopy,
@@ -280,6 +284,9 @@ class AppRoot extends StatefulWidget {
   /// Runs after a selection write has released its cross-instance transaction lock.
   @visibleForTesting
   final Future<void> Function(File file, String contents)? selectionAfterWrite;
+
+  /// The sign-out runs the hook looks up; the state makes its own when null.
+  final SignOutRuns? signOutRuns;
 
   /// Whether the saved server at an origin should read as gone, for a test; the registry's own
   /// list when null.
@@ -586,6 +593,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       conditions: setup.conditions ?? deviceConditionsFrom(),
       freeSpace: setup.freeSpace ?? (dir) => freeBytesOf(dir)(),
       onAuthenticationFailure: _authenticationFailure,
+      ledger: services.selection,
       photosModuleOn: setup.photosModuleOn,
       openWriter: setup.openWriter,
       clock: setup.clock,
@@ -1057,22 +1065,38 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     AccountDirectories directories,
     AccountRecord account,
   ) async {
-    final live = _shareImport;
-    if (live != null && live.session.record.accountKey == account.accountKey) {
-      try {
-        await _endShareImportNow();
-      } on Object {
-        // The fence below does not depend on the run having stopped cleanly.
+    // Bound to the very record the SDK hands the hook (the session being signed out), never to
+    // the account key: a newer session or attempt of the same account is not this one.
+    Future<void> stopImport() async {
+      final live = _shareImport;
+      if (live != null && identical(live.session.record, account)) {
+        try {
+          await _endShareImportNow();
+        } on Object {
+          // The fence below does not depend on the run having stopped cleanly.
+        }
       }
+      if (identical(_importsSession?.record, account)) _dropImports();
     }
-    if (_importsSession?.record.accountKey == account.accountKey) {
-      _dropImports();
-    }
-    await ImportSignOut(
+
+    final hook = _signOutImportHook;
+    if (hook == null) return stopImport();
+    return hook.cleanup(
+      account: account,
       durable: directories.durableFor(account.server, account.accountId),
       scope: backupScopeFor(account.server, account.accountId),
-    ).run();
+      stopImport: stopImport,
+    );
   }
+
+  SignOutImportHook? get _signOutImportHook {
+    final services = _services;
+    return services == null
+        ? null
+        : SignOutImportHook(runs: _signOutRuns, selection: services.selection);
+  }
+
+  late final SignOutRuns _signOutRuns = widget.signOutRuns ?? SignOutRuns();
 
   // The session whose owed sign-out cleanup was looked at, so it is looked at once.
   AccountSession? _owedLookedAt;
@@ -1094,16 +1118,33 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     final services = _services;
     if (services == null) return Future<void>.value();
     if (identical(_owedPassFor, session)) return _owedPass;
-    _owedPassFor = session;
     final record = session.record;
-    final signOut = ImportSignOut(
-      durable: services.directories.durableFor(record.server, record.accountId),
-      scope: backupScopeFor(record.server, record.accountId),
+    final durable = services.directories.durableFor(
+      record.server,
+      record.accountId,
     );
-    return _owedPass = signOut.finishOwed().then<void>(
-      (_) {},
-      onError: (Object _) {},
-    );
+    // An account with nothing of an import on disk owes nothing to clean and is not looked at: the
+    // gate that stands in front of every new import reads the ledger itself when work arrives.
+    if (!importFolderHasData(durable)) return Future<void>.value();
+    _owedPassFor = session;
+    return _owedPass =
+        settleImportGate(
+          durable: durable,
+          scope: backupScopeFor(record.server, record.accountId),
+          accountKey: record.accountKey,
+          ledger: services.selection,
+        ).then<void>(
+          (gate) {
+            // A gate that is not clean (the ledger could not be read, a sign-in is awaited) is asked
+            // again the next time, never remembered as settled.
+            if (gate != ImportGate.clean && identical(_owedPassFor, session)) {
+              _owedPassFor = null;
+            }
+          },
+          onError: (Object _) {
+            if (identical(_owedPassFor, session)) _owedPassFor = null;
+          },
+        );
   }
 
   /// The servers and sessions over a granted folder.
@@ -1976,6 +2017,12 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
               'time.',
         ),
       );
+    } else if (reauthenticated) {
+      // A genuine new sign-in may have released an authentication failure that kept this
+      // account's import work waiting: the gate is asked again, and the work resumes only if it
+      // is clean and every ordinary condition of a resume holds.
+      _owedPassFor = null;
+      _resumeConfirmedImport(_currentShareImport());
     }
   }
 
@@ -2778,6 +2825,9 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       attempt = await store.beginSignOut(
         session.record.accountKey,
         canonicalOrigin(session.record.server).toString(),
+        cause: authenticationFailure
+            ? SignOutCause.authFailure
+            : SignOutCause.explicit,
       );
     } on Object {
       _show(
@@ -2813,6 +2863,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     final serverConfirmedRevocation = session.tokens.serverConfirmedRevocation;
     SignOutRecoveryStatus? recoveryStatus;
     String? recoveryNotice;
+    final run = SignOutRun(session, attempt);
+    _signOutRuns.register(run);
     try {
       final outcome = await _services!.sessions.signOut(session);
       if (outcome is AccountSignOutBlocked) {
@@ -2893,7 +2945,12 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           }
         } else {
           try {
-            await store.updateSignOutStatus(attempt, recoveryStatus);
+            await store.updateSignOutStatus(
+              attempt,
+              recoveryStatus,
+              importCleaned: run.importCleaned,
+              covered: run.covered,
+            );
           } on Object {
             // The original durable pending marker still prevents automatic fallback.
             outcomeSaved = false;
@@ -2907,11 +2964,17 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       recoveryStatus = SignOutRecoveryStatus.interrupted;
       recoveryNotice = 'Sign-out may not have finished. Choose an account to open or sign in again.';
       try {
-        await store.updateSignOutStatus(attempt, recoveryStatus);
+        await store.updateSignOutStatus(
+          attempt,
+          recoveryStatus,
+          importCleaned: run.importCleaned,
+          covered: run.covered,
+        );
       } on Object {
         // The pre-cleanup marker is still durable.
       }
     } finally {
+      _signOutRuns.finish(run);
       _setSaving(false);
     }
     if (recoveryStatus != null) _unbindDiscovery(session);

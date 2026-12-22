@@ -151,6 +151,8 @@ Future<(AccountSession, Directory)> compSession(
   String originText = 'https://home.example',
   String accountId = 'ada',
   String token = compToken,
+  Duration lockTimeout = const Duration(seconds: 40),
+  Duration expiresIn = const Duration(hours: 1),
 }) async {
   final dir = await Directory.systemTemp.createTemp('composition');
   final origin = Uri.parse(originText);
@@ -162,12 +164,13 @@ Future<(AccountSession, Directory)> compSession(
     clientId: 'stube-app-photos',
     lockDirectory: dir,
     httpClient: MockClient(refresh),
+    lockTimeout: lockTimeout,
   );
   await tokens.adopt(
     TokenSet(
       accessToken: token,
       refreshToken: compRefreshToken,
-      expiresAt: DateTime.now().add(const Duration(hours: 1)),
+      expiresAt: DateTime.now().add(expiresIn),
       scopes: const ['openid'],
     ),
     SignedInAccount(subject: accountId, sessionId: 'session-1'),
