@@ -163,6 +163,7 @@ impl Loaded {
             sections,
             web,
             blobs,
+            blobs_api,
             scratch: scratch_config,
             search_config,
             jobs,
@@ -216,6 +217,8 @@ impl Loaded {
             schemas,
             &search_config,
         );
+        // Core jobs release blobs here too, such as the module purge's.
+        blobs_api.set(services.blobs.clone());
 
         let mut handlers = Vec::new();
         for (manifest, module) in order.iter().filter(|(m, _)| context_modules.contains(m.id)) {
@@ -832,6 +835,7 @@ pub(crate) fn core_module(
         .with_part("authz-http", stube_authz::http::contribute(authz_http))
         .with_part("authz-purge", crate::authz_purge::contribute(authz_http))
         .with_part("blobs", stube_blobs::contribute(blobs_api, blobs_max))
+        .with_part("blob-purge", crate::blob_purge::contribute(blobs_api))
         .with_part("jobs", stube_jobs::events::contribute)
         .with_part(
             "household-modules",
@@ -1449,6 +1453,13 @@ fn route_table_and_authz(
         .unwrap_or_else(|_| unreachable!("`load` validated the same modules and configuration"));
     for warning in &collected.warnings {
         tracing::warn!(%warning, "undeclared capability");
+    }
+    for refused in &collected.refused {
+        tracing::warn!(
+            module = refused.module,
+            reason = refused.reason,
+            "background activity provider left out"
+        );
     }
     for warning in stube_web::bundle_warnings(&collected.contributions) {
         tracing::warn!(%warning, "web bundle");

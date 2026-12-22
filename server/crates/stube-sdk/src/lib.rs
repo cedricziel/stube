@@ -6,6 +6,7 @@
 
 pub mod activity;
 pub mod authz;
+pub mod background_activity;
 pub mod blobs;
 pub mod changes;
 pub mod conditional;
@@ -69,6 +70,7 @@ pub use authz::{
     Access, Authz, AuthzError, AuthzTypeDef, IssuedToken, LinkTokenIssuer, ListedObjects,
     ObjectRef, SubjectRef, TupleKey, TupleWrite,
 };
+pub use background_activity::{BackgroundActivityProvider, BackgroundActivitySnapshot};
 pub use blobs::{
     BlobError, BlobHash, BlobMeta, BlobRead, Blobs, ByteRange, ByteStream, Grant, PutReceipt,
     QuotaScope,

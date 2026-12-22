@@ -39,6 +39,8 @@ class SignedInScreen extends StatefulWidget {
     this.onBackup,
     this.importsOffered,
     this.onImports,
+    this.recoveryOffered,
+    this.onRecoverImports,
     this.busy = false,
     super.key,
   });
@@ -97,6 +99,14 @@ class SignedInScreen extends StatefulWidget {
 
   /// Opens the Imports screen for [session]; null offers none.
   final void Function(AccountSession session)? onImports;
+
+  /// The session the app offers to remove unfinished import copies for (an account whose import
+  /// is closed because what a sign-out left is unknown); null, or a listenable holding null or
+  /// another session, offers none for this one.
+  final ValueListenable<AccountSession?>? recoveryOffered;
+
+  /// Asks to remove [session]'s unfinished import copies; the app confirms and does it.
+  final void Function(AccountSession session)? onRecoverImports;
 
   /// Whether an account action is already running.
   final bool busy;
@@ -364,6 +374,26 @@ class _SignedInScreenState extends State<SignedInScreen> {
                             ],
                           ),
                   ),
+                if (widget.recoveryOffered case final offered?)
+                  ValueListenableBuilder<AccountSession?>(
+                    valueListenable: offered,
+                    builder: (context, offeredFor, _) =>
+                        !identical(offeredFor, renderedSession)
+                        ? const SizedBox.shrink()
+                        : StubeSettingsGroup(
+                            title: 'Unfinished imports',
+                            children: <Widget>[
+                              StubeValueTile(
+                                title: 'Remove unfinished imports',
+                                value: 'Photos is holding copies it cannot use',
+                                icon: 'photos',
+                                onTap: widget.onRecoverImports == null || busy
+                                    ? null
+                                    : () => _recoverImports(renderedSession),
+                              ),
+                            ],
+                          ),
+                  ),
                 if (notice case final said?) ...<Widget>[
                   SizedBox(height: tokens.space4),
                   Semantics(
@@ -608,6 +638,24 @@ class _SignedInScreenState extends State<SignedInScreen> {
                               child: const Text('Imports'),
                             ),
                     ),
+                if (widget.onRecoverImports != null)
+                  if (widget.recoveryOffered case final offered?)
+                    ValueListenableBuilder<AccountSession?>(
+                      valueListenable: offered,
+                      builder: (context, offeredFor, _) =>
+                          !identical(offeredFor, capturedSession)
+                          ? const SizedBox.shrink()
+                          : TextButton(
+                              onPressed: busy
+                                  ? null
+                                  : () => _recoverFromAccountPicker(
+                                      capturedSession,
+                                      route,
+                                    ),
+                              style: touchTarget(),
+                              child: const Text('Remove unfinished imports'),
+                            ),
+                    ),
                 if (onSignOut != null)
                   TextButton(
                     onPressed: busy
@@ -657,10 +705,29 @@ class _SignedInScreenState extends State<SignedInScreen> {
     }
   }
 
+  void _recoverImports(AccountSession capturedSession) {
+    if (_isCurrentSession(capturedSession) && !busy && !_routesDismissing) {
+      widget.onRecoverImports?.call(capturedSession);
+    }
+  }
+
   void _openImports(AccountSession capturedSession) {
     if (_isCurrentSession(capturedSession) && !busy && !_routesDismissing) {
       widget.onImports?.call(capturedSession);
     }
+  }
+
+  void _recoverFromAccountPicker(
+    AccountSession capturedSession,
+    ModalBottomSheetRoute<void> route,
+  ) {
+    if (!_ownsAccountPicker(route, capturedSession) ||
+        busy ||
+        widget.onRecoverImports == null ||
+        !_closeAccountPicker(route)) {
+      return;
+    }
+    _recoverImports(capturedSession);
   }
 
   void _importsFromAccountPicker(

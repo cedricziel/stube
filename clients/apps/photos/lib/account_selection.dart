@@ -1201,6 +1201,14 @@ class AccountSelection implements ImportGateLedger {
   }) async {
     final s = await load();
     if (!_loaded) throw const SelectionUnavailable();
+    return _gateRead(s, accountKey, hasData: hasData);
+  }
+
+  ImportGateRead _gateRead(
+    Selection s,
+    String accountKey, {
+    required bool hasData,
+  }) {
     if (_ledgerDamaged && !s.signOutAttempts.containsKey('damaged-ledger')) {
       // The file could not be read as a whole: what it owed is unknown, for every account.
       return ImportGateRead(
@@ -1248,27 +1256,74 @@ class AccountSelection implements ImportGateLedger {
 
   @override
   Future<void> acknowledge(String accountKey, Set<String> attemptIds) =>
-      _change(
-        (s) => Selection(
-          account: s.account,
-          pendingServer: s.pendingServer,
-          signOutRecovery: s.signOutRecovery,
-          suppressedAccounts: s.suppressedAccounts,
-          authenticatedAccounts: s.authenticatedAccounts,
-          revokedAccounts: s.revokedAccounts,
-          signOutFences: s.signOutFences,
-          signOutAttempts: _pruned({
-            ...s.signOutAttempts,
-            if (_ledgerDamaged) _damagedEntry.attemptId: _damagedEntry,
-            for (final a in [
-              ..._attemptsOf(s, accountKey),
-              if (_ledgerDamaged) _damagedEntry,
-            ])
-              if (attemptIds.contains(a.attemptId))
-                a.attemptId: _resolvedFor(a, accountKey),
-          }, s.signOutFences),
-        ),
-      );
+      _change((s) => _acknowledging(s, accountKey, attemptIds));
+
+  Selection _acknowledging(
+    Selection s,
+    String accountKey,
+    Set<String> attemptIds,
+  ) => Selection(
+    account: s.account,
+    pendingServer: s.pendingServer,
+    signOutRecovery: s.signOutRecovery,
+    suppressedAccounts: s.suppressedAccounts,
+    authenticatedAccounts: s.authenticatedAccounts,
+    revokedAccounts: s.revokedAccounts,
+    signOutFences: s.signOutFences,
+    signOutAttempts: _pruned({
+      ...s.signOutAttempts,
+      if (_ledgerDamaged) _damagedEntry.attemptId: _damagedEntry,
+      for (final a in [
+        ..._attemptsOf(s, accountKey),
+        if (_ledgerDamaged) _damagedEntry,
+      ])
+        if (attemptIds.contains(a.attemptId))
+          a.attemptId: _resolvedFor(a, accountKey),
+    }, s.signOutFences),
+  );
+
+  @override
+  Future<ImportSettled> settleExactly(
+    String accountKey,
+    Set<String> shown, {
+    required Future<void> Function() detach,
+  }) => _enqueue(() async {
+    var result = ImportSettled.changed;
+    late String contents;
+    await _withFileLock(() async {
+      final latest = await _read();
+      if (!_loaded) throw const SelectionUnavailable();
+      final read = _gateRead(latest, accountKey, hasData: true);
+      final open = read.attemptIds;
+      final holds =
+          (read.gate == ImportGate.ambiguous ||
+              read.gate == ImportGate.clean) &&
+          open.length == shown.length &&
+          open.containsAll(shown);
+      if (!holds) return;
+      try {
+        await detach();
+      } on Object {
+        result = ImportSettled.detachFailed;
+        return;
+      }
+      try {
+        contents = await _persist(
+          _withPendingAuthenticationReleases(
+            _acknowledging(latest, accountKey, shown),
+            latest,
+          ),
+        );
+      } on Object {
+        result = ImportSettled.acknowledgeFailed;
+        return;
+      }
+      _consumePendingAuthenticationReleases();
+      result = ImportSettled.settled;
+    });
+    if (result == ImportSettled.settled) await afterWrite?.call(file, contents);
+    return result;
+  });
 
   /// Drops what nothing is owed for any more, except the entry a fence still points at (the
   /// latest attempt of an account), so that history cannot be mistaken for an older file's.

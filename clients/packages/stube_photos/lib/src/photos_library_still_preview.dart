@@ -237,6 +237,9 @@ class PhotosLibraryStillPreview extends StatefulWidget {
     this.order,
     this.monthLabel = '',
     this.onMove,
+    this.onClose,
+    this.beside = false,
+    this.visible = true,
     this.now = DateTime.now,
     super.key,
   });
@@ -299,6 +302,16 @@ class PhotosLibraryStillPreview extends StatefulWidget {
 
   /// Moves to the adjacent still, the one path Previous, Next and a swipe call.
   final bool Function(PhotosLibraryStillDirection direction)? onMove;
+
+  /// Closes the viewer wherever it is by then; none closes the page it is on.
+  final VoidCallback? onClose;
+
+  /// Whether it is shown beside the grid instead of on a page of its own.
+  final bool beside;
+
+  /// Whether the person can see the viewer, so a system Back is meant for it. Only a viewer
+  /// beside the grid can be hidden, behind another destination.
+  final bool visible;
 
   /// Where the preview reads the time; a test passes a fake.
   final DateTime Function() now;
@@ -497,6 +510,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     });
   }
 
+  /// Leaves what is on top, as a system Back does: an open panel first, then the photo.
   void _back() => unawaited(Navigator.of(context).maybePop());
 
   void _move(PhotosLibraryStillDirection direction) {
@@ -1037,9 +1051,11 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   void _popOwnedRoute() => _dismissOwnedRoute();
 
   void _dismissOwnedRoute() {
+    if (!mounted) return;
+    if (widget.onClose case final close?) return close();
     final route = _route;
     final navigator = _navigator;
-    if (!mounted || route == null || navigator == null || !route.isActive) {
+    if (route == null || navigator == null || !route.isActive) {
       return;
     }
     if (!identical(route.navigator, navigator)) return;
@@ -1051,7 +1067,11 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   }
 
   void _onPopInvoked(bool didPop) {
-    if (didPop) _close();
+    if (didPop) {
+      _close();
+    } else if (widget.beside && widget.visible) {
+      widget.onClose?.call();
+    }
   }
 
   void _retirePreview({bool rebuild = true}) {
@@ -1207,11 +1227,11 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
 
   Widget _panel(String title, VoidCallback back, Widget child) {
     return PopScope<void>(
-      canPop: false,
+      canPop: !widget.visible,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) {
           _close();
-        } else if (_isCurrent(_generation)) {
+        } else if (widget.visible && _isCurrent(_generation)) {
           back();
         }
       },
@@ -1244,16 +1264,18 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     final motion = showImage && widget.item.hasMotion;
     final showReset = showImage && _zoomed;
     final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final beside = widget.beside;
     return PopScope<void>(
+      canPop: !beside || !widget.visible,
       onPopInvokedWithResult: (didPop, _) => _onPopInvoked(didPop),
       child: Scaffold(
         appBar: AppBar(
           leading: _control(
             tokens,
             focusNode: _backFocus,
-            tooltip: 'Back to Library',
+            tooltip: beside ? 'Close photo' : 'Back to Library',
             onPressed: _back,
-            icon: const Icon(Icons.arrow_back),
+            icon: Icon(beside ? Icons.close : Icons.arrow_back),
           ),
           titleSpacing: tokens.space1,
           title: PhotosLibraryPreviewPaintGate(
