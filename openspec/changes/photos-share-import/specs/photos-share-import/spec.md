@@ -384,6 +384,7 @@ A batch SHALL be bound at confirmation to one server, account and household, and
 
 - **WHEN** the app starts with no network, so its household is not known yet, and a share is held
 - **THEN** the share stays held, and when the network returns while the app is in front the household is asked again and the share is taken, without the person leaving and returning to the app
+- **AND** a server that answers without a token, or not in time, is asked again at growing intervals, a refresh token the server declared dead is not asked again, and nothing is asked while the app is in the background
 
 #### Scenario: Recovering an account whose cleanup state is unknown
 
