@@ -131,7 +131,7 @@ class _ModuleBrowserActionState extends State<ModuleBrowserAction> {
     if (!mounted) return;
     setState(() {
       _opening = false;
-      _failed = !opened;
+      _failed = !opened && url == _link;
     });
   }
 
