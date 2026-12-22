@@ -36,6 +36,7 @@ class NativeServer extends http.BaseClient {
   int? sessionStatus;
   final creates = <({String? key, Map<String, dynamic> body})>[];
   int? infoStatus;
+  String assetKind = 'photo';
   Completer<void>? holdInfo;
   String? sourceFile;
   String infoId = photosAsset;
@@ -399,7 +400,7 @@ class NativeServer extends http.BaseClient {
       return _json({
         'id': infoId,
         if (sourceFile != null) 'source': {'file': sourceFile},
-        'kind': 'photo',
+        'kind': assetKind,
         'file_name': 'Harbour.jpg',
         'width': 2048,
         'height': 1536,

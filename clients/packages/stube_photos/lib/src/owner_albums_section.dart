@@ -8,6 +8,7 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'owner_album_contents_view.dart';
+import 'photos_link_problem.dart';
 import 'photos_search_screen.dart' show photoFindShortcuts;
 
 /// A session-scoped view of albums the active account owns.
@@ -261,20 +262,12 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     if (problem == null && _remaining == null) {
       return const StubeLoading(label: 'Opening album');
     }
-    // The server answers a missing album and one this account can't see alike.
-    final missing = problem?.status == 404 || problem?.status == 403;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (missing)
-          const StubeEmptyState(
-            title: 'Not found',
-            description:
-                "This album isn't available in this household. It may have "
-                'been deleted, or belong to someone else.',
-          )
-        else if (problem != null)
-          StubeProblemView(
+        if (problem != null)
+          PhotosLinkProblem(
+            thing: 'album',
             problem: problem,
             onRetry: _openLinkedAlbum,
             now: widget.now ?? DateTime.now,

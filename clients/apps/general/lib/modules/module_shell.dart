@@ -518,7 +518,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     final route = MaterialPageRoute<void>(
       builder: (context) => OpenLinkPage(
         hostsFiles: _hostsFiles,
-        hostsAlbums: _hostsAlbums,
+        hostsPhotos: _hostsPhotos,
         appNameForAddress: (text) {
           final app = _appForAddress(text);
           return app == null ? null : moduleDestination(app)?.name;
@@ -542,12 +542,12 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
             if (_selectTab(module)) return null;
             return 'That app has no tab in Hub. Check Settings → Modules.';
           }
-          if (_albumPath(text) case final path?) {
-            // This page closes itself next; an album opened before that would close instead.
+          if (_photosPath(text) case final path?) {
+            // This page closes itself next; a page opened before that would close instead.
             unawaited(
               ModalRoute.of(context)!.popped.then((_) {
                 if (household != null && _isCurrentHousehold(household)) {
-                  _showAlbum(path);
+                  _showPhotos(path);
                 }
               }),
             );
@@ -630,8 +630,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         if (current() && !_selectIncomingTab(module)) {
           message = 'That app has no tab in Hub. Check Settings → Modules.';
         }
-      } else if (_albumPath(web) case final path?) {
-        if (current()) _showAlbum(path);
+      } else if (_photosPath(web) case final path?) {
+        if (current()) _showPhotos(path);
       } else if (widget.loadHostPage == null) {
         message = filesLinkMessage(
           FilesLinkRefusal.filesUnsupported,
@@ -673,8 +673,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
 
     final module = _appForAddress(link);
     if (module != null && current() && _selectIncomingTab(module)) return null;
-    if (_albumPath(link) case final path?) {
-      if (current()) _showAlbum(path);
+    if (_photosPath(link) case final path?) {
+      if (current()) _showPhotos(path);
       return null;
     }
 
@@ -771,19 +771,19 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
 
   static const _photosId = 'photos';
 
-  bool get _hostsAlbums =>
+  bool get _hostsPhotos =>
       widget.nativeModules.containsKey(_photosId) &&
       moduleDestinations(_modules.value ?? const <ModuleItem>[])
           .any((m) => m.id == _photosId);
 
-  /// The path in Photos when [text] is an album link this household's Photos tab can take.
-  String? _albumPath(String text) =>
-      _hostsAlbums ? photosAlbumPath(text, widget.session.server.origin) : null;
+  /// The path in Photos when [text] is a Photos link this household's Photos tab can take.
+  String? _photosPath(String text) =>
+      _hostsPhotos ? photosLinkPath(text, widget.session.server.origin) : null;
 
-  /// Selects Photos and shows the album. Photos reads it as this account and says when it can't.
-  void _showAlbum(String path) {
-    if (!mounted || _signingOut || _switching != null || !_hostsAlbums) return;
-    // A Settings screen above the tabs would hide the album.
+  /// Selects Photos and shows what [path] names. Photos reads it as this account and says when it can't.
+  void _showPhotos(String path) {
+    if (!mounted || _signingOut || _switching != null || !_hostsPhotos) return;
+    // A Settings screen above the tabs would hide it.
     _closeModules();
     setState(() => _open = _photosId);
     _nativeMountFor(_photosId).openRoute(path);
@@ -815,7 +815,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       final address = addressInMessage(text) ?? text;
       final app = _appForAddress(address);
       if ((app == null || moduleDestination(app) == null) &&
-          _albumPath(address) == null) {
+          _photosPath(address) == null) {
         final earlier = _linkRoute;
         if (earlier != null && earlier.isActive) {
           _linkRun++;

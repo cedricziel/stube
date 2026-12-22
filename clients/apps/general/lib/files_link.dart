@@ -157,25 +157,24 @@ final class FilesLink {
   }
 }
 
-final RegExp _albumId = RegExp(
-  r'^stube:photos:album:'
+final RegExp _photosId = RegExp(
+  r'^stube:photos:(album|asset):'
   r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
 );
 
-/// The path inside Photos of a canonical album link on [serverOrigin],
-/// `<server origin>/app/photos/album/<global id>` or the `albums/<global id>` the web app's address
-/// bar shows, or null for any other text. Checked like
+/// The path inside Photos of a canonical album or photo link on [serverOrigin],
+/// `<server origin>/app/photos/{album|asset}/<global id>` or the `albums/<global id>` the web app's
+/// address bar shows, or null for any other text. Checked like
 /// [FilesLink.parse], without the network.
-String? photosAlbumPath(String text, Uri serverOrigin) {
+String? photosLinkPath(String text, Uri serverOrigin) {
   final (segments, _) = FilesLink._appSegments(text, serverOrigin);
-  if (segments == null ||
-      segments.length != 5 ||
-      segments[2] != 'photos' ||
-      (segments[3] != 'album' && segments[3] != 'albums')) {
+  if (segments == null || segments.length != 5 || segments[2] != 'photos') {
     return null;
   }
   final id = Uri.decodeComponent(segments[4]);
-  return _albumId.hasMatch(id) ? '/album/$id' : null;
+  final kind = _photosId.firstMatch(id)?.group(1);
+  final route = segments[3] == 'albums' ? 'album' : segments[3];
+  return kind != null && kind == route ? '/$kind/$id' : null;
 }
 
 /// What the server's manifest says about opening [link] in Files.

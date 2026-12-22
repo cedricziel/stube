@@ -630,7 +630,8 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       final stream = await client.getAssetThumbnail(
         assetId: widget.item.id,
         variant: 'preview',
-        version: widget.item.thumbV,
+        // A photo opened from a link has no version yet.
+        version: widget.item.thumbV.isEmpty ? null : widget.item.thumbV,
         transfer: transfer,
       );
       if (!_isCurrent(generation)) {

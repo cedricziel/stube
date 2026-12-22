@@ -11,6 +11,7 @@ import 'photos_library_month_loader.dart';
 import 'photos_library_read_signal.dart';
 import 'photos_library_screen.dart';
 import 'photos_library_thumbnail_loader.dart';
+import 'photos_linked_photo.dart';
 import 'photos_search_gate.dart';
 import 'photos_search_offer.dart';
 import 'photos_search_screen.dart';
@@ -128,14 +129,52 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
     });
   }
 
-  /// Shows the album a link names; any other path leaves the Library as it is.
+  /// Shows the album or photo a link names; any other path leaves the Library as it is.
   void _openRoute(ModuleRoute route) {
     const album = '/album/';
-    if (!_armed || !_live || !route.path.startsWith(album)) return;
+    const asset = '/asset/';
+    final path = route.path;
+    final isAlbum = path.startsWith(album);
+    if (!_armed || !_live || !(isAlbum || path.startsWith(asset))) return;
     final open = _route;
     _route = null;
     if (open != null && open.isActive) open.navigator?.removeRoute(open);
-    unawaited(_openAlbums(route.path.substring(album.length)));
+    unawaited(
+      isAlbum
+          ? _openAlbums(path.substring(album.length))
+          : _openPhoto(path.substring(asset.length)),
+    );
+  }
+
+  OwnerAlbumContentsClient _previewClient({
+    required AccountSession session,
+    required bool Function() isCurrent,
+  }) => OwnerAlbumContentsClient(
+    session: session,
+    httpClient: _module.httpClient,
+    isCurrent: () => _live && isCurrent(),
+    onAuthenticationFailure: (_) async {},
+    endSessionOnAuthenticationFailure: false,
+  );
+
+  Future<void> _openPhoto(String assetId) async {
+    final session = _session;
+    late final Route<void> route;
+    route = MaterialPageRoute<void>(
+      builder: (_) => PhotosLinkedPhoto(
+        assetId: assetId,
+        session: session,
+        isSessionActive: (account) =>
+            _live && identical(account, session) && identical(_route, route),
+        createClient: _previewClient,
+        onReauthenticationRequired: () => _module.onSignInAgain?.call(),
+        openSourceFile: _module.openSourceFile,
+        sendCopy: _module.sendCopy,
+      ),
+    );
+    _route = route;
+    await Navigator.of(context).push(route);
+    if (identical(_route, route)) _route = null;
   }
 
   @override
@@ -184,14 +223,7 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
               canSendRequest: canSendRequest,
             ),
       ),
-      createPreviewClient: ({required session, required isCurrent}) =>
-          OwnerAlbumContentsClient(
-            session: session,
-            httpClient: _module.httpClient,
-            isCurrent: () => _live && isCurrent(),
-            onAuthenticationFailure: (_) async {},
-            endSessionOnAuthenticationFailure: false,
-          ),
+      createPreviewClient: _previewClient,
       onRefreshStarted: () => _generation++,
       onDestinationVisibilityChanged: (visible) {
         if (!visible) _generation++;
