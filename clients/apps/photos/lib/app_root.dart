@@ -649,23 +649,51 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     // Evaluated first, whatever [poll] says: a binding the resume brings is recorded by it, so
     // the rebuild after does not ask for it again.
     final first = _firstPollFor(import);
-    if (first) _resumeConfirmedImport(import);
+    if (first || poll) _resumeConfirmedImport(import);
     if (poll || first) _shareFlow?.poll();
   }
 
-  /// Takes up what an earlier run confirmed and left, once per session and binding: only when
-  /// the account already has a queue file (nothing is made for one that never shared), and only
-  /// by opening the import, which is where every condition of a resume is checked.
+  /// Takes up what an earlier run confirmed and left: only when the account already has a queue
+  /// file (nothing is made for one that never shared), and only by opening the import, which is
+  /// where every condition of a resume is checked.
+  ///
+  /// The open is asked again, a bounded number of times, while another engine owns the account
+  /// ([ImportHeldElsewhere]); anything else ends the loop (the import is closed, the session ended
+  /// or moved, a transient failure). Giving up is not final while the session lives: each return to
+  /// the front starts it again. Never two loops for one import, and none outlives its import.
   void _resumeConfirmedImport(ImportSession? import) {
     if (!mounted || import == null || import.isEnded) return;
+    if (identical(_resuming, import) || import.composition != null) return;
     if (!importQueueFileFor(import.durable).existsSync()) return;
-    // After the sign-out cleanup that may be owed: both open the queue file, and two opens at
-    // once can fail on the file's lock, which would leave the confirmed work untaken.
+    _resuming = import;
     unawaited(
-      _owedPassOf(import.session)
-          .then<void>((_) => mounted && !import.isEnded ? import.open() : null)
-          .then<void>((_) {}, onError: (Object _) {}),
+      _resumeLoop(import).whenComplete(() {
+        if (identical(_resuming, import)) _resuming = null;
+      }),
     );
+  }
+
+  ImportSession? _resuming;
+
+  Future<void> _resumeLoop(ImportSession import) async {
+    final setup = widget.shareImport;
+    if (setup == null) return;
+    try {
+      // After the sign-out cleanup that may be owed: both open the queue file, and two opens at
+      // once can fail on its lock, which would leave the confirmed work untaken.
+      await _owedPassOf(import.session);
+      for (var tried = 0; ; tried++) {
+        // An import that ended (the session moved or ended, the app went) answers closed.
+        if (await import.tryOpen() is! ImportHeldElsewhere) return;
+        if (tried >= setup.resumeRetries) return;
+        await Future.any<void>([
+          Future<void>.delayed(setup.resumeEvery),
+          import.ended,
+        ]);
+      }
+    } on Object {
+      // Stays for the next start or the next return to the front.
+    }
   }
 
   /// Whether [import], the writable import of the shown session and binding, was not yet asked
