@@ -36,13 +36,58 @@ class ShareRoute<T : ShareSink> {
     }
 
     /**
-     * [call] on the newest attached engine: what the platform tells about the process's share (the
-     * one promoted when another ended) goes to the engine that is there to show it, not to the one
-     * that happened to end the old one. With none attached nothing is told: an engine that attaches
-     * asks for the share.
+     * [call] on [preferred] while it is attached, else on the newest attached engine: what the
+     * platform tells about the process's share (the one promoted when another ended) goes to the
+     * engine that ended the old one while it is still there, since it owns the account's import and
+     * is the one that can take the next share; when it is going, to the engine that is. With none
+     * attached nothing is told: an engine that attaches asks for the share.
      */
-    fun announce(call: (T) -> Unit) = synchronized(lock) {
-        attached.lastOrNull()?.let(call)
+    fun announce(preferred: T? = null, call: (T) -> Unit) = synchronized(lock) {
+        (preferred?.takeIf { it in attached } ?: attached.lastOrNull())?.let(call)
         Unit
     }
+}
+
+/**
+ * The engines of one process and how they are tied together: what an engine does when it comes,
+ * when it goes, and when it ends a share that another waits behind. Kept apart from the Flutter
+ * plugin so the JVM tests cover the wiring, not only the parts.
+ */
+class ShareEngines(private val route: ShareRoute<ShareChannel> = ShareRoute()) {
+    /**
+     * An engine arrived: its channel is made over the process's [holder], with the way a share
+     * promoted when one ends is told to the engines, and attached as the newest.
+     */
+    fun attach(
+        holder: ShareHolder,
+        copier: () -> ShareCopy,
+        describer: ShareDescriber,
+        roots: () -> List<java.io.File>,
+        notify: (method: String, args: Map<String, Any?>) -> Unit,
+    ): ShareChannel {
+        lateinit var channel: ShareChannel
+        channel = ShareChannel(
+            holder,
+            copier,
+            describer,
+            roots,
+            notify,
+            promote = { told -> route.announce(channel) { it.announce(told) } },
+        )
+        route.attach(channel)
+        return channel
+    }
+
+    /**
+     * [channel] is gone: what it copied is cancelled, and the engine that is left is told of the
+     * share that is active, which may be that one, so it can end it.
+     */
+    fun detach(channel: ShareChannel) {
+        route.detach(channel)
+        channel.detach()
+        route.announce { it.announceActive() }
+    }
+
+    /** A share arrived: it goes to the newest engine, or waits for one. */
+    fun deliver(intent: IntentSnapshot) = route.deliver(intent)
 }

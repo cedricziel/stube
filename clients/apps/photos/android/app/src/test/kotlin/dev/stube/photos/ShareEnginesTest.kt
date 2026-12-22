@@ -30,9 +30,9 @@ class ShareEnginesTest {
         emptyList(),
     )
 
-    private class Engine(holder: ShareHolder, promote: ((Map<String, Any?>) -> Unit)? = null) {
+    private class Engine(holder: ShareHolder, engines: ShareEngines = ShareEngines()) {
         val pings = ArrayList<Pair<String, Map<String, Any?>>>()
-        val channel = ShareChannel(
+        val channel: ShareChannel = engines.attach(
             holder,
             {
                 ShareCopy(
@@ -47,7 +47,6 @@ class ShareEnginesTest {
             },
             { emptyList() },
             { m, a -> pings += m to a },
-            promote = promote,
         )
 
         fun call(method: String, id: Long): ChannelReply = channel.call(method, mapOf("shareId" to id))
@@ -146,26 +145,116 @@ class ShareEnginesTest {
     }
 
     @Test
-    fun a_promoted_share_is_announced_through_the_route_not_to_the_engine_that_ended_the_old_one() {
+    fun release_says_false_for_a_share_the_holder_no_longer_has() {
         val holder = ShareHolder()
-        val told = ArrayList<Map<String, Any?>>()
-        val ending = Engine(holder) { told += it }
-        ending.channel.onIntent(send(0))
-        val first = ending.activeId
-        ending.channel.onIntent(send(1))
-        ending.pings.clear()
+        val share = (holder.offer(parsed()) as Offer.Active).share
+        holder.markEligible(share.id)
+        holder.finish(share.id)
 
-        ending.call("finish", first)
+        val released = holder.release(share.id)
 
-        assertEquals(1, told.size)
-        assertEquals(ending.activeId, told.single()["shareId"])
-        assertTrue("not through its own channel", ending.pings.none { it.first == "shareArrived" })
+        assertFalse("it was ended by the one that copied it", released.ended)
+        assertNull(released.promoted)
+        assertFalse(holder.release(999).ended)
+    }
+
+    @Test
+    fun release_through_the_channel_says_nothing_ended_for_a_finished_share() {
+        val holder = ShareHolder()
+        val copier = Engine(holder)
+        val waiter = Engine(holder)
+        copier.channel.onIntent(send(0))
+        val id = copier.activeId
+        copier.call("markEligible", id)
+        copier.call("finish", id)
+
+        assertEquals(false, (waiter.call("release", id) as ChannelReply.Ok).value)
+    }
+
+    // ---- the engines of the process ----
+
+    private class World(val holder: ShareHolder = ShareHolder(), val engines: ShareEngines = ShareEngines()) {
+        val older = Engine(holder, engines)
+        val newer = Engine(holder, engines)
+    }
+
+    private fun Engine.arrived() = pings.filter { it.first == "shareArrived" }.map { it.second["shareId"] }
+
+    @Test
+    fun a_promoted_share_goes_to_the_engine_that_ended_the_old_one_while_it_is_attached() {
+        // The older engine owns the account: it copies share 1 while share 2 waits, and it is the
+        // one that can take share 2 when it ends share 1.
+        val world = World()
+        val older = world.older
+        val newer = world.newer
+        older.channel.onIntent(send(0))
+        val first = older.activeId
+        older.channel.onIntent(send(1))
+        older.call("markEligible", first)
+        older.pings.clear()
+        newer.pings.clear()
+
+        older.call("finish", first)
+
+        assertEquals(listOf<Any?>(older.activeId), older.arrived())
+        assertEquals("the newer engine would end it while the older one holds the sheet", emptyList<Any?>(), newer.arrived())
+    }
+
+    @Test
+    fun a_promoted_share_goes_to_the_newest_engine_when_the_one_that_ended_the_old_one_is_gone() {
+        val holder = ShareHolder()
+        val engines = ShareEngines()
+        val older = Engine(holder, engines)
+        val newer = Engine(holder, engines)
+        newer.channel.onIntent(send(0))
+        val first = newer.activeId
+        newer.channel.onIntent(send(1))
+        older.pings.clear()
+        newer.pings.clear()
+        // The engine that ends the share goes away as it does.
+        engines.detach(newer.channel)
+        older.pings.clear()
+
+        newer.call("finish", first)
+
+        assertEquals(listOf<Any?>(older.activeId), older.arrived())
+    }
+
+    @Test
+    fun the_engine_that_is_left_is_told_of_the_active_share_after_a_detach() {
+        val world = World()
+        val older = world.older
+        val newer = world.newer
+        newer.channel.onIntent(send(0))
+        val id = newer.activeId
+        newer.call("markEligible", id)
+        older.pings.clear()
+
+        world.engines.detach(newer.channel)
+
+        assertEquals("it can end the cancelled share without waiting for a poll", listOf<Any?>(id), older.arrived())
+        assertEquals(true, (older.call("release", id) as ChannelReply.Ok).value)
+    }
+
+    @Test
+    fun an_engine_that_detaches_through_the_engines_cancels_its_copy() {
+        val holder = ShareHolder()
+        val engines = ShareEngines()
+        val going = Engine(holder, engines)
+        going.channel.onIntent(send(0))
+        val id = going.activeId
+        going.call("markEligible", id)
+        val permit = holder.permitOf(id)!!
+
+        engines.detach(going.channel)
+
+        assertFalse(permit.isValid())
     }
 
     // ---- the route ----
 
     @Test
-    fun an_announcement_goes_to_the_newest_attached_engine() {
+    fun an_announcement_goes_to_the_preferred_engine_while_it_is_attached_else_to_the_newest() {
         val log = ArrayList<String>()
         class Sink(val name: String) : ShareSink {
             override fun onIntent(intent: IntentSnapshot) = Unit
@@ -176,11 +265,12 @@ class ShareEnginesTest {
         route.attach(first)
         route.attach(second)
 
+        route.announce(first) { log += it.name }
         route.announce { log += it.name }
-        route.detach(second)
-        route.announce { log += it.name }
+        route.detach(first)
+        route.announce(first) { log += it.name }
 
-        assertEquals(listOf("b", "a"), log)
+        assertEquals(listOf("a", "b", "b"), log)
     }
 
     @Test

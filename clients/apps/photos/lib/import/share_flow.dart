@@ -221,7 +221,8 @@ final class ShareFlow {
       await _handle(held, session, pinned);
     } on Object {
       // The intake ends the share on the platform itself once it has it.
-      if (!_delegated) await _release(held);
+      // A share another engine copies, or already ended, is its copier's to speak of.
+      if (!_delegated && !await _release(held)) return;
       host.tell(
         shareFailureWords(confirmed: _decision?.state == DecisionState.added),
       );

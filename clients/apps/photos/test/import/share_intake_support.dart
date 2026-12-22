@@ -71,6 +71,9 @@ final class FakeBridge implements ShareIntakeBridge {
 
   /// Another engine copies the active share: [release] leaves it alone.
   bool copiedElsewhere = false;
+
+  /// The share was ended by the engine that copied it: [release] says nothing ended.
+  bool releasedElsewhere = false;
   int items = 2;
   NativeShare? active;
   final List<NativeShare> waiting = [];
@@ -167,7 +170,7 @@ final class FakeBridge implements ShareIntakeBridge {
   @override
   Future<bool> release(int shareId) async {
     log.add('release');
-    if (copiedElsewhere) return false;
+    if (copiedElsewhere || releasedElsewhere) return false;
     await finish(shareId);
     return true;
   }

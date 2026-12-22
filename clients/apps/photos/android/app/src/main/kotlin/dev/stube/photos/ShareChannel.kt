@@ -84,6 +84,11 @@ class ShareChannel(
     /** Another engine took the share that [promote] told of: it is told here, to the app. */
     fun announce(share: Map<String, Any?>) = notify("shareArrived", share)
 
+    /** The active share, again, to the app: an engine that was left by another asks for it. */
+    fun announceActive() {
+        holder.active?.let { notify("shareArrived", shareMap(it)) }
+    }
+
     /** The engine is gone: what it was copying is stopped, so the engine that is left can end it. */
     fun detach() {
         val ids = synchronized(copying) { copying.toList().also { copying.clear() } }

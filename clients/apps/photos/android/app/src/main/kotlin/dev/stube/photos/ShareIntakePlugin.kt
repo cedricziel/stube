@@ -41,24 +41,18 @@ class ShareIntakePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         // per engine is the right to post: nothing reaches this messenger once it is detached.
         val shareCalls = ShareCalls(ShareWorkers.calls) { main.post(it) }
         calls = shareCalls
-        val share = ShareChannel(
+        shareChannel = engines.attach(
             holder,
             { ShareCopy(GuardedProvider(ContentResolverProvider(app.contentResolver, app.packageName), app.packageName), mediaLocationGranted(app)) },
             ContentResolverDescriber(app.contentResolver, app.packageName),
             { listOfNotNull(app.filesDir, app.cacheDir, app.externalCacheDir) },
             { method, args -> shareCalls.postLive { methods.invokeMethod(method, args) } },
-            promote = { told -> route.announce { it.announce(told) } },
         )
-        shareChannel = share
-        route.attach(share)
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         calls?.detach()
-        shareChannel?.let {
-            route.detach(it)
-            it.detach()
-        }
+        shareChannel?.let { engines.detach(it) }
         channel?.setMethodCallHandler(null)
         channel = null
         calls = null
@@ -90,7 +84,7 @@ class ShareIntakePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         const val CHANNEL = "dev.stube.photos/share_intake"
 
         /** The engines attached to the process, and the shares held while there is none. */
-        private val route = ShareRoute<ShareChannel>()
+        private val engines = ShareEngines()
 
         /** The share the process holds; it outlives an engine. */
         private val holder = ShareHolder(grants = CountedGrants(ProcessGrants))
@@ -104,7 +98,7 @@ class ShareIntakePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         fun deliver(intent: Intent?, ownPackage: String): Boolean {
             val snapshot = IntentReader.snapshot(intent ?: return false)?.copy(ownPackage = ownPackage) ?: return false
             holder.take(ShareIntake.parse(snapshot))
-            route.deliver(snapshot)
+            engines.deliver(snapshot)
             return true
         }
     }

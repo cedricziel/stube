@@ -8,7 +8,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
-import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart' show MockClient;
@@ -1232,33 +1231,56 @@ void main() {
     );
 
     testWidgets(
-      'a share whose copy a gone engine cancelled is ended by the engine that is left, with words',
+      'a share whose copy a gone engine cancelled is ended by the engine that is left, once its wait ran out',
       (tester) async {
         await arrange(tester);
-        await start(tester, armed: setup());
-        // The platform answers as it does for a cancelled share: it is no longer there to copy.
-        bridge.onMarkEligible = () async =>
-            throw PlatformException(code: 'not_active');
+        await start(tester, armed: setup(holdRetries: 2));
+        // The engine that owned the account is still there, but the share it copied was cancelled
+        // when its own engine went: the engine that is left asks to release it, and it ends.
+        await otherOwns(tester);
 
         arrive(2);
         await until(
           tester,
-          () => find
-              .text('The share ended before it was copied.')
-              .evaluate()
-              .isNotEmpty,
-          'the share to be ended with words',
+          () => bridge.log.contains('release'),
+          'the engine to give the share up',
+        );
+        await until(
+          tester,
+          () => find.text(gaveUp).evaluate().isNotEmpty,
+          'the words of a share that was ended',
+          timeout: const Duration(seconds: 20),
         );
 
         expect(bridge.log.where((c) => c == 'finish'), hasLength(1));
-        expect(bridge.providerCalls, 0);
-        expect(confirm, findsNothing);
-        expect(sent(), isEmpty);
+        expect(
+          bridge.log.indexOf('release'),
+          lessThan(bridge.log.indexOf('finish')),
+        );
       },
     );
-  });
 
-  group('isolation', () {
+    testWidgets(
+      'a share that ended meanwhile is not spoken of by the engine that waited for it',
+      (tester) async {
+        await arrange(tester);
+        await start(tester, armed: setup(holdRetries: 2));
+        await otherOwns(tester);
+        bridge.releasedElsewhere = true;
+
+        arrive(2);
+        await until(
+          tester,
+          () => bridge.log.contains('release'),
+          'the wait to run out',
+        );
+        await elapse(tester);
+
+        expect(find.text(gaveUp), findsNothing);
+        expect(find.textContaining('Nothing was sent'), findsNothing);
+      },
+    );
+
     testWidgets(
       'a binding that goes (sign-out, revoked token) under an open sheet dismisses it and sends nothing',
       (tester) async {

@@ -296,10 +296,13 @@ class ShareHolder(
     /**
      * Ends [shareId] like [finish], unless a copy of it is running (it has its permit and was not
      * cancelled): that share belongs to the engine that copies it, and an engine that only waited
-     * for it leaves it alone. A cancelled share, whose copy was stopped, is ended.
+     * for it leaves it alone. A cancelled share, whose copy was stopped, is ended. A share that is
+     * not held any more (the copier ended it meanwhile) is none of the caller's to end: false.
      */
     @Synchronized
     fun release(shareId: Long): Release {
+        // A share the holder no longer has was ended by whoever copied it: nothing was ended here.
+        if (current?.id != shareId && waiting.none { it.id == shareId }) return Release(false, null)
         if (current?.id == shareId && permit != null && !cancelled) return Release(false, null)
         return end(shareId)
     }
