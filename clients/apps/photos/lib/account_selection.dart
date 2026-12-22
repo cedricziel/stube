@@ -400,7 +400,12 @@ class AccountSelection implements ImportGateLedger {
       signOutFences.putIfAbsent(recovery!.accountKey, () => attemptId);
     }
     // Every id the file names, once the whole file is read: nothing made up takes one of them.
-    final reserved = <String>{_damagedEntry.attemptId, ...signOutFences.values};
+    // The marker's id counts even when its account already has a fence of another id.
+    final reserved = <String>{
+      _damagedEntry.attemptId,
+      ...signOutFences.values,
+      ?recovery?.attemptId,
+    };
     final signOutAttempts = {
       ..._attempts(decoded['signOutAttempts'], reserved: reserved),
     };
