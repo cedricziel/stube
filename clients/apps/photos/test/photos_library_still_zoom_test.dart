@@ -114,8 +114,12 @@ class _Host {
   }
 
   bool move(PhotosLibraryStillDirection direction) {
-    final to =
-        at.value + (direction == PhotosLibraryStillDirection.next ? 1 : -1);
+    final to = switch (direction) {
+      PhotosLibraryStillDirection.next => at.value + 1,
+      PhotosLibraryStillDirection.previous => at.value - 1,
+      PhotosLibraryStillDirection.first => 0,
+      PhotosLibraryStillDirection.last => stills.length - 1,
+    };
     if (to < 0 || to >= stills.length) return false;
     at.value = to;
     return true;
@@ -293,9 +297,21 @@ void main() {
     expect(host.client.requests, hasLength(3));
   });
 
+  testWidgets('zoom_blocks_month_jumps', (tester) async {
+    final host = await focusedPhoto(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.end);
+    await tester.sendKeyEvent(LogicalKeyboardKey.home);
+    expect(host.at.value, 1);
+    expect(host.scale, 2);
+    expect(host.client.requests, hasLength(1));
+  });
+
   testWidgets('arrow_keys_ignore_a_revoked_photo', (tester) async {
     final host = await focusedPhoto(tester);
     host.sessionActive = false;
+    await tester.sendKeyEvent(LogicalKeyboardKey.end);
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
     expect(host.at.value, 1);
     expect(host.client.requests, hasLength(1));

@@ -26,13 +26,19 @@ import 'photo_zoom_pivot.dart';
 import 'photos_send_copy.dart';
 import 'photos_send_copy_panel.dart';
 
-/// Which neighbor a move of the open still preview goes to.
+/// Where to move within the open Library month.
 enum PhotosLibraryStillDirection {
   /// The still before the current one.
   previous,
 
   /// The still after the current one.
   next,
+
+  /// The first eligible still in the month.
+  first,
+
+  /// The last eligible still in the month.
+  last,
 }
 
 /// The stills of one accepted month in grid order and where the current one sits.
@@ -1313,6 +1319,22 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
         return KeyEventResult.ignored;
       }
       final key = event.logicalKey;
+      if (!_zoomed &&
+          (key == LogicalKeyboardKey.home || key == LogicalKeyboardKey.end) &&
+          SingleActivator(key).accepts(event, HardwareKeyboard.instance)) {
+        final order = _shownOrder(widget.order);
+        final first = key == LogicalKeyboardKey.home;
+        if (event is! KeyRepeatEvent &&
+            order != null &&
+            (first ? order.hasPrevious : order.hasNext)) {
+          _move(
+            first
+                ? PhotosLibraryStillDirection.first
+                : PhotosLibraryStillDirection.last,
+          );
+        }
+        return KeyEventResult.handled;
+      }
       final direction = switch (key) {
         LogicalKeyboardKey.arrowLeft => const Offset(-1, 0),
         LogicalKeyboardKey.arrowRight => const Offset(1, 0),

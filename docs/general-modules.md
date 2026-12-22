@@ -171,7 +171,7 @@ When Hub on Android shares a file to Files, it uploads the file first and Files 
 
 ## See your photos in Hub
 
-Choose **Photos** to see your household's photo library, newest month first. Tap a photo to open it. To zoom in or reset, double-tap the photo, activate it with your screen reader, or focus it and press Enter or Space. With the photo focused, use Left and Right to browse within the month. When zoomed in, use all four arrow keys to pan. Resizing the window keeps the same part of the photo in view. Hub only reads the library on your server: it does not look at the photos on your phone, start a backup or ask for access to them. To back up this phone, use the Stube Photos app.
+Choose **Photos** to see your household's photo library, newest month first. Tap a photo to open it. To zoom in or reset, double-tap the photo, activate it with your screen reader, or focus it and press Enter or Space. With the photo focused at normal zoom, use Left and Right to browse within the month or press **Home** or **End** to jump to its first or last photo. When zoomed in, use all four arrow keys to pan. Resizing the window keeps the same part of the photo in view. Hub only reads the library on your server: it does not look at the photos on your phone, start a backup or ask for access to them. To back up this phone, use the Stube Photos app.
 
 To check when a photo was taken, open it in the Library and tap **Photo info** (ⓘ). The time is the local time at capture. You’ll also see the file name and size, plus the dimensions, camera and place when available. **Back** returns to the same photo. Opening the panel doesn’t download the original.
 
