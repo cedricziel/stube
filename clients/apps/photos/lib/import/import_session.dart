@@ -370,6 +370,7 @@ final class ImportSession {
         session: session,
         queue: queue,
         area: area,
+        durable: durable,
         read: read,
         bridge: _bridge,
         httpClient: _httpClient,
@@ -425,14 +426,14 @@ final class ImportSession {
   // waiting for the person when the app was killed, or the activity was recreated and the share
   // staged again. Their files count against the cap, and nothing else ever removes them before
   // the TTL; enough of them and every share is refused as "earlier items are still waiting". The
-  // open holds the account's owner, so no other engine copies for it; a lease not renewed for
-  // [StagingBounds.abandonedAfter] is no copy. A confirmed batch is never touched here (the
-  // resume takes it up). Best effort: a failure leaves it for the next start.
+  // open holds the account's owner, so no other engine copies for it: what is not this isolate's
+  // own copy or sheet, and has no row, is dead whatever its lease says. A confirmed batch is
+  // never touched here (the resume takes it up). Best effort: a failure leaves it for the next
+  // start.
   Future<void> _sweepStaging(StagingArea area, ImportQueue queue) =>
       sweepStagingAtStart(
         area,
         () async => [for (final b in await queue.batches()) b.id],
-        _bounds.abandonedAfter,
       );
 
   // Takes up what an earlier run of the app left confirmed, once, when the import is made: the
@@ -622,13 +623,9 @@ final class ImportSession {
 Future<void> sweepStagingAtStart(
   StagingArea area,
   Future<Iterable<String>> Function() rowIds,
-  Duration abandonedAfter,
 ) async {
   try {
-    await area.sweep(
-      batchIdsWithRows: {...await rowIds()},
-      abandonedAfter: abandonedAfter,
-    );
+    await area.sweep(batchIdsWithRows: {...await rowIds()}, ownsAccount: true);
   } on Object {
     // Stays for the next start.
   }

@@ -416,8 +416,13 @@ Staged copies SHALL stay in app-private or App Group storage under an owner and 
 
 #### Scenario: Staging left by a copy that died
 
-- **WHEN** the import of an account starts and its staging holds an `unconfirmed` or `staging` batch with no batch row whose lease was not renewed for 10 minutes (the app was killed during a copy or while the sheet was open, or an activity was recreated and the share staged again)
-- **THEN** that batch is deleted at once and no longer counts against the cap (`a start sweeps what an earlier run left behind`), and a share that would be refused for the cap first deletes such batches too (`before a share is refused for the cap, what dead copies hold is given back`), while a batch whose lease is renewed, a batch this app instance made and still holds (a copy or an open sheet), a confirmed batch and a batch with a row are kept, so a share is never refused for room that only dead copies hold
+- **WHEN** the import of an account starts and its staging holds an `unconfirmed` or `staging` batch with no batch row that this app instance did not make, however recently its lease was renewed (the app was killed during a copy or while the sheet was open, or an activity was recreated and the share staged again)
+- **THEN** that batch is deleted at once and no longer counts against the cap (`a start sweeps what an earlier run left behind`, `the copy of an engine that died seconds ago is deleted, so a new share fits the cap`), while a batch this app instance made and still holds (a copy or an open sheet), a confirmed batch and a batch with a row are kept, and no share is left out for room that only dead copies hold
+
+#### Scenario: Confirm while another engine starts
+
+- **WHEN** a person confirms a share while another engine of the app takes the account and starts its import
+- **THEN** the confirm holds the account's ownership while it decides, so the starting engine cannot sweep the batch between the confirm's look and its write (`the_account_is_owned_while_a_confirm_decides_and_given_up_after`), and a confirm that finds the account owned by another engine decides nothing and leaves the share staged (`another_engine_that_owns_the_account_decides_nothing_and_the_share_stays`)
 
 #### Scenario: Confirmed manifest older than 24 hours without a batch row
 

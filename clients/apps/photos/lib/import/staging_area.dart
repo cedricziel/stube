@@ -8,7 +8,6 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import '../backup/account_scope.dart';
 import 'album_guard.dart' show albumWriterRoles;
 import 'import_queue.dart' show AudienceAck;
-import 'staging_adoption.dart' show StagingAdoption;
 
 /// Where a batch's staging directory is in its life (design D12).
 enum StagingPhase {
@@ -153,7 +152,6 @@ final class StagingBounds {
     this.maxBytes = 5 * _gib,
     this.freeSpaceFloor = _gib,
     this.ttl = const Duration(hours: 24),
-    this.abandonedAfter = const Duration(minutes: 10),
   });
 
   /// Items taken from one share; the rest are reported, not staged.
@@ -167,10 +165,6 @@ final class StagingBounds {
 
   /// How long a lease or temporary file may be stale before it expires.
   final Duration ttl;
-
-  /// How long a lease may go unrenewed before the start of the account's import takes its copy
-  /// for dead. A copy renews it at least once a minute, so this is a wide margin.
-  final Duration abandonedAfter;
 }
 
 /// One file the OS handed over, to be copied into staging.
@@ -694,6 +688,8 @@ final class StagingBatch {
         choices: choices,
       ),
     );
+    // Decided: the phase protects the batch now, and it is no sheet of this isolate any more.
+    _area._forgetMade(_manifest.batchId);
     if (_lease.existsSync()) await _lease.delete();
   }
 
@@ -931,6 +927,11 @@ final class StagingArea {
   @visibleForTesting
   static void forgetBatchesMadeHere() => _madeHere.clear();
 
+  // The batch is decided or gone: it is no copy and no sheet of this isolate, whether or not its
+  // directory could be deleted. A directory that stays is a leftover for the next sweep.
+  void _forgetMade(String batchId) =>
+      _madeHere[accountDirectory.path]?.remove(batchId);
+
   /// Whether the server and account directories under the root are what they
   /// should be: real directories, or not there yet.
   ///
@@ -988,8 +989,13 @@ final class StagingArea {
       ),
     );
     (_madeHere[accountDirectory.path] ??= {}).add(batchId);
-    await batch.touchLease();
-    await batch._setManifest(batch.manifest);
+    try {
+      await batch.touchLease();
+      await batch._setManifest(batch.manifest);
+    } on Object {
+      _forgetMade(batchId);
+      rethrow;
+    }
     return batch;
   }
 
@@ -1051,12 +1057,15 @@ final class StagingArea {
     _checkId(batchId);
     _requireSafeDirectories();
     final path = _path(batchId);
-    if (FileSystemEntity.typeSync(path, followLinks: false) ==
-        FileSystemEntityType.directory) {
-      await onStep?.call('delete');
-      await Directory(path).delete(recursive: true);
+    try {
+      if (FileSystemEntity.typeSync(path, followLinks: false) ==
+          FileSystemEntityType.directory) {
+        await onStep?.call('delete');
+        await Directory(path).delete(recursive: true);
+      }
+    } finally {
+      _forgetMade(batchId);
     }
-    _madeHere[accountDirectory.path]?.remove(batchId);
   }
 
   /// Deletes everything staged for this account, whatever its phase and
@@ -1278,11 +1287,6 @@ final class StagingArea {
       budget.inflight++;
     });
     try {
-      if (budget.used >= bounds.maxBytes) {
-        // Before a share is refused for room, what dead copies hold is given back.
-        final freed = await reclaimAbandoned();
-        await budget.locked(() async => budget.used -= freed);
-      }
       if (budget.used >= bounds.maxBytes) return ShareRefused(waiting: waiting);
       if (mayCreate != null && !await mayCreate()) throw const StagingFenced();
       final batch = await beginBatch(batchId);
@@ -1358,6 +1362,8 @@ final class StagingArea {
       // The finished items' bytes go back only once the directory holding them
       // is gone; if it cannot be deleted they stay charged.
       var removed = true;
+      // The share is over, whether or not its directory can be deleted.
+      _forgetMade(batch.manifest.batchId);
       try {
         await batch.directory.delete(recursive: true);
         // What a copy in flight still held goes back with the finished items'.

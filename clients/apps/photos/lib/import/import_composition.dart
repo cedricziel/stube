@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
 import 'package:stube_core/stube_core.dart'
@@ -105,6 +106,7 @@ final class ImportComposition {
     required AccountSession session,
     required ImportQueue queue,
     required StagingArea area,
+    Directory? durable,
     required EligibilityReader read,
     required ShareIntakeBridge bridge,
     required http.Client httpClient,
@@ -187,7 +189,7 @@ final class ImportComposition {
     );
     engine = ForegroundImport(
       intake: ShareIntake(
-        gate: ShareGate(read: read, area: area, queue: queue),
+        gate: ShareGate(read: read, area: area, queue: queue, durable: durable),
         bridge: bridge,
         newBatchId: newBatchId,
       ),

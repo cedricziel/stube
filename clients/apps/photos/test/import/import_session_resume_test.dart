@@ -24,7 +24,13 @@ import 'package:photos/import/import_sign_out_intent.dart';
 import 'package:photos/import/share_eligibility.dart';
 import 'package:photos/import/share_intake.dart';
 import 'package:photos/import/staging_area.dart'
-    show ConfirmedChoices, IncomingItem, ShareStaged, StagingArea, StagingBatch;
+    show
+        ConfirmedChoices,
+        IncomingItem,
+        ShareStaged,
+        StagingArea,
+        StagingBatch,
+        StagingBounds;
 import 'package:photos/sign_out_import_hook.dart';
 import 'package:photos/sign_out_ledger.dart';
 import 'package:stube_core/stube_core.dart'
@@ -63,6 +69,7 @@ void main() {
     Future<void> Function()? onWriter,
     Duration stopWait = const Duration(milliseconds: 200),
     Directory? folder,
+    StagingBounds bounds = const StagingBounds(),
   }) {
     final s = ImportSession(
       session: session,
@@ -91,6 +98,7 @@ void main() {
         writers.add(q);
         return q;
       },
+      bounds: bounds,
       stopWait: stopWait,
       conditionsEvery: const Duration(milliseconds: 20),
       watchEvery: const Duration(milliseconds: 10),
@@ -297,22 +305,75 @@ void main() {
         await sweepStagingAtStart(
           leftovers,
           () async => throw StateError('the queue is unreadable'),
-          const Duration(minutes: 10),
         );
 
         expect(await leftovers.batch('killed'), isNotNull);
       },
     );
 
-    test('a copy that is still renewing its lease is left alone', () async {
-      final leftovers = await area();
-      final running = await leftovers.beginBatch('running');
-      File('${running.directory.path}/s0').writeAsStringSync('z' * 100);
+    test(
+      'a copy this isolate is making is left alone, whatever its lease',
+      () async {
+        final leftovers = await area();
+        final running = await leftovers.beginBatch('running');
+        File('${running.directory.path}/s0').writeAsStringSync('z' * 100);
 
-      final start = make();
-      expect(await start.open(), isNotNull);
+        final start = make();
+        expect(await start.open(), isNotNull);
 
-      expect(await leftovers.batch('running'), isNotNull);
+        expect(await leftovers.batch('running'), isNotNull);
+      },
+    );
+
+    test('the copy of an engine that died seconds ago is deleted, so a new share fits the cap', () async {
+      const bounds = StagingBounds(maxBytes: 100);
+      final leftovers = StagingArea(
+        root: stagingOf(),
+        scope: scope,
+        bounds: bounds,
+        freeSpace: () async => 1 << 40,
+      );
+      // The activity was recreated: the old engine's copy is a few seconds old and holds most
+      // of the room, which the new share would need.
+      final dead = await leftovers.beginBatch('dead');
+      File('${dead.directory.path}/s0').writeAsStringSync('x' * 80);
+      await staleLease(dead, const Duration(seconds: 5));
+      StagingArea.forgetBatchesMadeHere();
+      expect(
+        await leftovers.stageShare('first', [
+          IncomingItem(
+            id: 's0',
+            displayName: 'a.jpg',
+            mediaType: 'image/jpeg',
+            part: 'single',
+            size: 60,
+            open: () => Stream.value(List<int>.filled(60, 1)),
+          ),
+        ]),
+        isA<ShareStaged>().having((r) => r.staged, 'staged', isEmpty),
+        reason:
+            'before the start the dead copy still counts: the item is left out',
+      );
+      await leftovers.deleteBatch('first');
+
+      expect(await make(bounds: bounds).open(), isNotNull);
+
+      expect(await leftovers.batch('dead'), isNull);
+      expect(await leftovers.stagedBytes(), 0);
+      expect(
+        await leftovers.stageShare('second', [
+          IncomingItem(
+            id: 's0',
+            displayName: 'a.jpg',
+            mediaType: 'image/jpeg',
+            part: 'single',
+            size: 60,
+            open: () => Stream.value(List<int>.filled(60, 1)),
+          ),
+        ]),
+        isA<ShareStaged>().having((r) => r.staged, 'staged', hasLength(1)),
+      );
+      StagingArea.forgetBatchesMadeHere();
     });
 
     test('a batch the person confirmed is kept for the resume', () async {

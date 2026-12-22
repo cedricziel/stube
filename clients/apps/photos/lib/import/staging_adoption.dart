@@ -199,12 +199,14 @@ extension StagingAdoption on StagingArea {
   /// engine owns. It never follows a link.
   ///
   /// A lease counts as fresh for [bounds]'s TTL. A caller that is the only copier of this account
-  /// (the start of the import, which holds the account's owner) passes [abandonedAfter]: a copy
-  /// renews its lease at least once a minute, so a lease that was not renewed for that long is no
-  /// copy, and its files, which count against the cap, go at once and not after the TTL.
+  /// ([ownsAccount]: the start of the import, which holds the account's owner) takes every
+  /// `staging` or `unconfirmed` batch that has no row and that this isolate did not make for the
+  /// dead copy of an earlier engine, however young its lease: the copies of another engine run
+  /// only under the account's owner, and this isolate's own copies and sheets are [madeHere].
+  /// Their files count against the cap, so they go at once and not after the TTL.
   Future<SweepReport> sweep({
     Set<String> batchIdsWithRows = const {},
-    Duration? abandonedAfter,
+    bool ownsAccount = false,
   }) async {
     final deleted = <String>[],
         pending = <String>[],
@@ -226,7 +228,7 @@ extension StagingAdoption on StagingArea {
           phase == StagingPhase.staging || phase == StagingPhase.unconfirmed;
       final owned = batchIdsWithRows.contains(id);
       if (phase == StagingPhase.confirmed && !owned) pending.add(id);
-      if (leased && !owned && _expired(staged, id, abandonedAfter)) {
+      if (leased && !owned && _expired(staged, id, ownsAccount)) {
         try {
           // Alone on the batch, and read again inside: a confirm or a discard that ran since the
           // look above has decided it, and a lease that was renewed makes it a copy again.
@@ -236,7 +238,7 @@ extension StagingAdoption on StagingArea {
             final p = again.manifest.phase;
             final still =
                 p == StagingPhase.staging || p == StagingPhase.unconfirmed;
-            if (!still || !_expired(again, id, abandonedAfter)) return null;
+            if (!still || !_expired(again, id, ownsAccount)) return null;
             final size = _bytesOf(again.directory);
             await deleteBatch(id);
             return size;
@@ -248,7 +250,7 @@ extension StagingAdoption on StagingArea {
         } on Object {
           failed.add(id);
         }
-      } else if (!_fresh(staged, id, abandonedAfter)) {
+      } else if (!_fresh(staged, id, ownsAccount)) {
         _sweepTemporaryFiles(staged.directory);
       }
     }
@@ -261,33 +263,19 @@ extension StagingAdoption on StagingArea {
     );
   }
 
-  /// Deletes what dead copies left, to make room before a share is refused for the cap: the sweep
-  /// with the short grace ([StagingBounds.abandonedAfter]), which never takes a batch this isolate
-  /// made. A copy of another engine renews its lease at least once a minute and one that just
-  /// began has just written it, so a copy that is running is never taken. Returns the bytes freed.
-  Future<int> reclaimAbandoned() async {
-    try {
-      return (await sweep(abandonedAfter: bounds.abandonedAfter)).freedBytes;
-    } on Object {
-      return 0;
-    }
-  }
-
-  // Whether the batch's lease still protects it. A lease clearly in the future (a clock that was
-  // set ahead and back) protects nothing when a short grace is given.
-  bool _fresh(StagingBatch staged, String id, Duration? abandonedAfter) {
+  // Whether the batch's lease still protects it. For the owner of the account only a batch this
+  // isolate made does: no other copy of the account runs.
+  bool _fresh(StagingBatch staged, String id, bool ownsAccount) {
     final leased =
         staged.manifest.phase == StagingPhase.staging ||
         staged.manifest.phase == StagingPhase.unconfirmed;
     if (!leased) return false;
-    final age = now().difference(staged.leaseTime);
-    if (abandonedAfter == null) return age <= bounds.ttl;
-    if (madeHere(id)) return true;
-    return age <= abandonedAfter && age >= -abandonedAfter;
+    if (ownsAccount) return madeHere(id);
+    return now().difference(staged.leaseTime) <= bounds.ttl;
   }
 
-  bool _expired(StagingBatch staged, String id, Duration? abandonedAfter) =>
-      !_fresh(staged, id, abandonedAfter);
+  bool _expired(StagingBatch staged, String id, bool ownsAccount) =>
+      !_fresh(staged, id, ownsAccount);
 
   int _bytesOf(Directory directory) {
     var total = 0;
