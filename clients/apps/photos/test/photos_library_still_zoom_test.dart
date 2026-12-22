@@ -70,6 +70,8 @@ class _Host {
   final ownership = ValueNotifier<int>(0);
   var sessionActive = true;
   var denied = 0;
+  var now = DateTime(2026, 4, 5);
+  DateTime? retryAfter;
 
   static Future<_Host> open(WidgetTester tester, {bool lone = false}) async {
     PaintingBinding.instance.imageCache
@@ -112,8 +114,9 @@ class _Host {
                       host.client,
                   onAssetDenied: () => host.denied++,
                   onReauthenticationRequired: () {},
-                  retryDeadline: () => null,
-                  onRetryAfter: (_) {},
+                  now: () => host.now,
+                  retryDeadline: () => host.retryAfter,
+                  onRetryAfter: (until) => host.retryAfter = until,
                   order: lone
                       ? null
                       : PhotosLibraryStillOrder(host.stills, host.stills[i]),
@@ -453,6 +456,32 @@ void main() {
 
     await host.doubleTap();
     host.client.original = () async => Stream.value(host.client.photo);
+    await host.pinch(from: 20, to: 130);
+    await decode(tester);
+    expect(host.original, findsOneWidget);
+  });
+
+  testWidgets('original_waits_out_a_rate_limit', (tester) async {
+    final host = await _Host.open(tester);
+    host.client.original = () async => throw const StubeProblem(
+      type: 'urn:stube:problem:rate-limited',
+      title: 'Too many requests',
+      status: 429,
+      retryAfter: Duration(minutes: 1),
+    );
+    await host.show();
+    await host.pinch(from: 20, to: 130);
+    await tester.pump();
+    host.client.original = () async => Stream.value(host.client.photo);
+    await host.doubleTap();
+    await host.pinch(from: 20, to: 130);
+    await tester.pump();
+    expect(host.client.requests, hasLength(2), reason: 'the wait still runs');
+    expect(find.text('Couldn’t load full detail'), findsOneWidget);
+    expect(host.image, findsOneWidget);
+
+    host.now = host.now.add(const Duration(minutes: 1));
+    await host.doubleTap();
     await host.pinch(from: 20, to: 130);
     await decode(tester);
     expect(host.original, findsOneWidget);

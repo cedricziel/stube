@@ -609,6 +609,10 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   Future<void> _loadOriginal() async {
     final generation = _generation;
     if (_originalState != _Original.none || !_isCurrent(generation)) return;
+    final wait = widget.retryDeadline()?.difference(widget.now());
+    if (wait != null && wait > Duration.zero) {
+      return _setOriginal(_Original.failed);
+    }
     final transfer = _originalTransfer = ThumbnailTransfer();
     bool current() => _isCurrent(generation) && !transfer.isCancelled;
     _setOriginal(_Original.loading);
