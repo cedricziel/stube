@@ -1051,6 +1051,35 @@ mod tests {
         assert_eq!(fixture.document(id).await, None);
     }
 
+    /// The first read says the module is on; only the lock and the read after it see
+    /// the purge that was already running.
+    #[tokio::test]
+    async fn a_page_waits_for_a_running_purge_and_is_not_queued() {
+        let fixture = Fixture::new().await;
+        let id = Uuid::now_v7();
+        fixture.source.replace(vec![note(id, 1, "purged")]);
+        let run = fixture.start().await;
+        let mut purging = fixture.household_tx().await;
+        modules_store(&fixture.db)
+            .lock(&mut purging, MODULE)
+            .await
+            .unwrap();
+        let purge = async {
+            fixture.blocked().await;
+            modules_store(&fixture.db)
+                .set(&mut purging, MODULE, false, None)
+                .await
+                .unwrap();
+            crate::purge_module(&mut purging, MODULE).await.unwrap();
+            purging.commit().await.unwrap();
+        };
+
+        let (outcome, ()) = tokio::join!(fixture.run(run), purge);
+
+        assert!(matches!(outcome, JobOutcome::Done));
+        assert_eq!(fixture.pending().await, 0);
+    }
+
     #[tokio::test]
     async fn a_module_turned_off_and_on_during_a_page_keeps_its_documents() {
         let fixture = Fixture::new().await;
