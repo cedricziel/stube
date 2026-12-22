@@ -290,6 +290,21 @@ void main() {
       },
     );
 
+    test('the id of a recovery marker is taken although its account has another fence', () async {
+      final decoded = await bothOrders(
+        alex,
+        extra: {
+          'signOutFences': {'bea': 'newer'},
+          ...markerOfBea,
+        },
+      );
+
+      expect(decoded.keys, ['conflict-X-alex#2']);
+      expect(decoded['conflict-X-alex#2']?.accountKey, 'alex');
+      expect(await open('bea'), {'newer'});
+      expect(await open('alex'), {'conflict-X-alex#2'});
+    });
+
     test('written back and read again, the history stays, and a cleanup resolves only the made-up entry', () async {
       seed(alex, extra: fenceOfBea);
       expect(await gate('bea'), ImportGate.ambiguous);
