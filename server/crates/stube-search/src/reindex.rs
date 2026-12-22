@@ -9,6 +9,7 @@ use serde_json::json;
 use stube_sdk::events::NewEvent;
 use stube_sdk::jobs::{EnqueueRequest, JobCtx, JobHandler, JobKind, JobOutcome, Jobs};
 use stube_sdk::problem::{CoreProblem, Problem};
+use stube_sdk::search::DocumentSource;
 use stube_sdk::{BoxFuture, Contributions, GlobalId, HouseholdId, Principal, TxScope, TxSource};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -273,40 +274,11 @@ impl SearchService {
             }
         }
         for (source_kind, source) in sources {
-            let mut cursor = None;
-            let mut seen_cursors = HashSet::new();
-            let module = module_of(&source_kind);
-            loop {
-                let written = self.choice_written(&scope, module).await?;
-                let page = source
-                    .page(&scope, cursor.clone())
-                    .await
-                    .map_err(|problem| format!("source {source_kind} failed: {problem:?}"))?;
-                let mut tx = self
-                    .tx_source
-                    .begin(&scope)
-                    .await
-                    .map_err(|p| format!("{p:?}"))?;
-                if !self.hold_unchanged(&mut tx, module, &written).await? {
-                    unpaged.insert(module.to_owned());
-                    break;
-                }
-                for document in page.documents {
-                    let document_kind =
-                        format!("{}/{}", document.id.module(), document.id.type_name());
-                    if document_kind != source_kind {
-                        return Err(format!("source {source_kind} returned {document_kind}"));
-                    }
-                    self.submit(&mut tx, document, true)
-                        .await
-                        .map_err(|error| error.to_string())?;
-                }
-                tx.commit().await.map_err(|error| format!("{error:?}"))?;
-                let Some(next) = page.next_cursor else { break };
-                if !seen_cursors.insert(next.clone()) {
-                    return Err(format!("source {source_kind} repeated its cursor"));
-                }
-                cursor = Some(next);
+            if !self
+                .page_source(&scope, &source_kind, source.as_ref())
+                .await?
+            {
+                unpaged.insert(module_of(&source_kind).to_owned());
             }
         }
 
@@ -319,6 +291,54 @@ impl SearchService {
         }
         self.finish_reindex(ctx, household, run_id, generation, kind.as_deref(), unpaged)
             .await
+    }
+
+    /// Pages `source` and queues its documents. `false` when its module was turned
+    /// off, or its choice written, before the last page was queued.
+    async fn page_source(
+        &self,
+        scope: &TxScope,
+        source_kind: &str,
+        source: &dyn DocumentSource,
+    ) -> Result<bool, String> {
+        let module = module_of(source_kind);
+        let mut cursor = None;
+        let mut seen_cursors = HashSet::new();
+        loop {
+            let written = self.choice_written(scope, module).await?;
+            let page = source
+                .page(scope, cursor.clone())
+                .await
+                .map_err(|problem| format!("source {source_kind} failed: {problem:?}"))?;
+            let mut tx = self
+                .tx_source
+                .begin(scope)
+                .await
+                .map_err(|p| format!("{p:?}"))?;
+            if !self
+                .hold_unchanged(&mut tx, module, written.as_deref())
+                .await?
+            {
+                return Ok(false);
+            }
+            for document in page.documents {
+                let document_kind = format!("{}/{}", document.id.module(), document.id.type_name());
+                if document_kind != source_kind {
+                    return Err(format!("source {source_kind} returned {document_kind}"));
+                }
+                self.submit(&mut tx, document, true)
+                    .await
+                    .map_err(|error| error.to_string())?;
+            }
+            tx.commit().await.map_err(|error| format!("{error:?}"))?;
+            let Some(next) = page.next_cursor else {
+                return Ok(true);
+            };
+            if !seen_cursors.insert(next.clone()) {
+                return Err(format!("source {source_kind} repeated its cursor"));
+            }
+            cursor = Some(next);
+        }
     }
 
     /// When the household last wrote its choice for `module`, if it ever did.
@@ -345,7 +365,7 @@ impl SearchService {
         &self,
         tx: &mut stube_sdk::HouseholdTx,
         module: &str,
-        written: &Option<String>,
+        written: Option<&str>,
     ) -> Result<bool, String> {
         let unchanged = async |tx: &mut stube_sdk::HouseholdTx| {
             let disabled = self
@@ -354,7 +374,7 @@ impl SearchService {
                 .map_err(|error| error.to_string())?;
             Ok::<_, String>(
                 !disabled.iter().any(|candidate| candidate == module)
-                    && written_at(tx, module).await? == *written,
+                    && written_at(tx, module).await?.as_deref() == written,
             )
         };
         // Read before locking: a purge holds the lock for as long as it deletes.
@@ -741,7 +761,7 @@ mod tests {
                     &SharedMetrics::default(),
                     &SearchConfig::default(),
                     Arc::new(crate::testing::Grants::allowing(&["manage"])),
-                    Arc::clone(&enabled) as _,
+                    enabled.clone(),
                 )
                 .with_events(Arc::new(ModuleEvents::new(
                     stube_sdk::CORE_ID,
