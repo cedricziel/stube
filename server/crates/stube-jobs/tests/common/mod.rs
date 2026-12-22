@@ -10,6 +10,7 @@
 
 use std::sync::Arc;
 
+use stube_db::household_modules::HouseholdModulesStore;
 use stube_db::households::Households;
 use stube_db::migrate::migrate;
 use stube_db::testing::TestDb;
@@ -248,4 +249,53 @@ impl Fixture {
         tx.commit().await.unwrap();
         claimed
     }
+}
+
+/// A transaction that holds `module`'s lock, as a purge of it does.
+pub async fn lock_module(fx: &Fixture, household: HouseholdId, module: &str) -> HouseholdTx {
+    let mut tx = fx.tx("core", household).await;
+    HouseholdModulesStore::new(fx.db().clone(), [])
+        .lock(&mut tx, module)
+        .await
+        .unwrap();
+    tx
+}
+
+/// Turns `module` off in `tx` and commits.
+pub async fn turn_off_and_commit(mut tx: HouseholdTx, module: &str) {
+    sqlx::query(
+        "INSERT INTO core.household_modules (household_id, module_id, enabled) \
+         VALUES ($1, $2, false)",
+    )
+    .bind(tx.household())
+    .bind(module)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+/// Waits until `task` finished or something waits for an advisory lock, for up to 30 s.
+pub async fn finished_or_blocked<T>(fx: &Fixture, task: &tokio::task::JoinHandle<T>) {
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        loop {
+            let mut tx = fx.db().instance_tx().await.unwrap();
+            let blocked: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_locks l \
+                 JOIN pg_database d ON d.oid = l.database \
+                 WHERE d.datname = current_database() \
+                   AND l.locktype = 'advisory' AND NOT l.granted)",
+            )
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+            tx.rollback().await.unwrap();
+            if blocked || task.is_finished() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
 }

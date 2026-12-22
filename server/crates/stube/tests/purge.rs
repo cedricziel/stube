@@ -702,6 +702,34 @@ async fn purge_jobs(db: &stube_db::Db) -> Vec<(Uuid, String)> {
 
 /// Runs `server`'s worker until no purge job is left to run.
 async fn run_jobs(db: &stube_db::Db, server: &Server) {
+    work_until(db, server, async || {
+        !purge_jobs(db)
+            .await
+            .iter()
+            .any(|(_, state)| ["scheduled", "pending", "running"].contains(&state.as_str()))
+    })
+    .await;
+}
+
+/// Runs `server`'s worker until the purge job waits for a running job.
+async fn run_until_waiting(db: &stube_db::Db, server: &Server) {
+    work_until(db, server, async || {
+        let mut tx = db.instance_tx().await.unwrap();
+        let waiting: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM core.jobs WHERE kind = 'core.module-purge' \
+             AND state = 'scheduled' AND error_code = 'jobs-running')",
+        )
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        waiting
+    })
+    .await;
+}
+
+/// Runs `server`'s worker until `done` holds, for up to 30 s.
+async fn work_until(db: &stube_db::Db, server: &Server, mut done: impl AsyncFnMut() -> bool) {
     let runtime = Runtime::start(
         db.clone(),
         &server.kinds,
@@ -714,11 +742,7 @@ async fn run_jobs(db: &stube_db::Db, server: &Server) {
         },
     );
     tokio::time::timeout(Duration::from_secs(30), async {
-        while purge_jobs(db)
-            .await
-            .iter()
-            .any(|(_, state)| ["scheduled", "pending", "running"].contains(&state.as_str()))
-        {
+        while !done().await {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     })
@@ -997,4 +1021,155 @@ async fn concurrent_enable_and_purge_never_delete_new_rows() {
             other => panic!("purge and enabling did not serialize: {other:?}"),
         }
     }
+}
+
+/// A job of `module` on a queue no worker of these tests serves.
+async fn add_job(db: &stube_db::Db, household: HouseholdId, module: &str, state: &str) -> Uuid {
+    let id = Uuid::now_v7();
+    let mut tx = db.instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.jobs (id, household_id, queue, kind, module, payload, state, \
+                                claim_token, lease_expires_at) \
+         VALUES ($1, $2, 'idle', $3 || '.index', $3, '{}', $4::core.job_state, $1, \
+                 now() + interval '1 hour')",
+    )
+    .bind(id)
+    .bind(household)
+    .bind(module)
+    .bind(state)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    id
+}
+
+async fn add_schedule(db: &stube_db::Db, household: HouseholdId, module: &str) {
+    let mut tx = db.instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.job_schedules \
+           (id, household_id, module, name, kind, payload, cron, next_run_at) \
+         VALUES ($1, $2, $3, $3 || '.nightly', $3 || '.index', '{}', '0 0 1 1 *', \
+                 now() + interval '1 day')",
+    )
+    .bind(Uuid::now_v7())
+    .bind(household)
+    .bind(module)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+/// The ids of every job but purges, in order.
+async fn other_jobs(db: &stube_db::Db) -> Vec<Uuid> {
+    let mut tx = db.instance_tx().await.unwrap();
+    let ids = sqlx::query_scalar(
+        "SELECT id FROM core.jobs WHERE kind <> 'core.module-purge' ORDER BY id",
+    )
+    .fetch_all(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    ids
+}
+
+#[tokio::test]
+async fn purge_removes_the_modules_jobs_and_schedules() {
+    let fx = fixture().await;
+    turn_off(&fx).await;
+    add_job(&fx.db, fx.a, "notes", "pending").await;
+    add_job(&fx.db, fx.a, "notes", "succeeded").await;
+    add_schedule(&fx.db, fx.a, "notes").await;
+    let mut kept = vec![
+        add_job(&fx.db, fx.a, "tasks", "pending").await,
+        add_job(&fx.db, fx.a, "core", "pending").await,
+        add_job(&fx.db, fx.b, "notes", "pending").await,
+    ];
+    add_schedule(&fx.db, fx.b, "notes").await;
+    delete_data(&fx.server, "alice", None).await;
+
+    run_jobs(&fx.db, &fx.server).await;
+
+    kept.sort();
+    assert_eq!(other_jobs(&fx.db).await, kept);
+    let mut tx = fx.db.instance_tx().await.unwrap();
+    let schedules: Vec<Uuid> = sqlx::query_scalar("SELECT household_id FROM core.job_schedules")
+        .fetch_all(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(schedules, [fx.b.uuid()]);
+}
+
+#[tokio::test]
+async fn a_running_job_holds_the_purge_back() {
+    let fx = fixture().await;
+    turn_off(&fx).await;
+    let running = add_job(&fx.db, fx.a, "notes", "running").await;
+    delete_data(&fx.server, "alice", None).await;
+
+    run_until_waiting(&fx.db, &fx.server).await;
+
+    assert_eq!(rows(&fx.db, fx.a).await, UNTOUCHED);
+    assert_eq!(purged_events(&fx.db).await, []);
+    let refused = set_enabled(&fx.server, "carol", true).await;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+    let mut tx = fx.db.instance_tx().await.unwrap();
+    let asked: bool = sqlx::query_scalar("SELECT cancel_requested FROM core.jobs WHERE id = $1")
+        .bind(running)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+    // Waiting spends attempts, so the purge must never run out of them.
+    let attempts: i32 =
+        sqlx::query_scalar("SELECT max_attempts FROM core.jobs WHERE kind = 'core.module-purge'")
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+    // Its handler stopped.
+    sqlx::query("UPDATE core.jobs SET state = 'cancelled', finished_at = now() WHERE id = $1")
+        .bind(running)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert!(asked);
+    assert_eq!(attempts, i32::MAX);
+
+    run_jobs(&fx.db, &fx.server).await;
+
+    assert_eq!(rows(&fx.db, fx.a).await, EMPTY);
+    assert_eq!(other_jobs(&fx.db).await, Vec::<Uuid>::new());
+}
+
+#[tokio::test]
+async fn a_job_running_after_the_jobs_were_removed_holds_the_purge_back() {
+    let fx = fixture().await;
+    turn_off(&fx).await;
+    add_schedule(&fx.db, fx.a, "notes").await;
+    // Fires when the removal of the jobs commits, before the data goes.
+    let mut tx = fx.db.instance_tx().await.unwrap();
+    sqlx::raw_sql(
+        "CREATE FUNCTION core.start_a_job() RETURNS trigger LANGUAGE plpgsql AS $$ \
+         BEGIN \
+           INSERT INTO core.jobs (id, household_id, queue, kind, module, payload, state, \
+                                  claim_token, lease_expires_at) \
+           VALUES (gen_random_uuid(), OLD.household_id, 'idle', 'notes.index', OLD.module, \
+                   '{}', 'running', gen_random_uuid(), now() + interval '1 hour'); \
+           RETURN NULL; \
+         END $$; \
+         CREATE CONSTRAINT TRIGGER start_a_job AFTER DELETE ON core.job_schedules \
+           DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION core.start_a_job();",
+    )
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    delete_data(&fx.server, "alice", None).await;
+
+    run_until_waiting(&fx.db, &fx.server).await;
+
+    assert_eq!(rows(&fx.db, fx.a).await, UNTOUCHED);
+    assert_eq!(purged_events(&fx.db).await, []);
 }
