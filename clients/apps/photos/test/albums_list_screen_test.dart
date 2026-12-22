@@ -9,6 +9,7 @@ import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/signed_in_screen.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/app_fixture.dart';
@@ -1530,5 +1531,56 @@ void main() {
 
   testWidgets('late_old_page_after_switch_is_ignored', (tester) async {
     await switchWithPendingOldPage(tester, holdNewFirstPage: false);
+  });
+
+  testWidgets('linked_album_opens_when_the_wait_ends', (tester) async {
+    const id = 'stube:photos:album:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
+    final account = await session(tester);
+    DateTime now() => tester.binding.clock.now();
+    final until = now().add(const Duration(seconds: 2));
+    final reads = <String>[];
+    final client = MockClient((request) async {
+      reads.add(request.url.path);
+      return http.Response(
+        jsonEncode({
+          'id': id,
+          'role': 'owner',
+          'title': 'Hillside',
+          'description': '',
+          'revision': 1,
+          'sort': 'taken_desc',
+          'created_at': '2026-01-01T00:00:00Z',
+          'updated_at': '2026-01-01T00:00:00Z',
+          'items': <Object>[],
+        }),
+        200,
+        headers: {'content-type': 'application/json'},
+      );
+    });
+    addTearDown(client.close);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: Scaffold(
+          body: OwnerAlbumsSection(
+            openAlbumId: id,
+            session: account,
+            httpClient: client,
+            isSessionActive: (_) => true,
+            onAuthenticationFailure: (_) async {},
+            retryDeadline: (_) => until,
+            onRetryAfter: (_, _) {},
+            now: now,
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(seconds: 1));
+    expect(reads, isEmpty);
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    expect(find.text('Hillside'), findsOneWidget);
+    expect(reads.first, endsWith('/albums/${id.split(':').last}'));
   });
 }

@@ -501,6 +501,12 @@ While Hub has a native Photos tab, it SHALL open a canonical album address of th
 
 - **WHEN** Photos cannot answer
 - **THEN** Photos SHALL offer Retry, and a retry that succeeds SHALL show the album
+- **AND** a link opened while the server asked Photos to wait SHALL open by itself when the wait ends
+
+#### Scenario: Photos can't run in Hub
+
+- **WHEN** the server's Photos can't run in this Hub
+- **THEN** the Photos tab's "Open in browser" SHALL open the album's address, not the start of Photos
 
 ### Requirement: The iOS private-use link opens an app tab or Files link
 

@@ -102,6 +102,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   String? _notice;
   bool _busy = false;
   bool _needsRefresh = false;
+
+  /// A link opened an album, so the list behind it was never read.
+  bool _listUnread = false;
   Timer? _deadlineTimer;
 
   DateTime get _now => widget.now?.call() ?? DateTime.now();
@@ -123,7 +126,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
       setState(() {});
       if (_remaining == null) {
         timer.cancel();
-        if (!_started &&
+        if (_linkedId != null) {
+          if (_linkProblem == null) unawaited(_openLinkedAlbum());
+        } else if (!_started &&
             _needsRefresh &&
             identical(widget.session, session) &&
             widget.isSessionActive(session)) {
@@ -191,6 +196,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     setState(() {
       _started = true;
       _needsRefresh = false;
+      _listUnread = false;
       _failedCursor = null;
       _failedFirstPage = false;
       _error = null;
@@ -219,7 +225,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
       if (!_current(generation, session)) return;
       setState(() {
         _linkedId = null;
-        _needsRefresh = true;
+        _listUnread = true;
         // Only the list shows a count, and it reloads before it is shown.
         _openAlbum = PhotosAlbumSummary(
           id: album.id,
@@ -508,7 +514,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   }
 
   void _returnToList(FocusNode? opener) {
-    if (_needsRefresh) {
+    if (_needsRefresh || _listUnread) {
+      _needsRefresh = true;
       _albums.clear();
       _nextCursor = null;
       _started = false;
