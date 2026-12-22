@@ -11,6 +11,7 @@ use stube_sdk::scope::{Actor, HouseholdTx, TxScope};
 use stube_sdk::{
     AccountId, BlobError, BlobHash, GlobalId, Grant, Principal, PutReceipt, QuotaScope,
 };
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::handle::ModuleBlobs;
@@ -279,6 +280,64 @@ pub(crate) async fn release(
     .await
     .map_err(backend)?;
 
+    let released = removed.len() as u64;
+    settle(tx, &hashes, removed).await?;
+    Ok(released)
+}
+
+/// Releases `module`'s references last written at or before `before`, of up to `limit`
+/// blobs, and returns how many blobs that was. Zero means none are left.
+pub(crate) async fn release_module(
+    tx: &mut HouseholdTx,
+    module: &str,
+    before: OffsetDateTime,
+    limit: i64,
+) -> Result<u64, BlobError> {
+    let household = tx.household().uuid();
+    // Blob rows first and in hash order, as `release` locks them.
+    let hashes: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT b.hash FROM core.blobs b \
+         WHERE b.household_id = $1 AND b.hash IN ( \
+           SELECT DISTINCT r.hash FROM core.blob_refs r \
+            WHERE r.household_id = $1 AND r.owner_module = $2 AND r.updated_at <= $3 \
+            ORDER BY r.hash LIMIT $4) \
+         ORDER BY b.hash FOR UPDATE OF b",
+    )
+    .bind(household)
+    .bind(module)
+    .bind(before)
+    .bind(limit)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(backend)?;
+    if hashes.is_empty() {
+        return Ok(0);
+    }
+    let removed: Vec<(Vec<u8>, Option<Uuid>)> = sqlx::query_as(
+        "DELETE FROM core.blob_refs \
+         WHERE household_id = $1 AND owner_module = $2 AND updated_at <= $3 \
+           AND hash = ANY($4) \
+         RETURNING hash, account_id",
+    )
+    .bind(household)
+    .bind(module)
+    .bind(before)
+    .bind(&hashes)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(backend)?;
+    settle(tx, &hashes, removed).await?;
+    Ok(hashes.len() as u64)
+}
+
+/// After the references `removed` from the locked blobs `hashes`: marks the blobs no
+/// one references any more and ends the charges no reference or claim holds up.
+async fn settle(
+    tx: &mut HouseholdTx,
+    hashes: &[Vec<u8>],
+    removed: Vec<(Vec<u8>, Option<Uuid>)>,
+) -> Result<(), BlobError> {
+    let household = tx.household().uuid();
     // New statements, so they see every release committed while this one waited.
     sqlx::query(
         "UPDATE core.blobs b SET unreferenced_since = now() \
@@ -287,18 +346,17 @@ pub(crate) async fn release(
                             WHERE r.household_id = $1 AND r.hash = b.hash)",
     )
     .bind(household)
-    .bind(&hashes)
+    .bind(hashes)
     .execute(tx.conn())
     .await
     .map_err(backend)?;
 
-    let released = removed.len() as u64;
     let (charged_hashes, accounts): (Vec<Vec<u8>>, Vec<Uuid>) = removed
         .into_iter()
         .filter_map(|(hash, account)| account.map(|a| (hash, a)))
         .unzip();
     if charged_hashes.is_empty() {
-        return Ok(released);
+        return Ok(());
     }
     sqlx::query(
         "WITH gone AS ( \
@@ -326,5 +384,5 @@ pub(crate) async fn release(
     .await
     .map_err(backend)?;
 
-    Ok(released)
+    Ok(())
 }
