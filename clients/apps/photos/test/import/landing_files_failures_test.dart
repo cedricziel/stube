@@ -329,9 +329,17 @@ void main() {
             : int.tryParse(entry.key.split(' ').first) ?? 0;
         expect(text(e), calledFor(status));
 
-        final outcome = await t.landing().prepare('b1');
-        expect(outcome.isReady, isFalse);
-        expect(outcome.reason, 'folder_unknown');
+        if (status == 429) {
+          // A refusal for pace says nothing of the folder: the import waits and asks again.
+          expect(
+            await thrownBy(t.landing().prepare('b1')),
+            isA<RemoteFailure>(),
+          );
+        } else {
+          final outcome = await t.landing().prepare('b1');
+          expect(outcome.isReady, isFalse);
+          expect(outcome.reason, 'folder_unknown');
+        }
         // No further name is tried after an answer that is not a conflict.
         final names = {
           for (final r in t.wire.seen)

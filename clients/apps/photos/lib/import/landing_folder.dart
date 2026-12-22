@@ -200,7 +200,9 @@ final class LandingFolders {
       return LandingOutcome._notApplied(denied.reason);
     } on RemoteAccessDenied {
       outcome = const LandingOutcome._held('access');
-    } on RemoteFailure {
+    } on RemoteFailure catch (failure) {
+      // A refusal for pace says nothing of the folder: the caller waits and asks again.
+      if (failure.kind == RemoteFailureKind.rateLimited) rethrow;
       outcome = const LandingOutcome._held('folder_unknown');
     }
     final late = await gate.reason();
@@ -297,7 +299,8 @@ final class LandingFolders {
           if (await count(node) > 0) shared = true;
         } on RemoteAccessDenied {
           unreadable = 'access';
-        } on RemoteFailure {
+        } on RemoteFailure catch (failure) {
+          if (failure.kind == RemoteFailureKind.rateLimited) rethrow;
           unreadable ??= 'folder_unknown';
         }
       }

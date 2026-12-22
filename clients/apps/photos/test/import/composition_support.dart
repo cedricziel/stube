@@ -7,6 +7,7 @@ import 'package:http/testing.dart';
 import 'package:photos/import/foreground_import.dart';
 import 'package:photos/import/import_composition.dart';
 import 'package:photos/import/import_queue.dart';
+import 'package:photos/import/server_pace.dart';
 import 'package:photos/import/share_eligibility.dart';
 import 'package:stube_core/stube_core.dart';
 
@@ -207,6 +208,7 @@ final class Composed {
 
   static Future<Composed> open({
     Future<http.Response> Function(http.Request)? refresh,
+    VirtualClock? clock,
   }) async {
     final rig = await Rig.open();
     final (session, dir) = await compSession(
@@ -244,26 +246,35 @@ final class Composed {
       name: 'Shared to Stube',
       now: DateTime.now().toUtc(),
     );
+    c.clock = clock;
     c.composition = c.compose(session);
     c.engine.progress.listen(c.events.add);
     return c;
   }
 
   /// The composition for [session] over the fake transport.
-  ImportComposition compose(AccountSession session) => ImportComposition(
-    session: session,
-    queue: rig.queue,
-    area: rig.area,
-    read: reader.call,
-    bridge: bridge,
-    httpClient: wire.via('http'),
-    uploadClient: wire.via('upload'),
-    stamp: stamp.call,
-    sessionEnded: ended.future,
-    onAuthenticationFailure: (_) async => authFailures++,
-    watchEvery: const Duration(milliseconds: 10),
-    newBatchId: () => 'b1',
-  );
+  ImportComposition compose(AccountSession session) {
+    final time = clock;
+    return ImportComposition(
+      session: session,
+      queue: rig.queue,
+      area: rig.area,
+      read: reader.call,
+      bridge: bridge,
+      httpClient: wire.via('http'),
+      uploadClient: wire.via('upload'),
+      stamp: stamp.call,
+      sessionEnded: ended.future,
+      onAuthenticationFailure: (_) async => authFailures++,
+      watchEvery: const Duration(milliseconds: 10),
+      newBatchId: () => 'b1',
+      now: time?.call,
+      pace: time == null ? null : ServerPace(now: time.call, sleep: time.sleep),
+    );
+  }
+
+  /// The time the import runs on, when a test moves it itself.
+  VirtualClock? clock;
 
   final Rig rig;
   final CompositionWire wire;
@@ -325,5 +336,32 @@ final class _Via extends http.BaseClient {
   Future<http.StreamedResponse> send(http.BaseRequest request) {
     _wire._via = _name;
     return _wire.send(request);
+  }
+}
+
+/// Time that only moves when something waits on it: a wait of minutes costs nothing, and the
+/// server's own bucket reads the same clock.
+final class VirtualClock {
+  /// Starts at [start].
+  VirtualClock([DateTime? start])
+    : _now = start ?? DateTime.utc(2026, 4, 1, 12);
+
+  DateTime _now;
+
+  /// Runs when something starts to wait (a test acts in the middle of a wait).
+  void Function()? onSleep;
+
+  /// How long was waited in all.
+  Duration waited = Duration.zero;
+
+  /// The time now.
+  DateTime call() => _now;
+
+  /// Waits [d]: the clock moves on and the event loop gets a turn.
+  Future<void> sleep(Duration d) async {
+    onSleep?.call();
+    _now = _now.add(d);
+    waited += d;
+    await Future<void>.delayed(Duration.zero);
   }
 }

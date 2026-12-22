@@ -272,9 +272,11 @@ final class AlbumAdder {
       );
     }
     final consent = AlbumConsent.of(owner);
-    // A retry of an item reads the list again: rights may have changed while
-    // it waited. Only first adds of a run share one verdict.
-    final kept = row.attempts == 0 ? run?._verdicts[consent] : null;
+    // A retry of an item reads the list again: rights may have changed while it waited, after a
+    // refusal for pace (which is no failed attempt) included. Only first adds of a run share one
+    // verdict.
+    final first = row.attempts == 0 && row.reason == null;
+    final kept = first ? run?._verdicts[consent] : null;
     if (kept == null && !_current(identity)) {
       return (outcome: const AlbumOutcome(AlbumResult.stale), consent: consent);
     }
@@ -364,8 +366,15 @@ final class AlbumAdder {
       found = await library.lookup([hash]);
     } on RemoteAccessDenied {
       return _hold(row, identity, 'access');
-    } on RemoteFailure {
-      return _retry(row, identity, 'unavailable');
+    } on RemoteFailure catch (failure) {
+      return failure.kind == RemoteFailureKind.rateLimited
+          ? _retry(
+              row,
+              identity,
+              ImportQueue.rateLimited,
+              after: failure.retryAfter ?? const Duration(seconds: 1),
+            )
+          : _retry(row, identity, 'unavailable');
     }
     // The answer comes after the time the request took: an asset that shows up
     // past the deadline is not added.

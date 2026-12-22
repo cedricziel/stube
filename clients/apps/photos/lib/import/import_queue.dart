@@ -1845,10 +1845,16 @@ final class ImportQueue {
     from: [step],
     change: (row, batch) => ImportItemsCompanion(
       reason: Value(reason),
-      attempts: Value(row.attempts + 1),
+      attempts: Value(row.attempts + _attemptOf(reason)),
       nextAttemptAt: Value(retryAt == null ? null : _ms(retryAt)),
     ),
   );
+
+  /// The reason of an item the server turned away for its pace. It is not a failed attempt of the
+  /// item: the limit is the client's, so it must not grow the item's own backoff.
+  static const rateLimited = 'rate_limited';
+
+  static int _attemptOf(String reason) => reason == rateLimited ? 0 : 1;
 
   static const _retryableByKey = ['unconfirmed', 'name_conflict'];
 
@@ -2553,7 +2559,7 @@ final class ImportQueue {
     from: _albumStates,
     change: (row) => ImportItemsCompanion(
       reason: Value(reason),
-      attempts: Value(row.attempts + 1),
+      attempts: Value(row.attempts + _attemptOf(reason)),
       nextAttemptAt: Value(retryAt == null ? null : _ms(retryAt)),
     ),
   );

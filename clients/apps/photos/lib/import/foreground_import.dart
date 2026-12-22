@@ -12,6 +12,7 @@ import 'import_queue.dart';
 import 'import_uploader.dart';
 import 'landing_folder.dart';
 import 'remote_access.dart';
+import 'server_pace.dart';
 import 'share_eligibility.dart';
 import 'share_intake.dart';
 import 'staging_area.dart';
@@ -153,6 +154,7 @@ final class ForegroundImport {
     this.refreshConditions,
     this.networkRetryEvery = const Duration(seconds: 5),
     DateTime Function()? now,
+    this.pace,
     @visibleForTesting this.beforeCheck,
     @visibleForTesting this.beforeRecover,
     @visibleForTesting this.beforeJoin,
@@ -199,6 +201,11 @@ final class ForegroundImport {
 
   /// How often a batch that paused for the network is looked at again.
   final Duration networkRetryEvery;
+
+  /// What the server has said about its pace. When it refuses (`429`), the first refusal ends the
+  /// pass over the items and the whole import waits once, then goes on by itself: the limit is on
+  /// the client, so the items waiting behind the refused one would only be refused too.
+  final ServerPace? pace;
 
   // The clock the queue's waits are read on (the one its steps park items by).
   final DateTime Function() _now;
@@ -562,7 +569,7 @@ final class ForegroundImport {
         if (run.phase != ImportPhase.queued) continue;
         _running = run;
         try {
-          await _execute(run);
+          await _executeThrough(run);
         } on ImportStaleGeneration {
           _set(run, ImportPhase.cancelled);
         } on ImportAccountClosing {
@@ -666,29 +673,37 @@ final class ForegroundImport {
   Future<bool> _albums(_Run run) async {
     final adder = albumAdder;
     if (adder == null) return false;
-    final pass = AlbumRun();
-    for (final item in await queue.items(run.batchId)) {
-      if (!_albumStates.contains(item.state)) continue;
-      if (!await _live(run)) return true;
-      final out = await adder.step(
-        item.id,
-        run: pass,
-        wake: true,
-        epoch: area.epoch,
-        isCurrent: () => _bound && !run.token.isCancelled,
-      );
-      // An answer that came after the run lost its generation is not counted.
-      if (!await _live(run)) return true;
-      await _count(run);
-      // The batch may not send now (held, the session, the network): the rest
-      // would only be told the same, and the run pauses with that block's name.
-      if ((out.result == AlbumResult.blocked ||
-              out.result == AlbumResult.retryLater) &&
-          await queue.sendBlockFor(run.batchId) != null) {
-        return true;
+    pass:
+    while (true) {
+      final pass = AlbumRun();
+      for (final item in await queue.items(run.batchId)) {
+        if (!_albumStates.contains(item.state)) continue;
+        if (!await _live(run)) return true;
+        final before = pace?.refusals;
+        final out = await adder.step(
+          item.id,
+          run: pass,
+          wake: true,
+          epoch: area.epoch,
+          isCurrent: () => _bound && !run.token.isCancelled,
+        );
+        // An answer that came after the run lost its generation is not counted.
+        if (!await _live(run)) return true;
+        await _count(run);
+        if (_refusedSince(before)) {
+          if (!await _holdForServer(run)) return true;
+          continue pass;
+        }
+        // The batch may not send now (held, the session, the network): the rest
+        // would only be told the same, and the run pauses with that block's name.
+        if ((out.result == AlbumResult.blocked ||
+                out.result == AlbumResult.retryLater) &&
+            await queue.sendBlockFor(run.batchId) != null) {
+          return true;
+        }
       }
+      return !await _live(run);
     }
-    return !await _live(run);
   }
 
   static const _albumStates = {'waiting_asset', 'adding_to_album'};
@@ -699,27 +714,69 @@ final class ForegroundImport {
   // a hold, a block) is picked up by [_finish], with the step's reason.
   Future<bool> _send(_Run run) async {
     final signal = cancellation.signal(run.batchId);
-    for (final item in await queue.items(run.batchId)) {
-      if (!await _live(run)) return true;
-      var state = item.state;
-      if (state == 'uploading') {
-        final out = await _upload(run, item.id, signal);
-        await _count(run);
-        if (out.step == UploadStep.cancelled) return true;
-        run.note ??= out.reason;
-        if (out.step == UploadStep.uploaded ||
-            out.step == UploadStep.alreadyPresent) {
-          state = 'linking';
+    pass:
+    while (true) {
+      for (final item in await queue.items(run.batchId)) {
+        if (!await _live(run)) return true;
+        var state = item.state;
+        final before = pace?.refusals;
+        if (state == 'uploading') {
+          final out = await _upload(run, item.id, signal);
+          await _count(run);
+          if (out.step == UploadStep.cancelled) return true;
+          if (_refusedSince(before)) {
+            if (!await _holdForServer(run)) return true;
+            continue pass;
+          }
+          run.note ??= out.reason;
+          if (out.step == UploadStep.uploaded ||
+              out.step == UploadStep.alreadyPresent) {
+            state = 'linking';
+          }
+        }
+        if (state == 'linking') {
+          if (!await _live(run)) return true;
+          final out = await linker.link(item.id);
+          await _count(run);
+          if (_refusedSince(before)) {
+            if (!await _holdForServer(run)) return true;
+            continue pass;
+          }
+          run.note ??= out.reason;
         }
       }
-      if (state == 'linking') {
-        if (!await _live(run)) return true;
-        final out = await linker.link(item.id);
-        await _count(run);
-        run.note ??= out.reason;
+      return !await _live(run);
+    }
+  }
+
+  // Whether the server refused a request since [mark] was read.
+  bool _refusedSince(int? mark) => pace != null && pace!.refusals != mark;
+
+  // The server turned a request away for its pace: nothing is asked of it until its wait is over,
+  // and the run stays what it was (sending), for there is nothing for the person to do. False when
+  // the run was stopped while it waited.
+  Future<bool> _holdForServer(_Run run) async {
+    final waited = await pace!.waitOut(() => !_bound || run.token.isCancelled);
+    return waited && await _live(run);
+  }
+
+  // [_execute], and again for as long as the server turns it away for its pace: the pace's wait is
+  // not a failure of the run.
+  Future<void> _executeThrough(_Run run) async {
+    while (true) {
+      final mark = pace?.refusals;
+      try {
+        return await _execute(run);
+      } on RemoteFailure catch (failure) {
+        final held = pace;
+        if (held == null || failure.kind != RemoteFailureKind.rateLimited) {
+          rethrow;
+        }
+        // A refusal that did not pass through the transport (a fake) is told to the pace here.
+        if (held.refusals == mark) held.refused(failure.retryAfter);
+        if (!await _holdForServer(run)) return _settle(run);
       }
     }
-    return !await _live(run);
   }
 
   // Every stop of a run ends in a phase of its own, whatever stopped it. The
