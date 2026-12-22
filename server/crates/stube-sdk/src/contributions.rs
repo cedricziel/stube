@@ -5,6 +5,9 @@ use std::any::{Any, TypeId};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
+use crate::background_activity::{
+    self, BackgroundActivityProvider, BackgroundActivityValidator, RefusedProvider,
+};
 use crate::content::{ContentSource, ContentSourceValidator};
 use crate::events::{EventSubscriber, EventSubscriberValidator, EventType, EventTypeValidator};
 use crate::exports::{Exporter, ExporterValidator, Importer};
@@ -91,6 +94,14 @@ impl Contributions {
         self
     }
 
+    /// Drops the contributions of kind `T` that `keep` refuses.
+    pub(crate) fn retain<T: Contribution>(&mut self, mut keep: impl FnMut(&T) -> bool) {
+        if let Some(slot) = self.slots.get_mut(&TypeId::of::<T>()) {
+            slot.items
+                .retain(|item| item.value.downcast_ref::<T>().is_some_and(&mut keep));
+        }
+    }
+
     /// This module's contributions of kind `T`, in the order they were added.
     pub fn get<T: Contribution>(&self) -> impl Iterator<Item = &T> {
         self.slots
@@ -165,7 +176,8 @@ impl Validators {
     /// The validators for the kinds the SDK itself defines: [`WellKnownClaim`],
     /// snapshot sources, [`BackfillDecl`], [`ClientSurface`], [`JobKind`],
     /// [`RecurringJob`], [`EventType`], [`EventSubscriber`], content sources, object
-    /// resolvers, [`SearchSource`], [`SettingsSchema`] and [`InstanceSettingsSchema`].
+    /// resolvers, [`SearchSource`], [`SettingsSchema`], [`InstanceSettingsSchema`] and
+    /// [`BackgroundActivityProvider`].
     #[must_use]
     pub fn new() -> Self {
         let mut validators = Self {
@@ -186,6 +198,7 @@ impl Validators {
         validators.insert::<SearchSource>(Box::new(SearchSourceValidator));
         validators.insert::<SettingsSchema>(Box::new(SettingsSchemaValidator));
         validators.insert::<InstanceSettingsSchema>(Box::new(InstanceSettingsSchemaValidator));
+        validators.insert::<BackgroundActivityProvider>(Box::new(BackgroundActivityValidator));
         validators
     }
 
@@ -271,6 +284,9 @@ pub struct Collected {
     /// Contributions whose required capability the module did not declare; the host
     /// logs them as warnings.
     pub warnings: Vec<UndeclaredCapability>,
+    /// Background activity providers left out as invalid or over budget; the host logs
+    /// them as warnings.
+    pub refused: Vec<RefusedProvider>,
 }
 
 /// Collects the contributions of the modules in `order` and validates them: every kind
@@ -345,9 +361,13 @@ pub fn collect(
         }
     }
 
-    into_result(errors).map(|()| Collected {
+    into_result(errors)?;
+    let mut all = all;
+    let refused = background_activity::admit(&mut all.modules);
+    Ok(Collected {
         contributions: all,
         warnings,
+        refused,
     })
 }
 

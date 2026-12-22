@@ -101,6 +101,10 @@ abstract final class ImportOwner {
     return ImportOwnership._(folder);
   }
 
+  /// Whether this isolate already owns [durable]'s account (a session or a pass of its own).
+  static bool heldHere(Directory durable) =>
+      _held.containsKey('${durable.path}/$importOwnerFolderName');
+
   static bool _exists(String path) =>
       FileSystemEntity.typeSync(path, followLinks: false) !=
       FileSystemEntityType.notFound;

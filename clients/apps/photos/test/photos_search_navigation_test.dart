@@ -482,6 +482,12 @@ void main() {
       await elapse(tester);
     }
 
+    Future<void> searchOffered(WidgetTester tester) => settleOrFail(
+      tester,
+      done: () => find.byTooltip('Search').evaluate().isNotEmpty,
+      what: 'the Search action',
+    );
+
     int discoveryAsks() =>
         asked.where((r) => r.url.path == '/.well-known/stube').length;
 
@@ -506,7 +512,7 @@ void main() {
       expect(find.byTooltip('Search'), findsNothing, reason: 'read pending');
 
       bucketGate!.complete();
-      await elapse(tester);
+      await searchOffered(tester);
       expect(find.byTooltip('Search'), findsOneWidget);
       expect(searchSent(), isFalse, reason: 'offering sends nothing');
     });
@@ -553,7 +559,7 @@ void main() {
         );
 
         discoveryGate!.complete();
-        await elapse(tester);
+        await searchOffered(tester);
         expect(find.byTooltip('Search'), findsOneWidget);
       },
     );
@@ -570,6 +576,7 @@ void main() {
           'source_types': <Object?>['photos/asset'],
         };
         await foreground(tester);
+        await searchOffered(tester);
 
         expect(find.byTooltip('Search'), findsOneWidget);
         expect(
@@ -588,6 +595,11 @@ void main() {
 
         search = {'source_types': <Object?>[]};
         await foreground(tester);
+        await settleOrFail(
+          tester,
+          done: () => find.byTooltip('Search').evaluate().isEmpty,
+          what: 'the Search action to go',
+        );
 
         expect(find.byTooltip('Search'), findsNothing);
         expect(find.byTooltip('Account'), findsOneWidget);
