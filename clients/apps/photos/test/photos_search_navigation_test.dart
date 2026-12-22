@@ -7,6 +7,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -49,7 +50,9 @@ Widget _navigation({ValueListenable<bool>? offered, VoidCallback? onSearch}) =>
         accountName: 'Alex',
         onAccount: () {},
         searchOffered: offered,
-        onSearch: onSearch,
+        onSearch: onSearch == null
+            ? null
+            : ({required focusQuery}) => onSearch(),
       ),
     );
 
@@ -110,6 +113,31 @@ void main() {
         handle.dispose();
       },
     );
+
+    testWidgets('photos_find_requires_active_offer', (tester) async {
+      final offered = ValueNotifier(false);
+      var opened = 0;
+      await tester.pumpWidget(
+        _navigation(offered: offered, onSearch: () => opened++),
+      );
+      Future<void> pressFind() async {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pump();
+      }
+
+      await pressFind();
+      expect(opened, 0);
+      offered.value = true;
+      await tester.pump();
+      await pressFind();
+      expect(opened, 1);
+      await tester.tap(find.text('Albums'));
+      await tester.pump();
+      await pressFind();
+      expect(opened, 1);
+    });
 
     testWidgets('photos_search_action_is_absent_on_albums', (tester) async {
       await tester.pumpWidget(

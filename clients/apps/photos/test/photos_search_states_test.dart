@@ -3,6 +3,7 @@
 // for a failure that can pass and a Retry-After that holds only the request that received it.
 
 import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
@@ -790,6 +791,31 @@ void main() {
 
     setUp(() async => phone = await Phone.create());
     tearDown(() => phone.dispose());
+
+    for (final modifier in [
+      LogicalKeyboardKey.controlLeft,
+      LogicalKeyboardKey.metaLeft,
+    ]) {
+      testWidgets('photos_library_find_${modifier.keyLabel}', (tester) async {
+        app = SearchApp(tester, phone);
+        await app.open();
+        await settle(
+          tester,
+          done: () => find.byTooltip('Search').evaluate().isNotEmpty,
+        );
+        await tester.sendKeyDownEvent(modifier);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+        await tester.sendKeyUpEvent(modifier);
+        await tester.pumpAndSettle();
+        final field = tester.widget<EditableText>(find.byType(EditableText));
+        expect(field.focusNode.hasFocus, isTrue);
+        expect(field.controller.text, isEmpty);
+        expect(app.searches, isEmpty);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(find.byTooltip('Search'), findsOneWidget);
+      });
+    }
 
     Future<void> openSearchThenLoseConfirmation(WidgetTester tester) async {
       app = SearchApp(tester, phone);

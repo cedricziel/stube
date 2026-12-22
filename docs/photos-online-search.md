@@ -30,7 +30,7 @@ The screen never shows how many photos matched, how many were left out, or wheth
 
 ## Search from the Library
 
-Open the Library and tap **Search** in the bar at the top. The action appears only after the Library loaded and the server confirmed that it supports photo search; if the server stops supporting it, the action goes away.
+Open the Library and tap **Search** in the bar at the top. With a keyboard, press **Ctrl+F** or **Command+F** to open Search ready for typing. The action appears only after the Library loaded and the server confirmed that it supports photo search; if the server stops supporting it, the action goes away.
 
 ![The idle search screen on a 390 dp wide screen: the Search title with a Back button, the Search photos field and the message Search your photos, Type a word and press Enter. A real-widget render with synthetic data.](images/photos-online-search/search-idle.png)
 
