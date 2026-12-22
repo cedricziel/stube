@@ -253,7 +253,11 @@ pub(crate) async fn insert(
 
 /// Holds back a toggle or purge of `module` in `household` (`HouseholdModulesStore::lock`)
 /// until the transaction ends.
-pub(crate) async fn lock_shared(
+///
+/// # Errors
+///
+/// The database failed.
+pub async fn lock_shared(
     conn: &mut PgConnection,
     household: HouseholdId,
     module: &str,
@@ -266,23 +270,36 @@ pub(crate) async fn lock_shared(
 }
 
 /// Fails with [`JobError::ModuleDisabled`] unless `module` is enabled in `household`.
-/// Takes [`lock_shared`], so no job or schedule slips in behind a purge.
+/// Takes [`lock_shared`] for an enabled module, so no job or schedule slips in behind a
+/// purge. A module that is off is refused without the lock: a purge holds it for as long
+/// as it deletes, and a scheduler round must not wait for one.
 pub(crate) async fn module_enabled(
     conn: &mut PgConnection,
     registry: &KindRegistry,
     household: HouseholdId,
     module: &str,
 ) -> Result<(), JobError> {
+    require_on(&mut *conn, registry, household, module).await?;
     lock_shared(&mut *conn, household, module)
         .await
         .map_err(internal)?;
+    // Again under the lock: the module may have been turned off while it was waited for.
+    require_on(conn, registry, household, module).await
+}
+
+async fn require_on(
+    conn: &mut PgConnection,
+    registry: &KindRegistry,
+    household: HouseholdId,
+    module: &str,
+) -> Result<(), JobError> {
     let choice: Option<bool> = sqlx::query_scalar(
         "SELECT enabled FROM core.household_modules \
          WHERE household_id = $1 AND module_id = $2",
     )
     .bind(household)
     .bind(module)
-    .fetch_optional(&mut *conn)
+    .fetch_optional(conn)
     .await
     .map_err(internal)?;
     if choice.unwrap_or_else(|| registry.default_enabled(module)) {
