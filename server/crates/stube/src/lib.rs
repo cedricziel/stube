@@ -1,6 +1,7 @@
 //! HTTP surface of the Stube server.
 
 pub mod activity;
+pub mod authz_purge;
 pub mod blob_purge;
 pub mod config;
 pub mod core_module;

@@ -208,7 +208,12 @@ Tuples of a module disabled for a household SHALL be kept and still evaluated by
 #### Scenario: Purged module loses its tuples
 
 - **WHEN** household H purges module `photos`' data
-- **THEN** no tuple of a `photos/*` type remains in H
+- **THEN** no tuple of a `photos/*` type written up to the purge remains in H, and the share links to those objects no longer work
+
+#### Scenario: Photos is turned on again before the cleanup runs
+
+- **WHEN** household H purges module `photos`' data, turns it on again and shares a new album before the cleanup runs
+- **THEN** the new album's share stays
 
 ### Requirement: Permission changes are audited
 

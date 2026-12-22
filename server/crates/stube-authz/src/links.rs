@@ -171,10 +171,13 @@ pub async fn create(
     }
     let link = Uuid::now_v7();
     let (token, token_hash) = mint_token()?;
+    // Before the insert, so a module purge cannot miss the link and `created_at` is
+    // taken under the lock (D17).
+    write::lock_household(tx.conn(), household).await?;
     sqlx::query(
         "INSERT INTO core.share_links (id, household_id, object_type, object_id, relation, \
-           token_hash, password_hash, expires_at, created_by) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+           token_hash, password_hash, expires_at, created_by, created_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, clock_timestamp())",
     )
     .bind(link)
     .bind(household)
@@ -425,6 +428,8 @@ pub async fn revoke(
         .access(&mut tx, principal, "share", &object)
         .await?
         .require()?;
+    // Household lock before link row lock, the order a purge takes them in.
+    write::lock_household(tx.conn(), household).await?;
     sqlx::query(
         "UPDATE core.share_links SET revoked_at = now() \
           WHERE household_id = $1 AND id = $2 AND revoked_at IS NULL",
@@ -2103,5 +2108,158 @@ mod tests {
             Principal::mint(PrincipalKind::User, Jti::new("account"), Scopes::default())
                 .with_account_id(AccountId::new());
         assert!(account(&principal).starts_with("stube:core:account:"));
+    }
+
+    #[tokio::test]
+    async fn a_purge_keeps_a_link_whose_creation_began_before_it() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let f = folder();
+        let owner = owner(&fx, h, &f).await;
+        let ctx = context(&fx, &[]);
+        let api = handle(catalog(&[&f]));
+        // Holds the creation at its insert, after its transaction has begun.
+        let mut holder = fx.test_db.db().instance_tx().await.unwrap();
+        sqlx::query("LOCK TABLE core.share_links IN EXCLUSIVE MODE")
+            .execute(holder.conn())
+            .await
+            .unwrap();
+        let request = link_request(&f, "viewer");
+        let creation = create(&ctx, api.get().unwrap(), &owner, &request);
+        let purge = async {
+            let mut tx = fx.test_db.db().instance_tx().await.unwrap();
+            tokio::time::timeout(std::time::Duration::from_secs(8), async {
+                while !sqlx::query_scalar::<_, bool>(
+                    "SELECT EXISTS (SELECT 1 FROM pg_locks \
+                      WHERE relation = 'core.share_links'::regclass AND NOT granted)",
+                )
+                .fetch_one(tx.conn())
+                .await
+                .unwrap()
+                {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .unwrap();
+            tx.rollback().await.unwrap();
+            // The purge event's `created_at`, taken after the creation began.
+            let mut tx = fx.tx(h).await;
+            let before: OffsetDateTime = sqlx::query_scalar("SELECT now()")
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            holder.commit().await.unwrap();
+            before
+        };
+        let (created, before) = tokio::join!(creation, purge);
+        created.unwrap();
+
+        let mut tx = fx.tx(h).await;
+        crate::write::purge_module(&mut tx, &test_schema(), "files", before, 100)
+            .await
+            .unwrap();
+        let live: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM core.share_links WHERE revoked_at IS NULL")
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+        assert_eq!(live, 1);
+    }
+
+    /// Waits until a backend of this database is blocked on a lock.
+    async fn wait_for_a_blocked_backend(fx: &Fixture) {
+        tokio::time::timeout(std::time::Duration::from_secs(8), async {
+            let mut conn = fx.db().pool().acquire().await.unwrap();
+            while !sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity \
+                  WHERE datname = current_database() AND wait_event_type = 'Lock')",
+            )
+            .fetch_one(&mut *conn)
+            .await
+            .unwrap()
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_creation_waiting_for_a_purge_leaves_no_live_link_stamped_before_it() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let f = folder();
+        let owner = owner(&fx, h, &f).await;
+        let ctx = context(&fx, &[]);
+        let api = handle(catalog(&[&f]));
+        // The purge holds the household lock while the creation runs.
+        let mut tx = fx.tx(h).await;
+        crate::write::lock_household(tx.conn(), h).await.unwrap();
+        let request = link_request(&f, "viewer");
+        let creation = create(&ctx, api.get().unwrap(), &owner, &request);
+        let purge = async {
+            wait_for_a_blocked_backend(&fx).await;
+            let before: OffsetDateTime = sqlx::query_scalar("SELECT clock_timestamp()")
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+            crate::write::purge_module(&mut tx, &test_schema(), "files", before, 100)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            before
+        };
+        let (created, before) = tokio::join!(creation, purge);
+        created.unwrap();
+
+        let mut tx = fx.tx(h).await;
+        let survivors: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM core.share_links \
+              WHERE revoked_at IS NULL AND created_at <= $1",
+        )
+        .bind(before)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert_eq!(survivors, 0);
+    }
+
+    #[tokio::test]
+    async fn a_revocation_and_a_purge_do_not_deadlock() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let f = folder();
+        let owner = owner(&fx, h, &f).await;
+        let ctx = context(&fx, &[]);
+        let api = handle(catalog(&[&f]));
+        let created = create(
+            &ctx,
+            api.get().unwrap(),
+            &owner,
+            &link_request(&f, "viewer"),
+        )
+        .await
+        .unwrap();
+        let mut tx = fx.tx(h).await;
+        crate::write::lock_household(tx.conn(), h).await.unwrap();
+        let revocation = revoke(&ctx, api.get().unwrap(), &owner, &created.id);
+        let purge = async {
+            wait_for_a_blocked_backend(&fx).await;
+            let before: OffsetDateTime = sqlx::query_scalar("SELECT clock_timestamp()")
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+            let purged =
+                crate::write::purge_module(&mut tx, &test_schema(), "files", before, 100).await;
+            tx.commit().await.unwrap();
+            purged
+        };
+        let (revoked, purged) = tokio::join!(revocation, purge);
+
+        purged.unwrap();
+        revoked.unwrap();
     }
 }
