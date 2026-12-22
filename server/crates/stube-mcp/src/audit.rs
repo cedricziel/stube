@@ -17,7 +17,7 @@ use stube_sdk::{AccountId, BoxFuture, ClientId, CoreProblem, HouseholdId, Proble
 use uuid::Uuid;
 
 use crate::aggregate::{Aggregator, Rejected};
-use crate::pipeline::{Output, PipelineError};
+use crate::pipeline::{Output, PipelineError, is_tool_problem};
 
 /// The purpose the argument-hash key is derived for (design D4).
 pub const HMAC_PURPOSE: &str = "mcp/audit-hmac/v1";
@@ -88,10 +88,10 @@ impl Verdict {
             Ok(_) => Some(Self::bare(Outcome::Ok)),
             Err(PipelineError::Unknown(_)) => None,
             Err(PipelineError::Problem(problem)) => Some(Self {
-                outcome: if problem.status().is_server_error() {
-                    Outcome::InternalError
-                } else {
+                outcome: if is_tool_problem(problem) {
                     Outcome::ToolError
+                } else {
+                    Outcome::InternalError
                 },
                 problem_type: Some(problem.type_uri().to_owned()),
             }),

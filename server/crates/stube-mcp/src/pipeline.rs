@@ -12,7 +12,7 @@ use rmcp::model::{
 };
 use serde_json::Value;
 use stube_sdk::mcp::{OutputTrust, ToolCallCtx};
-use stube_sdk::{BoxFuture, FieldError, Principal, Problem, TxScope};
+use stube_sdk::{BoxFuture, CoreProblem, FieldError, Principal, Problem, TxScope};
 
 /// The `_meta` key of the RFC 9457 problem a failed call carries.
 pub const PROBLEM_META: &str = "dev.stube/problem";
@@ -226,6 +226,12 @@ pub fn failure(problem: &Problem) -> CallToolResult {
     result
 }
 
+/// Whether the client can act on a problem, so the call ends as a tool error that carries
+/// it (design D7). `not-ready` is a server status, but it says to try again.
+pub(crate) fn is_tool_problem(problem: &Problem) -> bool {
+    !problem.status().is_server_error() || problem.type_uri() == CoreProblem::NotReady.type_uri()
+}
+
 /// The JSON-RPC error a pipeline failure becomes, if it is the server's and not the
 /// tool's: an unknown tool is `-32602` and an internal failure is `-32603` (design D2).
 #[must_use]
@@ -236,7 +242,7 @@ pub fn jsonrpc_error(error: &PipelineError) -> Option<ErrorData> {
             None,
         )),
         PipelineError::Internal => Some(ErrorData::internal_error("Internal error", None)),
-        PipelineError::Problem(problem) if problem.status().is_server_error() => {
+        PipelineError::Problem(problem) if !is_tool_problem(problem) => {
             Some(ErrorData::internal_error("Internal error", None))
         }
         PipelineError::Problem(_) => None,
@@ -258,7 +264,7 @@ pub async fn settle(
             let verdict = Verdict::of(&result);
             let mapped = match result {
                 Ok(output) => Ok(success(&output)),
-                Err(PipelineError::Problem(problem)) if !problem.status().is_server_error() => {
+                Err(PipelineError::Problem(problem)) if is_tool_problem(&problem) => {
                     Ok(failure(&problem))
                 }
                 Err(error) => Err(jsonrpc_error(&error)
@@ -508,7 +514,7 @@ mod tests {
 
     #[test]
     fn precondition_failed_maps_to_tool_error() {
-        let result = failure(&Problem::core(stube_sdk::CoreProblem::PreconditionFailed));
+        let result = failure(&Problem::core(CoreProblem::PreconditionFailed));
 
         assert_eq!(result.is_error, Some(true));
         assert_eq!(
@@ -525,7 +531,7 @@ mod tests {
 
     #[test]
     fn hidden_object_is_not_found() {
-        let result = failure(&Problem::core(stube_sdk::CoreProblem::NotFound));
+        let result = failure(&Problem::core(CoreProblem::NotFound));
 
         assert_eq!(result.is_error, Some(true));
         assert_eq!(problem_meta(&result)["type"], "urn:stube:problem:not-found");
@@ -533,7 +539,7 @@ mod tests {
 
     #[test]
     fn visible_readonly_object_is_forbidden() {
-        let result = failure(&Problem::core(stube_sdk::CoreProblem::Forbidden));
+        let result = failure(&Problem::core(CoreProblem::Forbidden));
 
         assert_eq!(result.is_error, Some(true));
         assert_eq!(problem_meta(&result)["type"], "urn:stube:problem:forbidden");
@@ -564,6 +570,27 @@ mod tests {
                 .unwrap()
                 .audience,
             Some(vec![Role::Assistant])
+        );
+    }
+
+    #[tokio::test]
+    async fn a_busy_server_is_a_tool_error_and_a_fault_is_not() {
+        let settled = |problem| settle(async { Err(PipelineError::Problem(problem)) });
+
+        let (result, verdict) = settled(Problem::core(CoreProblem::NotReady)).await;
+        let result = result.expect("a tool result");
+        assert_eq!(result.is_error, Some(true));
+        assert_eq!(problem_meta(&result)["type"], "urn:stube:problem:not-ready");
+        assert_eq!(verdict.unwrap().outcome, crate::audit::Outcome::ToolError);
+
+        let (result, verdict) = settled(Problem::core(CoreProblem::Internal)).await;
+        assert_eq!(
+            result.unwrap_err().code,
+            rmcp::model::ErrorCode::INTERNAL_ERROR
+        );
+        assert_eq!(
+            verdict.unwrap().outcome,
+            crate::audit::Outcome::InternalError
         );
     }
 
