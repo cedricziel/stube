@@ -243,11 +243,37 @@ CREATE TRIGGER pins_stay AFTER DELETE ON pins FOR EACH ROW EXECUTE FUNCTION pin_
 ",
 }];
 
+/// [`STICKY_MIGRATIONS`] with a trigger that runs only when the transaction commits.
+const LATE_STICKY_MIGRATIONS: &[Migration] = &[Migration {
+    version: 1,
+    name: "late_sticky",
+    sql: "
+CREATE TABLE pins (household_id uuid NOT NULL, name text NOT NULL);
+SELECT core.enable_tenant_isolation('pins');
+CREATE FUNCTION pin_again() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO m_sticky.pins VALUES (OLD.household_id, OLD.name);
+  RETURN NULL;
+END $$;
+CREATE CONSTRAINT TRIGGER pins_stay AFTER DELETE ON pins DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW EXECUTE FUNCTION pin_again();
+",
+}];
+
 #[tokio::test]
 async fn default_purge_fails_when_a_row_survives() {
+    purge_of_a_sticky_row_fails(STICKY_MIGRATIONS).await;
+}
+
+#[tokio::test]
+async fn default_purge_fails_when_a_deferred_trigger_brings_a_row_back() {
+    purge_of_a_sticky_row_fails(LATE_STICKY_MIGRATIONS).await;
+}
+
+async fn purge_of_a_sticky_row_fails(migrations: &'static [Migration]) {
     let (test_db, a, _) = households().await;
     let db = test_db.db().clone();
-    migrate(&db, &[MigrationSource::module("sticky", STICKY_MIGRATIONS)])
+    migrate(&db, &[MigrationSource::module("sticky", migrations)])
         .await
         .unwrap();
     let source = ModuleTxSource::new(db.clone(), "sticky").unwrap();
