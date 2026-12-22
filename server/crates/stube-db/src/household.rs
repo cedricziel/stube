@@ -53,9 +53,9 @@ impl TxSource for ModuleTxSource {
     fn begin<'a>(&'a self, scope: &'a TxScope) -> BoxFuture<'a, Result<HouseholdTx, Problem>> {
         Box::pin(async move {
             let household = scope.household();
-            // Jobs and events hold the module's lock themselves.
-            // Guard every actor but the two that hold the module's lock
-            // already, so a new kind of actor is guarded.
+            // Jobs and events are not checked: a purge waits for the module's running
+            // jobs, and an event delivery holds the module's lock. Every other actor is,
+            // also a new kind.
             let guarded = match scope.actor() {
                 Actor::Job(_) | Actor::Event(_) => None,
                 _ => self.module.as_deref(),

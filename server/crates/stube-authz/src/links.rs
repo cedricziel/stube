@@ -1501,6 +1501,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_module_turned_off_takes_no_new_link_and_no_revocation() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let f = folder();
+        let owner = owner(&fx, h, &f).await;
+        let ctx = context(&fx, &[]);
+        let api = handle(catalog(&[&f]));
+        let api = api.get().unwrap();
+        let made = create(&ctx, api, &owner, &link_request(&f, "viewer"))
+            .await
+            .unwrap();
+        fx.turn_off(h, "files").await;
+
+        let created = create(&ctx, api, &owner, &link_request(&f, "viewer")).await;
+        let revoked = revoke(&ctx, api, &owner, &made.id).await;
+
+        let not_found = CoreProblem::NotFound.type_uri();
+        assert_eq!(created.unwrap_err().type_uri(), not_found);
+        assert_eq!(revoked.unwrap_err().type_uri(), not_found);
+    }
+
+    #[tokio::test]
     async fn member_without_rights_revoke_403() {
         let fx = Fixture::new().await;
         let h = fx.household("H").await;

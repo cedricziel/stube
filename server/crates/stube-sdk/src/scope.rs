@@ -5,7 +5,6 @@
 use sqlx::{PgConnection, Postgres, Transaction};
 
 use crate::BoxFuture;
-use crate::CORE_ID;
 use crate::ids::HouseholdId;
 use crate::principal::Principal;
 use crate::problem::{CoreProblem, Problem};
@@ -182,7 +181,7 @@ impl HouseholdTx {
     pub fn guard_module_writes(&mut self, module: impl Into<String>) {
         let module = module.into();
         // The core has no choice a household can turn off.
-        if module != CORE_ID {
+        if module != crate::CORE_ID {
             self.guarded_module = Some(module);
         }
     }

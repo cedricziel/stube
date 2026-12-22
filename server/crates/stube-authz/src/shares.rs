@@ -1173,6 +1173,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_module_turned_off_takes_no_new_share_but_gives_one_up() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let f = folder();
+        let owner = owner(&fx, h, &f).await;
+        let bob = fx.member(h, "member").await;
+        let ctx = context(&fx, &[]);
+        let api = handle(engine(), Catalog::knowing(&[&f]));
+        let api = api.get().unwrap();
+        let share = request(&f, &account(&bob), "viewer");
+        let made = create(&ctx, api, &owner, &share).await.unwrap();
+        fx.turn_off(h, "files").await;
+
+        let refused = create(&ctx, api, &owner, &request(&f, &account(&bob), "editor"))
+            .await
+            .unwrap_err();
+
+        assert_eq!(refused.type_uri(), CoreProblem::NotFound.type_uri());
+        revoke(&ctx, api, &owner, &made.id).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn household_members_audience_excludes_guests() {
         let fx = Fixture::new().await;
         let h = fx.household("H").await;
