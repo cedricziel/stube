@@ -3,7 +3,7 @@
   "version": 1,
   "channel": "dev.stube.photos/share_intake",
   "codes": {
-    "methods": ["activeShare", "markEligible", "describe", "copyItem", "cancel", "finish"],
+    "methods": ["activeShare", "markEligible", "describe", "copyItem", "cancel", "finish", "release"],
     "pings": ["shareArrived", "shareRefused", "progress"],
     "outcomes": ["copied", "unreadable", "refused", "budget", "cancelled"],
     "unreadableCauses": ["denied", "missing", "io", "busy", "timeout"],
@@ -16,6 +16,7 @@
       "copyItem": ["bad_args", "not_eligible", "bad_directory", "write_failed", "cleanup_failed", "busy"],
       "cancel": ["bad_args", "unknown_share"],
       "finish": ["bad_args"],
+      "release": ["bad_args"],
       "any": ["unknown_method", "internal"]
     },
     "errorDetails": {
@@ -309,6 +310,27 @@
       "id": "finish_bad_args",
       "malformed": true,
       "request": { "method": "finish", "args": {} },
+      "reply": { "error": { "code": "bad_args" } }
+    },
+    {
+      "id": "release_ends_a_share_nobody_copies",
+      "request": { "method": "release", "args": { "shareId": 1 } },
+      "reply": { "ok": true }
+    },
+    {
+      "id": "release_leaves_a_share_that_is_copied",
+      "request": { "method": "release", "args": { "shareId": 1 } },
+      "reply": { "ok": false }
+    },
+    {
+      "id": "release_unknown_share",
+      "request": { "method": "release", "args": { "shareId": 9 } },
+      "reply": { "ok": false }
+    },
+    {
+      "id": "release_bad_args",
+      "malformed": true,
+      "request": { "method": "release", "args": {} },
       "reply": { "error": { "code": "bad_args" } }
     },
     {

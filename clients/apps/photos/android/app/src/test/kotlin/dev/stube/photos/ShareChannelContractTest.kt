@@ -219,6 +219,10 @@ class ShareChannelContractTest {
                 channel.onIntent(send("content://q/0"))
             }),
             "finish_bad_args" to spec(given = { three(); eligible() }),
+            "release_ends_a_share_nobody_copies" to spec(given = { three() }),
+            "release_leaves_a_share_that_is_copied" to spec(given = { three(); eligible() }),
+            "release_unknown_share" to spec(given = { three() }),
+            "release_bad_args" to spec(given = { three() }),
             "unknown_method" to spec(given = { three() }),
             "ping_share_arrived" to spec(trigger = { three() }),
             "ping_share_arrived_with_refusals" to spec(trigger = { mixed() }),

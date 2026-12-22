@@ -81,7 +81,8 @@ const copiesStayWords =
 /// times, and a later poll or event (the app returning to the front, a new share) takes it again
 /// from the start. If the other owner has not let go by then, the share is finished with words that
 /// say nothing was sent and to share again. Anything else that closes the import ends the share at
-/// once, as before.
+/// once, as before. The share belongs to the engine that began to copy it: an engine that has not
+/// ends it only if no other engine copies it, and says nothing when one does (design A11).
 ///
 /// The flow is not armed unless the app is given a bridge: on Android the app is given one
 /// (`shareImportFor`), elsewhere nothing here runs.
@@ -225,7 +226,8 @@ final class ShareFlow {
       await _handle(held, session, pinned);
     } on Object {
       // The intake ends the share on the platform itself once it has it.
-      if (!_delegated) await _finish(held);
+      // A share another engine copies, or already ended, is its copier's to speak of.
+      if (!_delegated && !await _release(held)) return;
       host.tell(
         shareFailureWords(confirmed: _decision?.state == DecisionState.added),
       );
@@ -241,17 +243,19 @@ final class ShareFlow {
   Future<void> _moved(NativeShare share) =>
       _refuse(share, _words(Ineligible.generationChanged));
 
-  Future<void> _finish(NativeShare share) async {
+  // Ends a share this engine has not begun to copy. Another engine may have: it is the one that
+  // ends that share and says what became of it, so nothing is ended or said here. True when it ended.
+  Future<bool> _release(NativeShare share) async {
     try {
-      await bridge.finish(share.shareId);
+      return await bridge.release(share.shareId);
     } on Object {
       // The platform drops it with the process at the latest.
+      return true;
     }
   }
 
   Future<void> _refuse(NativeShare share, String words) async {
-    host.tell(words);
-    await _finish(share);
+    if (await _release(share)) host.tell(words);
   }
 
   Future<void> _handle(
