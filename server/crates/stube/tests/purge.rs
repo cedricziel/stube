@@ -15,6 +15,7 @@ use stube_sdk::{
     AccountId, BoxFuture, Capability, HouseholdId, Manifest, Migration, ModuleCtx, Problem,
     PurgeHook,
 };
+use stube_testkit::fakes::{AllModulesOn, NoCursors, NoSealer};
 use uuid::Uuid;
 
 /// The schema of the test module `notes`: a table referencing another and itself, one
@@ -263,6 +264,9 @@ async fn custom_hook_is_called_instead_of_default() {
         ModuleMetrics::new("notes", Arc::new(SharedMetrics::default())),
     )
     .tx_source(Arc::new(notes_source(&db)))
+    .sealer(Arc::new(NoSealer))
+    .household_modules(Arc::new(AllModulesOn))
+    .cursors(Arc::new(NoCursors))
     .build()
     .unwrap();
     let hook = TagsOnly::default();
