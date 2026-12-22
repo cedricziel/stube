@@ -59,14 +59,16 @@ impl ContributionValidator for PurgeHookValidator {
 
 /// Deletes the rows of `tx`'s household from every table of `module`'s schema, tables
 /// that reference others first. Tables without a `household_id` column hold no
-/// household's data and are left alone.
+/// household's data and are left alone. Nothing of the household may be left afterwards,
+/// whatever the module's delete triggers write.
 ///
 /// Row-level security already limits `tx` to its household; the deletes name it too, so
 /// a table a module forgot to isolate keeps the other households' rows.
 ///
 /// # Errors
 ///
-/// `internal` when the database refuses a delete; `tx` must then roll back.
+/// `internal` when the database refuses a delete or a row of the household survives;
+/// `tx` must then roll back.
 pub async fn default_purge(tx: &mut HouseholdTx, module: &str) -> Result<(), Problem> {
     let schema = format!("m_{}", module.replace('-', "_"));
     let tables: Vec<(String, String)> = sqlx::query_as(
@@ -123,6 +125,27 @@ pub async fn default_purge(tx: &mut HouseholdTx, module: &str) -> Result<(), Pro
             .execute(tx.conn())
             .await
             .map_err(internal)?;
+    }
+    require_empty(tx, &tables).await
+}
+
+/// Fails when one of `tables`, as `(name, quoted name)`, still holds a row of `tx`'s
+/// household: the purge must not be reported as done then.
+async fn require_empty(tx: &mut HouseholdTx, tables: &[(String, String)]) -> Result<(), Problem> {
+    let household = tx.household();
+    for (name, table) in tables {
+        // Only quoted catalog names are spliced in.
+        let left: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT EXISTS (SELECT 1 FROM {table} WHERE household_id = $1)"
+        )))
+        .bind(household)
+        .fetch_one(tx.conn())
+        .await
+        .map_err(internal)?;
+        if left {
+            tracing::error!(table = %name, "module data is left after the purge");
+            return Err(Problem::core(CoreProblem::Internal));
+        }
     }
     Ok(())
 }
