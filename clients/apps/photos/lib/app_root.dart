@@ -1188,8 +1188,10 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         ).then<void>(
           (gate) async {
             // A gate that is not clean (the ledger could not be read, a sign-in is awaited) is asked
-            // again the next time, never remembered as settled.
-            if (gate != ImportGate.clean && identical(_owedPassFor, session)) {
+            // again the next time, never remembered as settled; so is one whose sweep left a folder
+            // a removal made (it does not close the account, it only has to be swept).
+            if ((gate != ImportGate.clean || discardedImportsExist(durable)) &&
+                identical(_owedPassFor, session)) {
               _owedPassFor = null;
             }
             await _offerRecovery(session, gate);
