@@ -1,15 +1,16 @@
 # Browse your photos online with the Photos Library
 
-The Library tab in the Stube Photos app shows the photos your server lets you see, whether or not they belong to an album. It works online only: the app reads your photos from your server each time you look and keeps nothing on the phone.
+The Library tab in the Stube Photos app shows the photos your server lets you see, whether or not they belong to an album. The app reads your photos from your server each time you look. When it can't reach the server, the Photos app shows the photos you have already looked at.
 
 All sample content in this guide is synthetic. The pictures are generated colour blocks, the account is a made-up one at `https://home.example.org`, and no real household data, place or person appears in it.
 
 ## What the Library keeps and asks for
 
-- The Library is online-only. It reads the server's timeline and thumbnails through your signed-in account.
+- It reads the server's timeline and thumbnails through your signed-in account.
 - It shows server-authorized photos, including photos that are in no album.
-- It keeps no offline copy. Thumbnails and month lists live in memory and are gone when you close the app.
-- It never asks for permission to your phone's own photo library, and it never reads that library. There is no backup or import action in it.
+- The Photos app keeps the month lists and thumbnails you have looked at on your phone, in its private storage and outside phone backups, using up to 1 GiB. Signing out deletes them. When a month changes on the server, the app deletes its saved copy the next time it connects.
+- Full-size photos, previews, albums and searches are not kept. Hub keeps nothing.
+- It never asks for permission to your phone's own photo library, and it never reads that library. It doesn’t back up or import anything itself. On an iPhone, an empty Library links to the Backup screen.
 
 ## Browse by month and day
 
@@ -56,6 +57,10 @@ Tap a photo to open a still preview. Videos do not open. To select several photo
 On a 320 dp wide, short screen the controls keep the same size and stay inside the screen:
 
 ![The still preview on a 320 dp wide, short screen with Photo info, Previous photo, Photo 3 of 7 and Next photo. A real-widget render with synthetic data.](images/photos-online-library/still-viewer-320-short.png)
+
+In a wide window, such as an iPad in landscape, the photo opens beside the grid instead of over it. Tap another photo in the grid to show it there. The grid scrolls along as you step through the month. Choose **Close photo** (✕) to give the grid the full width again. If you make the window narrower, the photo moves to a page of its own and keeps its zoom.
+
+![The Library on a 1194 dp wide iPad screen: the July 2026 grid with three columns on the left, and the third photo beside it with Close photo, Photo info, Previous photo and Next photo. A real-widget render with synthetic data.](images/photos-online-library/still-viewer-wide.png)
 
 To check when a photo was taken, open it in the Library and tap **Photo info** (ⓘ). The time is the local time at capture. You’ll also see the file name and size, plus the dimensions, camera and place when available. **Back** returns to the same photo. Opening the panel doesn’t download the original.
 
@@ -140,7 +145,7 @@ The Library asks the server again when you open it, when you come back to it fro
 
 ## Empty is not the same as broken
 
-An empty Library says **No photos yet**. It offers no action, because the Library has nothing to back up or import:
+An empty Library says **No photos yet**. On an iPhone it also offers **Back up your photos**, which opens the Backup screen. The Library asks the server again when you come back. On other phones, where backup isn’t available yet, it offers no action:
 
 ![The empty Library with the message No photos yet and no action](images/photos-online-library/library-empty.png)
 
@@ -161,12 +166,16 @@ Retry repeats only the request that failed. The photos already on screen stay wh
 
 If one photo cannot be shown, the rest of the Library is not affected. A photo the server no longer lets you see, or that is denied to you, is dropped from the grid and not asked for again. If a thumbnail is not ready yet, its tile stays and shows **Retry**.
 
+### Without a connection
+
+When the Photos app can't reach your server, it shows **Offline, showing saved items** above the Library, with the months you have opened before. If the server doesn't answer at all, this can take about 10 seconds. Opening a photo at full size, albums and Search need the connection. Tap **Retry** when you are back online.
+
 ## Reproduce the captures
 
 The images above come from the real Photos screens, rendered with fake storage and generated pictures. From the `clients/` directory, on a Mac, with the system Arial:
 
 ```sh
-for screen in library library-320-short still-viewer still-viewer-320-short library-empty library-error; do
+for screen in library library-320-short still-viewer still-viewer-320-short still-viewer-wide library-empty library-error; do
   PHOTOS_SCREEN_EXPORT_DIR=/tmp/photos-library-captures \
   "${FLUTTER_BIN:-flutter}" test apps/photos/test/screen_export_test.dart --dart-define=PHOTOS_SCREEN=$screen
 done
@@ -174,6 +183,6 @@ done
 
 To review the Evening theme, add `--dart-define=PHOTOS_LIBRARY_EVENING=true` to the Flutter command and use a separate output directory.
 
-The loop writes one PNG per screen into `/tmp/photos-library-captures`. All six images use the system Arial. The two grid renders show the Select button beside the month heading. On another system, point `PHOTOS_SCREEN_EXPORT_FONT` at any TrueType file. Text widths differ slightly between fonts, so a render on your machine will not match the pixels of these images exactly.
+The loop writes one PNG per screen into `/tmp/photos-library-captures`. All seven images use the system Arial. The two grid renders show the Select button beside the month heading. On another system, point `PHOTOS_SCREEN_EXPORT_FONT` at any TrueType file. Text widths differ slightly between fonts, so a render on your machine will not match the pixels of these images exactly.
 
-`apps/photos/test/photos_library_capture_test.dart` renders the same screens in every normal test run. It checks the Library title beside the Account avatar, the month count and compact day headings, the hearts, motion badge and video length, the three-column and two-column layouts, the reachable navigation, the empty and error states, the still preview's controls at 390 dp and at 320 dp short, that no control is inactive, that every id and string is synthetic, and that no permission or plugin call is made.
+`apps/photos/test/photos_library_capture_test.dart` renders the same screens in every normal test run. It checks the Library title beside the Account avatar, the month count and compact day headings, the hearts, motion badge and video length, the three-column and two-column layouts, the reachable navigation, the empty and error states, the still preview's controls at 390 dp and at 320 dp short, the photo beside the grid at 1194 dp, that no control is inactive, that every id and string is synthetic, and that no permission or plugin call is made.

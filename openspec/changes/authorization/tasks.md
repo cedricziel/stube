@@ -90,6 +90,8 @@ Requires: jobs-and-events group 11 ("Event outbox")
 Requires: jobs-and-events group 12 ("Sequencer"); jobs-and-events group 13 ("Router and delivery lanes"); jobs-and-events group 6 ("Recurring jobs")
 
 - [ ] 14.1 Subscribers `core.authz-household-purge` (`dev.stube.core.household.deleted`) and `core.authz-module-purge` (`dev.stube.core.module.purged`), each in an `InstanceTx`; bulk deletion is handed to an instance job deduplicated per household, never run in the delivery transaction (R69); test first: `events::tests::purge_subscriber_enqueues_one_job_per_household`, `events::tests::household_deleted_purges_tuples_links_groups_audit`, `module_purged_removes_only_that_modules_tuples`, `purge_is_idempotent_on_redelivery`.
+
+  Done so far: the module half (`core.authz-module-purge`, wired in the `stube` crate), proved in `server/crates/stube/tests/authz_purge.rs` by `purge_subscriber_enqueues_one_job_per_household`, `module_purged_removes_only_that_modules_tuples`, `module_purge_keeps_tuples_written_after_the_purge` and `purge_is_idempotent_on_redelivery`. The household half is open.
 - [ ] 14.2 Recurring instance job `core.authz.prune`; test first: `prune::tests::default_retention_keeps_364_drops_366_days`, `prune_removes_long_expired_tuples_only`, `prune_of_expired_visibility_tuple_bumps_acl_epoch`, `prune_drops_removed_tuples_after_30_days`.
 
 ## 15. MCP tools

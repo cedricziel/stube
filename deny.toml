@@ -34,7 +34,12 @@ confidence-threshold = 0.9
 # The Mozilla root certificates as data (CDLA-Permissive-2.0, permissive),
 # reached through reqwest's rustls-platform-verifier; identity's egress
 # client uses the system roots instead.
-exceptions = [{ allow = ["CDLA-Permissive-2.0"], crate = "webpki-root-certs" }]
+exceptions = [
+    { allow = ["CDLA-Permissive-2.0"], crate = "webpki-root-certs" },
+    # Apache-2.0 with an added permission. Windows-only, test harness only:
+    # testcontainers -> bollard -> cap-std.
+    { allow = ["Apache-2.0 WITH LLVM-exception"], crate = "winx" },
+]
 # Allowlist is deliberately broader than the current dependency tree.
 unused-allowed-license = "allow"
 

@@ -335,6 +335,15 @@ void main() {
     );
   });
 
+  testWidgets('the wide capture shows the photo beside the grid', (
+    tester,
+  ) async {
+    await open(tester, LibraryCapture.stillViewerWide);
+    expect(find.byType(StubeMediaTile), findsNWidgets(8));
+    expect(find.byTooltip('Close photo'), findsOneWidget);
+    expect(find.byTooltip('Next photo'), findsOneWidget);
+  });
+
   testWidgets('library_motion_preview', (tester) async {
     final fixture = await open(tester, LibraryCapture.stillViewerCompact);
     await tester.tap(find.byTooltip('Previous photo'));
