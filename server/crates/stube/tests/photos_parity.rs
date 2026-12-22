@@ -3,7 +3,11 @@
 //! `POST /api/photos/v1/assets/lookup` map the same hashes the same way (task 10.2c), and
 //! `photos_set_state` and `POST /api/photos/v1/assets/state` change the caller's favourite and
 //! archive flags the same way (task 11.2b).
-#![expect(clippy::unwrap_used, reason = "integration setup errors fail the test")]
+#![expect(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "integration setup errors fail the test"
+)]
 
 #[path = "common/inprocess.rs"]
 mod inprocess;
@@ -20,6 +24,7 @@ use parity::{Fixture, project};
 use serde_json::{Value, json};
 use stube_authz::engine::Engine;
 use stube_db::ModuleTxSource;
+use stube_db::household_modules::{HouseholdModulesStore, ModuleAvailability};
 use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::db::sqlx;
 use stube_sdk::principal::{Jti, PrincipalKind, Role, Scopes};
@@ -1130,6 +1135,90 @@ async fn photos_create_album_matches_rest() {
         None,
     );
     assert_eq!(made.status, 200, "{}", made.text);
+    f.stop().await;
+}
+
+/// Waits until a transaction of this database waits for a lock on a table.
+async fn table_waiter(f: &Fixture) {
+    for _ in 0..500 {
+        let mut tx = f.db().instance_tx().await.unwrap();
+        let waiters: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database \
+             WHERE d.datname = current_database() AND l.locktype = 'relation' AND NOT l.granted",
+        )
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        if waiters > 0 {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("the tool call never reached its write");
+}
+
+/// A tool call admitted while the module was on does not commit once the household has
+/// turned it off and its rows are gone (core-foundation D14).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tool_write_admitted_before_the_disable_does_not_outlive_the_purge() {
+    let f = fixture().await;
+    let (_, agent) = album_tokens(&f, f.account);
+    // Holds the tool at its insert, then stands in for the purge.
+    let mut purge = ModuleTxSource::new(f.db().clone(), "photos")
+        .unwrap()
+        .begin(&TxScope::for_job(f.home, "photos.parity-test"))
+        .await
+        .unwrap();
+    sqlx::query("LOCK TABLE m_photos.albums IN SHARE MODE")
+        .execute(purge.conn())
+        .await
+        .unwrap();
+
+    let body = json!({"title": "Late"});
+    let mcp = tokio::task::block_in_place(|| {
+        std::thread::scope(|threads| {
+            let call = threads.spawn(|| f.mcp_call(&agent, "photos_create_album", &body));
+            tokio::runtime::Handle::current().block_on(async {
+                table_waiter(&f).await;
+                let choices = HouseholdModulesStore::new(
+                    f.db().clone(),
+                    [ModuleAvailability {
+                        id: "photos".to_owned(),
+                        default_enabled: true,
+                        instance_enabled: true,
+                    }],
+                );
+                let mut tx = ModuleTxSource::core(f.db().clone())
+                    .begin(&TxScope::for_job(f.home, "photos.parity-test"))
+                    .await
+                    .unwrap();
+                choices.set(&mut tx, "photos", false, None).await.unwrap();
+                choices.commit(tx).await.unwrap();
+                sqlx::query("DELETE FROM m_photos.albums")
+                    .execute(purge.conn())
+                    .await
+                    .unwrap();
+                purge.commit().await.unwrap();
+            });
+            call.join().unwrap()
+        })
+    });
+
+    assert_eq!(mcp.status, 200, "{}", mcp.text);
+    assert_eq!(mcp.body["result"]["isError"], true, "{}", mcp.text);
+    assert_eq!(mcp.tool_problem()["type"], NOT_FOUND, "{}", mcp.text);
+    let mut tx = ModuleTxSource::new(f.db().clone(), "photos")
+        .unwrap()
+        .begin(&TxScope::for_job(f.home, "photos.parity-test"))
+        .await
+        .unwrap();
+    let albums: i64 = sqlx::query_scalar("SELECT count(*) FROM m_photos.albums")
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(albums, 0);
     f.stop().await;
 }
 
