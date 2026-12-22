@@ -483,7 +483,7 @@ While Hub has a native Photos tab, it SHALL open a canonical album address of th
 
 #### Scenario: Address that is not a plain album link
 
-- **WHEN** an address has another origin, user information, a query, a fragment, an extra segment or an id that is not an album's, or Hub has no native Photos tab
+- **WHEN** an address has another origin, user information, a query, a fragment, an extra segment or an id that is not in the form of an album id, or Hub has no native Photos tab
 - **THEN** Hub SHALL handle it as any other link it does not host
 
 #### Scenario: Open an album link

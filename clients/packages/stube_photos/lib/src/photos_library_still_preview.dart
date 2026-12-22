@@ -226,6 +226,7 @@ class PhotosLibraryStillPreview extends StatefulWidget {
     required this.ownershipChanges,
     required this.createClient,
     required this.onAssetDenied,
+    this.closeOnDenial = true,
     required this.onReauthenticationRequired,
     required this.retryDeadline,
     required this.onRetryAfter,
@@ -260,6 +261,9 @@ class PhotosLibraryStillPreview extends StatefulWidget {
 
   /// Removes only this exact item from its still-current accepted month.
   final VoidCallback onAssetDenied;
+
+  /// Whether a denial closes the page; false when [onAssetDenied] replaces it with an answer.
+  final bool closeOnDenial;
 
   /// Clears the Library into its scoped reauthentication state.
   final VoidCallback onReauthenticationRequired;
@@ -691,7 +695,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       widget.onAutomaticRetire();
       widget.onAssetDenied();
       _handlingTerminalResult = false;
-      _dismissOwnedRoute();
+      if (widget.closeOnDenial) _dismissOwnedRoute();
       return true;
     }
     final wait = problem.retryAfter;
