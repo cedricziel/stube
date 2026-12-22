@@ -113,13 +113,12 @@ async fn ready_server_registered_the_declared_recurring_jobs() {
             .unwrap();
     tx.commit().await.unwrap();
 
-    for (name, module) in [
-        ("core.export-expiry", "core"),
-        ("files.trash-retention", "files"),
-    ] {
-        assert!(
-            schedules.contains(&(name.to_owned(), module.to_owned(), true)),
-            "`{name}` is missing: {schedules:?}"
-        );
-    }
+    let registered =
+        |name: &str, module: &str| schedules.contains(&(name.to_owned(), module.to_owned(), true));
+    assert!(registered("core.export-expiry", "core"), "{schedules:?}");
+    #[cfg(feature = "files")]
+    assert!(
+        registered("files.trash-retention", "files"),
+        "{schedules:?}"
+    );
 }
