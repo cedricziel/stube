@@ -11,6 +11,7 @@ import 'photos_library_month_loader.dart';
 import 'photos_library_read_signal.dart';
 import 'photos_library_screen.dart';
 import 'photos_library_thumbnail_loader.dart';
+import 'photos_linked_photo.dart';
 import 'photos_search_gate.dart';
 import 'photos_search_offer.dart';
 import 'photos_search_screen.dart';
@@ -113,6 +114,7 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _read.addListener(_bindSearch);
+    _routes = widget.ctx.routeChanges.listen(_openRoute);
     unawaited(
       widget.ctx.disposed.then((_) {
         _ended = true;
@@ -123,7 +125,56 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
     scheduleMicrotask(() {
       if (!mounted || _ended) return;
       setState(() => _armed = true);
+      _openRoute(widget.ctx.route);
     });
+  }
+
+  /// Shows the album or photo a link names; any other path leaves the Library as it is.
+  void _openRoute(ModuleRoute route) {
+    const album = '/album/';
+    const asset = '/asset/';
+    final path = route.path;
+    final isAlbum = path.startsWith(album);
+    if (!_armed || !_live || !(isAlbum || path.startsWith(asset))) return;
+    final open = _route;
+    _route = null;
+    if (open != null && open.isActive) open.navigator?.removeRoute(open);
+    unawaited(
+      isAlbum
+          ? _openAlbums(path.substring(album.length))
+          : _openPhoto(path.substring(asset.length)),
+    );
+  }
+
+  OwnerAlbumContentsClient _previewClient({
+    required AccountSession session,
+    required bool Function() isCurrent,
+  }) => OwnerAlbumContentsClient(
+    session: session,
+    httpClient: _module.httpClient,
+    isCurrent: () => _live && isCurrent(),
+    onAuthenticationFailure: (_) async {},
+    endSessionOnAuthenticationFailure: false,
+  );
+
+  Future<void> _openPhoto(String assetId) async {
+    final session = _session;
+    late final Route<void> route;
+    route = MaterialPageRoute<void>(
+      builder: (_) => PhotosLinkedPhoto(
+        assetId: assetId,
+        session: session,
+        isSessionActive: (account) =>
+            _live && identical(account, session) && identical(_route, route),
+        createClient: _previewClient,
+        onReauthenticationRequired: () => _module.onSignInAgain?.call(),
+        openSourceFile: _module.openSourceFile,
+        sendCopy: _module.sendCopy,
+      ),
+    );
+    _route = route;
+    await Navigator.of(context).push(route);
+    if (identical(_route, route)) _route = null;
   }
 
   @override
@@ -172,14 +223,7 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
               canSendRequest: canSendRequest,
             ),
       ),
-      createPreviewClient: ({required session, required isCurrent}) =>
-          OwnerAlbumContentsClient(
-            session: session,
-            httpClient: _module.httpClient,
-            isCurrent: () => _live && isCurrent(),
-            onAuthenticationFailure: (_) async {},
-            endSessionOnAuthenticationFailure: false,
-          ),
+      createPreviewClient: _previewClient,
       onRefreshStarted: () => _generation++,
       onDestinationVisibilityChanged: (visible) {
         if (!visible) _generation++;
@@ -227,6 +271,7 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
   final _confirmed = StreamController<void>.broadcast();
   PhotosSearchOffer? _offer;
   Route<void>? _route;
+  late final StreamSubscription<ModuleRoute> _routes;
   late final _identity = DiscoveryIdentity(
     origin: _session.server.origin,
     accountKey: _session.record.accountKey,
@@ -271,7 +316,7 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
 
   DateTime? _albumRetryAfter;
 
-  Future<void> _openAlbums() async {
+  Future<void> _openAlbums([String? albumId]) async {
     if (!_live || _route != null) return;
     final session = _session;
     late final Route<void> route;
@@ -287,6 +332,7 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
           child: SingleChildScrollView(
             child: OwnerAlbumsSection(
               loadOnOpen: true,
+              openAlbumId: albumId,
               session: session,
               httpClient: _module.httpClient,
               isSessionActive: active,
@@ -307,7 +353,7 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
     );
     _route = route;
     await Navigator.of(context).push(route);
-    _route = null;
+    if (identical(_route, route)) _route = null;
   }
 
   Future<void> _openSearch({bool focusQuery = false}) async {
@@ -344,7 +390,7 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
     );
     _route = route;
     await Navigator.of(context).push(route);
-    _route = null;
+    if (identical(_route, route)) _route = null;
   }
 
   void _endLibraryRoutes() {
@@ -362,6 +408,7 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    unawaited(_routes.cancel());
     _endLibraryRoutes();
     _read.dispose();
     _gate.dispose();

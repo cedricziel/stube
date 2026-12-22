@@ -82,6 +82,7 @@ class _NativeModulePageState extends State<NativeModulePage> {
     module: widget.module,
     serverOrigin: widget.serverOrigin,
     openInBrowser: widget.openInBrowser,
+    path: widget.mount.pendingPath,
   );
 
   Widget _page(String title, String description, List<Widget> actions) =>
@@ -150,6 +151,7 @@ class _NativeModulePageState extends State<NativeModulePage> {
                 serverName: widget.serverName,
                 serverOrigin: widget.serverOrigin,
                 openInBrowser: widget.openInBrowser,
+                path: mount.pendingPath,
                 notice: mount.notice,
               ),
             );

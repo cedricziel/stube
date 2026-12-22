@@ -72,6 +72,27 @@ final class FilesLink {
   ///
   /// Returns the refusal when it is not. A refusal never carries the pasted text.
   static (FilesLink?, FilesLinkRefusal?) parse(String text, Uri serverOrigin) {
+    final (segments, refusal) = _appSegments(text, serverOrigin);
+    if (segments == null) return (null, refusal);
+    if (segments[2] != 'files') return (null, FilesLinkRefusal.notFiles);
+    if (segments.length != 5 ||
+        (segments[3] != 'folder' && segments[3] != 'file')) {
+      return (null, FilesLinkRefusal.notCanonical);
+    }
+    final id = Uri.decodeComponent(segments[4]);
+    final match = _id.firstMatch(id);
+    if (match == null || match.group(1) != segments[3]) {
+      return (null, FilesLinkRefusal.notCanonical);
+    }
+    return (FilesLink._(kind: segments[3], id: id), null);
+  }
+
+  /// The path segments of [text] when it is one plain `/app/<module>…` address on [serverOrigin],
+  /// else why it is not. Every segment decodes.
+  static (List<String>?, FilesLinkRefusal?) _appSegments(
+    String text,
+    Uri serverOrigin,
+  ) {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return (null, FilesLinkRefusal.empty);
     if (trimmed.length > 2048 ||
@@ -116,22 +137,7 @@ final class FilesLink {
         !segments.skip(1).every(_plainSegment)) {
       return (null, FilesLinkRefusal.notCanonical);
     }
-    if (segments[2] != 'files') return (null, FilesLinkRefusal.notFiles);
-    if (segments.length != 5 ||
-        (segments[3] != 'folder' && segments[3] != 'file')) {
-      return (null, FilesLinkRefusal.notCanonical);
-    }
-    final String id;
-    try {
-      id = Uri.decodeComponent(segments[4]);
-    } on Object {
-      return (null, FilesLinkRefusal.notCanonical);
-    }
-    final match = _id.firstMatch(id);
-    if (match == null || match.group(1) != segments[3]) {
-      return (null, FilesLinkRefusal.notCanonical);
-    }
-    return (FilesLink._(kind: segments[3], id: id), null);
+    return (segments, null);
   }
 
   /// A path segment that cannot climb out of its place: not empty, no encoded separator or dot
@@ -149,6 +155,26 @@ final class FilesLink {
         decoded != '.' &&
         decoded != '..';
   }
+}
+
+final RegExp _photosId = RegExp(
+  r'^stube:photos:(album|asset):'
+  r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+);
+
+/// The path inside Photos of a canonical album or photo link on [serverOrigin],
+/// `<server origin>/app/photos/{album|asset}/<global id>` or the `albums/<global id>` the web app's
+/// address bar shows, or null for any other text. Checked like
+/// [FilesLink.parse], without the network.
+String? photosLinkPath(String text, Uri serverOrigin) {
+  final (segments, _) = FilesLink._appSegments(text, serverOrigin);
+  if (segments == null || segments.length != 5 || segments[2] != 'photos') {
+    return null;
+  }
+  final id = Uri.decodeComponent(segments[4]);
+  final kind = _photosId.firstMatch(id)?.group(1);
+  final route = segments[3] == 'albums' ? 'album' : segments[3];
+  return kind != null && kind == route ? '/$kind/$id' : null;
 }
 
 /// What the server's manifest says about opening [link] in Files.

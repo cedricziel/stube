@@ -24,6 +24,8 @@ Example for a folder on `home.example.org`. Change the server and the id:
 dev.stube.general:/open?url=https%3A%2F%2Fhome.example.org%2Fapp%2Ffiles%2Ffolder%2Fstube%3Afiles%3Afolder%3A0190aa00-0000-7000-8000-000000000001
 ```
 
+The address of one of your Photos albums, `https://<your server>/app/photos/albums/<id>`, works the same way and opens the album in the **Photos** tab.
+
 Use exactly this form. Hub refuses `dev.stube.general://open?…`, a second `url`, any other parameter, a `#` part and a web address longer than 2048 characters. It accepts only letters, digits, `-`, `.`, `_`, `~` and `%XX` after `url=`, so an address that is not encoded, or that uses `+` for a space, is refused. Write the scheme in lower case: only an iPhone also accepts capitals, because it hands Hub the link as you wrote it.
 
 To inspect a shortcut, paste the complete `dev.stube.general:/open?url=…` link into **Settings → Open a link**. Choose **Review shortcut** to see the decoded address. You can edit it, choose **Open**, or leave without opening it.

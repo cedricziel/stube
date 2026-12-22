@@ -111,6 +111,7 @@ final class NativeModuleMount extends ChangeNotifier {
     contrast: host.ThemeContrast.normal,
     reducedMotion: false,
   );
+  String? _pendingPath;
   int _run = 0;
   bool _retired = false;
 
@@ -119,6 +120,9 @@ final class NativeModuleMount extends ChangeNotifier {
 
   /// Why the destination is the browser landing, when [phase] is [NativeMountPhase.browser].
   String get notice => _notice;
+
+  /// The path a link asked for that the module hasn't taken, or empty.
+  String get pendingPath => _pendingPath ?? '';
 
   /// Whether the mount ended.
   bool get retired => _retired;
@@ -137,6 +141,18 @@ final class NativeModuleMount extends ChangeNotifier {
     }
     _theme = theme;
     _ctx?.updateTheme(theme);
+  }
+
+  /// Shows the module-relative [path] now, or once the module is built.
+  void openRoute(String path) {
+    if (_retired) return;
+    final ctx = _ctx;
+    if (ctx == null) {
+      _pendingPath = path;
+      notifyListeners();
+    } else {
+      ctx.openRoute(path);
+    }
   }
 
   /// The module's page, or null unless [phase] is [NativeMountPhase.ready].
@@ -233,7 +249,9 @@ final class NativeModuleMount extends ChangeNotifier {
             },
             progressSink: openProgress?.call(moduleId, household),
             theme: _theme,
+            path: _pendingPath ?? '/',
           );
+          _pendingPath = null;
           _module = native;
           _ctx = ctx;
           _set(NativeMountPhase.ready);
