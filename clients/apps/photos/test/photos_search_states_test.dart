@@ -548,7 +548,7 @@ void main() {
     });
 
     testWidgets(
-      'photos_search_video_missing_or_unknown_mime_tile_is_non_interactive_unsupported',
+      'photos_search_missing_or_unknown_mime_tile_is_non_interactive_unsupported',
       (tester) async {
         final handle = tester.ensureSemantics();
         await open(tester);
@@ -556,10 +556,11 @@ void main() {
           'facets': <Object?>[],
           'facets_exact': true,
           'items': [
-            searchItem(0, mime: 'video/mp4'),
+            searchItem(0, mime: 'application/pdf'),
             searchItem(1, mime: null),
             searchItem(2, mime: 'application/octet-stream'),
             searchItem(3),
+            searchItem(4, mime: 'video/mp4'),
           ],
         });
         await rig.submit('sunset');
@@ -568,7 +569,10 @@ void main() {
           final node = tester.getSemantics(tile(n));
           expect(node.flagsCollection.isButton, isFalse, reason: 'photo $n');
         }
-        expect(tester.getSemantics(tile(3)).flagsCollection.isButton, isTrue);
+        for (final n in [3, 4]) {
+          final node = tester.getSemantics(tile(n));
+          expect(node.flagsCollection.isButton, isTrue, reason: 'photo $n');
+        }
         handle.dispose();
       },
     );
@@ -763,6 +767,9 @@ void main() {
           theme: StubeTheme.light(),
           home: PhotosSearchScreen(
             accountKey: 'guest',
+            session: null,
+            createVideoClient: ({required session, required isCurrent}) =>
+                throw StateError('no video without a session'),
             identity: rig.identity,
             snapshot: () => rig.snapshot,
             snapshots: rig.snapshots.stream,

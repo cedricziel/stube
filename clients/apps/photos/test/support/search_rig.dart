@@ -225,6 +225,15 @@ class SearchRig {
     ),
     home: PhotosSearchScreen(
       accountKey: session.record.accountId,
+      session: session,
+      createVideoClient: ({required session, required isCurrent}) =>
+          OwnerAlbumContentsClient(
+            session: session,
+            httpClient: client,
+            isCurrent: isCurrent,
+            onAuthenticationFailure: (_) async {},
+            endSessionOnAuthenticationFailure: false,
+          ),
       identity: identity,
       snapshot: () => snapshot,
       snapshots: snapshots.stream,

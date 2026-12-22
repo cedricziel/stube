@@ -19,6 +19,7 @@ dependencies:
   stube_core: ^0.1.0
   stube_module: ^0.1.0
   stube_ui: ^0.1.0
+  video_player: ^2.14.1
 
 dev_dependencies:
   flutter_test:

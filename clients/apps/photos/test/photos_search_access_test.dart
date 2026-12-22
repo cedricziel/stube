@@ -702,7 +702,7 @@ void main() {
             'facets_exact': true,
             'items': [
               searchItem(0),
-              searchItem(1, mime: 'video/mp4'),
+              searchItem(1, mime: 'application/pdf'),
               searchItem(2),
             ],
           });
@@ -720,7 +720,7 @@ void main() {
           expect(
             tester.getSemantics(tile(1)).flagsCollection.isButton,
             isFalse,
-            reason: 'a focused video tile still is not a button',
+            reason: 'a focused tile of another type still is not a button',
           );
           expect(tester.getSemantics(tile(0)).flagsCollection.isButton, isTrue);
           handle.dispose();
