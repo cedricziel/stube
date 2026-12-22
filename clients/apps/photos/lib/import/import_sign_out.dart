@@ -152,7 +152,11 @@ final class ImportSignOut {
     () => ImportOwner.guarded(
       durable,
       refused: const ImportSignOutResult(ImportSignOutState.heldElsewhere),
-      body: pass,
+      // An account with no import and no owner has nothing to clean, and this pass has no lock
+      // against an import that starts meanwhile: it does not run at all.
+      body: (owned) async => owned.isNone
+          ? const ImportSignOutResult(ImportSignOutState.absent)
+          : pass(),
     ),
   );
 

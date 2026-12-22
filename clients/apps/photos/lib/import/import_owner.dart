@@ -21,7 +21,7 @@ const importOwnerFileName = 'owner.sqlite';
 final class ImportOwnership {
   ImportOwnership._(this._path);
 
-  /// Owns nothing and needs nothing: an account with no import on disk.
+  /// Owns nothing: an account with no import and no owner on disk.
   ImportOwnership._none() : _path = null;
 
   final String? _path;
@@ -29,6 +29,11 @@ final class ImportOwnership {
 
   /// Whether this ownership was given up.
   bool get isReleased => _released;
+
+  /// Whether this owns nothing because the account has neither an import nor an owner on disk.
+  /// Nothing may be written, fenced or deleted under it: an import another engine starts a moment
+  /// later is not this one's to touch, and the pass has no lock against it.
+  bool get isNone => _path == null;
 
   /// Gives this ownership up; the account is free for another isolate or process once every
   /// ownership of this isolate is. Calling it again does nothing.
@@ -66,10 +71,13 @@ abstract final class ImportOwner {
   /// Takes the ownership of the account whose durable folder is [durable]: a new one, or a share
   /// of the one this isolate already holds. Null when another isolate or process owns it (after
   /// waiting [wait], the only wait there is). Throws when the owner cannot be opened at all
-  /// (storage failure); a caller treats that as refused too.
+  /// (storage failure, an unusable file); every caller treats that as refused too.
   ///
-  /// With [onlyIfImportExists] (a cleanup pass, the gate) an account that has no import folder
-  /// needs no owner, and none is made: the result owns nothing. A writer always makes it.
+  /// An account whose owner database exists is always contended for, import folder or not: the
+  /// owner takes the account before it makes anything. With [onlyIfImportExists] (a cleanup pass,
+  /// the gate) an account with neither an owner nor an import folder needs no owner and none is
+  /// made: the result is [ImportOwnership.isNone] and its holder must not write, fence or delete.
+  /// A writer always makes the owner.
   static ImportOwnership? tryAcquire(
     Directory durable, {
     bool onlyIfImportExists = false,
@@ -82,11 +90,8 @@ abstract final class ImportOwner {
       return ImportOwnership._(folder);
     }
     if (onlyIfImportExists &&
-        FileSystemEntity.typeSync(
-              '${durable.path}/$_importFolderName',
-              followLinks: false,
-            ) ==
-            FileSystemEntityType.notFound) {
+        !_exists('$folder/$importOwnerFileName') &&
+        !_exists('${durable.path}/$_importFolderName')) {
       return ImportOwnership._none();
     }
     Directory(folder).createSync(recursive: true);
@@ -106,13 +111,18 @@ abstract final class ImportOwner {
     return ImportOwnership._(folder);
   }
 
-  /// Runs [body] under the ownership of [durable]'s account (taken as [tryAcquire] does) and
-  /// gives it up afterwards. When another owner holds the account, or the owner cannot be opened,
-  /// [body] does not run and the answer is [refused]: a cleanup pass touches nothing then.
+  static bool _exists(String path) =>
+      FileSystemEntity.typeSync(path, followLinks: false) !=
+      FileSystemEntityType.notFound;
+
+  /// Runs [body] under the ownership of [durable]'s account (taken as [tryAcquire] does with
+  /// `onlyIfImportExists`) and gives it up afterwards. When another owner holds the account, or
+  /// the owner cannot be opened, [body] does not run and the answer is [refused]: a cleanup pass
+  /// touches nothing then. [body] is told whether it owns nothing ([ImportOwnership.isNone]).
   static Future<T> guarded<T>(
     Directory durable, {
     required T refused,
-    required Future<T> Function() body,
+    required Future<T> Function(ImportOwnership owned) body,
   }) async {
     final ImportOwnership? owned;
     try {
@@ -122,7 +132,7 @@ abstract final class ImportOwner {
     }
     if (owned == null) return refused;
     try {
-      return await body();
+      return await body(owned);
     } finally {
       owned.release();
     }

@@ -229,23 +229,31 @@ final class ImportSession {
   }
 
   // Settles the gate (an explicit sign-out's cleanup, then its acknowledgement) under the
-  // account's ownership when it has an import, and only then takes the writer's ownership: while
-  // the gate is not clean nothing is made, staged or sent, and a kept or unknown history deletes
-  // nothing. Null when the gate is not clean, the binding moved or another owner has the account.
+  // account's ownership when it has one, and only then takes the writer's ownership: while the
+  // gate is not clean nothing is made, staged or sent, and a kept or unknown history deletes
+  // nothing. A gate settled with no owner is settled again once the writer owns the account: a
+  // sign-out of another engine may have begun and ended in between. Null when the gate is not
+  // clean, the binding moved, another owner has the account or the owner cannot be opened.
   Future<ImportOwnership?> _ownedOnceGateIsClean(
     ImportSessionStamp started,
   ) async {
     final ImportOwnership? looking;
     try {
       looking = ImportOwner.tryAcquire(durable, onlyIfImportExists: true);
-    } on FileSystemException {
+    } on Object {
       return null;
     }
     if (looking == null) return null;
     try {
       if (!await _gateOpen() || _over(started)) return null;
-      return ImportOwner.tryAcquire(durable);
-    } on FileSystemException {
+      final writer = ImportOwner.tryAcquire(durable);
+      if (writer == null) return null;
+      if (looking.isNone && (!await _gateOpen() || _over(started))) {
+        writer.release();
+        return null;
+      }
+      return writer;
+    } on Object {
       return null;
     } finally {
       looking.release();
@@ -472,7 +480,7 @@ final class ImportSession {
     if (composition != null && queue != null) {
       // Every request of a run stops at its next look (the composition's checks all say no now)
       // and the ones in flight are cut by [ended]; the wait for them is bounded.
-      await _boundedWait(composition.engine.whenIdle());
+      await _stopRuns(composition);
       try {
         await queue.close();
       } on Object {
@@ -485,20 +493,33 @@ final class ImportSession {
     if (opening != null) await _boundedWait(opening);
   }
 
-  // Lets the runs of a composition that was never published stop at their next look (its checks
-  // all say no once the session is over or moved), bounded like every teardown.
-  Future<void> _stopRuns(ImportComposition composition) =>
-      _boundedWait(composition.engine.whenIdle());
+  // Lets the runs of a composition stop at their next look (its checks all say no once the
+  // session is over or moved), waiting at most [stopWait]. A run that is still in flight after
+  // that may yet write or delete under the account's import, so the account stays owned until the
+  // engine is idle: the teardown does not give the account to another engine under a live run.
+  Future<void> _stopRuns(ImportComposition composition) async {
+    final idle = composition.engine.whenIdle();
+    if (await _boundedWait(idle)) return;
+    final hold = ImportOwner.tryAcquire(durable);
+    if (hold == null) return;
+    unawaited(
+      idle
+          .then<void>((_) {}, onError: (Object _) {})
+          .whenComplete(hold.release),
+    );
+  }
 
   // Waits for [work] for at most [stopWait]; whatever it ends in (a value, an error) has
-  // finished, and the timer never outlives the wait.
-  Future<void> _boundedWait(Future<void> work) async {
-    final gaveUp = Completer<void>();
-    final timer = Timer(stopWait, gaveUp.complete);
+  // finished, and the timer never outlives the wait. True when it finished, false when the wait
+  // gave up.
+  Future<bool> _boundedWait(Future<void> work) async {
+    final gaveUp = Completer<bool>();
+    final timer = Timer(stopWait, () => gaveUp.complete(false));
     try {
-      await Future.any<void>([work, gaveUp.future]);
-    } on Object {
-      // A run that fails while stopping, or an open that fails, has stopped.
+      return await Future.any<bool>([
+        work.then((_) => true, onError: (Object _) => true),
+        gaveUp.future,
+      ]);
     } finally {
       timer.cancel();
     }

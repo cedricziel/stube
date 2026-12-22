@@ -6,7 +6,6 @@
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
@@ -23,88 +22,14 @@ import 'package:photos/import/import_session.dart';
 import 'package:photos/import/import_sign_out.dart';
 import 'package:photos/import/import_sign_out_intent.dart';
 import 'package:photos/import/staging_area.dart';
-import 'package:stube_core/stube_core.dart' show AccountSession;
+import 'package:photos/sign_out_ledger.dart';
+import 'package:stube_core/stube_core.dart'
+    show AccountSession, canonicalOrigin;
 
 import 'composition_support.dart' show CompositionWire, compSession;
+import 'other_engine_support.dart';
 import 'share_intake_support.dart' show FakeBridge;
 import 'staging_support.dart' as staging;
-
-/// The other engine: an isolate that takes and gives up ownership, and runs a sign-out pass, on
-/// command. It answers each command with one string.
-Future<void> _otherEngine(SendPort ready) async {
-  final commands = ReceivePort();
-  ready.send(commands.sendPort);
-  final held = <ImportOwnership>[];
-  await for (final message in commands) {
-    final command = message as List<Object?>;
-    final reply = command.last! as SendPort;
-    final durable = Directory(command[1]! as String);
-    switch (command[0]) {
-      case 'acquire':
-        final owned = ImportOwner.tryAcquire(durable);
-        if (owned == null) {
-          reply.send('busy');
-        } else {
-          held.add(owned);
-          reply.send('acquired');
-        }
-      case 'release':
-        for (final owned in held) {
-          owned.release();
-        }
-        held.clear();
-        reply.send('released');
-      case 'signOut':
-        final result = await ImportSignOut(
-          durable: durable,
-          scope: AccountScope(
-            server: command[2]! as String,
-            account: command[3]! as String,
-          ),
-        ).run();
-        reply.send(result.state.name);
-    }
-  }
-}
-
-final class _Engine {
-  _Engine._(this.isolate, this._commands);
-
-  final Isolate isolate;
-  final SendPort _commands;
-
-  static Future<_Engine> start() async {
-    final ready = ReceivePort();
-    final isolate = await Isolate.spawn(_otherEngine, ready.sendPort);
-    final commands = await ready.first as SendPort;
-    ready.close();
-    return _Engine._(isolate, commands);
-  }
-
-  Future<String> call(
-    String command,
-    Directory durable, [
-    List<String>? more,
-  ]) async {
-    final reply = ReceivePort();
-    _commands.send([command, durable.path, ...?more, reply.sendPort]);
-    final answer = await reply.first as String;
-    reply.close();
-    return answer;
-  }
-
-  bool _killed = false;
-
-  Future<void> kill() async {
-    if (_killed) return;
-    _killed = true;
-    final exited = ReceivePort();
-    isolate.addOnExitListener(exited.sendPort);
-    isolate.kill(priority: Isolate.immediate);
-    await exited.first;
-    exited.close();
-  }
-}
 
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
@@ -117,15 +42,15 @@ void main() {
   late FakeBridge bridge;
   late ImportSession import;
   var writerOpens = 0;
-  final engines = <_Engine>[];
+  final engines = <OtherEngine>[];
 
-  Future<_Engine> engine() async {
-    final made = await _Engine.start();
+  Future<OtherEngine> engine() async {
+    final made = await OtherEngine.start();
     engines.add(made);
     return made;
   }
 
-  ImportSession makeImport() => ImportSession(
+  ImportSession makeImport({ImportGateLedger? gate}) => ImportSession(
     session: session,
     durable: durable,
     scope: scope,
@@ -141,7 +66,7 @@ void main() {
         const DeviceConditions(network: NetworkState(link: NetworkLink.wifi)),
     freeSpace: (_) async => 1 << 40,
     onAuthenticationFailure: (_) async {},
-    ledger: ledger,
+    ledger: gate ?? ledger,
     openWriter: (executor, scope, {conditions}) async {
       writerOpens++;
       return ImportQueue.open(executor, scope, conditions: conditions);
@@ -412,21 +337,27 @@ void main() {
       );
     });
 
-    test('an_account_with_no_import_needs_no_owner_and_none_is_made', () async {
-      durable.createSync(recursive: true);
-      final other = await engine();
-      expect(await other.call('acquire', durable), 'acquired');
+    test(
+      'an_account_with_no_import_and_no_owner_makes_nothing_on_disk',
+      () async {
+        durable.createSync(recursive: true);
 
-      final result = await ImportSignOut(durable: durable, scope: scope).run();
+        final result = await ImportSignOut(
+          durable: durable,
+          scope: scope,
+        ).run();
+        final gate = await settleImportGate(
+          durable: durable,
+          scope: scope,
+          accountKey: session.record.accountKey,
+          ledger: ledger,
+        );
 
-      expect(result.state, ImportSignOutState.absent);
-      expect(
-        durable.listSync().map(
-          (e) => e.uri.pathSegments.where((s) => s.isNotEmpty).last,
-        ),
-        ['import-owner'],
-      );
-    });
+        expect(result.state, ImportSignOutState.absent);
+        expect(gate, ImportGate.clean);
+        expect(durable.listSync(), isEmpty);
+      },
+    );
 
     test(
       'another_os_process_is_refused_and_a_killed_one_gives_the_account_up',
@@ -476,5 +407,179 @@ void main() {
         reason: 'an existing import folder is owned, not skipped',
       );
     });
+
+    test(
+      'an_owner_that_has_no_import_yet_still_keeps_every_other_pass_out',
+      () async {
+        durable.createSync(recursive: true);
+        final other = await engine();
+        expect(await other.call('acquire', durable), 'acquired');
+        expect(
+          Directory('${durable.path}/import').existsSync(),
+          isFalse,
+          reason: 'the owner takes the account before it makes anything',
+        );
+        final sign = ImportSignOut(durable: durable, scope: scope);
+
+        expect((await sign.run()).state, ImportSignOutState.heldElsewhere);
+        expect(
+          (await sign.finishOwed()).state,
+          ImportSignOutState.heldElsewhere,
+        );
+        expect(
+          await settleImportGate(
+            durable: durable,
+            scope: scope,
+            accountKey: session.record.accountKey,
+            ledger: ledger,
+          ),
+          ImportGate.ownedElsewhere,
+        );
+
+        expect(Directory('${durable.path}/import').existsSync(), isFalse);
+        expect(importSignOutPending(durable), isFalse);
+        await other.call('release', durable);
+        expect((await sign.run()).state, ImportSignOutState.absent);
+      },
+    );
+
+    test(
+      'a_pass_without_an_owner_never_runs_even_if_an_import_appears',
+      () async {
+        durable.createSync(recursive: true);
+        final other = await engine();
+        var asked = false;
+
+        final result = await ImportSignOut(durable: durable, scope: scope).run(
+          stillMine: () async {
+            asked = true;
+            await other.call('plant', durable);
+            return true;
+          },
+        );
+
+        expect(result.state, ImportSignOutState.absent);
+        expect(
+          asked,
+          isFalse,
+          reason: 'nothing of the pass can write or delete',
+        );
+        await other.call('plant', durable);
+        expect(importSignOutPending(durable), isFalse);
+      },
+    );
+
+    test(
+      'the_gate_without_an_owner_acknowledges_nothing_once_an_import_appears',
+      () async {
+        durable.createSync(recursive: true);
+        final other = await engine();
+        final owed = await ledger.beginSignOut(
+          session.record.accountKey,
+          canonicalOrigin(session.record.server).toString(),
+          cause: SignOutCause.explicit,
+        );
+        final probe = _ProbedLedger(ledger, () async {
+          await other.call('plant', durable);
+          await other.call('release', durable);
+        });
+
+        final gate = await settleImportGate(
+          durable: durable,
+          scope: scope,
+          accountKey: session.record.accountKey,
+          ledger: probe,
+        );
+
+        expect(gate, ImportGate.ownedElsewhere);
+        expect(
+          (await ledger.load()).signOutAttempts[owed.attemptId]?.acknowledged,
+          isFalse,
+        );
+        expect(
+          File('${durable.path}/import/staging/b1/file').readAsStringSync(),
+          'staged',
+        );
+      },
+    );
+
+    test('the_gate_is_read_again_under_the_writers_ownership', () async {
+      durable.createSync(recursive: true);
+      final other = await engine();
+      final key = session.record.accountKey;
+      final probe = _ProbedLedger(ledger, () async {
+        // The other engine's import is made, and its sign-out begins and ends, after this
+        // engine looked and before it owns the account.
+        await other.call('plant', durable);
+        await other.call('release', durable);
+        await ledger.beginSignOut(
+          key,
+          canonicalOrigin(session.record.server).toString(),
+          cause: SignOutCause.explicit,
+        );
+      }, once: true);
+      import = makeImport(gate: probe);
+
+      expect(await import.open(), isNull);
+
+      expect(writerOpens, 0, reason: 'a stale clean gate made nothing');
+      expect(
+        File('${durable.path}/import/queue.sqlite').readAsStringSync(),
+        'queue',
+      );
+    });
+
+    test('an_unusable_owner_refuses_everyone_and_touches_nothing', () async {
+      await seed();
+      // A folder where the owner database should be: it cannot be opened.
+      Directory('${durable.path}/$importOwnerFolderName/$importOwnerFileName')
+          .createSync(recursive: true);
+      final before = everything();
+      final queueBefore = queueBytes();
+
+      expect(await import.open(), isNull);
+      expect(
+        (await ImportSignOut(durable: durable, scope: scope).run()).state,
+        ImportSignOutState.heldElsewhere,
+      );
+      expect(
+        await settleImportGate(
+          durable: durable,
+          scope: scope,
+          accountKey: session.record.accountKey,
+          ledger: ledger,
+        ),
+        ImportGate.ownedElsewhere,
+      );
+
+      expect(writerOpens, 0);
+      expect(everything(), before);
+      expect(queueBytes(), queueBefore);
+    });
   });
+}
+
+/// A ledger that reads through [_inner] and, after a read, runs [_after] (once, or every time):
+/// where a test lets the other engine act between this engine's look and its next step.
+final class _ProbedLedger implements ImportGateLedger {
+  _ProbedLedger(this._inner, this._after, {this.once = false});
+
+  final AccountSelection _inner;
+  final Future<void> Function() _after;
+  final bool once;
+  var _reads = 0;
+
+  @override
+  Future<ImportGateRead> read(
+    String accountKey, {
+    required bool hasData,
+  }) async {
+    final read = await _inner.read(accountKey, hasData: hasData);
+    if (!once || _reads++ == 0) await _after();
+    return read;
+  }
+
+  @override
+  Future<void> acknowledge(String accountKey, Set<String> attemptIds) =>
+      _inner.acknowledge(accountKey, attemptIds);
 }

@@ -64,7 +64,8 @@ Future<ImportGate> settleImportGate({
       ImportOwner.guarded(
         durable,
         refused: ImportGate.ownedElsewhere,
-        body: () => _settle(durable, scope, accountKey, ledger),
+        body: (owned) =>
+            _settle(durable, scope, accountKey, ledger, unowned: owned.isNone),
       ),
 );
 
@@ -72,8 +73,9 @@ Future<ImportGate> _settle(
   Directory durable,
   AccountScope scope,
   String accountKey,
-  ImportGateLedger ledger,
-) async {
+  ImportGateLedger ledger, {
+  required bool unowned,
+}) async {
   final hasData = importFolderHasData(durable);
   final ImportGateRead read;
   try {
@@ -83,6 +85,17 @@ Future<ImportGate> _settle(
     // so the gate fails CLOSED whether or not there is data: no writer, no send, no deletion, no
     // queue made, and nothing remembered as clean: the next ask reads again.
     return ImportGate.ambiguous;
+  }
+  // Without an owner this settle has no lock against an import another engine starts meanwhile:
+  // one that appeared since the look above was made under a ledger reading that knew nothing of
+  // it, so nothing is acknowledged or cleaned for it. It is asked again.
+  if (unowned &&
+      FileSystemEntity.typeSync(
+            '${durable.path}/$importQueueFolderName',
+            followLinks: false,
+          ) !=
+          FileSystemEntityType.notFound) {
+    return ImportGate.ownedElsewhere;
   }
   switch (read.gate) {
     case ImportGate.clean:
