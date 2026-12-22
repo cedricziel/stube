@@ -384,7 +384,7 @@ class NativeServer extends http.BaseClient {
             {
               'archived': false,
               'favourite': false,
-              'has_motion': false,
+              'has_motion': motionPhoto,
               'id': id,
               'kind': assetKind,
               'taken_local': '2026-07-05T10:00:00',
@@ -409,7 +409,7 @@ class NativeServer extends http.BaseClient {
         'revision': 1,
         'media_type': 'image/jpeg',
         'state': 'ready',
-        'has_motion': false,
+        'has_motion': motionPhoto,
         'taken_local': '2026-07-05 9:17:00.0',
         'taken_at': '2026-07-05T07:17:00Z',
         'camera': {'make': 'Example', 'model': 'Lens 2'},

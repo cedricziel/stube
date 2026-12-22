@@ -2836,6 +2836,84 @@ void main() {
       await released(tester);
     });
 
+    Future<void> openMotion(WidgetTester tester, {bool album = false}) async {
+      server
+        ..assetKind = 'photo'
+        ..motionPhoto = true;
+      if (album) {
+        await openAlbums(tester);
+        await tester.tap(find.text('Hillside'));
+        await idle(tester);
+      } else {
+        await open(tester);
+        await openPhotos(tester);
+      }
+      await tester.tap(find.byType(StubeMediaTile));
+      await settle(
+        tester,
+        done: () => find.text('Play motion').evaluate().isNotEmpty,
+      );
+      expect(player.sources, isEmpty);
+    }
+
+    Future<void> playMotion(WidgetTester tester) async {
+      await tester.tap(find.text('Play motion'));
+      await idle(tester);
+    }
+
+    testWidgets('motion_plays_from_the_library', (tester) async {
+      await openMotion(tester);
+      await playMotion(tester);
+      expect(
+        player.sources.single.uri,
+        '${session.server.origin.origin}/api/photos/v1/assets/'
+        '${photosAsset.split(':').last}/motion',
+      );
+      expect(player.plays, 1);
+      expect(
+        find.widgetWithText(PhotosVideoPage, 'Motion photo'),
+        findsOneWidget,
+      );
+      await leave(tester);
+      expect(find.text('Play motion'), findsOneWidget);
+    });
+
+    testWidgets('motion_plays_from_an_album', (tester) async {
+      await openMotion(tester, album: true);
+      await playMotion(tester);
+      expect(player.sources.single.uri, endsWith('/motion'));
+      await leave(tester);
+      expect(find.text('Play motion'), findsOneWidget);
+    });
+
+    testWidgets('motion_denied_keeps_the_photo', (tester) async {
+      await openMotion(tester, album: true);
+      server.infoStatus = 403;
+      await playMotion(tester);
+      expect(find.text('Not found'), findsOneWidget);
+      expect(player.sources, isEmpty);
+      await tester.tap(find.byType(BackButton).last);
+      await idle(tester);
+      expect(find.text('Play motion'), findsOneWidget);
+    });
+
+    testWidgets('motion_clip_gone', (tester) async {
+      await openMotion(tester);
+      server.motionPhoto = false;
+      await playMotion(tester);
+      expect(find.text('Not found'), findsOneWidget);
+      expect(player.sources, isEmpty);
+    });
+
+    testWidgets('motion_ends_with_photos', (tester) async {
+      await openMotion(tester);
+      await playMotion(tester);
+      expect(player.alive, 1);
+      await turnOffPhotos(tester);
+      expect(find.byType(PhotosVideoPage), findsNothing);
+      await released(tester);
+    });
+
     testWidgets('photo_link_to_a_video', (tester) async {
       await open(tester);
       await pasteLink(tester, photoLink());

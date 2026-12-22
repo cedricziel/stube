@@ -253,21 +253,33 @@ class OwnerAlbumContentsClient {
     );
   }
 
-  /// Where a player streams the video, after the server confirmed this account can see it.
+  /// Where a player streams the video, or with [motion] a photo's paired clip, after the server
+  /// confirmed this account can see it.
   ///
   /// The headers carry the account's access token: hand them to a player for this URL only, and
   /// never log them.
   Future<({Uri url, Map<String, String> headers})> videoSource(
-    String assetId,
-  ) async {
+    String assetId, {
+    bool motion = false,
+  }) async {
     final item = await linkedPhoto(assetId);
-    if (item.kind != 'video') throw const FormatException('Expected a video');
+    if (motion && !item.hasMotion) {
+      throw const StubeProblem(
+        type: 'urn:stube:problem:not-found',
+        title: 'Not found',
+        status: 404,
+      );
+    }
+    if (!motion && item.kind != 'video') {
+      throw const FormatException('Expected a video');
+    }
     final token = await session.tokens.accessTokenFor();
     _checkCurrent();
     if (token == null) throw sessionRefreshUnavailable;
     return (
       url: session.server.origin.replace(
-        path: '/api/photos/v1/assets/${_localId(assetId, 'asset')}/original',
+        path:
+            '/api/photos/v1/assets/${_localId(assetId, 'asset')}/${motion ? 'motion' : 'original'}',
       ),
       headers: {'Authorization': 'Bearer $token'},
     );

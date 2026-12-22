@@ -25,6 +25,7 @@ import 'photo_capture_time.dart';
 import 'photo_zoom_pivot.dart';
 import 'photos_send_copy.dart';
 import 'photos_send_copy_panel.dart';
+import 'photos_video_page.dart';
 
 /// Where to move within the open Library month.
 enum PhotosLibraryStillDirection {
@@ -1037,6 +1038,26 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     child: Focus(autofocus: true, skipTraversal: true, child: _page(context)),
   );
 
+  void _playMotion() {
+    final generation = _generation;
+    if (!_isCurrent(generation)) return;
+    unawaited(
+      Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => PhotosVideoPage(
+            assetId: widget.item.id,
+            motion: true,
+            session: widget.session,
+            isCurrent: () => _isCurrent(generation),
+            ownershipChanges: _paintRevocation,
+            createClient: widget.createClient,
+            onReauthenticationRequired: _endForSignIn,
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _photoActions(StubeTokens tokens) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
@@ -1148,7 +1169,6 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
             revocation: _paintRevocation,
             child: Text(
               motion ? 'Motion photo' : 'Still preview',
-              semanticsLabel: motion ? 'Motion photo, still image only' : null,
               maxLines: 2,
               softWrap: true,
               style: Theme.of(context).textTheme.titleMedium,
@@ -1274,6 +1294,22 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
                 ),
               ),
             ),
+            // Above the picture's corner, so a zoomed detail stays uncovered.
+            if (motion && !_zoomed)
+              Align(
+                alignment: AlignmentDirectional.topStart,
+                child: Padding(
+                  padding: EdgeInsets.all(tokens.space2),
+                  child: PhotosLibraryPreviewPaintGate(
+                    revocation: _paintRevocation,
+                    child: FilledButton.tonalIcon(
+                      onPressed: _playMotion,
+                      icon: const Icon(Icons.motion_photos_on),
+                      label: const Text('Play motion'),
+                    ),
+                  ),
+                ),
+              ),
             if (canRender && _sendCopy != null)
               Align(
                 alignment: Alignment.bottomCenter,

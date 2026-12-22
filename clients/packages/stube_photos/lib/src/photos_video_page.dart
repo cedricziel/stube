@@ -25,11 +25,15 @@ class PhotosVideoPage extends StatefulWidget {
     required this.onReauthenticationRequired,
     this.ownershipChanges,
     this.onDenied,
+    this.motion = false,
     super.key,
   });
 
-  /// The video's global id.
+  /// The global id of the video, or of the photo when [motion] is set.
   final String assetId;
+
+  /// Plays the clip paired with a motion photo.
+  final bool motion;
 
   /// The account that opened it.
   final AccountSession session;
@@ -89,7 +93,18 @@ class _PhotosVideoPageState extends State<PhotosVideoPage> {
     _player = null;
     if (player == null) return;
     player.removeListener(_playerChanged);
-    unawaited(player.dispose());
+    unawaited(_dispose(player));
+  }
+
+  /// The player resumes itself when the app returns. Disposed during that call, it starts a timer
+  /// that never ends, so the call is sent first and a pause waits for it.
+  static Future<void> _dispose(VideoPlayerController player) async {
+    await Future<void>.value();
+    try {
+      await player.pause();
+    } finally {
+      await player.dispose();
+    }
   }
 
   void _checkOwnership() {
@@ -114,7 +129,7 @@ class _PhotosVideoPageState extends State<PhotosVideoPage> {
     try {
       final source = await widget
           .createClient(session: widget.session, isCurrent: () => _live(run))
-          .videoSource(widget.assetId);
+          .videoSource(widget.assetId, motion: widget.motion);
       if (!_live(run)) return;
       player = VideoPlayerController.networkUrl(
         source.url,
@@ -185,7 +200,7 @@ class _PhotosVideoPageState extends State<PhotosVideoPage> {
     child: Focus(
       autofocus: true,
       child: Scaffold(
-        appBar: AppBar(title: const Text('Video')),
+        appBar: AppBar(title: Text(widget.motion ? 'Motion photo' : 'Video')),
         body: SafeArea(child: _body(context)),
       ),
     ),
@@ -196,7 +211,7 @@ class _PhotosVideoPageState extends State<PhotosVideoPage> {
     if (problem != null) {
       return Center(
         child: PhotosLinkProblem(
-          thing: 'video',
+          thing: widget.motion ? 'clip' : 'video',
           problem: problem,
           onRetry: _open,
         ),

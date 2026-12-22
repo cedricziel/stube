@@ -580,7 +580,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     _showStill(asset);
   }
 
-  void _openVideo(String assetId) {
+  void _openVideo(String assetId, {bool motion = false}) {
     final asset = _assets.where((item) => item.id == assetId).firstOrNull;
     if (!mounted ||
         !widget.isSessionActive(widget.session) ||
@@ -597,6 +597,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     final route = MaterialPageRoute<void>(
       builder: (_) => PhotosVideoPage(
         assetId: asset.id,
+        motion: motion,
         session: session,
         isCurrent: current,
         createClient: ({required session, required isCurrent}) =>
@@ -609,7 +610,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             ),
         onReauthenticationRequired: () =>
             unawaited(widget.onAuthenticationFailure(session)),
-        onDenied: () => _quarantinePreviewAsset(asset),
+        // A refused clip says nothing about its photo.
+        onDenied: motion ? null : () => _quarantinePreviewAsset(asset),
       ),
     );
     _videoRoute = route;
@@ -1122,9 +1124,12 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           if (photoCaptureTime(asset.takenLocal) case final taken?)
             Text('Taken $taken', textAlign: TextAlign.center),
         if (_previewImage != null && asset != null && asset.hasMotion)
-          const Text(
-            'Motion photo · Still image only',
-            textAlign: TextAlign.center,
+          TextButton.icon(
+            onPressed: _removing
+                ? null
+                : () => _openVideo(asset.id, motion: true),
+            icon: const Icon(Icons.motion_photos_on),
+            label: const Text('Play motion'),
           ),
         if (_previewPosition() case final position?)
           Wrap(
