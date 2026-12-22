@@ -2827,7 +2827,8 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       key: still.viewer,
       onClose: onClose,
       beside: still.route == null,
-      visible: _onScreen,
+      // A page of its own covers the Library, which then counts as hidden.
+      visible: still.route != null || _onScreen,
       session: session,
       item: item,
       onAutomaticRetire: onRetire,

@@ -43,6 +43,9 @@ final _png = base64.decode(
 class _Client extends Fake implements OwnerAlbumContentsClient {
   final requests = <String>[];
 
+  /// Answers the next request instead, when set.
+  Completer<Stream<List<int>>>? answer;
+
   @override
   bool get endSessionOnAuthenticationFailure => false;
 
@@ -56,7 +59,9 @@ class _Client extends Fake implements OwnerAlbumContentsClient {
     ThumbnailTransfer? transfer,
   }) {
     requests.add(assetId);
-    return Future.value(Stream.value(_png));
+    final held = answer;
+    answer = null;
+    return held?.future ?? Future.value(Stream.value(_png));
   }
 }
 
@@ -692,6 +697,38 @@ void main() {
       }
     });
 
+    for (final (from, to) in const [
+      (wide, Size(390, 844)),
+      (Size(390, 844), wide),
+    ]) {
+      testWidgets('a_photo_denied_while_it_moves_leaves_the_grid: $to', (
+        tester,
+      ) async {
+        final rig = await _Rig.open(tester);
+        final answer = rig.client.answer = Completer();
+        await resize(rig, wide);
+        await rig.openStill(4);
+        await tester.tap(find.text('Select'));
+        await tester.pump();
+        await tester.tap(rig.tile(4));
+        await tester.pump();
+        expect(find.text('1 selected'), findsOneWidget);
+        await resize(rig, from);
+        expect(viewer, findsOneWidget);
+
+        tester.view.physicalSize = to;
+        answer.completeError(
+          const StubeProblem(type: _forbidden, title: 'Synthetic', status: 403),
+        );
+        await settle(tester, done: () => viewer.evaluate().isEmpty);
+        await resize(rig, to);
+        expect(viewer, findsNothing);
+        expect(rig.tile(4), findsNothing);
+        expect(rig.tile(5), findsOneWidget);
+        expect(find.text('1 selected'), findsNothing);
+      });
+    }
+
     Future<_Rig> openHidden(WidgetTester tester, String host) async {
       final rig = await _Rig.open(tester);
       addTearDown(rig.otherFocus.dispose);
@@ -787,6 +824,30 @@ void main() {
       expect(find.text('1 selected'), findsNothing);
       expect(find.byType(PhotosLibraryScreen), findsOneWidget);
     });
+  });
+
+  testWidgets('system_back_closes_photo_info_after_moving_to_the_next_photo', (
+    tester,
+  ) async {
+    final rig = await _Rig.open(tester);
+    await rig.openStill(4);
+    // The Library is covered only once the page has come in.
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    await rig.move(PhotosLibraryStillDirection.next, 1);
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    await tester.pump();
+    await tester.tap(find.byTooltip('Photo info'));
+    await tester.pump();
+    expect(find.text('Photo info'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    expect(find.text('Photo info'), findsNothing);
+    expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
   });
 
   testWidgets('back_after_resize_keeps_visible_source', (tester) async {
