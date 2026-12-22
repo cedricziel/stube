@@ -139,3 +139,152 @@ Future<bool> _acknowledged(
     return false;
   }
 }
+
+/// How [removeUnfinishedImport] ended.
+enum ImportRecoveryOutcome {
+  /// The account's import folder is gone and its ledger entries are settled: the gate is clean.
+  cleared,
+
+  /// The gate is not ambiguous (any more): nothing was removed.
+  notNeeded,
+
+  /// An import or a cleanup of this account is running here, or another engine owns it:
+  /// nothing was removed.
+  inUse,
+
+  /// The ledger could not be read, so it is not known what the account owes: nothing was removed.
+  cannotCheck,
+
+  /// The person, the account or the session moved on: nothing was removed.
+  changed,
+
+  /// Something could not be deleted: what is left stays, the gate stays closed, and it can be
+  /// tried again.
+  failed,
+}
+
+/// What the person is offered a recovery for: the ledger entries that keep the account's import
+/// closed, as they were when the offer was made. A removal acts only while they are still exactly
+/// these.
+final class ImportRecoveryOffer {
+  /// An offer for the entries [attemptIds] (empty for a marker no entry explains).
+  const ImportRecoveryOffer(this.attemptIds);
+
+  /// The ids of the open ledger entries the offer was made for.
+  final Set<String> attemptIds;
+}
+
+/// The offer for the account of [durable], or null when it has none: no import on disk, a ledger
+/// that cannot be read, or a gate that is not ambiguous (a sign-in awaited keeps its work, a clean
+/// one needs no recovery). It only reads: nothing is owned, written or removed.
+Future<ImportRecoveryOffer?> importRecoveryOffer({
+  required Directory durable,
+  required String accountKey,
+  required ImportGateLedger ledger,
+}) async {
+  if (!importFolderHasData(durable)) return null;
+  try {
+    final read = await ledger.read(accountKey, hasData: true);
+    final ambiguous =
+        read.gate == ImportGate.ambiguous ||
+        (read.gate == ImportGate.clean && importSignOutPending(durable));
+    return ambiguous ? ImportRecoveryOffer(read.attemptIds) : null;
+  } on Object {
+    return null;
+  }
+}
+
+/// Removes the unfinished import copies Photos holds for ONE account whose gate is
+/// [ImportGate.ambiguous], because the person asked it to (photos-share-import 2.8, the user
+/// recovery path): the account's `import` folder (the queue and every staged copy) and nothing
+/// else, then the ledger entries [shown] (the ones the person was offered the removal for) are
+/// acknowledged, and no others.
+///
+/// It never runs by itself. It removes nothing unless, under the account's ownership and from a
+/// ledger it could read, the gate is ambiguous right now (not waiting for a sign-in, whose work is
+/// kept), no import or pass of this process runs for the account, the open ledger entries are
+/// still exactly [shown] right before the removal (a newer sign-out attempt makes it `changed`,
+/// and is never acknowledged by it), and [stillCurrent] says the account the person confirmed for
+/// is still the one. Links inside the folder are removed, never followed. Originals on the phone
+/// and photos already in the library are not touched. The last check and the removal are not one
+/// atomic step against another engine's ledger write; that engine cannot take the account's import
+/// meanwhile, since this holds its ownership.
+Future<ImportRecoveryOutcome> removeUnfinishedImport({
+  required Directory durable,
+  required AccountScope scope,
+  required String accountKey,
+  required ImportGateLedger ledger,
+  required Set<String> shown,
+  required bool Function() stillCurrent,
+}) => runOneAtATime(_gates, durable.path, () async {
+  if (!stillCurrent()) return ImportRecoveryOutcome.changed;
+  // A session or pass of this isolate that owns the account is not the recovery's to remove from
+  // under (the gate of such an account is not ambiguous anyway).
+  if (ImportOwner.heldHere(durable)) return ImportRecoveryOutcome.inUse;
+  return ImportOwner.guarded(
+    durable,
+    refused: ImportRecoveryOutcome.inUse,
+    body: (owned) async {
+      if (owned.isNone) return ImportRecoveryOutcome.notNeeded;
+      // A ledger that cannot be read hides what the account owes (the gate would call it
+      // ambiguous too): nothing is removed on a guess.
+      if (await _openEntries(ledger, accountKey) == null) {
+        return ImportRecoveryOutcome.cannotCheck;
+      }
+      if (!stillCurrent()) return ImportRecoveryOutcome.changed;
+      final gate = await _settle(
+        durable,
+        scope,
+        accountKey,
+        ledger,
+        unowned: false,
+      );
+      if (gate != ImportGate.ambiguous) return ImportRecoveryOutcome.notNeeded;
+      // The entries again, right before the destructive step: whatever was added since the
+      // person was shown the offer is theirs to look at again.
+      final latest = await _openEntries(ledger, accountKey);
+      if (latest == null) return ImportRecoveryOutcome.cannotCheck;
+      final same = latest.length == shown.length && latest.containsAll(shown);
+      if (!stillCurrent() || !same) return ImportRecoveryOutcome.changed;
+      try {
+        await _removeImportFolder(durable);
+      } on Object {
+        return ImportRecoveryOutcome.failed;
+      }
+      if (shown.isEmpty) return ImportRecoveryOutcome.cleared;
+      try {
+        await ledger.acknowledge(accountKey, shown);
+      } on Object {
+        return ImportRecoveryOutcome.failed;
+      }
+      return ImportRecoveryOutcome.cleared;
+    },
+  );
+});
+
+Future<Set<String>?> _openEntries(
+  ImportGateLedger ledger,
+  String accountKey,
+) async {
+  try {
+    return (await ledger.read(accountKey, hasData: true)).attemptIds;
+  } on Object {
+    return null;
+  }
+}
+
+// The account's whole import folder, a link at its place included: links are removed, never
+// followed.
+Future<void> _removeImportFolder(Directory durable) async {
+  final path = '${durable.path}/$importQueueFolderName';
+  switch (FileSystemEntity.typeSync(path, followLinks: false)) {
+    case FileSystemEntityType.notFound:
+      return;
+    case FileSystemEntityType.link:
+      await Link(path).delete();
+    case FileSystemEntityType.directory:
+      await Directory(path).delete(recursive: true);
+    default:
+      await File(path).delete();
+  }
+}

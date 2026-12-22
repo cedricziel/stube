@@ -557,8 +557,7 @@ void main() {
 
   group('another engine of the app owns the account', () {
     const waiting =
-        'Photos is busy finishing something else for this account. The shared '
-        'items are waiting and will be added when it is done.';
+        'Photos is busy with this account. The shared items are waiting.';
     const gaveUp =
         'Photos is still busy with this account. Nothing was sent. Share the '
         'items again in a moment.';
