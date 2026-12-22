@@ -21,6 +21,11 @@ The authenticated UI manifest SHALL advertise bounded, typed background activity
 - **WHEN** a provider declares another module's API path, an external link, raw markup, or a duplicate ID
 - **THEN** registration refuses the descriptor, and the shell neither fetches nor renders it
 
+#### Scenario: Registration rejects a reference the shell cannot follow as written
+
+- **WHEN** a provider's read or details reference has a `.` or `..` segment or an encoded character, or its read operation requires a parameter or a request body
+- **THEN** registration refuses the descriptor and the server keeps starting
+
 ### Requirement: Read only work the caller may inspect
 
 The provider SHALL check household binding, module authorization and relevant domain permissions before computing any phase, count, reason, or link. The response SHALL omit filenames, paths, subject IDs, actor names, raw job payloads, and internal errors. Provider reads SHALL use one service and authorization check for REST and MCP. A denied or disabled provider SHALL leave no count, icon, or control in the shell.
