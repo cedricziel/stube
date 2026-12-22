@@ -75,6 +75,7 @@ async fn households() -> (TestDb, HouseholdId, HouseholdId) {
             stube_authz::migrations(),
             stube_gateway::migrations(),
             stube_jobs::migrations(),
+            stube_search::migrations(),
             MigrationSource::module("notes", NOTES_MIGRATIONS),
         ],
     )
@@ -225,6 +226,36 @@ async fn purge_deletes_module_settings_of_the_household() {
 
     assert_eq!(settings(&db, a).await, [("tasks".to_owned(), false)]);
     assert_eq!(settings(&db, b).await, [("notes".to_owned(), false)]);
+}
+
+#[tokio::test]
+async fn purge_deletes_the_modules_search_rows() {
+    let (test_db, a, b) = households().await;
+    let db = test_db.db().clone();
+    for household in [a, b] {
+        let mut tx = begin(&db, household).await;
+        sqlx::query(
+            "INSERT INTO core.search_pending (household_id, object_id, kind, revision, op) \
+             VALUES ($1, $2, 'notes/note', 1, 'upsert')",
+        )
+        .bind(household)
+        .bind(Uuid::now_v7())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    purge(&db, a, None).await;
+
+    for (household, left) in [(a, 0), (b, 1)] {
+        let mut tx = begin(&db, household).await;
+        let queued: i64 = sqlx::query_scalar("SELECT count(*) FROM core.search_pending")
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+        assert_eq!(queued, left);
+    }
 }
 
 /// A module whose delete trigger writes every deleted row back.

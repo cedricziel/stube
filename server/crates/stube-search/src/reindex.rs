@@ -276,6 +276,9 @@ impl SearchService {
                         .begin(&scope)
                         .await
                         .map_err(|p| format!("{p:?}"))?;
+                    if !self.hold_enabled(&mut tx, &source_kind).await? {
+                        break;
+                    }
                     for document in page.documents {
                         let document_kind =
                             format!("{}/{}", document.id.module(), document.id.type_name());
@@ -305,6 +308,35 @@ impl SearchService {
         }
         self.finish_reindex(ctx, household, run_id, generation, kind.as_deref())
             .await
+    }
+
+    /// Whether the module of `source_kind` is still on, holding it so until `tx` ends.
+    /// A module purge does not wait for this core job, so a page it read may be from
+    /// before the purge.
+    async fn hold_enabled(
+        &self,
+        tx: &mut stube_sdk::HouseholdTx,
+        source_kind: &str,
+    ) -> Result<bool, String> {
+        let module = source_kind
+            .split_once('/')
+            .map_or(source_kind, |(module, _)| module);
+        let off = async |service: &Self, tx: &mut stube_sdk::HouseholdTx| {
+            service
+                .disabled_modules(tx)
+                .await
+                .map(|disabled| disabled.iter().any(|candidate| candidate == module))
+                .map_err(|error| error.to_string())
+        };
+        // Read before locking: a purge holds the lock for as long as it deletes.
+        if off(self, tx).await? {
+            return Ok(false);
+        }
+        let household = tx.household();
+        stube_jobs::lock_shared(tx.conn(), household, module)
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(!off(self, tx).await?)
     }
 
     async fn fail_reindex(&self, ctx: &JobCtx, run_id: Uuid) -> Result<(), String> {
@@ -845,6 +877,49 @@ mod tests {
             fixture.document(id).await,
             Some(("new during scan".to_owned(), 2))
         );
+    }
+
+    /// The purge does not wait for this core job, which may hold a page it read before.
+    #[tokio::test]
+    async fn a_page_read_before_a_module_purge_is_not_queued() {
+        let fixture = Fixture::new().await;
+        fixture
+            .source
+            .replace(vec![note(Uuid::now_v7(), 1, "purged")]);
+        let gate = fixture.source.pause_first_page();
+        let run = fixture.start().await;
+        let purge = async {
+            gate.entered.wait().await;
+            let mut tx = stube_db::ModuleTxSource::core(fixture.db.db().clone())
+                .begin(&TxScope::for_job(fixture.household, "test"))
+                .await
+                .unwrap();
+            sqlx::query(
+                "INSERT INTO core.household_modules (household_id, module_id, enabled) \
+                 VALUES ($1, $2, false)",
+            )
+            .bind(fixture.household)
+            .bind(MODULE)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            crate::purge_module(&mut tx, MODULE).await.unwrap();
+            tx.commit().await.unwrap();
+            gate.release.wait().await;
+        };
+
+        let (outcome, ()) = tokio::join!(fixture.run(run), purge);
+
+        assert!(matches!(outcome, JobOutcome::Done));
+        let mut tx = stube_db::ModuleTxSource::core(fixture.db.db().clone())
+            .begin(&TxScope::for_job(fixture.household, "test"))
+            .await
+            .unwrap();
+        let queued: i64 = sqlx::query_scalar("SELECT count(*) FROM core.search_pending")
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+        assert_eq!(queued, 0);
     }
 
     #[tokio::test]

@@ -265,8 +265,13 @@ Search SHALL NOT return documents of a module that is disabled for the caller's 
 
 #### Scenario: Module data purged
 
-- **WHEN** event `dev.stube.core.module.purged` for Photos in the household is delivered
-- **THEN** all Photos documents and embeddings of that household are deleted
+- **WHEN** the household purges the Photos module's data
+- **THEN** all Photos documents and embeddings of that household are deleted in the same transaction, including what the index worker was committing
+
+#### Scenario: Purged module turned on again
+
+- **WHEN** Photos is turned on again after the purge and indexes new photos
+- **THEN** no later cleanup removes them
 
 ### Requirement: Search filters by type, facet and time
 

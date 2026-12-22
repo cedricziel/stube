@@ -1,6 +1,6 @@
-//! Household and module purges (search-and-activity D9): the `core.search-household-purge`
-//! instance job and the `core.search-module-purge` household job, plus the subscribers
-//! that hand them off.
+//! Household and module purges (search-and-activity D9): [`purge_module`], run inside the
+//! module purge's transaction, and the `core.search-household-purge` instance job with the
+//! subscriber that hands it off.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,16 +10,19 @@ use sqlx::AssertSqlSafe;
 use stube_sdk::events::{
     DeliveryTx, EventEnvelope, EventHandler, EventSubscriber, SubscriberScope,
 };
-use stube_sdk::jobs::Jobs;
 use stube_sdk::jobs::{EnqueueRequest, ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome};
-use stube_sdk::{BoxFuture, Contributions, HouseholdId, HouseholdTx, SearchError, TxSource};
+use stube_sdk::{
+    BoxFuture, Contributions, CoreProblem, HouseholdId, HouseholdTx, Problem, SearchError,
+};
 
 use crate::index::{ApiHandle, SearchService};
 
 /// The instance job that deletes a household's search rows.
 pub(crate) const SEARCH_HOUSEHOLD_PURGE_JOB: &str = "core.search-household-purge";
 
-/// The household job that deletes one module's rows.
+/// No longer enqueued. It and the `core.search-module-purged` subscriber stay as no-ops,
+/// so that a job or a delivery position of an earlier build is neither an unknown kind nor
+/// a stuck lane; remove both one release after [`purge_module`] shipped.
 pub(crate) const SEARCH_MODULE_PURGE_JOB: &str = "core.search-module-purge";
 
 /// The rows one purge transaction deletes per table.
@@ -36,13 +39,41 @@ const HOUSEHOLD_TABLES: [&str; 7] = [
     "core.activities",
 ];
 
-/// The tables that carry a module's kind, for the module purge.
+/// The tables that carry a module's kind, for the module purge, in the order it deletes
+/// them. Embeddings go with their documents.
+///
+/// The queue comes first: deleting a row a drain has claimed waits for that drain, and the
+/// later statements then see what it indexed.
 const MODULE_TABLES: [(&str, &str); 4] = [
-    ("core.search_documents", "kind"),
-    ("core.search_tombstones", "kind"),
     ("core.search_pending", "kind"),
+    ("core.search_tombstones", "kind"),
+    ("core.search_documents", "kind"),
     ("core.activities", "object_kind"),
 ];
+
+/// Deletes the search documents, tombstones, queued rows and activities of `module` in
+/// `tx`'s household. Call it in the transaction that purges the module's data, under the
+/// module's lock, so nothing is left to delete once the module can be turned on again.
+///
+/// # Errors
+///
+/// `internal` when the database fails.
+pub async fn purge_module(tx: &mut HouseholdTx, module: &str) -> Result<(), Problem> {
+    for (table, column) in MODULE_TABLES {
+        let sql =
+            format!("DELETE FROM {table} WHERE household_id = $1 AND starts_with({column}, $2)");
+        sqlx::query(AssertSqlSafe(sql))
+            .bind(tx.household())
+            .bind(format!("{module}/"))
+            .execute(tx.conn())
+            .await
+            .map_err(|error| {
+                tracing::warn!(%error, module, "purging a module's search rows failed");
+                Problem::core(CoreProblem::Internal)
+            })?;
+    }
+    Ok(())
+}
 
 impl SearchService {
     /// Enqueues the instance purge for `household`; deduplicated per household.
@@ -67,28 +98,6 @@ impl SearchService {
         .map_err(|error| SearchError::Storage(error.to_string()))
     }
 
-    /// Enqueues the purge of `module` for the household; deduplicated per module.
-    ///
-    /// # Errors
-    ///
-    /// [`SearchError::Storage`] when the job cannot be written.
-    pub(crate) async fn enqueue_module_purge(
-        &self,
-        tx: &mut HouseholdTx,
-        module: &str,
-    ) -> Result<(), SearchError> {
-        let payload = json!({ "module": module }).to_string();
-        self.jobs
-            .enqueue(
-                tx,
-                EnqueueRequest::new(SEARCH_MODULE_PURGE_JOB, payload)
-                    .dedup_key(format!("module-purge:{module}")),
-            )
-            .await
-            .map(|_| ())
-            .map_err(|error| SearchError::Storage(error.to_string()))
-    }
-
     /// One batched round over every table of `household`; `true` while rows remain.
     ///
     /// # Errors
@@ -111,42 +120,6 @@ impl SearchService {
                 .execute(tx.conn())
                 .await?
                 .rows_affected();
-        }
-        tx.commit().await?;
-        Ok(deleted > 0)
-    }
-
-    /// One batched round over `module`'s rows of the household; `true` while rows
-    /// remain.
-    ///
-    /// # Errors
-    ///
-    /// The database failed.
-    pub(crate) async fn purge_module_batch(
-        &self,
-        scope: &stube_sdk::TxScope,
-        module: &str,
-    ) -> Result<bool, stube_sdk::Problem> {
-        let mut tx = self.tx_source.begin(scope).await?;
-        let mut deleted = 0_u64;
-        for (table, column) in MODULE_TABLES {
-            let sql = format!(
-                "DELETE FROM {table} WHERE ctid IN \
-                 (SELECT ctid FROM {table} WHERE household_id = $1 AND {column} LIKE $2 LIMIT $3)"
-            );
-            let outcome = sqlx::query(AssertSqlSafe(sql))
-                .bind(tx.household())
-                .bind(format!("{module}/%"))
-                .bind(BATCH)
-                .execute(tx.conn())
-                .await;
-            match outcome {
-                Ok(done) => deleted += done.rows_affected(),
-                Err(error) => {
-                    tracing::warn!(%error, module, "purging a module's search rows failed");
-                    return Err(stube_sdk::Problem::core(stube_sdk::CoreProblem::Internal));
-                }
-            }
         }
         tx.commit().await?;
         Ok(deleted > 0)
@@ -181,34 +154,17 @@ impl EventHandler for HouseholdDeleted {
     }
 }
 
-/// Handles `dev.stube.core.module.purged`: enqueues the module's purge only.
+/// Takes `dev.stube.core.module.purged` and does nothing; see [`SEARCH_MODULE_PURGE_JOB`].
 #[derive(Debug)]
-pub(crate) struct ModulePurged(ApiHandle);
+pub(crate) struct ModulePurged;
 
 impl EventHandler for ModulePurged {
     fn handle<'a>(
         &'a self,
-        tx: &'a mut DeliveryTx,
-        ev: &'a EventEnvelope,
+        _: &'a mut DeliveryTx,
+        _: &'a EventEnvelope,
     ) -> BoxFuture<'a, Result<(), ErrorCode>> {
-        Box::pin(async move {
-            let Some(service) = self.0.get() else {
-                return Err(code("not-ready"));
-            };
-            let Some(module) = ev.data.get("module").and_then(Value::as_str) else {
-                return Err(code("payload-invalid"));
-            };
-            let Some(household) = tx.household_tx() else {
-                return Err(code("wrong-scope"));
-            };
-            match service.enqueue_module_purge(household, module).await {
-                Ok(()) => Ok(()),
-                Err(error) => {
-                    tracing::warn!(%module, %error, "queueing a module search purge failed");
-                    Err(code("search-storage"))
-                }
-            }
-        })
+        Box::pin(async { Ok(()) })
     }
 }
 
@@ -253,45 +209,14 @@ impl JobHandler for HouseholdPurge {
     }
 }
 
-/// Runs the household module purge until no row remains.
+/// Succeeds without deleting: the module may be on again. See
+/// [`SEARCH_MODULE_PURGE_JOB`].
 #[derive(Debug)]
-pub(crate) struct ModulePurge(ApiHandle);
+pub(crate) struct ModulePurge;
 
 impl JobHandler for ModulePurge {
-    fn run(&self, ctx: JobCtx, payload: String) -> BoxFuture<'static, JobOutcome> {
-        let handle = self.0.clone();
-        Box::pin(async move {
-            let Some(service) = handle.get() else {
-                return JobOutcome::Retry {
-                    after: Some(Duration::from_millis(500)),
-                    code: code("not-ready"),
-                };
-            };
-            let Some(module) = module_of(&payload) else {
-                return JobOutcome::Permanent {
-                    code: code("payload-invalid"),
-                };
-            };
-            let module = module.as_str();
-            let Some(scope) = ctx.scope() else {
-                return JobOutcome::Permanent {
-                    code: code("payload-invalid"),
-                };
-            };
-            loop {
-                match service.purge_module_batch(&scope, module).await {
-                    Ok(true) => {}
-                    Ok(false) => return JobOutcome::Done,
-                    Err(problem) => {
-                        tracing::warn!(problem = ?problem, %module, "module search purge failed");
-                        return JobOutcome::Retry {
-                            after: None,
-                            code: code("database-error"),
-                        };
-                    }
-                }
-            }
-        })
+    fn run(&self, _: JobCtx, _: String) -> BoxFuture<'static, JobOutcome> {
+        Box::pin(async { JobOutcome::Done })
     }
 }
 
@@ -301,13 +226,7 @@ fn household_of(payload: &str) -> Option<HouseholdId> {
     HouseholdId::from_uuid(uuid).ok()
 }
 
-fn module_of(payload: &str) -> Option<String> {
-    let parsed: Value = serde_json::from_str(payload).ok()?;
-    Some(parsed.get("module")?.as_str()?.to_owned())
-}
-
-/// Adds both purge subscribers, their job kinds and the module purge's per-household
-/// schedule.
+/// Adds both purge subscribers and their job kinds.
 pub(crate) fn contribute(handle: &ApiHandle, contributions: &mut Contributions) {
     contributions.add(
         EventSubscriber::new(
@@ -320,7 +239,7 @@ pub(crate) fn contribute(handle: &ApiHandle, contributions: &mut Contributions) 
     contributions.add(EventSubscriber::new(
         "core.search-module-purged",
         ["dev.stube.core.module.purged"],
-        Arc::new(ModulePurged(handle.clone())),
+        Arc::new(ModulePurged),
     ));
     contributions.add(
         JobKind::new(
@@ -330,11 +249,8 @@ pub(crate) fn contribute(handle: &ApiHandle, contributions: &mut Contributions) 
         .lease(Duration::from_secs(300)),
     );
     contributions.add(
-        JobKind::new(
-            SEARCH_MODULE_PURGE_JOB,
-            Arc::new(ModulePurge(handle.clone())),
-        )
-        .lease(Duration::from_secs(300)),
+        JobKind::new(SEARCH_MODULE_PURGE_JOB, Arc::new(ModulePurge))
+            .lease(Duration::from_secs(300)),
     );
 }
 
@@ -361,8 +277,12 @@ mod tests {
     use time::OffsetDateTime;
     use uuid::Uuid;
 
+    use stube_sdk::TxSource as _;
+    use stube_sdk::search::IndexDocument;
+
     use super::*;
-    use crate::index::SEARCH_INDEX_JOB;
+    use crate::document::StoredDocument;
+    use crate::index::{SEARCH_INDEX_JOB, apply_row, claim};
     use crate::{SearchConfig, SearchService};
 
     /// A module so the `search` capability is provided in the fixture registry.
@@ -460,11 +380,8 @@ mod tests {
             );
             registry.register(
                 stube_sdk::CORE_ID,
-                JobKind::new(
-                    SEARCH_MODULE_PURGE_JOB,
-                    Arc::new(ModulePurge(ApiHandle::default())),
-                )
-                .lease(Duration::from_secs(30)),
+                JobKind::new(SEARCH_MODULE_PURGE_JOB, Arc::new(ModulePurge))
+                    .lease(Duration::from_secs(30)),
             );
             let registry = Arc::new(registry);
             let service = Arc::new(SearchService::new(
@@ -519,27 +436,6 @@ mod tests {
             result
         }
 
-        async fn deliver_module_purged(&self, module: &str) -> Result<(), ErrorCode> {
-            let subject = GlobalId::from_parts("core", "household", self.household.uuid()).unwrap();
-            let event = EventEnvelope::new(
-                EventId::new(),
-                self.household,
-                "core",
-                "dev.stube.core.module.purged",
-                subject,
-                json!({ "module": module }),
-                at(),
-            );
-            let tx = self.begin().await;
-            let scope = TxScope::for_job(self.household, SEARCH_INDEX_JOB);
-            let mut delivery = DeliveryTx::household(tx, scope);
-            let result = ModulePurged(self.handle.clone())
-                .handle(&mut delivery, &event)
-                .await;
-            delivery.into_household().unwrap().commit().await.unwrap();
-            result
-        }
-
         async fn run_household_purge(&self) -> JobOutcome {
             let ctx = JobCtx::new(
                 JobId::new(),
@@ -552,17 +448,10 @@ mod tests {
             HouseholdPurge(self.handle.clone()).run(ctx, payload).await
         }
 
-        async fn run_module_purge(&self, module: &str) -> JobOutcome {
-            let ctx = JobCtx::new(
-                JobId::new(),
-                SEARCH_MODULE_PURGE_JOB,
-                Some(self.household),
-                1,
-                Arc::new(Control),
-            );
-            ModulePurge(self.handle.clone())
-                .run(ctx, json!({ "module": module }).to_string())
-                .await
+        async fn purge_module(&self, module: &str) {
+            let mut tx = self.begin().await;
+            purge_module(&mut tx, module).await.unwrap();
+            tx.commit().await.unwrap();
         }
 
         async fn counts(&self, table: &str) -> i64 {
@@ -765,10 +654,7 @@ mod tests {
         fixture.insert_module_rows("notes/note", 1).await;
         fixture.insert_module_rows("photos/photo", 1).await;
 
-        fixture.deliver_module_purged("notes").await.unwrap();
-        assert_eq!(fixture.jobs_of(SEARCH_MODULE_PURGE_JOB).await, 1);
-        assert_eq!(fixture.run_module_purge("notes").await, JobOutcome::Done);
-
+        fixture.purge_module("notes").await;
         assert_eq!(fixture.counts("core.search_documents").await, 1);
         assert_eq!(fixture.counts("core.search_tombstones").await, 1);
         assert_eq!(fixture.counts("core.search_pending").await, 1);
@@ -782,12 +668,81 @@ mod tests {
         tx.commit().await.unwrap();
     }
 
+    /// What an earlier build queued may run after the module is on again.
     #[tokio::test]
-    async fn module_purge_batches_over_a_thousand_rows() {
+    async fn a_left_over_module_purge_job_deletes_nothing() {
         let fixture = Fixture::new().await;
-        fixture.insert_module_rows("notes/note", 2_500).await;
+        fixture.insert_module_rows("notes/note", 1).await;
+        let ctx = JobCtx::new(
+            JobId::new(),
+            SEARCH_MODULE_PURGE_JOB,
+            Some(fixture.household),
+            1,
+            Arc::new(Control),
+        );
 
-        assert_eq!(fixture.run_module_purge("notes").await, JobOutcome::Done);
-        assert_eq!(fixture.counts("core.search_tombstones").await, 0);
+        let outcome = ModulePurge
+            .run(ctx, json!({ "module": "notes" }).to_string())
+            .await;
+
+        assert_eq!(outcome, JobOutcome::Done);
+        assert_eq!(fixture.counts("core.search_documents").await, 1);
+    }
+
+    /// The index worker commits a document it claimed before the purge looked.
+    #[tokio::test]
+    async fn a_purge_waits_for_a_drain_and_removes_what_it_indexed() {
+        let fixture = Fixture::new().await;
+        let now = at();
+        let document = IndexDocument::new(
+            GlobalId::from_parts("notes", "note", Uuid::now_v7()).unwrap(),
+            1,
+            "title",
+            "body",
+            now,
+            now,
+        );
+        let mut drain = fixture.begin().await;
+        sqlx::query(
+            "INSERT INTO core.search_pending (household_id, object_id, kind, revision, op, doc) \
+             VALUES ($1, $2, 'notes/note', 1, 'upsert', $3)",
+        )
+        .bind(fixture.household)
+        .bind(document.id.uuid())
+        .bind(serde_json::to_value(StoredDocument::from(&document)).unwrap())
+        .execute(drain.conn())
+        .await
+        .unwrap();
+        drain.commit().await.unwrap();
+        let mut drain = fixture.begin().await;
+        let rows = claim(&mut drain, fixture.household, &[]).await.unwrap();
+        for row in &rows {
+            apply_row(&mut drain, row, 1, "simple").await.unwrap();
+        }
+
+        let purge = fixture.purge_module("notes");
+        let commit = async {
+            let mut conn = fixture.db().pool().acquire().await.unwrap();
+            tokio::time::timeout(Duration::from_secs(8), async {
+                while !sqlx::query_scalar::<_, bool>(
+                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity \
+                      WHERE datname = current_database() AND wait_event_type = 'Lock')",
+                )
+                .fetch_one(&mut *conn)
+                .await
+                .unwrap()
+                {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .unwrap();
+            drain.commit().await.unwrap();
+        };
+        tokio::join!(purge, commit);
+
+        assert_eq!(rows.len(), 1);
+        assert_eq!(fixture.counts("core.search_documents").await, 0);
+        assert_eq!(fixture.counts("core.search_pending").await, 0);
     }
 }

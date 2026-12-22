@@ -253,7 +253,11 @@ pub(crate) async fn insert(
 
 /// Holds back a toggle or purge of `module` in `household` (`HouseholdModulesStore::lock`)
 /// until the transaction ends.
-pub(crate) async fn lock_shared(
+///
+/// # Errors
+///
+/// The database failed.
+pub async fn lock_shared(
     conn: &mut PgConnection,
     household: HouseholdId,
     module: &str,
