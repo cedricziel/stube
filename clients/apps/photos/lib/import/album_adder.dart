@@ -214,6 +214,9 @@ final class AlbumAdder {
     var claim = await _claim(itemId, identity, wake: wake);
     if (claim.kind != SendClaimKind.go) return _refused(claim);
     var row = claim.item!;
+    // Whether the item was tried or parked before this call: the asset's arrival clears its
+    // attempts and reason, but the list is read again for it all the same.
+    final retried = row.attempts > 0 || row.reason != null;
     // Past the deadline nothing is asked and nothing is added.
     if (_expired(row)) return _end(row, identity);
     if (row.state == 'waiting_asset') {
@@ -230,7 +233,7 @@ final class AlbumAdder {
       if (claim.kind != SendClaimKind.go) return _refused(claim);
       row = claim.item!;
     }
-    final guarded = await _guard(row, identity, run);
+    final guarded = await _guard(row, identity, run, retried: retried);
     if (guarded.outcome != null) return guarded.outcome!;
     // The list was read some time ago: the album, the consent, the item, its
     // keys, its asset, its waits and the holds are decided again, in one
@@ -254,8 +257,9 @@ final class AlbumAdder {
   Future<({AlbumOutcome? outcome, AlbumConsent consent})> _guard(
     ImportItemRow row,
     AlbumIdentity identity,
-    AlbumRun? run,
-  ) async {
+    AlbumRun? run, {
+    required bool retried,
+  }) async {
     final owner = await queue.batch(row.batchId);
     if (owner == null) {
       return (
@@ -273,10 +277,9 @@ final class AlbumAdder {
     }
     final consent = AlbumConsent.of(owner);
     // A retry of an item reads the list again: rights may have changed while it waited, after a
-    // refusal for pace (which is no failed attempt) included. Only first adds of a run share one
-    // verdict.
-    final first = row.attempts == 0 && row.reason == null;
-    final kept = first ? run?._verdicts[consent] : null;
+    // refusal for pace (which is no failed attempt) or for its asset included. Only first adds of
+    // a run share one verdict.
+    final kept = retried ? null : run?._verdicts[consent];
     if (kept == null && !_current(identity)) {
       return (outcome: const AlbumOutcome(AlbumResult.stale), consent: consent);
     }

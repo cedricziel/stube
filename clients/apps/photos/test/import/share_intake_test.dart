@@ -85,6 +85,43 @@ void main() {
     );
 
     test(
+      'an_item_the_intent_refused_and_the_provider_named_is_counted_once',
+      () async {
+        // A PDF declared as one at the intent is refused there and is also named by its provider.
+        bridge
+          ..items = 2
+          ..active = const NativeShare(
+            shareId: 1,
+            itemCount: 2,
+            refused: [(index: 1, reason: 'not_media')],
+          )
+          ..names[1] = 'report.pdf'
+          ..leftOut[1] = 'not_media';
+
+        final out = await stage();
+
+        out as Staged;
+        expect(out.unsupported, ['report.pdf']);
+        expect(out.unreadable, isEmpty, reason: 'not again as an unnamed item');
+      },
+    );
+
+    test('an_item_the_intent_refused_with_no_name_is_still_counted', () async {
+      bridge
+        ..items = 2
+        ..active = const NativeShare(
+          shareId: 1,
+          itemCount: 2,
+          refused: [(index: 1, reason: 'no_uri')],
+        );
+
+      final out = await stage();
+
+      out as Staged;
+      expect(out.unreadable, ['Unnamed item']);
+    });
+
+    test(
       'a_share_with_nothing_left_to_add_stages_nothing_and_names_what_it_left',
       () async {
         bridge

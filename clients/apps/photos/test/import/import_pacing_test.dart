@@ -245,4 +245,30 @@ void main() {
       reason: 'nothing is asked of the server after the session ended',
     );
   });
+
+  test(
+    'a_run_that_starts_inside_the_servers_wait_waits_it_out_first',
+    () async {
+      // What a run cancelled in the middle of its wait leaves behind: a deadline still open.
+      c.engine.pace!.refused(const Duration(seconds: 20));
+      final started = clock();
+      DateTime? firstRequest;
+      c.wire.reply = (r, nth) {
+        firstRequest ??= clock();
+        return null;
+      };
+      c.bridge.items = 1;
+      c.bridge.declared[0] = 40;
+
+      await c.share();
+      await c.engine.whenIdle();
+
+      expect(
+        firstRequest!.difference(started),
+        greaterThanOrEqualTo(const Duration(seconds: 20)),
+        reason: 'nothing is asked of the server before its wait is over',
+      );
+      expect(c.engine.current('b1')?.phase, ImportPhase.done);
+    },
+  );
 }

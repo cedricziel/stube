@@ -27,24 +27,27 @@ interface UriGrants {
 /**
  * Counts what is taken, so a URI that two shares hold is given back when the last of them ends and
  * never while one still needs it. Every take is counted, whether or not the URI let it: the share
- * gives back exactly what it took.
+ * gives back exactly what it took. A URI that would not let the right be taken is asked again by
+ * the next take, until it has.
  */
 class CountedGrants(private val inner: UriGrants) : UriGrants {
-    private val held = HashMap<String, Int>()
+    private class Held(var count: Int, var acquired: Boolean)
+
+    private val held = HashMap<String, Held>()
 
     @Synchronized
     override fun take(uri: String): Boolean {
-        val count = held[uri] ?: 0
-        held[uri] = count + 1
-        return if (count == 0) inner.take(uri) else true
+        val entry = held.getOrPut(uri) { Held(0, false) }
+        entry.count++
+        if (!entry.acquired) entry.acquired = inner.take(uri)
+        return entry.acquired
     }
 
     @Synchronized
     override fun release(uri: String) {
-        val count = held[uri] ?: return
-        if (count > 1) {
-            held[uri] = count - 1
-        } else {
+        val entry = held[uri] ?: return
+        entry.count--
+        if (entry.count <= 0) {
             held.remove(uri)
             inner.release(uri)
         }

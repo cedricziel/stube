@@ -308,4 +308,64 @@ class ShareIntakeTest {
         )
         assertEquals(2, parsed.items.size)
     }
+
+    @Test
+    fun an_encoded_address_of_the_apps_own_providers_is_refused_too() {
+        // Android looks a provider up by the decoded authority: an encoded dot, letter, at sign or
+        // colon names the same provider.
+        val own = "dev.stube.photos"
+        val encoded = listOf(
+            "content://dev%2Estube.photos.flutter.share_provider/cache/a.jpg",
+            "content://dev%2estube.photos.flutter.share_provider/cache/a.jpg",
+            "content://%64ev.stube.photos.flutter.share_provider/cache/a.jpg",
+            "content://dev.stube.photos%2Eflutter.share_provider/cache/a.jpg",
+            "content://someone%40dev.stube.photos/y",
+            "content://dev.stube.photos%3A8080/z",
+            "content://dev%252Estube.photos.flutter.share_provider/cache/a.jpg",
+            "content://dev%25252Estube.photos.flutter.share_provider/cache/a.jpg",
+            "content://%44EV.stube.photos/x",
+        )
+        val parsed = ShareIntake.parse(
+            share(*encoded.map { IntentStream(it, "image/jpeg") }.toTypedArray(), jpeg(7), ownPackage = own),
+        )
+        assertEquals(listOf(encoded.size), parsed.items.map { it.index })
+        assertTrue(parsed.refused.all { it.reason == ItemRefusal.OwnContent })
+        assertEquals(encoded.size, parsed.refused.size)
+    }
+
+    @Test
+    fun an_encoded_address_of_another_app_is_taken() {
+        val parsed = ShareIntake.parse(
+            share(
+                IntentStream("content://dev%2Estube.photosx/a", "image/jpeg"),
+                IntentStream("content://com%2Eexample.files/b", "image/jpeg"),
+                IntentStream("content://dev.stube.photos%zz/c", "image/jpeg"),
+                ownPackage = "dev.stube.photos",
+            ),
+        )
+        assertEquals("a malformed escape is left as it is", 3, parsed.items.size)
+    }
+
+    @Test
+    fun the_last_gate_before_the_bytes_refuses_an_own_address_that_got_past_the_parser() {
+        val opened = ArrayList<String>()
+        val inner = object : ShareProvider {
+            override fun open(uri: String, requireOriginal: Boolean): java.io.InputStream {
+                opened += uri
+                return java.io.ByteArrayInputStream(ByteArray(0))
+            }
+        }
+        val guarded = GuardedProvider(inner, "dev.stube.photos")
+
+        guarded.open("content://other.app/1", false)
+        for (own in listOf("content://dev%2Estube.photos.flutter.share_provider/a", "content://dev.stube.photos/b")) {
+            try {
+                guarded.open(own, false)
+                org.junit.Assert.fail("opened $own")
+            } catch (e: java.io.FileNotFoundException) {
+                // The item is the one that cannot be read.
+            }
+        }
+        assertEquals(listOf("content://other.app/1"), opened)
+    }
 }

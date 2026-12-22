@@ -158,4 +158,22 @@ class ShareGrantsTest {
 
         assertEquals(listOf("content://p/0"), inner.released)
     }
+
+    @Test
+    fun a_grant_that_was_refused_is_taken_again_by_the_next_take() {
+        val inner = Recording(refuse = setOf("content://p/0"))
+        val grants = counted(inner)
+
+        assertEquals(false, grants.take("content://p/0"))
+        inner.refuse = emptySet()
+        assertEquals(true, grants.take("content://p/0"))
+        assertEquals(true, grants.take("content://p/0"))
+
+        assertEquals("asked again until it was taken, then once", listOf("content://p/0", "content://p/0"), inner.taken)
+        grants.release("content://p/0")
+        grants.release("content://p/0")
+        assertTrue("the last of the three takes is still to come", inner.released.isEmpty())
+        grants.release("content://p/0")
+        assertEquals(listOf("content://p/0"), inner.released)
+    }
 }

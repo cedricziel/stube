@@ -276,6 +276,11 @@ gallery app with a few pictures, a video and a Live/motion photo.
       were left out.
 - [ ] **a picture whose provider denies the read** — share it with others: it is
       named as "could not be read and was left out".
+- [ ] **an encoded address of the app's own files cannot be shared to it** — the
+      same with the provider's authority written with escapes
+      (`content://dev%2Estube.photos.flutter.share_provider/cache/<file>`, and
+      with `%64ev`): the item is left out and nothing of the app's files is
+      copied (before this fix the sheet offered it and the bytes were copied).
 - [ ] **the app's own files cannot be shared to it** — from a second test app (or
       `adb shell am start -a android.intent.action.SEND` with a `content://`
       address of Photos' own share provider as the stream): the item is left out

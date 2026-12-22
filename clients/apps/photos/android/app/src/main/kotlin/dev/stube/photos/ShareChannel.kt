@@ -28,6 +28,31 @@ interface ShareDescriber {
     fun describe(uri: String): ItemMetadata?
 }
 
+/**
+ * What a provider answers about an item, each question on its own: one that fails (a refused
+ * query, a type it will not give) does not take the answer to the other with it.
+ */
+object ItemDescription {
+    /** The name and size columns of the item's row. */
+    class Row(val displayName: String?, val size: Long?)
+
+    fun of(type: () -> String?, row: () -> Row?): ItemMetadata? {
+        val mediaType = attempt(type)
+        val columns = attempt(row)
+        return when {
+            columns != null -> ItemMetadata(columns.displayName, columns.size, mediaType)
+            mediaType != null -> ItemMetadata(null, null, mediaType)
+            else -> null
+        }
+    }
+
+    private fun <T> attempt(read: () -> T?): T? = try {
+        read()
+    } catch (e: Exception) {
+        null
+    }
+}
+
 sealed class ChannelReply {
     data class Ok(val value: Any?) : ChannelReply()
 

@@ -278,6 +278,7 @@ final class ForegroundImport {
     run.phase = phase;
     run.pausedFor = pausedFor;
     _events.add(_reading(run));
+    if (phase == ImportPhase.paused) _pauses++;
     if (phase == ImportPhase.paused && !_disposed) {
       _networkWatch ??= Timer.periodic(networkRetryEvery, (_) => _watchWaits());
     }
@@ -294,6 +295,9 @@ final class ForegroundImport {
   Timer? _networkWatch;
   bool _watching = false;
   bool _disposed = false;
+  // How many times a run paused: a look at the paused runs that saw it change while it awaited
+  // the queue does not stop the watch.
+  int _pauses = 0;
   final Stopwatch _elapsed = Stopwatch()..start();
 
   // A paused batch goes on by itself when the queue says it can, whatever reason its row shows
@@ -314,6 +318,7 @@ final class ForegroundImport {
   Future<void> _watchWaits() async {
     if (_watching) return;
     _watching = true;
+    final pausesBefore = _pauses;
     try {
       final paused = [
         for (final run in _runs.values)
@@ -341,7 +346,9 @@ final class ForegroundImport {
           watched = true;
         }
       }
-      if (!watched) _stopNetworkWatch();
+      // A run that paused while this look was awaiting the queue was not asked about: the watch
+      // goes on and the next look asks.
+      if (!watched && _pauses == pausesBefore) _stopNetworkWatch();
     } on Object {
       // The queue cannot be read (closed with its store): nothing left to watch. The person's
       // Resume and the next pause start the watch again.
@@ -638,6 +645,9 @@ final class ForegroundImport {
   Future<void> _execute(_Run run) async {
     final id = run.batchId;
     if (!await _live(run)) return _settle(run);
+    // The server's wait may still be open (a run before this one was cancelled or stopped while
+    // it waited): the import asks nothing of the server until it is over.
+    if (pace != null && !await _holdForServer(run)) return _settle(run);
     // The claim reads the conditions from a cache that may be as old as the last time the app was
     // in the foreground: read them now, so a batch is not paused for a network that is there.
     await _refreshed();

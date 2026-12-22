@@ -43,7 +43,7 @@ class ShareIntakePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         calls = shareCalls
         val share = ShareChannel(
             holder,
-            { ShareCopy(ContentResolverProvider(app.contentResolver), mediaLocationGranted(app)) },
+            { ShareCopy(GuardedProvider(ContentResolverProvider(app.contentResolver), app.packageName), mediaLocationGranted(app)) },
             ContentResolverDescriber(app.contentResolver),
             { listOfNotNull(app.filesDir, app.cacheDir, app.externalCacheDir) },
             { method, args -> shareCalls.postLive { methods.invokeMethod(method, args) } },
@@ -165,23 +165,22 @@ class ContentResolverProvider(private val resolver: ContentResolver) : ShareProv
 class ContentResolverDescriber(private val resolver: ContentResolver) : ShareDescriber {
     override fun describe(uri: String): ItemMetadata? {
         val target = Uri.parse(uri)
-        // Only an item that declared no type uses it (the channel decides); a refusal is no answer.
-        val type = try {
-            resolver.getType(target)
-        } catch (e: Exception) {
-            null
-        }
-        val columns = arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
-        resolver.query(target, columns, null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val name = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 }
-                    ?.let { if (cursor.isNull(it)) null else cursor.getString(it) }
-                val size = cursor.getColumnIndex(OpenableColumns.SIZE).takeIf { it >= 0 }
-                    ?.let { if (cursor.isNull(it)) null else cursor.getLong(it) }
-                return ItemMetadata(name, size, type)
-            }
-        }
-        return type?.let { ItemMetadata(null, null, it) }
+        // Only an item that declared no type uses the type (the channel decides); each question may
+        // fail on its own, and a refusal is no answer.
+        return ItemDescription.of(
+            type = { resolver.getType(target) },
+            row = {
+                val columns = arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
+                resolver.query(target, columns, null, null, null)?.use { cursor ->
+                    if (!cursor.moveToFirst()) return@use null
+                    val name = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 }
+                        ?.let { if (cursor.isNull(it)) null else cursor.getString(it) }
+                    val size = cursor.getColumnIndex(OpenableColumns.SIZE).takeIf { it >= 0 }
+                        ?.let { if (cursor.isNull(it)) null else cursor.getLong(it) }
+                    ItemDescription.Row(name, size)
+                }
+            },
+        )
     }
 }
 

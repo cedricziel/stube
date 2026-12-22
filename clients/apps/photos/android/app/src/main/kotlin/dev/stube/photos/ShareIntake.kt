@@ -130,15 +130,49 @@ object ShareIntake {
     /**
      * Whether [uri]'s authority is one of this app's: the package name or the package name and a
      * dot and more, whatever the case, user info or port (the providers the app and its libraries
-     * declare are all named that way).
+     * declare are all named that way). Android looks a provider up by the decoded authority, so an
+     * authority is looked at as written and at every stage of percent-decoding (an encoded dot,
+     * letter, at sign or colon, even encoded twice, names the same provider); one that is still
+     * changing after [MAX_DECODES] stages is refused.
      */
-    private fun isOwnContent(uri: String, ownPackage: String): Boolean {
+    fun isOwnContent(uri: String, ownPackage: String): Boolean {
         if (ownPackage.isEmpty()) return false
-        val rest = uri.substring(SCHEME.find(uri)!!.value.length).removePrefix("//")
-        val authority = rest.takeWhile { it != '/' && it != '?' && it != '#' }
-        val host = authority.substringAfterLast('@').substringBefore(':').lowercase()
+        val scheme = SCHEME.find(uri)?.value ?: return false
         val own = ownPackage.lowercase()
-        return host == own || host.startsWith("$own.")
+        var authority = authorityOf(uri.substring(scheme.length))
+        repeat(MAX_DECODES + 1) {
+            val host = authority.substringAfterLast('@').substringBefore(':').lowercase()
+            if (host == own || host.startsWith("$own.")) return true
+            val decoded = authorityOf(percentDecoded(authority))
+            if (decoded == authority) return false
+            authority = decoded
+        }
+        return true
+    }
+
+    private const val MAX_DECODES = 4
+
+    private fun authorityOf(afterScheme: String): String =
+        afterScheme.removePrefix("//").takeWhile { it != '/' && it != '?' && it != '#' }
+
+    /** [text] with every well-formed `%XX` read as one byte of UTF-8; a malformed escape stays as it is. */
+    private fun percentDecoded(text: String): String {
+        if ('%' !in text) return text
+        val out = java.io.ByteArrayOutputStream()
+        var i = 0
+        while (i < text.length) {
+            val c = text[i]
+            val hi = if (c == '%' && i + 2 < text.length) Character.digit(text[i + 1], 16) else -1
+            val lo = if (hi >= 0) Character.digit(text[i + 2], 16) else -1
+            if (hi >= 0 && lo >= 0) {
+                out.write(hi * 16 + lo)
+                i += 3
+            } else {
+                out.write(c.toString().toByteArray(Charsets.UTF_8))
+                i += 1
+            }
+        }
+        return String(out.toByteArray(), Charsets.UTF_8)
     }
 
     private fun isContentUri(uri: String): Boolean {

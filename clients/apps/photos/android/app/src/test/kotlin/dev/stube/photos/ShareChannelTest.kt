@@ -7,6 +7,7 @@ import java.io.InputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -620,5 +621,21 @@ class ShareChannelTest {
     fun an_unknown_call_is_refused() {
         assertEquals("unknown_method", err(channel.call("openUri", mapOf("uri" to "content://p/0"))))
         assertTrue(provider.opened.isEmpty())
+    }
+
+    @Test
+    fun an_item_keeps_its_type_when_only_the_metadata_query_fails() {
+        val failing = { throw SecurityException("query") }
+        assertEquals(ItemMetadata(null, null, "image/jpeg"), ItemDescription.of({ "image/jpeg" }, failing))
+        assertEquals(
+            ItemMetadata("a.jpg", 5L, "image/jpeg"),
+            ItemDescription.of({ "image/jpeg" }, { ItemDescription.Row("a.jpg", 5L) }),
+        )
+        assertEquals(
+            ItemMetadata("a.jpg", 5L, null),
+            ItemDescription.of({ throw SecurityException("type") }, { ItemDescription.Row("a.jpg", 5L) }),
+        )
+        assertEquals(ItemMetadata(null, null, "image/jpeg"), ItemDescription.of({ "image/jpeg" }, { null }))
+        assertNull(ItemDescription.of({ null }, failing))
     }
 }

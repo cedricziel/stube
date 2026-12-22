@@ -421,6 +421,10 @@ final class ShareIntake {
       );
       if (staged is! Staged) return staged;
       final names = {for (final item in items) item.id: item.displayName};
+      final named = {
+        for (final info in infos)
+          if (info.leftOut != null) info.index,
+      };
       List<String> refusedFor(StagingRefusal reason) => [
         for (final e in staged.result.refused.entries)
           if (e.value == reason) names[e.key] ?? _unnamed,
@@ -432,9 +436,10 @@ final class ShareIntake {
         unreadable: [
           ...refusedFor(StagingRefusal.unreadable),
           // The intent alone refused these (no address, not a content address, no type). A
-          // repeated item is the same item, not a loss.
+          // repeated item is the same item, not a loss, and one the provider named (a PDF the
+          // sender declared as one) is already told by its name.
           for (final r in share.refused)
-            if (r.reason != 'duplicate') _unnamed,
+            if (r.reason != 'duplicate' && !named.contains(r.index)) _unnamed,
         ],
         noSpace: refusedFor(StagingRefusal.noSpace),
         overSize: refusedFor(StagingRefusal.cap),
