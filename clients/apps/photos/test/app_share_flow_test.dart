@@ -656,6 +656,49 @@ void main() {
     );
 
     testWidgets(
+      'a share waiting for an account whose binding is lost is ended, even when a poll came meanwhile',
+      (tester) async {
+        await arrange(tester);
+        await start(tester, armed: setup(holdRetries: 40));
+        await otherOwns(tester);
+
+        arrive(2);
+        await until(
+          tester,
+          () => find.text(waiting).evaluate().isNotEmpty,
+          'the share to be waiting',
+        );
+        // The same account loses the household it was bound to, and the app asks the platform
+        // again (a return to the front polls).
+        injectedHousehold = 'stube:identity:household:h2';
+        generation++;
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await until(
+          tester,
+          () => bridge.log.contains('finish'),
+          'the share to be ended',
+        );
+        await until(
+          tester,
+          () => find.text(changed).evaluate().isNotEmpty,
+          'the account-changed words',
+          timeout: const Duration(seconds: 20),
+        );
+        await elapse(tester);
+
+        expect(bridge.log.where((c) => c == 'finish'), hasLength(1));
+        expect(confirm, findsNothing);
+        expect(bridge.log, isNot(contains('markEligible')));
+        expect(bridge.providerCalls, 0);
+        expect(queueOf(alex).existsSync(), isFalse);
+        expect(stagingOf(alex).existsSync(), isFalse);
+        expect(sent(), isEmpty);
+      },
+    );
+
+    testWidgets(
       'a new share that arrives while the account switches is taken for the new account',
       (tester) async {
         await arrange(tester);
