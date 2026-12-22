@@ -457,6 +457,22 @@ void main() {
       expect(await offlineMonths(), ['2026-07']);
     });
 
+    test('a_damaged_month_is_not_listed', () async {
+      await browse(library());
+      final months = cache
+          .listSync(recursive: true)
+          .whereType<File>()
+          .where((file) => file.path.endsWith('month.json'))
+          .toList();
+      expect(months, hasLength(greaterThan(1)));
+      months
+          .firstWhere((file) => file.readAsStringSync().contains(_july))
+          .writeAsStringSync('{');
+      final listed = await offlineMonths();
+      expect(listed, hasLength(months.length - 1));
+      expect(listed, isNot(contains('2026-07')));
+    });
+
     test('a_damaged_file_counts_as_not_saved', () async {
       await browse(library());
       for (final file in cache.listSync(recursive: true).whereType<File>()) {

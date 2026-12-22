@@ -247,7 +247,7 @@ class SavedPhotosLibrary {
     return contents;
   }
 
-  /// The saved index, holding only the months whose contents are saved too.
+  /// The saved index, holding only the months whose contents are saved too and can be read.
   Future<PhotosTimelineBucketList?> _savedIndex() async {
     final file = _indexFile;
     if (!await file.exists()) return null;
@@ -256,7 +256,7 @@ class SavedPhotosLibrary {
     );
     final months = [
       for (final bucket in list.buckets)
-        if (await _monthFile(bucket.key).exists()) bucket,
+        if (await _unchanged(bucket)) bucket,
     ];
     return months.isEmpty ? null : PhotosTimelineBucketList(buckets: months);
   }
