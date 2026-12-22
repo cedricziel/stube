@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:sqlite3/sqlite3.dart';
+import '../sqlite_lock.dart';
 
 // The import folder's name as `importQueueFolderName` spells it (a test holds the two together);
 // this file stays free of Flutter so a plain Dart process can hold an ownership.
@@ -46,9 +46,9 @@ final class ImportOwnership {
 }
 
 class _Held {
-  _Held(this.database);
+  _Held(this.lock);
 
-  final Database database;
+  final SqliteLock lock;
   int users = 1;
 }
 
@@ -95,19 +95,9 @@ abstract final class ImportOwner {
       return ImportOwnership._none();
     }
     Directory(folder).createSync(recursive: true);
-    final database = sqlite3.open('$folder/$importOwnerFileName');
-    try {
-      database.execute('PRAGMA busy_timeout = ${wait.inMilliseconds}');
-      database.execute('BEGIN EXCLUSIVE');
-    } on SqliteException catch (e) {
-      database.close();
-      if (e.resultCode == 5 || e.resultCode == 6) return null;
-      rethrow;
-    } on Object {
-      database.close();
-      rethrow;
-    }
-    _held[folder] = _Held(database);
+    final lock = SqliteLock.tryTake('$folder/$importOwnerFileName', wait: wait);
+    if (lock == null) return null;
+    _held[folder] = _Held(lock);
     return ImportOwnership._(folder);
   }
 
@@ -142,11 +132,6 @@ abstract final class ImportOwner {
     final held = _held[folder];
     if (held == null || --held.users > 0) return;
     _held.remove(folder);
-    try {
-      held.database.execute('ROLLBACK');
-    } on Object {
-      // Closing the connection ends the transaction as well.
-    }
-    held.database.close();
+    held.lock.release();
   }
 }

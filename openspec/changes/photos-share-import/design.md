@@ -390,13 +390,15 @@ Additive. Each group lands behind the app's normal release. Nothing needs a serv
 
 ## Spec amendments
 
-Five amendments. A1, narrow, edits `mobile-apps`' own file in this PR (listed in the proposal); A2 clarifies this change's own spec:
+Seven amendments. A1, narrow, edits `mobile-apps`' own file in this PR (listed in the proposal); A2 clarifies this change's own spec:
 
 - A1: `openspec/changes/mobile-apps/proposal.md` Non-Goals: the iOS share extension exclusion gains "other than the Photos app's for photos and videos (change `photos-share-import`)".
 - A2: the requirement "Staging is bounded and cancelling cleans up" says cancelling aborts in-flight uploads. That holds as one best-effort attempt per upload (D11): an abort that is not reached, whether it failed, timed out, was skipped for the session or lost its path to a crash between `cancelBatch` and the `DELETE`, is counted and left to the server's expiry. The scenario "Cancel mid-upload" says so.
 - A3: sign-out is recorded as attempts with a cause in the selection file (D11, task 2.7), so that a later attempt cannot erase what an earlier one owes.
 - A4: the import session opens only through the gate, an authentication failure no longer fences or deletes (it waits for a genuine new sign-in), and unknown state touches nothing (D11, task 2.8). A reachable user recovery path is a pre-activation requirement.
 - A5: one owner per account import folder (D11, task 2.9): a dedicated SQLite owner database, held in an exclusive transaction by the import session, every sign-out pass and the gate, keeps a second isolate or process (a second Flutter engine of the same app) from writing or deleting the account's import state.
+- A6: the selection file is written under a cross-isolate lock (D11, task 2.10): `selection.lock` beside it, a SQLite exclusive transaction, so two engines cannot lose each other's sign-out ledger entries. A lock that is busy or unusable fails the write visibly with `SelectionUnavailable`; the lock order is import owner, then selection lock.
+- A7: a share that meets another engine's ownership of the account stays held and is offered again for a bounded time (D11, task 2.11), and is ended with words when the wait runs out. The spec gains the scenario "A share arrives while another engine owns the account".
 
 ## Open Questions
 

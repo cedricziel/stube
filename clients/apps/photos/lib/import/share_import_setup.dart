@@ -27,6 +27,8 @@ final class ShareImportSetup {
     this.stopWait = const Duration(seconds: 5),
     this.watchEvery = const Duration(seconds: 1),
     this.newBatchId,
+    this.holdEvery = const Duration(seconds: 3),
+    this.holdRetries = 5,
   });
 
   /// The platform's share intake.
@@ -64,4 +66,11 @@ final class ShareImportSetup {
 
   /// Makes a batch id; random when null.
   final String Function()? newBatchId;
+
+  /// How long a share waits between two looks while another engine owns its account, and how many
+  /// times it is looked at again before it is ended (see `ShareFlow`).
+  final Duration holdEvery;
+
+  /// See [holdEvery].
+  final int holdRetries;
 }
