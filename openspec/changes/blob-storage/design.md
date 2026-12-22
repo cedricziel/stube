@@ -473,7 +473,7 @@ Subscribers are idempotent by event `id`. The two purge subscribers run in the `
 
 - **`dev.stube.core.module.purged`** (R51). Enqueue `core.blobs.purge-household { household, module, before }`, where `before` is the `created_at` of the purge's `core.events` row, so the database clock that stamps `blob_refs.updated_at` also sets the cutoff. The key includes the event id because a later purge of the same module has a later cutoff and needs its own job.
 
-The job `core.blobs.purge-household` is an instance job (R40). Each batch is its own transaction, and a rerun after a crash or retry is a no-op. Household mode uses `InstanceTx` and resumes from a cursor stored in its payload.
+The job `core.blobs.purge-household` is an instance job (R40). Each batch is its own transaction, and a rerun after a crash or retry is a no-op. Like its subscribers, the job is never dead-lettered (R69): its attempts are unlimited. Household mode uses `InstanceTx` and resumes from a cursor stored in its payload.
 
 - **Household mode** (no `module`). Repeat until nothing is left:
   1. Take a batch of 1000 blobs. Under each blob's advisory lock, delete the object, then the rows (`blob_refs`, `blob_claims`, `blob_charges`, `blobs`), and commit.

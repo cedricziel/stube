@@ -37,8 +37,10 @@ pub fn contribute(
 ) -> impl Fn(&mut Contributions) -> Result<(), ModuleError> + Send + Sync + 'static {
     let blobs = blobs.clone();
     move |contributions| {
+        // Never dead-lettered (R69): what it leaves behind would stay for good.
         let job = JobKind::new(BLOB_PURGE_JOB, Arc::new(Release(blobs.clone())))
-            .lease(Duration::from_secs(300));
+            .lease(Duration::from_secs(300))
+            .max_attempts(i32::MAX.unsigned_abs());
         // What the delivery enqueues by: the kind alone.
         let mut kinds = KindRegistry::default();
         kinds.register(CORE_ID, job.clone());

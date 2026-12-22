@@ -430,9 +430,10 @@ fn the_shipped_core_releases_the_blobs_of_a_purged_module() {
             .any(|(_, subscriber)| subscriber.name == SUBSCRIBER
                 && subscriber.patterns == ["dev.stube.core.module.purged"])
     );
-    assert!(
-        contributions
-            .get::<JobKind>()
-            .any(|(_, job)| job.kind == BLOB_PURGE_JOB)
-    );
+    let (_, job) = contributions
+        .get::<JobKind>()
+        .find(|(_, job)| job.kind == BLOB_PURGE_JOB)
+        .unwrap();
+    // A purge is never dead-lettered (R69): the bytes would stay for good.
+    assert_eq!(job.max_attempts, i32::MAX.unsigned_abs());
 }
