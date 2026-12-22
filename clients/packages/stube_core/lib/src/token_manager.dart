@@ -126,6 +126,7 @@ class TokenManager {
   DateTime? _expiresAt;
   String? _household;
   bool _serverConfirmedRevocation = false;
+  bool _serverUnreachable = false;
 
   /// The household the current access token is bound to, from its `hh` claim.
   String? get household => _household;
@@ -136,6 +137,10 @@ class TokenManager {
   /// Whether this manager has observed the server reject its refresh token
   /// with `invalid_grant`; temporary refresh failures never set this.
   bool get serverConfirmedRevocation => _serverConfirmedRevocation;
+
+  /// Whether the last [refresh] got no answer from the server at all, as opposed to a refusal or
+  /// an error answer.
+  bool get serverUnreachable => _serverUnreachable;
 
   /// When [accessToken] expires, when one is held.
   DateTime? get accessTokenExpiresAt => _expiresAt;
@@ -394,6 +399,7 @@ class TokenManager {
   /// Returns null when the account is signed out or the request failed; a
   /// failed request keeps the stored token, so the next attempt uses it again.
   Future<String?> refresh() async {
+    _serverUnreachable = false;
     final LockFile lock;
     try {
       lock = await _lock();
@@ -425,8 +431,10 @@ class TokenManager {
             )
             .timeout(_timeout);
       } on http.ClientException {
+        _serverUnreachable = true;
         return null;
       } on TimeoutException {
+        _serverUnreachable = true;
         return null;
       }
       if (response.statusCode == 400 && _isInvalidGrant(response)) {

@@ -1,0 +1,394 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:photos/main.dart';
+import 'package:photos/photos_library_navigation.dart';
+import 'package:stube_core/stube_core.dart';
+import 'package:stube_photos/stube_photos.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+import 'support/app_fixture.dart';
+
+const _july = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
+const _june = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
+const _pixel =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+
+http.Response _json(Object body, [int status = 200]) => http.Response(
+  jsonEncode(body),
+  status,
+  headers: {
+    'content-type': status == 200
+        ? 'application/json'
+        : 'application/problem+json',
+  },
+);
+
+/// The home server: reachable, out of reach, or answering the month index with [problem].
+class _Home {
+  var reachable = true;
+  var silent = false;
+  (String, int)? problem;
+  var months = {'2026-07': 'july-1', '2026-06': 'june-1'};
+  final paths = <String>[];
+
+  late final client = MockClient((request) async {
+    if (!reachable) throw http.ClientException('Network is unreachable');
+    if (silent) await Completer<void>().future;
+    final path = request.url.path;
+    paths.add(path);
+    if (path == '/oauth/token') {
+      return _json({
+        'access_token': accessToken,
+        'refresh_token': refreshToken,
+        'expires_in': 3600,
+      });
+    }
+    if (path == '/api/photos/v1/timeline/buckets') {
+      if (problem case (final type, final status)) {
+        return _json({
+          'type': 'urn:stube:problem:$type',
+          'title': 'No',
+          'status': status,
+        }, status);
+      }
+      return _json({
+        'buckets': [
+          for (final MapEntry(:key, value: etag) in months.entries)
+            {'count': 1, 'etag': etag, 'key': key},
+        ],
+      });
+    }
+    if (path.startsWith('/api/photos/v1/timeline/buckets/')) {
+      final key = request.url.pathSegments.last;
+      return _json({
+        'items': [
+          {
+            'archived': false,
+            'favourite': false,
+            'has_motion': false,
+            'id': key == '2026-07' ? _july : _june,
+            'kind': 'photo',
+            'taken_local': '$key-05T23:30:00',
+            'thumb_v': 'v1',
+          },
+        ],
+      });
+    }
+    if (path.contains('/thumbnail/')) {
+      return http.Response.bytes(
+        base64Decode(_pixel),
+        200,
+        headers: {'content-type': 'image/png'},
+      );
+    }
+    return http.Response('{}', 404);
+  });
+}
+
+void main() {
+  group('the Photos app', () {
+    late _Home home;
+    late Phone phone;
+
+    List<String> savedPhotos() => [
+      for (final entry in phone.root.listSync(recursive: true))
+        if (entry.path.contains('photos-library')) entry.path,
+    ];
+
+    Future<void> loaded(WidgetTester tester) async {
+      await settle(
+        tester,
+        done: () => find.text('Loading your library').evaluate().isEmpty,
+      );
+      await elapse(tester);
+    }
+
+    Future<void> launch(WidgetTester tester) async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(
+        StubeApp(
+          httpClient: home.client,
+          openStorage: phone.open,
+          secrets: phone.secrets,
+          createSessions: (_) => phone.sessions(tokenClient: home.client),
+        ),
+      );
+      await settle(
+        tester,
+        done: () => find.byType(PhotosLibraryNavigation).evaluate().isNotEmpty,
+      );
+      await loaded(tester);
+    }
+
+    Future<void> start(WidgetTester tester) async {
+      platform(TargetPlatform.android);
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      home = _Home();
+      phone = await real(tester, Phone.create);
+      addTearDown(phone.dispose);
+      await real(tester, phone.seed);
+      await launch(tester);
+      expect(find.byType(StubeMediaTile), findsWidgets);
+      expect(find.byType(StubeOfflineBanner), findsNothing);
+      await settleOrFail(
+        tester,
+        done: () => savedPhotos().any((path) => path.contains('/t-')),
+        what: 'the thumbnail to be saved',
+      );
+    }
+
+    testWidgets('timeline_offline_shows_cached_thumbnails', (tester) async {
+      await start(tester);
+      home.reachable = false;
+      await launch(tester);
+
+      expect(find.byType(StubeOfflineBanner), findsOneWidget);
+      final tile = tester.widget<StubeMediaTile>(
+        find.byType(StubeMediaTile).first,
+      );
+      expect(tile.item.id, _july);
+      expect(
+        find.descendant(
+          of: find.byType(StubeMediaTile),
+          matching: find.byType(Image),
+        ),
+        findsWidgets,
+      );
+      expect(find.byTooltip('Search'), findsNothing);
+
+      home.reachable = true;
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      await loaded(tester);
+      expect(find.byType(StubeOfflineBanner), findsNothing);
+      expect(find.byType(StubeMediaTile), findsWidgets);
+    });
+
+    testWidgets('offline_with_nothing_saved_says_so', (tester) async {
+      await start(tester);
+      home.reachable = false;
+      final saved = Directory(savedPhotos().first);
+      await real(tester, () => saved.delete(recursive: true));
+      await launch(tester);
+
+      expect(find.text("Can't reach your server"), findsOneWidget);
+      expect(find.byType(StubeOfflineBanner), findsNothing);
+    });
+
+    testWidgets('server_error_is_not_offline', (tester) async {
+      await start(tester);
+      home.problem = ('internal', 500);
+      await launch(tester);
+
+      expect(find.byType(StubeOfflineBanner), findsNothing);
+      expect(find.byType(StubeMediaTile), findsNothing);
+      expect(find.text('Something went wrong'), findsOneWidget);
+    });
+
+    testWidgets('sign_out_deletes_the_saved_photos', (tester) async {
+      await start(tester);
+
+      await tester.tap(find.byTooltip('Account'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, 'Sign out'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
+      await settleOrFail(
+        tester,
+        done: () => find.byType(PhotosLibraryNavigation).evaluate().isEmpty,
+        what: 'the sign-out',
+      );
+      expect(savedPhotos(), isEmpty);
+    });
+  });
+
+  group('the saved Library', () {
+    late _Home home;
+    late Phone phone;
+    late AccountSession session;
+    late Directory cache;
+
+    setUp(() async {
+      home = _Home();
+      phone = await Phone.create();
+      session = (await phone.seed())!;
+      cache = Directory('${phone.support.path}/cache');
+    });
+    tearDown(() => phone.dispose());
+
+    SavedPhotosLibrary library({
+      int limit = 1 << 30,
+      bool Function()? isCurrent,
+    }) => SavedPhotosLibrary(
+      client: PhotosLibraryClient(
+        session: session,
+        httpClient: home.client,
+        isCurrent: isCurrent ?? () => true,
+        refreshGeneration: () => 0,
+      ),
+      session: session,
+      isCurrent: isCurrent ?? () => true,
+      directory: cache,
+      maxThumbnailBytes: limit,
+      patience: const Duration(milliseconds: 200),
+    );
+
+    Future<void> thumbnail(SavedPhotosLibrary library, String id) async {
+      final transfer = ThumbnailTransfer();
+      final stream = await library.getAssetThumbnail(
+        assetId: id,
+        thumbV: 'v1',
+        transfer: transfer,
+        canSendRequest: () => true,
+      );
+      expect(await stream.expand((chunk) => chunk).toList(), isNotEmpty);
+      await transfer.released;
+    }
+
+    Future<void> browse(SavedPhotosLibrary library) async {
+      final list = await library.listTimelineBuckets();
+      for (final bucket in list.buckets) {
+        final month = await library.getTimelineBucket(bucket.key);
+        for (final item in month.items) {
+          await thumbnail(library, item.id);
+        }
+      }
+      await library.written;
+    }
+
+    Future<List<String>> offlineMonths() async {
+      home.reachable = false;
+      final list = await library().listTimelineBuckets();
+      return [for (final bucket in list.buckets) bucket.key];
+    }
+
+    test('only_months_already_opened_are_listed_offline', () async {
+      final online = library();
+      await online.listTimelineBuckets();
+      await online.getTimelineBucket('2026-06');
+      await online.written;
+      expect(await offlineMonths(), ['2026-06']);
+    });
+
+    test('a_silent_server_shows_the_saved_months', () async {
+      await browse(library());
+      home.silent = true;
+      final waiting = library();
+      final list = await waiting.listTimelineBuckets();
+      expect(list.buckets, hasLength(2));
+      expect(waiting.offline.value, isTrue);
+    });
+
+    test('nothing_saved_reports_the_connection_failure', () async {
+      home.reachable = false;
+      final empty = library();
+      await expectLater(
+        empty.listTimelineBuckets(),
+        throwsA(isA<http.ClientException>()),
+      );
+      expect(empty.offline.value, isFalse);
+    });
+
+    test('a_saved_thumbnail_is_not_requested_again', () async {
+      await browse(library());
+      home.paths.clear();
+      await browse(library());
+      expect(home.paths.where((path) => path.contains('/thumbnail/')), isEmpty);
+    });
+
+    test('a_changed_or_missing_month_is_deleted_with_its_thumbnails', () async {
+      await browse(library());
+      home.months = {'2026-07': 'july-2'};
+      final next = library();
+      await next.listTimelineBuckets();
+      await next.written;
+      expect(
+        cache.listSync(recursive: true).whereType<File>(),
+        hasLength(1),
+        reason: 'only the new index is left',
+      );
+      home.reachable = false;
+      await expectLater(
+        library().listTimelineBuckets(),
+        throwsA(isA<http.ClientException>()),
+      );
+    });
+
+    test('a_refusal_is_passed_on_and_shows_nothing_saved', () async {
+      await browse(library());
+      home.problem = ('forbidden', 403);
+      final refused = library();
+      await expectLater(
+        refused.listTimelineBuckets(),
+        throwsA(isA<StubeProblem>()),
+      );
+      expect(refused.offline.value, isFalse);
+    });
+
+    test('photos_turned_off_deletes_the_saved_months', () async {
+      await browse(library());
+      home.problem = ('not-found', 404);
+      final off = library();
+      await expectLater(
+        off.listTimelineBuckets(),
+        throwsA(isA<StubeProblem>()),
+      );
+      await off.written;
+      expect(cache.listSync(recursive: true).whereType<File>(), isEmpty);
+    });
+
+    test('oldest_months_go_first_at_the_limit', () async {
+      await browse(library());
+      final month = cache
+          .listSync(recursive: true)
+          .whereType<File>()
+          .where((file) => file.path.endsWith('month.json'))
+          .first;
+      final bytes = month.parent.listSync().fold(
+        0,
+        (sum, entry) => sum + entry.statSync().size,
+      );
+      final small = library(limit: bytes + 1);
+      await small.listTimelineBuckets();
+      await small.written;
+      expect(await offlineMonths(), ['2026-07']);
+    });
+
+    test('nothing_is_saved_after_suspend_or_for_a_replaced_session', () async {
+      final leaving = library();
+      await leaving.suspend();
+      await browse(leaving);
+      await browse(library(isCurrent: () => home.paths.length < 3))
+          .onError<StateError>((_, _) {});
+      expect(
+        cache.existsSync()
+            ? cache
+                  .listSync(recursive: true)
+                  .whereType<File>()
+                  .where((file) => file.path.contains('/m-'))
+            : const <File>[],
+        isEmpty,
+      );
+    });
+
+    test('a_damaged_file_counts_as_not_saved', () async {
+      await browse(library());
+      for (final file in cache.listSync(recursive: true).whereType<File>()) {
+        file.writeAsStringSync('{');
+      }
+      home.reachable = false;
+      await expectLater(
+        library().listTimelineBuckets(),
+        throwsA(isA<http.ClientException>()),
+      );
+    });
+  });
+}

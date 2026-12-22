@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/scheduler.dart' show SchedulerPhase;
 import 'package:flutter/semantics.dart' show SemanticsService;
 import 'package:material_ui/material_ui.dart';
@@ -126,6 +127,7 @@ class PhotosLibraryScreen extends StatefulWidget {
     this.onDestinationVisibilityChanged,
     this.onReauthenticate,
     this.readSucceeded,
+    this.offline,
     super.key,
   }) : assert(renderMonth != null || createThumbnailLoader != null);
 
@@ -185,6 +187,9 @@ class PhotosLibraryScreen extends StatefulWidget {
   /// only after it did. It is only written, and it changes nothing here.
   final ValueNotifier<bool>? readSucceeded;
 
+  /// Whether the months shown are the saved copy; the screen then says so and offers Retry.
+  final ValueListenable<bool>? offline;
+
   @override
   State<PhotosLibraryScreen> createState() => _PhotosLibraryScreenState();
 }
@@ -229,7 +234,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
 
   set _indexAccepted(bool accepted) {
     _indexAcceptedValue = accepted;
-    _readPublisher.publish(accepted);
+    _readPublisher.publish(accepted && widget.offline?.value != true);
   }
 
   late final _readPublisher = PhotosLibraryReadPublisher(
@@ -2111,6 +2116,25 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     }
   }
 
+  Widget _withOfflineBanner(Widget content) {
+    final offline = widget.offline;
+    if (offline == null) return content;
+    return ValueListenableBuilder<bool>(
+      valueListenable: offline,
+      child: content,
+      builder: (_, isOffline, child) => Column(
+        children: [
+          if (isOffline)
+            StubeOfflineBanner(
+              onRetry: () =>
+                  unawaited(_loadLatest(resetMissingMonthRetries: true)),
+            ),
+          Expanded(child: child!),
+        ],
+      ),
+    );
+  }
+
   Widget _scrollableStatus(Widget child) => CustomScrollView(
     physics: const AlwaysScrollableScrollPhysics(),
     slivers: <Widget>[
@@ -2269,7 +2293,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       child: Focus(
         focusNode: _regionFocus,
         includeSemantics: false,
-        child: content,
+        child: _withOfflineBanner(content),
       ),
     );
   }

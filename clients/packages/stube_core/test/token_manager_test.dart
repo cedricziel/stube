@@ -396,6 +396,24 @@ void main() {
     expect(store.values['stube.refresh.account-1'], 'refresh-0');
     expect(store.writes, isEmpty);
     expect(manager.accessToken, isNull);
+    expect(manager.serverUnreachable, isTrue);
+  });
+
+  test('an_error_answer_to_a_refresh_is_not_an_unreachable_server', () async {
+    final store = _RecordingStore()
+      ..values['stube.refresh.account-1'] = 'refresh-0';
+    final server = await _TokenServer.start(status: (issued) => 503);
+    addTearDown(server.close);
+    final manager = TokenManager(
+      secrets: store,
+      accountKey: 'account-1',
+      tokenEndpoint: server.tokenEndpoint,
+      clientId: 'stube-app',
+      lockDirectory: temp,
+    );
+
+    expect(await manager.refresh(), isNull);
+    expect(manager.serverUnreachable, isFalse);
   });
 
   test('invalid_grant_marks_account_signed_out', () async {
