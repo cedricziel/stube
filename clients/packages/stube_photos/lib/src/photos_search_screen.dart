@@ -6,11 +6,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'photos_library_still_preview.dart';
 import 'photos_library_thumbnail_loader.dart';
 import 'photos_search_controller.dart';
 import 'photos_search_gate.dart';
 import 'photos_search_retry_after.dart';
 import 'photos_search_still_preview.dart';
+import 'photos_video_page.dart';
 
 /// Builds the account-bound client for one screen, reading [generation] as its search generation.
 typedef PhotosSearchClientFactory = PhotosSearchClient Function(
@@ -34,6 +36,8 @@ class PhotosSearchScreen extends StatefulWidget {
   const PhotosSearchScreen({
     required this.accountKey,
     required this.createClient,
+    required this.session,
+    required this.createVideoClient,
     required this.identity,
     required this.snapshot,
     required this.snapshots,
@@ -56,6 +60,12 @@ class PhotosSearchScreen extends StatefulWidget {
 
   /// Builds the client the controller and the thumbnails read through.
   final PhotosSearchClientFactory createClient;
+
+  /// The account a video plays as; null when nobody is signed in, and then no video opens.
+  final AccountSession? session;
+
+  /// Builds the client a video is read through; it returns a 401 instead of ending the session.
+  final PhotosLibraryPreviewClientFactory createVideoClient;
 
   /// The (origin, account) this screen searches as.
   final DiscoveryIdentity identity;
@@ -103,7 +113,7 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
   /// are shared with nothing else, the Library included.
   late final PhotosLibraryThumbnailLoader _previews;
 
-  /// The still preview that covers the results, if one is open.
+  /// The still preview or video that covers the results, if one is open.
   ({
     PhotosTimelineBucketItem item,
     Route<void> route,
@@ -350,32 +360,48 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
   void _openPreview(PhotosSearchHit hit) {
     if (_preview != null ||
         _previewRemoved.contains(hit.assetId) ||
-        !_isImage(hit) ||
+        !_canOpen(hit) ||
         _availabilityNow != _Availability.ready ||
         _controller.phase != PhotosSearchPhase.results) {
       return;
     }
     final item = _bucketItem(hit);
+    final video = _isVideo(hit);
+    final generation = _controller.generation;
     final navigator = Navigator.of(context);
     final route = MaterialPageRoute<void>(
-      builder: (_) => PhotosSearchStillPreview(
-        title: hit.title,
-        item: item,
-        loader: _previews,
-        onRetry: () => _previews.retry(item),
-        now: widget.now,
-      ),
+      builder: (_) => video
+          ? _videoPage(hit.assetId, generation)
+          : PhotosSearchStillPreview(
+              title: hit.title,
+              item: item,
+              loader: _previews,
+              onRetry: () => _previews.retry(item),
+              now: widget.now,
+            ),
     );
     _preview = (
       item: item,
       route: route,
       navigator: navigator,
-      generation: _controller.generation,
+      generation: generation,
     );
-    _previews.demand(item);
+    if (!video) _previews.demand(item);
     unawaited(route.popped.then((_) => _previewPopped(route)));
     unawaited(navigator.push(route));
   }
+
+  Widget _videoPage(String id, int generation) => PhotosVideoPage(
+    assetId: id,
+    session: widget.session!,
+    isCurrent: () => mounted && generation == _controller.generation,
+    createClient: widget.createVideoClient,
+    onReauthenticationRequired: () {
+      _endPreview();
+      _controller.requireReauthentication(generation);
+    },
+    onDenied: () => _deny(id),
+  );
 
   /// Back, or the system's back, closed the preview.
   void _previewPopped(Route<void> route) {
@@ -884,22 +910,22 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
                       StubeMediaSection(title: '', items: items),
                     ],
                     focusableTiles: true,
-                    canOpen: (item) => _isImage(byId[item.id]),
+                    canOpen: (item) => _canOpen(byId[item.id]),
                     onOpen: (item) {
                       final hit = byId[item.id];
                       if (hit == null ||
                           _previewRemoved.contains(hit.assetId)) {
                         return;
                       }
-                      // A tile whose thumbnail failed asks for it again; a healthy one opens.
-                      if (_thumbnails.failureFor(_bucketItem(hit))
-                          is PhotosThumbnailRetryable) {
-                        _thumbnails.retry(_bucketItem(hit));
-                      } else {
-                        _openPreview(hit);
-                      }
+                      // A tile whose thumbnail failed asks for it again; a healthy one opens. A
+                      // video plays either way: it doesn't need its thumbnail.
+                      final failed = _thumbnails.failureFor(
+                        _bucketItem(hit),
+                      ) is PhotosThumbnailRetryable;
+                      if (failed) _thumbnails.retry(_bucketItem(hit));
+                      if (!failed || _isVideo(hit)) _openPreview(hit);
                     },
-                    // A failed video or unknown-type tile cannot open, so its retry is its own
+                    // A failed tile of an unknown type cannot open, so its retry is its own
                     // action; only a failure that can pass has one.
                     onRetry: (item) {
                       final hit = byId[item.id];
@@ -976,6 +1002,9 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
         takenLocal: '',
         thumbV: '',
       );
+
+  bool _canOpen(PhotosSearchHit? hit) =>
+      _isImage(hit) || (hit != null && _isVideo(hit) && widget.session != null);
 
   static bool _isImage(PhotosSearchHit? hit) =>
       hit?.mime?.toLowerCase().startsWith('image/') ?? false;

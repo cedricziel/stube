@@ -123,7 +123,7 @@ void main() {
         'facets_exact': true,
         'items': [
           searchItem(0),
-          searchItem(1, mime: 'video/mp4'),
+          searchItem(1, mime: 'application/pdf'),
           searchItem(2, mime: null),
         ],
       });

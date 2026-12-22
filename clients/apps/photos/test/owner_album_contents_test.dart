@@ -2166,13 +2166,13 @@ void main() {
     await startPreviewTest(t, client);
     await openPreview(t);
     await waitForStill(t);
-    expect(find.text('Motion photo · Still image only'), findsOneWidget);
+    expect(find.text('Play motion'), findsOneWidget);
     await tapAndSettle(t, find.byTooltip('Next photo'));
     await settle(
       t,
       done: () => find.text('Preview unavailable').evaluate().isNotEmpty,
     );
-    expect(find.text('Motion photo · Still image only'), findsNothing);
+    expect(find.text('Play motion'), findsNothing);
     expect(find.text('Zoom in'), findsNothing);
     expect(find.text('Reset zoom'), findsNothing);
     expect(find.textContaining('Taken '), findsNothing);

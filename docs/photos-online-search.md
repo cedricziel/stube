@@ -48,7 +48,7 @@ More results load as you scroll to the end of the list. The same screen in the E
 
 ### Open a result
 
-Tap a photo to open its preview. Double-tap a detail or choose **Zoom in** to magnify the loaded picture to twice its size. Drag to pan, or use the arrow keys while **Reset zoom** has focus. Double-tap again or choose **Reset zoom** to fit the picture. Zooming never downloads the original. Videos and other results that are not still pictures show their thumbnail but do not open.
+Tap a photo to open its preview. Double-tap a detail or choose **Zoom in** to magnify the loaded picture to twice its size. Drag to pan, or use the arrow keys while **Reset zoom** has focus. Double-tap again or choose **Reset zoom** to fit the picture. Zooming never downloads the original. Tap a video to [play it](photos-online-library.md#play-a-video). Any other result shows its thumbnail but does not open.
 
 ![A search result opened in the preview on a 390 dp wide screen: the title Photo 2 with Back and Zoom in above one large synthetic colour block. A real-widget render with synthetic data.](images/photos-online-search/search-preview.png)
 

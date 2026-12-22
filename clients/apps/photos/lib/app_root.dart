@@ -2352,6 +2352,21 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       _page is _SignedIn &&
       isCurrentSignOutSession(session, (_page as _SignedIn).session);
 
+  /// Clients for reads whose 401 asks to sign in again instead of ending the account.
+  PhotosLibraryPreviewClientFactory _previewClientFor(
+    AccountSession activeSession,
+  ) =>
+      ({required session, required isCurrent}) => OwnerAlbumContentsClient(
+        session: session,
+        httpClient: widget.httpClient,
+        isCurrent: () =>
+            identical(session, activeSession) &&
+            _isActiveSession(activeSession) &&
+            isCurrent(),
+        onAuthenticationFailure: (_) async {},
+        endSessionOnAuthenticationFailure: false,
+      );
+
   int _libraryRefreshRequestFor(AccountSession session) =>
       identical(_libraryRefreshSession, session) ? _libraryRefreshRequest : 0;
 
@@ -2604,6 +2619,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           return PhotosSearchScreen(
             key: ObjectKey(session),
             accountKey: session.record.accountId,
+            session: session,
+            createVideoClient: _previewClientFor(session),
             identity: DiscoveryIdentity(
               origin: session.server.origin,
               accountKey: session.record.accountKey,
@@ -2947,17 +2964,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         now: widget.now,
       ),
       sendCopy: _sendCopy,
-      createPreviewClient: ({required session, required isCurrent}) =>
-          OwnerAlbumContentsClient(
-            session: session,
-            httpClient: widget.httpClient,
-            isCurrent: () =>
-                identical(session, activeSession) &&
-                _isActiveSession(activeSession) &&
-                isCurrent(),
-            onAuthenticationFailure: (_) async {},
-            endSessionOnAuthenticationFailure: false,
-          ),
+      createPreviewClient: _previewClientFor(activeSession),
       now: widget.now,
       readSucceeded: _searchScopeOf(session)?.libraryRead,
       refreshRequest: _libraryRefreshRequestFor(session),

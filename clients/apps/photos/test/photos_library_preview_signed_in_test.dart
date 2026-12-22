@@ -749,17 +749,19 @@ void main() {
 
       final july = _item(7, 0, kind: 'video');
       final julyTile = find.byKey(ValueKey('photos-library-item-${july.id}'));
-      expect(tester.getSemantics(julyTile).getSemanticsData().actions, 0);
-      expect(_tapActionCount(tester.getSemantics(julyTile)), 0);
+      expect(_tapActionCount(tester.getSemantics(julyTile)), 1);
       await tester.tap(julyTile);
       await tester.pumpAndSettle();
       expect(find.text('Still preview'), findsNothing);
+      expect(find.byType(PhotosVideoPage), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
       expect(
         client.requests.where(
           (request) => request.url.path.endsWith('/thumbnail/preview'),
         ),
         isEmpty,
-        reason: 'video tiles expose no Open action',
+        reason: 'a video never opens the still preview',
       );
 
       final older = find.byKey(const ValueKey('photos-library-older-action'));

@@ -7,6 +7,7 @@ import 'package:stube_ui/stube_ui.dart';
 import 'photos_library_still_preview.dart';
 import 'photos_link_problem.dart';
 import 'photos_send_copy.dart';
+import 'photos_video_page.dart';
 
 /// The one photo a link names, in the Library's viewer without its neighbours.
 ///
@@ -117,16 +118,20 @@ class _PhotosLinkedPhotoState extends State<PhotosLinkedPhoto> {
         sendCopy: widget.sendCopy,
       );
     }
+    if (item != null) {
+      return PhotosVideoPage(
+        assetId: item.id,
+        session: widget.session,
+        isCurrent: () => _current,
+        createClient: widget.createClient,
+        onReauthenticationRequired: widget.onReauthenticationRequired,
+      );
+    }
     final problem = _problem;
     return Scaffold(
       appBar: AppBar(title: const Text('Photo')),
       body: Center(
-        child: item != null
-            ? const StubeEmptyState(
-                title: "Hub can't play videos yet",
-                description: 'Open this link in your browser to watch it.',
-              )
-            : problem == null
+        child: problem == null
             ? const StubeLoading(label: 'Opening photo')
             : PhotosLinkProblem(
                 thing: 'photo',
