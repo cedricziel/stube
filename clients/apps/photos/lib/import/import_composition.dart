@@ -115,6 +115,7 @@ final class ImportComposition {
     Duration requestTimeout = const Duration(seconds: 60),
     String Function()? newBatchId,
     Duration watchEvery = const Duration(seconds: 1),
+    Future<void> Function()? refreshConditions,
   }) {
     final started = stamp();
     // The account the session's own record names, spelled as the queue's scope
@@ -233,6 +234,7 @@ final class ImportComposition {
         ),
       ),
       watchEvery: watchEvery,
+      refreshConditions: refreshConditions,
     );
     return ImportComposition._(engine, engine.intake, runCurrent);
   }

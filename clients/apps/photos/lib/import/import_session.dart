@@ -179,6 +179,10 @@ final class ImportSession {
   /// now; null until [open] made the conditions.
   SendConditions? get conditionsNow => _cache?.call();
 
+  /// Reads the phone's network again (a phone does not tell a background app about it), so the
+  /// next claim sees it as it is now: asked when the app returns to the front.
+  Future<void> refreshConditions() async => _cache?.refresh();
+
   /// The stamp the session carries now, or null when it carries none.
   ImportSessionStamp? get stampNow => isEnded ? null : _stamp();
 
@@ -376,6 +380,7 @@ final class ImportSession {
         onAuthenticationFailure: _onAuthenticationFailure,
         newBatchId: _newBatchId,
         watchEvery: _watchEvery,
+        refreshConditions: cache.refresh,
       );
       cache.start();
       // Nothing is published until the resume is over: a resume that fails, or that the session

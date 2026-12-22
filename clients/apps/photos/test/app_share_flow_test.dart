@@ -10,6 +10,7 @@ import 'dart:io';
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/testing.dart' show MockClient;
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/account_selection.dart';
 import 'package:photos/app_root.dart' show AppRoot;
@@ -201,19 +202,28 @@ void main() {
     await elapse(tester);
   }
 
-  Future<void> arrange(WidgetTester tester) async {
+  // [tokenClient] answers the accounts' token requests; [expired] signs them in with an access
+  // token that is already over, as after a cold start: the first use of it refreshes.
+  Future<void> arrange(
+    WidgetTester tester, {
+    http.Client? tokenClient,
+    bool expired = false,
+  }) async {
     platform(TargetPlatform.android);
     phone = (await tester.runAsync(Phone.create))!;
     addTearDown(phone.dispose);
     final accounts = (await tester.runAsync(() async {
       final second = serverAt(_secondServer, name: 'Second server');
       final servers = [serverAt(home, name: 'Home server'), second];
-      final manager = phone.sessions();
+      final manager = phone.sessions(tokenClient: tokenClient);
+      final lifetime = expired ? Duration.zero : const Duration(hours: 1);
       await phone.accounts.create(recursive: true);
       await FileServerStorage(File('${phone.root.path}/servers.json'))
           .save(servers);
-      final a =
-          (await manager.adopt(servers.first, signedIn())) as SessionAdopted;
+      final a = (await manager.adopt(
+        servers.first,
+        signedIn(lifetime: lifetime),
+      )) as SessionAdopted;
       final b = (await manager.adopt(
         second,
         signedIn(
@@ -221,6 +231,7 @@ void main() {
           name: 'Bea',
           refresh: 'refresh-bea',
           sid: 'session-bea',
+          lifetime: lifetime,
         ),
       )) as SessionAdopted;
       phone.accountsSelectionFile.writeAsStringSync(
@@ -1613,6 +1624,44 @@ void main() {
             tester,
             () => confirm.evaluate().isNotEmpty,
             'the sheet once the binding exists',
+          );
+        },
+      );
+
+      testWidgets(
+        'a cold start whose token is refreshed after the first look: the share is shown, with no other trigger',
+        (tester) async {
+          final refreshing = Completer<void>();
+          await arrange(
+            tester,
+            expired: true,
+            tokenClient: MockClient((_) async {
+              await refreshing.future;
+              // The household is known once the refresh answered.
+              bindingGone = false;
+              return http.Response(
+                jsonEncode({
+                  'access_token': 'refreshed-token',
+                  'refresh_token': 'rotated-token',
+                  'expires_in': 3600,
+                }),
+                200,
+                headers: {'content-type': 'application/json'},
+              );
+            }),
+          );
+          bindingGone = true;
+          hold();
+          await start(tester, armed: setup());
+          await elapse(tester);
+          expect(confirm, findsNothing, reason: 'no household yet');
+
+          refreshing.complete();
+
+          await until(
+            tester,
+            () => confirm.evaluate().isNotEmpty,
+            'the sheet once the refresh gave the household',
           );
         },
       );

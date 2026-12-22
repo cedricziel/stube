@@ -140,6 +140,8 @@ final class ForegroundImport {
     required this.cancellation,
     this.albumAdder,
     this.watchEvery = const Duration(seconds: 1),
+    this.refreshConditions,
+    this.networkRetryEvery = const Duration(seconds: 5),
     @visibleForTesting this.beforeCheck,
     @visibleForTesting this.beforeRecover,
     @visibleForTesting this.beforeJoin,
@@ -178,6 +180,14 @@ final class ForegroundImport {
   /// How often an upload in flight checks that its account's generation is
   /// still the live one.
   final Duration watchEvery;
+
+  /// Reads the phone's network again, so the queue's claim sees it as it is now and not as it
+  /// was a few seconds ago (a phone does not tell a background app about its network). Asked
+  /// before each run starts and before a paused batch is looked at again.
+  final Future<void> Function()? refreshConditions;
+
+  /// How often a batch that paused for the network is looked at again.
+  final Duration networkRetryEvery;
 
   /// Confirms and adopts staged shares.
   final ShareIntake intake;
@@ -247,6 +257,56 @@ final class ForegroundImport {
     run.phase = phase;
     run.pausedFor = pausedFor;
     _events.add(_reading(run));
+    if (phase == ImportPhase.paused && _networkReasons.contains(pausedFor)) {
+      _networkWatch ??= Timer.periodic(
+        networkRetryEvery,
+        (_) => _watchNetwork(),
+      );
+    }
+  }
+
+  // The reasons of the queue's send block that the phone's network clears by itself.
+  static const _networkReasons = {'offline', 'waiting_for_wifi', 'roaming'};
+
+  Timer? _networkWatch;
+  bool _watching = false;
+
+  // A batch paused for the network continues when the network allows it, with no tap (spec "No
+  // network": uploads when a connection returns). One look at a time; the timer ends with the last
+  // such batch, the sign-out and the queue (a queue that cannot be read).
+  Future<void> _watchNetwork() async {
+    if (_watching) return;
+    _watching = true;
+    try {
+      final waiting = [
+        for (final run in _runs.values)
+          if (run.phase == ImportPhase.paused &&
+              _networkReasons.contains(run.pausedFor))
+            run,
+      ];
+      if (waiting.isEmpty || _signedOut || queue.isClosing) {
+        _stopNetworkWatch();
+        return;
+      }
+      await _refreshed();
+      for (final run in waiting) {
+        if (run.phase != ImportPhase.paused || _signedOut) continue;
+        if (await queue.sendBlockFor(run.batchId) == null) {
+          unawaited(resume(run.batchId));
+        }
+      }
+    } on Object {
+      // The queue cannot be read (closed with its store): nothing left to watch. The person's
+      // Resume and the next pause start the watch again.
+      _stopNetworkWatch();
+    } finally {
+      _watching = false;
+    }
+  }
+
+  void _stopNetworkWatch() {
+    _networkWatch?.cancel();
+    _networkWatch = null;
   }
 
   /// Confirms [share] (the person's Add) and adopts it into the queue; the
@@ -455,12 +515,23 @@ final class ForegroundImport {
       queue.epoch == area.epoch &&
       !queue.isClosing;
 
+  Future<void> _refreshed() async {
+    try {
+      await refreshConditions?.call();
+    } on Object {
+      // The cache keeps what it had; a failed read counts as no network there.
+    }
+  }
+
   Future<bool> _live(_Run run) async =>
       _bound && !run.token.isCancelled && !await queue.isFenced() && _bound;
 
   Future<void> _execute(_Run run) async {
     final id = run.batchId;
     if (!await _live(run)) return _settle(run);
+    // The claim reads the conditions from a cache that may be as old as the last time the app was
+    // in the foreground: read them now, so a batch is not paused for a network that is there.
+    await _refreshed();
 
     // Only the album step is left (a restart found the files linked): no
     // landing folder, plan, upload or link is made again.
@@ -693,6 +764,7 @@ final class ForegroundImport {
   /// account's batches, uploads and staging are removed.
   Future<CancelReport> signOut() async {
     _signedOut = true;
+    _stopNetworkWatch();
     _waiting.clear();
     for (final run in _runs.values) {
       run.token.cancel();

@@ -68,11 +68,12 @@ SignInSucceeded signedIn({
   String refresh = refreshToken,
   String sid = 'session-1',
   String name = 'Alex',
+  Duration lifetime = const Duration(hours: 1),
 }) => SignInSucceeded(
   tokens: TokenSet(
     accessToken: accessToken,
     refreshToken: refresh,
-    expiresAt: DateTime.now().add(const Duration(hours: 1)),
+    expiresAt: DateTime.now().add(lifetime),
     scopes: const ['openid'],
   ),
   account: SignedInAccount(

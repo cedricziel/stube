@@ -135,6 +135,25 @@ void main() {
     },
   );
 
+  test(
+    'the phone is read again on demand, and not once the import ended',
+    () async {
+      await import.open();
+      final before = conditionReads;
+
+      await import.refreshConditions();
+      expect(conditionReads, before + 1);
+
+      await import.end();
+      await import.refreshConditions();
+      expect(
+        conditionReads,
+        before + 1,
+        reason: 'nothing is read for an ended import',
+      );
+    },
+  );
+
   test('an existing file with no scope row is not pinned or resumed while a sign-out is owed', () async {
     final file = importQueueFileFor(durable)
       ..parent.createSync(recursive: true);
