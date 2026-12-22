@@ -474,6 +474,12 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   /// What the screens listen to for the Imports entry: it follows whichever holder is current, so
   /// a holder that was replaced (a resume, another household) takes its subscribers with it.
   final _importsOffer = ImportsOffer();
+
+  /// The session whose unfinished import copies the person may ask to remove, with the ledger
+  /// entries the offer was made for; null when there is none.
+  final _recoveryOffer = ValueNotifier<AccountSession?>(null);
+  Set<String> _recoveryShown = const {};
+  var _recovering = false;
   AccountSession? _importsSession;
   ImportSessionStamp? _importsBound;
 
@@ -847,6 +853,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     _imports = null;
     _retireBackup();
     _importsOffer.dispose();
+    _recoveryOffer.dispose();
     unawaited(_gateIdleWatch?.cancel());
     _searchGate.dispose();
     unawaited(_foregroundConfirmed.close());
@@ -1136,17 +1143,116 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           accountKey: record.accountKey,
           ledger: services.selection,
         ).then<void>(
-          (gate) {
+          (gate) async {
             // A gate that is not clean (the ledger could not be read, a sign-in is awaited) is asked
             // again the next time, never remembered as settled.
             if (gate != ImportGate.clean && identical(_owedPassFor, session)) {
               _owedPassFor = null;
             }
+            await _offerRecovery(session, gate);
           },
           onError: (Object _) {
             if (identical(_owedPassFor, session)) _owedPassFor = null;
           },
         );
+  }
+
+  // An account whose gate is ambiguous stays closed for good: the person is offered the one way out
+  // (removing the unfinished copies), with the entries the offer is made for.
+  Future<void> _offerRecovery(AccountSession session, ImportGate gate) async {
+    final services = _services;
+    if (!mounted || services == null) return;
+    final offer = gate == ImportGate.ambiguous
+        ? await importRecoveryOffer(
+            durable: _durableOf(services, session),
+            accountKey: session.record.accountKey,
+            ledger: services.selection,
+          )
+        : null;
+    if (!mounted || !_isActiveSession(session)) return;
+    _recoveryShown = offer?.attemptIds ?? const {};
+    _recoveryOffer.value = offer == null ? null : session;
+  }
+
+  Directory _durableOf(_Services services, AccountSession session) => services
+      .directories
+      .durableFor(session.record.server, session.record.accountId);
+
+  /// Asks, then removes, the unfinished import copies of [session]: only what the person
+  /// confirms, only this account, and only while the entries the offer was made for stand.
+  Future<void> _recoverImports(AccountSession session) async {
+    final services = _services;
+    if (!mounted ||
+        services == null ||
+        _recovering ||
+        !_isActiveSession(session) ||
+        !identical(_recoveryOffer.value, session)) {
+      return;
+    }
+    final shown = _recoveryShown;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        scrollable: true,
+        title: const Text('Remove unfinished imports?'),
+        content: const Text(
+          'Photos cannot tell whether what was shared to this account was '
+          'cleaned up when it was signed out, so it keeps those copies and adds '
+          'nothing new. Removing them deletes the unfinished import copies '
+          'Photos holds on this phone for this account. Shared items that were '
+          'not added yet are lost and would need sharing again. Your originals '
+          'on the phone are not touched, and photos already in your Stube '
+          'library stay.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialog).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialog).pop(true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted || _recovering) return;
+    _recovering = true;
+    try {
+      final record = session.record;
+      final outcome = await removeUnfinishedImport(
+        durable: _durableOf(services, session),
+        scope: backupScopeFor(record.server, record.accountId),
+        accountKey: record.accountKey,
+        ledger: services.selection,
+        shown: shown,
+        stillCurrent: () =>
+            mounted &&
+            _isActiveSession(session) &&
+            identical(_recoveryOffer.value, session),
+      );
+      _tellShare(switch (outcome) {
+        ImportRecoveryOutcome.cleared => 'Unfinished imports removed.',
+        ImportRecoveryOutcome.notNeeded => 'There was nothing to remove.',
+        ImportRecoveryOutcome.inUse => 'Photos is busy with this account, so nothing was removed. Try again in a moment.',
+        ImportRecoveryOutcome.cannotCheck => 'Photos could not check this account, so nothing was removed. Try again later.',
+        ImportRecoveryOutcome.changed =>
+          'Something changed for this account, so nothing was removed.',
+        ImportRecoveryOutcome.failed =>
+          'Some unfinished imports could not be removed. Try again.',
+      });
+      if (identical(_owedPassFor, session)) _owedPassFor = null;
+      if (mounted && _isActiveSession(session)) {
+        await _offerRecovery(
+          session,
+          outcome == ImportRecoveryOutcome.cleared
+              ? ImportGate.clean
+              : ImportGate.ambiguous,
+        );
+      }
+    } finally {
+      _recovering = false;
+    }
   }
 
   /// The servers and sessions over a granted folder.
@@ -3279,6 +3385,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
             return _importsOffer;
           },
           onImports: _openImports,
+          recoveryOffered: _recoveryOffer,
+          onRecoverImports: _recoverImports,
         ),
     };
   }
