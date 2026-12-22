@@ -138,17 +138,34 @@ object ShareIntake {
     fun isOwnContent(uri: String, ownPackage: String): Boolean {
         if (ownPackage.isEmpty()) return false
         val scheme = SCHEME.find(uri)?.value ?: return false
+        return isOwnAuthority(authorityOf(uri.substring(scheme.length)), ownPackage)
+    }
+
+    /**
+     * [isOwnContent] for an authority already cut out of an address, such as the one Android's own
+     * parse of it gives: the last gate in front of the provider reads the address that way too.
+     */
+    fun isOwnAuthority(authority: String?, ownPackage: String): Boolean {
+        if (authority == null || ownPackage.isEmpty()) return false
         val own = ownPackage.lowercase()
-        var authority = authorityOf(uri.substring(scheme.length))
+        var current = authorityOf(authority)
         repeat(MAX_DECODES + 1) {
-            val host = authority.substringAfterLast('@').substringBefore(':').lowercase()
-            if (host == own || host.startsWith("$own.")) return true
-            val decoded = authorityOf(percentDecoded(authority))
-            if (decoded == authority) return false
-            authority = decoded
+            if (readings(current).any { names(it, own) }) return true
+            val decoded = authorityOf(percentDecoded(current))
+            if (decoded == current) return false
+            current = decoded
         }
         return true
     }
+
+    /** Whether the host of [authority] (past user info, before a port) is [own] or one of its dotted children. */
+    private fun names(authority: String, own: String): Boolean {
+        val host = authority.substringAfterLast('@').substringBefore(':').lowercase()
+        return host == own || host.startsWith("$own.")
+    }
+
+    /** The authority as a parser that ends it at a slash reads it, and as one that also ends it at a backslash does. */
+    private fun readings(authority: String): List<String> = listOf(authority, authority.substringBefore('\\'))
 
     private const val MAX_DECODES = 4
 

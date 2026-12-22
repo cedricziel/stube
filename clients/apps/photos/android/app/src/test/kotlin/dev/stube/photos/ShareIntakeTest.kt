@@ -368,4 +368,36 @@ class ShareIntakeTest {
         }
         assertEquals(listOf("content://other.app/1"), opened)
     }
+
+    @Test
+    fun an_authority_that_ends_at_a_backslash_is_read_both_ways() {
+        // Android may end an authority at a backslash where the parse reads on to the next slash:
+        // an address that names the app's own provider either way is refused.
+        val own = listOf(
+            "content://dev.stube.photos.flutter.share_provider\\x@evil/cache/a.jpg",
+            "content://dev.stube.photos.flutter.share_provider%5Cx@evil/cache/a.jpg",
+            "content://dev.stube.photos\\.evil/a.jpg",
+        )
+        val parsed = ShareIntake.parse(
+            share(
+                *own.map { IntentStream(it, "image/jpeg") }.toTypedArray(),
+                IntentStream("content://evil\\dev.stube.photos/a.jpg", "image/jpeg"),
+                ownPackage = "dev.stube.photos",
+            ),
+        )
+        assertEquals(listOf(0, 1, 2), parsed.refused.map { it.index })
+        assertTrue(parsed.refused.all { it.reason == ItemRefusal.OwnContent })
+        assertEquals("another app's address stays", listOf(3), parsed.items.map { it.index })
+    }
+
+    @Test
+    fun an_authority_as_android_parsed_it_is_judged_the_same() {
+        val own = "dev.stube.photos"
+        assertTrue(ShareIntake.isOwnAuthority("dev.stube.photos.flutter.share_provider", own))
+        assertTrue(ShareIntake.isOwnAuthority("x@DEV.stube.photos:80", own))
+        assertTrue(ShareIntake.isOwnAuthority("dev.stube.photos\\x@evil", own))
+        assertFalse(ShareIntake.isOwnAuthority("dev.stube.photosx", own))
+        assertFalse(ShareIntake.isOwnAuthority(null, own))
+        assertFalse(ShareIntake.isOwnAuthority("dev.stube.photos", ""))
+    }
 }
