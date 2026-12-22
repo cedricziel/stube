@@ -509,23 +509,9 @@ final class ShareGate {
   /// This generation's queue handle, when there is one.
   final ImportQueue? queue;
 
-  // One decision at a time per batch, across every gate on the same area.
-  static final Map<String, Future<void>> _tails = {};
-
-  Future<T> _exclusive<T>(String batchId, Future<T> Function() body) async {
-    final key = '${area.accountDirectory.path}/$batchId';
-    final before = _tails[key] ?? Future<void>.value();
-    final done = Completer<void>();
-    final mine = before.then((_) => done.future);
-    _tails[key] = mine;
-    await before;
-    try {
-      return await body();
-    } finally {
-      done.complete();
-      if (identical(_tails[key], mine)) unawaited(_tails.remove(key));
-    }
-  }
+  // One decision at a time per batch, across every gate on the same area and the sweep.
+  Future<T> _exclusive<T>(String batchId, Future<T> Function() body) =>
+      area.exclusive(batchId, body);
 
   // Whether [q] is this area's own generation: the same server and account, the
   // epoch the area was built with, and not closed for the sign-out. Read

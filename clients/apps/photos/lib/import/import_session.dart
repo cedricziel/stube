@@ -428,17 +428,12 @@ final class ImportSession {
   // open holds the account's owner, so no other engine copies for it; a lease not renewed for
   // [StagingBounds.abandonedAfter] is no copy. A confirmed batch is never touched here (the
   // resume takes it up). Best effort: a failure leaves it for the next start.
-  Future<void> _sweepStaging(StagingArea area, ImportQueue queue) async {
-    try {
-      final rows = {for (final b in await queue.batches()) b.id};
-      await area.sweep(
-        batchIdsWithRows: rows,
-        abandonedAfter: _bounds.abandonedAfter,
+  Future<void> _sweepStaging(StagingArea area, ImportQueue queue) =>
+      sweepStagingAtStart(
+        area,
+        () async => [for (final b in await queue.batches()) b.id],
+        _bounds.abandonedAfter,
       );
-    } on Object {
-      // Stays for the next start.
-    }
-  }
 
   // Takes up what an earlier run of the app left confirmed, once, when the import is made: the
   // only place that does, so every condition of [open] holds first (the binding, a finished
@@ -618,4 +613,23 @@ final class ImportSession {
     tokenGeneration: -1,
     aclEpoch: -1,
   );
+}
+
+/// The sweep of the start of an import (see `ImportSession._sweepStaging`): with the ids of the
+/// batches the queue has rows for. When the rows cannot be read nothing is deleted: a batch of the
+/// engine would be taken for a dead copy.
+@visibleForTesting
+Future<void> sweepStagingAtStart(
+  StagingArea area,
+  Future<Iterable<String>> Function() rowIds,
+  Duration abandonedAfter,
+) async {
+  try {
+    await area.sweep(
+      batchIdsWithRows: {...await rowIds()},
+      abandonedAfter: abandonedAfter,
+    );
+  } on Object {
+    // Stays for the next start.
+  }
 }

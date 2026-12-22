@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import '../backup/account_scope.dart';
 import 'album_guard.dart' show albumWriterRoles;
 import 'import_queue.dart' show AudienceAck;
+import 'staging_adoption.dart' show StagingAdoption;
 
 /// Where a batch's staging directory is in its life (design D12).
 enum StagingPhase {
@@ -894,6 +895,42 @@ final class StagingArea {
 
   String _path(String batchId) => '${accountDirectory.path}/$batchId';
 
+  // One decision at a time per batch, across every area and gate on the account's directory:
+  // confirm, discard, adopt and the sweep take turns.
+  static final Map<String, Future<void>> _tails = {};
+
+  /// Runs [body] alone on batch [batchId]: another call for the same batch of the same account
+  /// directory (in this isolate) starts when it is done. Confirm, discard, adoption and the sweep
+  /// all go through it, so of two that meet exactly one acts first and the other reads what that
+  /// left.
+  Future<T> exclusive<T>(String batchId, Future<T> Function() body) async {
+    final key = _path(batchId);
+    final before = _tails[key] ?? Future<void>.value();
+    final done = Completer<void>();
+    final mine = before.then((_) => done.future);
+    _tails[key] = mine;
+    await before;
+    try {
+      return await body();
+    } finally {
+      done.complete();
+      if (identical(_tails[key], mine)) unawaited(_tails.remove(key));
+    }
+  }
+
+  // The batches this isolate made and has not deleted: it is copying them or holds their sheet.
+  // A dead copy of an earlier engine is in no such list, whatever its lease says.
+  static final Map<String, Set<String>> _madeHere = {};
+
+  /// Whether this isolate made batch [batchId] and has not deleted it: a copy of its own, or a
+  /// sheet it shows. The sweep with a short grace never takes such a batch.
+  bool madeHere(String batchId) =>
+      _madeHere[accountDirectory.path]?.contains(batchId) ?? false;
+
+  /// Forgets every batch this isolate made, as if they had been left by another engine.
+  @visibleForTesting
+  static void forgetBatchesMadeHere() => _madeHere.clear();
+
   /// Whether the server and account directories under the root are what they
   /// should be: real directories, or not there yet.
   ///
@@ -950,6 +987,7 @@ final class StagingArea {
         createdAt: now().toUtc(),
       ),
     );
+    (_madeHere[accountDirectory.path] ??= {}).add(batchId);
     await batch.touchLease();
     await batch._setManifest(batch.manifest);
     return batch;
@@ -1018,6 +1056,7 @@ final class StagingArea {
       await onStep?.call('delete');
       await Directory(path).delete(recursive: true);
     }
+    _madeHere[accountDirectory.path]?.remove(batchId);
   }
 
   /// Deletes everything staged for this account, whatever its phase and
@@ -1239,6 +1278,11 @@ final class StagingArea {
       budget.inflight++;
     });
     try {
+      if (budget.used >= bounds.maxBytes) {
+        // Before a share is refused for room, what dead copies hold is given back.
+        final freed = await reclaimAbandoned();
+        await budget.locked(() async => budget.used -= freed);
+      }
       if (budget.used >= bounds.maxBytes) return ShareRefused(waiting: waiting);
       if (mayCreate != null && !await mayCreate()) throw const StagingFenced();
       final batch = await beginBatch(batchId);

@@ -229,6 +229,8 @@ void main() {
       await staleLease(copied, const Duration(minutes: 30));
       await staleLease(waiting, const Duration(minutes: 30));
       expect(await leftovers.stagedBytes(), 8192);
+      // What an earlier engine left: this isolate made none of it.
+      StagingArea.forgetBatchesMadeHere();
 
       final start = make();
       expect(await start.open(), isNotNull);
@@ -237,6 +239,70 @@ void main() {
       expect(await leftovers.batch('killed-2'), isNull);
       expect(await leftovers.stagedBytes(), 0);
     });
+
+    Future<void> stagedSheet(StagingArea leftovers) async {
+      final staged = await leftovers.stageShare('sheet', [
+        IncomingItem(
+          id: 's0',
+          displayName: 'a.jpg',
+          mediaType: 'image/jpeg',
+          part: 'single',
+          size: 4,
+          open: () => Stream.value([1, 2, 3, 4]),
+        ),
+      ]);
+      expect(staged, isA<ShareStaged>());
+    }
+
+    test(
+      'a share that waited on its sheet when the app was killed is deleted too',
+      () async {
+        final leftovers = await area();
+        await stagedSheet(leftovers);
+        await staleLease(
+          (await leftovers.batch('sheet'))!,
+          const Duration(minutes: 30),
+        );
+        StagingArea.forgetBatchesMadeHere();
+
+        expect(await make().open(), isNotNull);
+
+        expect(await leftovers.batch('sheet'), isNull);
+      },
+    );
+
+    test('a sheet that this engine shows is left alone when a second session opens', () async {
+      final leftovers = await area();
+      await stagedSheet(leftovers);
+      await staleLease(
+        (await leftovers.batch('sheet'))!,
+        const Duration(hours: 2),
+      );
+      // Made by this isolate and not forgotten: the sheet is up.
+
+      expect(await make().open(), isNotNull);
+
+      expect(await leftovers.batch('sheet'), isNotNull);
+      StagingArea.forgetBatchesMadeHere();
+    });
+
+    test(
+      'when the queue cannot say which batches are its own, nothing is deleted',
+      () async {
+        final leftovers = await area();
+        final copied = await leftovers.beginBatch('killed');
+        await staleLease(copied, const Duration(hours: 2));
+        StagingArea.forgetBatchesMadeHere();
+
+        await sweepStagingAtStart(
+          leftovers,
+          () async => throw StateError('the queue is unreadable'),
+          const Duration(minutes: 10),
+        );
+
+        expect(await leftovers.batch('killed'), isNotNull);
+      },
+    );
 
     test('a copy that is still renewing its lease is left alone', () async {
       final leftovers = await area();

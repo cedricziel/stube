@@ -417,7 +417,7 @@ Staged copies SHALL stay in app-private or App Group storage under an owner and 
 #### Scenario: Staging left by a copy that died
 
 - **WHEN** the import of an account starts and its staging holds an `unconfirmed` or `staging` batch with no batch row whose lease was not renewed for 10 minutes (the app was killed during a copy or while the sheet was open, or an activity was recreated and the share staged again)
-- **THEN** that batch is deleted at once and no longer counts against the cap (`a start sweeps what an earlier run left behind`), while a batch whose lease is renewed, a confirmed batch and a batch with a row are kept, so a share is never refused for room that only dead copies hold
+- **THEN** that batch is deleted at once and no longer counts against the cap (`a start sweeps what an earlier run left behind`), and a share that would be refused for the cap first deletes such batches too (`before a share is refused for the cap, what dead copies hold is given back`), while a batch whose lease is renewed, a batch this app instance made and still holds (a copy or an open sheet), a confirmed batch and a batch with a row are kept, so a share is never refused for room that only dead copies hold
 
 #### Scenario: Confirmed manifest older than 24 hours without a batch row
 

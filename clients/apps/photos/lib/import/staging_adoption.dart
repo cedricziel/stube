@@ -50,6 +50,8 @@ final class SweepReport {
     required this.deleted,
     required this.pendingAdoption,
     required this.unreadable,
+    this.failed = const [],
+    this.freedBytes = 0,
   });
 
   /// Batches whose directories were deleted.
@@ -61,6 +63,12 @@ final class SweepReport {
   /// Directories left alone because their manifest could not be read or does
   /// not describe them.
   final List<String> unreadable;
+
+  /// Batches that should have been deleted and could not be; the next sweep finds them again.
+  final List<String> failed;
+
+  /// The bytes of the files the sweep deleted.
+  final int freedBytes;
 }
 
 /// Adoption of confirmed batches and the expiry sweep (design D12).
@@ -198,7 +206,11 @@ extension StagingAdoption on StagingArea {
     Set<String> batchIdsWithRows = const {},
     Duration? abandonedAfter,
   }) async {
-    final deleted = <String>[], pending = <String>[], unreadable = <String>[];
+    final deleted = <String>[],
+        pending = <String>[],
+        unreadable = <String>[],
+        failed = <String>[];
+    var freed = 0;
     for (final id in _batchIds()) {
       final StagingBatch staged;
       try {
@@ -213,14 +225,30 @@ extension StagingAdoption on StagingArea {
       final leased =
           phase == StagingPhase.staging || phase == StagingPhase.unconfirmed;
       final owned = batchIdsWithRows.contains(id);
-      final fresh =
-          leased &&
-          now().difference(staged.leaseTime) <= (abandonedAfter ?? bounds.ttl);
       if (phase == StagingPhase.confirmed && !owned) pending.add(id);
-      if (leased && !owned && !fresh) {
-        await deleteBatch(id);
-        deleted.add(id);
-      } else if (!fresh) {
+      if (leased && !owned && _expired(staged, id, abandonedAfter)) {
+        try {
+          // Alone on the batch, and read again inside: a confirm or a discard that ran since the
+          // look above has decided it, and a lease that was renewed makes it a copy again.
+          final bytes = await exclusive(id, () async {
+            final again = await batch(id);
+            if (again == null) return null;
+            final p = again.manifest.phase;
+            final still =
+                p == StagingPhase.staging || p == StagingPhase.unconfirmed;
+            if (!still || !_expired(again, id, abandonedAfter)) return null;
+            final size = _bytesOf(again.directory);
+            await deleteBatch(id);
+            return size;
+          });
+          if (bytes != null) {
+            deleted.add(id);
+            freed += bytes;
+          }
+        } on Object {
+          failed.add(id);
+        }
+      } else if (!_fresh(staged, id, abandonedAfter)) {
         _sweepTemporaryFiles(staged.directory);
       }
     }
@@ -228,7 +256,51 @@ extension StagingAdoption on StagingArea {
       deleted: deleted,
       pendingAdoption: pending,
       unreadable: unreadable,
+      failed: failed,
+      freedBytes: freed,
     );
+  }
+
+  /// Deletes what dead copies left, to make room before a share is refused for the cap: the sweep
+  /// with the short grace ([StagingBounds.abandonedAfter]), which never takes a batch this isolate
+  /// made. A copy of another engine renews its lease at least once a minute and one that just
+  /// began has just written it, so a copy that is running is never taken. Returns the bytes freed.
+  Future<int> reclaimAbandoned() async {
+    try {
+      return (await sweep(abandonedAfter: bounds.abandonedAfter)).freedBytes;
+    } on Object {
+      return 0;
+    }
+  }
+
+  // Whether the batch's lease still protects it. A lease clearly in the future (a clock that was
+  // set ahead and back) protects nothing when a short grace is given.
+  bool _fresh(StagingBatch staged, String id, Duration? abandonedAfter) {
+    final leased =
+        staged.manifest.phase == StagingPhase.staging ||
+        staged.manifest.phase == StagingPhase.unconfirmed;
+    if (!leased) return false;
+    final age = now().difference(staged.leaseTime);
+    if (abandonedAfter == null) return age <= bounds.ttl;
+    if (madeHere(id)) return true;
+    return age <= abandonedAfter && age >= -abandonedAfter;
+  }
+
+  bool _expired(StagingBatch staged, String id, Duration? abandonedAfter) =>
+      !_fresh(staged, id, abandonedAfter);
+
+  int _bytesOf(Directory directory) {
+    var total = 0;
+    for (final entity in directory.listSync(
+      recursive: true,
+      followLinks: false,
+    )) {
+      if (entity is! File) continue;
+      final name = entity.uri.pathSegments.last;
+      if (name == 'manifest.json' || name == 'lease') continue;
+      total += entity.lengthSync();
+    }
+    return total;
   }
 
   void _sweepTemporaryFiles(Directory directory) {
