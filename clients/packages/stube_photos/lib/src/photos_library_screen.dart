@@ -211,6 +211,7 @@ class PhotosLibraryScreen extends StatefulWidget {
     this.onDestinationVisibilityChanged,
     this.onReauthenticate,
     this.readSucceeded,
+    this.onOpenBackup,
     super.key,
   }) : assert(renderMonth != null || createThumbnailLoader != null);
 
@@ -269,6 +270,9 @@ class PhotosLibraryScreen extends StatefulWidget {
   /// Told whether the bucket list read succeeded in this session, so the app can offer Search
   /// only after it did. It is only written, and it changes nothing here.
   final ValueNotifier<bool>? readSucceeded;
+
+  /// Leads an empty Library to the phone's backup; null where none can start.
+  final VoidCallback? onOpenBackup;
 
   @override
   State<PhotosLibraryScreen> createState() => _PhotosLibraryScreenState();
@@ -2364,7 +2368,10 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       );
     } else if (_indexAccepted && _loader.monthKeys.isEmpty) {
       content = _scrollableStatus(
-        const PhotosLibraryStatusView(status: PhotosLibraryEmpty()),
+        PhotosLibraryStatusView(
+          status: const PhotosLibraryEmpty(),
+          onOpenBackup: widget.onOpenBackup,
+        ),
       );
     } else {
       if (active != null && items != null && _indexAccepted) {

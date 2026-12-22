@@ -9,7 +9,7 @@ All sample content in this guide is synthetic. The pictures are generated colour
 - The Library is online-only. It reads the server's timeline and thumbnails through your signed-in account.
 - It shows server-authorized photos, including photos that are in no album.
 - It keeps no offline copy. Thumbnails and month lists live in memory and are gone when you close the app.
-- It never asks for permission to your phone's own photo library, and it never reads that library. There is no backup or import action in it.
+- It never asks for permission to your phone's own photo library, and it never reads that library. It doesn’t back up or import anything itself. On an iPhone, an empty Library links to the Backup screen.
 
 ## Browse by month and day
 
@@ -144,7 +144,7 @@ The Library asks the server again when you open it, when you come back to it fro
 
 ## Empty is not the same as broken
 
-An empty Library says **No photos yet**. It offers no action, because the Library has nothing to back up or import:
+An empty Library says **No photos yet**. On an iPhone it also offers **Back up your photos**, which opens the Backup screen. The Library asks the server again when you come back. On other phones, where backup isn’t available yet, it offers no action:
 
 ![The empty Library with the message No photos yet and no action](images/photos-online-library/library-empty.png)
 
