@@ -61,6 +61,42 @@ void main() {
     expect(File('${dir.path}/b').existsSync(), isTrue);
   });
 
+  test('share_import_sweeper_deletes_an_abandoned_dir_after_the_grace_when_the_caller_owns_the_account', () async {
+    // A start of the app is the only copier of its account: a lease that was not renewed for
+    // the grace is no copy, however far from the 24 h it is, and its bytes count against the cap.
+    const grace = Duration(minutes: 10);
+    await stage(area, 'unconfirmed', ['a']);
+    final copying = await area.beginBatch('copying');
+    File('${copying.directory.path}/half').writeAsStringSync('half a file');
+    await stage(area, 'waiting', ['a']);
+    await (await area.batch('waiting'))!.confirm(householdId: 'h1');
+    await stage(area, 'owned', ['a']);
+    expect(await area.stagedBytes(), greaterThan(0));
+
+    world.advance(const Duration(minutes: 9));
+    expect((await area.sweep(abandonedAfter: grace)).deleted, isEmpty);
+    // The one still copying renews its lease; the others are not renewed.
+    await copying.touchLease();
+
+    world.advance(const Duration(minutes: 2));
+    final report = await area.sweep(
+      batchIdsWithRows: {'owned'},
+      abandonedAfter: grace,
+    );
+
+    expect(report.deleted, unorderedEquals(['unconfirmed']));
+    expect(await exists('copying'), isTrue, reason: 'renewed 2 min ago');
+    expect(await exists('waiting'), isTrue, reason: 'confirmed: never swept');
+    expect(await exists('owned'), isTrue, reason: 'the queue has a row');
+    expect(report.pendingAdoption, ['waiting']);
+  });
+
+  test('without a grace only the 24 h rule applies, as before', () async {
+    await stage(area, 'u1', ['a']);
+    world.advance(const Duration(hours: 23));
+    expect((await area.sweep()).deleted, isEmpty);
+  });
+
   test('share_import_sweeper_never_touches_another_accounts_staging', () async {
     final theirs = world.area(grace);
     await stage(theirs, 'b1', ['a']);

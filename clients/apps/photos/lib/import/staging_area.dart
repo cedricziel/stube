@@ -148,6 +148,7 @@ final class StagingBounds {
     this.maxBytes = 5 * _gib,
     this.freeSpaceFloor = _gib,
     this.ttl = const Duration(hours: 24),
+    this.abandonedAfter = const Duration(minutes: 10),
   });
 
   /// Items taken from one share; the rest are reported, not staged.
@@ -161,6 +162,10 @@ final class StagingBounds {
 
   /// How long a lease or temporary file may be stale before it expires.
   final Duration ttl;
+
+  /// How long a lease may go unrenewed before the start of the account's import takes its copy
+  /// for dead. A copy renews it at least once a minute, so this is a wide margin.
+  final Duration abandonedAfter;
 }
 
 /// One file the OS handed over, to be copied into staging.

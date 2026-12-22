@@ -414,6 +414,11 @@ Staged copies SHALL stay in app-private or App Group storage under an owner and 
 - **WHEN** a staging directory has no batch row, is not confirmed, and its lease is older than 24 hours
 - **THEN** the next start deletes it (`share_import_sweeper_deletes_an_unconfirmed_dir_older_than_the_ttl`), and deletes nothing newer
 
+#### Scenario: Staging left by a copy that died
+
+- **WHEN** the import of an account starts and its staging holds an `unconfirmed` or `staging` batch with no batch row whose lease was not renewed for 10 minutes (the app was killed during a copy or while the sheet was open, or an activity was recreated and the share staged again)
+- **THEN** that batch is deleted at once and no longer counts against the cap (`a start sweeps what an earlier run left behind`), while a batch whose lease is renewed, a confirmed batch and a batch with a row are kept, so a share is never refused for room that only dead copies hold
+
 #### Scenario: Confirmed manifest older than 24 hours without a batch row
 
 - **WHEN** a confirmed manifest is older than 24 hours and no batch row exists for it

@@ -23,7 +23,8 @@ import 'package:photos/import/import_sign_out.dart';
 import 'package:photos/import/import_sign_out_intent.dart';
 import 'package:photos/import/share_eligibility.dart';
 import 'package:photos/import/share_intake.dart';
-import 'package:photos/import/staging_area.dart' show ConfirmedChoices;
+import 'package:photos/import/staging_area.dart'
+    show ConfirmedChoices, IncomingItem, ShareStaged, StagingArea, StagingBatch;
 import 'package:photos/sign_out_import_hook.dart';
 import 'package:photos/sign_out_ledger.dart';
 import 'package:stube_core/stube_core.dart'
@@ -201,6 +202,76 @@ void main() {
             .whereType<File>()
             .length
       : 0;
+
+  group('a start sweeps what an earlier run left behind', () {
+    Directory stagingOf() => Directory(
+      '${durable.path}/$importQueueFolderName/$importStagingFolderName',
+    );
+
+    // A leftover as a killed run makes it: a staged batch whose lease nobody renews.
+    Future<StagingArea> area() async => StagingArea(
+      root: stagingOf(),
+      scope: scope,
+      freeSpace: () async => 1 << 40,
+    );
+
+    Future<void> staleLease(StagingBatch batch, Duration age) =>
+        File('${batch.directory.path}/lease').writeAsString(
+          '${DateTime.now().subtract(age).toUtc().millisecondsSinceEpoch}',
+        );
+
+    test('a share that was copied or half copied when the app was killed is deleted, and no longer counts against the cap', () async {
+      final leftovers = await area();
+      final copied = await leftovers.beginBatch('killed-1');
+      File('${copied.directory.path}/s0').writeAsStringSync('x' * 4096);
+      final waiting = await leftovers.beginBatch('killed-2');
+      File('${waiting.directory.path}/s0').writeAsStringSync('y' * 4096);
+      await staleLease(copied, const Duration(minutes: 30));
+      await staleLease(waiting, const Duration(minutes: 30));
+      expect(await leftovers.stagedBytes(), 8192);
+
+      final start = make();
+      expect(await start.open(), isNotNull);
+
+      expect(await leftovers.batch('killed-1'), isNull);
+      expect(await leftovers.batch('killed-2'), isNull);
+      expect(await leftovers.stagedBytes(), 0);
+    });
+
+    test('a copy that is still renewing its lease is left alone', () async {
+      final leftovers = await area();
+      final running = await leftovers.beginBatch('running');
+      File('${running.directory.path}/s0').writeAsStringSync('z' * 100);
+
+      final start = make();
+      expect(await start.open(), isNotNull);
+
+      expect(await leftovers.batch('running'), isNotNull);
+    });
+
+    test('a batch the person confirmed is kept for the resume', () async {
+      final leftovers = await area();
+      final staged = await leftovers.stageShare('c1', [
+        IncomingItem(
+          id: 's0',
+          displayName: 'a.jpg',
+          mediaType: 'image/jpeg',
+          part: 'single',
+          size: 4,
+          open: () => Stream.value([1, 2, 3, 4]),
+        ),
+      ]);
+      expect(staged, isA<ShareStaged>());
+      final batch = (await leftovers.batch('c1'))!;
+      await batch.confirm(householdId: 'h1');
+      await staleLease(batch, const Duration(days: 3));
+
+      final start = make();
+      expect(await start.open(), isNotNull);
+
+      expect(await leftovers.batch('c1'), isNotNull);
+    });
+  });
 
   group('a cold start takes up what the person confirmed', () {
     test(

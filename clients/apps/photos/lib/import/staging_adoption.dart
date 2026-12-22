@@ -189,7 +189,15 @@ extension StagingAdoption on StagingArea {
   /// describe it (reported as unreadable), and every batch in
   /// [batchIdsWithRows]: the batches the queue holds a row for, which the
   /// engine owns. It never follows a link.
-  Future<SweepReport> sweep({Set<String> batchIdsWithRows = const {}}) async {
+  ///
+  /// A lease counts as fresh for [bounds]'s TTL. A caller that is the only copier of this account
+  /// (the start of the import, which holds the account's owner) passes [abandonedAfter]: a copy
+  /// renews its lease at least once a minute, so a lease that was not renewed for that long is no
+  /// copy, and its files, which count against the cap, go at once and not after the TTL.
+  Future<SweepReport> sweep({
+    Set<String> batchIdsWithRows = const {},
+    Duration? abandonedAfter,
+  }) async {
     final deleted = <String>[], pending = <String>[], unreadable = <String>[];
     for (final id in _batchIds()) {
       final StagingBatch staged;
@@ -205,7 +213,9 @@ extension StagingAdoption on StagingArea {
       final leased =
           phase == StagingPhase.staging || phase == StagingPhase.unconfirmed;
       final owned = batchIdsWithRows.contains(id);
-      final fresh = leased && now().difference(staged.leaseTime) <= bounds.ttl;
+      final fresh =
+          leased &&
+          now().difference(staged.leaseTime) <= (abandonedAfter ?? bounds.ttl);
       if (phase == StagingPhase.confirmed && !owned) pending.add(id);
       if (leased && !owned && !fresh) {
         await deleteBatch(id);
