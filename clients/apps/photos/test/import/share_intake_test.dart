@@ -103,6 +103,75 @@ void main() {
     );
   });
 
+  group('what could not be staged is carried to the sheet', () {
+    test('items_the_platform_cut_at_its_cap_are_counted', () async {
+      bridge.active = const NativeShare(shareId: 1, itemCount: 2, leftOut: 30);
+
+      final out = await stage();
+
+      expect((out as Staged).pastCap, 30);
+    });
+
+    test('an_unreadable_item_and_one_without_room_are_named', () async {
+      bridge
+        ..items = 4
+        ..active = const NativeShare(shareId: 1, itemCount: 4)
+        ..names[1] = 'broken.jpg'
+        ..names[2] = 'huge.mov'
+        ..onCopy = (index, directory, name) async => switch (index) {
+          1 => const NativeUnreadable('denied'),
+          2 => const NativeBudgetStop('no_space'),
+          _ => null,
+        };
+
+      final out = await stage();
+
+      out as Staged;
+      expect(out.unreadable, ['broken.jpg']);
+      expect(out.noSpace, ['huge.mov']);
+      expect(
+        [for (final i in out.result.staged) i.displayName],
+        ['IMG_0.jpg', 'IMG_3.jpg'],
+      );
+    });
+
+    test('an_item_over_the_staging_byte_cap_is_named', () async {
+      bridge
+        ..items = 2
+        ..active = const NativeShare(shareId: 1, itemCount: 2)
+        ..names[1] = 'big.mov'
+        ..declared[0] = 10
+        ..declared[1] = 90;
+      intake = make(small(maxBytes: 50));
+
+      final out = await stage();
+
+      out as Staged;
+      expect(out.overSize, ['big.mov']);
+    });
+
+    test('items_the_intent_alone_refused_are_counted_as_unreadable', () async {
+      bridge.active = const NativeShare(
+        shareId: 1,
+        itemCount: 2,
+        refused: [
+          (index: 2, reason: 'no_uri'),
+          (index: 3, reason: 'not_content_uri'),
+          (index: 4, reason: 'duplicate'),
+        ],
+      );
+
+      final out = await stage();
+
+      out as Staged;
+      expect(
+        out.unreadable,
+        hasLength(2),
+        reason: 'a repeated item is the same item, not a loss',
+      );
+    });
+  });
+
   group('the eligibility check comes first', () {
     for (final entry in {
       'no_account': view(accounts: const []),

@@ -406,6 +406,57 @@ void main() {
     );
 
     testWidgets(
+      'a type that is only a family never reaches the server as a media type',
+      (tester) async {
+        await arrange(tester);
+        await start(tester, armed: setup());
+        // What a platform may hand on: a whole family, nothing, and one concrete type.
+        bridge
+          ..types[0] = 'image/*'
+          ..types[1] = ''
+          ..types[2] = 'image/png';
+
+        // Different bytes for each, so none is a copy of another.
+        bridge
+          ..items = 3
+          ..declared[0] = 40
+          ..declared[1] = 41
+          ..declared[2] = 42
+          ..active = const NativeShare(shareId: 1, itemCount: 3);
+        bridge.controller.add(ShareArrived(bridge.active!));
+        await until(
+          tester,
+          () => confirm.evaluate().isNotEmpty,
+          'the confirmation sheet',
+        );
+        await addAndWait(tester);
+        await until(
+          tester,
+          () => wire.fileBodies.length >= 3,
+          'the three files to be created',
+        );
+
+        final byName = {
+          for (final b in wire.fileBodies) b['name']: b['media_type'],
+        };
+        expect(byName.length, 3);
+        expect(
+          byName.values,
+          unorderedEquals(<Object?>[null, null, 'image/png']),
+          reason: 'no wildcard and no empty type is sent; the server decides by name',
+        );
+        expect(
+          wire.fileBodies.any(
+            (b) =>
+                b.containsKey('media_type') &&
+                '${b['media_type']}'.contains('*'),
+          ),
+          isFalse,
+        );
+      },
+    );
+
+    testWidgets(
       'Cancel on the sheet deletes the staged copies and sends nothing',
       (tester) async {
         await arrange(tester);
@@ -1997,6 +2048,58 @@ void main() {
           expect(find.textContaining('not a photo or video'), findsNothing);
         },
       );
+    });
+
+    group('what the platform cut and what could not be copied', () {
+      testWidgets(
+        'the sheet counts the platform\'s cut with the staging cap\'s',
+        (tester) async {
+          await arrange(tester);
+          await start(
+            tester,
+            armed: setup(bounds: const StagingBounds(maxItems: 3)),
+          );
+          bridge
+            ..items = 5
+            ..declared.addAll({0: 40, 1: 41, 2: 42, 3: 43, 4: 44})
+            ..active = const NativeShare(shareId: 1, itemCount: 5, leftOut: 20);
+          bridge.controller.add(ShareArrived(bridge.active!));
+          await until(tester, () => confirm.evaluate().isNotEmpty, 'the sheet');
+
+          expect(
+            find.text(
+              '22 more items are over the limit for one share and were left out.',
+            ),
+            findsOneWidget,
+          );
+        },
+      );
+
+      testWidgets('an item that could not be read or had no room is named', (
+        tester,
+      ) async {
+        await arrange(tester);
+        await start(tester, armed: setup());
+        bridge
+          ..names[1] = 'broken.jpg'
+          ..names[2] = 'huge.mov'
+          ..onCopy = (index, directory, name) async => switch (index) {
+            1 => const NativeUnreadable('denied'),
+            2 => const NativeBudgetStop('no_space'),
+            _ => null,
+          };
+
+        await openSheet(tester, items: 3);
+
+        expect(
+          find.text('1 item could not be read and was left out: broken.jpg'),
+          findsOneWidget,
+        );
+        expect(
+          find.text('Not enough space on this phone for 1 item: huge.mov'),
+          findsOneWidget,
+        );
+      });
     });
 
     group('items past the cap', () {

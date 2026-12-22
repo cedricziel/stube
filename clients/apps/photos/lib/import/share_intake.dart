@@ -420,10 +420,25 @@ final class ShareIntake {
         (call) => _copy(share.shareId, call),
       );
       if (staged is! Staged) return staged;
+      final names = {for (final item in items) item.id: item.displayName};
+      List<String> refusedFor(StagingRefusal reason) => [
+        for (final e in staged.result.refused.entries)
+          if (e.value == reason) names[e.key] ?? _unnamed,
+      ];
       return Staged(
         staged.share,
         unsupported: _named(infos, 'not_media'),
         unidentified: _named(infos, 'type_unknown'),
+        unreadable: [
+          ...refusedFor(StagingRefusal.unreadable),
+          // The intent alone refused these (no address, not a content address, no type). A
+          // repeated item is the same item, not a loss.
+          for (final r in share.refused)
+            if (r.reason != 'duplicate') _unnamed,
+        ],
+        noSpace: refusedFor(StagingRefusal.noSpace),
+        overSize: refusedFor(StagingRefusal.cap),
+        pastCap: share.leftOut,
       );
     } on PlatformCopyFailed {
       return const StageRefused(Ineligible.unavailable);
@@ -438,6 +453,8 @@ final class ShareIntake {
       await _quietly(() => bridge.finish(share.shareId));
     }
   }
+
+  static const _unnamed = 'Unnamed item';
 
   // The names of the items the platform left out for [reason], in the order of the share.
   static List<String> _named(List<NativeItemInfo> infos, String reason) => [

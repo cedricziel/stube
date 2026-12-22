@@ -89,6 +89,9 @@ void main() {
     List<ShareAccount> accounts = const [_anna],
     List<ShareItem>? items,
     List<String> leftOut = const [],
+    List<String> unreadable = const [],
+    List<String> noSpace = const [],
+    List<String> overSize = const [],
     int overCap = 0,
     bool networkAllowed = true,
     FutureOr<void> Function()? onDismiss,
@@ -105,6 +108,9 @@ void main() {
         albumsFor: (account) => albums[account.identity]!,
         items: items ?? [_item('a.jpg'), _item('b.jpg'), _item('c.mp4')],
         leftOut: leftOut,
+        unreadable: unreadable,
+        noSpace: noSpace,
+        overSize: overSize,
         overCap: overCap,
         networkAllowed: networkAllowed,
         initial: initial,
@@ -317,6 +323,37 @@ void main() {
         );
       },
     );
+
+    testWidgets('items_that_could_not_be_staged_are_said_apart', (
+      tester,
+    ) async {
+      await show(
+        tester,
+        sheet(
+          items: [_item('a.jpg')],
+          unreadable: const ['broken.jpg'],
+          noSpace: const ['huge.mov', 'long.mov'],
+          overSize: const ['big.mov'],
+        ),
+      );
+
+      expect(
+        find.text('1 item could not be read and was left out: broken.jpg'),
+        findsOneWidget,
+      );
+      expect(
+        find.text(
+          'Not enough space on this phone for 2 items: huge.mov, long.mov',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text(
+          '1 item is over the size limit for one share and was left out: big.mov',
+        ),
+        findsOneWidget,
+      );
+    });
 
     testWidgets('mixed_share_names_the_items_left_out', (tester) async {
       await show(

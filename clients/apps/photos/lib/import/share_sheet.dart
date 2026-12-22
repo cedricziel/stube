@@ -158,6 +158,9 @@ class ShareConfirmationSheet extends StatefulWidget {
     required this.onDismiss,
     this.leftOut = const [],
     this.unidentified = const [],
+    this.unreadable = const [],
+    this.noSpace = const [],
+    this.overSize = const [],
     this.overCap = 0,
     this.busy = false,
     this.problem,
@@ -181,6 +184,15 @@ class ShareConfirmationSheet extends StatefulWidget {
   /// The names of the shared items whose type the provider did not say: left out, and not called
   /// anything.
   final List<String> unidentified;
+
+  /// The names of the items that could not be read.
+  final List<String> unreadable;
+
+  /// The names of the items the phone had no room for.
+  final List<String> noSpace;
+
+  /// The names of the items one share has no room for in bytes.
+  final List<String> overSize;
 
   /// How many items past the cap of one share were not staged (the first items were); zero
   /// shows nothing. Apart from [leftOut], which names unsupported media.
@@ -445,6 +457,33 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
         padding: EdgeInsets.all(tokens.space4),
         child: StubeMessageBlock.info(message: _unidentifiedText),
       ),
+    if (widget.unreadable.isNotEmpty)
+      Padding(
+        padding: EdgeInsets.all(tokens.space4),
+        child: StubeMessageBlock.info(
+          message: _named(
+            widget.unreadable,
+            'could not be read and was left out',
+            'could not be read and were left out',
+          ),
+        ),
+      ),
+    if (widget.noSpace.isNotEmpty)
+      Padding(
+        padding: EdgeInsets.all(tokens.space4),
+        child: StubeMessageBlock.info(message: _noSpaceText),
+      ),
+    if (widget.overSize.isNotEmpty)
+      Padding(
+        padding: EdgeInsets.all(tokens.space4),
+        child: StubeMessageBlock.info(
+          message: _named(
+            widget.overSize,
+            'is over the size limit for one share and was left out',
+            'are over the size limit for one share and were left out',
+          ),
+        ),
+      ),
     if (widget.overCap > 0)
       Padding(
         padding: EdgeInsets.all(tokens.space4),
@@ -457,6 +496,20 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
     return n == 1
         ? '1 more item is over the limit for one share and was left out.'
         : '$n more items are over the limit for one share and were left out.';
+  }
+
+  static String _named(List<String> names, String one, String many) {
+    final list = names.join(', ');
+    return names.length == 1
+        ? '1 item $one: $list'
+        : '${names.length} items $many: $list';
+  }
+
+  String get _noSpaceText {
+    final names = widget.noSpace.join(', ');
+    return widget.noSpace.length == 1
+        ? 'Not enough space on this phone for 1 item: $names'
+        : 'Not enough space on this phone for ${widget.noSpace.length} items: $names';
   }
 
   String get _unidentifiedText {

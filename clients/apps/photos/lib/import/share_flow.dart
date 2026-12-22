@@ -345,7 +345,10 @@ final class ShareFlow {
       ],
       leftOut: outcome.unsupported,
       unidentified: outcome.unidentified,
-      overCap: staged.result.leftOut,
+      unreadable: outcome.unreadable,
+      noSpace: outcome.noSpace,
+      overSize: outcome.overSize,
+      overCap: staged.result.leftOut + outcome.pastCap,
       networkAllowed:
           now != null &&
           networkWait(now.network, cellularAllowed: false) == null,

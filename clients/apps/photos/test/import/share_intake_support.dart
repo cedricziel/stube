@@ -52,6 +52,9 @@ final class FakeBridge implements ShareIntakeBridge {
   final Map<int, String> leftOut = {};
   final Map<int, String> names = {};
 
+  /// The media type `describe` gives per index; default `image/jpeg`.
+  final Map<int, String> types = {};
+
   /// What `copyItem` writes per index; default the declared size.
   final Map<int, int> actual = {};
 
@@ -120,7 +123,7 @@ final class FakeBridge implements ShareIntakeBridge {
         NativeItemInfo(
           index: i,
           displayName: names[i] ?? 'IMG_$i.jpg',
-          mediaType: 'image/jpeg',
+          mediaType: types[i] ?? 'image/jpeg',
           size: declared[i] ?? 10,
           leftOut: leftOut[i],
         ),
