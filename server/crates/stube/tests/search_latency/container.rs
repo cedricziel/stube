@@ -167,7 +167,9 @@ impl Container {
 
 impl Drop for Container {
     fn drop(&mut self) {
-        let _ = self.docker.run(&args(&["rm", "--force", &self.id]));
+        let _ = self
+            .docker
+            .run(&args(&["rm", "--force", "--volumes", &self.id]));
     }
 }
 
@@ -240,7 +242,7 @@ mod tests {
             "{}",
             calls[0]
         );
-        assert_eq!(calls[1], format!("rm --force {ID}"));
+        assert_eq!(calls[1], format!("rm --force --volumes {ID}"));
         assert_eq!(calls.len(), 2, "no sweep, no other removal");
     }
 

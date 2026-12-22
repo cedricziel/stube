@@ -163,7 +163,7 @@ impl Drop for Cleanup {
             });
             if let Some(id) = container {
                 let _ = std::process::Command::new("docker")
-                    .args(["rm", "--force", &id])
+                    .args(["rm", "--force", "--volumes", &id])
                     .output();
             }
         });
@@ -196,7 +196,7 @@ async fn start_container() -> Result<(String, String), DbError> {
     let address = match docker(&["port", &id, "5432/tcp"]) {
         Ok(address) => address,
         Err(e) => {
-            let _ = docker(&["rm", "--force", &id]);
+            let _ = docker(&["rm", "--force", "--volumes", &id]);
             return Err(e);
         }
     };
@@ -215,7 +215,7 @@ async fn start_container() -> Result<(String, String), DbError> {
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
-    let _ = docker(&["rm", "--force", &id]);
+    let _ = docker(&["rm", "--force", "--volumes", &id]);
     Err(container_error("the test container did not become ready"))
 }
 

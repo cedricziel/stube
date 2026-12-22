@@ -121,6 +121,9 @@ final class NativeModuleMount extends ChangeNotifier {
   /// Why the destination is the browser landing, when [phase] is [NativeMountPhase.browser].
   String get notice => _notice;
 
+  /// The path a link asked for that the module hasn't taken, or empty.
+  String get pendingPath => _pendingPath ?? '';
+
   /// Whether the mount ended.
   bool get retired => _retired;
 
@@ -146,6 +149,7 @@ final class NativeModuleMount extends ChangeNotifier {
     final ctx = _ctx;
     if (ctx == null) {
       _pendingPath = path;
+      notifyListeners();
     } else {
       ctx.openRoute(path);
     }

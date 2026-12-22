@@ -697,7 +697,7 @@ pub(crate) mod tests {
                 .unwrap()
                 .iter()
                 .filter(|c| c[0] == "rm")
-                .map(|c| c[2].clone())
+                .map(|c| c[3].clone())
                 .collect()
         }
     }
