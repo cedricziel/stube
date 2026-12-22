@@ -399,6 +399,11 @@ class AccountSelection implements ImportGateLedger {
     if (recovery?.attemptId case final attemptId?) {
       signOutFences.putIfAbsent(recovery!.accountKey, () => attemptId);
     }
+    final signOutAttempts = _attempts(
+      decoded['signOutAttempts'],
+      fenced: signOutFences.values,
+    );
+    _separateFences(signOutFences, signOutAttempts, recovery);
     return _lastReadable = _current = Selection(
       account: _field(decoded['account'], 'selection_account_invalid', (v) {
         return v.trim().isNotEmpty;
@@ -419,11 +424,49 @@ class AccountSelection implements ImportGateLedger {
         'selection_revoked_invalid',
       ),
       signOutFences: signOutFences,
-      signOutAttempts: _attempts(
-        decoded['signOutAttempts'],
-        fenced: signOutFences.values,
-      ),
+      signOutAttempts: signOutAttempts,
     );
+  }
+
+  // An attempt id belongs to one account, and so does the fence that points at it: the ledger names
+  // an attempt by its id alone, so an id two accounts' fences share would let one account's entry
+  // or acknowledgement stand for the other's history. The app writes a fresh id per attempt, so
+  // only a file edited by hand or damaged shares one. The account the id already belongs to (the
+  // one an entry names, else the one whose recovery marker carries it, else the first by key) keeps
+  // it; every other account gets an id of its own, made up from the shared one and free of every
+  // id in use. The same file always reads the same.
+  void _separateFences(
+    Map<String, String> fences,
+    Map<String, SignOutAttempt> attempts,
+    SignOutRecovery? recovery,
+  ) {
+    final holders = <String, List<String>>{};
+    for (final e in fences.entries) {
+      (holders[e.value] ??= []).add(e.key);
+    }
+    final shared = holders.entries.where((e) => e.value.length > 1).toList()
+      ..sort((a, b) => a.key.compareTo(b.key));
+    if (shared.isEmpty) return;
+    _note('selection_sign_out_fences_shared');
+    final reserved = <String>{...attempts.keys, ...fences.values};
+    for (final MapEntry(key: id, value: accounts) in shared) {
+      accounts.sort();
+      final named = attempts[id]?.accountKey;
+      final owner = accounts.contains(named)
+          ? named
+          : recovery?.attemptId == id && accounts.contains(recovery!.accountKey)
+          ? recovery.accountKey
+          : accounts.first;
+      for (final account in accounts) {
+        if (account == owner) continue;
+        var name = 'fence-$id-$account';
+        for (var n = 2; reserved.contains(name); n++) {
+          name = 'fence-$id-$account#$n';
+        }
+        reserved.add(name);
+        fences[account] = name;
+      }
+    }
   }
 
   // The ledger of attempts. A value that cannot be read is never dropped: that would erase what
@@ -643,9 +686,9 @@ class AccountSelection implements ImportGateLedger {
     final intentFence = lastReadable?.signOutFences[accountKey];
     final observedRecovery = lastReadable?.signOutRecovery;
     // The authentication failures this sign-in follows: the ones recorded before it, never one
-    // that began after.
+    // that began after. A sign-in that read nothing observed none, so it releases none.
     final observedFailures = lastReadable == null
-        ? null
+        ? const <String>{}
         : _failuresOf(lastReadable.signOutAttempts, accountKey);
     var pendingReleaseNeeded = false;
     await _change(
@@ -1036,6 +1079,15 @@ class AccountSelection implements ImportGateLedger {
   Future<Set<String>> openEntries(String accountKey) async {
     final s = await load();
     if (!_loaded) throw const SelectionUnavailable();
+    return _openIds(s, accountKey);
+  }
+
+  // What is open for [accountKey] in [s]: the same answer for [openEntries] and [read]. A file
+  // that could not be read as a whole owes the wildcard entry to every account until it is written.
+  Set<String> _openIds(Selection s, String accountKey) {
+    if (_ledgerDamaged && !s.signOutAttempts.containsKey('damaged-ledger')) {
+      return {_damagedEntry.attemptId};
+    }
     return {
       for (final a in _attemptsOf(s, accountKey))
         if (a.concerns(accountKey) && !a.resolvedFor(accountKey)) a.attemptId,
@@ -1057,17 +1109,16 @@ class AccountSelection implements ImportGateLedger {
       // The file could not be read as a whole: what it owed is unknown, for every account.
       return ImportGateRead(
         hasData ? ImportGate.ambiguous : ImportGate.settle,
-        const {'damaged-ledger'},
+        _openIds(s, accountKey),
       );
     }
-    final attempts = _attemptsOf(s, accountKey);
-    final open = {
-      for (final a in attempts)
-        if (a.concerns(accountKey) && !a.resolvedFor(accountKey)) a.attemptId,
-    };
     return ImportGateRead(
-      evaluateImportGate(accountKey, attempts, hasData: hasData),
-      open,
+      evaluateImportGate(
+        accountKey,
+        _attemptsOf(s, accountKey),
+        hasData: hasData,
+      ),
+      _openIds(s, accountKey),
     );
   }
 
@@ -1144,23 +1195,19 @@ class AccountSelection implements ImportGateLedger {
         a.attemptId,
   };
 
-  // The failures a sign-in of [accountKey] releases: the open ones it observed ([observed]; every
-  // open one when null).
+  // The failures a sign-in of [accountKey] releases: the open ones it observed ([observed]).
   Set<String> _releasing(
     Map<String, SignOutAttempt> attempts,
     String accountKey,
-    Set<String>? observed,
-  ) {
-    final open = _failuresOf(attempts, accountKey);
-    return observed == null ? open : open.intersection(observed);
-  }
+    Set<String> observed,
+  ) => _failuresOf(attempts, accountKey).intersection(observed);
 
   /// A genuine new sign-in of [accountKey] releases the authentication failures it follows
-  /// ([observed]; every open one when null) and nothing else: an explicit cleanup stays owed.
+  /// ([observed]) and nothing else: an explicit cleanup stays owed.
   Map<String, SignOutAttempt> _released(
     Map<String, SignOutAttempt> attempts,
     String accountKey,
-    Set<String>? observed,
+    Set<String> observed,
   ) {
     final releasing = _releasing(attempts, accountKey, observed);
     if (releasing.isEmpty) return attempts;
