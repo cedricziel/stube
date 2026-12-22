@@ -1,5 +1,5 @@
 //! Removing a household's data of one module (core-foundation group 18, design D14):
-//! `DELETE /api/v1/household/modules/{id}/data` for owners, and the job `core.module-purge`
+//! `DELETE /api/v1/household/modules/{id}/data` for owners with `core:admin`, and the job `core.module-purge`
 //! that deletes and publishes `dev.stube.core.module.purged` in one transaction.
 
 use std::collections::BTreeSet;
@@ -350,6 +350,6 @@ fn route(handle: &ApiHandle) -> RouteSpec {
         delete(purge_route).layer(Extension(handle.clone())),
         operation,
     )
-    .with_meta(RouteMeta::rest(&Method::DELETE))
+    .with_meta(RouteMeta::rest(&Method::DELETE).with_extra_scope("core:admin"))
     .with_components(components)
 }

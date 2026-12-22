@@ -10691,7 +10691,8 @@
         "security": [
           {
             "oidc": [
-              "core:write"
+              "core:write",
+              "core:admin"
             ]
           }
         ],
