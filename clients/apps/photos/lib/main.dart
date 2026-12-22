@@ -1,6 +1,7 @@
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, visibleForTesting;
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/flutter.dart';
@@ -25,8 +26,14 @@ const _photosSupportedLocales = <Locale>[
 ];
 
 /// The Stube Photos app (mobile-apps design D1): backups from the device library and the household's photos.
-void main() {
-  runApp(StubeApp(shareImport: shareImportFor(defaultTargetPlatform)));
+void main() => startPhotos(defaultTargetPlatform, runApp);
+
+/// Starts the app on [platform], handing the root widget to [run]. The Flutter binding is made
+/// first: arming the share intake listens on a platform channel, which needs it.
+@visibleForTesting
+void startPhotos(TargetPlatform platform, void Function(Widget app) run) {
+  WidgetsFlutterBinding.ensureInitialized();
+  run(StubeApp(shareImport: shareImportFor(platform)));
 }
 
 /// The app's root, which owns the theme and the start.

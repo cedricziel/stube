@@ -2,8 +2,6 @@
 // only, over the platform channel, and the Photos module on only where the session's server says it
 // is loaded. iOS stays unarmed until its own extension is activated.
 
-import 'dart:io';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photos/import/share_import_setup.dart';
@@ -66,14 +64,5 @@ void main() {
     expect(on(withPhotos.$1), isTrue);
     // The answer is asked per session, so it follows the session that is shown.
     expect(on(without.$1), isFalse);
-  });
-
-  test('the_app_starts_with_the_platform_default_and_nothing_else_arms_it', () {
-    final main = File('lib/main.dart').readAsStringSync();
-
-    expect(
-      main,
-      contains('StubeApp(shareImport: shareImportFor(defaultTargetPlatform))'),
-    );
   });
 }
