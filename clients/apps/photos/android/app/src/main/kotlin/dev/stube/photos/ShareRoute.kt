@@ -34,4 +34,15 @@ class ShareRoute<T : ShareSink> {
         val target = attached.lastOrNull()
         if (target == null) held += intent else target.onIntent(intent)
     }
+
+    /**
+     * [call] on the newest attached engine: what the platform tells about the process's share (the
+     * one promoted when another ended) goes to the engine that is there to show it, not to the one
+     * that happened to end the old one. With none attached nothing is told: an engine that attaches
+     * asks for the share.
+     */
+    fun announce(call: (T) -> Unit) = synchronized(lock) {
+        attached.lastOrNull()?.let(call)
+        Unit
+    }
 }

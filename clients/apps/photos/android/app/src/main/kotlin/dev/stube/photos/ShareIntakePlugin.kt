@@ -47,6 +47,7 @@ class ShareIntakePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
             ContentResolverDescriber(app.contentResolver, app.packageName),
             { listOfNotNull(app.filesDir, app.cacheDir, app.externalCacheDir) },
             { method, args -> shareCalls.postLive { methods.invokeMethod(method, args) } },
+            promote = { told -> route.announce { it.announce(told) } },
         )
         shareChannel = share
         route.attach(share)
@@ -54,7 +55,10 @@ class ShareIntakePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         calls?.detach()
-        shareChannel?.let { route.detach(it) }
+        shareChannel?.let {
+            route.detach(it)
+            it.detach()
+        }
         channel?.setMethodCallHandler(null)
         channel = null
         calls = null

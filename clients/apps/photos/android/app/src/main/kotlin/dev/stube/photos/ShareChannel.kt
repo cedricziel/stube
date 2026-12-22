@@ -12,6 +12,7 @@ import java.io.File
  *   copyItem {shareId, index, directory, name, capRoom, spaceRoom, declaredSize}
  *                                        one item to `<directory>/<name>`; the URI is the intent's
  *   cancel / finish {shareId}            stop the copy / end the share and promote the next one
+ *   release {shareId}                    end the share unless another engine is copying it; says whether it did
  *
  * and, from this side, the pings `shareArrived`, `shareRefused` and `progress`.
  *
@@ -70,7 +71,25 @@ class ShareChannel(
     private val describeOpener: java.util.concurrent.Executor = ShareWorkers.describes,
     private val limits: SilenceLimits = SilenceLimits(),
     private val blocked: BlockedProviders = BlockedProviders.process,
+    /**
+     * Tells the process's engines of the share that was promoted when another ended: the route's
+     * newest engine, which may not be this one. Without one the share is told through [notify].
+     */
+    private val promote: ((Map<String, Any?>) -> Unit)? = null,
 ) : ShareSink {
+    // The shares this engine began to copy: they are its own until they end, and are cancelled when
+    // the engine goes away, since nobody is left to finish them (design A11).
+    private val copying = java.util.Collections.synchronizedSet(HashSet<Long>())
+
+    /** Another engine took the share that [promote] told of: it is told here, to the app. */
+    fun announce(share: Map<String, Any?>) = notify("shareArrived", share)
+
+    /** The engine is gone: what it was copying is stopped, so the engine that is left can end it. */
+    fun detach() {
+        val ids = synchronized(copying) { copying.toList().also { copying.clear() } }
+        ids.forEach { holder.cancel(it) }
+    }
+
     /**
      * A new intent arrived. A share is held (and announced if it became the active one) or refused
      * with a reason; an intent that is not a share (the launcher's) is ignored.
@@ -102,7 +121,10 @@ class ShareChannel(
     private fun dispatch(method: String, args: Map<String, Any?>): ChannelReply = when (method) {
         "activeShare" -> ChannelReply.Ok(holder.active?.let { shareMap(it) })
         "markEligible" -> withShare(args) { id ->
-            holder.markEligible(id)?.let { ChannelReply.Ok(it.size) } ?: ChannelReply.Error("not_active")
+            holder.markEligible(id)?.let {
+                copying += id
+                ChannelReply.Ok(it.size)
+            } ?: ChannelReply.Error("not_active")
         }
         "describe" -> withShare(args) { id -> describe(id) }
         "copyItem" -> copyItem(args)
@@ -110,10 +132,23 @@ class ShareChannel(
             if (holder.cancel(id)) ChannelReply.Ok(null) else ChannelReply.Error("unknown_share")
         }
         "finish" -> withShare(args) { id ->
-            holder.finish(id)?.let { notify("shareArrived", shareMap(it)) }
+            copying -= id
+            holder.finish(id)?.let(::promoted)
             ChannelReply.Ok(null)
         }
+        // Ends the share unless another engine is copying it; says whether it did.
+        "release" -> withShare(args) { id ->
+            val released = holder.release(id)
+            if (released.ended) copying -= id
+            released.promoted?.let(::promoted)
+            ChannelReply.Ok(released.ended)
+        }
         else -> ChannelReply.Error("unknown_method")
+    }
+
+    private fun promoted(share: HeldShare) {
+        val told = shareMap(share)
+        promote?.invoke(told) ?: notify("shareArrived", told)
     }
 
     private fun withShare(args: Map<String, Any?>, body: (Long) -> ChannelReply): ChannelReply {

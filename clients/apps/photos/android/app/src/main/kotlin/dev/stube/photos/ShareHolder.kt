@@ -191,6 +191,9 @@ class EligibilityPermit internal constructor(
     }
 }
 
+/** What [ShareHolder.release] did: whether the share ended, and the waiting one it promoted. */
+data class Release(val ended: Boolean, val promoted: HeldShare?)
+
 data class HeldShare(val id: Long, val parsed: ParsedShare)
 
 enum class HoldRefusal(val code: String) {
@@ -288,7 +291,20 @@ class ShareHolder(
      * promotes the oldest waiting one, which is returned; ending a waiting one removes it.
      */
     @Synchronized
-    fun finish(shareId: Long): HeldShare? {
+    fun finish(shareId: Long): HeldShare? = end(shareId).promoted
+
+    /**
+     * Ends [shareId] like [finish], unless a copy of it is running (it has its permit and was not
+     * cancelled): that share belongs to the engine that copies it, and an engine that only waited
+     * for it leaves it alone. A cancelled share, whose copy was stopped, is ended.
+     */
+    @Synchronized
+    fun release(shareId: Long): Release {
+        if (current?.id == shareId && permit != null && !cancelled) return Release(false, null)
+        return end(shareId)
+    }
+
+    private fun end(shareId: Long): Release {
         if (current?.id == shareId) {
             val ended = current!!
             permit?.revoke()
@@ -296,10 +312,10 @@ class ShareHolder(
             cancelled = false
             current = if (waiting.isEmpty()) null else waiting.removeAt(0)
             release(ended.parsed)
-            return current
+            return Release(true, current)
         }
         waiting.filter { it.id == shareId }.forEach { release(it.parsed) }
         waiting.removeAll { it.id == shareId }
-        return null
+        return Release(true, null)
     }
 }
