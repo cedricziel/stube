@@ -169,6 +169,7 @@ impl Loaded {
             subscriptions,
             kinds,
             schemas,
+            authz_http,
             ..
         } = self;
         let order = registry.resolve(&modules_config)?;
@@ -224,6 +225,11 @@ impl Loaded {
                 handlers.push((manifest.id, module, context));
             }
         }
+        // The module purge's cleanup on the default queue removes tuples through this.
+        authz_http.set(
+            stube_authz::http::Api::new(Arc::clone(&services.authz_engine))
+                .with_db(services.db.clone()),
+        );
         for (id, module, context) in handlers {
             module
                 .worker_context_ready(context)
@@ -824,6 +830,7 @@ pub(crate) fn core_module(
         .with_part("web", stube_web::manifest::contribute(manifest))
         .with_part("authz", stube_authz::builtins::contribute)
         .with_part("authz-http", stube_authz::http::contribute(authz_http))
+        .with_part("authz-purge", crate::authz_purge::contribute(authz_http))
         .with_part("blobs", stube_blobs::contribute(blobs_api, blobs_max))
         .with_part("jobs", stube_jobs::events::contribute)
         .with_part(

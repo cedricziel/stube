@@ -495,6 +495,75 @@ async fn remove_object_as(
     Ok(changed)
 }
 
+/// Removes up to `limit` tuples written at or before `before` that name a type of
+/// `module` as object or subject (D17), auditing each, and moves the ACL epoch. The links
+/// to the module's objects are revoked and the retained tuples of its removed objects
+/// dropped. Returns how many tuples it removed; zero means none are left.
+pub(crate) async fn purge_module(
+    tx: &mut HouseholdTx,
+    schema: &CompiledSchema,
+    module: &str,
+    before: OffsetDateTime,
+    limit: i64,
+) -> Result<u64, AuthzError> {
+    let household = tx.household();
+    lock_household(tx.conn(), household).await?;
+    sqlx::query(
+        "UPDATE core.share_links SET revoked_at = now() \
+          WHERE household_id = $1 AND starts_with(object_type, $2 || '/') \
+            AND created_at <= $3 AND revoked_at IS NULL",
+    )
+    .bind(household)
+    .bind(module)
+    .bind(before)
+    .execute(tx.conn())
+    .await
+    .map_err(internal)?;
+    sqlx::query(
+        "DELETE FROM core.authz_removed_tuples \
+          WHERE household_id = $1 AND removed_at <= $3 \
+            AND (starts_with(object_type, $2 || '/') OR starts_with(subject_type, $2 || '/'))",
+    )
+    .bind(household)
+    .bind(module)
+    .bind(before)
+    .execute(tx.conn())
+    .await
+    .map_err(internal)?;
+    let removed: Vec<TupleRow> = sqlx::query_as(
+        "DELETE FROM core.authz_tuples WHERE id IN ( \
+           SELECT id FROM core.authz_tuples \
+            WHERE household_id = $1 AND created_at <= $3 \
+              AND (starts_with(object_type, $2 || '/') OR starts_with(subject_type, $2 || '/')) \
+            LIMIT $4) \
+         RETURNING object_type, object_id, relation, subject_type, subject_id, \
+                   subject_relation, expires_at",
+    )
+    .bind(household)
+    .bind(module)
+    .bind(before)
+    .bind(limit)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(internal)?;
+    if removed.is_empty() {
+        return Ok(0);
+    }
+    let mut changed = Changed::default();
+    let keys: Vec<(TupleKey, Option<OffsetDateTime>)> = removed
+        .iter()
+        .map(|row| (row.key(), row.expires_at))
+        .collect();
+    for (key, _) in &keys {
+        changed.note(key);
+    }
+    audit_removed(tx.conn(), household, &AuditActor::system(module), &keys).await?;
+    bump(tx.conn(), schema, household, &changed).await?;
+    // The module's types may be undeclared here, so their visibility is unknown.
+    bump_epoch(tx.conn(), household).await?;
+    Ok(keys.len() as u64)
+}
+
 /// A stored tuple as `DELETE … RETURNING` yields it.
 #[derive(sqlx::FromRow)]
 struct TupleRow {
