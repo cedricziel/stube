@@ -68,12 +68,12 @@ class ShareChannel(
     private val roots: () -> List<File>,
     private val notify: (method: String, args: Map<String, Any?>) -> Unit,
     private val describeOpener: java.util.concurrent.Executor = ShareWorkers.describes,
-) {
+) : ShareSink {
     /**
      * A new intent arrived. A share is held (and announced if it became the active one) or refused
      * with a reason; an intent that is not a share (the launcher's) is ignored.
      */
-    fun onIntent(intent: IntentSnapshot) {
+    override fun onIntent(intent: IntentSnapshot) {
         val parsed = ShareIntake.parse(intent)
         if (parsed.refusal == ShareRefusal.UnsupportedAction) return
         parsed.refusal?.let {

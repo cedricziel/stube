@@ -43,22 +43,18 @@ class ShareIntakePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         calls = shareCalls
         val share = ShareChannel(
             holder,
-            { ShareCopy(GuardedProvider(ContentResolverProvider(app.contentResolver), app.packageName), mediaLocationGranted(app)) },
-            ContentResolverDescriber(app.contentResolver),
+            { ShareCopy(GuardedProvider(ContentResolverProvider(app.contentResolver, app.packageName), app.packageName), mediaLocationGranted(app)) },
+            ContentResolverDescriber(app.contentResolver, app.packageName),
             { listOfNotNull(app.filesDir, app.cacheDir, app.externalCacheDir) },
             { method, args -> shareCalls.postLive { methods.invokeMethod(method, args) } },
         )
         shareChannel = share
-        synchronized(lock) {
-            live = share
-            backlog.forEach { share.onIntent(it) }
-            backlog.clear()
-        }
+        route.attach(share)
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         calls?.detach()
-        synchronized(lock) { if (live === shareChannel) live = null }
+        shareChannel?.let { route.detach(it) }
         channel?.setMethodCallHandler(null)
         channel = null
         calls = null
@@ -89,9 +85,8 @@ class ShareIntakePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     companion object {
         const val CHANNEL = "dev.stube.photos/share_intake"
 
-        private val lock = Any()
-        private val backlog = ArrayList<IntentSnapshot>()
-        private var live: ShareChannel? = null
+        /** The engines attached to the process, and the shares held while there is none. */
+        private val route = ShareRoute<ShareChannel>()
 
         /** The share the process holds; it outlives an engine. */
         private val holder = ShareHolder(grants = CountedGrants(ProcessGrants))
@@ -105,10 +100,7 @@ class ShareIntakePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         fun deliver(intent: Intent?, ownPackage: String): Boolean {
             val snapshot = IntentReader.snapshot(intent ?: return false)?.copy(ownPackage = ownPackage) ?: return false
             holder.take(ShareIntake.parse(snapshot))
-            synchronized(lock) {
-                val target = live
-                if (target == null) backlog += snapshot else target.onIntent(snapshot)
-            }
+            route.deliver(snapshot)
             return true
         }
     }
@@ -153,18 +145,22 @@ private class AndroidIntentSource(private val intent: Intent) : IntentSource {
 }
 
 /** Opens shared content; `setRequireOriginal` only for a MediaStore URI under a held location grant. */
-class ContentResolverProvider(private val resolver: ContentResolver) : ShareProvider {
+class ContentResolverProvider(private val resolver: ContentResolver, private val ownPackage: String) : ShareProvider {
     override fun open(uri: String, requireOriginal: Boolean): InputStream {
         var target = Uri.parse(uri)
+        // The authority as Android reads it, which is the one the provider is looked up by.
+        if (ShareIntake.isOwnAuthority(target.authority, ownPackage)) throw FileNotFoundException()
         if (requireOriginal && Build.VERSION.SDK_INT >= 29) target = MediaStore.setRequireOriginal(target)
         return resolver.openInputStream(target) ?: throw FileNotFoundException()
     }
 }
 
 /** The provider's display name, size and type of an item; null when it will not say any of them. */
-class ContentResolverDescriber(private val resolver: ContentResolver) : ShareDescriber {
+class ContentResolverDescriber(private val resolver: ContentResolver, private val ownPackage: String) : ShareDescriber {
     override fun describe(uri: String): ItemMetadata? {
         val target = Uri.parse(uri)
+        // An address of the app's own providers is never asked about (see GuardedProvider).
+        if (ShareIntake.isOwnAuthority(target.authority, ownPackage)) return null
         // Only an item that declared no type uses the type (the channel decides); each question may
         // fail on its own, and a refusal is no answer.
         return ItemDescription.of(
