@@ -20,6 +20,7 @@ use stube_sdk::openapi::openapi::request_body::RequestBody;
 use stube_sdk::openapi::openapi::{
     Components, Content, Ref, RefOr, Required, Response as ApiResponse,
 };
+use stube_sdk::scope::Actor;
 use stube_sdk::{
     BlobHash, ChangeKind, CoreProblem, FieldError, GlobalId, Grant, HouseholdTx, ModuleCtx,
     Principal, Problem, RouteSpec, TxScope,
@@ -718,15 +719,16 @@ pub async fn step(
     let mut batch = CopyBatchContext { scope, space };
     for batch_row in &rows {
         let name = Name::parse(&batch_row.source.name, "/name")?;
-        let id = copy_node_scoped(
-            ctx,
-            &mut tx,
-            &mut batch,
-            batch_row.destination_parent,
-            &batch_row.source,
-            &name,
-        )
-        .await?;
+        let parent = batch_row.destination_parent;
+        let source = &batch_row.source;
+        // The job may only use the scoped writes, and a WebDAV request, which copies
+        // the batches itself, only the principal's.
+        let id = match scope.actor() {
+            Actor::Principal(principal) => {
+                copy_node(ctx, &mut tx, principal, space, parent, source, &name).await?
+            }
+            _ => copy_node_scoped(ctx, &mut tx, &mut batch, parent, source, &name).await?,
+        };
         sqlx::query(
             "UPDATE m_files.copy_nodes SET target_id = $3 WHERE household_id = core.current_household() \
              AND target_root = $1 AND source_id = $2 AND target_id IS NULL",

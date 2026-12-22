@@ -479,6 +479,92 @@ async fn foreign_destination_is_502() {
     assert_eq!(world.children(world.root).await.len(), 1);
 }
 
+/// More nodes than one batch: the request copies them batch by batch itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn copy_of_more_than_one_batch_copies_every_node() {
+    let world = World::new(None).await;
+    let (space, _) = common::home(&world.ctx, &world.owner).await;
+    let mut tx = common::begin(world.db.db(), world.household).await;
+    let source = common::linked_folder(&mut tx, &world.owner, space, world.root, "large").await;
+    let children: Vec<(Uuid,)> = sqlx::query_as(
+        "INSERT INTO m_files.nodes (id, household_id, kind, space_id, parent_id, name, name_key, origin) \
+         SELECT gen_random_uuid(), core.current_household(), 'folder', space_id, $1, \
+                'child-' || n::text, 'child-' || n::text, 'managed' \
+         FROM m_files.nodes, generate_series(1, 501) n WHERE id = $1 RETURNING id",
+    )
+    .bind(source)
+    .fetch_all(tx.conn())
+    .await
+    .unwrap();
+    let parents = children.into_iter().map(|(id,)| {
+        (
+            ObjectRef::new("files/folder", id),
+            "parent",
+            SubjectRef::new("files/folder", source),
+        )
+    });
+    common::grant(&mut tx, &world.owner, parents.collect()).await;
+    tx.commit().await.unwrap();
+    let (status, _, body) = common::send(
+        world.app(),
+        Method::PUT,
+        "/dav/files/home/large/note.txt",
+        OWNER,
+        &[("content-type", "text/plain")],
+        Some(b"hello WebDAV"),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+
+    let (status, _, response) = common::send(
+        world.app(),
+        Method::from_bytes(b"COPY").unwrap(),
+        "/dav/files/home/large/",
+        OWNER,
+        &[
+            ("host", "files.test"),
+            ("destination", "http://files.test/dav/files/home/copied/"),
+        ],
+        None,
+    )
+    .await;
+
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "{}",
+        String::from_utf8_lossy(&response)
+    );
+    let (status, _, content) = common::send(
+        world.app(),
+        Method::GET,
+        "/dav/files/home/copied/note.txt",
+        OWNER,
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(&content[..], b"hello WebDAV");
+    let mut tx = common::begin(world.db.db(), world.household).await;
+    let copied: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM m_files.nodes c JOIN m_files.nodes f \
+           ON (c.household_id, c.parent_id) = (f.household_id, f.id) \
+         WHERE f.parent_id = $1 AND f.name = 'copied'",
+    )
+    .bind(world.root)
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(copied, 502);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn copy_over_10000_nodes_is_refused_before_copying() {
     let world = World::new(None).await;
