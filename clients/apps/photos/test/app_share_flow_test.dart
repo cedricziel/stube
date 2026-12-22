@@ -32,6 +32,7 @@ import 'package:photos/photos_library_navigation.dart';
 import 'package:stube_core/stube_core.dart';
 
 import 'import/composition_support.dart' show CompositionWire, Req;
+import 'import/other_engine_support.dart';
 import 'import/share_intake_support.dart' show FakeBridge;
 import 'support/app_fixture.dart';
 
@@ -136,28 +137,32 @@ void main() {
     return bindingGone ? null : boundStamp(s);
   }
 
-  ShareImportSetup setup({StagingBounds bounds = const StagingBounds()}) =>
-      ShareImportSetup(
-        bridge: bridge,
-        bounds: bounds,
-        photosModuleOn: (_) => photosOn,
-        conditions: () async => conditions,
-        freeSpace: (_) async => freeSpace,
-        openWriter: (executor, scope, {conditions}) async {
-          opening = true;
-          await holdOpen?.future;
-          final q = await ImportQueue.open(
-            executor,
-            scope,
-            conditions: conditions,
-          );
-          queues.add(q);
-          return q;
-        },
-        watchEvery: const Duration(milliseconds: 10),
-        stopWait: const Duration(milliseconds: 200),
-        newBatchId: () => 'b1',
-      );
+  ShareImportSetup setup({
+    StagingBounds bounds = const StagingBounds(),
+    int holdRetries = 5,
+    int resumeRetries = 12,
+    Duration resumeEvery = const Duration(seconds: 5),
+  }) => ShareImportSetup(
+    bridge: bridge,
+    bounds: bounds,
+    photosModuleOn: (_) => photosOn,
+    conditions: () async => conditions,
+    freeSpace: (_) async => freeSpace,
+    openWriter: (executor, scope, {conditions}) async {
+      opening = true;
+      await holdOpen?.future;
+      final q = await ImportQueue.open(executor, scope, conditions: conditions);
+      queues.add(q);
+      return q;
+    },
+    watchEvery: const Duration(milliseconds: 10),
+    stopWait: const Duration(milliseconds: 200),
+    newBatchId: () => 'b1',
+    holdEvery: const Duration(milliseconds: 100),
+    holdRetries: holdRetries,
+    resumeEvery: resumeEvery,
+    resumeRetries: resumeRetries,
+  );
 
   Widget app({ShareImportSetup? shareImport}) => StubeApp(
     httpClient: _Net(wire),
@@ -554,6 +559,235 @@ void main() {
     });
   });
 
+  group('another engine of the app owns the account', () {
+    const waiting =
+        'Photos is busy with this account. The shared items are waiting.';
+    const gaveUp =
+        'Photos is still busy with this account. Nothing was sent. Share the '
+        'items again in a moment.';
+    late OtherEngine other;
+
+    Future<void> otherOwns(WidgetTester tester) async {
+      other = (await tester.runAsync(OtherEngine.start))!;
+      addTearDown(() => tester.runAsync(other.kill));
+      expect(
+        await tester.runAsync(() => other.call('acquire', durableOf(alex))),
+        'acquired',
+      );
+    }
+
+    testWidgets(
+      'a share is held and told about, and is taken once the other engine lets go',
+      (tester) async {
+        await arrange(tester);
+        await start(tester, armed: setup());
+        await otherOwns(tester);
+
+        arrive(2);
+        await until(
+          tester,
+          () => find.text(waiting).evaluate().isNotEmpty,
+          'the person to be told the share is waiting',
+        );
+
+        expect(bridge.log, isNot(contains('finish')), reason: 'still held');
+        expect(bridge.log, isNot(contains('markEligible')));
+        expect(bridge.providerCalls, 0);
+        expect(queues, isEmpty);
+        expect(sent(), isEmpty);
+
+        await tester.runAsync(() => other.call('release', durableOf(alex)));
+        await until(
+          tester,
+          () => confirm.evaluate().isNotEmpty,
+          'the sheet once the account is free',
+        );
+
+        expect(find.text('IMG_0.jpg'), findsOneWidget);
+        expect(sent(), isEmpty);
+      },
+    );
+
+    Future<void> switchToBea(WidgetTester tester) async {
+      await tester.tap(find.byTooltip('Account'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Bea on $_secondServer'));
+      await until(
+        tester,
+        () => find.text('Library for Bea').evaluate().isNotEmpty,
+        'the other account to show',
+      );
+    }
+
+    const changed = 'The account changed, so the shared items were not added.';
+
+    testWidgets(
+      'a share waiting for one account is ended, not offered to the account the app switches to',
+      (tester) async {
+        await arrange(tester);
+        await start(tester, armed: setup(holdRetries: 40));
+        await otherOwns(tester);
+
+        arrive(2);
+        await until(
+          tester,
+          () => find.text(waiting).evaluate().isNotEmpty,
+          'the share to be waiting',
+        );
+        await switchToBea(tester);
+        await until(
+          tester,
+          () => bridge.log.contains('finish'),
+          'the share to be ended',
+        );
+        await until(
+          tester,
+          () => find.text(changed).evaluate().isNotEmpty,
+          'the account-changed words',
+          timeout: const Duration(seconds: 20),
+        );
+        await elapse(tester);
+
+        expect(bridge.log.where((c) => c == 'finish'), hasLength(1));
+        expect(confirm, findsNothing, reason: 'no sheet opens for Bea');
+        expect(bridge.log, isNot(contains('markEligible')));
+        expect(bridge.providerCalls, 0);
+        expect(queueOf(bea).existsSync(), isFalse);
+        expect(stagingOf(bea).existsSync(), isFalse);
+        expect(sent(), isEmpty);
+      },
+    );
+
+    testWidgets(
+      'a share waiting for an account whose binding is lost is ended, even when a poll came meanwhile',
+      (tester) async {
+        await arrange(tester);
+        await start(tester, armed: setup(holdRetries: 40));
+        await otherOwns(tester);
+
+        arrive(2);
+        await until(
+          tester,
+          () => find.text(waiting).evaluate().isNotEmpty,
+          'the share to be waiting',
+        );
+        // The same account loses the household it was bound to, and the app asks the platform
+        // again (a return to the front polls).
+        injectedHousehold = 'stube:identity:household:h2';
+        generation++;
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await until(
+          tester,
+          () => bridge.log.contains('finish'),
+          'the share to be ended',
+        );
+        await until(
+          tester,
+          () => find.text(changed).evaluate().isNotEmpty,
+          'the account-changed words',
+          timeout: const Duration(seconds: 20),
+        );
+        await elapse(tester);
+
+        expect(bridge.log.where((c) => c == 'finish'), hasLength(1));
+        expect(confirm, findsNothing);
+        expect(bridge.log, isNot(contains('markEligible')));
+        expect(bridge.providerCalls, 0);
+        expect(queueOf(alex).existsSync(), isFalse);
+        expect(stagingOf(alex).existsSync(), isFalse);
+        expect(sent(), isEmpty);
+      },
+    );
+
+    testWidgets(
+      'a new share that arrives while the account switches is taken for the new account',
+      (tester) async {
+        await arrange(tester);
+        await start(tester, armed: setup(holdRetries: 40));
+        await otherOwns(tester);
+
+        arrive(2);
+        await until(
+          tester,
+          () => find.text(waiting).evaluate().isNotEmpty,
+          'the share to be waiting',
+        );
+        // The platform now holds a newer share behind the old one: finishing the old one hands
+        // it over. (The fake does not check ids on finish; the real intake does.)
+        bridge
+          ..items = 1
+          ..declared[0] = 40
+          ..waiting.add(const NativeShare(shareId: 2, itemCount: 1));
+        bridge.controller.add(
+          const ShareArrived(NativeShare(shareId: 2, itemCount: 1)),
+        );
+        await switchToBea(tester);
+        await until(
+          tester,
+          () => confirm.evaluate().isNotEmpty,
+          'the sheet for the newer share',
+          timeout: const Duration(seconds: 20),
+        );
+
+        await until(
+          tester,
+          () => find.text(changed).evaluate().isNotEmpty,
+          'the old share to be ended with the account-changed words',
+          timeout: const Duration(seconds: 20),
+        );
+
+        // The old share (ended as moved) and the new one (finished by its own staging).
+        expect(bridge.log.where((c) => c == 'finish'), hasLength(2));
+        expect(find.text('IMG_0.jpg'), findsOneWidget);
+        expect(
+          find.text('IMG_1.jpg'),
+          findsNothing,
+          reason: 'the old share is gone',
+        );
+        expect(queueOf(bea).existsSync(), isTrue);
+        expect(queueOf(alex).existsSync(), isFalse);
+        expect(queues.single.scope, scopeOf(bea));
+      },
+    );
+
+    testWidgets(
+      'a share the other engine never lets go of is ended with words, once',
+      (tester) async {
+        await arrange(tester);
+        await start(tester, armed: setup(holdRetries: 2));
+        await otherOwns(tester);
+        Set<String> filesOnPhone() => {
+          for (final e in phone.root.listSync(recursive: true))
+            if (e is File) e.path,
+        };
+        final before = filesOnPhone();
+
+        arrive(2);
+        await until(
+          tester,
+          () => bridge.log.contains('finish'),
+          'the share to be ended',
+        );
+        await until(
+          tester,
+          () => find.text(gaveUp).evaluate().isNotEmpty,
+          'the share to be ended with words',
+          timeout: const Duration(seconds: 20),
+        );
+
+        expect(bridge.log.where((c) => c == 'finish'), hasLength(1));
+        expect(bridge.log, isNot(contains('markEligible')));
+        expect(bridge.providerCalls, 0);
+        expect(confirm, findsNothing);
+        expect(queues, isEmpty);
+        expect(sent(), isEmpty);
+        expect(filesOnPhone(), before, reason: 'nothing was made or deleted');
+      },
+    );
+  });
+
   group('isolation', () {
     testWidgets(
       'a binding that goes (sign-out, revoked token) under an open sheet dismisses it and sends nothing',
@@ -895,6 +1129,158 @@ void main() {
         expect(confirm, findsNothing, reason: 'no share was announced');
       },
     );
+
+    group('while another engine owns the account', () {
+      late OtherEngine other;
+
+      Future<void> otherOwns(WidgetTester tester) async {
+        other = (await tester.runAsync(OtherEngine.start))!;
+        addTearDown(() => tester.runAsync(other.kill));
+        expect(
+          await tester.runAsync(() => other.call('acquire', durableOf(alex))),
+          'acquired',
+        );
+      }
+
+      Future<void> lets(WidgetTester tester) =>
+          tester.runAsync(() => other.call('release', durableOf(alex)))
+              as Future<void>;
+
+      // The resume asks again every 50 ms for [retries] tries.
+      ShareImportSetup resuming({int retries = 12}) => setup(
+        resumeEvery: const Duration(milliseconds: 50),
+        resumeRetries: retries,
+      );
+
+      // Several intervals of the retry, and then some.
+      Future<void> pastIntervals(WidgetTester tester, [int rounds = 4]) async {
+        for (var i = 0; i < rounds; i++) {
+          await elapse(tester);
+        }
+      }
+
+      testWidgets(
+        'confirmed work is taken up once the other engine lets go, with no new share',
+        (tester) async {
+          await arrange(tester);
+          await confirmedByAnEarlierRun(tester);
+          bridge.active = null;
+          await otherOwns(tester);
+
+          // A budget the waiting below does not use up.
+          await start(tester, armed: resuming(retries: 400));
+          await elapse(tester);
+          expect(
+            wire.log,
+            isEmpty,
+            reason: 'the other engine owns the account',
+          );
+          expect(queues, isEmpty);
+
+          await lets(tester);
+          await until(
+            tester,
+            () => wire.where('POST', '/api/files/v1/files').isNotEmpty,
+            'the confirmed work to be linked',
+          );
+          await elapse(tester);
+
+          expect(wire.where('POST', '/api/files/v1/files'), hasLength(1));
+          expect(wire.upload.uploadCount, 1);
+          expect(confirm, findsNothing, reason: 'no share was announced');
+        },
+      );
+
+      testWidgets(
+        'giving up is not final: returning to the front tries again, and many returns run one resume',
+        (tester) async {
+          await arrange(tester);
+          await confirmedByAnEarlierRun(tester);
+          bridge.active = null;
+          await otherOwns(tester);
+
+          await start(tester, armed: resuming(retries: 2));
+          // Far past the whole budget (2 tries, 50 ms apart) with the other engine still owning
+          // the account: the resume has given up.
+          await pastIntervals(tester);
+          await lets(tester);
+          // Past several more intervals: a loop still running would have taken the work by now.
+          await pastIntervals(tester);
+          expect(
+            wire.log,
+            isEmpty,
+            reason: 'it gave up; nothing came by itself',
+          );
+          expect(queues, isEmpty);
+
+          for (var i = 0; i < 3; i++) {
+            tester.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.resumed,
+            );
+          }
+          await until(
+            tester,
+            () => wire.where('POST', '/api/files/v1/files').isNotEmpty,
+            'the confirmed work to be linked after a return to the front',
+          );
+          await elapse(tester);
+
+          expect(wire.where('POST', '/api/files/v1/files'), hasLength(1));
+          expect(wire.upload.uploadCount, 1);
+          expect(queues, hasLength(1), reason: 'one import, one queue');
+        },
+      );
+
+      testWidgets('no resume is left running once the app went', (
+        tester,
+      ) async {
+        await arrange(tester);
+        await confirmedByAnEarlierRun(tester);
+        bridge.active = null;
+        await otherOwns(tester);
+        await start(tester, armed: resuming(retries: 400));
+        await elapse(tester);
+
+        await tester.pumpWidget(const SizedBox());
+        await elapse(tester);
+        await lets(tester);
+        await pastIntervals(tester);
+
+        expect(queues, isEmpty, reason: 'nothing opened after the app went');
+        expect(wire.log, isEmpty);
+      });
+
+      testWidgets(
+        'no resume is left running once the session ended with the app still running',
+        (tester) async {
+          await arrange(tester);
+          await confirmedByAnEarlierRun(tester);
+          bridge.active = null;
+          await otherOwns(tester);
+          await start(tester, armed: resuming(retries: 400));
+          await elapse(tester);
+
+          // The person moves to the other account while a retry is pending.
+          await tester.tap(find.byTooltip('Account'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Bea on $_secondServer'));
+          await until(
+            tester,
+            () => find.text('Library for Bea').evaluate().isNotEmpty,
+            'the other account to show',
+          );
+          await lets(tester);
+          await pastIntervals(tester);
+
+          expect(
+            queues,
+            isEmpty,
+            reason: 'nothing opened for the account left',
+          );
+          expect(wire.log, isEmpty, reason: 'nothing was sent');
+        },
+      );
+    });
 
     testWidgets('does not make a queue for an account that never shared', (
       tester,

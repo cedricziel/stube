@@ -467,7 +467,7 @@ candidate list; no column, index or backfill.
 
 ### D11. SDK versioning and WIT
 
-Additive, not breaking:
+Additive, not breaking. The version numbers below are out of date: take the next free minor of each contract on `main` when this lands.
 
 - `stube-sdk`: new `commands` module, `Command` contribution kind, validator. The module
   contract goes from 1.1.0 to **1.2.0** (minor); a module that does not contribute commands is

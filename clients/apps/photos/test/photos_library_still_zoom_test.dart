@@ -29,6 +29,20 @@ class _Client extends Fake implements OwnerAlbumContentsClient {
   final Uint8List photo;
   final requests = <String>[];
 
+  /// What the original answers; none by default, so asking for it fails the test.
+  Future<Stream<List<int>>> Function()? original;
+
+  @override
+  Future<Stream<List<int>>> getAssetOriginal({
+    required String assetId,
+    bool Function()? canSendRequest,
+    bool Function()? isFresh,
+    ThumbnailTransfer? transfer,
+  }) {
+    requests.add('$assetId original');
+    return original!();
+  }
+
   @override
   bool get endSessionOnAuthenticationFailure => false;
 
@@ -55,6 +69,9 @@ class _Host {
   final at = ValueNotifier<int>(1);
   final ownership = ValueNotifier<int>(0);
   var sessionActive = true;
+  var denied = 0;
+  var now = DateTime(2026, 4, 5);
+  DateTime? retryAfter;
 
   static Future<_Host> open(WidgetTester tester, {bool lone = false}) async {
     PaintingBinding.instance.imageCache
@@ -95,10 +112,11 @@ class _Host {
                   ownershipChanges: host.ownership,
                   createClient: ({required session, required isCurrent}) =>
                       host.client,
-                  onAssetDenied: () {},
+                  onAssetDenied: () => host.denied++,
                   onReauthenticationRequired: () {},
-                  retryDeadline: () => null,
-                  onRetryAfter: (_) {},
+                  now: () => host.now,
+                  retryDeadline: () => host.retryAfter,
+                  onRetryAfter: (until) => host.retryAfter = until,
                   order: lone
                       ? null
                       : PhotosLibraryStillOrder(host.stills, host.stills[i]),
@@ -140,7 +158,9 @@ class _Host {
   Finder get surface =>
       find.byKey(const ValueKey('photos-library-still-zoom-surface'));
   Finder get reset => find.byKey(const ValueKey('photos-library-still-reset'));
-  Finder get image => find.byType(Image);
+  Finder get image => find.byType(Image).first;
+  Finder get original =>
+      find.byKey(const ValueKey('photos-library-still-original'));
   Finder get next => find.byKey(const ValueKey('photos-library-still-next'));
   Finder get previous =>
       find.byKey(const ValueKey('photos-library-still-previous'));
@@ -367,16 +387,175 @@ void main() {
     expect(host.client.requests, hasLength(1));
   });
 
-  testWidgets('photos_library_still_zoom_is_capped_at_2x', (tester) async {
+  testWidgets('photos_library_still_zoom_is_capped_at_5x', (tester) async {
     final host = await _Host.open(tester);
+    host.client.original = () async => Stream.value(host.client.photo);
     await host.show();
     expect(host.scale, 1);
     await host.pinch(from: 40, to: 20);
     expect(host.scale, 1, reason: 'a pinch in at 1x never goes below 1x');
-    await host.pinch(from: 20, to: 150);
-    expect(host.scale, 2, reason: 'a pinch of 7.5x is clamped to 2x');
-    await host.pinch(from: 150, to: 5);
+    await host.pinch(from: 20, to: 300);
+    expect(host.scale, 5, reason: 'a wider pinch is clamped to 5x');
+    await host.pinch(from: 300, to: 5);
     expect(host.scale, 1, reason: 'a pinch in never goes below 1x');
+  });
+
+  /// Lets a real decode finish and its frame show.
+  Future<void> decode(WidgetTester tester) async {
+    for (var i = 0; i < 10; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+    }
+  }
+
+  testWidgets('zoom_past_2x_loads_original', (tester) async {
+    final host = await _Host.open(tester);
+    final answer = Completer<Stream<List<int>>>();
+    host.client.original = () => answer.future;
+    await host.show();
+    final asset = host.stills[1].id;
+    await host.pinch(from: 20, to: 130);
+    expect(host.client.requests.last, '$asset original');
+    expect(find.text('Loading full detail…'), findsOneWidget);
+    final before = tester.getRect(host.image);
+
+    answer.complete(Stream.value(host.client.photo));
+    await decode(tester);
+    expect(host.original, findsOneWidget);
+    expect(tester.getRect(host.original), before, reason: 'nothing moves');
+    expect(
+      host.scale,
+      closeTo(before.width / tester.getSize(host.surface).width, .01),
+    );
+    expect(find.text('Loading full detail…'), findsNothing);
+
+    await host.doubleTap();
+    await host.pinch(from: 20, to: 130);
+    expect(
+      host.client.requests.where((request) => request.endsWith('original')),
+      hasLength(1),
+      reason: 'a loaded original is not read again',
+    );
+    await tester.tap(host.next);
+    await tester.pump();
+    expect(host.original, findsNothing, reason: 'it leaves with its photo');
+  });
+
+  testWidgets('original_that_fails_keeps_the_preview_and_can_be_asked_again', (
+    tester,
+  ) async {
+    final host = await _Host.open(tester);
+    host.client.original = () async => throw Exception('connection lost');
+    await host.show();
+    await host.pinch(from: 20, to: 130);
+    await tester.pump();
+    expect(find.text('Couldn’t load full detail'), findsOneWidget);
+    expect(host.image, findsOneWidget);
+
+    await host.doubleTap();
+    host.client.original = () async => Stream.value(host.client.photo);
+    await host.pinch(from: 20, to: 130);
+    await decode(tester);
+    expect(host.original, findsOneWidget);
+  });
+
+  testWidgets('original_waits_out_a_rate_limit', (tester) async {
+    final host = await _Host.open(tester);
+    host.client.original = () async => throw const StubeProblem(
+      type: 'urn:stube:problem:rate-limited',
+      title: 'Too many requests',
+      status: 429,
+      retryAfter: Duration(minutes: 1),
+    );
+    await host.show();
+    await host.pinch(from: 20, to: 130);
+    await tester.pump();
+    host.client.original = () async => Stream.value(host.client.photo);
+    await host.doubleTap();
+    await host.pinch(from: 20, to: 130);
+    await tester.pump();
+    expect(host.client.requests, hasLength(2), reason: 'the wait still runs');
+    expect(find.text('Couldn’t load full detail'), findsOneWidget);
+    expect(host.image, findsOneWidget);
+
+    host.now = host.now.add(const Duration(minutes: 1));
+    await host.doubleTap();
+    await host.pinch(from: 20, to: 130);
+    await decode(tester);
+    expect(host.original, findsOneWidget);
+  });
+
+  testWidgets('original_this_phone_cannot_decode_keeps_the_preview', (
+    tester,
+  ) async {
+    final host = await _Host.open(tester);
+    host.client.original = () async => Stream.value([1, 2, 3]);
+    await host.show();
+    await host.pinch(from: 20, to: 130);
+    await decode(tester);
+    expect(
+      find.text('Full detail isn’t available for this photo'),
+      findsOneWidget,
+    );
+    expect(find.text('Could not display preview'), findsNothing);
+    await host.doubleTap();
+    await host.pinch(from: 20, to: 130);
+    expect(host.client.requests, hasLength(2), reason: 'asked for once');
+  });
+
+  testWidgets('original_denied_retires_the_photo', (tester) async {
+    final host = await _Host.open(tester);
+    host.client.original = () async => throw const StubeProblem(
+      type: 'urn:stube:problem:forbidden',
+      title: 'No access',
+      status: 403,
+    );
+    await host.show();
+    await host.pinch(from: 20, to: 130);
+    await tester.pump();
+    expect(host.denied, 1);
+    await tester.pumpAndSettle();
+    expect(find.byType(Image), findsNothing);
+    expect(find.text('Library'), findsOneWidget);
+  });
+
+  testWidgets('original_is_dropped_when_access_ends', (tester) async {
+    final host = await _Host.open(tester);
+    host.client.original = () async => Stream.value(host.client.photo);
+    await host.show();
+    await host.pinch(from: 20, to: 130);
+    await decode(tester);
+    expect(host.original, findsOneWidget);
+    host.sessionActive = false;
+    host.ownership.value++;
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(RawImage, skipOffstage: false), findsNothing);
+    final cache = PaintingBinding.instance.imageCache;
+    expect(cache.currentSize, 0);
+    expect(cache.liveImageCount, 0);
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('plus_and_minus_zoom_the_focused_photo', (tester) async {
+    final host = await focusedPhoto(tester);
+    host.client.original = () async => Stream.value(host.client.photo);
+    Future<void> press(LogicalKeyboardKey key, String character) async {
+      await tester.sendKeyEvent(key, character: character);
+      await tester.pump();
+    }
+
+    await press(LogicalKeyboardKey.equal, '+');
+    expect(host.scale, closeTo(1.5, .01));
+    expect(host.client.requests, hasLength(1));
+    await press(LogicalKeyboardKey.equal, '+');
+    expect(host.scale, closeTo(2.25, .01));
+    expect(host.client.requests, hasLength(2));
+    await press(LogicalKeyboardKey.minus, '-');
+    await press(LogicalKeyboardKey.minus, '-');
+    expect(host.scale, 1);
   });
 
   testWidgets('photos_library_still_reset_button_restores_1x', (tester) async {
@@ -420,6 +599,7 @@ void main() {
       await host.zoomIn();
       expect(host.reset, findsOneWidget);
       expect(host.said(), [_zoomedSaid], reason: 'announced once on appearing');
+      host.client.original = () async => Stream.value(host.client.photo);
       await host.pinch(from: 20, to: 100);
       await tester.drag(host.image, const Offset(-40, 0));
       await tester.pump();
@@ -572,14 +752,15 @@ void main() {
     },
   );
 
-  testWidgets('photos_library_still_zoom_never_requests_original', (
+  testWidgets('photos_library_still_zoom_to_2x_never_requests_original', (
     tester,
   ) async {
     final host = await _Host.open(tester);
     await host.show();
     final first = host.client.requests.single;
     expect(first, endsWith(' preview revision-2'));
-    await host.pinch(from: 20, to: 300);
+    await host.pinch(from: 20, to: 60);
+    expect(host.scale, inExclusiveRange(1, 2));
     await tester.drag(host.image, const Offset(-60, -30));
     await host.doubleTap();
     await host.doubleTap();

@@ -20,7 +20,8 @@ enum LibraryCapture {
   empty('library-empty', Size(390, 844)),
   error('library-error', Size(390, 844)),
   stillViewer('still-viewer', Size(390, 844)),
-  stillViewerCompact('still-viewer-320-short', Size(320, 480));
+  stillViewerCompact('still-viewer-320-short', Size(320, 480)),
+  stillViewerWide('still-viewer-wide', Size(1194, 834));
 
   const LibraryCapture(this.screen, this.size);
 
@@ -28,7 +29,10 @@ enum LibraryCapture {
   final Size size;
 
   /// Whether the capture opens the third still of the month in the viewer.
-  bool get opensViewer => this == stillViewer || this == stillViewerCompact;
+  bool get opensViewer =>
+      this == stillViewer ||
+      this == stillViewerCompact ||
+      this == stillViewerWide;
 
   static LibraryCapture? named(String screen) {
     for (final capture in values) {
@@ -237,12 +241,15 @@ class LibraryCaptureFixture {
       LibraryCapture.library ||
       LibraryCapture.compact ||
       LibraryCapture.stillViewer ||
-      LibraryCapture.stillViewerCompact => true,
+      LibraryCapture.stillViewerCompact ||
+      LibraryCapture.stillViewerWide => true,
       LibraryCapture.empty || LibraryCapture.error => false,
     };
     await phase(
       'shell',
-      () => find.byType(NavigationBar).evaluate().isNotEmpty,
+      () =>
+          find.byType(NavigationBar).evaluate().isNotEmpty ||
+          find.byType(NavigationRail).evaluate().isNotEmpty,
     );
     await phase(
       'content',
@@ -252,7 +259,8 @@ class LibraryCaptureFixture {
             LibraryCapture.library ||
             LibraryCapture.compact ||
             LibraryCapture.stillViewer ||
-            LibraryCapture.stillViewerCompact =>
+            LibraryCapture.stillViewerCompact ||
+            LibraryCapture.stillViewerWide =>
               find.byType(StubeMediaTile).evaluate().isNotEmpty,
             LibraryCapture.empty =>
               find.text('No photos yet').evaluate().isNotEmpty,
@@ -264,7 +272,8 @@ class LibraryCaptureFixture {
       case LibraryCapture.library ||
           LibraryCapture.compact ||
           LibraryCapture.stillViewer ||
-          LibraryCapture.stillViewerCompact:
+          LibraryCapture.stillViewerCompact ||
+          LibraryCapture.stillViewerWide:
         expect(_decodedPictures(), greaterThanOrEqualTo(3));
         expect(find.text('Retry'), findsNothing);
       case LibraryCapture.empty:
