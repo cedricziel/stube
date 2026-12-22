@@ -149,6 +149,12 @@ The timeline SHALL adjust the number of tiles that fit the content area. Compact
 - **AND** when a day heading or a gap between rows crosses the top edge, the next row keeps its distance from the edge where space allows
 - **AND** if access to that photo ends during the resize, it disappears and the grid skips its repositioning
 
+#### Scenario: Jump within a Library month
+
+- **WHEN** a member focuses an unzoomed Library still and presses Home or End
+- **THEN** the viewer opens the first or last eligible still in that month in grid order, skipping videos and fetching no intermediate previews
+- **AND** the shortcut does nothing at that boundary, while zoomed or after access ends
+
 #### Scenario: Resize while inspecting a still
 
 - **WHEN** a member pans a zoomed Library still and resizes the window

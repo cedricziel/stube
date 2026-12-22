@@ -2513,7 +2513,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     return PhotosLibraryStillOrder(photosLibraryRenderedStills(items), current);
   }
 
-  /// Moves a route's current item to the adjacent still in grid order.
+  /// Moves a route's current item to the requested still in grid order.
   /// Returns false at an edge or when the month, session or screen has moved on.
   bool _moveStill(
     ValueNotifier<PhotosTimelineBucketItem> current,
@@ -2521,9 +2521,15 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     PhotosLibraryStillDirection direction,
   ) {
     final order = readOrder();
-    final to = direction == PhotosLibraryStillDirection.next
-        ? order?.next
-        : order?.previous;
+    if (order == null) return false;
+    final to = switch (direction) {
+      PhotosLibraryStillDirection.next => order.next,
+      PhotosLibraryStillDirection.previous => order.previous,
+      PhotosLibraryStillDirection.first =>
+        order.hasPrevious ? order.stills.first : null,
+      PhotosLibraryStillDirection.last =>
+        order.hasNext ? order.stills.last : null,
+    };
     if (to == null) return false;
     current.value = to;
     return true;

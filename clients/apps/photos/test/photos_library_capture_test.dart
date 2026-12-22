@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_photos/stube_photos.dart';
@@ -300,6 +301,39 @@ void main() {
     expect(image.left, greaterThanOrEqualTo(0));
     expect(image.right, lessThanOrEqualTo(tester.view.physicalSize.width));
   }
+
+  testWidgets('library_month_home_end', (tester) async {
+    final fixture = await open(tester, LibraryCapture.stillViewer);
+    final image = find.byKey(const ValueKey('photos-library-still-image'));
+    tester.widget<Focus>(image).focusNode!.requestFocus();
+    await tester.pump();
+    for (final (key, position) in [
+      (LogicalKeyboardKey.end, 7),
+      (LogicalKeyboardKey.home, 1),
+    ]) {
+      await tester.sendKeyEvent(key);
+      await settleOrFail(
+        tester,
+        done: () =>
+            find.text('Photo $position of 7').evaluate().isNotEmpty &&
+            find
+                .descendant(of: image, matching: find.byType(RawImage))
+                .evaluate()
+                .any((e) => (e.widget as RawImage).image != null),
+        what: 'photo $position',
+      );
+      await tester.sendKeyEvent(key);
+      await tester.pump();
+    }
+    expect(
+      fixture.paths
+          .where((path) => path.endsWith('/thumbnail/preview'))
+          .map((path) => path.split('/').reversed.elementAt(2)),
+      [
+        for (final n in [3, 7, 1]) '00000000-0000-7000-8000-00000000000$n',
+      ],
+    );
+  });
 
   testWidgets('library_motion_preview', (tester) async {
     final fixture = await open(tester, LibraryCapture.stillViewerCompact);
