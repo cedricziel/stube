@@ -161,7 +161,7 @@ class LibraryCaptureFixture {
               'archived': false,
               if (ids[i] == _julyVideo) 'duration_ms': 83000,
               'favourite': _julyFavourites.contains(ids[i]),
-              'has_motion': false,
+              'has_motion': ids[i] == _id(2),
               'id': 'stube:photos:asset:${ids[i]}',
               'kind': ids[i] == _julyVideo ? 'video' : 'photo',
               'taken_local': '$key-${i < 4 ? '05' : '04'}T12:00:00',
@@ -188,7 +188,11 @@ class LibraryCaptureFixture {
   /// The production app, restored signed in to the synthetic account in [phone].
   Widget app(Phone phone) => MaterialApp(
     debugShowCheckedModeBanner: false,
-    theme: StubeTheme.light().copyWith(splashFactory: NoSplash.splashFactory),
+    theme:
+        (const bool.fromEnvironment('PHOTOS_LIBRARY_EVENING')
+                ? StubeTheme.dark()
+                : StubeTheme.light())
+            .copyWith(splashFactory: NoSplash.splashFactory),
     home: AppRoot(
       httpClient: client,
       openStorage: phone.open,

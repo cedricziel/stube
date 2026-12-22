@@ -142,6 +142,13 @@ void main() {
     final tiles = find.byType(StubeMediaTile);
     final first = tester.getRect(tiles.at(0));
     final second = tester.getRect(tiles.at(1));
+    expect(
+      find.descendant(
+        of: tiles.at(1),
+        matching: find.byIcon(Icons.motion_photos_on),
+      ),
+      findsOneWidget,
+    );
     final third = tester.getRect(tiles.at(2));
     final fourth = tester.getRect(tiles.at(3));
     expect(first.left, 20);
@@ -181,6 +188,13 @@ void main() {
     final tiles = find.byType(StubeMediaTile);
     final first = tester.getRect(tiles.at(0));
     final second = tester.getRect(tiles.at(1));
+    expect(
+      find.descendant(
+        of: tiles.at(1),
+        matching: find.byIcon(Icons.motion_photos_on),
+      ),
+      findsOneWidget,
+    );
     final third = tester.getRect(tiles.at(2));
     expect(first.left, 20);
     expect(first.width, closeTo(138, 0.1));
