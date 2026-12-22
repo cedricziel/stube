@@ -370,7 +370,8 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
                         ),
                       )
                     else ...<Widget>[
-                      ..._items(tokens),
+                      ..._notices(tokens),
+                      ..._items(),
                       _destinations(tokens),
                       _size(tokens),
                     ],
@@ -439,14 +440,9 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
     );
   }
 
-  List<Widget> _items(StubeTokens tokens) => <Widget>[
-    for (final item in widget.items)
-      StubeProgressRow(
-        label: item.name,
-        done: item.copied,
-        total: item.size,
-        detail: item.copied >= item.size ? 'Ready' : 'Copying',
-      ),
+  // What was left out, before the list: the list can be a hundred rows long and Add is always in
+  // view, so a notice below it is not seen by a person who taps Add.
+  List<Widget> _notices(StubeTokens tokens) => <Widget>[
     if (widget.leftOut.isNotEmpty)
       Padding(
         padding: EdgeInsets.all(tokens.space4),
@@ -491,6 +487,16 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
       ),
   ];
 
+  List<Widget> _items() => <Widget>[
+    for (final item in widget.items)
+      StubeProgressRow(
+        label: item.name,
+        done: item.copied,
+        total: item.size,
+        detail: item.copied >= item.size ? 'Ready' : 'Copying',
+      ),
+  ];
+
   String get _overCapText {
     final n = widget.overCap;
     return n == 1
@@ -498,15 +504,23 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
         : '$n more items are over the limit for one share and were left out.';
   }
 
+  // The first few names: a share of many items that all failed would otherwise push the list out
+  // of the sheet.
+  static String _listed(List<String> names) {
+    const shown = 5;
+    if (names.length <= shown) return names.join(', ');
+    return '${names.take(shown).join(', ')} and ${names.length - shown} more';
+  }
+
   static String _named(List<String> names, String one, String many) {
-    final list = names.join(', ');
+    final list = _listed(names);
     return names.length == 1
         ? '1 item $one: $list'
         : '${names.length} items $many: $list';
   }
 
   String get _noSpaceText {
-    final names = widget.noSpace.join(', ');
+    final names = _listed(widget.noSpace);
     return widget.noSpace.length == 1
         ? 'Not enough space on this phone for 1 item: $names'
         : 'Not enough space on this phone for ${widget.noSpace.length} items: $names';
@@ -514,7 +528,7 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
 
   String get _unidentifiedText {
     final n = widget.unidentified.length;
-    final names = widget.unidentified.join(', ');
+    final names = _listed(widget.unidentified);
     return n == 1
         ? '1 item could not be identified and was left out: $names'
         : '$n items could not be identified and were left out: $names';
@@ -522,7 +536,7 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
 
   String get _leftOutText {
     final n = widget.leftOut.length;
-    final names = widget.leftOut.join(', ');
+    final names = _listed(widget.leftOut);
     return n == 1
         ? '1 item is not a photo or video and was left out: $names'
         : '$n items are not photos or videos and were left out: $names';

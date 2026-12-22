@@ -324,6 +324,60 @@ void main() {
       },
     );
 
+    testWidgets('the_notices_of_what_was_left_out_come_before_a_long_list', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(800, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        sheet(
+          items: [for (var i = 0; i < 100; i++) _item('p$i.jpg')],
+          leftOut: const ['x.pdf'],
+          unreadable: const ['broken.jpg'],
+          noSpace: const ['huge.mov'],
+          overSize: const ['big.mov'],
+          overCap: 5,
+        ),
+      );
+      await tester.pump();
+
+      final first = tester.getTopLeft(find.text('p0.jpg')).dy;
+      for (final text in [
+        '5 more items are over the limit for one share and were left out.',
+        '1 item could not be read and was left out: broken.jpg',
+        'Not enough space on this phone for 1 item: huge.mov',
+        '1 item is over the size limit for one share and was left out: big.mov',
+        '1 item is not a photo or video and was left out: x.pdf',
+      ]) {
+        final at = tester.getTopLeft(find.text(text)).dy;
+        expect(at, lessThan(first), reason: '$text comes before the list');
+        expect(
+          at,
+          lessThan(900),
+          reason: '$text is on screen with no scrolling',
+        );
+      }
+    });
+
+    testWidgets('a_long_list_of_names_is_cut_after_five', (tester) async {
+      await show(
+        tester,
+        sheet(
+          items: [_item('a.jpg')],
+          unreadable: [for (var i = 1; i <= 8; i++) 'n$i.jpg'],
+        ),
+      );
+
+      expect(
+        find.text(
+          '8 items could not be read and were left out: '
+          'n1.jpg, n2.jpg, n3.jpg, n4.jpg, n5.jpg and 3 more',
+        ),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('items_that_could_not_be_staged_are_said_apart', (
       tester,
     ) async {
