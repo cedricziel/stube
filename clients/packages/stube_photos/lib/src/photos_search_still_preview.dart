@@ -5,12 +5,13 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'photos_library_thumbnail_loader.dart';
 import 'photos_search_retry_after.dart';
+import 'zoomable_still.dart';
 
-/// One still result of a Photos search, full screen, with Back and nothing else
+/// One still result of a Photos search, full screen, with Back and local zoom
 /// (photos-online-search group 8).
 ///
 /// It shows the `preview` rendition of one asset that a search found, read through the search
-/// screen's own loader. It has no timeline item, month, pager, count, zoom, video, original, share
+/// screen's own loader. It has no timeline item, month, pager, count, video, original, share
 /// or neighbour, and a hit has no `thumb_v`, so no version is sent. The loader, and with it the
 /// bytes, the decoded image and the 429 deadline, belong to the search screen's generation, never
 /// to this widget: closing it keeps nothing, and reopening the same asset does not reset a wait.
@@ -62,7 +63,9 @@ class PhotosSearchStillPreview extends StatelessWidget {
       builder: (context, _) {
         final image = loader.imageFor(item);
         if (image != null) {
-          return Center(
+          return ZoomableStill(
+            key: ObjectKey(image),
+            canZoom: true,
             child: Image(
               image: image,
               fit: BoxFit.contain,

@@ -31,6 +31,7 @@ const _syntheticText = {
   'Checking search',
   'Retry',
   'Back',
+  'Zoom in',
   'Library',
   'Albums',
   'A',

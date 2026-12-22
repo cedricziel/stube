@@ -282,7 +282,7 @@ A change of active account, server or session SHALL clear the query text, pages,
 
 ### Requirement: A still result opens in a single-result preview and Back returns to the results
 
-An `image/*` result SHALL open one still in a new single-result preview that reads `preview` through the active account without a `thumb_v`, builds no timeline item, month or count, and offers only Back. Back SHALL return to the results with query, pages, cursor and scroll retained, focus on the opened tile and preview memory evicted. A denial SHALL remove only that asset from the retained results.
+An `image/*` result SHALL open one still in a new single-result preview that reads `preview` through the active account without a `thumb_v`, builds no timeline item, month or count, and offers Back plus local zoom and pan on the loaded image. Back SHALL return to the results with query, pages, cursor and scroll retained, focus on the opened tile and preview memory evicted. A denial SHALL remove only that asset from the retained results.
 
 #### Scenario: Unsupported tile
 
