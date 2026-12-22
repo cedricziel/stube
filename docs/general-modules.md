@@ -56,6 +56,8 @@ On iPhone or Android, use the copy or share icon below the Files address to send
 
 To return to the same folder or file from a phone shortcut, choose **Copy shortcut link** below the address. Paste the result into **Open URLs** in iPhone Shortcuts or an Android shortcut tool. Hub checks access when you open the shortcut.
 
+You can paste a message with the title and address on separate lines. Choose **Use link only** to keep one complete address. If the address itself is split across lines, paste an unbroken copy.
+
 To replace a pasted or shared address, choose **Clear link** or press **Escape** in the field or on a copy, share, review or open button. Focus returns to the empty field. Paste the new address and choose **Open**.
 
 Hub opens the link only when your account can see it in the household you are in. Otherwise the screen says why next to the field and keeps what you pasted, so you can fix it:

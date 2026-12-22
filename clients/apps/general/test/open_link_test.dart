@@ -766,6 +766,36 @@ void main() {
     );
   }
 
+  testWidgets('paste_title_and_link_on_separate_lines', (tester) async {
+    await openShell(tester, hosted: false);
+    await openLinkScreen(tester);
+    const message = 'Shopping list\n$home/app/notes';
+    await paste(tester, message);
+    final field = tester.widget<TextField>(find.byType(TextField));
+    expect(field.controller!.text, message);
+    await tester.tap(find.text('Use link only'));
+    await idle(tester);
+    expect(field.controller!.text, '$home/app/notes');
+    expect(onLinkScreen(), isTrue);
+    await tester.testTextInput.receiveAction(TextInputAction.go);
+    await idle(tester);
+    expect(find.text('Open in browser'), findsOneWidget);
+    expect(launched, isEmpty);
+  });
+
+  testWidgets('never_join_a_split_address', (tester) async {
+    await openShell(tester);
+    await mountFiles(tester);
+    await openLinkScreen(tester);
+    await paste(tester, folderLink.replaceFirst('/folder/', '/fol\nder/'));
+    expect(find.text('Use link only'), findsNothing);
+    expect(find.text('Copy shortcut link'), findsNothing);
+    await submit(tester);
+    expect(onLinkScreen(), isTrue);
+    expect(server.resolves, isEmpty);
+    expect(launched, isEmpty);
+  });
+
   testWidgets('keep_app_address_without_files', (tester) async {
     final inbox = SharedLinkInbox();
     await openShell(tester, hosted: false, shared: inbox);
