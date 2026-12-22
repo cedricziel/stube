@@ -676,7 +676,7 @@ While the app hosts Files, Settings SHALL offer "Open a link", where the person 
 
 #### Scenario: Clear a link from the keyboard
 
-- **WHEN** the person presses plain Escape in a focused, nonempty link field while editing
+- **WHEN** the person presses plain Escape with a nonempty editable link and focus in the field or on a copy, share, review or open action
 - **THEN** Hub does the same as "Clear link" and keeps the screen open
 - **AND** the shortcut leaves a lookup in progress alone
 

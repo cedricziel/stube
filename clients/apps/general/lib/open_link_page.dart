@@ -168,88 +168,92 @@ class _OpenLinkPageState extends State<OpenLinkPage> with AddressSharing {
 
   @override
   Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Open a link')),
+      body: CallbackShortcuts(
+        bindings: {
+          if (!_busy && _link.text.isNotEmpty)
+            const SingleActivator(LogicalKeyboardKey.escape): _clearLink,
+        },
+        child: _reviewForm(context),
+      ),
+    );
+  }
+
+  Widget _reviewForm(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final text = Theme.of(context).textTheme;
     final error = _error;
     final accepted = widget.hostsFiles
         ? 'an address from Modules or a Files link'
         : 'an address from Modules';
-    return Scaffold(
-      appBar: AppBar(title: const Text('Open a link')),
-      body: StubeActionPage(
-        body: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Text(
-              widget.sharedText == null
-                  ? 'Paste $accepted on ${widget.serverOrigin.host}.'
-                  : 'Another app shared this. Check it is $accepted on ${widget.serverOrigin.host}, then open it.',
-              style: text.bodyLarge,
-            ),
-            SizedBox(height: tokens.space6),
-            CallbackShortcuts(
-              bindings: {
-                if (!_busy && _link.text.isNotEmpty)
-                  const SingleActivator(LogicalKeyboardKey.escape): _clearLink,
-              },
-              child: Semantics(
-                hint: error,
-                validationResult: error == null
-                    ? SemanticsValidationResult.none
-                    : SemanticsValidationResult.invalid,
-                child: TextField(
-                  controller: _link,
-                  focusNode: _focus,
-                  readOnly: _busy,
-                  keyboardType: TextInputType.url,
-                  // A share can carry more than one line; show them so the person can fix it.
-                  maxLines: widget.sharedText == null ? 1 : 4,
-                  minLines: 1,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  textInputAction: TextInputAction.go,
-                  onChanged: (_) => setState(() {
-                    _edited = true;
-                    _error = null;
-                  }),
-                  onSubmitted: (_) => unawaited(_submit()),
-                  decoration: InputDecoration(
-                    labelText: 'Link',
-                    suffixIcon: _link.text.isEmpty
-                        ? null
-                        : IconButton(
-                            tooltip: 'Clear link',
-                            onPressed: _busy ? null : _clearLink,
-                            icon: const Icon(Icons.close),
-                          ),
-                    hintText: 'https://${widget.serverOrigin.host}/app/…',
-                    error: error == null
-                        ? null
-                        // Visual only: the field carries the message as its hint and says it is
-                        // invalid, so a screen reader reads it once, where focus lands.
-                        : ExcludeSemantics(
-                            child: StubeMessageBlock.error(message: error),
-                          ),
-                  ),
-                ),
+    return StubeActionPage(
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            widget.sharedText == null
+                ? 'Paste $accepted on ${widget.serverOrigin.host}.'
+                : 'Another app shared this. Check it is $accepted on ${widget.serverOrigin.host}, then open it.',
+            style: text.bodyLarge,
+          ),
+          SizedBox(height: tokens.space6),
+          Semantics(
+            hint: error,
+            validationResult: error == null
+                ? SemanticsValidationResult.none
+                : SemanticsValidationResult.invalid,
+            child: TextField(
+              controller: _link,
+              focusNode: _focus,
+              readOnly: _busy,
+              keyboardType: TextInputType.url,
+              // A share can carry more than one line; show them so the person can fix it.
+              maxLines: widget.sharedText == null ? 1 : 4,
+              minLines: 1,
+              autocorrect: false,
+              enableSuggestions: false,
+              textInputAction: TextInputAction.go,
+              onChanged: (_) => setState(() {
+                _edited = true;
+                _error = null;
+              }),
+              onSubmitted: (_) => unawaited(_submit()),
+              decoration: InputDecoration(
+                labelText: 'Link',
+                suffixIcon: _link.text.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: 'Clear link',
+                        onPressed: _busy ? null : _clearLink,
+                        icon: const Icon(Icons.close),
+                      ),
+                hintText: 'https://${widget.serverOrigin.host}/app/…',
+                error: error == null
+                    ? null
+                    // Visual only: the field carries the message as its hint and says it is
+                    // invalid, so a screen reader reads it once, where focus lands.
+                    : ExcludeSemantics(
+                        child: StubeMessageBlock.error(message: error),
+                      ),
               ),
             ),
-            ?_addressActions(Theme.of(context).platform),
-          ],
-        ),
-        actions: <Widget>[
-          FilledButton(
-            onPressed: _busy ? null : () => unawaited(_submit()),
-            child: Text(
-              _busy
-                  ? 'Opening…'
-                  : _shortcut
-                  ? 'Review shortcut'
-                  : 'Open',
-            ),
           ),
+          ?_addressActions(Theme.of(context).platform),
         ],
       ),
+      actions: <Widget>[
+        FilledButton(
+          onPressed: _busy ? null : () => unawaited(_submit()),
+          child: Text(
+            _busy
+                ? 'Opening…'
+                : _shortcut
+                ? 'Review shortcut'
+                : 'Open',
+          ),
+        ),
+      ],
     );
   }
 }

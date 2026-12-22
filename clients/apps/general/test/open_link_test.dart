@@ -384,6 +384,31 @@ void main() {
     expect(routePushes().last, contains('/folder/$folderId'));
   });
 
+  testWidgets('escape_from_review_actions_returns_to_link', (tester) async {
+    await openShell(tester);
+    await mountFiles(tester);
+    await openLinkScreen(tester);
+    final field = tester.widget<TextField>(find.byType(TextField));
+    for (final (address, label) in [
+      (folderLink, 'Copy shortcut link'),
+      (folderLink, 'Open'),
+      (PrivateLink.shortcut(Uri.parse(folderLink))!, 'Review shortcut'),
+    ]) {
+      await paste(tester, address);
+      final action = Focus.of(tester.element(find.text(label)));
+      action.requestFocus();
+      await tester.pump();
+      expect(action.hasPrimaryFocus, isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await idle(tester);
+      expect(field.controller!.text, isEmpty);
+      expect(field.focusNode!.hasFocus, isTrue);
+      expect(onLinkScreen(), isTrue);
+    }
+    expect(server.resolves, isEmpty);
+    expect(launched, isEmpty);
+  });
+
   testWidgets('escape_clears_only_the_editable_link', (tester) async {
     await openShell(tester);
     await mountFiles(tester);
