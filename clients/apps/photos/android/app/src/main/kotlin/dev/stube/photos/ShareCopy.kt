@@ -103,6 +103,9 @@ enum class UnreadableCause(val code: String) {
 
     /** Too many opens are still blocked in the provider (see [BoundedOpener]); a later try can work. */
     Busy("busy"),
+
+    /** The provider said nothing for longer than its limit (design D15), or is still blocked in an earlier call. */
+    Silent("timeout"),
 }
 
 enum class CopyRefusal(val code: String) {
@@ -146,6 +149,9 @@ class ShareCopy(
     private val opener: java.util.concurrent.Executor = defaultOpener,
     private val closer: java.util.concurrent.Executor = ShareClosers.default,
     private val admission: StreamAdmission = ShareClosers.admission,
+    private val limits: SilenceLimits = SilenceLimits(),
+    private val blocked: BlockedProviders = BlockedProviders.process,
+    private val timer: SilenceTimer = SilenceTimer.default,
 ) {
     /**
      * Copies [requests] in order into [directory], one outcome each. A failed item never stops the
@@ -207,6 +213,8 @@ class ShareCopy(
         if (!isSafeName(request.name)) return ItemOutcome.Refused(index, CopyRefusal.BadName)
         if (!taken.add(request.name.lowercase())) return ItemOutcome.Refused(index, CopyRefusal.NameTaken)
         budget.roomFor(request.declaredSize)?.let { return ItemOutcome.BudgetExceeded(index, it) }
+        // A provider that went silent in this share, or still holds an abandoned call, is not asked.
+        if (permit.silence.isSilent(uri) || blocked.isBlocked(uri)) return ItemOutcome.Unreadable(index, UnreadableCause.Silent)
         // One writer per target, across calls and threads: the second is refused, never started.
         val key = directory.absolutePath + "/" + request.name.lowercase()
         if (!inFlight.add(key)) return ItemOutcome.Refused(index, CopyRefusal.NameTaken)
@@ -250,6 +258,7 @@ class ShareCopy(
                 is Opened.Stream -> opened.stream
                 Opened.Stopped -> return ItemOutcome.Cancelled(index)
                 Opened.Busy -> return ItemOutcome.Unreadable(index, UnreadableCause.Busy)
+                Opened.Silent -> return ItemOutcome.Unreadable(index, UnreadableCause.Silent)
                 is Opened.Failed -> {
                     if (stopped(permit, isCancelled)) return ItemOutcome.Cancelled(index)
                     return ItemOutcome.Unreadable(index, causeOf(opened.error))
@@ -257,17 +266,41 @@ class ShareCopy(
             }
             input = stream
             var sinceProgress = 0
+            val track = blocked.call(uri)
+            val silent = java.util.concurrent.atomic.AtomicBoolean(false)
             while (true) {
                 if (stopped(permit, isCancelled)) return ItemOutcome.Cancelled(index)
+                // Silence is the time between two reads that return, never the time a file takes:
+                // every read that returns starts the limit over. A read that stays silent has its
+                // stream closed under it, and its authority is not asked until the read returns.
+                val watch = timer.after(limits.readMs) {
+                    if (silent.compareAndSet(false, true)) {
+                        track.timedOut()
+                        if (permit.control.unregister(stream)) closeSoon(closer, stream)
+                    }
+                }
+                var failure: Throwable? = null
                 val read = try {
                     stream.read(buffer, 0, CHUNK)
                 } catch (e: IOException) {
+                    failure = e
+                    -1
+                } catch (e: RuntimeException) {
+                    failure = e
+                    -1
+                } finally {
+                    watch.close()
+                }
+                if (silent.get()) {
+                    track.returned()
+                    if (stopped(permit, isCancelled)) return ItemOutcome.Cancelled(index)
+                    permit.silence.copySilent(uri)
+                    return ItemOutcome.Unreadable(index, UnreadableCause.Silent)
+                }
+                if (failure != null) {
                     // A close made by the cancel fails the read: that is the cancel, not a bad source.
                     if (stopped(permit, isCancelled)) return ItemOutcome.Cancelled(index)
-                    return ItemOutcome.Unreadable(index, causeOf(e))
-                } catch (e: RuntimeException) {
-                    if (stopped(permit, isCancelled)) return ItemOutcome.Cancelled(index)
-                    return ItemOutcome.Unreadable(index, causeOf(e))
+                    return ItemOutcome.Unreadable(index, causeOf(failure))
                 }
                 // A read can block for long: a cancel or a finish that came meanwhile is seen now,
                 // also on the read that returns the end of the stream.
@@ -303,6 +336,7 @@ class ShareCopy(
                 throw ShareWriteFailed("write_failed", e)
             }
             finished = true
+            permit.silence.heard(uri)
             onProgress(index, written)
             return ItemOutcome.Copied(index, written)
         } finally {
@@ -345,6 +379,9 @@ class ShareCopy(
         class Failed(val error: Throwable) : Opened()
         object Stopped : Opened()
         object Busy : Opened()
+
+        /** The provider said nothing within the limit; its call is abandoned. */
+        object Silent : Opened()
     }
 
     /**
@@ -356,6 +393,7 @@ class ShareCopy(
      */
     private fun openStopping(uri: String, permit: EligibilityPermit): Opened {
         val call = OpenCall(closer)
+        val track = blocked.call(uri)
         val abandon = java.io.Closeable { call.abandon() }
         if (!permit.control.register(abandon, quick = true)) return Opened.Stopped
         try {
@@ -365,22 +403,37 @@ class ShareCopy(
             val place = Place(admission)
             try {
                 opener.execute {
-                    val asked = call.run {
-                        try {
-                            PlacedStream(provider.open(uri, mediaLocationGranted && isMediaStoreUri(uri)), place)
-                        } catch (t: Throwable) {
-                            place.release()
-                            throw t
+                    try {
+                        val asked = call.run {
+                            try {
+                                PlacedStream(provider.open(uri, mediaLocationGranted && isMediaStoreUri(uri)), place)
+                            } catch (t: Throwable) {
+                                place.release()
+                                throw t
+                            }
                         }
+                        if (!asked) place.release()
+                    } finally {
+                        track.returned()
                     }
-                    if (!asked) place.release()
                 }
             } catch (e: java.util.concurrent.RejectedExecutionException) {
                 place.release()
                 call.abandon()
                 return Opened.Busy
             }
-            val result = call.await() ?: return Opened.Stopped
+            val result = when (val waited = call.awaitFor(limits.openMs)) {
+                OpenCall.Waited.Abandoned -> return Opened.Stopped
+                OpenCall.Waited.TimedOut -> {
+                    // Given up on: the thread stays in the provider until it returns, and until then
+                    // nothing else is asked of this authority.
+                    track.timedOut()
+                    call.abandon()
+                    permit.silence.copySilent(uri)
+                    return Opened.Silent
+                }
+                is OpenCall.Waited.Got -> waited.result
+            }
             result.error?.let { return Opened.Failed(it) }
             val stream = result.stream ?: return Opened.Stopped
             return if (permit.control.register(stream)) Opened.Stream(stream) else Opened.Stopped
@@ -469,6 +522,23 @@ internal class OpenCall(private val closer: java.util.concurrent.Executor) {
     fun await(): Result? = lock.withLock {
         while (result == null && !abandoned) changed.awaitUninterruptibly()
         if (abandoned) null else result.also { taken = true }
+    }
+
+    /** How a wait with a limit ended. */
+    sealed class Waited {
+        class Got(val result: Result) : Waited()
+        object Abandoned : Waited()
+        object TimedOut : Waited()
+    }
+
+    /** [await] for at most [ms] milliseconds; on a timeout the call is still waiting for its provider. */
+    fun awaitFor(ms: Long): Waited = lock.withLock {
+        var left = java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(ms)
+        while (result == null && !abandoned) {
+            if (left <= 0) return Waited.TimedOut
+            left = changed.awaitNanos(left)
+        }
+        if (abandoned) Waited.Abandoned else Waited.Got(result!!.also { taken = true })
     }
 
     fun abandon() {

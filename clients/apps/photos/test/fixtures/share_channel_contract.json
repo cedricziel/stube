@@ -6,7 +6,7 @@
     "methods": ["activeShare", "markEligible", "describe", "copyItem", "cancel", "finish"],
     "pings": ["shareArrived", "shareRefused", "progress"],
     "outcomes": ["copied", "unreadable", "refused", "budget", "cancelled"],
-    "unreadableCauses": ["denied", "missing", "io", "busy"],
+    "unreadableCauses": ["denied", "missing", "io", "busy", "timeout"],
     "refusals": ["bad_name", "not_in_share", "name_taken"],
     "budgetWhich": ["cap", "no_space"],
     "errors": {
@@ -83,6 +83,17 @@
       }
     },
     {
+      "id": "describe_ok_silent_item",
+      "request": { "method": "describe", "args": { "shareId": 1 } },
+      "reply": {
+        "ok": [
+          { "index": 0, "displayName": "IMG_1.jpg", "mediaType": "image/jpeg", "size": 1234 },
+          { "index": 1, "displayName": "shared", "mediaType": "", "size": -1, "leftOut": "timeout" },
+          { "index": 2, "displayName": "IMG_3.mp4", "mediaType": "image/jpeg", "size": -1 }
+        ]
+      }
+    },
+    {
       "id": "describe_not_eligible",
       "request": { "method": "describe", "args": { "shareId": 1 } },
       "reply": { "error": { "code": "not_eligible" } }
@@ -138,6 +149,14 @@
         "args": { "shareId": 1, "index": 0, "directory": "$batch", "name": "s0", "capRoom": 1048576, "spaceRoom": 1048576, "declaredSize": -1 }
       },
       "reply": { "ok": { "outcome": "unreadable", "cause": "busy" } }
+    },
+    {
+      "id": "copy_unreadable_timeout",
+      "request": {
+        "method": "copyItem",
+        "args": { "shareId": 1, "index": 0, "directory": "$batch", "name": "s0", "capRoom": 1048576, "spaceRoom": 1048576, "declaredSize": -1 }
+      },
+      "reply": { "ok": { "outcome": "unreadable", "cause": "timeout" } }
     },
     {
       "id": "copy_refused_bad_name",

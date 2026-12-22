@@ -68,6 +68,8 @@ class ShareChannel(
     private val roots: () -> List<File>,
     private val notify: (method: String, args: Map<String, Any?>) -> Unit,
     private val describeOpener: java.util.concurrent.Executor = ShareWorkers.describes,
+    private val limits: SilenceLimits = SilenceLimits(),
+    private val blocked: BlockedProviders = BlockedProviders.process,
 ) : ShareSink {
     /**
      * A new intent arrived. A share is held (and announced if it became the active one) or refused
@@ -144,6 +146,12 @@ class ShareChannel(
                 is Read.Meta -> read.value
                 Read.Cancelled -> return ChannelReply.Error("cancelled")
                 Read.Busy -> return ChannelReply.Error("busy")
+                // Nothing came within the limit, or the provider still holds a call: this item is
+                // left out as one that took too long, and nothing more is asked of its authority.
+                Read.Silent -> if (unsupported) null else {
+                    items += mapOf("index" to item.index, "displayName" to ShareIntake.sanitizedName(null), "mediaType" to "", "size" to -1L, "leftOut" to "timeout")
+                    continue
+                }
             }
             if (!live(id, permit)) return ChannelReply.Error("cancelled")
             // A selection of mixed kinds declares a whole family (the wildcard of every type, or
@@ -175,6 +183,7 @@ class ShareChannel(
         class Meta(val value: ItemMetadata?) : Read()
         object Cancelled : Read()
         object Busy : Read()
+        object Silent : Read()
     }
 
     /**
@@ -183,17 +192,34 @@ class ShareChannel(
      * nothing else. A provider that fails to say is no metadata, not an error.
      */
     private fun readMetadata(permit: EligibilityPermit, uri: String): Read {
+        if (permit.silence.isSilent(uri) || blocked.isBlocked(uri)) return Read.Silent
         val call = AbandonableValue<ItemMetadata?>()
+        val track = blocked.call(uri)
         val abandon = java.io.Closeable { call.abandon() }
         if (!permit.control.register(abandon, quick = true)) return Read.Cancelled
         try {
             try {
-                describeOpener.execute { call.run { describer.describe(uri) } }
+                describeOpener.execute {
+                    try {
+                        call.run { describer.describe(uri) }
+                    } finally {
+                        track.returned()
+                    }
+                }
             } catch (e: java.util.concurrent.RejectedExecutionException) {
                 return Read.Busy
             }
-            val done = call.await() ?: return Read.Cancelled
-            return Read.Meta(if (done.error != null) null else done.value)
+            return when (val waited = call.awaitFor(limits.metadataMs)) {
+                AbandonableValue.Waited.Abandoned -> Read.Cancelled
+                AbandonableValue.Waited.TimedOut -> {
+                    // The thread stays in the provider until it returns; nothing waits for it.
+                    track.timedOut()
+                    call.abandon()
+                    permit.silence.metadataSilent(uri)
+                    Read.Silent
+                }
+                is AbandonableValue.Waited.Got -> Read.Meta(if (waited.done.error != null) null else waited.done.value)
+            }
         } finally {
             permit.control.unregister(abandon)
         }

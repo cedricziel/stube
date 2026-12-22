@@ -154,6 +154,23 @@ internal class AbandonableValue<T> {
         if (abandoned) null else done
     }
 
+    /** How a wait with a limit ended. */
+    sealed class Waited<out T> {
+        class Got<T>(val done: Done<T>) : Waited<T>()
+        object Abandoned : Waited<Nothing>()
+        object TimedOut : Waited<Nothing>()
+    }
+
+    /** [await] for at most [ms] milliseconds. */
+    fun awaitFor(ms: Long): Waited<T> = lock.withLock {
+        var left = java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(ms)
+        while (done == null && !abandoned) {
+            if (left <= 0) return Waited.TimedOut
+            left = changed.awaitNanos(left)
+        }
+        if (abandoned) Waited.Abandoned else Waited.Got(done!!)
+    }
+
     fun abandon() {
         lock.withLock {
             if (abandoned) return

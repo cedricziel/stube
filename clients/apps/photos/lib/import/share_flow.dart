@@ -346,6 +346,7 @@ final class ShareFlow {
       leftOut: outcome.unsupported,
       unidentified: outcome.unidentified,
       unreadable: outcome.unreadable,
+      tooSlow: outcome.tooSlow,
       noSpace: outcome.noSpace,
       overSize: outcome.overSize,
       overCap: staged.result.leftOut + outcome.pastCap,
