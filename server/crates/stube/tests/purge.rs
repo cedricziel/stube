@@ -3,6 +3,7 @@
 #![expect(clippy::unwrap_used, reason = "tests fail by panicking")]
 
 use std::collections::{BTreeSet, HashMap};
+use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -535,6 +536,10 @@ fn server(db: &stube_db::Db, tokens: Tokens, instance_enabled: bool) -> Server {
         .unwrap();
     let idempotency: Arc<dyn stube_sdk::Idempotency> =
         Arc::new(stube_gateway::PgIdempotency::new(db.clone(), sealer).unwrap());
+    // The concurrency test polls far past the default limits.
+    let ample = stube_gateway::Quota::new(NonZeroU32::MAX, NonZeroU32::MAX);
+    let mut limits = stube_gateway::RateLimitConfig::default();
+    (limits.ip, limits.client, limits.account) = (ample, ample, ample);
     let api = stube_gateway::with_error_rendering(
         stube_gateway::RouteTable::build(&contributions)
             .unwrap()
@@ -543,7 +548,7 @@ fn server(db: &stube_db::Db, tokens: Tokens, instance_enabled: bool) -> Server {
                 &verifiers,
                 &stube_gateway::HouseholdBinding::new(db, modules),
                 &stube_gateway::RateLimits::new(
-                    &stube_gateway::RateLimitConfig::default(),
+                    &limits,
                     Arc::new(|_, _| Some(std::net::Ipv4Addr::LOCALHOST.into())),
                 ),
                 &idempotency,
