@@ -429,12 +429,14 @@ class AccountSelection implements ImportGateLedger {
   }
 
   // An attempt id belongs to one account, and so does the fence that points at it: the ledger names
-  // an attempt by its id alone, so an id two accounts' fences share would let one account's entry
-  // or acknowledgement stand for the other's history. The app writes a fresh id per attempt, so
-  // only a file edited by hand or damaged shares one. The account the id already belongs to (the
-  // one an entry names, else the one whose recovery marker carries it, else the first by key) keeps
-  // it; every other account gets an id of its own, made up from the shared one and free of every
-  // id in use. The same file always reads the same.
+  // an attempt by its id alone, so an entry of that id, or another account's fence of it, would let
+  // one account's entry or acknowledgement stand for the history of another. The app writes a fresh
+  // id per attempt, so only a file edited by hand or damaged breaks this. A fence is explained by
+  // an entry of the same account only (a wildcard entry speaks for every account). The account an
+  // id belongs to keeps it: the one an entry names, else (no entry, several holders) the one whose
+  // recovery marker carries it, else the first by key. Every other holder, and every holder of an
+  // id an entry of an unrelated account carries, gets an id of its own, made up from the old one
+  // and free of every id in use. The same file always reads the same.
   void _separateFences(
     Map<String, String> fences,
     Map<String, SignOutAttempt> attempts,
@@ -444,19 +446,23 @@ class AccountSelection implements ImportGateLedger {
     for (final e in fences.entries) {
       (holders[e.value] ??= []).add(e.key);
     }
-    final shared = holders.entries.where((e) => e.value.length > 1).toList()
-      ..sort((a, b) => a.key.compareTo(b.key));
-    if (shared.isEmpty) return;
-    _note('selection_sign_out_fences_shared');
     final reserved = <String>{...attempts.keys, ...fences.values};
-    for (final MapEntry(key: id, value: accounts) in shared) {
-      accounts.sort();
-      final named = attempts[id]?.accountKey;
-      final owner = accounts.contains(named)
-          ? named
-          : recovery?.attemptId == id && accounts.contains(recovery!.accountKey)
-          ? recovery.accountKey
-          : accounts.first;
+    var separated = false;
+    for (final id in holders.keys.toList()..sort()) {
+      final accounts = holders[id]!..sort();
+      final entry = attempts[id];
+      final String? owner;
+      if (entry == null) {
+        if (accounts.length < 2) continue;
+        owner =
+            recovery?.attemptId == id && accounts.contains(recovery!.accountKey)
+            ? recovery.accountKey
+            : accounts.first;
+      } else if (entry.accountKey == damagedLedgerAccount) {
+        continue;
+      } else {
+        owner = accounts.contains(entry.accountKey) ? entry.accountKey : null;
+      }
       for (final account in accounts) {
         if (account == owner) continue;
         var name = 'fence-$id-$account';
@@ -465,8 +471,10 @@ class AccountSelection implements ImportGateLedger {
         }
         reserved.add(name);
         fences[account] = name;
+        separated = true;
       }
     }
+    if (separated) _note('selection_sign_out_fences_shared');
   }
 
   // The ledger of attempts. A value that cannot be read is never dropped: that would erase what
@@ -1138,7 +1146,9 @@ class AccountSelection implements ImportGateLedger {
   // down as an entry of its own (at most one per account: afterwards an entry explains the fence).
   SignOutAttempt? _legacyHistory(Selection s, String accountKey) {
     final fence = s.signOutFences[accountKey];
-    if (fence == null || s.signOutAttempts.containsKey(fence)) return null;
+    if (fence == null) return null;
+    // Explained by an entry of this account (or the wildcard) only, never by another's of that id.
+    if (s.signOutAttempts[fence]?.concerns(accountKey) ?? false) return null;
     return SignOutAttempt(
       attemptId: fence,
       accountKey: accountKey,
