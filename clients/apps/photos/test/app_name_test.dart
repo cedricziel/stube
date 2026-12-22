@@ -22,7 +22,10 @@ void main() {
   String? labelOf(String tag, {String? named}) {
     final start = named == null
         ? manifest.indexOf('<$tag')
-        : manifest.indexOf('android:name="$named"');
+        : manifest.lastIndexOf(
+            '<$tag',
+            manifest.indexOf('android:name="$named"'),
+          );
     final end = manifest.indexOf('>', start);
     return RegExp(r'android:label="([^"]*)"')
         .firstMatch(manifest.substring(start, end))?[1];
