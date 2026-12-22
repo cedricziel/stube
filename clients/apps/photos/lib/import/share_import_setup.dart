@@ -27,6 +27,10 @@ final class ShareImportSetup {
     this.stopWait = const Duration(seconds: 5),
     this.watchEvery = const Duration(seconds: 1),
     this.newBatchId,
+    this.holdEvery = const Duration(seconds: 3),
+    this.holdRetries = 5,
+    this.resumeEvery = const Duration(seconds: 5),
+    this.resumeRetries = 12,
   });
 
   /// The platform's share intake.
@@ -64,4 +68,19 @@ final class ShareImportSetup {
 
   /// Makes a batch id; random when null.
   final String Function()? newBatchId;
+
+  /// How long a share waits between two looks while another engine owns its account, and how many
+  /// times it is looked at again before it is ended (see `ShareFlow`).
+  final Duration holdEvery;
+
+  /// See [holdEvery].
+  final int holdRetries;
+
+  /// How long the cold-start resume of confirmed work waits between two tries while another engine
+  /// owns the account, and how many times it tries again before it gives up until the app next
+  /// returns to the front.
+  final Duration resumeEvery;
+
+  /// See [resumeEvery].
+  final int resumeRetries;
 }

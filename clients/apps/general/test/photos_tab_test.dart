@@ -2936,6 +2936,35 @@ void main() {
       expect(find.text('Play motion'), findsOneWidget);
     });
 
+    for (final covered in [false, true]) {
+      testWidgets(
+        'motion_keeps_playing_when_the_window_changes_size: covered $covered',
+        (tester) async {
+          const narrow = Size(390, 844);
+          const wide = Size(1200, 800);
+          addTearDown(tester.view.reset);
+          tester.view
+            ..devicePixelRatio = 1
+            ..physicalSize = narrow;
+          await openMotion(tester);
+          for (final (size, control) in [
+            (wide, 'Close photo'),
+            (narrow, 'Back to Library'),
+          ]) {
+            await playMotion(tester);
+            // The clip's page hides what is under it only once it has come in.
+            if (covered) await tester.pump(const Duration(seconds: 1));
+            tester.view.physicalSize = size;
+            await idle(tester);
+            expect(player.alive, 1);
+            await leave(tester);
+            expect(find.text('Play motion'), findsOneWidget);
+            expect(find.byTooltip(control), findsOneWidget);
+          }
+        },
+      );
+    }
+
     testWidgets('motion_plays_from_an_album', (tester) async {
       await openMotion(tester, album: true);
       await playMotion(tester);

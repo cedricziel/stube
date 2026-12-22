@@ -26,7 +26,7 @@ The contract is defined in `openspec/changes/core-foundation/design.md` (or `ope
   retains only `Content-Type`, `Location` and `ETag`. If storing the response fails,
   return an error and let the transaction roll back; do not treat replay storage as
   best-effort.
-- **Contribution kind** (D3): add a type implementing `Contribution` (`kind`, optional `key` for uniqueness, optional `required_capability`) plus a `ContributionValidator`. A kind without a validator aborts startup on purpose.
+- **Contribution kind** (D3): add a type implementing `Contribution` (`kind`, optional `key` for uniqueness, optional `required_capability`) plus a `ContributionValidator`. A kind without a validator aborts startup on purpose. An invalid item aborts startup too. The one exception is `BackgroundActivityProvider` (`background-activity`, module contract 1.9): its design requires a bad provider to cost only itself, so `collect` removes it and reports it in `Collected::refused`. Do not copy this without a design that asks for it, and give such a kind no `key`, because a duplicate key aborts.
 - **Capability** (D2): add it to `Capability`. Startup fails when a module declares a capability that no provider serves.
 - **Problem type** (D8): core slugs live in the problem-details registry with a fixed status. Module-specific errors use `Problem::module`, not new core slugs.
 - **Config** (D9): each crate registers its own TOML section; unknown keys fail startup.

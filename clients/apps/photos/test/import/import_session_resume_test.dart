@@ -30,6 +30,7 @@ import 'package:stube_core/stube_core.dart'
     show AccountSession, canonicalOrigin;
 
 import 'composition_support.dart' show CompositionWire, compSession;
+import 'other_engine_support.dart';
 import 'share_intake_support.dart' show FakeBridge;
 
 void main() {
@@ -547,6 +548,35 @@ void main() {
       expect(comp.engine.current('b1')?.phase, ImportPhase.cancelled);
       expect(comp.engine.current('b2')?.phase, ImportPhase.done);
       expect(peak, 1);
+    });
+
+    test('a run that outlives the bounded wait keeps the account owned until it is idle', () async {
+      final first = make();
+      final comp = (await first.open())!;
+      await landing(first);
+      final release = wire.upload.hold((r) => r.method == 'PATCH');
+      await comp.engine.submit(await stageShare(first, 1));
+      await wire.upload.held!.future;
+      final other = await OtherEngine.start();
+
+      await first.end();
+
+      expect(
+        await other.call('acquire', durable),
+        'busy',
+        reason: 'the run is still in flight: another engine must not take the account',
+      );
+      release();
+      await comp.engine.whenIdle();
+      var answer = 'busy';
+      for (var i = 0; i < 100 && answer != 'acquired'; i++) {
+        answer = await other.call('acquire', durable);
+        if (answer != 'acquired') {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+      }
+      expect(answer, 'acquired');
+      await other.kill();
     });
 
     test('a session that replaces an ending one waits for its teardown: one engine per account', () async {

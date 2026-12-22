@@ -134,7 +134,9 @@ void main() {
   /// Everything the old account keeps: its record, its folder and its secrets.
   Map<String, String> accountState() => {
     for (final e in phone.files().entries)
-      if (!e.key.endsWith('servers.json') && !e.key.endsWith('selection.json'))
+      if (!e.key.endsWith('servers.json') &&
+          !e.key.endsWith('selection.json') &&
+          !e.key.endsWith('selection.lock'))
         e.key: e.value,
     for (final e in phone.secrets.values.entries) 'secret:${e.key}': e.value,
   };

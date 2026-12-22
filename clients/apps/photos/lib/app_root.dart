@@ -474,6 +474,12 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   /// What the screens listen to for the Imports entry: it follows whichever holder is current, so
   /// a holder that was replaced (a resume, another household) takes its subscribers with it.
   final _importsOffer = ImportsOffer();
+
+  /// The session whose unfinished import copies the person may ask to remove, with the ledger
+  /// entries the offer was made for; null when there is none.
+  final _recoveryOffer = ValueNotifier<AccountSession?>(null);
+  Set<String> _recoveryShown = const {};
+  var _recovering = false;
   AccountSession? _importsSession;
   ImportSessionStamp? _importsBound;
 
@@ -643,23 +649,51 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     // Evaluated first, whatever [poll] says: a binding the resume brings is recorded by it, so
     // the rebuild after does not ask for it again.
     final first = _firstPollFor(import);
-    if (first) _resumeConfirmedImport(import);
+    if (first || poll) _resumeConfirmedImport(import);
     if (poll || first) _shareFlow?.poll();
   }
 
-  /// Takes up what an earlier run confirmed and left, once per session and binding: only when
-  /// the account already has a queue file (nothing is made for one that never shared), and only
-  /// by opening the import, which is where every condition of a resume is checked.
+  /// Takes up what an earlier run confirmed and left: only when the account already has a queue
+  /// file (nothing is made for one that never shared), and only by opening the import, which is
+  /// where every condition of a resume is checked.
+  ///
+  /// The open is asked again, a bounded number of times, while another engine owns the account
+  /// ([ImportHeldElsewhere]); anything else ends the loop (the import is closed, the session ended
+  /// or moved, a transient failure). Giving up is not final while the session lives: each return to
+  /// the front starts it again. Never two loops for one import, and none outlives its import.
   void _resumeConfirmedImport(ImportSession? import) {
     if (!mounted || import == null || import.isEnded) return;
+    if (identical(_resuming, import) || import.composition != null) return;
     if (!importQueueFileFor(import.durable).existsSync()) return;
-    // After the sign-out cleanup that may be owed: both open the queue file, and two opens at
-    // once can fail on the file's lock, which would leave the confirmed work untaken.
+    _resuming = import;
     unawaited(
-      _owedPassOf(import.session)
-          .then<void>((_) => mounted && !import.isEnded ? import.open() : null)
-          .then<void>((_) {}, onError: (Object _) {}),
+      _resumeLoop(import).whenComplete(() {
+        if (identical(_resuming, import)) _resuming = null;
+      }),
     );
+  }
+
+  ImportSession? _resuming;
+
+  Future<void> _resumeLoop(ImportSession import) async {
+    final setup = widget.shareImport;
+    if (setup == null) return;
+    try {
+      // After the sign-out cleanup that may be owed: both open the queue file, and two opens at
+      // once can fail on its lock, which would leave the confirmed work untaken.
+      await _owedPassOf(import.session);
+      for (var tried = 0; ; tried++) {
+        // An import that ended (the session moved or ended, the app went) answers closed.
+        if (await import.tryOpen() is! ImportHeldElsewhere) return;
+        if (tried >= setup.resumeRetries) return;
+        await Future.any<void>([
+          Future<void>.delayed(setup.resumeEvery),
+          import.ended,
+        ]);
+      }
+    } on Object {
+      // Stays for the next start or the next return to the front.
+    }
   }
 
   /// Whether [import], the writable import of the shown session and binding, was not yet asked
@@ -815,6 +849,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     if (setup != null) {
       _shareFlow = ShareFlow(
         bridge: setup.bridge,
+        holdEvery: setup.holdEvery,
+        holdRetries: setup.holdRetries,
         host: ShareFlowHost(
           session: _currentShareImport,
           context: () => mounted ? context : null,
@@ -845,6 +881,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     _imports = null;
     _retireBackup();
     _importsOffer.dispose();
+    _recoveryOffer.dispose();
     unawaited(_gateIdleWatch?.cancel());
     _searchGate.dispose();
     unawaited(_foregroundConfirmed.close());
@@ -861,6 +898,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       _reevaluateImports();
       _reevaluateShareImport(poll: true);
+      _lookAgainAtOwedImport();
       unawaited(_foregroundReturn());
     }
   }
@@ -1113,6 +1151,17 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     });
   }
 
+  /// A look at the account's import that found it held by another engine, or not settled (it left
+  /// no pass standing), is made again when the app returns to the front, one at a time: what was
+  /// refused then may be free now, and so may the offer to recover.
+  void _lookAgainAtOwedImport() {
+    final page = _page;
+    if (!mounted || page is! _SignedIn) return;
+    if (identical(_owedLookedAt, page.session)) {
+      unawaited(_owedPassOf(page.session));
+    }
+  }
+
   // The one pass of [session], started by whichever of the screen and the resume asks first.
   Future<void> _owedPassOf(AccountSession session) {
     final services = _services;
@@ -1124,8 +1173,11 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       record.accountId,
     );
     // An account with nothing of an import on disk owes nothing to clean and is not looked at: the
-    // gate that stands in front of every new import reads the ledger itself when work arrives.
-    if (!importFolderHasData(durable)) return Future<void>.value();
+    // gate that stands in front of every new import reads the ledger itself when work arrives. What
+    // a removal left behind is something on disk too: the gate sweeps it.
+    if (!importFolderHasData(durable) && !discardedImportsExist(durable)) {
+      return Future<void>.value();
+    }
     _owedPassFor = session;
     return _owedPass =
         settleImportGate(
@@ -1134,17 +1186,118 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           accountKey: record.accountKey,
           ledger: services.selection,
         ).then<void>(
-          (gate) {
+          (gate) async {
             // A gate that is not clean (the ledger could not be read, a sign-in is awaited) is asked
-            // again the next time, never remembered as settled.
-            if (gate != ImportGate.clean && identical(_owedPassFor, session)) {
+            // again the next time, never remembered as settled; so is one whose sweep left a folder
+            // a removal made (it does not close the account, it only has to be swept).
+            if ((gate != ImportGate.clean || discardedImportsExist(durable)) &&
+                identical(_owedPassFor, session)) {
               _owedPassFor = null;
             }
+            await _offerRecovery(session, gate);
           },
           onError: (Object _) {
             if (identical(_owedPassFor, session)) _owedPassFor = null;
           },
         );
+  }
+
+  // An account whose gate is ambiguous stays closed for good: the person is offered the one way out
+  // (removing the unfinished copies), with the entries the offer is made for.
+  Future<void> _offerRecovery(AccountSession session, ImportGate gate) async {
+    final services = _services;
+    if (!mounted || services == null) return;
+    final offer = gate == ImportGate.ambiguous
+        ? await importRecoveryOffer(
+            durable: _durableOf(services, session),
+            accountKey: session.record.accountKey,
+            ledger: services.selection,
+          )
+        : null;
+    if (!mounted || !_isActiveSession(session)) return;
+    _recoveryShown = offer?.attemptIds ?? const {};
+    _recoveryOffer.value = offer == null ? null : session;
+  }
+
+  Directory _durableOf(_Services services, AccountSession session) => services
+      .directories
+      .durableFor(session.record.server, session.record.accountId);
+
+  /// Asks, then removes, the unfinished import copies of [session]: only what the person
+  /// confirms, only this account, and only while the entries the offer was made for stand.
+  Future<void> _recoverImports(AccountSession session) async {
+    final services = _services;
+    if (!mounted ||
+        services == null ||
+        _recovering ||
+        !_isActiveSession(session) ||
+        !identical(_recoveryOffer.value, session)) {
+      return;
+    }
+    final shown = _recoveryShown;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        scrollable: true,
+        title: const Text('Remove unfinished imports?'),
+        content: const Text(
+          'Photos cannot tell whether what was shared to this account was '
+          'cleaned up when it was signed out, so it keeps those copies and adds '
+          'nothing new. Removing them deletes the unfinished import copies '
+          'Photos holds on this phone for this account. Shared items that were '
+          'not added yet are lost and would need sharing again. Your originals '
+          'on the phone are not touched, and photos already in your Stube '
+          'library stay.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialog).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialog).pop(true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted || _recovering) return;
+    _recovering = true;
+    try {
+      final record = session.record;
+      final outcome = await removeUnfinishedImport(
+        durable: _durableOf(services, session),
+        scope: backupScopeFor(record.server, record.accountId),
+        accountKey: record.accountKey,
+        ledger: services.selection,
+        shown: shown,
+        stillCurrent: () =>
+            mounted &&
+            _isActiveSession(session) &&
+            identical(_recoveryOffer.value, session),
+      );
+      _tellShare(switch (outcome) {
+        ImportRecoveryOutcome.cleared => 'Unfinished imports removed.',
+        ImportRecoveryOutcome.notNeeded => 'There was nothing to remove.',
+        ImportRecoveryOutcome.inUse => 'Photos is busy with this account, so nothing was removed. Try again in a moment.',
+        ImportRecoveryOutcome.cannotCheck => 'Photos could not check this account, so nothing was removed. Try again later.',
+        ImportRecoveryOutcome.changed =>
+          'Something changed for this account, so nothing was removed.',
+        ImportRecoveryOutcome.failed =>
+          'Some unfinished imports could not be removed yet. Try again later.',
+      });
+      if (identical(_owedPassFor, session)) _owedPassFor = null;
+      if (mounted && _isActiveSession(session)) {
+        await _offerRecovery(
+          session,
+          outcome == ImportRecoveryOutcome.cleared
+              ? ImportGate.clean
+              : ImportGate.ambiguous,
+        );
+      }
+    } finally {
+      _recovering = false;
+    }
   }
 
   /// The servers and sessions over a granted folder.
@@ -3284,6 +3437,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
             return _importsOffer;
           },
           onImports: _openImports,
+          recoveryOffered: _recoveryOffer,
+          onRecoverImports: _recoverImports,
         ),
     };
   }

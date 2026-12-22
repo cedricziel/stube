@@ -106,7 +106,24 @@ The viewer SHALL page horizontally through the current list, zoom by pinch and d
 #### Scenario: Zoom into a photo
 
 - **WHEN** the person zooms a photo to 3x
-- **THEN** the original is downloaded and replaces the preview without changing the visible region
+- **THEN** the original is downloaded once and replaces the preview without changing the visible region
+- **AND** no original is requested up to 2x, or by a double tap, which zooms to 2x
+
+#### Scenario: Zoom further with a keyboard
+
+- **WHEN** the person presses + or − with the photo focused
+- **THEN** the photo zooms in or out around its centre, between 1x and 5x
+
+#### Scenario: The original can't be shown
+
+- **WHEN** the original can't be loaded, is too large or can't be decoded on this device
+- **THEN** the preview stays at the same zoom and the viewer says that full detail isn't available
+- **AND** after a failed load, zooming in again asks again
+
+#### Scenario: The original leaves with its photo
+
+- **WHEN** the person moves to another photo or closes the viewer, or access ends
+- **THEN** the download stops and no original stays in memory; none is written to the phone
 
 #### Scenario: Seek in a video
 
