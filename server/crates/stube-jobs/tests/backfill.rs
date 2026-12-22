@@ -11,7 +11,7 @@ use common::{Done, Fixture, finished_or_blocked, lock_module, turn_off_and_commi
 use serde_json::Value;
 use stube_jobs::KindRegistry;
 use stube_jobs::backfill::{
-    BackfillWorker, KIND, SnapshotPager, on_lifecycle, start, start_for_new_lanes,
+    BackfillResult, BackfillWorker, KIND, SnapshotPager, on_lifecycle, start, start_for_new_lanes,
 };
 use stube_jobs::events::{EventTypes, ModuleEvents};
 use stube_jobs::sequencer::sequence;
@@ -1105,9 +1105,18 @@ async fn a_backfill_page_that_waited_for_a_purge_delivers_nothing() {
     finished_or_blocked(&fx, &run).await;
 
     turn_off_and_commit(purge, "files").await;
-    run.await.unwrap().unwrap();
+    let result = run.await.unwrap().unwrap();
 
+    assert_eq!(result, BackfillResult::Disabled);
     assert!(recorder.0.lock().unwrap().is_empty());
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    let lane: (String, Option<String>, i64) =
+        sqlx::query_as("SELECT backfill_state, backfill_cursor, position FROM core.event_lanes")
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+    tx.rollback().await.unwrap();
+    assert_eq!(lane, ("pending".to_owned(), None, 0));
 }
 
 #[tokio::test]

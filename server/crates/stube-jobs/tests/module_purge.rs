@@ -9,8 +9,12 @@ use std::sync::Arc;
 use common::{Done, Fixture};
 use stube_jobs::KindRegistry;
 use stube_jobs::module_purge::{remove_module_jobs, subscriber};
+use stube_jobs::queue::Claimed;
+use stube_jobs::runner::finish_to;
 use stube_sdk::events::{DeliveryTx, EventEnvelope, EventId};
-use stube_sdk::jobs::{EnqueueRequest, JobError, JobKind, Jobs, ScheduleRequest};
+use stube_sdk::jobs::{
+    EnqueueRequest, ErrorCode, JobError, JobKind, JobOutcome, Jobs, ScheduleRequest,
+};
 use stube_sdk::{CORE_ID, GlobalId, HouseholdId};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -259,4 +263,129 @@ async fn module_purged_moves_only_that_modules_lanes() {
             ("photos.files".to_owned(), true, 9),
         ]
     );
+}
+
+/// One running job of `photos` with `dedup_key`, as a worker claimed it.
+async fn claimed(fx: &Fixture, household: HouseholdId, dedup_key: &str) -> Claimed {
+    let mut tx = fx.tx("photos", household).await;
+    fx.jobs("photos")
+        .enqueue(
+            &mut tx,
+            EnqueueRequest::new("photos.embed", "{}").dedup_key(dedup_key),
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    fx.promote().await;
+    fx.claim("default", 1).await.remove(0)
+}
+
+/// Waits until a statement waits for a lock, for up to 30 s.
+async fn blocked(fx: &Fixture) {
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        loop {
+            let mut tx = fx.db().instance_tx().await.unwrap();
+            let waiting: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity \
+                 WHERE datname = current_database() AND wait_event_type = 'Lock')",
+            )
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+            tx.rollback().await.unwrap();
+            if waiting {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+fn retry() -> JobOutcome {
+    JobOutcome::Retry {
+        after: None,
+        code: ErrorCode::new("exif-unreadable").unwrap(),
+    }
+}
+
+/// Ends a running job with `outcome` in a transaction that commits only after the
+/// removal waits for it.
+async fn removal_while_ending(outcome: JobOutcome) -> (Vec<String>, Vec<Uuid>) {
+    let (fx, a, _) = fixture().await;
+    let job = claimed(&fx, a, "scan").await;
+    let mut ending = fx.db().instance_tx().await.unwrap();
+    finish_to(ending.conn(), &job, &outcome).await.unwrap();
+
+    let commit = async {
+        blocked(&fx).await;
+        ending.commit().await.unwrap();
+    };
+    let (running, ()) = tokio::join!(remove(&fx, a, "photos"), commit);
+
+    (running, jobs(&fx).await)
+}
+
+#[tokio::test]
+async fn a_job_that_succeeds_while_the_purge_waits_leaves_no_row() {
+    let left = removal_while_ending(JobOutcome::Done).await;
+
+    assert_eq!(left, (Vec::new(), Vec::new()));
+}
+
+#[tokio::test]
+async fn a_job_retried_while_the_purge_waits_leaves_no_row() {
+    let left = removal_while_ending(retry()).await;
+
+    assert_eq!(left, (Vec::new(), Vec::new()));
+}
+
+#[tokio::test]
+async fn a_job_returned_to_pending_while_the_purge_waits_leaves_no_row() {
+    let (fx, a, _) = fixture().await;
+    let job = claimed(&fx, a, "scan").await;
+    // As a worker that shuts down returns it.
+    let mut ending = fx.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "UPDATE core.jobs SET state = 'pending', claim_token = NULL, lease_expires_at = NULL \
+         WHERE claim_token = $1",
+    )
+    .bind(job.claim_token)
+    .execute(ending.conn())
+    .await
+    .unwrap();
+
+    let commit = async {
+        blocked(&fx).await;
+        ending.commit().await.unwrap();
+    };
+    let (running, ()) = tokio::join!(remove(&fx, a, "photos"), commit);
+
+    assert_eq!(running, Vec::<String>::new());
+    assert_eq!(jobs(&fx).await, Vec::<Uuid>::new());
+}
+
+#[tokio::test]
+async fn a_retry_that_supersedes_an_older_job_does_not_deadlock_with_a_purge() {
+    let (fx, a, _) = fixture().await;
+    let older = claimed(&fx, a, "scan").await;
+    let newer = claimed(&fx, a, "scan").await;
+    // The finisher holds its own row first, then updates the older one with its key.
+    let mut ending = fx.db().instance_tx().await.unwrap();
+    sqlx::query("SELECT 1 FROM core.jobs WHERE id = $1 FOR UPDATE")
+        .bind(newer.id.uuid())
+        .execute(ending.conn())
+        .await
+        .unwrap();
+
+    let commit = async {
+        blocked(&fx).await;
+        finish_to(ending.conn(), &newer, &retry()).await.unwrap();
+        ending.commit().await.unwrap();
+    };
+    let (running, ()) = tokio::join!(remove(&fx, a, "photos"), commit);
+
+    assert_eq!(running, ["photos.embed"]);
+    assert_eq!(jobs(&fx).await, [older.id.uuid()]);
 }
