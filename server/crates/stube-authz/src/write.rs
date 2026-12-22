@@ -328,8 +328,9 @@ async fn write_validated(
         let key = &write.key;
         let upserted: Option<bool> = sqlx::query_scalar(
             "INSERT INTO core.authz_tuples AS t (id, household_id, object_type, object_id, \
-               relation, subject_type, subject_id, subject_relation, expires_at, created_by) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) \
+               relation, subject_type, subject_id, subject_relation, expires_at, created_by, \
+               created_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, clock_timestamp()) \
              ON CONFLICT ON CONSTRAINT authz_tuples_key DO UPDATE \
                SET expires_at = EXCLUDED.expires_at \
                WHERE t.expires_at IS DISTINCT FROM EXCLUDED.expires_at \
@@ -462,7 +463,8 @@ async fn remove_object_as(
              relation, subject_type, subject_id, subject_relation, expires_at, created_at, \
              created_by, removed_at) \
            SELECT id, household_id, object_type, object_id, relation, subject_type, \
-                  subject_id, subject_relation, expires_at, created_at, created_by, now() \
+                  subject_id, subject_relation, expires_at, created_at, created_by, \
+                  clock_timestamp() \
              FROM removed WHERE object_type = $2 AND object_id = $3) \
          SELECT object_type, object_id, relation, subject_type, subject_id, \
                 subject_relation, expires_at FROM removed",
@@ -499,6 +501,9 @@ async fn remove_object_as(
 /// `module` as object or subject (D17), auditing each, and moves the ACL epoch. The links
 /// to the module's objects are revoked and the retained tuples of its removed objects
 /// dropped. Returns how many tuples it removed; zero means none are left.
+///
+/// Inserts set `created_at` and `removed_at` to `clock_timestamp()`: the columns' `now()`
+/// default is the start of the writing transaction, which can precede the purge.
 pub(crate) async fn purge_module(
     tx: &mut HouseholdTx,
     schema: &CompiledSchema,
@@ -900,8 +905,8 @@ async fn insert_share(
 ) -> Result<OffsetDateTime, AuthzError> {
     sqlx::query_scalar(
         "INSERT INTO core.authz_tuples (id, household_id, object_type, object_id, relation, \
-           subject_type, subject_id, subject_relation, expires_at, created_by) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) \
+           subject_type, subject_id, subject_relation, expires_at, created_by, created_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, clock_timestamp()) \
          RETURNING created_at",
     )
     .bind(id)

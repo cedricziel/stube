@@ -173,8 +173,8 @@ pub async fn create(
     let (token, token_hash) = mint_token()?;
     sqlx::query(
         "INSERT INTO core.share_links (id, household_id, object_type, object_id, relation, \
-           token_hash, password_hash, expires_at, created_by) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+           token_hash, password_hash, expires_at, created_by, created_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, clock_timestamp())",
     )
     .bind(link)
     .bind(household)
