@@ -30,7 +30,7 @@ struct World {
     viewer: Principal,
     read_only: Principal,
     ctx: ModuleCtx,
-    _storage: Storage,
+    storage: Storage,
     root: Uuid,
     viewer_root: Uuid,
 }
@@ -56,7 +56,7 @@ impl World {
             viewer,
             read_only,
             ctx,
-            _storage: storage,
+            storage,
             root,
             viewer_root,
         }
@@ -484,7 +484,7 @@ async fn foreign_destination_is_502() {
 async fn copy_of_more_than_one_batch_copies_every_node() {
     let mut world = World::new(None).await;
     let (ctx, events, _) =
-        common::context_with_recorders(world.db.db(), world._storage.handle(), Value::Null);
+        common::context_with_recorders(world.db.db(), world.storage.handle(), Value::Null);
     world.ctx = ctx;
     let (space, _) = common::home(&world.ctx, &world.owner).await;
     let mut tx = common::begin(world.db.db(), world.household).await;
