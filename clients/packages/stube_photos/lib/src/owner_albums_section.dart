@@ -87,6 +87,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   final _nameFocus = FocusNode();
   final _name = TextEditingController();
   String? _editing;
+  final _deleteButton = FocusNode();
+  final _keepButton = FocusNode();
+  bool _confirmDelete = false;
   final _description = TextEditingController();
   String? _photoOrder;
   ({String title, String description, String sort, int revision})? _original;
@@ -160,6 +163,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     _filterFocus.dispose();
     _filter.dispose();
     _nameFocus.dispose();
+    _deleteButton.dispose();
+    _keepButton.dispose();
     _name.dispose();
     _description.dispose();
     super.dispose();
@@ -379,9 +384,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     }
   }
 
-  void _closeEditor() {
+  void _closeEditor({bool deleted = false}) {
     final opener = _sectionFocus.hasFocus
-        ? (_creating ? _newAlbum : _rename)
+        ? (_creating || deleted ? _newAlbum : _rename)
         : null;
     if (opener != null) _sectionFocus.requestFocus();
     _renameId = _editing;
@@ -393,6 +398,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
       _added = false;
       _addingTo = null;
       _editing = null;
+      _confirmDelete = false;
       _name.clear();
       _description.clear();
       _notice = null;
@@ -502,6 +508,70 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     }
   }
 
+  void _askToDelete() {
+    setState(() {
+      _confirmDelete = true;
+      _notice = null;
+    });
+    _keepButton.requestFocus();
+  }
+
+  void _keepAlbum() {
+    if (_busy) return;
+    setState(() {
+      _confirmDelete = false;
+      _notice = null;
+    });
+    _deleteButton.requestFocus();
+  }
+
+  Future<void> _delete() async {
+    final id = _editing;
+    if (id == null || !_confirmDelete || _busy || _remaining != null) return;
+    // The confirmation buttons leave the tree while the request runs.
+    if (_sectionFocus.hasFocus) _sectionFocus.requestFocus();
+    final session = widget.session;
+    final generation = ++_generation;
+    bool current() => _current(generation, session) && _editing == id;
+    setState(() {
+      _busy = true;
+      _notice = null;
+      _needsRefresh = true;
+    });
+    try {
+      await OwnerAlbumContentsClient(
+        session: session,
+        httpClient: widget.httpClient,
+        isCurrent: current,
+        onAuthenticationFailure: widget.onAuthenticationFailure,
+      ).deleteAlbum(id);
+      if (!current()) return;
+      _filter.clear();
+      _closeEditor(deleted: true);
+    } on Object catch (error) {
+      if (!current()) return;
+      final problem = error is StubeProblem ? error : null;
+      // Gone already, as after a lost answer: the refreshed list is the truth.
+      if (problem?.status == 404) return _closeEditor(deleted: true);
+      final delay = problem?.retryAfter;
+      if (delay != null && delay > Duration.zero) {
+        widget.onRetryAfter(session, _now.add(delay));
+        _watchDeadline();
+      }
+      setState(() {
+        _busy = false;
+        _notice = problem?.title ?? 'Could not delete the album. Try again.';
+        if (problem?.status == 403) {
+          _confirmDelete = false;
+          _original = null;
+          _name.clear();
+          _description.clear();
+        }
+      });
+      if (_confirmDelete) _restoreOpener(_keepButton);
+    }
+  }
+
   bool get _canCloseEditor => !_busy || (!_creating && _original == null);
 
   bool get _invalidName {
@@ -518,7 +588,11 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   bool get _invalidDescription => _description.text.runes.length > 2000;
 
   VoidCallback? get _submitName {
-    if (_busy || _remaining != null || _invalidName || _invalidDescription) {
+    if (_busy ||
+        _confirmDelete ||
+        _remaining != null ||
+        _invalidName ||
+        _invalidDescription) {
       return null;
     }
     if (_creating) return _added ? null : () => _add();
@@ -535,7 +609,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     final creatingEmpty = _creating && widget.addAssetIds == null;
     final photos = (widget.addAssetIds?.length ?? 0) > 1 ? 'photos' : 'photo';
 
-    final enabled = !_busy && _remaining == null;
+    final enabled = !_busy && !_confirmDelete && _remaining == null;
     final theme = Theme.of(context);
     final tokens = theme.extension<StubeTokens>()!;
     return Padding(
@@ -558,6 +632,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
                         : 'Adding $photos')
                   : _original == null
                   ? 'Loading album'
+                  : _confirmDelete
+                  ? 'Deleting album'
                   : 'Saving album',
             ),
           if (_notice != null)
@@ -624,33 +700,60 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
                 ],
               ),
             ),
-          Wrap(
-            children: [
-              TextButton(
-                onPressed: _canCloseEditor ? _closeEditor : null,
-                child: Text(_createdId == null ? 'Cancel' : 'Done'),
-              ),
-              if (_creating) ...[
-                if (!_added)
+          if (_confirmDelete) ...[
+            Text(
+              'Delete “${_original!.title}”? You can’t undo this. Its photos stay in your library.',
+            ),
+            if (!_busy)
+              Wrap(
+                children: [
                   TextButton(
-                    onPressed: _submitName,
-                    child: Text(
-                      _notice != null
-                          ? 'Retry'
-                          : creatingEmpty
-                          ? 'Create'
-                          : 'Create and add',
-                    ),
+                    focusNode: _keepButton,
+                    onPressed: _keepAlbum,
+                    child: const Text('Cancel'),
                   ),
-              ] else if (_original != null)
-                TextButton(onPressed: _submitName, child: const Text('Save'))
-              else if (!_busy)
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      foregroundColor: theme.colorScheme.error,
+                    ),
+                    onPressed: _remaining == null ? _delete : null,
+                    child: const Text('Delete'),
+                  ),
+                ],
+              ),
+          ] else
+            Wrap(
+              children: [
                 TextButton(
-                  onPressed: enabled ? () => _edit(id!) : null,
-                  child: const Text('Retry'),
+                  onPressed: _canCloseEditor ? _closeEditor : null,
+                  child: Text(_createdId == null ? 'Cancel' : 'Done'),
                 ),
-            ],
-          ),
+                if (_creating) ...[
+                  if (!_added)
+                    TextButton(
+                      onPressed: _submitName,
+                      child: Text(
+                        _notice != null
+                            ? 'Retry'
+                            : creatingEmpty
+                            ? 'Create'
+                            : 'Create and add',
+                      ),
+                    ),
+                ] else if (_original != null) ...[
+                  TextButton(onPressed: _submitName, child: const Text('Save')),
+                  TextButton(
+                    focusNode: _deleteButton,
+                    onPressed: enabled ? _askToDelete : null,
+                    child: const Text('Delete album'),
+                  ),
+                ] else if (!_busy)
+                  TextButton(
+                    onPressed: enabled ? () => _edit(id!) : null,
+                    child: const Text('Retry'),
+                  ),
+              ],
+            ),
         ],
       ),
     );
@@ -748,6 +851,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     bindings: {
       if (_creating || _editing != null)
         const SingleActivator(LogicalKeyboardKey.escape): () {
+          if (_confirmDelete) return _keepAlbum();
           if (_canCloseEditor) _closeEditor();
         },
     },

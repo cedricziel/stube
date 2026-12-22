@@ -53,6 +53,10 @@ class NativeServer extends http.BaseClient {
   String albumTitle = 'Hillside';
   int revision = 3;
   int? renameStatus;
+  int? deleteStatus;
+  Completer<void>? holdDelete;
+  int deletes = 0;
+  bool albumDeleted = false;
   bool motionPhoto = false;
   bool removed = false;
   bool skipRemoval = false;
@@ -186,21 +190,33 @@ class NativeServer extends http.BaseClient {
                 'shared': false,
                 'updated_at': '2026-01-01T00:00:00Z',
               },
-            {
-              'id':
-                  'stube:photos:album:${emptyAlbums ? newAlbumUuid : albumUuid}',
-              'role': 'owner',
-              'title': emptyAlbums ? creates.last.body['title'] : albumTitle,
-              'description': emptyAlbums
-                  ? creates.last.body['description'] ?? ''
-                  : albumDescription,
-              'count': removed ? 0 : 1,
-              'shared': false,
-              'updated_at': '2026-01-01T00:00:00Z',
-            },
+            if (!albumDeleted)
+              {
+                'id':
+                    'stube:photos:album:${emptyAlbums ? newAlbumUuid : albumUuid}',
+                'role': 'owner',
+                'title': emptyAlbums ? creates.last.body['title'] : albumTitle,
+                'description': emptyAlbums
+                    ? creates.last.body['description'] ?? ''
+                    : albumDescription,
+                'count': removed ? 0 : 1,
+                'shared': false,
+                'updated_at': '2026-01-01T00:00:00Z',
+              },
           ],
         }, request);
       case '/api/photos/v1/albums/$albumUuid':
+        if (request.method == 'DELETE') {
+          deletes++;
+          await holdDelete?.future;
+          if (deleteStatus != null) return _problem(deleteStatus!, request);
+          albumDeleted = true;
+          return http.StreamedResponse(
+            const Stream.empty(),
+            204,
+            request: request,
+          );
+        }
         if (request.method == 'PATCH') {
           final body = jsonDecode(
             utf8.decode(await request.finalize().toBytes()),
