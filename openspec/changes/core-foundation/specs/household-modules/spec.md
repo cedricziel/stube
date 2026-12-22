@@ -131,6 +131,16 @@ Each module MAY contribute a client surface: a navigation entry (name and icon f
 - **WHEN** a module's delete triggers write rows of the household again faster than the default purge removes them
 - **THEN** the purge fails, deletes nothing and emits no `dev.stube.core.module.purged`
 
+### Requirement: A purge requires the household to have turned the module off
+
+For a purge, a module SHALL count as off only when the household's choice is off: its stored choice, else the manifest default. The instance setting SHALL NOT count, neither at the request nor in the job.
+
+#### Scenario: Module off only because the instance disables it
+
+- **WHEN** the owner of household A, which made no choice for `notes` (on by default), purges `notes` while the instance disables it
+- **THEN** the response is `409` with problem type `urn:stube:problem:conflict`, its detail says to turn the module off for this household first, and nothing is deleted
+- **AND** after `PUT {"enabled": false}` the purge is accepted with `202`
+
 ### Requirement: A purge stops the module's jobs first
 
 The purge SHALL remove the module's jobs and schedules in the household before deleting data, and SHALL delete no data while a job of the module runs there.
@@ -142,17 +152,17 @@ The purge SHALL remove the module's jobs and schedules in the household before d
 
 ### Requirement: A pending purge never deletes data created after re-enabling
 
-While a purge of a module is queued or running for a household, the server SHALL refuse to turn that module on for the household. The purge job SHALL re-check, under the same lock that enabling takes, that the module is still off for the household; if it is on, the job SHALL delete nothing and emit no `dev.stube.core.module.purged` event.
+While a purge of a module is queued or running for a household, the server SHALL refuse to turn that module on for the household. The purge job SHALL re-check, under the same lock that enabling takes, that the household's choice is still off; if it is on, the job SHALL delete nothing and emit no `dev.stube.core.module.purged` event.
 
 #### Scenario: Turning the module on while a purge is pending
 
 - **WHEN** an `admin` of household A sends `{"enabled": true}` for `notes` while a purge of `notes` for A is queued or running
 - **THEN** the response is `409` with problem type `urn:stube:problem:conflict`, `notes` stays off for A, and the purge proceeds
 
-#### Scenario: Module turned on by the instance before the job runs
+#### Scenario: Module turned on for the household before the job runs
 
-- **WHEN** a purge of `notes` for household A was accepted while `notes` was off only because the instance disabled it, the operator re-enables `notes` on the instance, members of A create notes, and then the purge job runs
-- **THEN** the job finishes without deleting any row of `m_notes`, emits no `dev.stube.core.module.purged` event, and the new notes remain
+- **WHEN** a purge of `notes` for household A was accepted, the household's choice for `notes` is on again when the job runs, and the instance disables `notes` in the process that runs it
+- **THEN** the job finishes without deleting any row of `m_notes`, emits no `dev.stube.core.module.purged` event, and the notes remain
 
 #### Scenario: Turning the module on after the purge finished
 
