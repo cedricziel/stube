@@ -193,5 +193,34 @@ void main() {
         handle.dispose();
       },
     );
+
+    testWidgets(
+      'a_route_that_covers_the_sheet_keeps_the_focus_and_the_announcement',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        await pushed(tester);
+
+        unawaited(
+          preparation.present(
+            (_) => const TextButton(onPressed: null, child: Text('SHEET')),
+            () {},
+          ),
+        );
+        // Another route comes on top in the frame that draws the sheet.
+        unawaited(
+          Navigator.of(context).push<void>(
+            MaterialPageRoute<void>(builder: (_) => const Text('COVER')),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(announced, isEmpty);
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          isNot('share-confirmation'),
+        );
+        handle.dispose();
+      },
+    );
   });
 }

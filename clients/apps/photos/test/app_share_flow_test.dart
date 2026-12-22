@@ -22,11 +22,10 @@ import 'package:photos/import/import_queue.dart';
 import 'package:photos/import/import_queue_file.dart';
 import 'package:photos/import/import_queue_screen.dart';
 import 'package:photos/import/import_session.dart';
-import 'package:photos/import/share_decision.dart' show removeFailedWords;
 import 'package:photos/import/share_eligibility.dart'
     show EligibleAccount, Staged;
 import 'package:photos/import/share_flow.dart'
-    show shareFailureWords, signInFirstWords;
+    show copiesStayWords, shareFailureWords, signInFirstWords;
 import 'package:photos/import/share_import_setup.dart';
 import 'package:photos/import/share_intake.dart';
 import 'package:photos/import/staging_area.dart' show StagingBounds;
@@ -881,44 +880,84 @@ void main() {
       },
     );
 
-    testWidgets('a Cancel whose copies cannot be deleted says so', (
-      tester,
-    ) async {
-      if (isRoot()) return;
-      await arrange(tester);
-      final release = Completer<void>();
-      bridge.onCopy = (index, directory, name) async {
-        if (index == 0) await release.future;
-        if (index == 1) {
-          final inner = Directory('$directory/inner')..createSync();
-          File('${inner.path}/f').writeAsStringSync('x');
-          lock(inner.path);
-          addTearDown(() => unlock(inner.path));
-        }
-        return null;
-      };
-      await start(
-        tester,
-        armed: setup(prepareAfter: const Duration(milliseconds: 100)),
-      );
-      arrive(2);
-      await until(
-        tester,
-        () => preparing.evaluate().isNotEmpty,
-        'the preparing screen',
-      );
+    // Copies that cannot be deleted: an entry in the batch that cannot be removed.
+    void blockBatch(String directory) {
+      final inner = Directory('$directory/inner')..createSync();
+      File('${inner.path}/f').writeAsStringSync('x');
+      lock(inner.path);
+      addTearDown(() => unlock(inner.path));
+    }
 
-      await tester.tap(find.byKey(cancelKey));
-      release.complete();
-      await until(
-        tester,
-        () => find.text(removeFailedWords).evaluate().isNotEmpty,
-        'the words that say the copies stay',
-      );
+    testWidgets(
+      'a Cancel during a copy whose copies cannot be deleted says they are removed later',
+      (tester) async {
+        if (isRoot()) return;
+        await arrange(tester);
+        final release = Completer<void>();
+        // As the platform answers a copy that was cancelled under it.
+        bridge.onCopy = (index, directory, name) async {
+          blockBatch(directory);
+          await release.future;
+          return const NativeCancelled();
+        };
+        await start(
+          tester,
+          armed: setup(prepareAfter: const Duration(milliseconds: 100)),
+        );
+        arrive(2);
+        await until(
+          tester,
+          () => preparing.evaluate().isNotEmpty,
+          'the preparing screen',
+        );
 
-      expect(confirm, findsNothing);
-      expect(sent(), isEmpty);
-    });
+        await tester.tap(find.byKey(cancelKey));
+        release.complete();
+        await until(
+          tester,
+          () => find.text(copiesStayWords).evaluate().isNotEmpty,
+          'the words that say the copies are removed later',
+        );
+
+        expect(confirm, findsNothing);
+        expect(sent(), isEmpty);
+      },
+    );
+
+    testWidgets(
+      'a Cancel that came after the last copy, whose copies cannot be deleted, says so too',
+      (tester) async {
+        if (isRoot()) return;
+        await arrange(tester);
+        final release = Completer<void>();
+        bridge.onCopy = (index, directory, name) async {
+          if (index == 0) await release.future;
+          if (index == 1) blockBatch(directory);
+          return null;
+        };
+        await start(
+          tester,
+          armed: setup(prepareAfter: const Duration(milliseconds: 100)),
+        );
+        arrive(2);
+        await until(
+          tester,
+          () => preparing.evaluate().isNotEmpty,
+          'the preparing screen',
+        );
+
+        await tester.tap(find.byKey(cancelKey));
+        release.complete();
+        await until(
+          tester,
+          () => find.text(copiesStayWords).evaluate().isNotEmpty,
+          'the words that say the copies are removed later',
+        );
+
+        expect(confirm, findsNothing);
+        expect(sent(), isEmpty);
+      },
+    );
 
     testWidgets(
       'when only some items took too long, the sentence stays the general one',
