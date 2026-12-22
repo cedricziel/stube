@@ -172,6 +172,8 @@ impl Loaded {
             subscriptions,
             kinds,
             schemas,
+            contributions,
+            module_purge,
             ..
         } = self;
         let order = registry.resolve(&modules_config)?;
@@ -232,6 +234,14 @@ impl Loaded {
                 .worker_context_ready(context)
                 .map_err(|source| WorkerContextError::Module { module: id, source })?;
         }
+        // The default queue carries the module purge.
+        set_module_purge_api(
+            &module_purge,
+            &services,
+            &registry,
+            &modules_config,
+            &contributions,
+        );
 
         Ok(WorkerServices {
             db: services.db.clone(),
