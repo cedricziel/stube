@@ -251,19 +251,29 @@ pub(crate) async fn insert(
     Ok(Inserted { id, new: true })
 }
 
+/// Holds back a toggle or purge of `module` in `household` (`HouseholdModulesStore::lock`)
+/// until the transaction ends.
+pub(crate) async fn lock_shared(
+    conn: &mut PgConnection,
+    household: HouseholdId,
+    module: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))")
+        .bind(format!("stube/household-module/{household}/{module}"))
+        .execute(conn)
+        .await
+        .map(|_| ())
+}
+
 /// Fails with [`JobError::ModuleDisabled`] unless `module` is enabled in `household`.
-/// Takes the advisory lock shared with other enqueues and exclusive with a toggle or
-/// purge of the module (`HouseholdModulesStore::lock`), so no job or schedule slips in
-/// behind a purge.
+/// Takes [`lock_shared`], so no job or schedule slips in behind a purge.
 pub(crate) async fn module_enabled(
     conn: &mut PgConnection,
     registry: &KindRegistry,
     household: HouseholdId,
     module: &str,
 ) -> Result<(), JobError> {
-    sqlx::query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))")
-        .bind(format!("stube/household-module/{household}/{module}"))
-        .execute(&mut *conn)
+    lock_shared(&mut *conn, household, module)
         .await
         .map_err(internal)?;
     let choice: Option<bool> = sqlx::query_scalar(
