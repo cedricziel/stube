@@ -55,6 +55,9 @@ final class CompositionWire extends http.BaseClient {
 
   final List<Req> log = [];
 
+  /// The JSON bodies of the create-file requests, in order.
+  final List<Map<String, Object?>> fileBodies = [];
+
   String _via = 'direct';
 
   /// A client that is this transport and says which of the app's two transports
@@ -90,6 +93,11 @@ final class CompositionWire extends http.BaseClient {
       via: _via,
     );
     log.add(r);
+    if (r.method == 'POST' &&
+        r.path == '${FilesWire.api}/files' &&
+        request is http.Request) {
+      fileBodies.add(jsonDecode(request.body) as Map<String, Object?>);
+    }
     onDispatch?.call(r);
     await beforeRoute?.call(r);
     final answer = reply?.call(r, where(r.method, r.path).length - 1);

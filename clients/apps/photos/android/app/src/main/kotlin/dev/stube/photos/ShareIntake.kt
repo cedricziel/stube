@@ -18,11 +18,18 @@ data class IntentSnapshot(
     val type: String?,
     val extraStreams: List<IntentStream>,
     val clipItems: List<IntentStream>,
+    /**
+     * The package of this app. Another app can name this app's own providers in a share; the app's
+     * own read right on the items of a share would open them. Empty: nothing is known, nothing is
+     * refused for it (a test, never the app).
+     */
+    val ownPackage: String = "",
 )
 
 enum class ItemRefusal(val code: String) {
     NoUri("no_uri"),
     NotContentUri("not_content_uri"),
+    OwnContent("own_content"),
     TypeUnknown("type_unknown"),
     NotMedia("not_media"),
     Duplicate("duplicate"),
@@ -94,6 +101,7 @@ object ShareIntake {
             val reason = when {
                 uri.isNullOrEmpty() -> ItemRefusal.NoUri
                 !isContentUri(uri) -> ItemRefusal.NotContentUri
+                isOwnContent(uri, intent.ownPackage) -> ItemRefusal.OwnContent
                 !seen.add(uri) -> ItemRefusal.Duplicate
                 else -> null
             }
@@ -119,6 +127,20 @@ object ShareIntake {
         class Refused(val reason: ItemRefusal, val declared: String = "") : TypeCheck()
     }
 
+    /**
+     * Whether [uri]'s authority is one of this app's: the package name or the package name and a
+     * dot and more, whatever the case, user info or port (the providers the app and its libraries
+     * declare are all named that way).
+     */
+    private fun isOwnContent(uri: String, ownPackage: String): Boolean {
+        if (ownPackage.isEmpty()) return false
+        val rest = uri.substring(SCHEME.find(uri)!!.value.length).removePrefix("//")
+        val authority = rest.takeWhile { it != '/' && it != '?' && it != '#' }
+        val host = authority.substringAfterLast('@').substringBefore(':').lowercase()
+        val own = ownPackage.lowercase()
+        return host == own || host.startsWith("$own.")
+    }
+
     private fun isContentUri(uri: String): Boolean {
         val scheme = SCHEME.find(uri)?.value ?: return false
         if (!scheme.equals("content:", ignoreCase = true)) return false
@@ -138,12 +160,37 @@ object ShareIntake {
         }
     }
 
+    /** Whether [type] names a whole family of types (any subtype, or every type) and not one type. */
+    fun isOpen(type: String): Boolean = type.substringAfter('/', "") == "*"
+
     /**
      * The image or video type [providerType] names, for an item whose declared type was left open;
-     * null when the provider says something else (a PDF, audio), says nothing, or is not clear.
+     * null when the provider says something else (a PDF, audio), says nothing, or names only a
+     * family. The result is always one concrete type.
      */
     fun mediaTypeOf(providerType: String?): String? =
-        (mediaType(providerType ?: return null) as? TypeCheck.Media)?.type?.takeIf { it != UNDECIDED }
+        (mediaType(providerType ?: return null) as? TypeCheck.Media)?.type?.takeIf { !isOpen(it) }
+
+    /** What an item whose declared type is [declared] is, once the provider says [providerType]. */
+    sealed class Resolved {
+        /** A picture or a video; [type] is empty when it is one but no concrete type is known. */
+        class Media(val type: String) : Resolved()
+        object NotMedia : Resolved()
+        object Unknown : Resolved()
+    }
+
+    fun resolve(declared: String, providerType: String?): Resolved {
+        if (!isOpen(declared)) return Resolved.Media(declared)
+        mediaTypeOf(providerType)?.let { return Resolved.Media(it) }
+        // The provider names a concrete type that is neither: it knows better than the sender.
+        val named = providerType?.substringBefore(';')?.trim()?.lowercase()
+        if (named != null && TYPE.matchEntire(named) != null && !isOpen(named)) return Resolved.NotMedia
+        // The provider names no type, or only a family: the sender's kind stands, and no type is made up.
+        return when (declared.substringBefore('/')) {
+            "image", "video" -> Resolved.Media("")
+            else -> Resolved.Unknown
+        }
+    }
 
     /**
      * A sender's file name made fit to show: the last path segment, no control characters, at most

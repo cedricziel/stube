@@ -102,8 +102,8 @@ class ShareIntakePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
          * the share intake; a share that arrives before an engine is attached waits for it. Returns
          * whether the intent was a share. Called by `ShareReceiverActivity` and nothing else.
          */
-        fun deliver(intent: Intent?): Boolean {
-            val snapshot = IntentReader.snapshot(intent ?: return false) ?: return false
+        fun deliver(intent: Intent?, ownPackage: String): Boolean {
+            val snapshot = IntentReader.snapshot(intent ?: return false)?.copy(ownPackage = ownPackage) ?: return false
             holder.take(ShareIntake.parse(snapshot))
             synchronized(lock) {
                 val target = live

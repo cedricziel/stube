@@ -16,7 +16,8 @@ class ShareIntakeTest {
         action: String? = ShareIntake.ACTION_SEND_MULTIPLE,
         type: String? = "image/*",
         clip: List<IntentStream> = emptyList(),
-    ) = IntentSnapshot(action, type, streams.toList(), clip)
+        ownPackage: String = "",
+    ) = IntentSnapshot(action, type, streams.toList(), clip, ownPackage)
 
     private fun jpeg(n: Int) = IntentStream("content://media/external/images/media/$n", "image/jpeg")
 
@@ -275,5 +276,36 @@ class ShareIntakeTest {
         assertEquals("ab.jpg", ShareIntake.sanitizedName("a\u0000b\n.jpg"))
         assertFalse(ShareIntake.sanitizedName("x".repeat(500)).length > 128)
         assertEquals("IMG 1 (2).jpg", ShareIntake.sanitizedName("IMG 1 (2).jpg"))
+    }
+
+    @Test
+    fun an_address_of_the_apps_own_providers_is_refused() {
+        // Another app can name one of this app's providers; the app's own read right would open it.
+        val own = "dev.stube.photos"
+        val streams = arrayOf(
+            IntentStream("content://dev.stube.photos.flutter.share_provider/cache/a.jpg", "image/jpeg"),
+            IntentStream("content://dev.stube.photos/x/1", "image/jpeg"),
+            IntentStream("content://DEV.Stube.Photos.flutter.share_provider/cache/b.jpg", "image/jpeg"),
+            IntentStream("content://someone@dev.stube.photos.androidx-startup/y", "image/jpeg"),
+            IntentStream("content://dev.stube.photos.other:8080/z", "image/jpeg"),
+            jpeg(5),
+        )
+        val parsed = ShareIntake.parse(share(*streams, ownPackage = own))
+        assertEquals(listOf(5), parsed.items.map { it.index })
+        assertEquals(listOf(0, 1, 2, 3, 4), parsed.refused.map { it.index })
+        assertTrue(parsed.refused.all { it.reason == ItemRefusal.OwnContent })
+        assertTrue(parsed.unsupported.isEmpty())
+    }
+
+    @Test
+    fun another_apps_provider_that_only_looks_alike_is_taken() {
+        val parsed = ShareIntake.parse(
+            share(
+                IntentStream("content://dev.stube.photosx/a", "image/jpeg"),
+                IntentStream("content://dev.stube/a", "image/jpeg"),
+                ownPackage = "dev.stube.photos",
+            ),
+        )
+        assertEquals(2, parsed.items.size)
     }
 }

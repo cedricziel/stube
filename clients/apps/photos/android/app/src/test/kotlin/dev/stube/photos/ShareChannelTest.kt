@@ -205,7 +205,7 @@ class ShareChannelTest {
                 mapOf("index" to 0, "displayName" to "a.jpg", "mediaType" to "image/jpeg", "size" to 10L),
                 mapOf("index" to 1, "displayName" to "b.mp4", "mediaType" to "video/mp4", "size" to 20L),
                 // The provider says it is a PDF: not a photo or video, and the person is told.
-                mapOf("index" to 2, "displayName" to "c.pdf", "mediaType" to "application/pdf", "size" to 30L, "leftOut" to "not_media"),
+                mapOf("index" to 2, "displayName" to "c.pdf", "mediaType" to "", "size" to 30L, "leftOut" to "not_media"),
                 // The provider says nothing of its type: not claimed to be anything.
                 mapOf("index" to 3, "displayName" to "d.bin", "mediaType" to "", "size" to 40L, "leftOut" to "type_unknown"),
             ),
@@ -242,6 +242,53 @@ class ShareChannelTest {
         val copy = ok(channel.call("copyItem", copyArgs(id, 1))) as Map<*, *>
         assertEquals("refused", copy["outcome"])
         assertTrue("the item left out is never opened", provider.opened.isEmpty())
+    }
+
+    @Test
+    fun a_declared_kind_with_a_wildcard_takes_the_providers_concrete_type_and_never_reaches_the_app_as_a_wildcard() {
+        // Android declares `image/*` for a JPEG and a PNG together, and `video/*` for two videos.
+        channel.onIntent(
+            IntentSnapshot(
+                ShareIntake.ACTION_SEND_MULTIPLE,
+                "image/*",
+                listOf(
+                    IntentStream("content://p/0", null),
+                    IntentStream("content://p/1", null),
+                    IntentStream("content://p/2", null),
+                    IntentStream("content://p/3", null),
+                    IntentStream("content://p/4", null),
+                ),
+                emptyList(),
+            ),
+        )
+        val id = (ok(channel.call("activeShare", emptyMap())) as Map<*, *>)["shareId"] as Long
+        describer.meta["content://p/0"] = ItemMetadata("a.jpg", 10, "image/jpeg")
+        describer.meta["content://p/1"] = ItemMetadata("b.png", 20, "image/png")
+        // The provider names only a wildcard, or nothing: the sender said picture, so it stays one.
+        describer.meta["content://p/2"] = ItemMetadata("c.webp", 30, "image/*")
+        describer.meta["content://p/3"] = ItemMetadata("d.heic", 40, null)
+        // The provider says it is something else: the provider wins.
+        describer.meta["content://p/4"] = ItemMetadata("e.pdf", 50, "application/pdf")
+        channel.call("markEligible", mapOf("shareId" to id))
+
+        val items = (ok(channel.call("describe", mapOf("shareId" to id))) as List<*>).map { it as Map<*, *> }
+
+        assertEquals(listOf("image/jpeg", "image/png", "", "", ""), items.map { it["mediaType"] })
+        assertEquals(listOf(null, null, null, null, "not_media"), items.map { it["leftOut"] })
+        assertTrue("no wildcard is ever handed on", items.none { (it["mediaType"] as String).contains("*") })
+    }
+
+    @Test
+    fun a_wildcard_of_every_type_with_nothing_from_the_provider_is_not_claimed_to_be_media() {
+        channel.onIntent(send("content://p/0", "content://p/1", type = "*/*"))
+        val id = (ok(channel.call("activeShare", emptyMap())) as Map<*, *>)["shareId"] as Long
+        describer.meta["content://p/0"] = ItemMetadata("a", 10, "*/*")
+        describer.meta["content://p/1"] = ItemMetadata("b", 10, null)
+        channel.call("markEligible", mapOf("shareId" to id))
+
+        val items = (ok(channel.call("describe", mapOf("shareId" to id))) as List<*>).map { it as Map<*, *> }
+
+        assertEquals(listOf("type_unknown", "type_unknown"), items.map { it["leftOut"] })
     }
 
     @Test

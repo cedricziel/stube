@@ -24,7 +24,7 @@ class ShareReceiverActivity : Activity() {
         // A recreation never reads the same intent again.
         if (savedInstanceState == null) {
             ProcessGrants.attach(this)
-            if (ShareIntakePlugin.deliver(intent)) startActivity(launcher())
+            if (ShareIntakePlugin.deliver(intent, packageName)) startActivity(launcher())
         }
         finish()
     }

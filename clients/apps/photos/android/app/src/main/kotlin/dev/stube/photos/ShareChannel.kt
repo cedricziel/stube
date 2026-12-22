@@ -121,20 +121,22 @@ class ShareChannel(
                 Read.Busy -> return ChannelReply.Error("busy")
             }
             if (!live(id, permit)) return ChannelReply.Error("cancelled")
-            // A mixed selection declared no type of its own: the provider's says what this item is.
-            val type = if (item.type == ShareIntake.UNDECIDED) ShareIntake.mediaTypeOf(meta?.mediaType) else item.type
+            // A selection of mixed kinds declares a whole family (the wildcard of every type, or
+            // `image/*`): the provider's own type says what this item is. Only a concrete type is
+            // handed on; where none is known the item is still a picture or a video, with no type.
+            val resolved = if (unsupported) ShareIntake.Resolved.NotMedia else ShareIntake.resolve(item.type, meta?.mediaType)
+            val type = (resolved as? ShareIntake.Resolved.Media)?.type
             // Left out: what the sender or the provider says is not a picture or a video ("not_media"),
-            // or what the provider will not say anything about ("type_unknown": nothing is claimed).
-            val leftOut = when {
-                unsupported -> "not_media"
-                type != null -> null
-                meta?.mediaType.isNullOrBlank() -> "type_unknown"
-                else -> "not_media"
+            // or what nothing says anything about ("type_unknown": nothing is claimed).
+            val leftOut = when (resolved) {
+                is ShareIntake.Resolved.Media -> null
+                ShareIntake.Resolved.NotMedia -> "not_media"
+                ShareIntake.Resolved.Unknown -> "type_unknown"
             }
             items += mapOf(
                 "index" to item.index,
                 "displayName" to ShareIntake.sanitizedName(meta?.displayName),
-                "mediaType" to (type ?: if (unsupported) item.type else meta?.mediaType ?: ""),
+                "mediaType" to (type ?: if (unsupported) item.type else ""),
                 "size" to (meta?.size?.takeIf { it >= 0 } ?: -1L),
             ) + (if (leftOut == null) emptyMap() else mapOf("leftOut" to leftOut))
         }
