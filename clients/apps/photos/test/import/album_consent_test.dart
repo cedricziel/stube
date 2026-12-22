@@ -225,6 +225,27 @@ void main() {
       });
     }
 
+    test('an_item_that_waited_for_its_asset_reads_the_list_again', () async {
+      await linked('i1');
+      await linked('i2');
+      server.library.remove(hashOf('i2'));
+      final run = AlbumRun();
+
+      expect((await adder.step('i1', run: run)).result, AlbumResult.added);
+      expect(server.listReads, 1);
+      expect((await adder.step('i2', run: run)).result, AlbumResult.waiting);
+      // The album is gone by the time the asset shows.
+      server.listings.clear();
+      server.library[hashOf('i2')] = 'stube:photos:asset:i2';
+      clock = clock.add(const Duration(minutes: 1));
+
+      final out = await adder.step('i2', run: run);
+
+      expect((out.result, out.reason), (AlbumResult.held, 'album_changed'));
+      expect(server.listReads, 2, reason: 'the list of i1 is not reused');
+      expect(server.adds, hasLength(1));
+    });
+
     test('a_retry_of_the_same_item_reads_the_list_again_in_the_run', () async {
       final withdraw = <(String, Future<void> Function(), String)>[
         (

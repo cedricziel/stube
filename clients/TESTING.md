@@ -169,6 +169,131 @@ verification remains **PENDING**.
   set it to a minute in a debug build), run `sweepStagingOrphans` and confirm that only
   the orphaned `<16 hex>.part` file goes, and that a copy still queued for upload stays.
 
+## Share to Photos (Android, photos-share-import group 4)
+
+Photos is a share target for pictures and videos on Android: `.ShareReceiverActivity`
+carries one `SEND` and one `SEND_MULTIPLE` filter for `image/*` and `video/*`
+(no permission). It is a translucent activity in a task of its own that is never in
+Recents: it hands the share to the process, takes the app's own read right on the
+shared items, and starts `.MainActivity` (`singleTop`, launcher filter only) with
+the launcher's own intent, so a share brings the app's task forward as it is. The
+automated tests pin the manifest, the two activities as source, the grants, the
+intake and the flow over fakes and a second isolate.
+
+Ticked items were run by a person on an **emulator, Android 16**: "first build"
+is the build that carried the share target on `MainActivity` (`singleTask`);
+"second round" is the build with `ShareReceiverActivity` (server edge at
+8c5701bba, files shared from the Files app). Not yet run on any build: passkey
+sign-in, two engines, senders other than the Files app, a reboot after the
+process died in the middle of a share, and an item whose provider gives no type. Use a debug build
+(`flutter build apk --debug --target-platform android-arm64` in
+`clients/apps/photos`), a household whose server has the Photos module, and a
+gallery app with a few pictures, a video and a Live/motion photo.
+
+- [x] **one photo** (emulator, Android 16, first build) — share one picture from
+      the gallery to Photos: the app opens on the confirmation sheet, Add uploads
+      it once, and it appears in the library with its original bytes.
+- [x] **several photos** (emulator, Android 16, first build) — select several and
+      share: the sheet counts them, and each arrives once.
+- [x] **a video** (emulator, Android 16, first build) — share one, small and
+      110 MB: it arrives as a video once, with identical bytes, and the staged
+      copy is removed.
+- [x] **a non-media item** (emulator, Android 16, first build) — share a text, a
+      PDF, a contact or audio: Photos is not offered in the share sheet.
+- [x] **pictures with a video** (emulator, Android 16, second round) — Android
+      declares the wildcard type, each item takes the provider's own type after
+      the permit and all arrive. (First build: all were refused.)
+- [x] **pictures with a PDF** (emulator, Android 16, third build: a PDF, a picture and a video together with the app closed; the sheet lists the picture and the video and says "1 item is not a photo or video and was left out" with the PDF's name; Add works; a video already in the library is not added twice; no grant is left) — the sheet lists the pictures and says "1 item is
+      not a photo or video and was left out: <name>"; the PDF is not uploaded.
+      An item whose type the provider does not give is named as "could not be
+      identified", not as a non-photo. (Second round: the PDF was left out
+      without being named. The "could not be identified" text has not been run
+      on a device.)
+- [x] **signed out** (emulator, Android 16, first build) — share while signed
+      out: the share is kept, nothing is sent, and after signing in the sheet
+      appears for it.
+- [x] **cold start** (emulator, Android 16, second round) — force-stop Photos, share a picture: one engine starts, the
+      sheet appears (the household is known once the first token exists, with no
+      need to leave and return), one upload happens. Also: confirm a share,
+      force-stop the app while it uploads, open Photos again with no new share:
+      the confirmed work resumes by itself. (First build: only after leaving and
+      returning.)
+- [x] **app open** (emulator, Android 16, second round) — with Photos open on the library, share a picture: no second
+      Photos task appears in Recents, the sheet shows over the running app and
+      one upload happens.
+- [x] **app closed** (emulator, Android 16, second round) — force-stop Photos, share a picture: the app starts once and
+      shows the sheet; Recents holds one Photos task and no share activity.
+- [x] **share during the browser sign-in** (emulator, Android 16, second round) — start the sign-in, press Home while
+      the browser page is open, share a picture from the gallery: the app comes
+      forward on the browser page, which is still there; finish the sign-in: it
+      completes in that same app and the sheet appears for the share. No second
+      signed-out app is seen.
+- [x] **sign-in with the launcher icon** (emulator, Android 16, second round) — start the sign-in, press Home, tap the
+      Photos icon: the browser page is still there ("Sign-in didn't complete" is
+      not shown).
+- [x] **the shared items stay readable** (emulator, Android 16, second round; the system lists the grant as global=0x1 and drops it after Add, after Cancel and with a second share) — share three pictures from the Files
+      app (a provider that grants per item) and, before tapping Add, leave the
+      app for a minute: Add still copies every item; after the share ends (Add or
+      Cancel), `adb shell dumpsys activity providers` / the provider's own
+      permission list shows no grant left for Photos.
+- [x] **second share during an upload** (emulator, Android 16, first build) —
+      share again while the first is uploading: the second waits behind the first
+      and both arrive once.
+- [x] **cancel** (emulator, Android 16, first build) — cancel from the sheet
+      (nothing is staged or sent) and cancel from the progress row while uploading
+      (the upload is cancelled, the staged copy is gone, no asset is made).
+- [x] **sign-out during an upload** (emulator, Android 16, first build) — sign
+      out while a share uploads: the upload stops, the staged copies of that
+      account are removed, and nothing of it is offered after signing in again.
+- [x] **network** (emulator, Android 16, second round: 35 s in the background, airplane mode) — with Wi-Fi on all the time, put Photos in the background for
+      a minute, return and share: the upload does not pause for "a connection". An
+      upload that is running when the app is opened for a second share keeps
+      running. Turn Wi-Fi off during an upload: it pauses for the connection and
+      goes on by itself within a few seconds of Wi-Fi returning.
+- [x] **password sign-in returns** (emulator, Android 16, first build) — sign in
+      through the browser with a password and return through the app link: the
+      code reaches Photos.
+- [ ] **a picture and a video of one family type together** — share a JPEG and a
+      PNG together, then a JPEG with a video: the sheet lists them all, Add
+      uploads each once, and the files in Files carry their own types (the type
+      of a file is never `image/*` or `*/*`).
+- [ ] **a network drop during an upload** — turn Wi-Fi off, wait for the row to
+      say it waits, turn it on: the upload goes on by itself and finishes. Also
+      make the server unreachable for a minute (stop it) during an upload and
+      start it again: the upload goes on by itself, with longer waits between the
+      tries, and is not tried again every few seconds while it is down.
+- [x] **a hundred small pictures against the default rate limit** (emulator,
+      Android 16, build e8f3e945f) — share 100 small pictures to a server with
+      the default limits (per IP 300 a minute, burst 60): all arrive without a
+      tap, the row never says "Paused", and the gateway's log shows a few
+      refusals, not one for every waiting picture. Result: 100 of 105 shared
+      pictures (the other 5 were over the cap and named on the sheet) arrived in
+      74 s with 28 refusals (the build before: over 1000), and the row stayed
+      "Uploading".
+- [x] **more than 100 items** (emulator, Android 16, build e8f3e945f; the notice
+      on top of the list since this build) — share more than 100 pictures: the
+      sheet lists 100 and says how many more are over the limit for one share and
+      were left out.
+- [ ] **a picture whose provider denies the read** — share it with others: it is
+      named as "could not be read and was left out".
+- [x] **an encoded address of the app's own files cannot be shared to it** (emulator, Android 16, build bf7f37d47; the earlier bad addresses too) — the
+      same with the provider's authority written with escapes
+      (`content://dev%2Estube.photos.flutter.share_provider/cache/<file>`, and
+      with `%64ev`): the item is left out and nothing of the app's files is
+      copied (before this fix the sheet offered it and the bytes were copied).
+      Result: `%2E` and `%64ev` were refused and named as left out, and the
+      normal item beside them was offered.
+- [ ] **the app's own files cannot be shared to it** — from a second test app (or
+      `adb shell am start -a android.intent.action.SEND` with a `content://`
+      address of Photos' own share provider as the stream): the item is left out
+      and nothing of the app's files is copied.
+- [ ] **passkey sign-in returns** — the same with a passkey.
+- [ ] **two engines** — start a share from a cold start and, at once, open the
+      app from the launcher: the share is read once and only one import runs; the
+      other waits ("Photos is busy with this account") or finds nothing.
+- [x] **no new permission** (emulator, Android 16, first build) — Settings > Apps
+      > Photos > Permissions lists no new entry after installing.
+
 ## Screen readers on the start screens (mobile-apps group 17)
 
 Widget tests check the semantics the Photos start screens declare (headings,

@@ -307,10 +307,9 @@ void main() {
     final photos = _read('android/app/src/main/AndroidManifest.xml');
     final components = _components(photos);
 
-    // The two filters the app will register at final activation, as data: the
-    // Kotlin side (ShareIntake, ShareHolder, ShareCopy) is built and tested for
-    // exactly this set, and nothing may advertise a share target before the Dart
-    // side, the route and the confirmation sheet are live.
+    // The two filters the app registers on .ShareReceiverActivity, as data: the Kotlin
+    // side (ShareIntake, ShareHolder, ShareCopy) is built and tested for exactly
+    // this set, and the manifest is compared to it below.
     const activation = '''
 <intent-filter>
     <action android:name="android.intent.action.SEND"/>
@@ -326,40 +325,50 @@ void main() {
 </intent-filter>
 ''';
 
-    test('manifest_registers_no_share_target_before_final_activation', () {
-      // ACTIVATION: when the share flow is live, add `activation` (below) to
-      // .MainActivity and replace this test with the one that asserts it.
+    test('manifest_registers_the_share_target_on_the_receiver_only', () {
       expect(components.keys, [
         '.MainActivity',
+        '.ShareReceiverActivity',
         'com.linusu.flutter_web_auth_2.CallbackActivity',
-      ], reason: 'no alias and no second share activity');
-      for (final entry in components.entries) {
-        for (final f in _filters(entry.value)) {
-          expect(
-            f.actions,
-            isNot(anyOf(contains('SEND'), contains('SEND_MULTIPLE'))),
-            reason: '${entry.key} must not advertise a share target yet',
-          );
-        }
-      }
+      ], reason: 'no alias; one activity takes the share and hands it on');
       final main = components['.MainActivity']!;
       expect(
         [for (final f in _filters(main)) f.actions],
         [
           ['MAIN'],
         ],
-        reason: 'the launcher filter is all the activity declares',
+        reason: 'MainActivity is the launcher only: no share filter on it',
       );
-      final xml = _withoutComments(photos);
-      for (final media in ['image/', 'video/', '*/*']) {
-        expect(xml, isNot(contains('mimeType="$media')), reason: media);
+      final receiver = components['.ShareReceiverActivity']!;
+      expect(
+        [for (final f in _filters(receiver)) f.actions],
+        [
+          ['SEND'],
+          ['SEND_MULTIPLE'],
+        ],
+        reason: 'one filter for each share action',
+      );
+      expect(
+        _texts(receiver),
+        _texts(activation),
+        reason: 'exactly the recorded filters: images and videos, DEFAULT only',
+      );
+      for (final f in _filters(components.values.last)) {
+        expect(f.actions, ['VIEW'], reason: 'the sign-in callback only');
       }
-      expect(xml, isNot(contains('ACTION_SEND')));
+      final xml = _withoutComments(photos);
+      for (final wider in ['*/*', 'audio/', 'text/', 'application/']) {
+        expect(
+          _withoutComments(receiver),
+          isNot(contains('mimeType="$wider')),
+          reason: wider,
+        );
+      }
       expect(xml, isNot(contains('chooser_target')));
       expect(xml, isNot(contains('android.app.shortcuts')));
       expect(main, contains('android:exported="true"'));
-      expect(main, contains('android:launchMode="singleTop"'));
       expect(main, contains('android:taskAffinity=""'));
+      expect(receiver, contains('android:exported="true"'));
       final resources = Directory('android/app/src/main/res');
       for (final f in resources.listSync(recursive: true)) {
         if (f is File && f.path.endsWith('.xml')) {
@@ -372,10 +381,56 @@ void main() {
       }
     });
 
-    test('share_filters_to_register_at_final_activation_are_image_and_video_'
-        'only', () {
-      // Not registered today (see the test above); this keeps the set that
-      // will be, so activation is one manifest addition and one test swap.
+    test('the_receiver_is_a_task_of_its_own_that_leaves_no_trace', () {
+      // A share must not move the app's task (a sign-in page open in it would be
+      // lost), so the share is taken by an activity in a task of its own that
+      // forwards it and finishes at once: translucent, no history, not in Recents.
+      final receiver = components['.ShareReceiverActivity']!;
+      expect(
+        receiver,
+        contains('android:taskAffinity="dev.stube.photos.share"'),
+      );
+      expect(receiver, contains('android:excludeFromRecents="true"'));
+      expect(receiver, contains('android:noHistory="true"'));
+      expect(receiver, contains('android:theme="@style/ShareReceiverTheme"'));
+      expect(receiver, isNot(contains('launchMode')));
+      expect(receiver, isNot(contains('LAUNCHER')));
+      expect(
+        File('android/app/src/main/res/values/styles.xml').readAsStringSync(),
+        contains(
+          '<style name="ShareReceiverTheme" '
+          'parent="@android:style/Theme.Translucent.NoTitleBar">',
+        ),
+      );
+    });
+
+    test('the_main_activity_is_single_top_and_keeps_a_sign_in_page_alive', () {
+      // Opening the app from the launcher while the browser sign-in page is on
+      // top of its task must bring that page back, never destroy it: singleTask
+      // clears what is above MainActivity, singleTop does not. Correctness of a
+      // share never depends on the launch mode (a share is held and read once by
+      // the process, however many engines exist). The sign-in callback is its own
+      // activity with its own empty affinity and does not start MainActivity (it
+      // returns to the auth task by id).
+      final main = components['.MainActivity']!;
+      expect(main, contains('android:launchMode="singleTop"'));
+      expect(main, isNot(contains('singleTask')));
+      expect(main, isNot(contains('singleInstance')));
+      final callback =
+          components['com.linusu.flutter_web_auth_2.CallbackActivity']!;
+      expect(callback, isNot(contains('launchMode')));
+      expect(callback, contains('android:taskAffinity=""'));
+      expect(callback, contains('android:exported="true"'));
+      expect(_texts(callback), [
+        _f(['VIEW'], ['DEFAULT', 'BROWSABLE'], [
+          'android:scheme="https" android:host="\${appLinkDomain}" '
+              'android:path="/oauth/app-callback/photos"',
+        ]),
+      ], reason: 'the sign-in callback is as it was');
+      expect(photos, contains('flutter_deeplinking_enabled'));
+    });
+
+    test('share_filters_are_image_and_video_only', () {
       final filters = _filters(activation);
 
       expect(
@@ -398,11 +453,6 @@ void main() {
         expect(activation, isNot(contains('mimeType="$wider')), reason: wider);
       }
       expect(activation, isNot(contains('uses-permission')));
-      expect(
-        photos,
-        contains('final activation'),
-        reason: 'the manifest says where the deferred filters are recorded',
-      );
     });
 
     test('manifest_adds_no_permission', () {

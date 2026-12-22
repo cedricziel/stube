@@ -887,7 +887,7 @@ void main() {
 
   group('a failed thumbnail that cannot open', () {
     for (final (name, mime) in [
-      ('video', 'video/mp4'),
+      ('document', 'application/pdf'),
       ('unknown', 'application/x-thing'),
     ]) {
       testWidgets(
@@ -952,11 +952,11 @@ void main() {
     );
 
     testWidgets(
-      'photos_search_healthy_non_image_tiles_stay_inert_and_an_image_tile_retries_through_the_tile',
+      'photos_search_healthy_tiles_of_other_types_stay_inert_and_an_image_tile_retries_through_the_tile',
       (tester) async {
         final handle = tester.ensureSemantics();
         await open(tester);
-        rig.answer = (_) async => searchPage(0, 3, mime: 'video/mp4');
+        rig.answer = (_) async => searchPage(0, 3, mime: 'application/pdf');
         await rig.submit('sunset');
         expect(find.bySemanticsLabel(RegExp('^Retry thumbnail')), findsNothing);
         for (final n in [0, 1, 2]) {

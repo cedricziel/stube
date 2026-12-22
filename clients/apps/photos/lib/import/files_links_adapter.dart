@@ -126,7 +126,7 @@ final class SdkFilesLinks implements FilesLinks {
           parent: request.parent,
           name: request.name,
           blob: request.blob,
-          mediaType: request.mediaType,
+          mediaType: request.wireMediaType,
           onConflict: request.onConflict.wire,
           idempotencyKey: idempotencyKey,
         ),

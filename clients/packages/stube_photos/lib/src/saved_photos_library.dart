@@ -107,6 +107,12 @@ class SavedPhotosLibrary {
     try {
       contents = await _client.getTimelineBucket(key: key);
     } on Object catch (error) {
+      if (error is StubeProblem &&
+          error.type == 'urn:stube:problem:not-found') {
+        // Without its ETag, nothing asked for before is saved either.
+        _etags.remove(key);
+        _write(() => _delete(_month(key)));
+      }
       if (!_unreachable(error)) rethrow;
       final saved = await _read(() => _savedMonth(key));
       _check(generation);
@@ -168,7 +174,7 @@ class SavedPhotosLibrary {
         handleDone: (sink) {
           final body = bytes.takeBytes();
           _write(() async {
-            if (body.isEmpty || _etags[month] != etag) return;
+            if (body.isEmpty || etag == null || _etags[month] != etag) return;
 
             await _add(month!, file, body);
           });
@@ -312,22 +318,30 @@ class SavedPhotosLibrary {
 
   /// Measures the saved months, newest first, and deletes those past the limit.
   Future<void> _trim() async {
-    _used = 0;
-    var full = false;
-    for (final key in _etags.keys) {
+    final sizes = <String, int>{};
+    for (final key in _etags.keys.toList()) {
       final month = _month(key);
       if (!await month.exists()) continue;
       var size = 0;
       await for (final entry in month.list()) {
         size += (await entry.stat()).size;
       }
-      full = full || _used + size > maxThumbnailBytes;
-      if (full) {
-        await _delete(month);
-        _evicted.add(key);
+      sizes[key] = size;
+    }
+    // A month that went while the files were read must not push out another.
+    sizes.removeWhere((key, _) => !_etags.containsKey(key));
+    _used = 0;
+    final past = <String>[];
+    for (final MapEntry(:key, value: size) in sizes.entries) {
+      if (past.isNotEmpty || _used + size > maxThumbnailBytes) {
+        past.add(key);
       } else {
         _used += size;
       }
+    }
+    _evicted.addAll(past);
+    for (final key in past) {
+      await _delete(_month(key));
     }
   }
 

@@ -431,7 +431,7 @@ void main() {
       final r = await row();
       expect(r.state, 'linking');
       expect(r.nextAttemptAt, outcome.retryAt!.millisecondsSinceEpoch);
-      expect(r.attempts, 1);
+      expect(r.attempts, 0, reason: 'a refusal for pace is no failed attempt');
     });
 
     test('insufficient_storage_pauses_naming_the_scope', () async {

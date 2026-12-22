@@ -92,7 +92,7 @@ enum DecisionOutcome {
 /// Cancel for another try.
 ///
 /// Nothing here constructs the engine or the gate: they are injected, and
-/// nothing in the shipped app builds a [ShareDecision] yet.
+/// the share flow builds one for each share it shows.
 final class ShareDecision extends ChangeNotifier {
   /// Binds the decisions to [share], taken by [engine].
   ShareDecision({required this.share, required this.engine})
@@ -299,6 +299,10 @@ final class ShareDecision extends ChangeNotifier {
     required List<ShareItem> items,
     required bool networkAllowed,
     List<String> leftOut = const [],
+    List<String> unidentified = const [],
+    List<String> unreadable = const [],
+    List<String> noSpace = const [],
+    List<String> overSize = const [],
     int overCap = 0,
     ShareIdentity? initial,
     DateTime Function() now = DateTime.now,
@@ -309,6 +313,10 @@ final class ShareDecision extends ChangeNotifier {
       albumsFor: albumsFor,
       items: items,
       leftOut: leftOut,
+      unidentified: unidentified,
+      unreadable: unreadable,
+      noSpace: noSpace,
+      overSize: overSize,
       overCap: overCap,
       networkAllowed: networkAllowed,
       initial: initial,

@@ -148,6 +148,14 @@ void main() {
 
       await tap(tester, button(openAlex));
       expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
+      // The account screen shows before the selection write finishes: wait for the durable file.
+      await settleOrFail(
+        tester,
+        done: () =>
+            stored()['account'] == alex.record.accountKey &&
+            stored()['pendingServer'] == null,
+        what: 'the selected account to reach the selection file',
+      );
       expect(stored(), {
         'account': alex.record.accountKey,
         'pendingServer': null,

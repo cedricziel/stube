@@ -18,6 +18,7 @@ import 'import_uploader.dart';
 import 'landing_files_adapter.dart';
 import 'landing_folder.dart';
 import 'library_adapters.dart';
+import 'server_pace.dart';
 import 'share_eligibility.dart';
 import 'share_intake.dart';
 import 'staged_files.dart';
@@ -115,7 +116,14 @@ final class ImportComposition {
     Duration requestTimeout = const Duration(seconds: 60),
     String Function()? newBatchId,
     Duration watchEvery = const Duration(seconds: 1),
+    Future<void> Function()? refreshConditions,
+    ServerPace? pace,
+    DateTime Function()? now,
   }) {
+    // What the server says of its pace is read from every transport of the import and acted on by
+    // the engine. A caller that gives none gets the real clock.
+    final serverPace = pace ?? ServerPace(now: now);
+    final http.Client paced = PacedClient(httpClient, serverPace);
     final started = stamp();
     // The account the session's own record names, spelled as the queue's scope
     // is (the aborter takes its scope the same way).
@@ -152,23 +160,26 @@ final class ImportComposition {
     final files = StagedFiles(area);
     final landingFiles = SdkLandingFiles.forSession(
       session,
-      httpClient: httpClient,
+      httpClient: paced,
       isCurrent: runCurrent,
       onAuthenticationFailure: onAuthenticationFailure,
       cancel: sessionEnded,
       timeout: requestTimeout,
     );
-    final landing = LandingFolders(queue: queue, files: landingFiles);
+    final landing = LandingFolders(queue: queue, files: landingFiles, now: now);
     final uploader = accountUploader(
       session: session,
-      httpClient: _CurrentClient(uploadClient, runCurrent),
+      httpClient: _CurrentClient(
+        PacedClient(uploadClient, serverPace),
+        runCurrent,
+      ),
       isCurrent: runCurrent,
       onAuthenticationFailure: onAuthenticationFailure,
       store: ImportUploadStateStore(queue),
     );
     final library = HttpLibraryLookup.forSession(
       session,
-      httpClient: httpClient,
+      httpClient: paced,
       isCurrent: runCurrent,
       onAuthenticationFailure: onAuthenticationFailure,
       cancel: sessionEnded,
@@ -196,12 +207,14 @@ final class ImportComposition {
         queue: queue,
         uploads: ResumableBlobUploads(uploader),
         sources: files,
+        now: now,
       ),
       linker: ImportLinker(
         queue: queue,
+        now: now,
         files: SdkFilesLinks.forSession(
           session,
-          httpClient: httpClient,
+          httpClient: paced,
           isCurrent: runCurrent,
           onAuthenticationFailure: onAuthenticationFailure,
           cancel: sessionEnded,
@@ -214,7 +227,7 @@ final class ImportComposition {
         queue: queue,
         uploads: SdkUploadAborter.forSession(
           session,
-          httpClient: httpClient,
+          httpClient: paced,
           isCurrent: abortCurrent,
           cancel: sessionEnded,
         ),
@@ -223,9 +236,10 @@ final class ImportComposition {
       albumAdder: AlbumAdder(
         queue: queue,
         library: library,
+        now: now,
         albums: SdkAlbums.forSession(
           session,
-          httpClient: httpClient,
+          httpClient: paced,
           isCurrent: runCurrent,
           onAuthenticationFailure: onAuthenticationFailure,
           cancel: sessionEnded,
@@ -233,6 +247,9 @@ final class ImportComposition {
         ),
       ),
       watchEvery: watchEvery,
+      refreshConditions: refreshConditions,
+      now: now,
+      pace: serverPace,
     );
     return ImportComposition._(engine, engine.intake, runCurrent);
   }

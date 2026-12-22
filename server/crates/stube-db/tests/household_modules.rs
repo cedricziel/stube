@@ -172,3 +172,28 @@ async fn concurrent_first_choices_report_one_change() {
         1
     );
 }
+
+/// Readers compare `updated_at` to see whether a choice was written, so two writes
+/// must differ even within one transaction.
+#[tokio::test]
+async fn every_write_of_a_choice_moves_updated_at() {
+    let fx = fixture().await.unwrap();
+    let source = ModuleTxSource::new(fx.test_db.db().clone(), "core").unwrap();
+    let mut tx = source.begin(&TxScope::for_job(fx.a, "test")).await.unwrap();
+    let mut written = Vec::new();
+    for enabled in [false, true] {
+        fx.store
+            .set(&mut tx, "photos", enabled, None)
+            .await
+            .unwrap();
+        let at: String = sqlx::query_scalar(
+            "SELECT updated_at::text FROM core.household_modules WHERE module_id = 'photos'",
+        )
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        written.push(at);
+    }
+
+    assert_ne!(written[0], written[1]);
+}

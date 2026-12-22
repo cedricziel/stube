@@ -2,7 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
-/// Why the album or photo a link names isn't shown.
+/// Why an album, photo, video or clip isn't shown.
 class PhotosLinkProblem extends StatelessWidget {
   /// Creates the view for [problem].
   const PhotosLinkProblem({
@@ -13,7 +13,7 @@ class PhotosLinkProblem extends StatelessWidget {
     super.key,
   });
 
-  /// `album` or `photo`.
+  /// `album`, `photo`, `video` or `clip`.
   final String thing;
 
   /// What the server answered.

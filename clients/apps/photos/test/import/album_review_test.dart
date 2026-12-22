@@ -616,7 +616,7 @@ void main() {
       expect(r.assetId, asset);
       expect(r.reason, 'rate_limited', reason: 'the newer wait stays');
       expect(r.nextAttemptAt, isNotNull);
-      expect(r.attempts, 1);
+      expect(r.attempts, 0, reason: 'a refusal for pace is no failed attempt');
     });
 
     test('an_older_miss_after_the_item_was_added_is_dropped', () async {
@@ -652,7 +652,7 @@ void main() {
 
       final r = await row();
       expect(r.reason, 'rate_limited');
-      expect(r.attempts, 1);
+      expect(r.attempts, 0, reason: 'a refusal for pace is no failed attempt');
       expect(
         r.nextAttemptAt,
         clock.add(const Duration(hours: 1)).millisecondsSinceEpoch,

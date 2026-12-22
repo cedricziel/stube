@@ -129,6 +129,29 @@ The viewer SHALL page horizontally through the current list, zoom by pinch and d
 
 - **WHEN** the person drags the video position to minute 5 of 10
 - **THEN** playback continues from minute 5 without downloading the first half
+- **AND** the app seeks once, when the person lets go
+
+#### Scenario: Open a video from the Library
+
+- **WHEN** a person opens a video tile in Hub or Photos
+- **THEN** the app asks the server for that video first, then plays it from the server, with the account's token sent only to that server
+- **AND** a missing or denied video shows "Not found" and nothing is streamed
+
+#### Scenario: Open a video from an owned album
+
+- **WHEN** a person opens a video tile in an album they own
+- **THEN** it plays as from the Library, and Back returns to the album
+- **AND** a video the server denies leaves the album's tiles
+
+#### Scenario: Video interrupted
+
+- **WHEN** the stream fails, for example because its token expired
+- **THEN** the app offers Retry, which reads the video again and continues where it stopped
+
+#### Scenario: Leave during a video
+
+- **WHEN** the app goes to the background, the account signs out, the household changes or Photos is turned off
+- **THEN** the video pauses in the first case and continues on return, and ends at once in the others
 
 #### Scenario: Photo deleted while open
 
@@ -484,8 +507,14 @@ The app SHALL preview one still selected from current owner album contents by fe
 
 - **WHEN** a visible Library or album photo has a paired motion clip
 - **THEN** its tile displays a motion badge and announces “motion photo” once alongside any favourite label. Videos keep their video badge instead.
-- **AND** the Library viewer identifies a motion photo only while its still is visible, announces that only the still is shown, and resets the title on navigation or loss of access
-- **AND** a loaded album still explains that only the still is shown. Denial clears this notice. No clip or additional metadata is fetched.
+- **AND** the Library viewer identifies a motion photo only while its still is visible, and resets the title on navigation or loss of access
+- **AND** opening the photo fetches no clip
+
+#### Scenario: Play a motion photo
+
+- **WHEN** a person chooses "Play motion" on an open motion photo in the Library or an owned album
+- **THEN** the app asks the server for the photo again, then streams its paired clip as it does a video, and Back returns to the photo
+- **AND** a denied or missing clip shows "Not found" and leaves the photo where it was, and the clip ends when the photo's access, the session or Photos does
 
 #### Scenario: Step through loaded album photos
 
@@ -603,7 +632,7 @@ The app SHALL preview one still selected from current owner album contents by fe
 
 - **WHEN** the person opens a still preview from owner album contents
 - **THEN** the preview shows one still at a time with Back, navigation between eligible loaded photos and an owner-only Remove from album action
-- **AND** it offers no original download, video playback, sharing, info sheet or Files link
+- **AND** it offers no original download, sharing, info sheet or Files link, and no video playback other than Play motion on a motion photo
 
 #### Scenario: Inspect a loaded album still
 
