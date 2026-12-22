@@ -1122,6 +1122,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       return _panel('Photo info', _closeInfo, _infoPanel(context));
     }
     if (showImage && _choosingAlbum) return _albumPicker();
+    final motion = showImage && widget.item.hasMotion;
     final showReset = showImage && _zoomed;
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     return PopScope<void>(
@@ -1136,11 +1137,15 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
             icon: const Icon(Icons.arrow_back),
           ),
           titleSpacing: tokens.space1,
-          title: Text(
-            'Still preview',
-            maxLines: 2,
-            softWrap: true,
-            style: Theme.of(context).textTheme.titleMedium,
+          title: PhotosLibraryPreviewPaintGate(
+            revocation: _paintRevocation,
+            child: Text(
+              motion ? 'Motion photo' : 'Still preview',
+              semanticsLabel: motion ? 'Motion photo, still image only' : null,
+              maxLines: 2,
+              softWrap: true,
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
           ),
           actions: [
             if (showImage)

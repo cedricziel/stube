@@ -449,6 +449,7 @@ The app SHALL preview one still selected from current owner album contents by fe
 
 - **WHEN** a visible Library or album photo has a paired motion clip
 - **THEN** its tile displays a motion badge and announces “motion photo” once alongside any favourite label. Videos keep their video badge instead.
+- **AND** the Library viewer identifies a motion photo only while its still is visible, announces that only the still is shown, and resets the title on navigation or loss of access
 - **AND** a loaded album still explains that only the still is shown. Denial clears this notice. No clip or additional metadata is fetched.
 
 #### Scenario: Step through loaded album photos
