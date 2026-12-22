@@ -239,8 +239,15 @@ class OwnerAlbumContentsClient {
     final api = PhotosApi(_client(transport: _guardedTransport(isCurrent)));
     final asset = await api.getAsset(id: id);
     _checkCurrent();
-    if (asset.id != 'stube:photos:asset:$id' || asset.accountState.hidden) {
+    if (asset.id != 'stube:photos:asset:$id') {
       throw const FormatException('Unexpected photo');
+    }
+    if (asset.accountState.hidden) {
+      throw const StubeProblem(
+        type: 'urn:stube:problem:not-found',
+        title: 'Not found',
+        status: 404,
+      );
     }
     return PhotosTimelineBucketItem(
       archived: asset.accountState.archived,

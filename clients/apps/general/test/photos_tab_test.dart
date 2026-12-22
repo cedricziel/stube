@@ -2588,6 +2588,34 @@ void main() {
     expect(find.byType(PhotosLibraryScreen), findsOneWidget);
   });
 
+  testWidgets('photo_link_hidden', (tester) async {
+    server
+      ..preview = preview
+      ..hidden = true;
+    await open(tester);
+    await pasteLink(tester, photoLink());
+    expect(find.text('Not found'), findsOneWidget);
+    expect(find.text('Retry'), findsNothing);
+    expect(
+      server.requests.where((r) => r.path.endsWith('/thumbnail/preview')),
+      isEmpty,
+    );
+  });
+
+  testWidgets('photo_link_denied_after_its_details', (tester) async {
+    server
+      ..preview = preview
+      ..previewStatus = 403;
+    await open(tester);
+    await pasteLink(tester, photoLink());
+    await idle(tester);
+    expect(find.text('Not found'), findsOneWidget);
+    expect(find.byType(PhotosLibraryStillPreview), findsNothing);
+    await tester.pageBack();
+    await idle(tester);
+    expect(find.byType(PhotosLibraryScreen), findsOneWidget);
+  });
+
   testWidgets('photo_link_not_found', (tester) async {
     server.preview = preview;
     server.infoStatus = 404;

@@ -101,7 +101,15 @@ class _PhotosLinkedPhotoState extends State<PhotosLinkedPhoto> {
         isCurrent: () => _current,
         ownershipChanges: _ownership,
         createClient: widget.createClient,
-        onAssetDenied: () {},
+        closeOnDenial: false,
+        onAssetDenied: () => setState(() {
+          _item = null;
+          _problem = const StubeProblem(
+            type: 'urn:stube:problem:not-found',
+            title: 'Not found',
+            status: 404,
+          );
+        }),
         onReauthenticationRequired: widget.onReauthenticationRequired,
         retryDeadline: () => _retryAfter,
         onRetryAfter: (deadline) => _retryAfter = deadline,
