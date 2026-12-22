@@ -95,3 +95,30 @@ async fn not_ready_when_database_stops() {
     });
     assert!(failing.contains(r#""database":"failing""#), "{failing}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ready_server_registered_the_declared_recurring_jobs() {
+    let db = TestDb::new().await.unwrap();
+    let addr = format!("127.0.0.1:{}", closed_port());
+    let _server = spawn(&addr, Some(db.url()), "30s");
+    wait_for(&addr, "/readyz", Duration::from_secs(60), |r| {
+        status(r) == "200"
+    });
+
+    let mut tx = db.db().instance_tx().await.unwrap();
+    let schedules: Vec<(String, String, bool)> =
+        sqlx::query_as("SELECT name, module, enabled FROM core.job_schedules ORDER BY name")
+            .fetch_all(tx.conn())
+            .await
+            .unwrap();
+    tx.commit().await.unwrap();
+
+    let registered =
+        |name: &str, module: &str| schedules.contains(&(name.to_owned(), module.to_owned(), true));
+    assert!(registered("core.export-expiry", "core"), "{schedules:?}");
+    #[cfg(feature = "files")]
+    assert!(
+        registered("files.trash-retention", "files"),
+        "{schedules:?}"
+    );
+}
