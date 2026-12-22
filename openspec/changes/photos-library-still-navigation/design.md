@@ -50,7 +50,7 @@ The grid renders `_groupByLocalDay`, which collects items by local day in first-
 
 ## Zoom, fetch and the rate-limit hold
 
-Zoom is a clamped 1x to 2x transform of the preview; the original past 2x is mobile-apps 20.1's. Each move increments the generation, cancels the `ThumbnailTransfer` and stream iterator and evicts the `MemoryImage` from `PaintingBinding.instance.imageCache` before requesting once, so while loading only the in-flight body is live.
+Zoom is a clamped transform: 1x to 2x of the preview, and to 5x with the original (mobile-apps A32). Each move increments the generation, cancels the `ThumbnailTransfer` and stream iterator and evicts the `MemoryImage` from `PaintingBinding.instance.imageCache` before requesting once, so while loading only the in-flight body is live.
 
 Checked by reading the code: the Library screen's `_retryNotBefore` covers bucket and month requests, the thumbnail loader's `retryAt` covers one asset's thumbnail, and `_previewRetryDeadlines` (key: account, asset and `thumb_v`) covers preview requests of one asset. No account-bound deadline spans previews across assets, so "A rate limit holds viewer preview requests" adds a hold in the per-route state that lasts one viewer lifetime. `_previewRetryDeadlines` stays per account, asset and `thumb_v`, still survives Back and reopen of the same asset, and a fresh open of another asset after Back is requested normally. Both limits apply and the stricter wins: after a 429 on A, Back, a fresh open of B and a move back to A before A's deadline, A stays held by its own key; and a 429 on B after a move writes B's key, so Back and reopen of B stay held. No cross-surface infrastructure is added.
 
