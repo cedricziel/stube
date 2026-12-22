@@ -29,6 +29,36 @@ http.Response _json(Object body, [int status = 200]) => http.Response(
   },
 );
 
+/// A real directory that runs [onList] before it lists its files.
+class _ListedDirectory implements Directory {
+  _ListedDirectory(this._real, this.onList);
+
+  final Directory _real;
+  final Future<void> Function() onList;
+
+  @override
+  String get path => _real.path;
+
+  @override
+  Future<bool> exists() => _real.exists();
+
+  @override
+  Stream<FileSystemEntity> list({
+    bool recursive = false,
+    bool followLinks = true,
+  }) async* {
+    await onList();
+    yield* _real.list(recursive: recursive, followLinks: followLinks);
+  }
+
+  @override
+  Future<FileSystemEntity> delete({bool recursive = false}) =>
+      _real.delete(recursive: recursive);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 /// The home server: reachable, out of reach, or answering the month index with [problem].
 class _Home {
   var reachable = true;
@@ -474,6 +504,47 @@ void main() {
       await small.listTimelineBuckets();
       await small.written;
       expect(await offlineMonths(), ['2026-07']);
+    });
+
+    test('a_month_that_goes_while_trimming_costs_no_other_month', () async {
+      await browse(library());
+      final used = cache
+          .listSync(recursive: true)
+          .whereType<File>()
+          .where((file) => file.path.contains('/m-'))
+          .fold(0, (sum, file) => sum + file.lengthSync());
+      final june = 'm-${base64Url.encode(utf8.encode('2026-06'))}'.replaceAll(
+        '=',
+        '',
+      );
+      var gone = false;
+      late Future<void> Function() onJuneListed;
+      await IOOverrides.runZoned(
+        () async {
+          final small = library(limit: used - 1);
+          Future<void> loseJuly() async {
+            if (gone) return;
+            gone = true;
+            home.monthProblem = ('not-found', 404);
+            await expectLater(
+              small.getTimelineBucket('2026-07'),
+              throwsA(isA<StubeProblem>()),
+            );
+          }
+
+          onJuneListed = loseJuly;
+          await small.listTimelineBuckets();
+          await small.written;
+        },
+        createDirectory: (path) {
+          final real = Zone.root.run(() => Directory(path));
+          return path.endsWith(june)
+              ? _ListedDirectory(real, () => onJuneListed())
+              : real;
+        },
+      );
+      expect(gone, isTrue);
+      expect(await offlineMonths(), ['2026-06']);
     });
 
     test('nothing_is_saved_after_suspend_or_for_a_replaced_session', () async {

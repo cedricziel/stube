@@ -318,9 +318,7 @@ class SavedPhotosLibrary {
 
   /// Measures the saved months, newest first, and deletes those past the limit.
   Future<void> _trim() async {
-    _used = 0;
-    var full = false;
-    // A month can go while the files are read.
+    final sizes = <String, int>{};
     for (final key in _etags.keys.toList()) {
       final month = _month(key);
       if (!await month.exists()) continue;
@@ -328,13 +326,22 @@ class SavedPhotosLibrary {
       await for (final entry in month.list()) {
         size += (await entry.stat()).size;
       }
-      full = full || _used + size > maxThumbnailBytes;
-      if (full) {
-        await _delete(month);
-        _evicted.add(key);
+      sizes[key] = size;
+    }
+    // A month that went while the files were read must not push out another.
+    sizes.removeWhere((key, _) => !_etags.containsKey(key));
+    _used = 0;
+    final past = <String>[];
+    for (final MapEntry(:key, value: size) in sizes.entries) {
+      if (past.isNotEmpty || _used + size > maxThumbnailBytes) {
+        past.add(key);
       } else {
         _used += size;
       }
+    }
+    _evicted.addAll(past);
+    for (final key in past) {
+      await _delete(_month(key));
     }
   }
 
