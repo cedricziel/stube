@@ -479,7 +479,7 @@ The job `core.blobs.purge-household` is an instance job (R40). Each batch is its
   1. Take a batch of 1000 blobs. Under each blob's advisory lock, delete the object, then the rows (`blob_refs`, `blob_claims`, `blob_charges`, `blobs`), and commit.
   2. Delete the household's staging files, uploads, quotas and usage rows.
   3. Delete `manifest.jsonl`, `household.json` and the `v1/<household_id>/` prefix.
-- **Module mode.** Release the module's references with `updated_at <= before`, in batches of 1000 blobs (`release` semantics: ordered `FOR UPDATE`, `unreferenced_since`, charge removal). Each batch commits on its own in a `HouseholdTx` of that household, and the references that are left are the cursor. The job runs after the purge has committed, so the owner may have turned the module on again; references written or renewed since then stay. GC later deletes the bytes.
+- **Module mode.** Release the module's references with `updated_at <= before`, in batches of 1000 blobs (`release` semantics: ordered `FOR UPDATE`, `unreferenced_since`, charge removal). Each batch commits on its own in a `HouseholdTx` of that household, and the references that are left are the cursor. The job runs after the purge has committed, so the owner may have turned the module on again; references written or renewed since then stay. `updated_at` is therefore the time of the write (`clock_timestamp()`), not the transaction's start, which can precede the purge. Accepted trade-off: the cutoff is the start of the purge transaction, so a write between that start and its commit counts as later and is kept. GC later deletes the bytes.
 
 Jobs (`RecurringJob`, instance scope):
 

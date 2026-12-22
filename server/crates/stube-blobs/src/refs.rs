@@ -159,13 +159,14 @@ async fn attach(
     // A savepoint, so an account over its quota leaves the caller's transaction as it was.
     let mut savepoint = tx.conn().begin().await.map_err(backend)?;
     // Repeating a reference updates only its hint: the account that made it keeps
-    // paying until it is released.
+    // paying until it is released. `updated_at` is the time of the write, not `now()`
+    // (the transaction's start): a module purge releases the references up to its cutoff.
     let inserted: bool = sqlx::query_scalar(
         "INSERT INTO core.blob_refs \
-         (household_id, hash, owner_module, owner_type, owner_id, account_id, hint) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7) \
+         (household_id, hash, owner_module, owner_type, owner_id, account_id, hint, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, clock_timestamp()) \
          ON CONFLICT (household_id, hash, owner_module, owner_type, owner_id) \
-         DO UPDATE SET hint = excluded.hint, updated_at = now() \
+         DO UPDATE SET hint = excluded.hint, updated_at = clock_timestamp() \
          RETURNING xmax = 0",
     )
     .bind(household.uuid())
