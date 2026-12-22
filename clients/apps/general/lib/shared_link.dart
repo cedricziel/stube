@@ -43,6 +43,19 @@ final class PlatformSharedText implements SharedTextSource {
   }
 }
 
+/// Returns a single address surrounded by words for local validation only.
+/// Callers still check the server and destination before offering review.
+String? addressInMessage(String message) {
+  if (message.length > PrivateLink.maxUrlLength ||
+      message.toLowerCase().contains('${PrivateLink.scheme}:') ||
+      '://'.allMatches(message).length != 1) {
+    return null;
+  }
+  final words = message.trim().split(RegExp(r'\s+'));
+  if (words.length < 2) return null;
+  return words.firstWhere((word) => word.contains('://'));
+}
+
 /// The text the person is shown to review for what the intake delivered, or null to drop it.
 ///
 /// A plain shared text is the text itself. Text that starts with the app's own scheme is the link

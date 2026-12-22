@@ -774,7 +774,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     }
     _sharedText = null;
     if (!_hostsFiles) {
-      final app = _appForAddress(text);
+      final app = _appForAddress(addressInMessage(text) ?? text);
       if (app == null || moduleDestination(app) == null) {
         final earlier = _linkRoute;
         if (earlier != null && earlier.isActive) {

@@ -686,7 +686,7 @@ On Android Hub SHALL accept plain text only from the Share sheet. It MAY hold te
 
 #### Scenario: Share an app address without Files
 
-- **WHEN** a signed-in person shares the exact address of an enabled tab, including a browser tab, with Hub on Android and Files is unavailable
+- **WHEN** Files is unavailable and a signed-in person shares an enabled tab’s exact address with Hub on Android, either alone or as the only web address in a message
 - **THEN** Hub SHALL offer review without starting a lookup and perform the normal tab access checks only on Open
 - **AND** other shares SHALL dismiss any previous review and show a notice, and editing the address to a Files object SHALL cause no Files lookup
 
@@ -720,9 +720,9 @@ On Android Hub SHALL accept plain text only from the Share sheet. It MAY hold te
 - **WHEN** the shared text carries more than one link or words around it, names another origin, or the person shares a file or image
 - **THEN** the text stays in the field with the pasted-link message and nothing opens, and the text filter does not accept file streams
 
-#### Scenario: Keep one Files link from a message
+#### Scenario: Keep one Files link or app address from a message
 
-- **WHEN** a person reviews a message containing one whitespace-separated Files link for this server while Hub hosts Files
+- **WHEN** a person reviews a message containing a single web address separated from other words by whitespace, and it matches an enabled tab on this server or a Files object on this server when Hub hosts Files
 - **THEN** choosing "Use link only" replaces the message with the editable link, clears any error and returns focus to the field without a request or navigation. Only Open checks access.
 - **AND** Hub offers no extraction for a bare address, multiple web addresses, a foreign or invalid link, a shortcut or text over 2048 characters
 
