@@ -6,6 +6,7 @@ use std::str::FromStr;
 use sqlx::postgres::{PgConnectOptions, PgConnection};
 use sqlx::{Connection, Row};
 use stube_db::testing::{TEST_DATABASE_URL, TestDb};
+use testcontainers::bollard::errors::Error;
 use testcontainers::bollard::query_parameters::ListContainersOptions;
 use testcontainers::core::client::docker_client_instance;
 
@@ -64,5 +65,11 @@ async fn container_listens_on_loopback_and_is_removed_on_drop() {
 
     assert!(PgConnection::connect_with(&admin).await.is_err());
     // Removed, not merely stopped.
-    assert!(docker.inspect_container(&id, None).await.is_err());
+    assert!(matches!(
+        docker.inspect_container(&id, None).await,
+        Err(Error::DockerResponseServerError {
+            status_code: 404,
+            ..
+        })
+    ));
 }
