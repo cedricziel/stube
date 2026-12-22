@@ -425,6 +425,11 @@ Search settings and reindex SHALL NOT be exposed as MCP tools. They are househol
 - **WHEN** an admin repeats the identical `POST` with the same `Idempotency-Key`
 - **THEN** the response replays the same run `id` and no second run starts
 
+#### Scenario: Purged and turned on again while a page is read
+
+- **WHEN** Photos is turned off, purged and turned on again while a reindex reads a page of photos
+- **THEN** no document of that page enters the index
+
 #### Scenario: Module turned off and on again during a run
 
 - **WHEN** a reindex does not page all of Photos, because Photos is off when the run starts or is turned off during it, and Photos is on again before the run completes

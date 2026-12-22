@@ -277,6 +277,7 @@ impl SearchService {
             let mut seen_cursors = HashSet::new();
             let module = module_of(&source_kind);
             loop {
+                let written = self.choice_written(&scope, module).await?;
                 let page = source
                     .page(&scope, cursor.clone())
                     .await
@@ -286,7 +287,7 @@ impl SearchService {
                     .begin(&scope)
                     .await
                     .map_err(|p| format!("{p:?}"))?;
-                if !self.hold_enabled(&mut tx, module).await? {
+                if !self.hold_unchanged(&mut tx, module, &written).await? {
                     unpaged.insert(module.to_owned());
                     break;
                 }
@@ -320,30 +321,51 @@ impl SearchService {
             .await
     }
 
-    /// Whether the module of `source_kind` is still on, holding it so until `tx` ends.
-    /// A module purge does not wait for this core job, so a page it read may be from
-    /// before the purge.
-    async fn hold_enabled(
+    /// When the household last wrote its choice for `module`, if it ever did.
+    async fn choice_written(
+        &self,
+        scope: &TxScope,
+        module: &str,
+    ) -> Result<Option<String>, String> {
+        let mut tx = self
+            .tx_source
+            .begin(scope)
+            .await
+            .map_err(|p| format!("{p:?}"))?;
+        let written = written_at(&mut tx, module).await?;
+        tx.commit().await.map_err(|error| format!("{error:?}"))?;
+        Ok(written)
+    }
+
+    /// Whether `module` is still on and its choice untouched since `written`, holding
+    /// it so until `tx` ends. A module purge does not wait for this core job, so a
+    /// page it read may be from before a purge; a purge needs the module turned off,
+    /// which writes the choice.
+    async fn hold_unchanged(
         &self,
         tx: &mut stube_sdk::HouseholdTx,
         module: &str,
+        written: &Option<String>,
     ) -> Result<bool, String> {
-        let off = async |service: &Self, tx: &mut stube_sdk::HouseholdTx| {
-            service
+        let unchanged = async |tx: &mut stube_sdk::HouseholdTx| {
+            let disabled = self
                 .disabled_modules(tx)
                 .await
-                .map(|disabled| disabled.iter().any(|candidate| candidate == module))
-                .map_err(|error| error.to_string())
+                .map_err(|error| error.to_string())?;
+            Ok::<_, String>(
+                !disabled.iter().any(|candidate| candidate == module)
+                    && written_at(tx, module).await? == *written,
+            )
         };
         // Read before locking: a purge holds the lock for as long as it deletes.
-        if off(self, tx).await? {
+        if !unchanged(tx).await? {
             return Ok(false);
         }
         let household = tx.household();
         stube_jobs::lock_shared(tx.conn(), household, module)
             .await
             .map_err(|error| error.to_string())?;
-        Ok(!off(self, tx).await?)
+        unchanged(tx).await
     }
 
     async fn fail_reindex(&self, ctx: &JobCtx, run_id: Uuid) -> Result<(), String> {
@@ -488,6 +510,21 @@ struct RunPayload {
 
 fn module_of(kind: &str) -> &str {
     kind.split_once('/').map_or(kind, |(module, _)| module)
+}
+
+async fn written_at(
+    tx: &mut stube_sdk::HouseholdTx,
+    module: &str,
+) -> Result<Option<String>, String> {
+    sqlx::query_scalar(
+        "SELECT updated_at::text FROM core.household_modules \
+         WHERE household_id = $1 AND module_id = $2",
+    )
+    .bind(tx.household())
+    .bind(module)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|error| error.to_string())
 }
 
 fn require_manager(principal: &Principal) -> Result<(), Problem> {
@@ -980,6 +1017,30 @@ mod tests {
             let mut tx = fixture.household_tx().await;
             crate::purge_module(&mut tx, MODULE).await.unwrap();
             tx.commit().await.unwrap();
+            gate.release.wait().await;
+        };
+
+        let (outcome, ()) = tokio::join!(fixture.run(run), purge);
+
+        assert!(matches!(outcome, JobOutcome::Done));
+        assert_eq!(fixture.pending().await, 0);
+        assert_eq!(fixture.document(id).await, None);
+    }
+
+    #[tokio::test]
+    async fn a_page_read_before_a_purge_and_a_reenable_is_not_queued() {
+        let fixture = Fixture::new().await;
+        let id = Uuid::now_v7();
+        fixture.source.replace(vec![note(id, 1, "purged")]);
+        let gate = fixture.source.pause_first_page();
+        let run = fixture.start().await;
+        let purge = async {
+            gate.entered.wait().await;
+            fixture.choose(false).await;
+            let mut tx = fixture.household_tx().await;
+            crate::purge_module(&mut tx, MODULE).await.unwrap();
+            tx.commit().await.unwrap();
+            fixture.choose(true).await;
             gate.release.wait().await;
         };
 
