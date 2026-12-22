@@ -85,6 +85,7 @@ void main() {
         ),
         'cancel' => bridge.cancel(args['shareId']! as int),
         'finish' => bridge.finish(args['shareId']! as int),
+        'release' => bridge.release(args['shareId']! as int),
         _ => throw ArgumentError('Dart sends no $method'),
       };
 
@@ -100,6 +101,7 @@ void main() {
   // What Dart made of a reply, in the words of the wire.
   Object? wire(Object? parsed) => switch (parsed) {
     null => null,
+    final bool b => b,
     final int n => n,
     final NativeShare s => shareWire(s),
     final List<NativeItemInfo> items => [
