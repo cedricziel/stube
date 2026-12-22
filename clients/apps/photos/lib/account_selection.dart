@@ -432,6 +432,8 @@ class AccountSelection implements ImportGateLedger {
       return {_damagedEntry.attemptId: _damagedEntry};
     }
     final attempts = <String, SignOutAttempt>{};
+    // Every id the file names, the conflicting ones included: nothing made up below takes one.
+    final reserved = <String>{_damagedEntry.attemptId};
     // The accounts that two entries of one id, saying different things, name: for these the file
     // has no entry to believe. Which one comes first in the file decides nothing.
     final conflicts = <String, Set<String>>{};
@@ -440,6 +442,7 @@ class AccountSelection implements ImportGateLedger {
       if (attempt.cause == null && attempt.accountKey == damagedLedgerAccount) {
         _note('selection_sign_out_attempts_invalid');
       }
+      reserved.add(attempt.attemptId);
       final known = attempts[attempt.attemptId];
       if (known == null) {
         attempts[attempt.attemptId] = attempt;
@@ -449,19 +452,26 @@ class AccountSelection implements ImportGateLedger {
         }).add(attempt.accountKey);
       }
     }
-    for (final MapEntry(key: id, value: accounts) in conflicts.entries) {
-      _note('selection_sign_out_attempts_invalid');
+    if (conflicts.isNotEmpty) _note('selection_sign_out_attempts_invalid');
+    // In a fixed order (by id, then account), so that the ids made up do not depend on the order
+    // of the file. A name made of the id and the account can come out the same for different pairs
+    // (`a-b` and `c`, `a` and `b-c`) or be an id of the file: the next free variant is taken.
+    for (final id in conflicts.keys.toList()..sort()) {
       attempts.remove(id);
-      for (final account in accounts) {
+      for (final account in conflicts[id]!.toList()..sort()) {
         // Unresolved history of unknown cause, one for each account named (every account when one
         // of the entries does not say). It is written back as an entry of its own and settled as
         // other unknown history is: by an acknowledgement, never by the order of the file.
-        final conflict = SignOutAttempt(
-          attemptId: 'conflict-$id-$account',
+        var name = 'conflict-$id-$account';
+        for (var n = 2; reserved.contains(name); n++) {
+          name = 'conflict-$id-$account#$n';
+        }
+        reserved.add(name);
+        attempts[name] = SignOutAttempt(
+          attemptId: name,
           accountKey: account,
           server: '',
         );
-        attempts[conflict.attemptId] = conflict;
       }
     }
     return attempts;
