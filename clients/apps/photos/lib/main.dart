@@ -15,6 +15,7 @@ import 'import/share_import_setup.dart' show ShareImportSetup;
 import 'photos_backup_composition.dart' show PhotosBackup;
 import 'photos_backup_onboarding.dart' show PhotosBackupOnboardingPorts;
 import 'photos_browser_authenticator.dart';
+import 'sign_out_import_hook.dart' show SignOutRuns;
 
 const _photosDefaultLocale = Locale('en', 'US');
 const _photosSupportedLocales = <Locale>[
@@ -43,6 +44,7 @@ class StubeApp extends StatefulWidget {
     this.selectionWrite,
     this.selectionRead,
     this.selectionAfterWrite,
+    this.signOutRuns,
     this.storedServerGone,
     this.now,
     this.libraryContentBuilder,
@@ -97,6 +99,11 @@ class StubeApp extends StatefulWidget {
   /// Runs after a selection write has released its cross-instance transaction lock.
   @visibleForTesting
   final Future<void> Function(File file, String contents)? selectionAfterWrite;
+
+  /// The sign-out runs the app's sign-out hook looks up, for a test that carries out a sign-out
+  /// by hand; the app makes its own when null.
+  @visibleForTesting
+  final SignOutRuns? signOutRuns;
 
   /// Whether the saved server at an origin should read as gone, for a test; the registry's own
   /// list when null.
@@ -183,6 +190,7 @@ class _StubeAppState extends State<StubeApp> {
         selectionWrite: widget.selectionWrite,
         selectionRead: widget.selectionRead,
         selectionAfterWrite: widget.selectionAfterWrite,
+        signOutRuns: widget.signOutRuns,
         storedServerGone: widget.storedServerGone,
         now: widget.now,
         libraryContentBuilder: widget.libraryContentBuilder,

@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photos/account_selection.dart';
+import 'package:photos/sign_out_ledger.dart';
 
 const _origin = 'https://new.example.org';
 const _sentinel = 'SENTINEL /data/user/0/secret.json';
@@ -238,12 +239,19 @@ void main() {
         Selection(
           account: 'chosen',
           signOutFences: {'current': attempt.marker.attemptId!},
+          signOutAttempts: _ledger(attempt, SignOutAttemptOutcome.completed),
         ),
       );
       expect(stored(), {
         'account': 'chosen',
         'pendingServer': null,
         'signOutFences': {'current': attempt.marker.attemptId},
+        'signOutAttempts': [
+          _ledger(
+            attempt,
+            SignOutAttemptOutcome.completed,
+          ).values.single.toJson(),
+        ],
       });
     });
 
@@ -364,6 +372,7 @@ void main() {
           suppressedAccounts: {'revoked'},
           revokedAccounts: {'revoked'},
           signOutFences: {'revoked': attempt.marker.attemptId!},
+          signOutAttempts: _ledger(attempt, SignOutAttemptOutcome.partial),
         ),
       );
 
@@ -379,6 +388,7 @@ void main() {
           account: 'revoked',
           authenticatedAccounts: {'revoked'},
           signOutFences: {'revoked': attempt.marker.attemptId!},
+          signOutAttempts: _ledger(attempt, SignOutAttemptOutcome.partial),
         ),
       );
     });
@@ -1491,7 +1501,33 @@ void main() {
       final again = AccountSelection(file, log: logged.add);
       await again.select('second');
 
-      expect(stored(), {'account': 'second', 'pendingServer': null});
+      // A file that could not be read as a whole leaves its ledger unknown: that is written down
+      // (an unresolved entry for every account), never forgotten by the write.
+      expect(stored(), {
+        'account': 'second',
+        'pendingServer': null,
+        'signOutAttempts': [
+          {
+            'attemptId': 'damaged-ledger',
+            'accountKey': '',
+            'server': '',
+            'outcome': 'begun',
+          },
+        ],
+      });
     });
   });
 }
+
+Map<String, SignOutAttempt> _ledger(
+  SignOutRecoveryAttempt attempt,
+  SignOutAttemptOutcome outcome,
+) => {
+  attempt.attemptId: SignOutAttempt(
+    attemptId: attempt.attemptId,
+    accountKey: attempt.marker.accountKey,
+    server: attempt.marker.server,
+    cause: attempt.cause,
+    outcome: outcome,
+  ),
+};

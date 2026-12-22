@@ -11,7 +11,9 @@ import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/testing.dart' show MockClient;
 import 'package:material_ui/material_ui.dart';
+import 'package:photos/account_selection.dart';
 import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/import/import_composition.dart' show ImportSessionStamp;
@@ -26,6 +28,8 @@ import 'package:photos/import/share_intake.dart';
 import 'package:photos/import/staging_area.dart';
 import 'package:photos/main.dart';
 import 'package:photos/photos_library_navigation.dart';
+import 'package:photos/sign_out_import_hook.dart';
+import 'package:photos/sign_out_ledger.dart';
 import 'package:stube_core/stube_core.dart';
 
 import 'import/composition_support.dart' show CompositionWire;
@@ -92,6 +96,7 @@ void main() {
   late CompositionWire wire;
   late List<ImportQueue> queues;
   late AccountSignOutHooks hooks;
+  late SignOutRuns runs;
 
   AccountDirectories dirs() => AccountDirectories(phone.accounts);
   Directory durableOf(AccountSession s) =>
@@ -138,6 +143,7 @@ void main() {
     ),
     importStamp: stampOf,
     shareImport: shareImport,
+    signOutRuns: runs,
   );
 
   Future<void> start(WidgetTester tester, {ShareImportSetup? armed}) async {
@@ -158,7 +164,7 @@ void main() {
     await elapse(tester);
   }
 
-  Future<void> arrange(WidgetTester tester) async {
+  Future<void> arrange(WidgetTester tester, {http.Client? tokenClient}) async {
     platform(TargetPlatform.android);
     phone = (await tester.runAsync(Phone.create))!;
     addTearDown(() async {
@@ -168,7 +174,7 @@ void main() {
     final accounts = (await tester.runAsync(() async {
       final second = serverAt(_secondServer, name: 'Second server');
       final servers = [serverAt(home, name: 'Home server'), second];
-      final manager = phone.sessions();
+      final manager = phone.sessions(tokenClient: tokenClient);
       await phone.accounts.create(recursive: true);
       await FileServerStorage(File('${phone.root.path}/servers.json'))
           .save(servers);
@@ -199,6 +205,7 @@ void main() {
     bridge = FakeBridge()..active = null;
     wire = CompositionWire();
     queues = [];
+    runs = SignOutRuns();
   });
 
   // Makes the queue file of [s] as another instance would have, with one batch and its staged
@@ -240,13 +247,46 @@ void main() {
     return _files(area.accountDirectory);
   }))!;
 
-  // The hook alone: whether the account's cleanup marker still stands right after it returned.
-  // Nothing finishes anything here; what the hook left is what the test looks at.
-  Future<bool> signOut(WidgetTester tester, AccountSession s) async =>
-      (await tester.runAsync(() async {
-        await hooks.cancelScheduledWork(s.record);
-        return importSignOutPending(durableOf(s));
-      }))!;
+  // A sign-out carried out by hand the way the app carries one out: its attempt is begun in the
+  // ledger, registered for the hook, the REAL hook runs, and the outcome is recorded. Nothing
+  // else finishes anything; what the hook left is what the test looks at.
+  Future<SignOutRecoveryAttempt> beginAttempt(
+    AccountSession s, {
+    SignOutCause cause = SignOutCause.explicit,
+  }) async {
+    final attempt = await AccountSelection(phone.accountsSelectionFile)
+        .beginSignOut(
+          s.record.accountKey,
+          canonicalOrigin(s.record.server).toString(),
+          cause: cause,
+        );
+    runs.register(SignOutRun(s, attempt));
+    return attempt;
+  }
+
+  Future<bool> hookOnly(
+    WidgetTester tester,
+    AccountSession s, {
+    SignOutCause cause = SignOutCause.explicit,
+  }) async => (await tester.runAsync(() async {
+    final attempt = await beginAttempt(s, cause: cause);
+    final run = runs.forRecord(s.record)!;
+    await hooks.cancelScheduledWork(s.record);
+    final store = AccountSelection(phone.accountsSelectionFile);
+    await store.updateSignOutStatus(
+      attempt,
+      SignOutRecoveryStatus.completed,
+      importCleaned: run.importCleaned,
+      covered: run.covered,
+    );
+    // The person signs in again: the chooser the sign-out left is consumed, the ledger is not.
+    await store.selectAfterSignIn(s.record.accountKey);
+    runs.finish(run);
+    return importSignOutPending(durableOf(s));
+  }))!;
+
+  Future<bool> signOut(WidgetTester tester, AccountSession s) =>
+      hookOnly(tester, s);
 
   // The queue of [s] as a later open finds it.
   Future<({int epoch, bool fenced, int batches})> look(
@@ -313,13 +353,19 @@ void main() {
     ) async {
       await arrange(tester);
       await start(tester);
-      final before = phone.files();
+      Map<String, String> withoutSelection() => {
+        for (final e in phone.files().entries)
+          if (!e.key.endsWith('/selection.json')) e.key: e.value,
+      };
+      final before = withoutSelection();
 
       final pending = await signOut(tester, alex);
 
       expect(pending, isFalse, reason: 'there was nothing to clean');
-      expect(phone.files(), before);
+      // The sign-out is written in the ledger and nowhere else: no import folder appears.
+      expect(withoutSelection(), before);
       expect(queueOf(alex).existsSync(), isFalse);
+      expect(Directory('${durableOf(alex).path}/import').existsSync(), isFalse);
     });
 
     testWidgets(
@@ -420,9 +466,6 @@ void main() {
         tester.runAsync(() async {
           await Process.run('chmod', ['644', queueOf(s).path]);
         });
-    Future<void> hookOnly(WidgetTester tester, AccountSession s) =>
-        tester.runAsync(() => hooks.cancelScheduledWork(s.record));
-
     bool pending(AccountSession s) => importSignOutPending(durableOf(s));
 
     testWidgets(
@@ -583,6 +626,7 @@ void main() {
         // The sign-out starts; before its teardown is done the entry is already gone.
         late Future<void> done;
         await tester.runAsync(() async {
+          await beginAttempt(alex);
           done = hooks.cancelScheduledWork(alex.record);
         });
         await tester.pump();
@@ -608,6 +652,18 @@ void main() {
         Directory('${locked.path}/inner').createSync();
         File('${locked.path}/inner/f').writeAsStringSync('x');
         await Process.run('chmod', ['555', '${locked.path}/inner']);
+        // The explicit sign-out that left this behind completed, and nobody acknowledged it.
+        final attempt = await AccountSelection(phone.accountsSelectionFile)
+            .beginSignOut(
+              alex.record.accountKey,
+              canonicalOrigin(alex.record.server).toString(),
+            );
+        final store = AccountSelection(phone.accountsSelectionFile);
+        await store.updateSignOutStatus(
+          attempt,
+          SignOutRecoveryStatus.completed,
+        );
+        await store.selectAfterSignIn(alex.record.accountKey);
         final owed = await ImportSignOut(
           durable: durableOf(alex),
           scope: scopeOf(alex),
@@ -633,5 +689,79 @@ void main() {
       expect(after.batches, 0);
       expect(_files(stagingOf(alex)), isEmpty);
     });
+  });
+
+  group('a server refusal (401) in the middle of an import', () {
+    final revoked = MockClient(
+      (r) async => http.Response(
+        jsonEncode({'error': 'invalid_grant'}),
+        400,
+        headers: {'content-type': 'application/json'},
+      ),
+    );
+
+    // The ledger entries of [s] as the file holds them.
+    Future<List<Map<String, Object?>>> ledgerOf(
+      WidgetTester tester,
+      AccountSession s,
+    ) async => (await tester.runAsync(() async {
+      final json = jsonDecode(
+        phone.accountsSelectionFile.readAsStringSync(),
+      ) as Map<String, Object?>;
+      return [
+        for (final e in (json['signOutAttempts'] as List? ?? const []))
+          if ((e as Map)['accountKey'] == s.record.accountKey)
+            Map<String, Object?>.from(e),
+      ];
+    }))!;
+
+    testWidgets(
+      'keeps the staged bytes and the queue, writes no fence, and records an authFailure attempt',
+      (tester) async {
+        await arrange(tester, tokenClient: revoked);
+        await start(tester, armed: setup());
+        wire.reply = (r, n) => r.method == 'PATCH'
+            ? http.Response(
+                jsonEncode({
+                  'type': 'urn:stube:problem:unauthenticated',
+                  'title': 'Sign in required',
+                  'status': 401,
+                }),
+                401,
+                headers: {'content-type': 'application/problem+json'},
+              )
+            : null;
+        arrive(1);
+        await until(tester, () => confirm.evaluate().isNotEmpty, 'the sheet');
+        // The lease is the running import's own claim; it goes when the import stops.
+        List<String> kept() => [
+          for (final f in _files(stagingOf(alex)))
+            if (!f.endsWith('/lease')) f,
+        ];
+        final staged = kept();
+        expect(staged, isNotEmpty);
+        await tester.tap(confirm);
+        await until(
+          tester,
+          () => find.textContaining('Signed out').evaluate().isNotEmpty,
+          'the signed-out screen',
+        );
+        await elapse(tester);
+
+        final entries = await ledgerOf(tester, alex);
+        expect(entries, hasLength(1));
+        expect(entries.single['cause'], 'authFailure');
+        expect(entries.single['outcome'], 'completed');
+        expect(entries.single['acknowledged'], isNot(true));
+        expect(importSignOutPending(durableOf(alex)), isFalse);
+        expect(
+          kept(),
+          staged,
+          reason: 'a 401 deletes nothing: the work waits for a new sign-in',
+        );
+        expect((await look(tester, alex)).fenced, isFalse);
+        expect((await look(tester, alex)).batches, 1);
+      },
+    );
   });
 }
