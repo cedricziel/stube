@@ -1511,6 +1511,13 @@ fn route_table_and_authz(
     for warning in &collected.warnings {
         tracing::warn!(%warning, "undeclared capability");
     }
+    for refused in &collected.refused {
+        tracing::warn!(
+            module = refused.module,
+            reason = refused.reason,
+            "background activity provider left out"
+        );
+    }
     for warning in stube_web::bundle_warnings(&collected.contributions) {
         tracing::warn!(%warning, "web bundle");
     }
