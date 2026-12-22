@@ -8,6 +8,7 @@ import 'dart:isolate';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photos/account_selection.dart';
+import 'package:photos/sign_out_ledger.dart';
 import 'package:photos/sqlite_lock.dart';
 
 const _origin = 'https://home.example.org';
@@ -199,5 +200,126 @@ void main() {
     await change;
 
     expect(store.current.account, 'later');
+  });
+
+  group('a sign-in whose change could not take the lock', () {
+    // An authentication failure of 'alex' stands in the ledger; the store has read it.
+    Future<AccountSelection> withFailure({Duration? patience}) async {
+      final store = AccountSelection(
+        file,
+        lockPatience: patience ?? const Duration(milliseconds: 150),
+      );
+      final failure = await store.beginSignOut(
+        'alex',
+        _origin,
+        cause: SignOutCause.authFailure,
+      );
+      await store.updateSignOutStatus(failure, SignOutRecoveryStatus.completed);
+      return store;
+    }
+
+    Future<Set<String>> open(AccountSelection store) =>
+        AccountSelection(file).openEntries('alex');
+
+    test('a_busy_lock_does_not_forget_the_failures_the_sign_in_followed', () async {
+      final store = await withFailure();
+      final failures = await open(store);
+      expect(failures, hasLength(1));
+
+      final held = SqliteLock.tryTake(lockPath())!;
+      await expectLater(
+        store.selectAfterSignIn('alex'),
+        throwsA(isA<SelectionUnavailable>()),
+      );
+      held.release();
+      expect(await open(store), failures, reason: 'nothing was written');
+
+      // Any later successful write releases exactly what that sign-in followed.
+      await store.select('other');
+
+      expect(await open(store), isEmpty);
+    });
+
+    test(
+      'a_failure_recorded_after_the_sign_in_is_not_released_by_it',
+      () async {
+        final store = await withFailure();
+        final followed = await open(store);
+
+        final held = SqliteLock.tryTake(lockPath())!;
+        await expectLater(
+          store.selectAfterSignIn('alex'),
+          throwsA(isA<SelectionUnavailable>()),
+        );
+        held.release();
+        // A newer failure of the same account, after the sign-in that could not be saved.
+        final newer = await store.beginSignOut(
+          'alex',
+          _origin,
+          cause: SignOutCause.authFailure,
+        );
+        await store.updateSignOutStatus(newer, SignOutRecoveryStatus.completed);
+        await store.select('other');
+
+        final stillOpen = await open(store);
+        expect(stillOpen, {newer.marker.attemptId});
+        expect(stillOpen, isNot(contains(followed.single)));
+      },
+    );
+
+    test('a_lock_that_cannot_be_used_remembers_the_same_way', () async {
+      final store = await withFailure();
+      File(lockPath()).deleteSync();
+      Directory(lockPath()).createSync();
+      await expectLater(
+        store.selectAfterSignIn('alex'),
+        throwsA(isA<SelectionUnavailable>()),
+      );
+      Directory(lockPath()).deleteSync();
+
+      await store.select('other');
+
+      expect(await open(store), isEmpty);
+    });
+
+    test(
+      'the_release_is_remembered_once_and_only_for_a_lock_failure',
+      () async {
+        var writes = 0;
+        final store = AccountSelection(
+          file,
+          lockPatience: const Duration(milliseconds: 100),
+          writeFile: (f, contents) async {
+            writes++;
+            if (writes > 2) throw const FileSystemException('disk full');
+            await writeSelectionFile(f, contents);
+          },
+        );
+        final failure = await store.beginSignOut(
+          'alex',
+          _origin,
+          cause: SignOutCause.authFailure,
+        );
+        await store.updateSignOutStatus(
+          failure,
+          SignOutRecoveryStatus.completed,
+        );
+        // A failed write remembers through its own path, a lock failure through this one: after both
+        // the failure is released once, never twice and never for another account's.
+        await expectLater(store.selectAfterSignIn('alex'), throwsA(anything));
+        final held = SqliteLock.tryTake(lockPath())!;
+        await expectLater(
+          store.selectAfterSignIn('alex'),
+          throwsA(isA<SelectionUnavailable>()),
+        );
+        held.release();
+        writes = 0;
+
+        await store.select('other');
+
+        expect(await AccountSelection(file).openEntries('alex'), isEmpty);
+        expect(await AccountSelection(file).openEntries('bea'), isEmpty);
+      },
+    );
   });
 }
