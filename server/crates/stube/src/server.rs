@@ -846,6 +846,7 @@ pub(crate) fn core_module(
         .with_part("authz-http", stube_authz::http::contribute(authz_http))
         .with_part("blobs", stube_blobs::contribute(blobs_api, blobs_max))
         .with_part("jobs", stube_jobs::events::contribute)
+        .with_part("jobs-purge", stube_jobs::module_purge::contribute)
         .with_part(
             "household-modules",
             crate::household_modules::contribute(household_modules),

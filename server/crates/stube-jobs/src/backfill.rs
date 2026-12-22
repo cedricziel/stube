@@ -19,7 +19,7 @@ use stube_sdk::scope::{TxScope, TxSource};
 use stube_sdk::{BoxFuture, HouseholdId, SnapshotPage};
 use uuid::Uuid;
 
-use crate::enqueue::enqueue_instance;
+use crate::enqueue::{enqueue_instance, lock_shared};
 use crate::registry::KindRegistry;
 use crate::subscriptions::{SubscriberInfo, module_enabled};
 
@@ -233,6 +233,35 @@ impl BackfillWorker {
         }
     }
 
+    /// Fences the page on the lane's generation and holds off a purge of the module
+    /// until the page's transaction ends. `Some` is what [`Self::process_page`] returns
+    /// without delivering: `false` for a superseded backfill, `true` for a module that
+    /// is off, which the next round of the loop reports.
+    async fn page_refused(
+        &self,
+        tx: &mut stube_sdk::HouseholdTx,
+        payload: &Payload,
+        module: &str,
+    ) -> Result<Option<bool>, stube_db::DbError> {
+        let lane: Option<(String, i64)> = sqlx::query_as(
+            "SELECT backfill_state, backfill_generation FROM core.event_lanes \
+             WHERE subscriber = $1 AND household_id = $2 FOR UPDATE",
+        )
+        .bind(&payload.subscriber)
+        .bind(payload.household)
+        .fetch_optional(tx.conn())
+        .await?;
+        if !lane
+            .is_some_and(|(state, generation)| generation == payload.generation && state != "none")
+        {
+            return Ok(Some(false));
+        }
+        lock_shared(tx.conn(), payload.household, module).await?;
+        let defaults: Vec<&str> = self.default_off.iter().map(String::as_str).collect();
+        let enabled = module_enabled(tx.conn(), payload.household, module, &defaults).await?;
+        Ok((!enabled).then_some(true))
+    }
+
     async fn process_page(
         &self,
         payload: &Payload,
@@ -252,22 +281,14 @@ impl BackfillWorker {
             tracing::warn!(problem = %problem.type_uri(), "opening snapshot household transaction failed");
             stube_db::DbError::from(sqlx::Error::Protocol(problem.type_uri().to_owned()))
         })?;
-        let lane: Option<(String, i64)> = sqlx::query_as(
-            "SELECT backfill_state, backfill_generation FROM core.event_lanes \
-             WHERE subscriber = $1 AND household_id = $2 FOR UPDATE",
-        )
-        .bind(&payload.subscriber)
-        .bind(payload.household)
-        .fetch_optional(tx.conn())
-        .await
-        .map_err(stube_db::DbError::from)?;
-        if !lane
-            .is_some_and(|(state, generation)| generation == payload.generation && state != "none")
+        if let Some(more) = self
+            .page_refused(&mut tx, payload, &subscriber.module)
+            .await?
         {
             tx.rollback().await.map_err(|problem| {
                 stube_db::DbError::from(sqlx::Error::Protocol(problem.type_uri().to_owned()))
             })?;
-            return Ok(false);
+            return Ok(more);
         }
         let page = self
             .pager
