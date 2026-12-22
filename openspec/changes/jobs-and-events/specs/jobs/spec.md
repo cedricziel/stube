@@ -426,9 +426,14 @@ The system SHALL, on `dev.stube.core.household.deleted`, cancel and delete the h
 
 ### Requirement: Module purge
 
-The system SHALL, on `dev.stube.core.module.purged` for module M in household H, cancel and delete M's jobs and schedules in H.
+The system SHALL, on `dev.stube.core.module.purged` for module M in household H, cancel and delete M's jobs and schedules in H that were written up to the purge.
 
 #### Scenario: Photos purged
 
 - **WHEN** household H purges Photos while `photos.embed` jobs are pending in H
 - **THEN** those jobs never run and are deleted, and other modules' jobs in H are untouched
+
+#### Scenario: Photos is turned on again before the cleanup runs
+
+- **WHEN** household H purges Photos, turns it on again and Photos enqueues a job before the cleanup runs
+- **THEN** that job and the schedules written since the purge stay

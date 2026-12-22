@@ -184,6 +184,8 @@ Requires: mcp-host group 5 ("Tool pipeline"); mcp-host group 6 ("Core tools and 
   - `household_deleted_keeps_its_events_for_lagging_subscribers`
   - `household_row_hard_delete_keeps_events`
   - `module_purged_deletes_only_that_modules_jobs`
+
+  Done so far: the module half (`core.jobs-module-purge`), proved by `purge_delivery_enqueues_one_deduplicated_job_on_redelivery`, `module_purged_deletes_only_that_modules_jobs`, `module_purge_keeps_jobs_and_schedules_made_after_the_purge` and `module_purge_cancels_running_jobs_before_deleting_them`. The household half is open.
 - [ ] 15.4 Make the household purge quiesce H's jobs: set `cancel_requested` on running household jobs, fail enqueue with `household-deleted` and skip promotion and claim once `core.households.deleted_at` is set, and repeat the purge pass until no scheduled, pending or running household job of H remains (D3, D5, D9). Prove with failing tests:
   - `household_deleted_requests_cancel_of_running_jobs`
   - `running_job_retry_after_household_deleted_ends_cancelled`
