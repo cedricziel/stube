@@ -262,6 +262,11 @@ gallery app with a few pictures, a video and a Live/motion photo.
       make the server unreachable for a minute (stop it) during an upload and
       start it again: the upload goes on by itself, with longer waits between the
       tries, and is not tried again every few seconds while it is down.
+- [ ] **a hundred small pictures against the default rate limit** — share 100
+      small pictures to a server with the default limits (per IP 300 a minute,
+      burst 60): all arrive without a tap, the row never says "Paused", and the
+      gateway's log shows a few refusals (about one in ten requests), not one for
+      every waiting picture.
 - [ ] **more than 100 items** — share more than 100 pictures: the sheet lists
       100 and says how many more are over the limit for one share and were left
       out. A share with a picture whose provider denies the read names it as
