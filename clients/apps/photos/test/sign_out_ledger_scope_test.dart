@@ -374,4 +374,194 @@ void main() {
       },
     );
   });
+  // A fence is explained by an entry of the same account only (a wildcard entry speaks for every
+  // account); an entry of that id that belongs to another account explains nothing for the holder.
+  group('a fence is explained only by an entry of its own account', () {
+    void write({
+      required Map<String, String> fences,
+      List<Map<String, Object?>> entries = const [],
+    }) => file.writeAsStringSync(
+      jsonEncode({
+        'account': 'zed',
+        'signOutFences': fences,
+        if (entries.isNotEmpty) 'signOutAttempts': entries,
+      }),
+    );
+
+    Future<void> acknowledgeAll(String key) async {
+      final store = reopen();
+      await store.acknowledge(key, await store.openEntries(key));
+    }
+
+    Future<void> signOutAndClean(String key) async {
+      final attempt = await begin(key);
+      await reopen().updateSignOutStatus(
+        attempt,
+        SignOutRecoveryStatus.completed,
+        importCleaned: true,
+        covered: {...await open(key), attempt.attemptId},
+      );
+    }
+
+    Future<void> expectHistory(String key) async {
+      expect((await gateOf(key)).gate, ImportGate.ambiguous, reason: key);
+      expect(await open(key), hasLength(1), reason: key);
+    }
+
+    for (final fences in [
+      {'alex': 'X', 'bea': 'X'},
+      {'bea': 'X', 'alex': 'X'},
+    ]) {
+      final order = fences.keys.join(', ');
+
+      test(
+        '[$order] an unrelated account\'s entry explains neither holder',
+        () async {
+          write(fences: fences, entries: [_entry('X', 'carol')]);
+
+          await expectHistory('alex');
+          await expectHistory('bea');
+          expect(await open('alex'), isNot(contains('X')));
+          expect(await open('alex'), isNot(await open('bea')));
+          expect(await open('carol'), {'X'});
+          expect((await gateOf('carol')).gate, ImportGate.owedExplicit);
+          final read = await reopen().load();
+          expect(read.signOutFences['alex'], isNot('X'));
+          expect(read.signOutFences['bea'], isNot('X'));
+          expect(read.signOutAttempts['X']?.accountKey, 'carol');
+        },
+      );
+
+      test(
+        '[$order] settling one account never hides or settles another',
+        () async {
+          write(fences: fences, entries: [_entry('X', 'carol')]);
+
+          await acknowledgeAll('carol');
+          expect((await gateOf('carol')).gate, ImportGate.clean);
+          await expectHistory('alex');
+          await expectHistory('bea');
+
+          await acknowledgeAll('alex');
+          expect((await gateOf('alex')).gate, ImportGate.clean);
+          await expectHistory('bea');
+          expect((await gateOf('carol')).gate, ImportGate.clean);
+        },
+      );
+
+      test(
+        '[$order] a later sign-out of each holder settles its own, also read again',
+        () async {
+          write(fences: fences, entries: [_entry('X', 'carol')]);
+          await expectHistory('alex');
+
+          await signOutAndClean('alex');
+          expect((await gateOf('alex')).gate, ImportGate.clean);
+          await expectHistory('bea');
+          expect((await gateOf('carol')).gate, ImportGate.owedExplicit);
+
+          await signOutAndClean('bea');
+          expect((await gateOf('bea')).gate, ImportGate.clean);
+          expect((await gateOf('alex')).gate, ImportGate.clean);
+          expect(await open('carol'), {'X'});
+          expect((await ledger())['X']?.accountKey, 'carol');
+        },
+      );
+    }
+
+    for (final acknowledged in [false, true]) {
+      final state = acknowledged ? 'acknowledged' : 'open';
+
+      test(
+        'a holder alone is not explained by an entry of an account that moved on ($state)',
+        () async {
+          write(
+            fences: {'alex': 'Y', 'bea': 'X'},
+            entries: [
+              _entry('X', 'alex', acknowledged: acknowledged),
+              _entry('Y', 'alex'),
+            ],
+          );
+
+          await expectHistory('bea');
+          expect(await open('bea'), isNot(contains('X')));
+          expect((await ledger())['X']?.accountKey, 'alex');
+          expect(await open('alex'), acknowledged ? {'Y'} : {'X', 'Y'});
+
+          await acknowledgeAll('alex');
+          expect((await gateOf('alex')).gate, ImportGate.clean);
+          await expectHistory('bea');
+
+          await signOutAndClean('bea');
+          expect((await gateOf('bea')).gate, ImportGate.clean);
+          expect((await gateOf('alex')).gate, ImportGate.clean);
+        },
+      );
+    }
+
+    test(
+      'a wildcard entry still explains the fence of every account',
+      () async {
+        // A ledger of the wrong type reads as the wildcard `damaged-ledger` entry.
+        file.writeAsStringSync(
+          jsonEncode({
+            'account': 'zed',
+            'signOutFences': {
+              'alex': 'damaged-ledger',
+              'bea': 'damaged-ledger',
+            },
+            'signOutAttempts': 5,
+          }),
+        );
+
+        final read = await reopen().load();
+        expect(read.signOutFences, {
+          'alex': 'damaged-ledger',
+          'bea': 'damaged-ledger',
+        });
+        expect(await open('alex'), {'damaged-ledger'});
+        expect(await open('bea'), {'damaged-ledger'});
+
+        // One account settling it leaves it to the other, and adds no history of its own.
+        await acknowledgeAll('alex');
+        expect((await gateOf('alex')).gate, ImportGate.clean);
+        expect(await open('alex'), isEmpty);
+        expect(await open('bea'), {'damaged-ledger'});
+        expect((await gateOf('bea')).gate, ImportGate.ambiguous);
+      },
+    );
+
+    test('a fence with an entry of its own account is explained, and nothing is added', () async {
+      write(
+        fences: {'alex': 'X', 'bea': 'Z'},
+        entries: [_entry('X', 'alex'), _entry('Z', 'bea', acknowledged: true)],
+      );
+
+      final read = await reopen().load();
+      expect(read.signOutFences, {'alex': 'X', 'bea': 'Z'});
+      expect(await open('alex'), {'X'});
+      expect((await gateOf('bea')).gate, ImportGate.clean);
+      expect(read.signOutAttempts.keys.toSet(), {'X', 'Z'});
+    });
+
+    test('the made-up name of a conflict entry still avoids a fence that is renamed', () async {
+      write(
+        fences: {'alex': 'X', 'bea': 'conflict-X-carol'},
+        entries: [
+          _entry('X', 'carol'),
+          _entry('X', 'carol', outcome: 'begun'),
+        ],
+      );
+
+      final read = await reopen().load();
+      expect(read.signOutAttempts.containsKey('X'), isFalse);
+      expect(read.signOutFences['bea'], 'conflict-X-carol');
+      final made = read.signOutAttempts.values.where(
+        (a) => a.accountKey == 'carol',
+      );
+      expect(made.single.attemptId, 'conflict-X-carol#2');
+      await expectHistory('alex');
+      await expectHistory('bea');
+    });
+  });
 }
