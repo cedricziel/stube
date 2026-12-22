@@ -163,7 +163,10 @@ void main() {
       await elapse(tester);
     }
 
-    Future<void> launch(WidgetTester tester) async {
+    Future<void> launch(
+      WidgetTester tester, {
+      Duration retryEvery = const Duration(seconds: 20),
+    }) async {
       await tester.pumpWidget(const SizedBox());
       await tester.pumpWidget(
         StubeApp(
@@ -171,6 +174,7 @@ void main() {
           openStorage: phone.open,
           secrets: phone.secrets,
           createSessions: (_) => phone.sessions(tokenClient: home.client),
+          bindingRetryEvery: retryEvery,
         ),
       );
       await settle(
@@ -225,6 +229,38 @@ void main() {
       expect(find.byType(StubeOfflineBanner), findsNothing);
       expect(find.byType(StubeMediaTile), findsWidgets);
     });
+
+    testWidgets(
+      'the_library_looks_again_when_the_server_is_back_without_a_tap',
+      (tester) async {
+        await start(tester);
+        home.reachable = false;
+        await launch(tester, retryEvery: const Duration(milliseconds: 200));
+        expect(find.byType(StubeOfflineBanner), findsOneWidget);
+        List<String> shown() => [
+          for (final tile in tester.widgetList<StubeMediaTile>(
+            find.byType(StubeMediaTile),
+          ))
+            tile.item.id,
+        ];
+        final before = shown();
+        expect(before, isNotEmpty);
+
+        // The app asks for its token again by itself; nobody taps Retry or leaves the app.
+        home.reachable = true;
+        await settleOrFail(
+          tester,
+          done: () => find.byType(StubeOfflineBanner).evaluate().isEmpty,
+          what: 'the banner to go once the server answers',
+        );
+
+        expect(
+          shown(),
+          before,
+          reason: 'what the person looks at stays where it is',
+        );
+      },
+    );
 
     testWidgets('search_goes_away_when_a_later_month_is_the_saved_copy', (
       tester,
