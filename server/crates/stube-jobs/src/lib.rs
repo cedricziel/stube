@@ -51,6 +51,7 @@ pub mod events;
 pub mod lanes;
 pub mod maintenance;
 pub mod metrics;
+pub mod module_purge;
 pub mod prune;
 pub mod queue;
 pub mod reaper;
