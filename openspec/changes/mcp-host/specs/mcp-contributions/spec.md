@@ -142,7 +142,7 @@ A tool result, resource content or prompt message that can carry text written by
 
 ### Requirement: Tool errors map to problem results
 
-A tool that fails with a Stube problem SHALL return a result with `isError` true and no `structuredContent`. It SHALL carry one text block holding the RFC 9457 problem JSON, and the same problem under `_meta["dev.stube/problem"]`. JSON-RPC errors SHALL be reserved for the protocol failures defined by `mcp-endpoint`.
+A tool that fails with a Stube problem SHALL return a result with `isError` true and no `structuredContent`. It SHALL carry one text block holding the problem's `detail`, or its `title` when it has none, and the RFC 9457 problem under `_meta["dev.stube/problem"]`. JSON-RPC errors SHALL be reserved for the protocol failures defined by `mcp-endpoint`.
 
 #### Scenario: Conflict is a tool error
 
