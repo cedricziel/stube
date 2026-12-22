@@ -35,7 +35,7 @@ use stube_sdk::{AccountId, HouseholdId, Module};
 use stube_testkit::media::{TiffValue, jpeg_with_exif, tag, tiff};
 use tempfile::TempDir;
 
-use inprocess::{serve, wait_ready};
+use inprocess::serve;
 use net::closed_port;
 
 const SNAPSHOT_LANE: &str = "photos.files";
@@ -129,7 +129,7 @@ async fn cold_start(test_db: &TestDb, dir: &TempDir) -> (inprocess::Running, Col
     ];
     let loaded = server::load(&sources, modules).unwrap();
     let running = serve(loaded, axum::Router::new());
-    wait_ready(&addr).await;
+    running.wait_ready(&addr).await;
 
     let data_dir = dir.path().join("data");
     let token = std::fs::read_to_string(data_dir.join(stube_identity::bootstrap::TOKEN_FILE))

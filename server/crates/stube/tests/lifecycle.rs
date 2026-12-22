@@ -29,7 +29,7 @@ use stube_sdk::{
 };
 use tempfile::TempDir;
 
-use inprocess::{base_env, serve, sources, wait_ready};
+use inprocess::{base_env, serve, sources};
 use net::{closed_port, get};
 
 type Events = Arc<Mutex<Vec<String>>>;
@@ -245,7 +245,7 @@ async fn required_module_migrated_and_started_first() {
     let loaded = server::load(&sources(&base_env(&db, &addr), &dir), modules).unwrap();
 
     let running = serve(loaded, Router::new());
-    wait_ready(&addr).await;
+    running.wait_ready(&addr).await;
 
     assert_eq!(events(&log), ["start:files", "start:photos"]);
     let sources: Vec<String> = sqlx::query_scalar(
@@ -279,7 +279,7 @@ async fn disabled_module_contributes_nothing() {
     let loaded = server::load(&sources(&env, &dir), modules).unwrap();
 
     let running = serve(loaded, Router::new());
-    wait_ready(&addr).await;
+    running.wait_ready(&addr).await;
 
     assert_eq!(events(&log), ["start:files"]);
     let discovery = {
@@ -341,7 +341,7 @@ async fn disabled_module_data_survives_reenable() {
         let loaded = server::load(&sources(&env, &dir), modules).unwrap();
 
         let running = serve(loaded, Router::new());
-        wait_ready(&addr).await;
+        running.wait_ready(&addr).await;
         if round == 0 {
             sqlx::query("INSERT INTO m_files.items (id, household_id) VALUES ($1, $1)")
                 .bind(household)
@@ -432,7 +432,7 @@ async fn in_flight_request_completes_on_sigterm() {
     let addr = format!("127.0.0.1:{}", closed_port());
     let loaded = server::load(&sources(&base_env(&db, &addr), &dir), modules).unwrap();
     let running = serve(loaded, slow_route(Duration::from_secs(1), &Arc::default()));
-    wait_ready(&addr).await;
+    running.wait_ready(&addr).await;
 
     let request = {
         let addr = addr.clone();
@@ -465,7 +465,7 @@ async fn shutdown_timeout_aborts_and_stops_modules() {
         loaded,
         slow_route(Duration::from_secs(30), &handler_dropped),
     );
-    wait_ready(&addr).await;
+    running.wait_ready(&addr).await;
 
     let request = {
         let addr = addr.clone();
@@ -523,7 +523,7 @@ async fn worker_prepares_named_scratch_and_propagates_hook_rejection() {
     let config = sources(&base_env(&db, &addr), &dir);
     let load = |module| server::load(&config, vec![Box::new(module)]).unwrap();
     let running = serve(load(ScratchWorker::default()), Router::new());
-    wait_ready(&addr).await;
+    running.wait_ready(&addr).await;
     running.shutdown().await.unwrap();
 
     let module = ScratchWorker::default();
@@ -622,7 +622,7 @@ async fn media_worker_reads_source_without_a_files_queue() {
         .unwrap()
     };
     let running = serve(load(), Router::new());
-    wait_ready(&addr).await;
+    running.wait_ready(&addr).await;
     running.shutdown().await.unwrap();
 
     let loaded = load();

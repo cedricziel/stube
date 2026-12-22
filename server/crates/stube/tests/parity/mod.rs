@@ -34,7 +34,7 @@ use tempfile::TempDir;
 use tokio::sync::Notify;
 use uuid::Uuid;
 
-use crate::inprocess::{self, base_env, serve, sources, wait_ready};
+use crate::inprocess::{self, base_env, serve, sources};
 use crate::net;
 
 /// The MCP client id the fixture's approval names.
@@ -85,7 +85,7 @@ impl Fixture {
         );
         let loaded = server::load(&sources(&env, &dir), modules).unwrap();
         let running = serve(loaded, Router::new());
-        wait_ready(&addr).await;
+        running.wait_ready(&addr).await;
 
         let home = Households::new(db.db().clone())
             .create("Home")

@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use axum::Router;
 use base64::Engine as _;
-use inprocess::{base_env, serve, sources, wait_ready};
+use inprocess::{base_env, serve, sources};
 use sha2::Digest as _;
 use stube::server;
 use stube_db::Db;
@@ -372,7 +372,7 @@ async fn launch(db: &TestDb, dir: &TempDir) -> (String, inprocess::Running) {
     env.push(("STUBE_SERVER__PUBLIC_URL", format!("http://{addr}")));
     let loaded = server::load(&sources(&env, dir), vec![Box::new(Notes)]).unwrap();
     let running = serve(loaded, Router::new());
-    wait_ready(&addr).await;
+    running.wait_ready(&addr).await;
     (addr, running)
 }
 
