@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/semantics.dart' show SemanticsService;
 import 'package:material_ui/material_ui.dart';
 
 import 'album_guard.dart' show AlbumList;
@@ -156,6 +157,7 @@ shareConfirmationBody({
   int overCap = 0,
   ShareIdentity? initial,
   DateTime Function() now = DateTime.now,
+  Duration settle = Duration.zero,
 }) =>
     (route) => _ShareConfirmationHost(
       decision: decision,
@@ -174,6 +176,7 @@ shareConfirmationBody({
         networkAllowed: networkAllowed,
         initial: initial,
         now: now,
+        settle: settle,
       ),
     );
 
@@ -191,7 +194,7 @@ ModalBottomSheetRoute<ShareRouteResult> sharePreparingRoute({
       listenable: preparation,
       builder: (_, _) {
         final body = preparation.body;
-        if (body != null) return body(route);
+        if (body != null) return _Replaced(child: body(route));
         return PopScope<Object?>(
           canPop: false,
           onPopInvokedWithResult: (didPop, _) {
@@ -203,6 +206,52 @@ ModalBottomSheetRoute<ShareRouteResult> sharePreparingRoute({
     ),
   );
   return route;
+}
+
+// The confirmation sheet where the preparing view was: a screen reader is told that the screen
+// changed, with its title, and the focus is on it, since the button that had it is gone.
+class _Replaced extends StatefulWidget {
+  const _Replaced({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_Replaced> createState() => _ReplacedState();
+}
+
+class _ReplacedState extends State<_Replaced> {
+  final _focus = FocusNode(debugLabel: 'share-confirmation');
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _focus.requestFocus();
+      unawaited(
+        SemanticsService.sendAnnouncement(
+          View.of(context),
+          shareSheetTitle,
+          Directionality.of(context),
+        ),
+      );
+    });
+  }
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    scopesRoute: true,
+    namesRoute: true,
+    label: shareSheetTitle,
+    explicitChildNodes: true,
+    child: Focus(focusNode: _focus, child: widget.child),
+  );
 }
 
 ModalBottomSheetRoute<ShareRouteResult> _sheetRoute(

@@ -882,6 +882,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         holdEvery: setup.holdEvery,
         holdRetries: setup.holdRetries,
         prepareAfter: setup.prepareAfter,
+        settleAfterSwap: setup.settleAfterSwap,
         host: ShareFlowHost(
           session: _currentShareImport,
           context: () => mounted ? context : null,

@@ -1,3 +1,4 @@
+import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -19,6 +20,7 @@ final class SharePreparation extends ChangeNotifier {
   ModalBottomSheetRoute<ShareRouteResult>? _route;
   Future<ShareRouteResult?>? _result;
   Widget Function(ModalBottomSheetRoute<ShareRouteResult> route)? _body;
+  VoidCallback? _dismissSheet;
 
   /// How many items are ready.
   int get ready => _ready;
@@ -56,21 +58,41 @@ final class SharePreparation extends ChangeNotifier {
   }
 
   /// The route now shows [body] (the confirmation sheet) in place of the preparing view; its
-  /// result is the one of the sheet.
+  /// result is the one of the sheet. [dismissSheet] is the sheet's own Cancel, for a press of the
+  /// preparing view's Cancel that comes after this and before the sheet is on the screen: that
+  /// press cancels the share, it is not lost.
   Future<ShareRouteResult?> present(
     Widget Function(ModalBottomSheetRoute<ShareRouteResult> route) body,
+    VoidCallback dismissSheet,
   ) {
     _body = body;
+    _dismissSheet = dismissSheet;
     notifyListeners();
     return _result!;
   }
 
-  /// The person cancelled: the platform is told, and the screen goes at once.
+  /// The person cancelled: the platform is told, and the screen goes at once. Once the sheet has
+  /// taken the route over the sheet's own Cancel does it.
   void cancel() {
     if (_cancelled) return;
     _cancelled = true;
+    final dismissSheet = _dismissSheet;
+    if (dismissSheet != null) return dismissSheet();
     onCancel();
     close();
+  }
+
+  /// Like [close], once the frame that is being built is done: the session that ends under a
+  /// build (the app's root ends it as it builds) must not remove a route from inside it.
+  void closeAfterFrame() {
+    final scheduler = SchedulerBinding.instance;
+    if (scheduler.schedulerPhase == SchedulerPhase.idle) {
+      close();
+      return;
+    }
+    scheduler
+      ..addPostFrameCallback((_) => close())
+      ..ensureVisualUpdate();
   }
 
   /// Takes the preparing screen away when it still shows; the confirmation sheet closes itself.
@@ -92,14 +114,16 @@ class SharePreparingView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
-    final total = preparation.total;
+    // How many of them were looked at, whether each came through or not; nothing to count with
+    // none to copy.
+    final total = preparation.total == 0 ? null : preparation.total;
     return StubeSheet(
       title: 'Preparing the shared items…',
       children: <Widget>[
         StubeProgressRow(
           label: total == null
               ? 'Reading the shared items'
-              : '${preparation.ready} of $total items ready',
+              : '${preparation.ready} of $total items checked',
           done: preparation.ready,
           total: total,
         ),
@@ -113,6 +137,15 @@ class SharePreparingView extends StatelessWidget {
                 style: touchTarget(),
                 onPressed: preparation.cancel,
                 child: const Text('Cancel'),
+              ),
+              // Where Add is on the sheet that replaces this view, so that the two buttons keep
+              // their places and a press meant for Cancel cannot land on Add.
+              SizedBox(width: tokens.space2),
+              FilledButton(
+                key: const ValueKey('share-preparing-add'),
+                style: touchTarget(),
+                onPressed: null,
+                child: const Text('Add'),
               ),
             ],
           ),

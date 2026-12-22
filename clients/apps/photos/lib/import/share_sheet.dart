@@ -129,6 +129,9 @@ final class ShareConfirmation {
   final bool cellular;
 }
 
+/// What the confirmation sheet is called.
+const shareSheetTitle = 'Add to Stube Photos';
+
 /// The confirmation sheet of a share (task 3.2, design D5, D7, D10, D11).
 ///
 /// It names the account, server and household, lists the items and the ones left out, offers
@@ -167,8 +170,13 @@ class ShareConfirmationSheet extends StatefulWidget {
     this.problem,
     this.initial,
     this.now = DateTime.now,
+    this.settle = Duration.zero,
     super.key,
   });
+
+  /// How long Add stays off after the sheet shows. A sheet that replaces the preparing view, where
+  /// Cancel was, gives the person who is still pressing it a moment before Add can be pressed.
+  final Duration settle;
 
   /// The accounts that can take the share; empty when none is signed in.
   final List<ShareAccount> accounts;
@@ -238,10 +246,18 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
   bool _acknowledged = false;
   bool _cellular = false;
   bool _done = false;
+  bool _settled = true;
+  Timer? _settling;
 
   @override
   void initState() {
     super.initState();
+    if (widget.settle > Duration.zero) {
+      _settled = false;
+      _settling = Timer(widget.settle, () {
+        if (mounted) setState(() => _settled = true);
+      });
+    }
     final accounts = widget.accounts;
     if (accounts.isEmpty) return;
     _select(
@@ -250,6 +266,12 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
         orElse: () => accounts.first,
       ),
     );
+  }
+
+  @override
+  void dispose() {
+    _settling?.cancel();
+    super.dispose();
   }
 
   // Everything the person decided belongs to one account: a new selection starts over, and an
@@ -306,6 +328,7 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
 
   bool get _canConfirm =>
       !_done &&
+      _settled &&
       !widget.busy &&
       (widget.problem?.retry ?? true) &&
       _account != null &&
@@ -350,7 +373,7 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
         if (didPop) _dismiss();
       },
       child: StubeSheet(
-        title: 'Add to Stube Photos',
+        title: shareSheetTitle,
         children: <Widget>[
           Flexible(
             child: SingleChildScrollView(

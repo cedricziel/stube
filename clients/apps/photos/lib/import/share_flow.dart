@@ -88,6 +88,7 @@ final class ShareFlow {
     this.holdEvery = const Duration(seconds: 3),
     this.holdRetries = 5,
     this.prepareAfter = const Duration(milliseconds: 500),
+    this.settleAfterSwap = const Duration(milliseconds: 500),
   }) {
     _events = bridge.events.listen(_onEvent, onError: (Object _) {});
   }
@@ -106,6 +107,9 @@ final class ShareFlow {
 
   /// How long a share may be read from its providers before the preparing screen shows.
   final Duration prepareAfter;
+
+  /// How long Add stays off on a sheet that replaced the preparing view.
+  final Duration settleAfterSwap;
 
   late final StreamSubscription<ShareEvent> _events;
   bool _busy = false;
@@ -131,7 +135,10 @@ final class ShareFlow {
   /// The session [ended]: a sheet open for it is dismissed, so no decision is
   /// taken for an account that is not shown any more.
   void sessionEnded(ImportSession ended) {
-    if (identical(_stagingFor, ended)) _cancelStaging();
+    if (identical(_stagingFor, ended)) {
+      _cancelStaging();
+      _preparing?.closeAfterFrame();
+    }
     if (!identical(_deciding, ended)) return;
     final decision = _decision;
     if (decision != null) unawaited(decision.sessionEnded());
@@ -150,6 +157,7 @@ final class ShareFlow {
     if (_disposed) return;
     _disposed = true;
     _cancelStaging();
+    _preparing?.closeAfterFrame();
     unawaited(_events.cancel());
     final decision = _decision;
     if (decision != null) unawaited(decision.sessionEnded());
@@ -344,10 +352,11 @@ final class ShareFlow {
         case _ when preparation.cancelled:
           // The person cancelled while the providers were asked: what was copied is deleted.
           if (outcome is Staged) {
-            await ShareDecision(
+            final removed = await ShareDecision(
               share: outcome.share,
               engine: composition.engine,
             ).dismiss();
+            if (removed == DecisionOutcome.failed) host.tell(removeFailedWords);
           }
         case StageRefused(:final reason):
           host.tell(_words(reason));
@@ -401,7 +410,11 @@ final class ShareFlow {
     _deciding = session;
     final now = session.conditionsNow;
     final shown = host.accountOf(session);
+    // The sheet takes the place of the preparing view: Add waits a moment, so a press that was
+    // meant for Cancel is not taken for Add.
+    final swapping = preparation.shown;
     final body = shareConfirmationBody(
+      settle: swapping ? settleAfterSwap : Duration.zero,
       decision: decision,
       accounts: [shown],
       albumsFor: (_) => session.albums(),
@@ -427,8 +440,8 @@ final class ShareFlow {
       initial: shown.identity,
     );
     // On the preparing screen when there is one, so the person sees one screen; else a new route.
-    final result = preparation.shown
-        ? await preparation.present(body)
+    final result = swapping
+        ? await preparation.present(body, () => unawaited(decision.dismiss()))
         : await Navigator.of(context)
               .push<ShareRouteResult>(shareBodyRoute(context, body));
     if (result == null) return;
