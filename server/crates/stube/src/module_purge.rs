@@ -1,9 +1,11 @@
 //! Removing a household's data of one module (core-foundation group 18, design D14):
 //! `DELETE /api/v1/household/modules/{id}/data` for owners with `core:admin`, and the job `core.module-purge`
-//! that deletes and publishes `dev.stube.core.module.purged` in one transaction.
+//! that first stops and removes the module's jobs, then deletes its data and publishes
+//! `dev.stube.core.module.purged` in one transaction.
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use axum::Extension;
 use axum::Json;
@@ -13,6 +15,7 @@ use axum::routing::delete;
 use serde::{Deserialize, Serialize};
 use stube_db::household_modules::HouseholdModulesStore;
 use stube_db::{Db, ModuleTxSource};
+use stube_jobs::module_purge::remove_module_jobs;
 use stube_sdk::authz::ObjectRef;
 use stube_sdk::db::sqlx;
 use stube_sdk::events::{Events, NewEvent};
@@ -33,6 +36,8 @@ use stube_sdk::{
 pub const PURGE_JOB: &str = "core.module-purge";
 /// Published once a module's data of a household is gone (design D14).
 pub const MODULE_PURGED: &str = "dev.stube.core.module.purged";
+/// How long the purge waits before it looks again for a running job of the module.
+const JOBS_WAIT: Duration = Duration::from_secs(5);
 
 /// Removes `module`'s data of `tx`'s household: with `hook`, run in the module's context,
 /// when the module contributes one and with the default purge otherwise, and in both
@@ -167,16 +172,16 @@ impl Api {
         })
     }
 
-    /// Runs the purge `job` of `module`: everything it deletes, its event and the job's
-    /// success commit together.
-    async fn run(&self, job: &JobCtx, module: &str) -> Result<(), Problem> {
-        let scope = job
-            .scope()
-            .ok_or_else(|| Problem::core(CoreProblem::Internal))?;
-        let household = scope.household();
+    /// A transaction of the purge job that holds `module`'s lock, or `None` when the
+    /// module is on again.
+    async fn begin_while_off(
+        &self,
+        scope: &TxScope,
+        module: &str,
+    ) -> Result<Option<HouseholdTx>, Problem> {
         let mut tx = ModuleTxSource::new(self.0.db.clone(), module)
             .map_err(|error| Problem::internal(&error))?
-            .begin(&scope)
+            .begin(scope)
             .await?;
         // A large library takes longer than the pool's 30 s statement limit.
         sqlx::query("SELECT set_config('statement_timeout', '15min', true)")
@@ -186,10 +191,40 @@ impl Api {
         let availability = self.0.store.availability(module)?;
         let choice = self.0.store.lock(&mut tx, module).await?;
         if availability.effective(choice) {
+            let household = scope.household();
             tracing::warn!(%household, module, "module is on again; nothing purged");
-            return Ok(());
+            return Ok(None);
         }
         self.require_reachable_hook(module)?;
+        Ok(Some(tx))
+    }
+
+    /// Runs the purge `job` of `module`. The module's jobs and schedules go first; once
+    /// none of its jobs runs, everything else it deletes, its event and the job's success
+    /// commit together.
+    async fn run(&self, job: &JobCtx, module: &str) -> Result<Attempt, Problem> {
+        let scope = job
+            .scope()
+            .ok_or_else(|| Problem::core(CoreProblem::Internal))?;
+        let household = scope.household();
+        let Some(mut tx) = self.begin_while_off(&scope, module).await? else {
+            return Ok(Attempt::Done);
+        };
+        let running = remove_jobs(&mut tx, module).await?;
+        // Committed on its own: a running job sees the request to stop only then.
+        tx.commit().await?;
+        if !running.is_empty() {
+            return Ok(Attempt::Waiting(running));
+        }
+        // The lock was released in between, so the data goes only after looking again.
+        let Some(mut tx) = self.begin_while_off(&scope, module).await? else {
+            return Ok(Attempt::Done);
+        };
+        let running = remove_jobs(&mut tx, module).await?;
+        if !running.is_empty() {
+            tx.rollback().await?;
+            return Ok(Attempt::Waiting(running));
+        }
         let hook = self
             .0
             .contributions
@@ -219,8 +254,22 @@ impl Api {
         job.complete_in(&mut tx)
             .await
             .map_err(|error| Problem::internal(&error))?;
-        tx.commit().await
+        tx.commit().await?;
+        Ok(Attempt::Done)
     }
+}
+
+/// What one attempt of the purge job came to.
+enum Attempt {
+    Done,
+    /// These kinds of the module's jobs still run; its data is untouched.
+    Waiting(Vec<String>),
+}
+
+async fn remove_jobs(tx: &mut HouseholdTx, module: &str) -> Result<Vec<String>, Problem> {
+    remove_module_jobs(tx, module)
+        .await
+        .map_err(|error| Problem::internal(&error))
 }
 
 /// The handle the core fills once its services exist. Until then the route answers
@@ -269,7 +318,15 @@ impl JobHandler for PurgeJob {
                 Err(problem) => Err(problem),
             };
             match result {
-                Ok(()) => JobOutcome::Done,
+                Ok(Attempt::Done) => JobOutcome::Done,
+                Ok(Attempt::Waiting(kinds)) => {
+                    let household = job.scope().map(|scope| scope.household());
+                    tracing::warn!(?household, module, ?kinds, "module purge waits for jobs");
+                    JobOutcome::Retry {
+                        after: Some(JOBS_WAIT),
+                        code: ErrorCode::new("jobs-running").unwrap_or(ErrorCode::PANICKED),
+                    }
+                }
                 Err(problem) => {
                     tracing::error!(module, problem = %problem.type_uri(), "module purge failed");
                     JobOutcome::Retry {
@@ -289,7 +346,11 @@ pub fn contribute(
     let handle = handle.clone();
     move |contributions| {
         contributions.add(EventType::new(MODULE_PURGED));
-        contributions.add(JobKind::new(PURGE_JOB, Arc::new(PurgeJob(handle.clone()))));
+        // Never dead-lettered (R69): waiting for a running job also spends attempts.
+        contributions.add(
+            JobKind::new(PURGE_JOB, Arc::new(PurgeJob(handle.clone())))
+                .max_attempts(i32::MAX.unsigned_abs()),
+        );
         contributions.add(route(&handle));
         Ok(())
     }
