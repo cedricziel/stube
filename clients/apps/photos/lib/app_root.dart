@@ -220,6 +220,40 @@ bool isCurrentSignOutSession(
   AccountSession? active,
 ) => identical(confirmed, active);
 
+/// How long to wait before asking again for the token that gives a cold start its household, after
+/// a refresh that gave none; null when asking again would not help or would do harm.
+///
+/// No answer at all (offline) is cheap to ask again, every [every]. An answer that is not a token
+/// (an error, 401, 403, 5xx) and a request that timed out wait twice as long each time, up to
+/// [longest]: a server that is failing is not helped by being asked every few seconds. (A timed
+/// out request may have been answered and the token rotated, and the server accepts the old token
+/// no more, so the next try can sign the person out whenever it comes; waiting longer does not
+/// change that, see design A12.) A refresh token the server declared dead, or none
+/// stored, is not asked again: the sign-in is over.
+@visibleForTesting
+Duration? bindingRetryDelay({
+  required RefreshFailure failure,
+  required int failures,
+  required Duration every,
+  required Duration longest,
+}) {
+  switch (failure) {
+    case RefreshFailure.revoked:
+    case RefreshFailure.noToken:
+      return null;
+    case RefreshFailure.unreachable:
+      return every;
+    case RefreshFailure.timedOut:
+    case RefreshFailure.refused:
+    case RefreshFailure.busy:
+      var wait = every;
+      for (var i = 0; i < failures && wait < longest; i++) {
+        wait *= 2;
+      }
+      return wait < longest ? wait : longest;
+  }
+}
+
 /// The app's start: open the private folder, read the saved servers, restore the saved accounts
 /// and show the screen that fits (mobile-apps group 17).
 ///
@@ -264,6 +298,8 @@ class AppRoot extends StatefulWidget {
     this.backupBuilder,
     this.openImportQueue,
     this.importStamp,
+    this.bindingRetryEvery = const Duration(seconds: 20),
+    this.bindingRetryLongest = const Duration(minutes: 5),
     this.shareImport,
     this.backupOnboarding,
     super.key,
@@ -349,6 +385,13 @@ class AppRoot extends StatefulWidget {
   /// none. Without it (production) the binding is the app's own: the household of the session's
   /// live token, hidden while it is blank, signed out or revoked, with no network refresh.
   final ImportSessionStamp? Function(AccountSession session)? importStamp;
+
+  /// How often a session that shows with no household (no token yet, offline) asks for its token
+  /// again.
+  final Duration bindingRetryEvery;
+
+  /// The longest wait between two asks for the token while the server answers but gives none.
+  final Duration bindingRetryLongest;
 
   /// Arms the share intake (photos-share-import 4.2 and 4.3): the platform bridge and the
   /// answers it needs. None in production: nothing is constructed or listened to and the app is
@@ -533,24 +576,75 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   /// A cold start knows no household until the first token exists, and nothing else says when it
   /// does: a session that shows with no binding is given its token once (a refresh the library
   /// makes shares it), and the import is looked at again when it answers, whatever it says. Asked
-  /// again on every return to the front.
+  /// again on every return to the front, and, while the app is in front, when the failure is one
+  /// that can pass (see [bindingRetryDelay]).
   void _awaitBinding(AccountSession session) {
     if (identical(_bindingAwaited, session)) return;
     if (!_isActiveSession(session)) return;
+    // A request that starts now is the one that counts: a retry still waiting is not a second one.
+    _bindingRetry?.cancel();
     _bindingAwaited = session;
+    // What failed for one account says nothing of another's.
+    if (!identical(_bindingFailuresOf, session)) {
+      _bindingFailuresOf = session;
+      _bindingFailures = 0;
+    }
+    final turn = ++_bindingTurn;
     unawaited(() async {
+      RefreshFailure? failure;
       try {
-        await session.tokens.accessTokenFor();
+        final token = await session.tokens.accessTokenFor();
+        failure = token == null
+            ? session.tokens.lastRefreshFailure ?? RefreshFailure.refused
+            : null;
       } on Object {
-        // No token (offline, signed out): the binding stays absent until the next return.
+        // Not an answer of the server (the keystore, say): treated as one that may pass.
+        failure = RefreshFailure.refused;
       }
       final page = _page;
-      if (!mounted || page is! _SignedIn || !identical(page.session, session)) {
+      // A newer request (the return to the front asked while this one was out) says what is next.
+      if (turn != _bindingTurn ||
+          !mounted ||
+          page is! _SignedIn ||
+          !identical(page.session, session)) {
         return;
       }
       _reevaluateShareImport(poll: false);
       _reevaluateImports();
+      if (failure == null) {
+        _bindingFailures = 0;
+      } else {
+        _retryBinding(session, failure);
+      }
     }());
+  }
+
+  Timer? _bindingRetry;
+  int _bindingFailures = 0;
+  AccountSession? _bindingFailuresOf;
+  int _bindingTurn = 0;
+  bool _inBackground = false;
+
+  // A cold start that is offline gets its household when the network returns, not only when the
+  // person leaves the app and comes back (design A12). Not in the background: the return asks.
+  void _retryBinding(AccountSession session, RefreshFailure failure) {
+    _bindingRetry?.cancel();
+    _bindingFailures = failure == RefreshFailure.unreachable
+        ? 0
+        : _bindingFailures + 1;
+    final wait = bindingRetryDelay(
+      failure: failure,
+      failures: _bindingFailures,
+      every: widget.bindingRetryEvery,
+      longest: widget.bindingRetryLongest,
+    );
+    if (wait == null) return;
+    if (_inBackground) return;
+    _bindingRetry = Timer(wait, () {
+      if (!mounted || !identical(_bindingAwaited, session)) return;
+      _bindingAwaited = null;
+      _awaitBinding(session);
+    });
   }
 
   /// What the Imports entry offers for [session]: its own holder, replaced (and the old one
@@ -953,6 +1047,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _bindingRetry?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     // The coordinator has no dispose; unbinding abandons the round in flight, so no late reply is
     // applied and nothing is left to send.
@@ -984,8 +1079,18 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     // Backup works only while the app is open: going to the background ends a run, and nothing
     // resumes it by itself when the app comes back (the person presses "Back up now").
     if (state == AppLifecycleState.paused) _backup?.stop();
+    // Nothing is asked of the server from the background; the return asks again.
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      _inBackground = true;
+      _bindingRetry?.cancel();
+    }
     if (state == AppLifecycleState.resumed) {
+      _inBackground = false;
       _bindingAwaited = null;
+      // The person is here again: the next try is a first one.
+      _bindingFailures = 0;
       _reevaluateImports();
       _reevaluateShareImport(poll: true);
       _lookAgainAtOwedImport();

@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import 'import_owner.dart';
 import 'import_queue.dart';
 import 'staging_adoption.dart';
 import 'staging_area.dart';
@@ -488,6 +490,7 @@ final class ShareGate {
     required this.read,
     required this.area,
     this.queue,
+    this.durable,
     @visibleForTesting this.afterFenceRead,
     @visibleForTesting this.afterStaging,
   });
@@ -509,23 +512,15 @@ final class ShareGate {
   /// This generation's queue handle, when there is one.
   final ImportQueue? queue;
 
-  // One decision at a time per batch, across every gate on the same area.
-  static final Map<String, Future<void>> _tails = {};
+  /// The account's durable folder, when the gate runs under an import that owns the account
+  /// ([ImportOwner]). A confirm holds the account's ownership while it decides, so no other engine
+  /// takes the account and sweeps the batch between its look and its write, even when the session
+  /// that made the gate has given the account up.
+  final Directory? durable;
 
-  Future<T> _exclusive<T>(String batchId, Future<T> Function() body) async {
-    final key = '${area.accountDirectory.path}/$batchId';
-    final before = _tails[key] ?? Future<void>.value();
-    final done = Completer<void>();
-    final mine = before.then((_) => done.future);
-    _tails[key] = mine;
-    await before;
-    try {
-      return await body();
-    } finally {
-      done.complete();
-      if (identical(_tails[key], mine)) unawaited(_tails.remove(key));
-    }
-  }
+  // One decision at a time per batch, across every gate on the same area and the sweep.
+  Future<T> _exclusive<T>(String batchId, Future<T> Function() body) =>
+      area.exclusive(batchId, body);
 
   // Whether [q] is this area's own generation: the same server and account, the
   // epoch the area was built with, and not closed for the sign-out. Read
@@ -736,63 +731,84 @@ final class ShareGate {
   }) async {
     final read = await _ask();
     return _exclusive(share.batchId, () async {
-      if (share._account.scope != area.scope || share._epoch != area.epoch) {
-        return const ConfirmRefused(Ineligible.stagedMismatch, deleted: false);
-      }
-      final StagingBatch? staged;
+      final folder = durable;
+      if (folder == null) return _confirmHeld(share, read, choices);
+      final ImportOwnership? owner;
       try {
-        staged = await area.batch(share.batchId);
+        owner = ImportOwner.tryAcquire(folder);
       } on Object {
         return const ConfirmRefused(Ineligible.unavailable, deleted: false);
       }
-      if (staged == null) {
+      // Another engine owns the account: nothing is decided here, the share stays as it is.
+      if (owner == null) {
         return const ConfirmRefused(Ineligible.unavailable, deleted: false);
-      }
-      final manifest = staged.manifest;
-      if (manifest.owner != share._owner ||
-          manifest.createdAt != share._createdAt) {
-        return const ConfirmRefused(Ineligible.stagedMismatch, deleted: false);
-      }
-      if (manifest.phase != StagingPhase.unconfirmed) {
-        return ConfirmRefused(
-          manifest.phase == StagingPhase.staging
-              ? Ineligible.unavailable
-              : Ineligible.alreadyDecided,
-          deleted: false,
-        );
-      }
-      final reason = _failure(read, share);
-      if (!await _live()) {
-        // The sign-out of this generation owns the cleanup.
-        return ConfirmRefused(
-          reason ?? Ineligible.generationChanged,
-          deleted: false,
-        );
-      }
-      if (reason != null) {
-        return ConfirmRefused(
-          reason,
-          deleted: await _deleteUnconfirmed(staged),
-        );
       }
       try {
-        await staged.confirm(
-          householdId: share._account.household,
-          choices: choices,
-        );
-      } on StagingChoiceRefused catch (refused) {
-        // Nothing was written: the share stays staged for a corrected choice.
-        return ConfirmRefused(
-          refused.fault == ChoiceFault.stale
-              ? Ineligible.choiceStale
-              : Ineligible.choiceInvalid,
-          deleted: false,
-        );
-      } on StateError {
-        return const ConfirmRefused(Ineligible.unavailable, deleted: false);
+        return await _confirmHeld(share, read, choices);
+      } finally {
+        owner.release();
       }
-      return const Confirmed();
     });
+  }
+
+  Future<ConfirmOutcome> _confirmHeld(
+    StagedShare share,
+    EligibilityRead read,
+    ConfirmedChoices? choices,
+  ) async {
+    if (share._account.scope != area.scope || share._epoch != area.epoch) {
+      return const ConfirmRefused(Ineligible.stagedMismatch, deleted: false);
+    }
+    final StagingBatch? staged;
+    try {
+      staged = await area.batch(share.batchId);
+    } on Object {
+      return const ConfirmRefused(Ineligible.unavailable, deleted: false);
+    }
+    if (staged == null) {
+      return const ConfirmRefused(Ineligible.unavailable, deleted: false);
+    }
+    final manifest = staged.manifest;
+    if (manifest.owner != share._owner ||
+        manifest.createdAt != share._createdAt) {
+      return const ConfirmRefused(Ineligible.stagedMismatch, deleted: false);
+    }
+    if (manifest.phase != StagingPhase.unconfirmed) {
+      return ConfirmRefused(
+        manifest.phase == StagingPhase.staging
+            ? Ineligible.unavailable
+            : Ineligible.alreadyDecided,
+        deleted: false,
+      );
+    }
+    final reason = _failure(read, share);
+    if (!await _live()) {
+      // The sign-out of this generation owns the cleanup.
+      return ConfirmRefused(
+        reason ?? Ineligible.generationChanged,
+        deleted: false,
+      );
+    }
+    if (reason != null) {
+      return ConfirmRefused(reason, deleted: await _deleteUnconfirmed(staged));
+    }
+    try {
+      await staged.confirm(
+        householdId: share._account.household,
+        choices: choices,
+      );
+    } on StagingChoiceRefused catch (refused) {
+      // Nothing was written: the share stays staged for a corrected choice.
+      return ConfirmRefused(
+        refused.fault == ChoiceFault.stale
+            ? Ineligible.choiceStale
+            : Ineligible.choiceInvalid,
+        deleted: false,
+      );
+    } on StateError {
+      return const ConfirmRefused(Ineligible.unavailable, deleted: false);
+    }
+    return const Confirmed();
   }
 
   /// Deletes the unconfirmed staging of [share] (the person closed the sheet),

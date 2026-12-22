@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:photos/import/import_owner.dart';
 import 'package:photos/import/import_queue.dart';
 import 'package:photos/import/share_eligibility.dart';
 import 'package:photos/import/staging_adoption.dart';
@@ -1420,5 +1422,83 @@ void main() {
         expect(await old.area.batch('b1'), isNotNull);
       },
     );
+  });
+
+  group('a confirm holds the account for the engine that sweeps', () {
+    late Directory durable;
+    setUp(() {
+      durable = Directory.systemTemp.createTempSync('stube-owner-');
+    });
+    tearDown(() => durable.deleteSync(recursive: true));
+
+    test(
+      'the_account_is_owned_while_a_confirm_decides_and_given_up_after',
+      () async {
+        var heldDuring = false;
+        final g = ShareGate(
+          read: reader.call,
+          area: rig.area,
+          queue: rig.queue,
+          durable: durable,
+          afterFenceRead: () async {
+            heldDuring = ImportOwner.heldHere(durable);
+          },
+        );
+        final staged = (await stage('b1', g) as Staged).share;
+        expect(ImportOwner.heldHere(durable), isFalse);
+
+        expect(await g.confirm(staged), isA<Confirmed>());
+
+        expect(heldDuring, isTrue, reason: 'the session may have let go');
+        expect(ImportOwner.heldHere(durable), isFalse);
+      },
+    );
+
+    test('another_engine_that_owns_the_account_decides_nothing_and_the_share_stays', () async {
+      final g = ShareGate(
+        read: reader.call,
+        area: rig.area,
+        queue: rig.queue,
+        durable: durable,
+      );
+      final staged = (await stage('b1', g) as Staged).share;
+      final dart = '${Platform.environment['FLUTTER_ROOT']}/bin/dart';
+      final other = await Process.start(dart, [
+        'run',
+        'test/import/support/hold_owner.dart',
+        durable.path,
+      ]);
+      addTearDown(() async {
+        other.kill(ProcessSignal.sigkill);
+        await other.exitCode;
+      });
+      expect(
+        await other.stdout
+            .transform(utf8.decoder)
+            .transform(const LineSplitter())
+            .first,
+        'held',
+      );
+
+      final refused = await g.confirm(staged);
+
+      expect(refused, isA<ConfirmRefused>());
+      expect((refused as ConfirmRefused).deleted, isFalse);
+      expect(
+        (await rig.area.batch('b1'))!.manifest.phase,
+        StagingPhase.unconfirmed,
+        reason: 'Add may be tried again',
+      );
+
+      other.kill(ProcessSignal.sigkill);
+      await other.exitCode;
+      // The killed process gives the account up once the system closes its file.
+      ConfirmOutcome again = refused;
+      for (var i = 0; i < 100 && again is! Confirmed; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        again = await g.confirm(staged);
+      }
+      expect(again, isA<Confirmed>());
+    });
   });
 }
