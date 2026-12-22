@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:stube_core/stube_core.dart';
 
 import 'sign_out_ledger.dart';
+import 'sqlite_lock.dart';
 
 /// Which account the app opens, and which server the person chose to follow but has not signed in
 /// to yet. Neither is a secret: this is a key and an origin.
@@ -265,6 +266,9 @@ Future<void> writeSelectionFile(File file, String contents) async {
   }
 }
 
+/// The file next to the selection file that its writers lock (see `AccountSelection`).
+const _selectionLockFileName = 'selection.lock';
+
 /// The selection file in the granted accounts folder.
 ///
 /// It exists only over a granted folder: the app builds it from the grant, so a refused grant
@@ -282,6 +286,7 @@ class AccountSelection implements ImportGateLedger {
     Future<String> Function(File file)? readFile,
     this.afterWrite,
     @visibleForTesting String Function()? newAttemptId,
+    @visibleForTesting this.lockPatience = const Duration(seconds: 2),
   }) : _newId = newAttemptId,
        _log = log ?? ((code) => debugPrint('photos.selection:$code')),
        _writeFile = writeFile ?? writeSelectionFile,
@@ -294,6 +299,9 @@ class AccountSelection implements ImportGateLedger {
   final void Function(String code) _log;
   final Future<void> Function(File file, String contents) _writeFile;
   final Future<String> Function(File file) _readFile;
+
+  /// How long a change waits for the other engine to let go of the file's lock.
+  final Duration lockPatience;
 
   /// Test hook called after the file-scoped transaction has been released.
   @visibleForTesting
@@ -333,9 +341,17 @@ class AccountSelection implements ImportGateLedger {
     return result;
   }
 
-  /// Serializes transactions by absolute file path across replacement app roots in this
-  /// process. The short critical section contains only reread, comparison and durable write;
-  /// post-write observers run after it has been released.
+  /// Serializes transactions on the file: by absolute path inside this isolate (replacement app
+  /// roots included), then by the file's lock across isolates and processes, because an app
+  /// process can run two Flutter engines and each would otherwise reread, compare and write over
+  /// the other's change. The short critical section contains only reread, comparison and durable
+  /// write; post-write observers run after it has been released.
+  ///
+  /// Lock order: a caller that holds the import owner (`ImportOwner`) may come here, and nothing
+  /// inside [run] takes it, so the two never wait on each other.
+  ///
+  /// A lock that stays busy for [lockPatience] or cannot be used at all fails the change with
+  /// [SelectionUnavailable] before anything is read or written; there is never an unlocked write.
   Future<T> _withFileLock<T>(Future<T> Function() run) {
     final path = file.absolute.path;
     final previous = _fileTails[path] ?? Future<void>.value();
@@ -344,15 +360,40 @@ class AccountSelection implements ImportGateLedger {
     _fileTails[path] = tail;
     return () async {
       await previous;
+      SqliteLock? held;
       try {
+        held = await _takeProcessLock();
         return await run();
       } finally {
+        held?.release();
         release.complete();
         if (identical(_fileTails[path], tail)) {
           _fileTails.removeWhere((key, _) => key == path);
         }
       }
     }();
+  }
+
+  /// The lock on `selection.lock` beside the file. It waits without blocking this isolate: the
+  /// other engine's holder is usually a few milliseconds from done.
+  Future<SqliteLock> _takeProcessLock() async {
+    final path = '${file.parent.path}/$_selectionLockFileName';
+    final giveUpAt = DateTime.now().add(lockPatience);
+    while (true) {
+      final SqliteLock? lock;
+      try {
+        lock = SqliteLock.tryTake(path, wait: Duration.zero);
+      } on Object {
+        _note('lock-unusable');
+        throw const SelectionUnavailable();
+      }
+      if (lock != null) return lock;
+      if (!DateTime.now().isBefore(giveUpAt)) {
+        _note('lock-busy');
+        throw const SelectionUnavailable();
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 15));
+    }
   }
 
   /// Reads the file once every earlier change is written. A missing file is nothing chosen; an
