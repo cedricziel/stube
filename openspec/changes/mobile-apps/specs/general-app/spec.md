@@ -720,6 +720,12 @@ On Android Hub SHALL accept plain text only from the Share sheet. It MAY hold te
 - **WHEN** the shared text carries more than one link or words around it, names another origin, or the person shares a file or image
 - **THEN** the text stays in the field with the pasted-link message and nothing opens, and the text filter does not accept file streams
 
+#### Scenario: Keep one Files link from a message
+
+- **WHEN** a person reviews a message containing one whitespace-separated Files link for this server while Hub hosts Files
+- **THEN** choosing "Use link only" replaces the message with the editable link, clears any error and returns focus to the field without a request or navigation. Only Open checks access.
+- **AND** Hub offers no extraction for a bare address, multiple web addresses, a foreign or invalid link, a shortcut or text over 2048 characters
+
 ### Requirement: The app's own link is reviewed before it opens
 
 On Android the app SHALL show the address in a link `dev.stube.general:/open?url=<percent-encoded web URL>` in the "Open a link" field, as for a shared text, and SHALL drop any other form of that scheme. Nothing SHALL be checked or opened until the person chooses Open, and then the checks of a pasted Files link apply unchanged. The link SHALL NOT sign anyone in, and its caller SHALL NOT be trusted; the link SHALL NOT be logged, replayed or routed by the framework.

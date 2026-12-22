@@ -1001,6 +1001,51 @@ void main() {
         expect(routePushes().where((p) => p.contains(folderId)), isEmpty);
       });
     }
+    testWidgets('keep_one_files_link_for_review', (tester) async {
+      final inbox = SharedLinkInbox();
+      await openShell(tester, shared: inbox);
+      await mountFiles(tester);
+      final reads = server.manifestReads.length;
+      inbox.offer('Holiday plans\n$folderLink\nFor tomorrow');
+      await idle(tester);
+      expect(fieldText(tester), startsWith('Holiday plans'));
+      await submit(tester);
+      expect(refusal("isn't a web link"), findsOneWidget);
+      await tester.tap(find.text('Use link only'));
+      await idle(tester);
+      expect(fieldText(tester), folderLink);
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).focusNode!.hasFocus,
+        isTrue,
+      );
+      expect(find.text('Use link only'), findsNothing);
+      expect(refusal("isn't a web link"), findsNothing);
+      expect(server.manifestReads, hasLength(reads));
+      expect(server.resolves, isEmpty);
+      expect(onLinkScreen(), isTrue);
+      await submit(tester);
+      expect(routePushes().last, contains('/folder/$folderId'));
+    });
+
+    testWidgets('never_guess_between_links', (tester) async {
+      await openShell(tester);
+      await mountFiles(tester);
+      await openLinkScreen(tester);
+      for (final message in [
+        folderLink,
+        '$folderLink $fileLink',
+        'https://other.example $folderLink',
+        'See ${folderLink.replaceFirst(home, "https://other.example")}',
+        'See $folderLink?secret=1',
+        'See ${PrivateLink.shortcut(Uri.parse(folderLink))}',
+        'See $folderLink'.padRight(2049),
+      ]) {
+        await paste(tester, message);
+        expect(find.text('Use link only'), findsNothing);
+      }
+      expect(server.resolves, isEmpty);
+    });
+
     testWidgets(
       'shared_text_that_is_not_one_link_is_refused_and_can_be_corrected',
       (tester) async {
