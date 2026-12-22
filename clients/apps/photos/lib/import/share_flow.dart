@@ -23,14 +23,16 @@ final class ShareFlowHost {
     required this.accountOf,
     required this.tell,
     required this.showProgress,
-    this.signedOut = _never,
+    this.signInWords = _nothing,
   });
 
-  static bool _never() => false;
+  static String? _nothing() => null;
 
-  /// Whether the app shows that nobody is signed in (the sign-in or server screen): not while the
-  /// accounts are still being restored, which is no answer yet.
-  final bool Function() signedOut;
+  /// What to tell the person when the app shows that nobody is signed in (the sign-in or server
+  /// screen): [signInFirstWords], or [openOrSignInWords] when the screen offers a signed-in account
+  /// to open. Null while an account shows, and while the accounts are still being restored, which
+  /// is no answer yet.
+  final String? Function() signInWords;
 
   /// The import of the session that is shown now, or null when none is signed
   /// in (or its binding is gone). Asked at every step, never kept.
@@ -52,6 +54,9 @@ final class ShareFlowHost {
 
 /// What the person is told when a share is held and nobody is signed in: it waits for the sign-in.
 const signInFirstWords = 'Sign in to Stube Photos first.';
+
+/// The same when the screen offers another signed-in account to open: opening it takes the share.
+const openOrSignInWords = 'Open an account or sign in first.';
 
 /// What the person is told when taking a share failed unexpectedly. Before Add nothing was sent;
 /// after it something may have been queued and stays visible in Imports, so nothing is promised.
@@ -222,7 +227,7 @@ final class ShareFlow {
   Future<void> _take() async {
     final session = host.session();
     final pinned = session?.stampNow;
-    if (session == null && host.signedOut()) return _askToSignIn();
+    if (session == null && host.signInWords() != null) return _askToSignIn();
     if (session == null || pinned == null) return;
     NativeShare? share;
     try {
@@ -256,9 +261,16 @@ final class ShareFlow {
     } on Object {
       return;
     }
-    if (share == null || _disposed || share.shareId == _toldToSignIn) return;
+    // The answer took time: an account may show now, and then the share is taken, not told about.
+    final words = host.signInWords();
+    if (share == null ||
+        _disposed ||
+        words == null ||
+        share.shareId == _toldToSignIn) {
+      return;
+    }
     _toldToSignIn = share.shareId;
-    host.tell(signInFirstWords);
+    host.tell(words);
   }
 
   bool _holds(ImportSession session, ImportSessionStamp pinned) =>

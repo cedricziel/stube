@@ -750,10 +750,21 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     );
   }
 
+  // The notice that tells a held share to wait for an account; it goes when one opens.
+  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _signInNotice;
+
   void _tellShare(String words) {
     if (!mounted) return;
-    ScaffoldMessenger.maybeOf(context)
+    final shown = ScaffoldMessenger.maybeOf(context)
         ?.showSnackBar(SnackBar(content: Text(words)));
+    if (words == signInFirstWords || words == openOrSignInWords) {
+      _signInNotice = shown;
+    }
+  }
+
+  void _hideSignInNotice() {
+    _signInNotice?.close();
+    _signInNotice = null;
   }
 
   void _retireShareProgress() {
@@ -892,7 +903,11 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           accountOf: _shareAccountOf,
           tell: _tellShare,
           showProgress: _showShareProgress,
-          signedOut: () => _page is _Connect || _page is _SignIn,
+          signInWords: () {
+            final page = _page;
+            if (page is! _Connect && page is! _SignIn) return null;
+            return page.openable.isEmpty ? signInFirstWords : openOrSignInWords;
+          },
         ),
       );
     }
@@ -1420,6 +1435,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   void _show(int turn, _Page page) {
     if (mounted && turn == _choice) {
       setState(() => _page = page);
+      if (page is _SignedIn) _hideSignInNotice();
       // The sign-in or server screen: a share that is held is told to the person.
       if (page is _Connect || page is _SignIn) {
         WidgetsBinding.instance.addPostFrameCallback((_) => _shareFlow?.poll());
@@ -2188,6 +2204,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         if (account.accountKey != session.record.accountKey) account,
     ];
     setState(() => _page = _signedIn(session));
+    _hideSignInNotice();
     final store = _services!.selection;
     var saved = true;
     try {

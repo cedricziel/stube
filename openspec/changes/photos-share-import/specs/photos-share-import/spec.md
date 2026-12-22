@@ -28,7 +28,7 @@ On Android the Photos app SHALL accept `ACTION_SEND` and `ACTION_SEND_MULTIPLE` 
 #### Scenario: Not signed in
 
 - **WHEN** the person shares photos while no account is signed in (the sign-in or server screen shows, not the start while accounts are still being restored)
-- **THEN** the person is told once per share to sign in to Stube Photos first, the share stays held and is offered once an account is signed in, no shared file is opened or copied, and no request is sent
+- **THEN** the person is told once per share to sign in to Stube Photos first (to open an account or sign in when the screen offers a signed-in account to open), the share stays held and is offered once an account is signed in or opened while the app's process lives, no shared file is opened or copied, and no request is sent
 
 #### Scenario: A provider does not answer
 

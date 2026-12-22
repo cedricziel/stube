@@ -25,7 +25,11 @@ import 'package:photos/import/import_session.dart';
 import 'package:photos/import/share_eligibility.dart'
     show EligibleAccount, Staged;
 import 'package:photos/import/share_flow.dart'
-    show copiesStayWords, shareFailureWords, signInFirstWords;
+    show
+        copiesStayWords,
+        openOrSignInWords,
+        shareFailureWords,
+        signInFirstWords;
 import 'package:photos/import/share_import_setup.dart';
 import 'package:photos/import/share_intake.dart';
 import 'package:photos/import/staging_area.dart' show StagingBounds;
@@ -57,14 +61,21 @@ final class _Net extends http.BaseClient {
 }
 
 class _Sessions extends AccountSessions {
-  _Sessions(Directory base, SecretStore secrets, this.sessions)
-    : super(
-        base: base,
-        secrets: secrets,
-        hooks: const AccountSignOutHooks.none(),
-      );
+  _Sessions(
+    Directory base,
+    SecretStore secrets,
+    this.sessions, [
+    this.signedOut = const [],
+  ]) : super(
+         base: base,
+         secrets: secrets,
+         hooks: const AccountSignOutHooks.none(),
+       );
 
   final List<AccountSession> sessions;
+
+  /// Accounts whose sign-in is over: the app shows their sign-in and offers [sessions] to open.
+  final List<AccountRecord> signedOut;
 
   /// While set, the restore of the accounts waits for it (a cold start that is still opening).
   Completer<void>? restoreGate;
@@ -72,7 +83,7 @@ class _Sessions extends AccountSessions {
   @override
   Future<RestoreResult> restore(List<Server> servers) async {
     await restoreGate?.future;
-    return RestoreResult(sessions: sessions);
+    return RestoreResult(sessions: sessions, signedOut: signedOut);
   }
 
   @override
@@ -106,6 +117,7 @@ void main() {
   var bindingGone = false;
   var stampThrowsOnce = false;
   var noAccounts = false;
+  var alexSignedOut = false;
   Completer<void>? restoreGate;
   Completer<void>? holdOpen;
   var opening = false;
@@ -174,9 +186,16 @@ void main() {
     httpClient: _Net(wire),
     openStorage: phone.open,
     secrets: phone.secrets,
-    createSessions: (base) =>
-        _Sessions(base, phone.secrets, noAccounts ? const [] : [alex, bea])
-          ..restoreGate = restoreGate,
+    createSessions: (base) => _Sessions(
+      base,
+      phone.secrets,
+      noAccounts
+          ? const []
+          : alexSignedOut
+          ? [bea]
+          : [alex, bea],
+      alexSignedOut ? [alex.record] : const [],
+    )..restoreGate = restoreGate,
     libraryContentBuilder: (s) => ListView(
       key: const ValueKey<String>('photos-library-scroll'),
       children: [Text('Library for ${s.record.name}')],
@@ -263,6 +282,7 @@ void main() {
     bindingGone = false;
     stampThrowsOnce = false;
     noAccounts = false;
+    alexSignedOut = false;
     restoreGate = null;
     holdOpen = null;
     opening = false;
@@ -1649,6 +1669,40 @@ void main() {
     );
 
     const signInFirst = signInFirstWords;
+
+    testWidgets(
+      'a share made while a signed-in account can be opened says to open it or sign in, and the sheet comes when it opens',
+      (tester) async {
+        await arrange(tester);
+        alexSignedOut = true;
+        bridge
+          ..items = 2
+          ..active = const NativeShare(shareId: 1, itemCount: 2);
+        await mount(tester, armed: setup());
+        await until(
+          tester,
+          () => find.text(openOrSignInWords).evaluate().isNotEmpty,
+          'the words that say to open an account or sign in',
+        );
+        expect(find.text(signInFirst), findsNothing);
+        expect(find.textContaining('Open Bea'), findsOneWidget);
+        expect(confirm, findsNothing);
+
+        await tester.tap(find.textContaining('Open Bea'));
+        await until(
+          tester,
+          () => confirm.evaluate().isNotEmpty,
+          'the sheet once an account opens',
+        );
+
+        expect(
+          find.text(openOrSignInWords),
+          findsNothing,
+          reason: 'the notice goes when an account opens',
+        );
+        expect(queues.single.scope, scopeOf(bea));
+      },
+    );
 
     testWidgets(
       'a share made while signed out says to sign in first, once, and leaves it held',
