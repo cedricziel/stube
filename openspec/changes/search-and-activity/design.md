@@ -265,7 +265,7 @@ Multilingual choice: each document gets one stemmed config plus `simple` tokens 
 
 1. **Start.** The run's `PUT` or `POST` transaction does `UPDATE search_settings SET generation = generation + 1 RETURNING generation` to get `G`, inserts the run and enqueues `core.search-reindex` (`dedup_key = "reindex:<kind or *>"`). A unique-index violation maps to 409 `reindex-in-progress`.
 2. **Page.** The job pages each enabled `SearchSource` in scope through `DocumentSource::page` and submits every document with `refresh = true`.
-3. **Complete.** After the last page, the job drains inline. Then, in the final transaction under the exclusive advisory lock, it drains what is left and runs `DELETE FROM search_documents WHERE kind IN (scope) AND generation < G`. It sets the run `completed` and emits `dev.stube.core.reindex.completed`.
+3. **Complete.** After the last page, the job drains inline. Then, in the final transaction under the exclusive advisory lock, it drains what is left and runs `DELETE FROM search_documents WHERE kind IN (scope) AND generation < G`, leaving out the modules that are off and those it did not page to the end, even if they are on again (turning a module on starts no reindex). It sets the run `completed` and emits `dev.stube.core.reindex.completed`.
 
 Why live documents survive:
 

@@ -398,7 +398,7 @@ Search settings and reindex SHALL NOT be exposed as MCP tools. They are househol
 
 ### Requirement: Owners and admins can reindex the household
 
-`POST /api/v1/search/reindex` (permission `manage` on the household, scope `core:admin`) SHALL start a run that re-reads every enabled search source (or one `type`) and returns 202 with the run's `id` and `state`. At completion, documents neither returned by the run nor written since it started SHALL be removed.
+`POST /api/v1/search/reindex` (permission `manage` on the household, scope `core:admin`) SHALL start a run that re-reads every enabled search source (or one `type`) and returns 202 with the run's `id` and `state`. At completion, documents neither returned by the run nor written since it started SHALL be removed, except those of a module that is off or that the run did not page to the end.
 
 #### Scenario: Reindex keeps live documents
 
@@ -424,6 +424,11 @@ Search settings and reindex SHALL NOT be exposed as MCP tools. They are househol
 
 - **WHEN** an admin repeats the identical `POST` with the same `Idempotency-Key`
 - **THEN** the response replays the same run `id` and no second run starts
+
+#### Scenario: Module turned off and on again during a run
+
+- **WHEN** a reindex does not page all of Photos, because Photos is off when the run starts or is turned off during it, and Photos is on again before the run completes
+- **THEN** the photos that were in the index before the run are still there
 
 #### Scenario: Concurrent reindex
 
