@@ -270,7 +270,8 @@ async fn default_purge_fails_when_a_deferred_trigger_brings_a_row_back() {
     purge_of_a_sticky_row_fails(LATE_STICKY_MIGRATIONS).await;
 }
 
-async fn purge_of_a_sticky_row_fails(migrations: &'static [Migration]) {
+/// One pin of a household in the module `sticky` that `migrations` creates.
+async fn one_pin(migrations: &'static [Migration]) -> (TestDb, ModuleTxSource, TxScope) {
     let (test_db, a, _) = households().await;
     let db = test_db.db().clone();
     migrate(&db, &[MigrationSource::module("sticky", migrations)])
@@ -285,6 +286,50 @@ async fn purge_of_a_sticky_row_fails(migrations: &'static [Migration]) {
         .await
         .unwrap();
     tx.commit().await.unwrap();
+    (test_db, source, scope)
+}
+
+/// A module that logs deleted pins, from a trigger that runs only when the transaction
+/// commits.
+const LATE_LOG_MIGRATIONS: &[Migration] = &[Migration {
+    version: 1,
+    name: "late_log",
+    sql: "
+CREATE TABLE gone_pins (household_id uuid NOT NULL, name text NOT NULL);
+CREATE TABLE pins (household_id uuid NOT NULL, name text NOT NULL);
+SELECT core.enable_tenant_isolation('gone_pins');
+SELECT core.enable_tenant_isolation('pins');
+CREATE FUNCTION log_gone_pin() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO m_sticky.gone_pins VALUES (OLD.household_id, OLD.name);
+  RETURN NULL;
+END $$;
+CREATE CONSTRAINT TRIGGER pins_gone AFTER DELETE ON pins DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW EXECUTE FUNCTION log_gone_pin();
+",
+}];
+
+#[tokio::test]
+async fn default_purge_removes_what_a_deferred_trigger_writes() {
+    let (_test_db, source, scope) = one_pin(LATE_LOG_MIGRATIONS).await;
+    let mut tx = source.begin(&scope).await.unwrap();
+
+    stube::module_purge::purge_data(&mut tx, "sticky", None)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let mut tx = source.begin(&scope).await.unwrap();
+    let left: i64 =
+        sqlx::query_scalar("SELECT (SELECT count(*) FROM pins) + (SELECT count(*) FROM gone_pins)")
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+    assert_eq!(left, 0);
+}
+
+async fn purge_of_a_sticky_row_fails(migrations: &'static [Migration]) {
+    let (_test_db, source, scope) = one_pin(migrations).await;
     let mut tx = source.begin(&scope).await.unwrap();
 
     let result = stube::module_purge::purge_data(&mut tx, "sticky", None).await;
