@@ -683,9 +683,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       // once can fail on its lock, which would leave the confirmed work untaken.
       await _owedPassOf(import.session);
       for (var tried = 0; ; tried++) {
-        if (!mounted || import.isEnded || !identical(_shareImport, import)) {
-          return;
-        }
+        // An import that ended (the session moved or ended, the app went) answers closed.
         if (await import.tryOpen() is! ImportHeldElsewhere) return;
         if (tried >= setup.resumeRetries) return;
         await Future.any<void>([
