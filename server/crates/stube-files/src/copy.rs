@@ -723,11 +723,23 @@ pub async fn step(
         let source = &batch_row.source;
         // The job may only use the scoped writes, and a WebDAV request, which copies
         // the batches itself, only the principal's.
-        let id = match scope.actor() {
-            Actor::Principal(principal) => {
-                copy_node(ctx, &mut tx, principal, space, parent, source, &name).await?
-            }
-            _ => copy_node_scoped(ctx, &mut tx, &mut batch, parent, source, &name).await?,
+        let id = if let Actor::Principal(principal) = scope.actor() {
+            copy_node(ctx, &mut tx, principal, space, parent, source, &name).await?
+        } else {
+            // The scoped copy publishes nothing, unlike the principal's.
+            let id = copy_node_scoped(ctx, &mut tx, &mut batch, parent, source, &name).await?;
+            let kind = Kind::parse(&source.kind)?;
+            crate::events::node(
+                ctx,
+                &mut tx,
+                None,
+                crate::events::verb(kind, crate::events::Verb::Created),
+                ChangeKind::Created,
+                id,
+                &[],
+            )
+            .await?;
+            id
         };
         sqlx::query(
             "UPDATE m_files.copy_nodes SET target_id = $3 WHERE household_id = core.current_household() \
@@ -739,17 +751,6 @@ pub async fn step(
         .execute(tx.conn())
         .await
         .map_err(|e| Problem::internal(&e))?;
-        let kind = Kind::parse(&batch_row.source.kind)?;
-        crate::events::node(
-            ctx,
-            &mut tx,
-            None,
-            crate::events::verb(kind, crate::events::Verb::Created),
-            ChangeKind::Created,
-            id,
-            &[],
-        )
-        .await?;
     }
     // The parent tuple writes above serialize this transaction with ACL updates.
     // Check while holding that lock so a denial rolls back the entire batch.

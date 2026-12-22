@@ -482,7 +482,10 @@ async fn foreign_destination_is_502() {
 /// More nodes than one batch: the request copies them batch by batch itself.
 #[tokio::test(flavor = "multi_thread")]
 async fn copy_of_more_than_one_batch_copies_every_node() {
-    let world = World::new(None).await;
+    let mut world = World::new(None).await;
+    let (ctx, events, _) =
+        common::context_with_recorders(world.db.db(), world._storage.handle(), Value::Null);
+    world.ctx = ctx;
     let (space, _) = common::home(&world.ctx, &world.owner).await;
     let mut tx = common::begin(world.db.db(), world.household).await;
     let source = common::linked_folder(&mut tx, &world.owner, space, world.root, "large").await;
@@ -520,6 +523,8 @@ async fn copy_of_more_than_one_batch_copies_every_node() {
         "{}",
         String::from_utf8_lossy(&body)
     );
+
+    let before = events.published().len();
 
     let (status, _, response) = common::send(
         world.app(),
@@ -563,6 +568,17 @@ async fn copy_of_more_than_one_batch_copies_every_node() {
     .unwrap();
     tx.commit().await.unwrap();
     assert_eq!(copied, 502);
+    let created: Vec<String> = events.published()[before..]
+        .iter()
+        .filter(|event| event.type_.ends_with(".created"))
+        .map(|event| event.subject.to_string())
+        .collect();
+    let subjects: std::collections::BTreeSet<&String> = created.iter().collect();
+    assert_eq!(
+        (created.len(), subjects.len()),
+        (503, 503),
+        "one per node, and one for the folder itself"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
