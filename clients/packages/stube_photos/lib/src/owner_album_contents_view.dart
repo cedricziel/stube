@@ -8,6 +8,7 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'photo_capture_time.dart';
+import 'photos_video_page.dart';
 import 'zoomable_still.dart';
 
 /// A session-scoped view of one owner's album contents.
@@ -107,6 +108,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   FocusNode? _opener;
   String? _openerId;
   PhotosTimelineBucketItem? _previewAsset;
+  Route<void>? _videoRoute;
   StubeProblem? _previewProblem;
   MemoryImage? _previewImage;
   StreamIterator<List<int>>? _previewIterator;
@@ -149,6 +151,13 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
 
   @override
   void dispose() {
+    final video = _videoRoute;
+    if (video != null) {
+      // The tree is being torn down, so the route leaves after this frame.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (video.isActive) video.navigator?.removeRoute(video);
+      });
+    }
     _gridFocus.dispose();
     _albumsBack.dispose();
     _previewFocus.dispose();
@@ -569,6 +578,44 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     _openerId = assetId;
     _previewBack.requestFocus();
     _showStill(asset);
+  }
+
+  void _openVideo(String assetId) {
+    final asset = _assets.where((item) => item.id == assetId).firstOrNull;
+    if (!mounted ||
+        !widget.isSessionActive(widget.session) ||
+        _accessLost ||
+        _videoRoute != null ||
+        asset == null) {
+      return;
+    }
+    final session = widget.session;
+    bool current() =>
+        mounted &&
+        identical(session, widget.session) &&
+        widget.isSessionActive(session);
+    final route = MaterialPageRoute<void>(
+      builder: (_) => PhotosVideoPage(
+        assetId: asset.id,
+        session: session,
+        isCurrent: current,
+        createClient: ({required session, required isCurrent}) =>
+            OwnerAlbumContentsClient(
+              session: session,
+              httpClient: widget.httpClient,
+              isCurrent: isCurrent,
+              onAuthenticationFailure: (_) async {},
+              endSessionOnAuthenticationFailure: false,
+            ),
+        onReauthenticationRequired: () =>
+            unawaited(widget.onAuthenticationFailure(session)),
+        onDenied: () => _quarantinePreviewAsset(asset),
+      ),
+    );
+    _videoRoute = route;
+    unawaited(
+      Navigator.of(context).push(route).whenComplete(() => _videoRoute = null),
+    );
   }
 
   void _showStill(PhotosTimelineBucketItem asset) {
@@ -1320,8 +1367,9 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
               focusNode: _gridFocus,
               child: StubeMediaGrid(
                 focusableTiles: true,
-                onOpen: (item) => _openStillPreview(item.id),
-                canOpen: (item) => !item.video,
+                onOpen: (item) => item.video
+                    ? _openVideo(item.id)
+                    : _openStillPreview(item.id),
                 sections: [
                   StubeMediaSection(
                     title: '',

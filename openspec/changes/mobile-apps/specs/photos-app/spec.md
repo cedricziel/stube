@@ -120,6 +120,12 @@ The viewer SHALL page horizontally through the current list, zoom by pinch and d
 - **THEN** the app asks the server for that video first, then plays it from the server, with the account's token sent only to that server
 - **AND** a missing or denied video shows "Not found" and nothing is streamed
 
+#### Scenario: Open a video from an owned album
+
+- **WHEN** a person opens a video tile in an album they own
+- **THEN** it plays as from the Library, and Back returns to the album
+- **AND** a video the server denies leaves the album's tiles
+
 #### Scenario: Video interrupted
 
 - **WHEN** the stream fails, for example because its token expired

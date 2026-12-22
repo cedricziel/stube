@@ -830,11 +830,15 @@ void main() {
     expect(server.searches, isEmpty);
   });
 
-  Future<void> startSearch(WidgetTester tester) async {
-    await openSearch(tester);
+  Future<void> search(WidgetTester tester) async {
     await tester.enterText(find.byType(EditableText), 'garden');
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await idle(tester);
+  }
+
+  Future<void> startSearch(WidgetTester tester) async {
+    await openSearch(tester);
+    await search(tester);
   }
 
   testWidgets('search_results_render_in_grid', (tester) async {
@@ -2608,7 +2612,7 @@ void main() {
 
     /// The page keeps a timer while it plays, so a test leaves it before it ends.
     Future<void> leave(WidgetTester tester) async {
-      await tester.pageBack();
+      await tester.tap(find.byType(BackButton).last);
       await idle(tester);
       await tester.pump(const Duration(seconds: 1));
       expect(find.byType(PhotosVideoPage), findsNothing);
@@ -2701,6 +2705,131 @@ void main() {
 
     testWidgets('video_ends_with_photos', (tester) async {
       await openVideo(tester);
+      expect(player.alive, 1);
+      await turnOffPhotos(tester);
+      expect(find.byType(PhotosVideoPage), findsNothing);
+      await released(tester);
+    });
+
+    Future<void> leaveAndReturn(WidgetTester tester) async {
+      for (final state in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+        await tester.pump();
+      }
+      await idle(tester);
+      await settle(tester, done: () => false);
+    }
+
+    Future<void> openAlbumVideo(WidgetTester tester) async {
+      await openAlbums(tester);
+      await tester.tap(find.text('Hillside'));
+      await idle(tester);
+      await tester.tap(find.byType(StubeMediaTile));
+      await idle(tester);
+    }
+
+    testWidgets('video_plays_from_an_album', (tester) async {
+      await openAlbumVideo(tester);
+      expect(player.plays, 1);
+      expect(player.sources.single.uri, endsWith('/original'));
+      await leaveAndReturn(tester);
+      expect(find.byType(PhotosVideoPage), findsOneWidget);
+      expect(player.sources, hasLength(1));
+      await leave(tester);
+      expect(find.byType(OwnerAlbumContentsView), findsOneWidget);
+      expect(find.byType(StubeMediaTile), findsOneWidget);
+    });
+
+    testWidgets('album_video_denied', (tester) async {
+      server.infoStatus = 403;
+      await openAlbumVideo(tester);
+      expect(find.text('Not found'), findsOneWidget);
+      expect(player.sources, isEmpty);
+      await tester.tap(find.byType(BackButton).last);
+      await idle(tester);
+      expect(find.byType(OwnerAlbumContentsView), findsOneWidget);
+      expect(find.byType(StubeMediaTile), findsNothing);
+    });
+
+    testWidgets('album_video_ends_with_photos', (tester) async {
+      await openAlbumVideo(tester);
+      expect(player.alive, 1);
+      await turnOffPhotos(tester);
+      expect(find.byType(PhotosVideoPage), findsNothing);
+      await released(tester);
+    });
+
+    Future<void> openSearchVideo(WidgetTester tester) async {
+      await startSearch(tester);
+      await tester.tap(find.byType(StubeMediaTile));
+      await idle(tester);
+    }
+
+    testWidgets('video_plays_from_search', (tester) async {
+      await openSearchVideo(tester);
+      expect(player.plays, 1);
+      expect(player.sources.single.uri, endsWith('/original'));
+      await leave(tester);
+      expect(find.byType(PhotosSearchScreen), findsOneWidget);
+      expect(find.byType(StubeMediaTile), findsOneWidget);
+      expect(server.searches, hasLength(1));
+    });
+
+    testWidgets('search_video_plays_without_its_thumbnail', (tester) async {
+      await openSearch(tester);
+      server.thumbnailStatus = 503;
+      await search(tester);
+      expect(
+        tester.widget<StubeMediaTile>(find.byType(StubeMediaTile)).item.failed,
+        isTrue,
+      );
+      await tester.tap(find.byType(StubeMediaTile));
+      await idle(tester);
+      expect(player.plays, 1);
+      await leave(tester);
+    });
+
+    testWidgets('search_video_denied', (tester) async {
+      server.infoStatus = 403;
+      await openSearchVideo(tester);
+      expect(player.sources, isEmpty);
+      expect(find.byType(PhotosVideoPage), findsNothing);
+      expect(find.byType(PhotosSearchScreen), findsOneWidget);
+      expect(find.byType(StubeMediaTile), findsNothing);
+    });
+
+    testWidgets('search_video_expired_session', (tester) async {
+      await startSearch(tester);
+      server.infoStatus = 401;
+      server.revoked = true;
+      await tester.tap(find.byType(StubeMediaTile));
+      await idle(tester);
+      await settle(
+        tester,
+        done: () => find.byType(PhotosVideoPage).evaluate().isEmpty,
+      );
+      expect(player.sources, isEmpty);
+      expect(find.byType(PhotosVideoPage), findsNothing);
+      expect(find.byType(StubeMediaTile), findsNothing);
+    });
+
+    testWidgets('search_video_closes_when_the_app_returns', (tester) async {
+      await openSearchVideo(tester);
+      await leaveAndReturn(tester);
+      expect(find.byType(PhotosVideoPage), findsNothing);
+      expect(find.byType(PhotosSearchScreen), findsOneWidget);
+      await released(tester);
+    });
+
+    testWidgets('search_video_ends_with_photos', (tester) async {
+      await openSearchVideo(tester);
       expect(player.alive, 1);
       await turnOffPhotos(tester);
       expect(find.byType(PhotosVideoPage), findsNothing);

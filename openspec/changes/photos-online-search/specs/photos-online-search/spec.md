@@ -286,8 +286,14 @@ An `image/*` result SHALL open one still in a new single-result preview that rea
 
 #### Scenario: Unsupported tile
 
-- **WHEN** a result's MIME is `video/*`, absent or not `image/*`
+- **WHEN** a result's MIME is absent or neither `image/*` nor `video/*`
 - **THEN** its tile shows the thumbnail with an accessible name stating it is not available here and cannot be activated, so no preview request is made
+
+#### Scenario: Open a video result
+
+- **WHEN** a person opens a `video/*` result, whether or not its thumbnail loaded
+- **THEN** the app asks the server for that video, then streams it as from the Library, and Back returns to the same results without a new search
+- **AND** a denial removes only that result, a refused sign-in clears the results and asks to sign in again, and a return to the foreground, a new session or Photos turning off closes the video
 
 #### Scenario: Open and return
 

@@ -96,6 +96,7 @@ class NativeServer extends http.BaseClient {
 
   List<int>? preview;
   int originalStatus = 200;
+  int thumbnailStatus = 200;
 
   /// Every request with the household its token was bound to.
   final requests = <({String method, String path, String? household})>[];
@@ -300,7 +301,7 @@ class NativeServer extends http.BaseClient {
               'archived': false,
               'favourite': false,
               'has_motion': motionPhoto,
-              'kind': 'photo',
+              'kind': assetKind,
               'taken_local': '2026-01-01T00:00:00',
               'thumb_v': 'v1',
             },
@@ -317,7 +318,7 @@ class NativeServer extends http.BaseClient {
               'id': photosAsset,
               'title': 'Garden',
               'type': 'photos/asset',
-              'mime': 'image/jpeg',
+              'mime': assetKind == 'video' ? 'video/mp4' : 'image/jpeg',
               'deep_link': '/photos',
               'icon': 'photo',
               'score': 1.0,
@@ -428,6 +429,9 @@ class NativeServer extends http.BaseClient {
             path == '$asset/original')) {
       if (path == '$asset/original' && originalStatus != 200) {
         return _problem(originalStatus, request);
+      }
+      if (path.endsWith('/thumbnail/thumb') && thumbnailStatus != 200) {
+        return _problem(thumbnailStatus, request);
       }
       return http.StreamedResponse(
         Stream.value(photo),

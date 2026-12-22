@@ -108,9 +108,9 @@ The viewer supports still photos within one month. Going back drops the preview 
 
 ## Play a video
 
-Tap a video in the Library to play it. Use **Play** and **Pause**, and drag the slider to jump to another moment. The app streams the original from your server as you watch and keeps no copy, so playback needs a connection and uses data. Switching to another app pauses the video, and it continues when you return.
+Tap a video in the Library, in an album you own or in Search to play it. Use **Play** and **Pause**, and drag the slider to jump to another moment. The app streams the original from your server as you watch and keeps no copy, so playback needs a connection and uses data. Switching to another app pauses the video, and it continues when you return.
 
-If playback stops, choose **Retry** to continue where it stopped. Some phones can't play every video format; open those videos in Photos in your browser. Videos in **Albums** and **Search** don't open yet.
+If playback stops, choose **Retry** to continue where it stopped. Some phones can't play every video format; open those videos in Photos in your browser. If you opened the video from Search, it closes when you leave the app and come back, because Search asks your server again.
 
 ## Albums and your account
 

@@ -24,6 +24,7 @@ class PhotosVideoPage extends StatefulWidget {
     required this.createClient,
     required this.onReauthenticationRequired,
     this.ownershipChanges,
+    this.onDenied,
     super.key,
   });
 
@@ -38,6 +39,9 @@ class PhotosVideoPage extends StatefulWidget {
 
   /// Says when [isCurrent] may have changed; the page closes once it is false.
   final Listenable? ownershipChanges;
+
+  /// Called when the server no longer shows this account the video.
+  final VoidCallback? onDenied;
 
   /// Builds a client that returns a 401 instead of ending the session.
   final PhotosLibraryPreviewClientFactory createClient;
@@ -125,6 +129,9 @@ class _PhotosVideoPageState extends State<PhotosVideoPage> {
       if (!_live(run)) return;
       if (problem.status == 401) widget.onReauthenticationRequired();
       setState(() => _problem = problem);
+      if (problem.status == 403 || problem.status == 404) {
+        widget.onDenied?.call();
+      }
     } on Object {
       if (!identical(_player, player)) unawaited(player?.dispose());
       if (_live(run)) setState(_fail);
