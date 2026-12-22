@@ -407,24 +407,31 @@ void main() {
       );
     });
 
-    test('a_later_sign_in_never_reads_what_a_sign_out_left', () async {
-      await browse(library());
-      session = (await phone.seed(account: signedIn(sid: 'session-2')))!;
-      home.reachable = false;
-      await expectLater(
-        library().listTimelineBuckets(),
-        throwsA(isA<http.ClientException>()),
-      );
-      home.reachable = true;
-      final next = library();
-      await next.listTimelineBuckets();
-      await next.written;
-      expect(
-        cache.listSync(recursive: true).whereType<File>(),
-        hasLength(1),
-        reason: 'the leftovers are deleted, only the new index is there',
-      );
-    });
+    for (final (what, first, next) in [
+      ('another session', 'session-1', 'session-2'),
+      ('the same session', 'session-1', 'session-1'),
+      ('no session id', '', ''),
+    ]) {
+      test('a_later_sign_in_never_reads_what_a_sign_out_left: $what', () async {
+        session = (await phone.seed(account: signedIn(sid: first)))!;
+        await browse(library());
+        session = (await phone.seed(account: signedIn(sid: next)))!;
+        home.reachable = false;
+        await expectLater(
+          library().listTimelineBuckets(),
+          throwsA(isA<http.ClientException>()),
+        );
+        home.reachable = true;
+        final later = library();
+        await later.listTimelineBuckets();
+        await later.written;
+        expect(
+          cache.listSync(recursive: true).whereType<File>(),
+          hasLength(1),
+          reason: 'the leftovers are deleted, only the new index is there',
+        );
+      });
+    }
 
     test('a_month_is_read_from_the_phone_when_the_connection_drops', () async {
       await browse(library());

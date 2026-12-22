@@ -28,7 +28,7 @@ class SavedPhotosLibrary {
   }) : _session = session,
        _base = Directory('${directory.path}/photos-library'),
        _scope = _name(
-         '${session.record.sessionId ?? ''} ${session.record.household ?? ''}',
+         '${session.record.signInId ?? ''} ${session.record.household ?? ''}',
        );
 
   final PhotosLibraryClient _client;
