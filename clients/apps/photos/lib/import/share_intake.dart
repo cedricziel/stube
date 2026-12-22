@@ -190,6 +190,11 @@ abstract interface class ShareIntakeBridge {
 
   /// Ends [shareId]: its permit is gone and the next waiting share is promoted.
   Future<void> finish(int shareId);
+
+  /// Ends [shareId] like [finish], unless another engine is copying it: that share is the copier's
+  /// to end. Says whether it ended it. A share whose copy was cancelled (its engine went away) is
+  /// ended.
+  Future<bool> release(int shareId);
 }
 
 /// [ShareIntakeBridge] over the platform channel.
@@ -323,6 +328,11 @@ final class MethodChannelShareIntake implements ShareIntakeBridge {
   @override
   Future<void> finish(int shareId) =>
       _channel.invokeMethod<void>('finish', {'shareId': shareId});
+
+  @override
+  Future<bool> release(int shareId) async =>
+      await _channel.invokeMethod<bool>('release', {'shareId': shareId}) ??
+      true;
 }
 
 /// What the person's decision came to.

@@ -8,6 +8,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart' show MockClient;
@@ -896,6 +897,66 @@ void main() {
         expect(queues, isEmpty);
         expect(sent(), isEmpty);
         expect(filesOnPhone(), before, reason: 'nothing was made or deleted');
+      },
+    );
+
+    testWidgets(
+      'a share the other engine is copying is left alone when the wait runs out, and nothing is said of it',
+      (tester) async {
+        await arrange(tester);
+        await start(tester, armed: setup(holdRetries: 2));
+        await otherOwns(tester);
+        bridge.copiedElsewhere = true;
+
+        arrive(2);
+        await until(
+          tester,
+          () => bridge.log.contains('release'),
+          'the wait to run out',
+        );
+        await elapse(tester);
+
+        expect(
+          bridge.log,
+          isNot(contains('finish')),
+          reason: 'not ours to end',
+        );
+        expect(bridge.active, isNotNull, reason: 'still held for its copier');
+        expect(find.text(gaveUp), findsNothing);
+        expect(
+          find.text(waiting),
+          findsOneWidget,
+          reason: 'told once, while it waited',
+        );
+        expect(bridge.log, isNot(contains('markEligible')));
+        expect(confirm, findsNothing);
+        expect(sent(), isEmpty);
+      },
+    );
+
+    testWidgets(
+      'a share whose copy a gone engine cancelled is ended by the engine that is left, with words',
+      (tester) async {
+        await arrange(tester);
+        await start(tester, armed: setup());
+        // The platform answers as it does for a cancelled share: it is no longer there to copy.
+        bridge.onMarkEligible = () async =>
+            throw PlatformException(code: 'not_active');
+
+        arrive(2);
+        await until(
+          tester,
+          () => find
+              .text('The share ended before it was copied.')
+              .evaluate()
+              .isNotEmpty,
+          'the share to be ended with words',
+        );
+
+        expect(bridge.log.where((c) => c == 'finish'), hasLength(1));
+        expect(bridge.providerCalls, 0);
+        expect(confirm, findsNothing);
+        expect(sent(), isEmpty);
       },
     );
   });
