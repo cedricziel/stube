@@ -44,6 +44,8 @@ Choose **Settings → Modules → Copy shortcut link** under an app with a tab. 
 
 To check a shortcut before using it, paste it into **Settings → Open a link** and choose **Review shortcut**. Hub shows the web address without opening it. Check the server and destination, then choose **Open** or go back to cancel.
 
+On iPhone and Android, you can also copy or share the web address of an enabled tab directly from **Open a link**. Paste the address or review a shortcut, then use the copy or share icon. Choose **Copy shortcut link** to save a shortcut instead. These actions leave you on the review screen and grant no access.
+
 In **Settings → Open a link**, paste the address copied from **Modules** and choose **Open**. On Android you can also share the address as plain text to Hub and review it there. A Photos address on your server opens the Photos tab, even on your first visit or when Files is turned off. Hub checks access just as it does when you tap **Photos**. If Photos or Files is already open, you’ll return to the tab where you left it. You can also paste or share an app address when all your tabs open in the browser. Hub shows the app name and server. Check both, then choose **Open in browser**. You can leave the tab without opening the browser. If the app has no tab or Settings doesn’t offer **Open a link**, use **Settings → Modules → Open in browser**.
 
 ## Open a Files link
