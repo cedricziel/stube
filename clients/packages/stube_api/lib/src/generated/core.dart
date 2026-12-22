@@ -443,6 +443,14 @@ class CoreApi {
     decode: (json) => SettingsDocument.fromJson(json as Map<String, dynamic>),
   );
 
+  /// purgeHouseholdModuleData
+  Future<ModulePurgeAccepted> purgeHouseholdModuleData({required String id}) =>
+      _client.delete<ModulePurgeAccepted>(
+        '/api/v1/household/modules/${id}/data',
+        decode: (json) =>
+            ModulePurgeAccepted.fromJson(json as Map<String, dynamic>),
+      );
+
   /// putSearchSettings
   Future<SearchSettings> putSearchSettings({required SearchSettings body}) =>
       _client.put<SearchSettings>(

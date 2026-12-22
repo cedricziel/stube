@@ -428,6 +428,7 @@ mod tests {
                 &stube_blobs::api::BlobsApiHandle::default(),
                 &crate::household_modules::ApiHandle::default(),
                 &crate::household_jobs::InstanceApiHandle::default(),
+                &crate::module_purge::ApiHandle::default(),
                 &crate::settings::ApiHandle::default(),
                 &crate::exports::ApiHandle::default(),
                 &stube_authz::http::ApiHandle::default(),

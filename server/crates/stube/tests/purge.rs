@@ -2,19 +2,36 @@
 
 #![expect(clippy::unwrap_used, reason = "tests fail by panicking")]
 
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode};
+use http_body_util::BodyExt as _;
+use serde_json::{Value, json};
 use stube_db::ModuleTxSource;
 use stube_db::households::Households;
 use stube_db::migrate::{MigrationSource, migrate};
+use stube_db::sealer::{KeyRing, PgSealer};
 use stube_db::testing::TestDb;
+use stube_jobs::KindRegistry;
+use stube_jobs::config::JobsConfig;
+use stube_jobs::events::{EventTypes, ModuleEvents};
+use stube_jobs::runtime::{Role as ProcessRole, Runtime};
+use stube_jobs::subscriptions::Subscriptions;
+use stube_sdk::contributions::collect;
 use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
 use stube_sdk::db::sqlx;
 use stube_sdk::scope::{HouseholdTx, TxScope, TxSource};
 use stube_sdk::{
-    AccountId, BoxFuture, Capability, HouseholdId, Manifest, Migration, ModuleCtx, Problem,
-    PurgeHook,
+    AccountId, AppPasswordVerifier, Authz, BoxFuture, CORE_ID, Capability, Contributions,
+    CoreProblem, HouseholdId, Jti, Manifest, Migration, Module, ModuleCtx, ModuleError,
+    ModulesConfig, Principal, PrincipalKind, Problem, PurgeHook, Registry, Role, TokenVerifier,
+    Validators,
 };
+use tower::ServiceExt as _;
 use uuid::Uuid;
 
 /// The schema of the test module `notes`: a table referencing another and itself, one
@@ -259,7 +276,7 @@ async fn custom_hook_is_called_instead_of_default() {
         .capabilities(&[Capability::Db]);
     let ctx = ModuleCtxBuilder::new(
         &manifest,
-        serde_json::Value::Null,
+        Value::Null,
         ModuleMetrics::new("notes", Arc::new(SharedMetrics::default())),
     )
     .tx_source(Arc::new(notes_source(&db)))
@@ -272,4 +289,509 @@ async fn custom_hook_is_called_instead_of_default() {
     assert_eq!(*hook.0.lock().unwrap(), [a]);
     assert_eq!(rows(&db, a).await, [0, 1, 2, 0]);
     assert_eq!(settings(&db, a).await, []);
+}
+
+/// The module `notes`, on for households that made no choice.
+struct Notes;
+
+impl Module for Notes {
+    fn manifest(&self) -> Manifest {
+        Manifest::new("notes", "1.0.0")
+            .contract("^1")
+            .default_enabled(true)
+            .capabilities(&[Capability::Db])
+    }
+
+    fn migrations(&self) -> &'static [Migration] {
+        NOTES_MIGRATIONS
+    }
+}
+
+/// The core: authorization built-ins, household modules, purge and job administration.
+struct Core(
+    stube::household_modules::ApiHandle,
+    stube::module_purge::ApiHandle,
+    stube::household_jobs::InstanceApiHandle,
+);
+
+impl Module for Core {
+    fn manifest(&self) -> Manifest {
+        core_manifest()
+    }
+
+    fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
+        stube_authz::builtins::contribute(contributions)?;
+        stube::household_modules::contribute(&self.0)(contributions)?;
+        stube::module_purge::contribute(&self.1)(contributions)?;
+        stube::household_jobs::contribute(contributions, &self.2)
+    }
+}
+
+fn core_manifest() -> Manifest {
+    Manifest::new(CORE_ID, "0.1.0")
+        .contract("^1")
+        .capabilities(&[Capability::Db, Capability::Authz, Capability::Events])
+}
+
+/// Bearer tokens by name.
+#[derive(Clone, Default)]
+struct Tokens(HashMap<&'static str, Principal>);
+
+impl TokenVerifier for Tokens {
+    fn verify<'a>(&'a self, bearer: &'a str) -> BoxFuture<'a, Result<Principal, Problem>> {
+        let found = self.0.get(bearer).cloned();
+        Box::pin(async move { found.ok_or_else(|| Problem::core(CoreProblem::Unauthenticated)) })
+    }
+}
+
+struct NoPasswords;
+
+impl AppPasswordVerifier for NoPasswords {
+    fn verify<'a>(&'a self, _: &'a str, _: &'a str) -> BoxFuture<'a, Result<Principal, Problem>> {
+        Box::pin(async { Err(Problem::core(CoreProblem::Unauthenticated)) })
+    }
+}
+
+/// A server over one database: its routes and the job kinds its worker runs.
+struct Server {
+    api: Router,
+    kinds: Arc<KindRegistry>,
+}
+
+/// Households A and B with notes; in A, Alice owns, Carol administers and Bob is a
+/// member.
+struct Fixture {
+    _test_db: TestDb,
+    db: stube_db::Db,
+    tokens: Tokens,
+    server: Server,
+    a: HouseholdId,
+    b: HouseholdId,
+}
+
+async fn fixture() -> Fixture {
+    fixture_with(true).await
+}
+
+async fn fixture_with(instance_enabled: bool) -> Fixture {
+    let (test_db, a, b) = households().await;
+    let db = test_db.db().clone();
+    let mut tokens = Tokens::default();
+    for (name, role, db_role) in [
+        ("alice", Role::Owner, "owner"),
+        ("carol", Role::Admin, "admin"),
+        ("bob", Role::Member, "member"),
+    ] {
+        let account = AccountId::new();
+        let mut tx = db.instance_tx().await.unwrap();
+        sqlx::query(
+            "INSERT INTO core.accounts (id, kind, username, display_name, created_at) \
+             VALUES ($1, 'person', $2, $2, now())",
+        )
+        .bind(account)
+        .bind(name)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO core.memberships (household_id, account_id, role, created_at) \
+             VALUES ($1, $2, $3, now())",
+        )
+        .bind(a)
+        .bind(account)
+        .bind(db_role)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        tokens.0.insert(
+            name,
+            Principal::mint(
+                PrincipalKind::User,
+                Jti::new(name),
+                ["core:read", "core:write"].into_iter().collect(),
+            )
+            .with_account_id(account)
+            .with_household_id(a)
+            .with_membership_role(role),
+        );
+    }
+    tokens.0.insert(
+        "instance-admin",
+        Principal::mint(
+            PrincipalKind::User,
+            Jti::new("instance-admin"),
+            ["core:read", "instance:admin"].into_iter().collect(),
+        )
+        .with_account_id(AccountId::new())
+        .with_auth_time(time::OffsetDateTime::now_utc()),
+    );
+    let server = server(&db, tokens.clone(), instance_enabled);
+    Fixture {
+        _test_db: test_db,
+        db,
+        tokens,
+        server,
+        a,
+        b,
+    }
+}
+
+/// The gateway over the core's routes, with `notes` enabled on the instance or not.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the whole server is built in one place"
+)]
+fn server(db: &stube_db::Db, tokens: Tokens, instance_enabled: bool) -> Server {
+    let db = db.clone();
+    let modules_handle = stube::household_modules::ApiHandle::default();
+    let purge_handle = stube::module_purge::ApiHandle::default();
+    let jobs_handle = stube::household_jobs::InstanceApiHandle::default();
+    jobs_handle.set(db.clone());
+    let mut registry = Registry::default();
+    registry.provide(Capability::Db);
+    registry.provide(Capability::Authz);
+    registry.provide(Capability::Events);
+    registry
+        .register_core(Box::new(Core(
+            modules_handle.clone(),
+            purge_handle.clone(),
+            jobs_handle,
+        )))
+        .unwrap();
+    registry.register(Box::new(Notes)).unwrap();
+    let order = registry.resolve(&ModulesConfig::default()).unwrap();
+    let mut validators = Validators::new();
+    stube_gateway::register_validators(&mut validators);
+    stube_authz::AuthzTypeValidator::register(&mut validators).unwrap();
+    let collected = collect(&order, &validators).unwrap();
+    let schema = Arc::new(stube_authz::validator::compile(&collected.contributions).unwrap());
+    let contributions = Arc::new(collected.contributions);
+    let authz: Arc<dyn Authz> = Arc::new(stube_authz::engine::Engine::new(schema));
+    let (keys, _) = KeyRing::generate(1).unwrap();
+    let sealer: Arc<dyn stube_sdk::sealer::Sealer> = Arc::new(PgSealer::new(keys));
+    let store = Arc::new(stube_db::household_modules::HouseholdModulesStore::new(
+        db.clone(),
+        [stube_db::household_modules::ModuleAvailability {
+            id: "notes".to_owned(),
+            default_enabled: true,
+            instance_enabled,
+        }],
+    ));
+    let modules: Arc<dyn stube_sdk::household_modules::HouseholdModules> = store.clone();
+    let events: Arc<dyn stube_sdk::Events> = Arc::new(ModuleEvents::new(
+        CORE_ID,
+        Arc::new(EventTypes::from_contributions(&contributions)),
+    ));
+    modules_handle.set(stube::household_modules::Api::new(
+        Arc::clone(&store),
+        vec![stube::household_modules::ModuleEntry::new(
+            &Notes.manifest(),
+            None,
+            instance_enabled,
+        )],
+        Arc::clone(&events),
+    ));
+    let kinds = Arc::new(KindRegistry::from_contributions(&contributions, |_| true));
+    purge_handle.set(stube::module_purge::Api::new(
+        db.clone(),
+        store,
+        Arc::new(stube_jobs::ModuleJobs::new(CORE_ID, Arc::clone(&kinds))),
+        Arc::clone(&events),
+        Arc::clone(&contributions),
+        stube::exports::Contexts::default(),
+        BTreeSet::new(),
+    ));
+    let context = {
+        let (db, authz, sealer, modules) = (
+            db.clone(),
+            Arc::clone(&authz),
+            Arc::clone(&sealer),
+            Arc::clone(&modules),
+        );
+        move || {
+            ModuleCtxBuilder::new(
+                &core_manifest(),
+                Value::Null,
+                ModuleMetrics::new(CORE_ID, Arc::new(SharedMetrics::default())),
+            )
+            .tx_source(Arc::new(ModuleTxSource::core(db.clone())))
+            .service::<dyn Authz>(Capability::Authz, Arc::clone(&authz))
+            .service::<dyn stube_sdk::Events>(Capability::Events, Arc::clone(&events))
+            .sealer(Arc::clone(&sealer))
+            .household_modules(Arc::clone(&modules))
+            .cursors(Arc::new(stube_gateway::SealedCursors::new(Arc::clone(
+                &sealer,
+            ))))
+            .build()
+            .unwrap()
+        }
+    };
+    let verifiers = stube_gateway::Verifiers::builder()
+        .token(Arc::new(tokens))
+        .app_password(Arc::new(NoPasswords))
+        .build()
+        .unwrap();
+    let idempotency: Arc<dyn stube_sdk::Idempotency> =
+        Arc::new(stube_gateway::PgIdempotency::new(db.clone(), sealer).unwrap());
+    let api = stube_gateway::with_error_rendering(
+        stube_gateway::RouteTable::build(&contributions)
+            .unwrap()
+            .router(
+                &move |_| context(),
+                &verifiers,
+                &stube_gateway::HouseholdBinding::new(db, modules),
+                &stube_gateway::RateLimits::new(
+                    &stube_gateway::RateLimitConfig::default(),
+                    Arc::new(|_, _| Some(std::net::Ipv4Addr::LOCALHOST.into())),
+                ),
+                &idempotency,
+            ),
+    );
+    Server { api, kinds }
+}
+
+struct Answer {
+    status: StatusCode,
+    body: String,
+}
+
+impl Answer {
+    fn field(&self, name: &str) -> String {
+        let value: Value = serde_json::from_str(&self.body).unwrap();
+        value[name].as_str().unwrap_or_default().to_owned()
+    }
+}
+
+async fn send(
+    server: &Server,
+    method: Method,
+    path: &str,
+    token: &str,
+    key: Option<&str>,
+    body: Option<Value>,
+) -> Answer {
+    let mut request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("authorization", format!("Bearer {token}"));
+    if let Some(key) = key {
+        request = request.header("idempotency-key", key);
+    }
+    if body.is_some() {
+        request = request.header("content-type", "application/json");
+    }
+    let body = body.map_or_else(Body::empty, |body| Body::from(body.to_string()));
+    let response = server
+        .api
+        .clone()
+        .oneshot(request.body(body).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    Answer {
+        status,
+        body: String::from_utf8(body.to_vec()).unwrap(),
+    }
+}
+
+const DATA: &str = "/api/v1/household/modules/notes/data";
+
+async fn delete_data(server: &Server, token: &str, key: Option<&str>) -> Answer {
+    send(server, Method::DELETE, DATA, token, key, None).await
+}
+
+async fn set_enabled(server: &Server, token: &str, enabled: bool) -> Answer {
+    send(
+        server,
+        Method::PUT,
+        "/api/v1/household/modules/notes",
+        token,
+        None,
+        Some(json!({ "enabled": enabled })),
+    )
+    .await
+}
+
+/// Turns `notes` off for A, as its owner does before a purge.
+async fn turn_off(fx: &Fixture) {
+    let answer = set_enabled(&fx.server, "alice", false).await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+}
+
+/// `(id, state)` of every purge job.
+async fn purge_jobs(db: &stube_db::Db) -> Vec<(Uuid, String)> {
+    let mut tx = db.instance_tx().await.unwrap();
+    let rows = sqlx::query_as(
+        "SELECT id, state::text FROM core.jobs WHERE kind = 'core.module-purge' ORDER BY id",
+    )
+    .fetch_all(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    rows
+}
+
+/// Runs `server`'s worker until no purge job is left to run.
+async fn run_jobs(db: &stube_db::Db, server: &Server) {
+    let runtime = Runtime::start(
+        db.clone(),
+        &server.kinds,
+        Arc::new(Subscriptions::new()),
+        &SharedMetrics::default(),
+        &JobsConfig::default(),
+        &ProcessRole::Worker {
+            queues: vec!["default".to_owned()],
+            concurrency: Some(1),
+        },
+    );
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while purge_jobs(db)
+            .await
+            .iter()
+            .any(|(_, state)| ["scheduled", "pending", "running"].contains(&state.as_str()))
+        {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    runtime.shutdown(Duration::from_secs(5)).await;
+}
+
+/// `(household, subject, module)` of every purge event.
+async fn purged_events(db: &stube_db::Db) -> Vec<(Uuid, String, String)> {
+    let mut tx = db.instance_tx().await.unwrap();
+    let rows = sqlx::query_as(
+        "SELECT household_id, envelope->>'subject', envelope->'data'->>'module' FROM core.events \
+         WHERE type = 'dev.stube.core.module.purged' ORDER BY seq",
+    )
+    .fetch_all(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    rows
+}
+
+#[tokio::test]
+async fn owner_purge_returns_202_and_emits_event_once() {
+    let fx = fixture().await;
+    add_settings(&fx.db, fx.a, "notes", None).await;
+    turn_off(&fx).await;
+
+    let answer = delete_data(&fx.server, "alice", None).await;
+
+    assert_eq!(answer.status, StatusCode::ACCEPTED, "{}", answer.body);
+    run_jobs(&fx.db, &fx.server).await;
+    let jobs = purge_jobs(&fx.db).await;
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(answer.field("job"), format!("stube:core:job:{}", jobs[0].0));
+    assert_eq!(jobs[0].1, "succeeded");
+    assert_eq!(rows(&fx.db, fx.a).await, EMPTY);
+    assert_eq!(settings(&fx.db, fx.a).await, []);
+    assert_eq!(rows(&fx.db, fx.b).await, UNTOUCHED);
+    assert_eq!(
+        purged_events(&fx.db).await,
+        [(
+            fx.a.uuid(),
+            format!("stube:core:household:{}", fx.a.uuid()),
+            "notes".to_owned()
+        )]
+    );
+}
+
+#[tokio::test]
+async fn purge_while_enabled_is_conflict() {
+    let fx = fixture().await;
+
+    let answer = delete_data(&fx.server, "alice", None).await;
+
+    assert_eq!(answer.status, StatusCode::CONFLICT, "{}", answer.body);
+    assert_eq!(answer.field("type"), "urn:stube:problem:conflict");
+    assert_eq!(purge_jobs(&fx.db).await, []);
+    assert_eq!(rows(&fx.db, fx.a).await, UNTOUCHED);
+    let unknown = send(
+        &fx.server,
+        Method::DELETE,
+        "/api/v1/household/modules/nonexistent/data",
+        "alice",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND, "{}", unknown.body);
+}
+
+#[tokio::test]
+async fn admin_purge_is_forbidden() {
+    let fx = fixture().await;
+    turn_off(&fx).await;
+
+    for token in ["carol", "bob"] {
+        let answer = delete_data(&fx.server, token, None).await;
+
+        assert_eq!(answer.status, StatusCode::FORBIDDEN, "{}", answer.body);
+        assert_eq!(answer.field("type"), "urn:stube:problem:forbidden");
+    }
+    assert_eq!(purge_jobs(&fx.db).await, []);
+    assert_eq!(rows(&fx.db, fx.a).await, UNTOUCHED);
+}
+
+#[tokio::test]
+async fn idempotent_retry_returns_same_job() {
+    let fx = fixture().await;
+    turn_off(&fx).await;
+    let first = delete_data(&fx.server, "alice", Some("purge-1")).await;
+    assert_eq!(first.status, StatusCode::ACCEPTED, "{}", first.body);
+    // A finished job no longer deduplicates, so only the key can answer the retry.
+    run_jobs(&fx.db, &fx.server).await;
+
+    let retry = delete_data(&fx.server, "alice", Some("purge-1")).await;
+
+    assert_eq!(retry.status, StatusCode::ACCEPTED, "{}", retry.body);
+    assert_eq!(retry.field("job"), first.field("job"));
+    assert_eq!(purge_jobs(&fx.db).await.len(), 1);
+}
+
+#[tokio::test]
+async fn job_skips_module_enabled_before_it_runs() {
+    // Off only because the instance disables it.
+    let fx = fixture_with(false).await;
+    let answer = delete_data(&fx.server, "alice", None).await;
+    assert_eq!(answer.status, StatusCode::ACCEPTED, "{}", answer.body);
+    // The operator enables it again and members write notes before the job runs.
+    let restarted = server(&fx.db, fx.tokens.clone(), true);
+    add_notes(&fx.db, fx.a).await;
+
+    run_jobs(&fx.db, &restarted).await;
+
+    assert_eq!(rows(&fx.db, fx.a).await, [0, 2, 4, 2]);
+    assert_eq!(purged_events(&fx.db).await, []);
+    assert_eq!(purge_jobs(&fx.db).await[0].1, "succeeded");
+}
+
+#[tokio::test]
+async fn purge_job_cannot_be_retried_by_job_managers() {
+    let fx = fixture().await;
+    turn_off(&fx).await;
+    delete_data(&fx.server, "alice", None).await;
+    let id = purge_jobs(&fx.db).await[0].0;
+    let mut tx = fx.db.instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.jobs SET state = 'dead', finished_at = now() WHERE id = $1")
+        .bind(id)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    for (path, token) in [
+        (format!("/api/v1/jobs/{id}/retry"), "carol"),
+        (format!("/api/v1/admin/jobs/{id}/retry"), "instance-admin"),
+    ] {
+        let answer = send(&fx.server, Method::POST, &path, token, None, None).await;
+
+        assert_eq!(answer.status, StatusCode::CONFLICT, "{}", answer.body);
+    }
+    assert_eq!(purge_jobs(&fx.db).await, [(id, "dead".to_owned())]);
 }

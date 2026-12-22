@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 
+use crate::contributions::{Contribution, Contributions};
 use crate::module::{Capability, MODULE_CONTRACT_VERSION};
 use crate::{Manifest, Module};
 
@@ -349,6 +350,21 @@ impl Registry {
     #[must_use]
     pub fn manifests(&self) -> Vec<Manifest> {
         self.modules.iter().map(|(m, _)| m.clone()).collect()
+    }
+
+    /// Whether the compiled-in module `id` contributes a `T`, also when the instance
+    /// disables it and [`contributions::collect`](crate::contributions::collect) leaves
+    /// it out. A module whose `contribute` fails counts as contributing one.
+    #[must_use]
+    pub fn contributes<T: Contribution>(&self, id: &str) -> bool {
+        self.modules
+            .iter()
+            .find(|(manifest, _)| manifest.id == id)
+            .is_some_and(|(manifest, module)| {
+                let mut contributions = Contributions::new(manifest.id);
+                module.contribute(&mut contributions).is_err()
+                    || contributions.get::<T>().next().is_some()
+            })
     }
 }
 
