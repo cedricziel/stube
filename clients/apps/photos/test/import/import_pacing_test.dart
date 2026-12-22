@@ -212,4 +212,37 @@ void main() {
       reason: 'nothing is asked of the server once the person cancelled',
     );
   });
+
+  test('the_end_of_the_session_stops_the_wait_for_the_server', () async {
+    var refusedOnce = false;
+    c.wire.reply = (r, nth) {
+      if (refusedOnce || r.method != 'POST' || r.path != '/api/v1/uploads') {
+        return null;
+      }
+      refusedOnce = true;
+      return refusal();
+    };
+    var sleeps = 0;
+    clock.onSleep = () {
+      sleeps++;
+      // What the session's teardown does first: the engine stops watching.
+      c.engine.stopWatching();
+    };
+
+    await c.share();
+    await c.engine.whenIdle();
+
+    expect(
+      sleeps,
+      1,
+      reason: 'the wait is left at its next look, not waited out',
+    );
+    expect(
+      c.wire.log.where(
+        (r) => r.method == 'POST' && r.path == '/api/v1/uploads',
+      ),
+      hasLength(1),
+      reason: 'nothing is asked of the server after the session ended',
+    );
+  });
 }

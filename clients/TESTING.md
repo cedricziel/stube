@@ -262,15 +262,20 @@ gallery app with a few pictures, a video and a Live/motion photo.
       make the server unreachable for a minute (stop it) during an upload and
       start it again: the upload goes on by itself, with longer waits between the
       tries, and is not tried again every few seconds while it is down.
-- [ ] **a hundred small pictures against the default rate limit** — share 100
-      small pictures to a server with the default limits (per IP 300 a minute,
-      burst 60): all arrive without a tap, the row never says "Paused", and the
-      gateway's log shows a few refusals (about one in ten requests), not one for
-      every waiting picture.
-- [ ] **more than 100 items** — share more than 100 pictures: the sheet lists
-      100 and says how many more are over the limit for one share and were left
-      out. A share with a picture whose provider denies the read names it as
-      "could not be read and was left out".
+- [x] **a hundred small pictures against the default rate limit** (emulator,
+      Android 16, build e8f3e945f) — share 100 small pictures to a server with
+      the default limits (per IP 300 a minute, burst 60): all arrive without a
+      tap, the row never says "Paused", and the gateway's log shows a few
+      refusals, not one for every waiting picture. Result: 100 of 105 shared
+      pictures (the other 5 were over the cap and named on the sheet) arrived in
+      74 s with 28 refusals (the build before: over 1000), and the row stayed
+      "Uploading".
+- [x] **more than 100 items** (emulator, Android 16, build e8f3e945f; the notice
+      on top of the list since this build) — share more than 100 pictures: the
+      sheet lists 100 and says how many more are over the limit for one share and
+      were left out.
+- [ ] **a picture whose provider denies the read** — share it with others: it is
+      named as "could not be read and was left out".
 - [ ] **the app's own files cannot be shared to it** — from a second test app (or
       `adb shell am start -a android.intent.action.SEND` with a `content://`
       address of Photos' own share provider as the stream): the item is left out

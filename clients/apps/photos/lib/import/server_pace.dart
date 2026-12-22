@@ -67,7 +67,10 @@ final class ServerPace {
   void refused(Duration? retryAfter, {bool answered = true}) {
     _refusals++;
     _streak++;
-    final grown = floor * pow(2, _streak - 1).toInt();
+    // The exponent stops where the floor has reached its cap: a longer run of refusals must not
+    // overflow the multiplication into a zero or negative wait.
+    final doublings = min(_streak - 1, 16);
+    final grown = floor * (1 << doublings);
     final floorNow = grown > floorCap ? floorCap : grown;
     var wait = retryAfter != null && retryAfter > floorNow
         ? retryAfter

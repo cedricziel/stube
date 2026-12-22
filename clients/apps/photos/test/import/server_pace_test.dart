@@ -37,6 +37,18 @@ void main() {
       expect(waits, [2, 4, 8, 16, 30, 30, 30]);
     });
 
+    test('stays_at_the_cap_through_a_hundred_refusals_in_a_row', () async {
+      final waits = <int>{};
+      for (var i = 0; i < 100; i++) {
+        pace.refused(null);
+        waits.add(pace.remaining.inSeconds);
+        await clock.sleep(pace.remaining);
+      }
+
+      expect(waits.last, 30);
+      expect(waits.every((w) => w >= 2 && w <= 30), isTrue, reason: '$waits');
+    });
+
     test(
       'starts_from_the_floor_again_once_the_server_takes_a_request',
       () async {

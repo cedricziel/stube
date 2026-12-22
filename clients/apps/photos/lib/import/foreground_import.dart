@@ -286,10 +286,10 @@ final class ForegroundImport {
   // The reasons of the queue's send block that the phone's network clears by itself.
   static const _networkReasons = {'offline', 'waiting_for_wifi', 'roaming'};
 
-  // Steps the watch resumes a run for what the queue holds no wait for (the server could not be
-  // asked), and how long the first wait between them is (it doubles, to [_softCap] times it).
-  static const _softTries = 8;
-  static const _softCap = 60;
+  // How long the wait between two resumes of a run that got nowhere is: the network watch's period
+  // doubling, to [_softCap] times it (a minute at the default 5 s), for as long as the server is
+  // not there.
+  static const _softCap = 12;
 
   Timer? _networkWatch;
   bool _watching = false;
@@ -302,10 +302,13 @@ final class ForegroundImport {
   //   batch goes on when the block is gone;
   // - the batch may send and an item was parked with a wait (a lost connection, a busy server):
   //   it goes on when that wait is over, never before;
-  // - the batch may send and an item has work no wait explains (a lookup that could not be made):
-  //   it goes on after a wait that doubles, a few times, then the person decides;
-  // - anything else (held items, the session, the household, storage, a failure that asking again
-  //   does not mend) waits for the person and is not looked at again until the next pause.
+  // - the batch may send and an item has work no wait explains (a lookup that could not be made,
+  //   a landing folder the server could not be asked about): it goes on after a wait that
+  //   doubles up to a minute, for as long as that is all that is wrong; a wait that is over but
+  //   whose run stopped before reaching the item is treated the same;
+  // - anything else (a batch held for the person, held items, the session, the household,
+  //   storage, a failure that asking again does not mend) waits for the person and is not looked
+  //   at again until the next pause.
   // One look at a time; the timer ends with the last run it watches, the sign-out and the queue
   // (a queue that cannot be read).
   Future<void> _watchWaits() async {
@@ -351,8 +354,15 @@ final class ForegroundImport {
   // Whether the paused [run], which the queue lets send, goes on without the person: it is
   // resumed when its time has come, and true says it is still to be looked at.
   Future<bool> _goesOn(_Run run) async {
+    // A batch held for the person (a shared landing folder, a folder it may not read) is not
+    // looked at: the queue's send block does not report a hold, so it is read here. Only the
+    // hold of a server that could not be asked (`folder_unknown`) is a wait that ends by itself.
+    final owner = await queue.batch(run.batchId);
+    if (owner == null) return false;
+    final unreachable = owner.state == 'held';
+    if (unreachable && owner.reason != 'folder_unknown') return false;
     DateTime? due;
-    var unexplained = false;
+    var unexplained = unreachable;
     for (final item in await queue.items(run.batchId)) {
       if (!_wanted(item.state)) continue;
       final reason = item.reason ?? '';
@@ -368,16 +378,16 @@ final class ForegroundImport {
         if (due == null || when.isBefore(due)) due = when;
       }
     }
-    if (due != null && !_now().toUtc().isBefore(due)) {
-      _requeue(run);
-      return true;
-    }
-    if (due != null) return true;
-    if (!unexplained) return false;
+    if (!unexplained && due == null) return false;
+    // A wait that is not over yet is waited out; one that is over, or none at all, is the watch's
+    // to act on, however often it was resumed: the time of an item stays in the past while the
+    // run stops before it (a held folder, a lookup that fails), so every resume that gets
+    // nowhere makes the next wait longer, and a resume that settled something starts it over.
+    if (!unexplained && _now().toUtc().isBefore(due!)) return true;
     if (run.settled > run.softSettled) run.softTries = 0;
-    if (run.softTries >= _softTries) return false;
     if (_elapsed.elapsed >= run.softAt) {
-      final wait = networkRetryEvery * min(1 << run.softTries, _softCap);
+      final wait =
+          networkRetryEvery * min(1 << min(run.softTries, 16), _softCap);
       run.softTries++;
       run.softSettled = run.settled;
       run.softAt = _elapsed.elapsed + wait;
@@ -756,8 +766,10 @@ final class ForegroundImport {
   // and the run stays what it was (sending), for there is nothing for the person to do. False when
   // the run was stopped while it waited.
   Future<bool> _holdForServer(_Run run) async {
-    final waited = await pace!.waitOut(() => !_bound || run.token.isCancelled);
-    return waited && await _live(run);
+    final waited = await pace!.waitOut(
+      () => _disposed || !_bound || run.token.isCancelled,
+    );
+    return waited && !_disposed && await _live(run);
   }
 
   // [_execute], and again for as long as the server turns it away for its pace: the pace's wait is

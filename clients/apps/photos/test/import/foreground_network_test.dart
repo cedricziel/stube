@@ -213,7 +213,7 @@ void main() {
     });
 
     test(
-      'a_server_that_stays_down_is_given_up_on_until_the_person_acts',
+      'a_server_that_stays_down_is_asked_again_slowly_for_as_long_as_it_is',
       () async {
         h = await Harness.open(
           refreshConditions: () async => reads++,
@@ -226,17 +226,85 @@ void main() {
 
         await h.engine.submit(await h.stage());
         await h.engine.whenIdle();
-        await Future<void>.delayed(const Duration(milliseconds: 2500));
-        final asked = h.rig.plannerServer.lookups.length;
-        await Future<void>.delayed(const Duration(milliseconds: 300));
+        await Future<void>.delayed(const Duration(milliseconds: 700));
+        final first = h.rig.plannerServer.lookups.length;
+        await Future<void>.delayed(const Duration(milliseconds: 700));
+        final second = h.rig.plannerServer.lookups.length;
 
-        expect(h.rig.plannerServer.lookups.length, asked, reason: 'it stopped');
-        expect(h.events.last.phase, ImportPhase.paused);
+        expect(
+          second,
+          greaterThan(first + 2),
+          reason: 'it does not give up after a few tries',
+        );
+        expect(second, lessThan(60), reason: 'but never asks at every tick');
 
         h.rig.plannerServer.lookupDown = false;
-        await h.engine.resume(h.events.last.batchId);
+        await until(() => h.events.last.phase == ImportPhase.done);
+        expect(h.server.uploadCount, 1, reason: 'with no Resume');
+      },
+    );
+
+    test('a_wait_that_is_over_is_not_resumed_at_every_tick_when_the_run_gets_nowhere', () async {
+      await open();
+      h.rig.now = wifi();
+      h.server.loseResponse = creation;
+      await h.engine.submit(await h.stage());
+      await h.engine.whenIdle();
+      expect(h.events.last.pausedFor, 'network');
+
+      // The item's wait is over, but the run stops before it reaches the item.
+      int resumes() =>
+          h.events.where((e) => e.phase == ImportPhase.queued).length;
+      final before = resumes();
+      h.rig.landingFiles.linksFail.add('stube:files:folder:0');
+      h.rig.clock = h.rig.clock.add(const Duration(hours: 1));
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+
+      final again = resumes() - before;
+      expect(again, greaterThan(0), reason: 'it is asked again');
+      expect(
+        again,
+        lessThan(8),
+        reason: 'with a growing wait, not at every 30 ms tick',
+      );
+
+      h.server.loseResponse = null;
+      h.rig.landingFiles.linksFail.clear();
+      await until(() => h.events.last.phase == ImportPhase.done);
+    });
+
+    test('a_batch_held_for_the_person_is_not_resumed_by_the_watch', () async {
+      await open();
+      h.rig.now = wifi();
+      h.rig.landingFiles.shares['stube:files:folder:0'] = 1;
+
+      await h.engine.submit(await h.stage());
+      await h.engine.whenIdle();
+      expect(h.events.last.pausedFor, 'folder_shared');
+      final asked = h.rig.landingFiles.calls;
+      final read = reads;
+
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+
+      expect(h.rig.landingFiles.calls, asked, reason: 'nothing is asked again');
+      expect(reads, read, reason: 'nothing is watched for it');
+      expect(h.events.last.phase, ImportPhase.paused);
+    });
+
+    test(
+      'a_folder_the_server_could_not_be_asked_about_is_asked_again',
+      () async {
+        await open();
+        h.rig.now = wifi();
+        h.rig.landingFiles.linksFail.add('stube:files:folder:0');
+
+        await h.engine.submit(await h.stage());
         await h.engine.whenIdle();
-        expect(h.events.last.phase, ImportPhase.done, reason: 'the person can');
+        expect(h.events.last.pausedFor, 'folder_unknown');
+
+        h.rig.landingFiles.linksFail.clear();
+        await until(() => h.events.last.phase == ImportPhase.done);
+        expect(h.server.uploadCount, 1, reason: 'with no Resume');
       },
     );
 
