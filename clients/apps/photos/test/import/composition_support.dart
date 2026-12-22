@@ -153,6 +153,7 @@ Future<(AccountSession, Directory)> compSession(
   String token = compToken,
   Duration lockTimeout = const Duration(seconds: 40),
   Duration expiresIn = const Duration(hours: 1),
+  Map<String, ModuleInfo> modules = const {},
 }) async {
   final dir = await Directory.systemTemp.createTemp('composition');
   final origin = Uri.parse(originText);
@@ -184,7 +185,7 @@ Future<(AccountSession, Directory)> compSession(
     ),
     server: Server(
       origin: origin,
-      info: ServerInfo(name: 'Home', version: '1', modules: const {}),
+      info: ServerInfo(name: 'Home', version: '1', modules: modules),
     ),
     tokens: tokens,
   );

@@ -77,8 +77,8 @@ String shareFailureWords({required bool confirmed}) => confirmed
 /// say nothing was sent and to share again. Anything else that closes the import ends the share at
 /// once, as before.
 ///
-/// The flow is not armed unless the app is given a bridge: the shipped app has
-/// none, so nothing here runs and nothing advertises the app as a share target.
+/// The flow is not armed unless the app is given a bridge: on Android the app is given one
+/// (`shareImportFor`), elsewhere nothing here runs.
 final class ShareFlow {
   /// A flow over [bridge], asking [host] for what the app knows.
   ShareFlow({
