@@ -251,9 +251,11 @@ final class ShareFlow {
         );
       }
       await Future<void>.delayed(holdEvery);
-      // A poll or a share that came meanwhile takes the share again from the platform.
-      if (_again) return;
+      // The share was taken for this session and binding: once they are not the shown ones it is
+      // ended, whatever else was polled meanwhile (an account switch polls). Only then does a
+      // poll or a share that came meanwhile take over: it is taken again from the platform.
       if (!_holds(session, pinned)) return _moved(share);
+      if (_again) return;
       opening = await session.tryOpen();
     }
     if (!_holds(session, pinned)) return _moved(share);

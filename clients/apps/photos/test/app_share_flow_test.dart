@@ -605,6 +605,107 @@ void main() {
       },
     );
 
+    Future<void> switchToBea(WidgetTester tester) async {
+      await tester.tap(find.byTooltip('Account'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Bea on $_secondServer'));
+      await until(
+        tester,
+        () => find.text('Library for Bea').evaluate().isNotEmpty,
+        'the other account to show',
+      );
+    }
+
+    const changed = 'The account changed, so the shared items were not added.';
+
+    testWidgets(
+      'a share waiting for one account is ended, not offered to the account the app switches to',
+      (tester) async {
+        await arrange(tester);
+        await start(tester, armed: setup(holdRetries: 40));
+        await otherOwns(tester);
+
+        arrive(2);
+        await until(
+          tester,
+          () => find.text(waiting).evaluate().isNotEmpty,
+          'the share to be waiting',
+        );
+        await switchToBea(tester);
+        await until(
+          tester,
+          () => bridge.log.contains('finish'),
+          'the share to be ended',
+        );
+        await until(
+          tester,
+          () => find.text(changed).evaluate().isNotEmpty,
+          'the account-changed words',
+          timeout: const Duration(seconds: 20),
+        );
+        await elapse(tester);
+
+        expect(bridge.log.where((c) => c == 'finish'), hasLength(1));
+        expect(confirm, findsNothing, reason: 'no sheet opens for Bea');
+        expect(bridge.log, isNot(contains('markEligible')));
+        expect(bridge.providerCalls, 0);
+        expect(queueOf(bea).existsSync(), isFalse);
+        expect(stagingOf(bea).existsSync(), isFalse);
+        expect(sent(), isEmpty);
+      },
+    );
+
+    testWidgets(
+      'a new share that arrives while the account switches is taken for the new account',
+      (tester) async {
+        await arrange(tester);
+        await start(tester, armed: setup(holdRetries: 40));
+        await otherOwns(tester);
+
+        arrive(2);
+        await until(
+          tester,
+          () => find.text(waiting).evaluate().isNotEmpty,
+          'the share to be waiting',
+        );
+        // The platform now holds a newer share behind the old one: finishing the old one hands
+        // it over. (The fake does not check ids on finish; the real intake does.)
+        bridge
+          ..items = 1
+          ..declared[0] = 40
+          ..waiting.add(const NativeShare(shareId: 2, itemCount: 1));
+        bridge.controller.add(
+          const ShareArrived(NativeShare(shareId: 2, itemCount: 1)),
+        );
+        await switchToBea(tester);
+        await until(
+          tester,
+          () => confirm.evaluate().isNotEmpty,
+          'the sheet for the newer share',
+          timeout: const Duration(seconds: 20),
+        );
+
+        await until(
+          tester,
+          () => find.text(changed).evaluate().isNotEmpty,
+          'the old share to be ended with the account-changed words',
+          timeout: const Duration(seconds: 20),
+        );
+
+        // The old share (ended as moved) and the new one (finished by its own staging).
+        expect(bridge.log.where((c) => c == 'finish'), hasLength(2));
+        expect(find.text('IMG_0.jpg'), findsOneWidget);
+        expect(
+          find.text('IMG_1.jpg'),
+          findsNothing,
+          reason: 'the old share is gone',
+        );
+        expect(queueOf(bea).existsSync(), isTrue);
+        expect(queueOf(alex).existsSync(), isFalse);
+        expect(queues.single.scope, scopeOf(bea));
+      },
+    );
+
     testWidgets(
       'a share the other engine never lets go of is ended with words, once',
       (tester) async {
