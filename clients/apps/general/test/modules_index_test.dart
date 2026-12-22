@@ -614,6 +614,7 @@ void main() {
       String serverName = 'Home',
       Uri? origin,
       ModuleBrowserLauncher? launch,
+      String path = '',
       bool dark = false,
       double textScale = 1,
       Size size = const Size(390, 844),
@@ -631,6 +632,7 @@ void main() {
           ),
           home: Scaffold(
             body: ModuleBrowserLanding(
+              path: path,
               module: module ?? _module('files', name: 'Files'),
               serverName: serverName,
               serverOrigin: origin ?? _origin,
@@ -640,6 +642,22 @@ void main() {
         ),
       );
     }
+
+    testWidgets('a_late_failure_never_marks_a_newer_link', (tester) async {
+      final first = Completer<bool>();
+      Future<bool> launch(Uri url) => first.future;
+      await pumpLanding(tester, launch: launch, path: '/album/a');
+      await tester.tap(find.text('Open in browser'));
+      await tester.pump();
+      await pumpLanding(tester, launch: launch, path: '/album/b');
+      first.complete(false);
+      await tester.pumpAndSettle();
+      expect(find.textContaining("couldn't be opened"), findsNothing);
+      expect(
+        tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+        isNotNull,
+      );
+    });
 
     testWidgets('landing_shows_module_server_and_primary_open', (tester) async {
       await pumpLanding(

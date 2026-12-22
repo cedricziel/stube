@@ -267,6 +267,17 @@ class OwnerAlbumContentsClient {
   /// Reads the name, description, photo order and revision together before the owner edits an album.
   Future<({String title, String description, String sort, int revision})>
   albumDetails(String albumId) async {
+    final album = await ownedAlbum(albumId);
+    return (
+      title: album.title,
+      description: album.description,
+      sort: album.sort,
+      revision: album.revision,
+    );
+  }
+
+  /// Reads one album the account owns.
+  Future<PhotosAlbum> ownedAlbum(String albumId) async {
     final id = _localId(albumId, 'album');
     await _prepareRequest();
     final api = PhotosApi(_client(transport: _guardedTransport(isCurrent)));
@@ -275,12 +286,7 @@ class OwnerAlbumContentsClient {
     if (album.id != 'stube:photos:album:$id' || album.role != 'owner') {
       throw StateError('Expected the requested owned album');
     }
-    return (
-      title: album.title,
-      description: album.description,
-      sort: album.sort,
-      revision: album.revision,
-    );
+    return album;
   }
 
   /// Creates an owned album and returns the verified global ID for adding photos.

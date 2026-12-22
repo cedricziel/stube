@@ -20,7 +20,8 @@ final class HubNativeContext implements host.NativeModuleContext {
     required this.showToast,
     required this.progressSink,
     required this.theme,
-  });
+    String path = '/',
+  }) : _route = host.ModuleRoute(path: path);
 
   @override
   final host.ModuleInfo module;
@@ -42,6 +43,8 @@ final class HubNativeContext implements host.NativeModuleContext {
 
   final _disposed = Completer<void>();
   final _themes = StreamController<host.ThemeState>.broadcast();
+  final _routes = StreamController<host.ModuleRoute>.broadcast();
+  host.ModuleRoute _route;
 
   /// Builds the session a module sees from what `GET /api/v1/me/session` reported.
   static host.SessionInfo sessionFrom(
@@ -68,11 +71,18 @@ final class HubNativeContext implements host.NativeModuleContext {
     _themes.add(theme);
   }
 
+  /// Asks the module to show [path], also when it is the path it showed last.
+  void openRoute(String path) {
+    if (ended) return;
+    _routes.add(_route = host.ModuleRoute(path: path));
+  }
+
   /// Ends the mount: `disposed` completes and nothing more is delivered.
   void end() {
     if (ended) return;
     _disposed.complete();
     unawaited(_themes.close());
+    unawaited(_routes.close());
     progressSink?.close();
   }
 
@@ -123,10 +133,10 @@ final class HubNativeContext implements host.NativeModuleContext {
   host.WindowHandle get window => _Window(module.id);
 
   @override
-  host.ModuleRoute get route => const host.ModuleRoute(path: '/');
+  host.ModuleRoute get route => _route;
 
   @override
-  Stream<host.ModuleRoute> get routeChanges => const Stream.empty();
+  Stream<host.ModuleRoute> get routeChanges => _routes.stream;
 
   @override
   void navigate(String path, {bool replace = false}) =>

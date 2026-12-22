@@ -27,12 +27,16 @@ class OpenLinkPage extends StatefulWidget {
     required this.hostsFiles,
     required this.open,
     required this.appNameForAddress,
+    this.hostsAlbums = false,
     this.sharedText,
     super.key,
   });
 
   /// Whether this household can open Files object links in Hub.
   final bool hostsFiles;
+
+  /// Whether this household can open Photos album links in Hub.
+  final bool hostsAlbums;
 
   /// The enabled tab matching this exact address on the signed-in server.
   final String? Function(String text) appNameForAddress;
@@ -139,6 +143,10 @@ class _OpenLinkPageState extends State<OpenLinkPage> with AddressSharing {
     final address = addressInMessage(_link.text);
     if (address == null) return null;
     if (widget.appNameForAddress(address) != null) return address;
+    if (widget.hostsAlbums &&
+        photosAlbumPath(address, widget.serverOrigin) != null) {
+      return address;
+    }
     if (!widget.hostsFiles) return null;
     final (file, _) = FilesLink.parse(address, widget.serverOrigin);
     return file == null ? null : address;
@@ -200,9 +208,12 @@ class _OpenLinkPageState extends State<OpenLinkPage> with AddressSharing {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final text = Theme.of(context).textTheme;
     final error = _error;
-    final accepted = widget.hostsFiles
-        ? 'an address from Modules or a Files link'
-        : 'an address from Modules';
+    final accepted = switch ((widget.hostsFiles, widget.hostsAlbums)) {
+      (true, true) => 'an address from Modules, a Files link or an album link',
+      (true, false) => 'an address from Modules or a Files link',
+      (false, true) => 'an address from Modules or an album link',
+      (false, false) => 'an address from Modules',
+    };
     return StubeActionPage(
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

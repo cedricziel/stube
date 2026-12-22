@@ -113,6 +113,7 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _read.addListener(_bindSearch);
+    _routes = widget.ctx.routeChanges.listen(_openRoute);
     unawaited(
       widget.ctx.disposed.then((_) {
         _ended = true;
@@ -123,7 +124,18 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
     scheduleMicrotask(() {
       if (!mounted || _ended) return;
       setState(() => _armed = true);
+      _openRoute(widget.ctx.route);
     });
+  }
+
+  /// Shows the album a link names; any other path leaves the Library as it is.
+  void _openRoute(ModuleRoute route) {
+    const album = '/album/';
+    if (!_armed || !_live || !route.path.startsWith(album)) return;
+    final open = _route;
+    _route = null;
+    if (open != null && open.isActive) open.navigator?.removeRoute(open);
+    unawaited(_openAlbums(route.path.substring(album.length)));
   }
 
   @override
@@ -227,6 +239,7 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
   final _confirmed = StreamController<void>.broadcast();
   PhotosSearchOffer? _offer;
   Route<void>? _route;
+  late final StreamSubscription<ModuleRoute> _routes;
   late final _identity = DiscoveryIdentity(
     origin: _session.server.origin,
     accountKey: _session.record.accountKey,
@@ -271,7 +284,7 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
 
   DateTime? _albumRetryAfter;
 
-  Future<void> _openAlbums() async {
+  Future<void> _openAlbums([String? albumId]) async {
     if (!_live || _route != null) return;
     final session = _session;
     late final Route<void> route;
@@ -287,6 +300,7 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
           child: SingleChildScrollView(
             child: OwnerAlbumsSection(
               loadOnOpen: true,
+              openAlbumId: albumId,
               session: session,
               httpClient: _module.httpClient,
               isSessionActive: active,
@@ -307,7 +321,7 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
     );
     _route = route;
     await Navigator.of(context).push(route);
-    _route = null;
+    if (identical(_route, route)) _route = null;
   }
 
   Future<void> _openSearch({bool focusQuery = false}) async {
@@ -344,7 +358,7 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
     );
     _route = route;
     await Navigator.of(context).push(route);
-    _route = null;
+    if (identical(_route, route)) _route = null;
   }
 
   void _endLibraryRoutes() {
@@ -362,6 +376,7 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    unawaited(_routes.cancel());
     _endLibraryRoutes();
     _read.dispose();
     _gate.dispose();

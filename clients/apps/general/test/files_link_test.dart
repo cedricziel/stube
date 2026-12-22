@@ -64,6 +64,36 @@ void main() {
     });
   });
 
+  test('album_link_path', () {
+    const album = 'stube:photos:album:$uuid';
+    const base = 'https://home.example.org/app/photos/album';
+    // The address bar of the web app says `albums`.
+    expect(
+      photosAlbumPath('${base}s/stube%3Aphotos%3Aalbum%3A$uuid', origin),
+      '/album/$album',
+    );
+    for (final text in [
+      '$base/$album',
+      '$base/stube%3Aphotos%3Aalbum%3A$uuid/',
+    ]) {
+      expect(photosAlbumPath(text, origin), '/album/$album', reason: text);
+    }
+    for (final text in [
+      'https://other.example.org/app/photos/album/$album',
+      'http://home.example.org/app/photos/album/$album',
+      'https://me@home.example.org/app/photos/album/$album',
+      '$base/$album?x=1',
+      '$base/$album#x',
+      '$base/$album/x',
+      '$base/$uuid',
+      '$base/stube:photos:asset:$uuid',
+      '$base/..%2F$album',
+      'https://home.example.org/app/files/album/$album',
+    ]) {
+      expect(photosAlbumPath(text, origin), isNull, reason: text);
+    }
+  });
+
   group('a link that is not opened', () {
     final cases = <String, (String, FilesLinkRefusal)>{
       'nothing': ('  ', FilesLinkRefusal.empty),
