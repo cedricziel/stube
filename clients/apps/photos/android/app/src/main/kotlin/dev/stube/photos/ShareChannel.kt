@@ -105,27 +105,38 @@ class ShareChannel(
         val permit = holder.permitOf(id) ?: return ChannelReply.Error("not_eligible")
         val share = holder.active?.takeIf { it.id == id } ?: return ChannelReply.Error("not_active")
         val items = ArrayList<Map<String, Any?>>()
-        for (item in share.parsed.items) {
+        // The items to copy and the ones left out by their declared type, in the order of the share:
+        // the person is told what was left out, by name.
+        val all = (share.parsed.items.map { it to false } + share.parsed.unsupported.map { it to true })
+            .sortedBy { it.first.index }
+        for ((item, unsupported) in all) {
             // Asked before every query and again once it returns: a share that was cancelled or
             // finished meanwhile is asked nothing more, and what a held query said is dropped.
             if (!live(id, permit)) return ChannelReply.Error("cancelled")
-            val uri = permit.uriFor(id, item.index) ?: return ChannelReply.Error("not_eligible")
+            val uri = (if (unsupported) permit.unsupportedUriFor(id, item.index) else permit.uriFor(id, item.index))
+                ?: return ChannelReply.Error("not_eligible")
             val meta = when (val read = readMetadata(permit, uri)) {
                 is Read.Meta -> read.value
                 Read.Cancelled -> return ChannelReply.Error("cancelled")
                 Read.Busy -> return ChannelReply.Error("busy")
             }
             if (!live(id, permit)) return ChannelReply.Error("cancelled")
-            // A mixed selection declared no type of its own: the provider's says what this item is,
-            // and an item that is not a picture or a video is left out of what the app is told.
+            // A mixed selection declared no type of its own: the provider's says what this item is.
             val type = if (item.type == ShareIntake.UNDECIDED) ShareIntake.mediaTypeOf(meta?.mediaType) else item.type
-            if (type == null) continue
+            // Left out: what the sender or the provider says is not a picture or a video ("not_media"),
+            // or what the provider will not say anything about ("type_unknown": nothing is claimed).
+            val leftOut = when {
+                unsupported -> "not_media"
+                type != null -> null
+                meta?.mediaType.isNullOrBlank() -> "type_unknown"
+                else -> "not_media"
+            }
             items += mapOf(
                 "index" to item.index,
                 "displayName" to ShareIntake.sanitizedName(meta?.displayName),
-                "mediaType" to type,
+                "mediaType" to (type ?: if (unsupported) item.type else meta?.mediaType ?: ""),
                 "size" to (meta?.size?.takeIf { it >= 0 } ?: -1L),
-            )
+            ) + (if (leftOut == null) emptyMap() else mapOf("leftOut" to leftOut))
         }
         return ChannelReply.Ok(items)
     }

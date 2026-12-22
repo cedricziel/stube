@@ -53,6 +53,56 @@ void main() {
     epoch: rig.queue.epoch,
   );
 
+  group('items the platform leaves out', () {
+    test(
+      'the_names_of_what_is_not_a_photo_or_video_reach_the_staged_outcome',
+      () async {
+        bridge
+          ..items = 4
+          ..active = const NativeShare(shareId: 1, itemCount: 4)
+          ..names[1] = 'report.pdf'
+          ..leftOut[1] = 'not_media'
+          ..names[3] = 'mystery'
+          ..leftOut[3] = 'type_unknown';
+
+        final out = await stage();
+
+        out as Staged;
+        expect(out.unsupported, ['report.pdf']);
+        expect(out.unidentified, [
+          'mystery',
+        ], reason: 'nothing is claimed of it');
+        expect(
+          [for (final i in out.result.staged) i.displayName],
+          ['IMG_0.jpg', 'IMG_2.jpg'],
+        );
+        expect(
+          [for (final c in bridge.copies) c.index],
+          [0, 2],
+          reason: 'an item left out is never asked for',
+        );
+      },
+    );
+
+    test(
+      'a_share_with_nothing_left_to_add_stages_nothing_and_names_what_it_left',
+      () async {
+        bridge
+          ..items = 1
+          ..active = const NativeShare(shareId: 1, itemCount: 1)
+          ..names[0] = 'report.pdf'
+          ..leftOut[0] = 'not_media';
+
+        final out = await stage();
+
+        out as Staged;
+        expect(out.result.staged, isEmpty);
+        expect(out.unsupported, ['report.pdf']);
+        expect(bridge.copies, isEmpty);
+      },
+    );
+  });
+
   group('the eligibility check comes first', () {
     for (final entry in {
       'no_account': view(accounts: const []),

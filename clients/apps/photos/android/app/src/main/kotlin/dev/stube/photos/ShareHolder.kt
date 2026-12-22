@@ -155,8 +155,14 @@ class EligibilityPermit internal constructor(
     val shareId: Long,
     items: List<IncomingMedia> = emptyList(),
     closer: java.util.concurrent.Executor = ShareClosers.default,
+    unsupported: List<IncomingMedia> = emptyList(),
 ) {
     private val uris: Map<Int, String> = items.associate { it.index to it.uri }
+    private val unsupportedUris: Map<Int, String> = unsupported.associate { it.index to it.uri }
+
+    /** The URI of an item left out by its type, to ask its name and nothing else; never to copy. */
+    fun unsupportedUriFor(forShare: Long, index: Int): String? =
+        if (forShare == shareId) unsupportedUris[index] else null
 
     /** What stops a copy of this share that is blocked in the provider. */
     val control = CopyControl(closer)
@@ -222,11 +228,11 @@ class ShareHolder(
      * [offer] that refuses it.
      */
     fun take(parsed: ParsedShare) {
-        parsed.items.forEach { grants.take(it.uri) }
+        (parsed.items + parsed.unsupported).forEach { grants.take(it.uri) }
     }
 
     private fun release(parsed: ParsedShare) {
-        parsed.items.forEach { grants.release(it.uri) }
+        (parsed.items + parsed.unsupported).forEach { grants.release(it.uri) }
     }
 
     /** Keeps [parsed] as the active share if there is none, else beside it; refuses it past the bound. */
@@ -254,7 +260,7 @@ class ShareHolder(
     @Synchronized
     fun markEligible(shareId: Long): EligibilityPermit? {
         if (current?.id != shareId || cancelled) return null
-        return permit ?: EligibilityPermit(shareId, current!!.parsed.items, closer).also { permit = it }
+        return permit ?: EligibilityPermit(shareId, current!!.parsed.items, closer, current!!.parsed.unsupported).also { permit = it }
     }
 
     /** The permit of the active share [shareId] if [markEligible] gave it, else none; never grants one. */

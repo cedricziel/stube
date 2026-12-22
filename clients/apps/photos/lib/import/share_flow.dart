@@ -300,8 +300,8 @@ final class ShareFlow {
         host.tell(
           'Earlier shared items are still waiting. Add or cancel them first.',
         );
-      case Staged(:final share):
-        await _decide(session, pinned, composition, share);
+      case Staged():
+        await _decide(session, pinned, composition, outcome);
     }
   }
 
@@ -309,8 +309,9 @@ final class ShareFlow {
     ImportSession session,
     ImportSessionStamp pinned,
     ImportComposition composition,
-    StagedShare staged,
+    Staged outcome,
   ) async {
+    final staged = outcome.share;
     final decision = ShareDecision(share: staged, engine: composition.engine);
     if (staged.result.staged.isEmpty) {
       await decision.dismiss();
@@ -342,6 +343,8 @@ final class ShareFlow {
             copied: item.size,
           ),
       ],
+      leftOut: outcome.unsupported,
+      unidentified: outcome.unidentified,
       overCap: staged.result.leftOut,
       networkAllowed:
           now != null &&

@@ -87,6 +87,12 @@ class ShareIntakeTest {
             ),
         )
         assertEquals(listOf(3), parsed.items.map { it.index })
+        // Kept to be named once the permit exists; never copied.
+        assertEquals(listOf(0, 1, 2), parsed.unsupported.map { it.index })
+        assertEquals(
+            listOf("application/pdf", "text/plain", "audio/mpeg"),
+            parsed.unsupported.map { it.type },
+        )
         assertEquals(
             listOf(0 to ItemRefusal.NotMedia, 1 to ItemRefusal.NotMedia, 2 to ItemRefusal.NotMedia),
             parsed.refused.map { it.index to it.reason },

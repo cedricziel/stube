@@ -327,10 +327,21 @@ sealed class StageOutcome {
 /// The share was eligible and went to staging.
 final class Staged extends StageOutcome {
   /// The staged share.
-  const Staged(this.share);
+  const Staged(
+    this.share, {
+    this.unsupported = const [],
+    this.unidentified = const [],
+  });
 
   /// What confirmation takes.
   final StagedShare share;
+
+  /// The names of the items that are not a photo or video and were left out.
+  final List<String> unsupported;
+
+  /// The names of the items the provider said nothing of the type of, left out without claiming
+  /// anything about them.
+  final List<String> unidentified;
 
   /// What staging did.
   ShareStaged get result => share.result;

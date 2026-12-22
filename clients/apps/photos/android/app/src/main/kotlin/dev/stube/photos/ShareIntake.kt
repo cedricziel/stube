@@ -42,6 +42,12 @@ data class ParsedShare(
     val refused: List<RefusedMedia>,
     val leftOut: Int,
     val refusal: ShareRefusal?,
+    /**
+     * The items whose declared type says they are not a picture or a video. They are never copied;
+     * they are kept so the person can be told, by name, that they were left out (the name is asked
+     * of the provider only once the permit exists).
+     */
+    val unsupported: List<IncomingMedia> = emptyList(),
 )
 
 object ShareIntake {
@@ -79,6 +85,7 @@ object ShareIntake {
         if (all.isEmpty()) return ParsedShare(emptyList(), emptyList(), 0, ShareRefusal.Empty)
 
         val items = ArrayList<IncomingMedia>()
+        val unsupported = ArrayList<IncomingMedia>()
         val refused = ArrayList<RefusedMedia>()
         val seen = HashSet<String>()
         var leftOut = 0
@@ -97,18 +104,19 @@ object ShareIntake {
             val type = mediaType(stream.type ?: intent.type)
             if (type is TypeCheck.Refused) {
                 refused += RefusedMedia(index, type.reason)
+                if (type.reason == ItemRefusal.NotMedia) unsupported += IncomingMedia(index, uri!!, type.declared)
             } else if (items.size >= maxItems) {
                 leftOut++
             } else {
                 items += IncomingMedia(index, uri!!, (type as TypeCheck.Media).type)
             }
         }
-        return ParsedShare(items, refused, leftOut, null)
+        return ParsedShare(items, refused, leftOut, null, unsupported)
     }
 
     private sealed class TypeCheck {
         class Media(val type: String) : TypeCheck()
-        class Refused(val reason: ItemRefusal) : TypeCheck()
+        class Refused(val reason: ItemRefusal, val declared: String = "") : TypeCheck()
     }
 
     private fun isContentUri(uri: String): Boolean {
@@ -126,7 +134,7 @@ object ShareIntake {
         val match = TYPE.matchEntire(type) ?: return TypeCheck.Refused(ItemRefusal.TypeUnknown)
         return when (match.groupValues[1]) {
             "image", "video" -> TypeCheck.Media(type)
-            else -> TypeCheck.Refused(ItemRefusal.NotMedia)
+            else -> TypeCheck.Refused(ItemRefusal.NotMedia, type)
         }
     }
 

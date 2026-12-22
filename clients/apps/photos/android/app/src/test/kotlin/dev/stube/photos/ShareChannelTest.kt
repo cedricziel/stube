@@ -187,8 +187,8 @@ class ShareChannelTest {
     }
 
     @Test
-    fun an_undecided_item_takes_the_providers_type_and_a_non_media_one_is_left_out() {
-        // A mixed selection declares `*/*`; the provider's own type is read after the permit.
+    fun an_undecided_item_takes_the_providers_type_and_a_non_media_one_is_named_as_left_out() {
+        // A mixed selection declares the wildcard; the provider's own type is read after the permit.
         channel.onIntent(send("content://p/0", "content://p/1", "content://p/2", "content://p/3", type = "*/*"))
         val id = (ok(channel.call("activeShare", emptyMap())) as Map<*, *>)["shareId"] as Long
         describer.meta["content://p/0"] = ItemMetadata("a.jpg", 10, "image/jpeg")
@@ -204,10 +204,44 @@ class ShareChannelTest {
             listOf(
                 mapOf("index" to 0, "displayName" to "a.jpg", "mediaType" to "image/jpeg", "size" to 10L),
                 mapOf("index" to 1, "displayName" to "b.mp4", "mediaType" to "video/mp4", "size" to 20L),
+                // The provider says it is a PDF: not a photo or video, and the person is told.
+                mapOf("index" to 2, "displayName" to "c.pdf", "mediaType" to "application/pdf", "size" to 30L, "leftOut" to "not_media"),
+                // The provider says nothing of its type: not claimed to be anything.
+                mapOf("index" to 3, "displayName" to "d.bin", "mediaType" to "", "size" to 40L, "leftOut" to "type_unknown"),
             ),
             items,
         )
         assertTrue("describe never opens the content", provider.opened.isEmpty())
+    }
+
+    @Test
+    fun an_item_declared_as_something_else_is_named_as_left_out_after_the_permit_and_never_copied() {
+        channel.onIntent(
+            IntentSnapshot(
+                ShareIntake.ACTION_SEND_MULTIPLE,
+                null,
+                listOf(IntentStream("content://p/0", "image/jpeg"), IntentStream("content://p/1", "application/pdf")),
+                emptyList(),
+            ),
+        )
+        val id = (ok(channel.call("activeShare", emptyMap())) as Map<*, *>)["shareId"] as Long
+        describer.meta["content://p/0"] = ItemMetadata("a.jpg", 10, "image/jpeg")
+        describer.meta["content://p/1"] = ItemMetadata("../c.pdf", 30, "application/pdf")
+        assertTrue("nothing is asked before the permit", describer.asked.isEmpty())
+        channel.call("markEligible", mapOf("shareId" to id))
+
+        val items = ok(channel.call("describe", mapOf("shareId" to id))) as List<*>
+
+        assertEquals(
+            listOf(
+                mapOf("index" to 0, "displayName" to "a.jpg", "mediaType" to "image/jpeg", "size" to 10L),
+                mapOf("index" to 1, "displayName" to "c.pdf", "mediaType" to "application/pdf", "size" to 30L, "leftOut" to "not_media"),
+            ),
+            items,
+        )
+        val copy = ok(channel.call("copyItem", copyArgs(id, 1))) as Map<*, *>
+        assertEquals("refused", copy["outcome"])
+        assertTrue("the item left out is never opened", provider.opened.isEmpty())
     }
 
     @Test

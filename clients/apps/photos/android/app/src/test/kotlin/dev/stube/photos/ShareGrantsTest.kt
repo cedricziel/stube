@@ -44,6 +44,25 @@ class ShareGrantsTest {
     }
 
     @Test
+    fun an_item_left_out_by_its_type_is_granted_too_so_it_can_be_named_and_is_given_back() {
+        val inner = Recording()
+        val holder = ShareHolder(grants = counted(inner))
+        val share = ParsedShare(
+            items = listOf(IncomingMedia(0, "content://p/0", "image/jpeg")),
+            refused = listOf(RefusedMedia(1, ItemRefusal.NotMedia)),
+            leftOut = 0,
+            refusal = null,
+            unsupported = listOf(IncomingMedia(1, "content://p/1", "application/pdf")),
+        )
+        val held = (holder.offer(share) as Offer.Active).share
+        holder.take(share)
+
+        assertEquals(listOf("content://p/0", "content://p/1"), inner.taken)
+        holder.finish(held.id)
+        assertEquals(listOf("content://p/0", "content://p/1"), inner.released)
+    }
+
+    @Test
     fun finishing_the_active_share_gives_its_grants_back_and_not_the_next_ones() {
         val inner = Recording()
         val holder = ShareHolder(grants = counted(inner))

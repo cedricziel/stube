@@ -1955,6 +1955,50 @@ void main() {
       });
     });
 
+    group('items that are not a photo or video', () {
+      testWidgets('the sheet says which were left out, apart from the cap', (
+        tester,
+      ) async {
+        await arrange(tester);
+        await start(tester, armed: setup());
+        bridge
+          ..names[1] = 'report.pdf'
+          ..leftOut[1] = 'not_media';
+
+        await openSheet(tester, items: 2);
+
+        expect(
+          find.text(
+            '1 item is not a photo or video and was left out: report.pdf',
+          ),
+          findsOneWidget,
+        );
+        expect(confirm, findsOneWidget);
+        expect(find.textContaining('over the limit'), findsNothing);
+      });
+
+      testWidgets(
+        'an item the provider says nothing of is not called a non-photo',
+        (tester) async {
+          await arrange(tester);
+          await start(tester, armed: setup());
+          bridge
+            ..names[1] = 'mystery'
+            ..leftOut[1] = 'type_unknown';
+
+          await openSheet(tester, items: 2);
+
+          expect(
+            find.text(
+              '1 item could not be identified and was left out: mystery',
+            ),
+            findsOneWidget,
+          );
+          expect(find.textContaining('not a photo or video'), findsNothing);
+        },
+      );
+    });
+
     group('items past the cap', () {
       testWidgets('are counted on the sheet before Add', (tester) async {
         await arrange(tester);

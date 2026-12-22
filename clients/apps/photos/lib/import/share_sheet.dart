@@ -157,6 +157,7 @@ class ShareConfirmationSheet extends StatefulWidget {
     required this.onConfirm,
     required this.onDismiss,
     this.leftOut = const [],
+    this.unidentified = const [],
     this.overCap = 0,
     this.busy = false,
     this.problem,
@@ -176,6 +177,10 @@ class ShareConfirmationSheet extends StatefulWidget {
 
   /// The names of the shared items that are not a photo or a video.
   final List<String> leftOut;
+
+  /// The names of the shared items whose type the provider did not say: left out, and not called
+  /// anything.
+  final List<String> unidentified;
 
   /// How many items past the cap of one share were not staged (the first items were); zero
   /// shows nothing. Apart from [leftOut], which names unsupported media.
@@ -435,6 +440,11 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
         padding: EdgeInsets.all(tokens.space4),
         child: StubeMessageBlock.info(message: _leftOutText),
       ),
+    if (widget.unidentified.isNotEmpty)
+      Padding(
+        padding: EdgeInsets.all(tokens.space4),
+        child: StubeMessageBlock.info(message: _unidentifiedText),
+      ),
     if (widget.overCap > 0)
       Padding(
         padding: EdgeInsets.all(tokens.space4),
@@ -447,6 +457,14 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
     return n == 1
         ? '1 more item is over the limit for one share and was left out.'
         : '$n more items are over the limit for one share and were left out.';
+  }
+
+  String get _unidentifiedText {
+    final n = widget.unidentified.length;
+    final names = widget.unidentified.join(', ');
+    return n == 1
+        ? '1 item could not be identified and was left out: $names'
+        : '$n items could not be identified and were left out: $names';
   }
 
   String get _leftOutText {
