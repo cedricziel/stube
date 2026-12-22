@@ -110,8 +110,12 @@ final class StagingFenced extends StagingException {
 /// The share ended (cancelled or finished) while the platform was copying it:
 /// staging stopped and removed what this call had created.
 final class StagingCancelled extends StagingException {
-  /// The refusal carries no detail: a code is all a caller needs.
-  const StagingCancelled();
+  /// The refusal carries no detail but whether what it had created could be removed.
+  const StagingCancelled({this.copiesStay = false});
+
+  /// The copies this call had made could not be deleted: they stay, charged to the budget, until
+  /// the next cleanup.
+  final bool copiesStay;
 
   @override
   String toString() => 'StagingCancelled';
@@ -1306,16 +1310,21 @@ final class StagingArea {
       await batch._setManifest(
         batch.manifest._with(phase: StagingPhase.unconfirmed, items: staged),
       );
-    } on Object {
+    } on Object catch (failure) {
       // The finished items' bytes go back only once the directory holding them
       // is gone; if it cannot be deleted they stay charged.
+      var removed = true;
       try {
         await batch.directory.delete(recursive: true);
         // What a copy in flight still held goes back with the finished items'.
         budget.used -= mine + held.bytes;
         _Volume.of(_volumeKey).spent -= mine + held.bytes;
       } on Object {
-        // The original failure is the one to report.
+        // The original failure is the one to report, but a cancel is told that copies stay.
+        removed = false;
+      }
+      if (!removed && failure is StagingCancelled) {
+        throw const StagingCancelled(copiesStay: true);
       }
       rethrow;
     }
