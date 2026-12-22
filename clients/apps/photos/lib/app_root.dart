@@ -870,6 +870,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       _reevaluateImports();
       _reevaluateShareImport(poll: true);
+      _lookAgainAtOwedImport();
       unawaited(_foregroundReturn());
     }
   }
@@ -1122,6 +1123,17 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     });
   }
 
+  /// A look at the account's import that found it held by another engine, or not settled (it left
+  /// no pass standing), is made again when the app returns to the front, one at a time: what was
+  /// refused then may be free now, and so may the offer to recover.
+  void _lookAgainAtOwedImport() {
+    final page = _page;
+    if (!mounted || page is! _SignedIn) return;
+    if (identical(_owedLookedAt, page.session)) {
+      unawaited(_owedPassOf(page.session));
+    }
+  }
+
   // The one pass of [session], started by whichever of the screen and the resume asks first.
   Future<void> _owedPassOf(AccountSession session) {
     final services = _services;
@@ -1133,8 +1145,11 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       record.accountId,
     );
     // An account with nothing of an import on disk owes nothing to clean and is not looked at: the
-    // gate that stands in front of every new import reads the ledger itself when work arrives.
-    if (!importFolderHasData(durable)) return Future<void>.value();
+    // gate that stands in front of every new import reads the ledger itself when work arrives. What
+    // a removal left behind is something on disk too: the gate sweeps it.
+    if (!importFolderHasData(durable) && !discardedImportsExist(durable)) {
+      return Future<void>.value();
+    }
     _owedPassFor = session;
     return _owedPass =
         settleImportGate(
@@ -1239,7 +1254,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         ImportRecoveryOutcome.changed =>
           'Something changed for this account, so nothing was removed.',
         ImportRecoveryOutcome.failed =>
-          'Some unfinished imports could not be removed. Try again.',
+          'Some unfinished imports could not be removed yet. Try again later.',
       });
       if (identical(_owedPassFor, session)) _owedPassFor = null;
       if (mounted && _isActiveSession(session)) {

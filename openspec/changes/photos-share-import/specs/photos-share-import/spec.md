@@ -364,7 +364,7 @@ A batch SHALL be bound at confirmation to one server, account and household, and
 #### Scenario: Recovering an account whose cleanup state is unknown
 
 - **WHEN** an account's import stays closed because what its sign-out left is unknown, and the person asks to remove the unfinished imports and confirms a message that says copies held by Photos for that account are deleted and that originals and photos already in the library are not
-- **THEN** only that account's import copies are removed, under the import owner, and only the sign-out entries the person was shown are settled; cancelling, another owner, an unreadable ledger, a changed session or a newer sign-out attempt remove nothing, and each is said in words
+- **THEN** only that account's import copies are removed, under the import owner, and only the sign-out entries the person was shown are settled, as one step against every other writer of the ledger: a sign-out begun by another engine meanwhile waits, removes nothing of its own and is never settled by it; cancelling, another owner, an unreadable ledger, a changed session, a newer sign-out attempt or an explicit cleanup that completed since remove nothing, and each is said in words
 
 #### Scenario: Missing scope
 
