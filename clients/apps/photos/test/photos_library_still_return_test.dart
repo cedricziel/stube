@@ -668,6 +668,34 @@ void main() {
       expect(viewer, findsNothing);
     });
 
+    testWidgets('the_grid_follows_the_photo_beside_it', (tester) async {
+      final rig = await openWide(tester, 4);
+      bool inView(int n) {
+        if (rig.tile(n).evaluate().isEmpty) return false;
+        final rect = tester.getRect(rig.tile(n));
+        return rect.top >= rig.viewport.top - 1 &&
+            rect.bottom <= rig.viewport.bottom + 1;
+      }
+
+      final focus = FocusManager.instance.primaryFocus;
+      await rig.move(PhotosLibraryStillDirection.last, 1);
+      expect(inView(59), isTrue);
+      await rig.move(PhotosLibraryStillDirection.first, 1);
+      expect(inView(0), isTrue);
+      expect(FocusManager.instance.primaryFocus, focus);
+    });
+
+    testWidgets('the_opened_photo_stays_in_view_in_the_narrower_grid', (
+      tester,
+    ) async {
+      final rig = await _Rig.open(tester);
+      await resize(rig, wide);
+      await rig.openStill(24);
+      final rect = tester.getRect(rig.tile(24));
+      expect(rect.top, greaterThanOrEqualTo(rig.viewport.top - 1));
+      expect(rect.bottom, lessThanOrEqualTo(rig.viewport.bottom + 1));
+    });
+
     testWidgets('larger_text_alone_moves_the_photo_to_a_page', (tester) async {
       await openWide(tester, 4);
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);

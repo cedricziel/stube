@@ -405,6 +405,7 @@ Requires: mobile-apps group 19 ("stube_photos: timeline and search (scope `app-p
 
 - [ ] 32.1 Adapt the shared Photos grid and viewer in both hosts. Prove with `photos_resize_keeps_selection_asset_zoom_and_video_position`, `photos_voiceover_announces_selection_count`, and `photos_resize_drops_asset_after_access_loss`.
 - [x] 32.1a Show a Library still beside the grid when both fit, and as a page otherwise (A33). Tests `a_wide_library_shows_the_photo_beside_the_grid`, `the_photo_gets_a_page_when_both_do_not_fit`, `photos_resize_keeps_selection_asset_and_zoom`, `photos_resize_drops_asset_after_access_loss`, `system_back_closes_the_photo_before_the_selection`, `escape_closes_the_photo_beside_the_grid`, `a_hidden_photo_becomes_a_page_only_with_its_library`, `a_hidden_photo_leaves_system_back_alone` and `a_hidden_photo_that_ends_leaves_focus_alone`. Video position and device speech stay in 32.1.
+- [x] 32.1b Keep the tile of the photo beside the grid in view. Tests `the_grid_follows_the_photo_beside_it` and `the_opened_photo_stays_in_view_in_the_narrower_grid`.
 
 ## 33. iPad Music library and Now Playing (scope `music`)
 
