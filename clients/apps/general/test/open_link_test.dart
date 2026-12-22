@@ -243,7 +243,7 @@ void main() {
       '$fileLink?secret=1',
       '$folderLink#fragment',
       '$home/app/files/folder/$fileId',
-      '$home/app/notes',
+      '$home/app/missing',
       PrivateLink.shortcut(Uri.parse(fileLink))!,
     ]) {
       await paste(tester, link);
@@ -1163,16 +1163,19 @@ void main() {
       await idle(tester);
     }
 
-    testWidgets('share_reviewed_files_address_without_opening', (tester) async {
-      await startReview(tester);
-      final reads = server.manifestReads.length;
+    (List<String>, List<String>) recordActions(
+      WidgetTester tester, {
+      bool failFirst = false,
+    }) {
       const channel = MethodChannel('dev.fluttercommunity.plus/share');
       final messenger = tester.binding.defaultBinaryMessenger;
       final shared = <String>[];
       final copies = <String>[];
       messenger.setMockMethodCallHandler(channel, (call) async {
         shared.add((call.arguments as Map)['text'] as String);
-        if (shared.length == 1) throw PlatformException(code: 'denied');
+        if (failFirst && shared.length == 1) {
+          throw PlatformException(code: 'denied');
+        }
         return '';
       });
       messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
@@ -1185,6 +1188,49 @@ void main() {
         messenger.setMockMethodCallHandler(channel, null);
         messenger.setMockMethodCallHandler(SystemChannels.platform, null);
       });
+      return (shared, copies);
+    }
+
+    testWidgets('share_reviewed_app_address', (tester) async {
+      server.modules[homeId] = [navModule('notes', 'Notes', icon: 'file-text')];
+      await openShell(tester);
+      await openLinkScreen(tester);
+      final reads = server.manifestReads.length;
+      final web = '$home/app/notes';
+      final share = find.byTooltip('Share Notes address');
+      final (shared, copies) = recordActions(tester);
+      await paste(tester, wrap(web));
+      expect(share, findsNothing);
+      await inspect(tester);
+      await tester.tap(share);
+      await tester.pump();
+      await tester.tap(find.byTooltip('Copy Notes address'));
+      await tester.pump();
+      await tester.tap(find.text('Copy shortcut link'));
+      await tester.pump();
+      expect(shared, [web]);
+      expect(copies, [web, wrap(web)]);
+      for (final invalid in [
+        'https://other.example/app/notes',
+        '$web?secret=1',
+        '$web#x',
+        '$web/page',
+        '$home/app/files',
+      ]) {
+        await paste(tester, invalid);
+        expect(share, findsNothing);
+        expect(find.text('Copy shortcut link'), findsNothing);
+      }
+      expect(onLinkScreen(), isTrue);
+      expect(server.manifestReads, hasLength(reads));
+      expect(server.resolves, isEmpty);
+      expect(launched, isEmpty);
+    });
+
+    testWidgets('share_reviewed_files_address_without_opening', (tester) async {
+      await startReview(tester);
+      final reads = server.manifestReads.length;
+      final (shared, copies) = recordActions(tester, failFirst: true);
       final share = find.byTooltip('Share Files folder address');
       final copy = find.byTooltip('Copy Files folder address');
       await paste(tester, wrap(folderLink.replaceAll('stube:', 'stube%3A')));

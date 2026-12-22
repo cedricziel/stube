@@ -25,12 +25,16 @@ class OpenLinkPage extends StatefulWidget {
     required this.serverOrigin,
     required this.hostsFiles,
     required this.open,
+    required this.appNameForAddress,
     this.sharedText,
     super.key,
   });
 
   /// Whether this household can open Files object links in Hub.
   final bool hostsFiles;
+
+  /// The enabled tab matching this exact address on the signed-in server.
+  final String? Function(String text) appNameForAddress;
 
   /// The signed-in server's origin for checking the link before copying.
   final Uri serverOrigin;
@@ -75,21 +79,29 @@ class _OpenLinkPageState extends State<OpenLinkPage> with AddressSharing {
   // Only edits come from the person. The platform already decoded the initial share.
   bool get _shortcut => _edited && PrivateLink.startsLikeWrapper(_link.text);
 
-  Widget? _filesActions(TargetPlatform platform) {
-    if (!widget.hostsFiles ||
-        _busy ||
+  Widget? _addressActions(TargetPlatform platform) {
+    if (_busy ||
         _error != null ||
         (platform != TargetPlatform.iOS &&
             platform != TargetPlatform.android)) {
       return null;
     }
-    final (file, _) = FilesLink.parse(_link.text, widget.serverOrigin);
-    if (file == null) return null;
-    final address = canonicalOrigin(widget.serverOrigin)
-        .replace(path: '/app${file.route}');
+    final app = widget.appNameForAddress(_link.text);
+    final Uri address;
+    final String name;
+    if (app != null) {
+      address = Uri.parse(_link.text.trim());
+      name = app;
+    } else {
+      if (!widget.hostsFiles) return null;
+      final (file, _) = FilesLink.parse(_link.text, widget.serverOrigin);
+      if (file == null) return null;
+      address = canonicalOrigin(widget.serverOrigin)
+          .replace(path: '/app${file.route}');
+      name = 'Files ${file.kind}';
+    }
     final shortcut = PrivateLink.shortcut(address);
     if (shortcut == null) return null;
-    final name = 'Files ${file.kind}';
     final web = address.toString();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -222,7 +234,7 @@ class _OpenLinkPageState extends State<OpenLinkPage> with AddressSharing {
                 ),
               ),
             ),
-            ?_filesActions(Theme.of(context).platform),
+            ?_addressActions(Theme.of(context).platform),
           ],
         ),
         actions: <Widget>[

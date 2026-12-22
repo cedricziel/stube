@@ -593,6 +593,12 @@ On the existing Open a link screen, Hub SHALL also accept the exact address show
 - **THEN** Hub SHALL decode the private link once and display its editable web address without a lookup, tab change or browser launch. Only a separate Open action SHALL submit the displayed address for the usual checks.
 - **AND** malformed or nested shortcuts SHALL stay in the field with an error and trigger no request. Hub SHALL NOT decode an untouched shared address again.
 
+#### Scenario: Send an app address from review
+
+- **WHEN** Open a link on iOS or Android displays the exact Modules address of an enabled tab on this server, including after Review shortcut
+- **THEN** the person can copy or share the plain web address or copy its Hub shortcut without selecting the tab, launching a browser or making a request, even without Files
+- **AND** a foreign address, extra path, query, fragment or unavailable destination offers no app actions
+
 #### Scenario: An app address arrives
 
 - **WHEN** a person pastes an app address or receives it for review from another app
