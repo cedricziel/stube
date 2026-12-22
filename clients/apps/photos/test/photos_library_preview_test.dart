@@ -20,18 +20,21 @@ final _pixel = Uint8List.fromList(
   ),
 );
 
-PhotosTimelineBucketItem _item(int n, {String kind = 'photo'}) =>
-    PhotosTimelineBucketItem.fromJson({
-      'archived': false,
-      'favourite': false,
-      'has_motion': false,
-      'id':
-          'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-'
-          '${n.toString().padLeft(12, '0')}',
-      'kind': kind,
-      'taken_local': '2026-04-05T23:30:00',
-      'thumb_v': 'revision-$n',
-    });
+PhotosTimelineBucketItem _item(
+  int n, {
+  String kind = 'photo',
+  bool motion = false,
+}) => PhotosTimelineBucketItem.fromJson({
+  'archived': false,
+  'favourite': false,
+  'has_motion': motion,
+  'id':
+      'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-'
+      '${n.toString().padLeft(12, '0')}',
+  'kind': kind,
+  'taken_local': '2026-04-05T23:30:00',
+  'thumb_v': 'revision-$n',
+});
 
 String _uuid(PhotosTimelineBucketItem item) => item.id.split(':').last;
 
@@ -359,7 +362,7 @@ void main() {
         ),
       ),
     );
-    final denied = _item(1);
+    final denied = _item(1, motion: true);
     final retained = _item(2);
     final accountActive = true;
     var signOutCalls = 0;
@@ -403,6 +406,7 @@ void main() {
     await openPreview(tester, denied);
     await tester.pumpAndSettle();
 
+    expect(find.text('Motion photo'), findsNothing);
     expect(find.text('Still preview'), findsNothing);
     expect(
       find.byKey(ValueKey('photos-library-item-${denied.id}')),
