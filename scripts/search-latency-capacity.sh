@@ -100,7 +100,7 @@ cleanup() {
   local status=$?
   trap - EXIT
   if [ "${status}" -ne 0 ]; then write_state failed "${status}" || true; fi
-  if [ -n "${CONTAINER}" ]; then docker rm --force "${CONTAINER}" >/dev/null 2>&1 || true; fi
+  if [ -n "${CONTAINER}" ]; then docker rm --force --volumes "${CONTAINER}" >/dev/null 2>&1 || true; fi
   case "${RUN_DIR}" in
     /*/search-latency-capacity.??????)
       if [ -f "${RUN_DIR}/${MARKER}" ]; then
