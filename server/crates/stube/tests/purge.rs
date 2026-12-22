@@ -812,16 +812,19 @@ async fn purge_without_core_admin_is_forbidden() {
     assert_eq!(purge_jobs(&fx.db).await, []);
 }
 
+/// The header carries the key as a quoted string.
+const IDEMPOTENCY_KEY: &str = "\"purge-1\"";
+
 #[tokio::test]
 async fn idempotent_retry_returns_same_job() {
     let fx = fixture().await;
     turn_off(&fx).await;
-    let first = delete_data(&fx.server, "alice", Some("purge-1")).await;
+    let first = delete_data(&fx.server, "alice", Some(IDEMPOTENCY_KEY)).await;
     assert_eq!(first.status, StatusCode::ACCEPTED, "{}", first.body);
     // A finished job no longer deduplicates, so only the key can answer the retry.
     run_jobs(&fx.db, &fx.server).await;
 
-    let retry = delete_data(&fx.server, "alice", Some("purge-1")).await;
+    let retry = delete_data(&fx.server, "alice", Some(IDEMPOTENCY_KEY)).await;
 
     assert_eq!(retry.status, StatusCode::ACCEPTED, "{}", retry.body);
     assert_eq!(retry.field("job"), first.field("job"));
