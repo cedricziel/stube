@@ -15,6 +15,8 @@ use crate::contributions::{
     AllContributions, Contribution, ContributionError, ContributionValidator, Contributions,
 };
 use crate::mcp::{RouteRef, ToolSpec};
+use crate::openapi::openapi::path::Operation;
+use crate::openapi::openapi::{RefOr, Required};
 use crate::route::{AuthMethods, RouteSpec, ScopeLevel};
 use crate::surface::ClientSurface;
 
@@ -76,7 +78,8 @@ pub struct BackgroundActivityProvider {
     /// Who the UI manifest lists the provider for.
     pub audience: Audience,
     /// The full path of the module's GET operation that returns a
-    /// [`BackgroundActivitySnapshot`] as `background_activity`.
+    /// [`BackgroundActivitySnapshot`] as `background_activity`. The operation requires
+    /// no parameter and no body.
     pub read: String,
     /// The MCP tool mirroring `read`.
     pub tool: String,
@@ -152,7 +155,8 @@ impl BackgroundActivityProvider {
         let route = module
             .get::<RouteSpec>()
             .find(|route| {
-                is_session_read(route)
+                is_literal_path(&self.read)
+                    && is_session_read(route)
                     && self.read == format!("/api/{id}/v{}{}", route.major, route.path)
             })
             .ok_or(BAD_READ)?;
@@ -166,7 +170,7 @@ impl BackgroundActivityProvider {
             return Err(BAD_TOOL);
         }
         if let Some(details) = &self.details
-            && (details.contains('{')
+            && (!is_literal_path(details)
                 || !module
                     .get::<ClientSurface>()
                     .any(|surface| surface.routes.iter().any(|route| route == details)))
@@ -510,12 +514,38 @@ impl BackgroundActivitySnapshot {
 /// A REST read that any signed-in reader of the module may make from the shell.
 fn is_session_read(route: &RouteSpec) -> bool {
     route.method == Method::GET
-        && !route.path.contains('{')
+        && needs_no_input(&route.op)
         && !route.instance_admin
         && !route.meta.streaming
         && route.meta.scope.resolve(&route.method) == ScopeLevel::Read
         && route.meta.extra_scopes.is_empty()
         && route.meta.auth == AuthMethods::BearerOrWebSession
+}
+
+/// Whether a client requests `path` as written: unreserved characters only, so nothing
+/// is decoded or stripped and no placeholder is left open, and no `.` or `..` segment
+/// that would resolve to another route.
+fn is_literal_path(path: &str) -> bool {
+    path.split('/').all(|segment| {
+        !matches!(segment, "." | "..")
+            && segment
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~'))
+    })
+}
+
+/// Whether a call with no parameter and no body satisfies `operation`. A `$ref` cannot
+/// be looked into here, so it counts as required.
+fn needs_no_input(operation: &Operation) -> bool {
+    let parameters = operation.parameters.iter().flatten().all(|parameter| {
+        matches!(parameter, RefOr::T(parameter) if matches!(parameter.required, Required::False))
+    });
+    let body = match &operation.request_body {
+        None => true,
+        Some(RefOr::T(body)) => !matches!(body.required, Some(Required::True)),
+        Some(_) => false,
+    };
+    parameters && body
 }
 
 /// Short text a shell shows as it is.
@@ -546,6 +576,9 @@ mod tests {
     use super::*;
     use crate::contributions::{Validators, collect};
     use crate::mcp::{ToolAnnotations, ToolSpec};
+    use crate::openapi::openapi::Ref;
+    use crate::openapi::openapi::path::{OperationBuilder, ParameterBuilder, ParameterIn};
+    use crate::openapi::openapi::request_body::RequestBodyBuilder;
     use crate::surface::ClientSurface;
     use crate::{Manifest, Module, ModuleError, ModulesConfig, Registry, RouteSpec};
 
@@ -583,7 +616,7 @@ mod tests {
                     method,
                     path,
                     MethodRouter::new(),
-                    crate::openapi::openapi::path::Operation::new(),
+                    Operation::new(),
                 ));
             }
             let tool = ToolSpec::builder("status", "Status", "Reads the status")
@@ -594,16 +627,107 @@ mod tests {
                 .build()
                 .map_err(|e| ModuleError(e.to_string()))?;
             contributions.add(tool);
-            contributions.add(
-                ClientSurface::new()
-                    .route(leak(format!("/{}/jobs", self.id)))
-                    .route(leak(format!("/{}/item/{{id}}", self.id))),
-            );
+            for (action, path, operation) in extra_reads() {
+                contributions.add(RouteSpec::new(
+                    1,
+                    Method::GET,
+                    path,
+                    MethodRouter::new(),
+                    operation,
+                ));
+                let tool = ToolSpec::builder(action, "Status", "Reads the status")
+                    .input_schema(json!({"type": "object"}))
+                    .output_schema(json!({"type": "object"}))
+                    .annotations(ToolAnnotations::new(true, false, true, false))
+                    .rest_counterpart("GET", path)
+                    .build()
+                    .map_err(|e| ModuleError(e.to_string()))?;
+                contributions.add(tool);
+            }
+            let mut surface = ClientSurface::new()
+                .route(leak(format!("/{}/jobs", self.id)))
+                .route(leak(format!("/{}/item/{{id}}", self.id)));
+            for path in ["/..", "/./jobs", "/../files/jobs"] {
+                surface = surface.route(leak(format!("/{}{path}", self.id)));
+            }
+            contributions.add(surface);
             for provider in &self.providers {
                 contributions.add(provider.clone());
             }
             Ok(())
         }
+    }
+
+    fn input(location: ParameterIn, required: Required) -> Operation {
+        OperationBuilder::new()
+            .parameter(
+                ParameterBuilder::new()
+                    .name("since")
+                    .parameter_in(location)
+                    .required(required),
+            )
+            .build()
+    }
+
+    fn body(required: Required) -> Operation {
+        OperationBuilder::new()
+            .request_body(Some(
+                RequestBodyBuilder::new().required(Some(required)).build(),
+            ))
+            .build()
+    }
+
+    /// `(tool action, route path, operation)` of the reads beside `/status`.
+    fn extra_reads() -> Vec<(&'static str, &'static str, Operation)> {
+        let plain = Operation::new;
+        vec![
+            ("parent", "/../../files/v1/status", plain()),
+            ("current", "/./status", plain()),
+            ("trailing", "/status/..", plain()),
+            ("encoded", "/%2e%2e/status", plain()),
+            ("backslash", "/a\\..\\status", plain()),
+            ("query_mark", "/status/..?x", plain()),
+            ("tab", "/.\t./status", plain()),
+            ("query", "/query", input(ParameterIn::Query, Required::True)),
+            (
+                "header",
+                "/header",
+                input(ParameterIn::Header, Required::True),
+            ),
+            (
+                "cookie",
+                "/cookie",
+                input(ParameterIn::Cookie, Required::True),
+            ),
+            ("body", "/body", body(Required::True)),
+            (
+                "parameter_ref",
+                "/parameter-ref",
+                OperationBuilder::new()
+                    .parameter_ref(Ref::from_response_name("since"))
+                    .build(),
+            ),
+            (
+                "body_ref",
+                "/body-ref",
+                OperationBuilder::new()
+                    .request_body_ref(Some(Ref::from_response_name("filter")))
+                    .build(),
+            ),
+            (
+                "optional_query",
+                "/optional-query",
+                input(ParameterIn::Query, Required::False),
+            ),
+            ("optional_body", "/optional-body", body(Required::False)),
+        ]
+    }
+
+    fn reading(module: &str, action: &str, path: &str) -> BackgroundActivityProvider {
+        let mut provider = valid(module);
+        provider.read = format!("/api/{module}/v1{path}");
+        provider.tool = format!("{module}_{action}");
+        provider
     }
 
     fn valid(module: &str) -> BackgroundActivityProvider {
@@ -704,6 +828,68 @@ mod tests {
         assert_eq!(ids(&accepted), ["files.scan", "photos.scan"]);
         let expected: Vec<_> = cases.iter().map(|(_, why)| ("photos", *why)).collect();
         assert_eq!(refused, expected);
+    }
+
+    #[test]
+    fn activity_provider_refuses_references_a_client_would_rewrite() {
+        let reads: Vec<_> = extra_reads()
+            .into_iter()
+            .filter(|(_, path, _)| path.contains(['.', '\\']))
+            .collect();
+        let details = ["/photos/..", "/photos/./jobs", "/photos/../files/jobs"];
+        let mut providers: Vec<_> = reads
+            .iter()
+            .map(|(action, path, _)| reading("photos", action, path))
+            .collect();
+        providers.extend(details.map(|route| valid("photos").details(route)));
+        providers.push(valid("photos"));
+
+        let (accepted, refused) = admit(vec![Part {
+            id: "photos",
+            providers,
+        }]);
+
+        assert_eq!(ids(&accepted), ["photos.scan"]);
+        let expected: Vec<_> = reads
+            .iter()
+            .map(|_| ("photos", BAD_READ))
+            .chain(details.map(|_| ("photos", BAD_DETAILS)))
+            .collect();
+        assert_eq!(refused, expected);
+    }
+
+    #[test]
+    fn activity_provider_refuses_reads_with_required_inputs() {
+        let required = [
+            "query",
+            "header",
+            "cookie",
+            "body",
+            "parameter_ref",
+            "body_ref",
+        ];
+        let providers = required
+            .iter()
+            .map(|action| reading("photos", action, &format!("/{}", action.replace('_', "-"))))
+            .collect();
+
+        let (accepted, refused) = admit(vec![
+            Part {
+                id: "files",
+                providers: vec![reading("files", "optional_query", "/optional-query")],
+            },
+            Part {
+                id: "music",
+                providers: vec![reading("music", "optional_body", "/optional-body")],
+            },
+            Part {
+                id: "photos",
+                providers,
+            },
+        ]);
+
+        assert_eq!(ids(&accepted), ["files.scan", "music.scan"]);
+        assert_eq!(refused, required.map(|_| ("photos", BAD_READ)));
     }
 
     #[test]
