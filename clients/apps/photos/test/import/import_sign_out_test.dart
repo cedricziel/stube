@@ -106,9 +106,12 @@ void main() {
         if (e is File) e.path,
   ]..sort();
 
+  // The account's owner database (`import-owner`) holds no data, only a lock: a pass that works
+  // on an import folder takes it, so it is not part of "what the pass left on disk".
   List<String> everything(Directory d) => [
     if (d.existsSync())
-      for (final e in d.listSync(recursive: true, followLinks: false)) e.path,
+      for (final e in d.listSync(recursive: true, followLinks: false))
+        if (!e.path.contains('/import-owner')) e.path,
   ]..sort();
 
   ImportSignOut signOutOf(Directory d, AccountScope s) =>

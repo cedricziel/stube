@@ -169,12 +169,18 @@ void platform(TargetPlatform value) {
 Future<T> real<T>(WidgetTester tester, Future<T> Function() action) async =>
     (await tester.runAsync(action)) as T;
 
+const _settleRounds = 80;
+const _settleFor = Duration(seconds: 8);
+
 /// Lets what a tap or the start does in real I/O finish, one short real wait at a time, until
-/// [done] holds; by default until nothing is loading.
+/// [done] holds; by default until nothing is loading. It gives up quietly, but only after
+/// [_settleRounds] rounds AND [_settleFor] of real time: rounds alone end too early for the real
+/// I/O of a busy machine.
 Future<void> settle(WidgetTester tester, {bool Function()? done}) async {
   bool finished() =>
       done?.call() ?? find.byType(StubeLoading).evaluate().isEmpty;
-  for (var i = 0; i < 80; i++) {
+  final clock = Stopwatch()..start();
+  for (var i = 0; i < _settleRounds || clock.elapsed < _settleFor; i++) {
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 25)),
     );

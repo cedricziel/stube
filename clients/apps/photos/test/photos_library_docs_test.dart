@@ -7,6 +7,7 @@ const _screens = [
   'library-320-short',
   'still-viewer',
   'still-viewer-320-short',
+  'still-viewer-wide',
   'library-empty',
   'library-error',
 ];
@@ -34,7 +35,7 @@ void main() {
       reason: 'one loop renders every screen',
     );
     expect(text, isNot(contains('PHOTOS_SCREEN_EXPORT_FONT=')));
-    expect(text, contains('All six images use the system Arial'));
+    expect(text, contains('All seven images use the system Arial'));
     expect(text, isNot(contains('DejaVu Sans (')));
 
     final images = RegExp(r'!\[[^\]]*\]\(([^)]+)\)')
@@ -126,7 +127,7 @@ void main() {
     expect(section, contains('**Next photo**'));
     expect(section, contains('**Photo 3 of 7**'));
     expect(section, contains('Swipe left for the next photo'));
-    expect(section, contains('up to 2x'));
+    expect(section, contains('A double-tap goes to 2x and a pinch up to 5x'));
     expect(section, contains('double-tap'));
     expect(section, contains('Drag to pan while zoomed'));
     expect(section, contains('**Reset zoom**'));
@@ -205,35 +206,29 @@ void main() {
     expect(section, contains('for the account you are signed in with'));
   });
 
-  test(
-    'photos_library_guide_states_no_original_and_no_cross_month_navigation',
-    () {
-      final section = openOnePhoto();
-      expect(section, contains('or a video to play it'));
-      expect(
-        section,
-        contains('return to the Library grid and tap **Select**'),
-      );
-      expect(section, contains('The app makes no link'));
-      expect(section, contains('**Photo info**'));
-      expect(
-        section,
-        contains('Opening the panel doesn’t download the original'),
-      );
-      expect(section, contains('never moves to another month'));
-      expect(section, contains('previews, not the original'));
+  test('photos_library_guide_states_when_the_original_loads_and_no_cross_month_navigation', () {
+    final section = openOnePhoto();
+    expect(section, contains('or a video to play it'));
+    expect(section, contains('return to the Library grid and tap **Select**'));
+    expect(section, contains('The app makes no link'));
+    expect(section, contains('**Photo info**'));
+    expect(
+      section,
+      contains('Opening the panel doesn’t download the original'),
+    );
+    expect(section, contains('never moves to another month'));
+    expect(section, contains('the original only when you zoom in past 2x'));
 
-      final guide = File('../../../docs/photos-online-library.md')
-          .readAsStringSync();
-      for (final claim in [
-        'TestFlight',
-        'App Store',
-        'VoiceOver',
-        'TalkBack',
-        'release',
-      ]) {
-        expect(guide, isNot(contains(claim)), reason: claim);
-      }
-    },
-  );
+    final guide = File('../../../docs/photos-online-library.md')
+        .readAsStringSync();
+    for (final claim in [
+      'TestFlight',
+      'App Store',
+      'VoiceOver',
+      'TalkBack',
+      'release',
+    ]) {
+      expect(guide, isNot(contains(claim)), reason: claim);
+    }
+  });
 }

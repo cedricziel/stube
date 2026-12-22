@@ -1,7 +1,8 @@
 //! `GET /api/v1/ui/manifest` (design D6): what the shell needs to boot for
 //! the signed-in household. The build id, contract and import map; the
-//! household; the modules enabled for it, with their surfaces and bundles;
-//! the system apps the role may open; and the features the server offers.
+//! household; the modules enabled for it, with their surfaces, bundles and
+//! background activity providers; the system apps the role may open; and the
+//! features the server offers.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
@@ -18,6 +19,7 @@ use sha2::{Digest as _, Sha256};
 use stube_db::households::Households;
 use stube_db::{Db, ModuleTxSource};
 use stube_identity::accounts::Accounts;
+use stube_sdk::background_activity::{Audience, BackgroundActivityProvider};
 use stube_sdk::contributions::AllContributions;
 use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::surface::ClientSurface;
@@ -84,6 +86,7 @@ pub struct ManifestModule {
     version: &'static str,
     surface: ClientSurface,
     bundle: Option<WebBundle>,
+    activity: Option<BackgroundActivityProvider>,
     /// `<id>:read`, which a token needs to open the module.
     read_scope: String,
 }
@@ -103,12 +106,14 @@ impl ManifestModule {
             version,
             surface,
             bundle,
+            activity: None,
             read_scope: format!("{id}:read"),
         }
     }
 
     /// Each module of `versions` (id → version, the instance's modules)
-    /// with its surface and bundle among the validated `all`.
+    /// with its surface, bundle and background activity provider among the
+    /// validated `all`.
     #[must_use]
     pub fn from_contributions(
         all: &AllContributions,
@@ -119,18 +124,23 @@ impl ManifestModule {
             .get::<WebBundle>()
             .map(|(owner, bundle)| (owner, *bundle))
             .collect();
+        let providers: BTreeMap<_, _> = all.get::<BackgroundActivityProvider>().collect();
         versions
             .iter()
             .map(|(&id, &version)| {
                 let surface = surfaces.get(id).map(|s| (*s).clone()).unwrap_or_default();
-                Self::new(id, version, surface, bundles.get(id).copied())
+                let mut module = Self::new(id, version, surface, bundles.get(id).copied());
+                module.activity = providers.get(id).map(|&provider| provider.clone());
+                module
             })
             .collect()
     }
 
     /// The module's entry in the manifest: the bundle's paths absolute
-    /// under `/ui/modules/<id>/`, or `bundle: null` with the reason.
-    fn entry(&self, authorized: bool) -> serde_json::Value {
+    /// under `/ui/modules/<id>/`, or `bundle: null` with the reason. The
+    /// background activity provider is listed only to a caller who is in its
+    /// audience: an `authorized` one, and for household work a `manager`.
+    fn entry(&self, authorized: bool, manager: bool) -> serde_json::Value {
         let (bundle, reason) = match &self.bundle {
             Some(bundle) if bundle.meta.built => (bundle_json(self.id, bundle), None),
             Some(_) => (serde_json::Value::Null, Some("not-built")),
@@ -146,6 +156,12 @@ impl ManifestModule {
         });
         if let Some(reason) = reason {
             entry["reason"] = reason.into();
+        }
+        if let Some(provider) = &self.activity
+            && authorized
+            && (provider.audience == Audience::ModuleReader || manager)
+        {
+            entry["background_activity"] = serde_json::json!(provider);
         }
         entry
     }
@@ -231,7 +247,7 @@ impl ManifestBuild {
         let mut hash = Sha256::new();
         hash.update(shell.index());
         for module in &modules {
-            hash.update(module.entry(true).to_string().as_bytes());
+            hash.update(module.entry(true, true).to_string().as_bytes());
         }
         let build = format!("sha256:{}", &hex(&hash.finalize())[..32]);
         Self {
@@ -328,16 +344,17 @@ async fn manifest(
         .ok_or_else(|| Problem::core(CoreProblem::HouseholdRequired))?
         .name;
     let enabled = ctx.household_modules().enabled_set(household).await?;
+    // The roles that hold `core/household#manage`.
+    let manager = matches!(principal.membership_role(), Some(Role::Owner | Role::Admin));
     let modules = shared
         .modules
         .iter()
         .filter(|module| enabled.contains(module.id))
-        .map(|module| module.entry(principal.scopes().has(&module.read_scope)))
+        .map(|module| module.entry(principal.scopes().has(&module.read_scope), manager))
         .collect();
     // A household token never carries `instance:admin`: the account says
     // whether its holder administers the instance.
-    let admin = matches!(principal.membership_role(), Some(Role::Owner | Role::Admin))
-        || instance_admin(&services.accounts, &principal).await?;
+    let admin = manager || instance_admin(&services.accounts, &principal).await?;
     let mut system_apps = vec!["search", "settings"];
     if admin {
         system_apps.push("admin");

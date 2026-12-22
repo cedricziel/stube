@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'import_cancellation.dart';
+import 'import_owner.dart';
 import 'import_queue.dart';
 import 'import_queue_file.dart';
 import 'import_sign_out_intent.dart';
@@ -36,6 +37,14 @@ enum ImportSignOutState {
   /// intent it read is gone or is no longer its own): it touched nothing. Whatever is owed now
   /// belongs to the intent that stands, if any, and that one blocks the account on its own.
   superseded,
+
+  /// Another isolate or process owns the account's import, or its owner could not be opened (see
+  /// `ImportOwner`): this pass touched nothing, wrote no intent and fenced nothing, so it left no
+  /// evidence either. Whatever the sign-out owes is owed through the ledger, and the way to finish
+  /// it is a new [ImportSignOut.run] once the owner is gone (the gate does that for an explicit
+  /// entry it finds open), not [ImportSignOut.finishOwed], which acts only on an intent or fence
+  /// that stands.
+  heldElsewhere,
 }
 
 /// What [ImportSignOut] did.
@@ -52,7 +61,8 @@ final class ImportSignOutResult {
   /// Whether anything of the account is left to clean: a fence or a file that was not touched.
   bool get isOwed =>
       state == ImportSignOutState.owed ||
-      state == ImportSignOutState.unreadable;
+      state == ImportSignOutState.unreadable ||
+      state == ImportSignOutState.heldElsewhere;
 }
 
 /// The durable sign-out of one account's import (photos-share-import, sign-out fencing): it
@@ -131,15 +141,28 @@ final class ImportSignOut {
   Future<ImportSignOutResult> finishOwed() =>
       _oneAtATime(() => _pass(unconditional: false));
 
-  // One pass at a time per account in this process, whichever object runs it; other accounts
-  // do not wait. That in-process (one isolate) order is the only guarantee. The intent is also
-  // re-read after the open, which catches a marker that another instance or process replaced
-  // BEFORE that look. The re-read and the fence or delete that follows are not one atomic step
-  // against another process or isolate: a replacement in between can still go through. No
-  // cross-process atomicity is claimed; that is a pre-activation requirement.
+  // One pass at a time per account in this process, whichever object runs it; other accounts do
+  // not wait. Across isolates and processes the pass first takes the account's owner
+  // ([ImportOwner]): while another one owns the account it touches nothing (no intent, no fence,
+  // no deletion) and says [ImportSignOutState.heldElsewhere]; it leaves no marker, so the cleanup
+  // stays owed through the sign-out ledger only, and the gate runs it again once the owner is
+  // gone. The intent is also re-read after the open, which catches a marker that another
+  // instance replaced BEFORE that look; with the owner held, nobody else writes in between.
   Future<ImportSignOutResult> _oneAtATime(
     Future<ImportSignOutResult> Function() pass,
-  ) => runOneAtATime(_passes, durable.path, pass);
+  ) => runOneAtATime(
+    _passes,
+    durable.path,
+    () => ImportOwner.guarded(
+      durable,
+      refused: const ImportSignOutResult(ImportSignOutState.heldElsewhere),
+      // An account with no import and no owner has nothing to clean, and this pass has no lock
+      // against an import that starts meanwhile: it does not run at all.
+      body: (owned) async => owned.isNone
+          ? const ImportSignOutResult(ImportSignOutState.absent)
+          : pass(),
+    ),
+  );
 
   static final Map<String, Future<void>> _passes = {};
 
