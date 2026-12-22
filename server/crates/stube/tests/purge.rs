@@ -2,7 +2,7 @@
 
 #![expect(clippy::unwrap_used, reason = "tests fail by panicking")]
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -478,6 +478,7 @@ struct Server {
 /// Households A and B with notes; in A, Alice owns, Carol administers and Bob is a
 /// member.
 struct Fixture {
+    tokens: Tokens,
     _test_db: TestDb,
     db: stube_db::Db,
     server: Server,
@@ -511,6 +512,32 @@ async fn fixture() -> Fixture {
 }
 
 async fn fixture_with(instance_enabled: bool) -> Fixture {
+    fixture_setup(Setup {
+        instance_enabled,
+        ..Setup::default()
+    })
+    .await
+}
+
+/// How a server configures `notes`.
+struct Setup {
+    instance_enabled: bool,
+    default_enabled: bool,
+    /// Its purge hook cannot run.
+    hook_out_of_reach: bool,
+}
+
+impl Default for Setup {
+    fn default() -> Self {
+        Self {
+            instance_enabled: true,
+            default_enabled: true,
+            hook_out_of_reach: false,
+        }
+    }
+}
+
+async fn fixture_setup(setup: Setup) -> Fixture {
     let (test_db, a, b) = households().await;
     let db = test_db.db().clone();
     let mut tokens = Tokens::default();
@@ -561,11 +588,12 @@ async fn fixture_with(instance_enabled: bool) -> Fixture {
         .with_account_id(AccountId::new())
         .with_auth_time(time::OffsetDateTime::now_utc()),
     );
-    let server = server(&db, tokens, instance_enabled);
+    let server = server(&db, tokens.clone(), &setup);
     Fixture {
         _test_db: test_db,
         db,
         server,
+        tokens,
         a,
         b,
     }
@@ -576,7 +604,8 @@ async fn fixture_with(instance_enabled: bool) -> Fixture {
     clippy::too_many_lines,
     reason = "the whole server is built in one place"
 )]
-fn server(db: &stube_db::Db, tokens: Tokens, instance_enabled: bool) -> Server {
+fn server(db: &stube_db::Db, tokens: Tokens, setup: &Setup) -> Server {
+    let instance_enabled = setup.instance_enabled;
     let db = db.clone();
     let modules_handle = stube::household_modules::ApiHandle::default();
     let purge_handle = stube::module_purge::ApiHandle::default();
@@ -608,6 +637,10 @@ fn server(db: &stube_db::Db, tokens: Tokens, instance_enabled: bool) -> Server {
         db.clone(),
         stube::household_modules::availability(registry.manifests(), |id| {
             id != "notes" || instance_enabled
+        })
+        .map(|mut module| {
+            module.default_enabled &= setup.default_enabled;
+            module
         }),
     ));
     let modules: Arc<dyn stube_sdk::household_modules::HouseholdModules> = store.clone();
@@ -632,7 +665,11 @@ fn server(db: &stube_db::Db, tokens: Tokens, instance_enabled: bool) -> Server {
         Arc::clone(&events),
         Arc::clone(&contributions),
         stube::exports::Contexts::default(),
-        BTreeSet::new(),
+        setup
+            .hook_out_of_reach
+            .then_some("notes")
+            .into_iter()
+            .collect(),
     ));
     let context = {
         let (db, authz, sealer, modules) = (
@@ -1225,6 +1262,71 @@ async fn turning_off_during_a_running_purge_answers_without_waiting() {
     assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
     assert_eq!(choice(&fx.db, fx.a).await, Some(false));
     purging.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn purging_again_while_the_purge_is_cancelled_is_conflict() {
+    let fx = fixture().await;
+    let (_, purging) = running_purge(&fx).await;
+    let mut instance = fx.db.instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.jobs SET cancel_requested = true WHERE kind = 'core.module-purge'")
+        .execute(instance.conn())
+        .await
+        .unwrap();
+    instance.commit().await.unwrap();
+
+    let second = tokio::time::timeout(
+        Duration::from_secs(5),
+        delete_data(&fx.server, "alice", None),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(second.status, StatusCode::CONFLICT, "{}", second.body);
+    assert!(
+        second.field("detail").contains("being cancelled"),
+        "{}",
+        second.body
+    );
+    let enable = set_enabled(&fx.server, "carol", true).await;
+    assert_eq!(enable.status, StatusCode::CONFLICT, "{}", enable.body);
+    purging.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn turning_off_during_a_purge_stores_a_choice_that_was_only_the_default() {
+    let fx = fixture_setup(Setup {
+        default_enabled: false,
+        ..Setup::default()
+    })
+    .await;
+    let accepted = delete_data(&fx.server, "alice", None).await;
+    assert_eq!(accepted.status, StatusCode::ACCEPTED, "{}", accepted.body);
+
+    let answer = set_enabled(&fx.server, "carol", false).await;
+
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    assert_eq!(choice(&fx.db, fx.a).await, Some(false));
+}
+
+#[tokio::test]
+async fn purging_again_after_the_hook_went_out_of_reach_is_conflict() {
+    let fx = fixture().await;
+    turn_off(&fx).await;
+    delete_data(&fx.server, "alice", None).await;
+    let restarted = server(
+        &fx.db,
+        fx.tokens.clone(),
+        &Setup {
+            instance_enabled: false,
+            hook_out_of_reach: true,
+            ..Setup::default()
+        },
+    );
+
+    let second = delete_data(&restarted, "alice", None).await;
+
+    assert_eq!(second.status, StatusCode::CONFLICT, "{}", second.body);
 }
 
 /// A job of `module` on a queue no worker of these tests serves.

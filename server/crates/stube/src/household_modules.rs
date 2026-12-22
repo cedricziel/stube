@@ -7,6 +7,7 @@
 //! `dev.stube.core.module.enabled` or `.disabled` in the same transaction, only when the
 //! effective value actually changed.
 
+use crate::household_jobs::problem_response;
 use std::sync::{Arc, OnceLock};
 
 use axum::Extension;
@@ -279,12 +280,12 @@ pub async fn toggle(
         refuse_enable_during_purge(api, &mut tx, id).await?;
         api.store.lock(&mut tx, id).await?;
         refuse_enable_during_purge(api, &mut tx, id).await?;
-    } else if crate::module_purge::pending_job(&mut tx, id)
+    } else if crate::module_purge::pending_purge(&mut tx, id)
         .await?
         .is_some()
-        && !household_choice(api, &mut tx, id).await?
+        && api.store.choice(&mut tx, id).await? == Some(false)
     {
-        // Already off, and the purge holds the lock: nothing to write or wait for.
+        // Already stored as off, and the purge holds the lock: nothing to write or wait for.
         tx.commit().await?;
         let effective = api.store.is_enabled(scope.household(), id).await?;
         return Ok(module.item(effective));
@@ -321,7 +322,7 @@ async fn refuse_enable_during_purge(
     tx: &mut HouseholdTx,
     module: &str,
 ) -> Result<(), Problem> {
-    if crate::module_purge::pending_job(tx, module)
+    if crate::module_purge::pending_purge(tx, module)
         .await?
         .is_none()
     {
@@ -431,6 +432,11 @@ pub fn routes(handle: &ApiHandle) -> Vec<RouteSpec> {
         .response(
             "200",
             described("The module as the household now sees it", "ModuleItem"),
+        )
+        .response("404", problem_response("No such module"))
+        .response(
+            "409",
+            problem_response("The module's data is being purged, so it cannot be turned on"),
         )
         .build();
     let components = components();

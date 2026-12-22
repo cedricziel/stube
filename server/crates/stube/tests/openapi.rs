@@ -61,3 +61,18 @@ fn module_purge_documents_its_refusals() {
         );
     }
 }
+
+#[test]
+fn module_toggle_documents_its_refusals() {
+    let modules: Vec<Box<dyn stube_sdk::Module>> = Vec::new();
+    let document: serde_json::Value =
+        serde_json::from_str(&stube::server::openapi_document(modules, "0.0.0").unwrap()).unwrap();
+
+    let responses = &document["paths"]["/api/v1/household/modules/{id}"]["put"]["responses"];
+    for status in ["200", "404", "409"] {
+        assert!(
+            responses[status].is_object(),
+            "`{status}` is documented: {responses:#}"
+        );
+    }
+}

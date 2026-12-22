@@ -42,13 +42,20 @@ pub const MODULE_PURGED: &str = "dev.stube.core.module.purged";
 /// How long the purge waits before it looks again for a running job of the module.
 const JOBS_WAIT: Duration = Duration::from_secs(5);
 
-/// The job of the purge of `module` that is queued or running in `tx`'s household.
-pub(crate) async fn pending_job(
+/// A purge that is queued or running.
+pub(crate) struct PendingPurge {
+    id: Uuid,
+    /// An admin cancelled it while it ran, and it has not stopped yet.
+    cancel_requested: bool,
+}
+
+/// The purge of `module` that is queued or running in `tx`'s household.
+pub(crate) async fn pending_purge(
     tx: &mut HouseholdTx,
     module: &str,
-) -> Result<Option<Uuid>, Problem> {
-    sqlx::query_scalar(
-        "SELECT id FROM core.jobs \
+) -> Result<Option<PendingPurge>, Problem> {
+    let row: Option<(Uuid, bool)> = sqlx::query_as(
+        "SELECT id, cancel_requested FROM core.jobs \
          WHERE household_id = $1 AND kind = $2 AND dedup_key = $3 \
            AND state IN ('scheduled', 'pending', 'running')",
     )
@@ -57,7 +64,11 @@ pub(crate) async fn pending_job(
     .bind(module)
     .fetch_optional(tx.conn())
     .await
-    .map_err(|error| Problem::internal(&error))
+    .map_err(|error| Problem::internal(&error))?;
+    Ok(row.map(|(id, cancel_requested)| PendingPurge {
+        id,
+        cancel_requested,
+    }))
 }
 
 /// Removes `module`'s data of `tx`'s household: with `hook`, run in the module's context,
@@ -170,9 +181,14 @@ impl Api {
             return Err(Problem::core(CoreProblem::Forbidden));
         }
         let availability = self.0.store.availability(module)?;
+        self.require_reachable_hook(module)?;
         // Asked before the lock: a running purge holds it until it is done.
-        if let Some(job) = pending_job(&mut tx, module).await? {
-            let job = GlobalId::from_parts(CORE_ID, "job", job)
+        if let Some(pending) = pending_purge(&mut tx, module).await? {
+            if pending.cancel_requested {
+                return Err(Problem::core(CoreProblem::Conflict)
+                    .with_detail("the purge is being cancelled, try again"));
+            }
+            let job = GlobalId::from_parts(CORE_ID, "job", pending.id)
                 .map_err(|error| Problem::internal(&error))?;
             return Ok(ModulePurgeAccepted {
                 job: job.to_string(),
@@ -184,7 +200,6 @@ impl Api {
             return Err(Problem::core(CoreProblem::Conflict)
                 .with_detail("turn the module off for this household first"));
         }
-        self.require_reachable_hook(module)?;
         let payload = serde_json::json!({ "module": module }).to_string();
         let job = self
             .0
@@ -416,7 +431,8 @@ fn route(handle: &ApiHandle) -> RouteSpec {
         .response(
             "409",
             problem_response(
-                "The household has not turned the module off, or its purge hook cannot run",
+                "The household has not turned the module off, its purge hook cannot run, or its \
+                 purge is being cancelled",
             ),
         )
         .build();
