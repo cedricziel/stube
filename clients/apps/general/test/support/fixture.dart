@@ -144,13 +144,20 @@ const _settleFor = Duration(seconds: 8);
 
 /// Lets real I/O finish, one short real wait at a time, until [done] holds; by default until
 /// nothing is loading.
-/// It gives up quietly, but only after [_settleRounds] rounds AND [_settleFor] of real time:
-/// rounds alone end too early for the real I/O of a busy machine.
+///
+/// It gives up quietly after [_settleRounds] rounds. With [done] it also waits [_settleFor] of
+/// real time first, because rounds alone end too early for the real I/O of a busy machine.
+/// Without it a page that keeps loading would always use that up, and what the test looks for,
+/// such as a snack bar, would be gone.
 Future<void> settle(WidgetTester tester, {bool Function()? done}) async {
   bool finished() =>
       done?.call() ?? find.byType(StubeLoading).evaluate().isEmpty;
   final clock = Stopwatch()..start();
-  for (var i = 0; i < _settleRounds || clock.elapsed < _settleFor; i++) {
+  for (
+    var i = 0;
+    i < _settleRounds || (done != null && clock.elapsed < _settleFor);
+    i++
+  ) {
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 25)),
     );
