@@ -2536,6 +2536,36 @@ void main() {
     expect(inAlbum, findsOneWidget);
   });
 
+  testWidgets('album_link_keeps_the_album_after_cancelled_edit', (
+    tester,
+  ) async {
+    await open(tester);
+    await pasteLink(tester, albumLink());
+    await tester.tap(find.byTooltip('Edit album Hillside'));
+    await idle(tester);
+    await tester.tap(find.text('Cancel'));
+    await idle(tester);
+    expect(inAlbum, findsOneWidget);
+    expect(server.count('/api/photos/v1/albums'), 0);
+    await tester.tap(inAlbum);
+    await idle(tester);
+    expect(server.count('/api/photos/v1/albums'), 1);
+  });
+
+  testWidgets('album_link_reaches_the_browser_when_photos_cannot_run', (
+    tester,
+  ) async {
+    server.contract = '2.0.0';
+    await open(tester);
+    await pasteLink(tester, albumLink());
+    final browser = find.text('Open in browser');
+    await settle(tester, done: () => browser.evaluate().isNotEmpty);
+    await tester.tap(browser);
+    await idle(tester);
+    expect(launched, [Uri.parse(albumLink())]);
+    expect(server.libraryReads(), 0);
+  });
+
   testWidgets('album_link_respects_denied_photos', (tester) async {
     server.photosAuthorized[homeId] = false;
     await open(tester);

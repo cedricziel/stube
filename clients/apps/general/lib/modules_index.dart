@@ -38,8 +38,8 @@ final RegExp _moduleId = RegExp(r'^[a-z][a-z0-9-]{0,31}$');
 ///
 /// Only the scheme, host and port of [serverOrigin] are used, so no user info, query or
 /// fragment of the server entry reaches the browser. A [moduleId] outside the SDK's id syntax
-/// cannot change the path.
-Uri? moduleAppUrl(Uri serverOrigin, String moduleId) {
+/// cannot change the path. [path] is a page inside the module that the app already checked.
+Uri? moduleAppUrl(Uri serverOrigin, String moduleId, [String path = '']) {
   final webScheme =
       serverOrigin.scheme == 'https' || serverOrigin.scheme == 'http';
   if (!webScheme ||
@@ -47,7 +47,13 @@ Uri? moduleAppUrl(Uri serverOrigin, String moduleId) {
       !_moduleId.hasMatch(moduleId)) {
     return null;
   }
-  return canonicalOrigin(serverOrigin).replace(pathSegments: ['app', moduleId]);
+  return canonicalOrigin(serverOrigin).replace(
+    pathSegments: [
+      'app',
+      moduleId,
+      ...path.split('/').where((segment) => segment.isNotEmpty),
+    ],
+  );
 }
 
 /// How [ModuleBrowserAction] looks: a quiet text action inside a list row, or the one prominent
@@ -72,6 +78,7 @@ class ModuleBrowserAction extends StatefulWidget {
     required this.module,
     required this.serverOrigin,
     required this.openInBrowser,
+    this.path = '',
     this.variant = ModuleBrowserActionVariant.quiet,
     super.key,
   });
@@ -85,6 +92,9 @@ class ModuleBrowserAction extends StatefulWidget {
   /// Opens the link in the platform browser.
   final ModuleBrowserLauncher openInBrowser;
 
+  /// The page inside the module to open; empty for its start.
+  final String path;
+
   /// Which look the action has.
   final ModuleBrowserActionVariant variant;
 
@@ -96,12 +106,15 @@ class _ModuleBrowserActionState extends State<ModuleBrowserAction> {
   bool _opening = false;
   bool _failed = false;
 
-  Uri? get _link => moduleAppUrl(widget.serverOrigin, widget.module.id);
+  Uri? get _link =>
+      moduleAppUrl(widget.serverOrigin, widget.module.id, widget.path);
 
   @override
   void didUpdateWidget(ModuleBrowserAction old) {
     super.didUpdateWidget(old);
-    if (moduleAppUrl(old.serverOrigin, old.module.id) != _link) _failed = false;
+    if (moduleAppUrl(old.serverOrigin, old.module.id, old.path) != _link) {
+      _failed = false;
+    }
   }
 
   Future<void> _open(Uri url) async {
@@ -304,12 +317,16 @@ class ModuleBrowserLanding extends StatefulWidget {
     required this.serverName,
     required this.serverOrigin,
     required this.openInBrowser,
+    this.path = '',
     this.notice,
     super.key,
   });
 
   /// The module as the server returned it.
   final ModuleItem module;
+
+  /// The page inside the module to open; empty for its start.
+  final String path;
 
   /// Why the app does not run the module itself, when the page replaces a hosted one.
   final String? notice;
@@ -378,6 +395,7 @@ class _ModuleBrowserLandingState extends State<ModuleBrowserLanding>
                 module: module,
                 serverOrigin: serverOrigin,
                 openInBrowser: widget.openInBrowser,
+                path: widget.path,
                 variant: ModuleBrowserActionVariant.primary,
               ),
               SizedBox(height: tokens.space4),
