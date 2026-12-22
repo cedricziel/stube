@@ -172,6 +172,48 @@ void main() {
       );
     });
 
+    test(
+      'items_a_provider_was_too_slow_for_are_named_apart_from_unreadable',
+      () async {
+        bridge
+          ..items = 4
+          ..active = const NativeShare(shareId: 1, itemCount: 4)
+          ..names[1] = 'cloud.mov'
+          ..names[2] = 'shared'
+          ..leftOut[2] = 'timeout'
+          ..onCopy = (index, directory, name) async =>
+              index == 1 ? const NativeUnreadable('timeout') : null;
+
+        final out = await stage();
+
+        out as Staged;
+        expect(out.tooSlow, [
+          'cloud.mov',
+          'Unnamed item',
+        ], reason: 'the name is told when it is known');
+        expect(out.unreadable, isEmpty, reason: 'it is not a bad file');
+        expect(
+          [for (final i in out.result.staged) i.displayName],
+          ['IMG_0.jpg', 'IMG_3.jpg'],
+        );
+      },
+    );
+
+    test('an_item_without_a_free_place_to_open_is_named_as_too_slow', () async {
+      bridge
+        ..items = 2
+        ..active = const NativeShare(shareId: 1, itemCount: 2)
+        ..names[1] = 'busy.mov'
+        ..onCopy = (index, directory, name) async =>
+            index == 1 ? const NativeUnreadable('busy') : null;
+
+      final out = await stage();
+
+      out as Staged;
+      expect(out.tooSlow, ['busy.mov']);
+      expect(out.unreadable, isEmpty);
+    });
+
     test('an_item_over_the_staging_byte_cap_is_named', () async {
       bridge
         ..items = 2

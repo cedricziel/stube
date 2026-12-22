@@ -159,6 +159,7 @@ class ShareConfirmationSheet extends StatefulWidget {
     this.leftOut = const [],
     this.unidentified = const [],
     this.unreadable = const [],
+    this.tooSlow = const [],
     this.noSpace = const [],
     this.overSize = const [],
     this.overCap = 0,
@@ -187,6 +188,9 @@ class ShareConfirmationSheet extends StatefulWidget {
 
   /// The names of the items that could not be read.
   final List<String> unreadable;
+
+  /// The names of the items whose provider took too long (not a bad file).
+  final List<String> tooSlow;
 
   /// The names of the items the phone had no room for.
   final List<String> noSpace;
@@ -461,6 +465,17 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
             widget.unreadable,
             'could not be read and was left out',
             'could not be read and were left out',
+          ),
+        ),
+      ),
+    if (widget.tooSlow.isNotEmpty)
+      Padding(
+        padding: EdgeInsets.all(tokens.space4),
+        child: StubeMessageBlock.info(
+          message: _named(
+            widget.tooSlow,
+            'took too long to open and was left out',
+            'took too long to open and were left out',
           ),
         ),
       ),

@@ -90,6 +90,7 @@ void main() {
     List<ShareItem>? items,
     List<String> leftOut = const [],
     List<String> unreadable = const [],
+    List<String> tooSlow = const [],
     List<String> noSpace = const [],
     List<String> overSize = const [],
     int overCap = 0,
@@ -109,6 +110,7 @@ void main() {
         items: items ?? [_item('a.jpg'), _item('b.jpg'), _item('c.mp4')],
         leftOut: leftOut,
         unreadable: unreadable,
+        tooSlow: tooSlow,
         noSpace: noSpace,
         overSize: overSize,
         overCap: overCap,
@@ -358,6 +360,36 @@ void main() {
           reason: '$text is on screen with no scrolling',
         );
       }
+    });
+
+    testWidgets('items_a_provider_was_too_slow_for_say_so_before_the_list', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(800, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        sheet(
+          items: [for (var i = 0; i < 100; i++) _item('p$i.jpg')],
+          tooSlow: const ['cloud.mov', 'Unnamed item'],
+        ),
+      );
+      await tester.pump();
+
+      final notice = find.text(
+        '2 items took too long to open and were left out: cloud.mov, Unnamed item',
+      );
+      expect(notice, findsOneWidget);
+      expect(
+        tester.getTopLeft(notice).dy,
+        lessThan(tester.getTopLeft(find.text('p0.jpg')).dy),
+      );
+      await tester.pumpWidget(sheet(tooSlow: const ['cloud.mov']));
+      await tester.pump();
+      expect(
+        find.text('1 item took too long to open and was left out: cloud.mov'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('a_long_list_of_names_is_cut_after_five', (tester) async {

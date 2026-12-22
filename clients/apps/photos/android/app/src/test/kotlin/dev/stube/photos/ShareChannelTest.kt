@@ -16,6 +16,9 @@ import org.junit.rules.TemporaryFolder
 
 /** The channel calls over plain maps (photos-share-import 4.2b): no framework, no URI from Dart. */
 class ShareChannelTest {
+    @get:org.junit.Rule
+    val freshBlocked = FreshBlockedProviders()
+
     @get:Rule
     val folder = TemporaryFolder()
 

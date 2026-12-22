@@ -167,6 +167,9 @@ class EligibilityPermit internal constructor(
     /** What stops a copy of this share that is blocked in the provider. */
     val control = CopyControl(closer)
 
+    /** The providers that went silent in this share: asked no more until it ends. */
+    val silence = SilentAuthorities()
+
     /** The accepted URI of item [index] of share [forShare]; none for anything else. */
     fun uriFor(forShare: Long, index: Int): String? = if (forShare == shareId) uris[index] else null
 

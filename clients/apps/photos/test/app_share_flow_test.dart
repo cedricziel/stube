@@ -621,6 +621,56 @@ void main() {
     });
   });
 
+  group('a provider that is slow', () {
+    testWidgets(
+      'when only some items took too long, the sentence stays the general one',
+      (tester) async {
+        await arrange(tester);
+        bridge
+          ..leftOut[0] = 'timeout'
+          ..leftOut[1] = 'not_media';
+        await start(tester, armed: setup());
+
+        arrive(2);
+        await until(
+          tester,
+          () => find
+              .text(
+                'None of the shared items could be added. Nothing was sent.',
+              )
+              .evaluate()
+              .isNotEmpty,
+          'the general words',
+        );
+
+        expect(find.textContaining('took too long'), findsNothing);
+      },
+    );
+
+    testWidgets('when every item took too long, the person is told so', (
+      tester,
+    ) async {
+      await arrange(tester);
+      bridge
+        ..leftOut[0] = 'timeout'
+        ..leftOut[1] = 'timeout';
+      await start(tester, armed: setup());
+
+      arrive(2);
+      await until(
+        tester,
+        () => find
+            .text('The shared items took too long to open. Nothing was sent.')
+            .evaluate()
+            .isNotEmpty,
+        'the words that say it took too long',
+      );
+
+      expect(confirm, findsNothing);
+      expect(sent(), isEmpty);
+    });
+  });
+
   group('another engine of the app owns the account', () {
     const waiting =
         'Photos is busy with this account. The shared items are waiting.';
@@ -932,6 +982,35 @@ void main() {
       );
       await elapse(tester);
     }
+
+    testWidgets('switching account while a share is read cancels it', (
+      tester,
+    ) async {
+      await arrange(tester);
+      final reading = Completer<void>();
+      final entered = Completer<void>();
+      bridge.onDescribe = () {
+        entered.complete();
+        return reading.future;
+      };
+      await start(tester, armed: setup());
+
+      arrive(2);
+      await until(tester, () => entered.isCompleted, 'the read of the names');
+      expect(bridge.log, isNot(contains('cancel')));
+
+      await switchToBea(tester);
+      await until(
+        tester,
+        () => bridge.log.contains('cancel'),
+        'the platform to be told to stop',
+      );
+      reading.complete();
+      await elapse(tester);
+
+      expect(confirm, findsNothing);
+      expect(sent(), isEmpty);
+    });
 
     void expectUntouched(WidgetTester tester) {
       expect(bridge.log, isNot(contains('markEligible')));

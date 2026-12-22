@@ -332,6 +332,7 @@ final class Staged extends StageOutcome {
     this.unsupported = const [],
     this.unidentified = const [],
     this.unreadable = const [],
+    this.tooSlow = const [],
     this.noSpace = const [],
     this.overSize = const [],
     this.pastCap = 0,
@@ -350,6 +351,10 @@ final class Staged extends StageOutcome {
   /// The names of the items that could not be read; an item the intent named no address for is
   /// called "Unnamed item".
   final List<String> unreadable;
+
+  /// The names of the items whose provider said nothing for longer than its limit (design D15):
+  /// left out, and not called bad files; an item whose name could not be asked is "Unnamed item".
+  final List<String> tooSlow;
 
   /// The names of the items left out because the phone has no room for them.
   final List<String> noSpace;

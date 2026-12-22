@@ -109,6 +109,7 @@ void main() {
           'displayName': i.displayName,
           'mediaType': i.mediaType,
           'size': i.size,
+          if (i.leftOut != null) 'leftOut': i.leftOut,
         },
     ],
     NativeCopied(:final size) => {'outcome': 'copied', 'size': size},

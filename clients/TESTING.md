@@ -287,6 +287,13 @@ gallery app with a few pictures, a video and a Live/motion photo.
       `adb shell am start -a android.intent.action.SEND` with a `content://`
       address of Photos' own share provider as the stream): the item is left out
       and nothing of the app's files is copied.
+- [ ] **a provider that does not answer** — share two pictures from a test app
+      whose provider sleeps (does not return from `query` or `openFile`) and one
+      from Files: after the limit (8 s for the name, 60 s for the open) the sheet
+      shows the picture from Files and says the others "took too long to open and
+      were left out"; share the same again several times, then a normal share: it
+      still works, and a provider that has not returned is not asked again until
+      it does.
 - [ ] **passkey sign-in returns** — the same with a passkey.
 - [ ] **two engines** — start a share from a cold start and, at once, open the
       app from the launcher: the share is read once and only one import runs; the
