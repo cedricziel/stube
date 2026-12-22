@@ -380,6 +380,12 @@ A batch SHALL be bound at confirmation to one server, account and household, and
 - **WHEN** a share is taken while another app engine owns the account's import
 - **THEN** the share stays held, nothing is staged, the person is told it is waiting, it is offered again for a bounded time, and if the owner has not let go by then the share is ended with words that say nothing was sent and to share again
 
+#### Scenario: A cold start with no network
+
+- **WHEN** the app starts with no network, so its household is not known yet, and a share is held
+- **THEN** the share stays held, and when the network returns while the app is in front the household is asked again and the share is taken, without the person leaving and returning to the app
+- **AND** a server that answers without a token, or not in time, is asked again at growing intervals, a refresh token the server declared dead is not asked again, and nothing is asked while the app is in the background
+
 #### Scenario: A share another engine is copying
 
 - **WHEN** a share is held by the platform and one app engine has begun to copy it while another engine, which found the account's import owned, runs out of waiting

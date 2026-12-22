@@ -127,6 +127,7 @@ class TokenManager {
   String? _household;
   bool _serverConfirmedRevocation = false;
   bool _serverUnreachable = false;
+  RefreshFailure? _lastFailure;
 
   /// The household the current access token is bound to, from its `hh` claim.
   String? get household => _household;
@@ -141,6 +142,11 @@ class TokenManager {
   /// Whether the last token request of a [refresh] got no answer from the server at all, as
   /// opposed to a refusal or an error answer. A refresh that only starts leaves it as it is.
   bool get serverUnreachable => _serverUnreachable;
+
+  /// Why the last [refresh] that made a token request gave no token; null after one that did. A
+  /// refresh that cannot start (the lock is busy) says [RefreshFailure.busy], and the last answer
+  /// stays until the next request finishes.
+  RefreshFailure? get lastRefreshFailure => _lastFailure;
 
   /// When [accessToken] expires, when one is held.
   DateTime? get accessTokenExpiresAt => _expiresAt;
@@ -403,14 +409,17 @@ class TokenManager {
     try {
       lock = await _lock();
     } on _LockBusy {
+      _lastFailure = RefreshFailure.busy;
       return null;
     } on LockFileIOError {
+      _lastFailure = RefreshFailure.busy;
       return null;
     }
     try {
       final stored = await _secrets.read(_refreshKey);
       if (stored == null) {
         _forget();
+        _lastFailure = RefreshFailure.noToken;
         return null;
       }
       final http.Response response;
@@ -431,17 +440,21 @@ class TokenManager {
             .timeout(_timeout);
       } on http.ClientException {
         _serverUnreachable = true;
+        _lastFailure = RefreshFailure.unreachable;
         return null;
       } on TimeoutException {
         _serverUnreachable = true;
+        _lastFailure = RefreshFailure.timedOut;
         return null;
       }
       _serverUnreachable = false;
       if (response.statusCode == 400 && _isInvalidGrant(response)) {
         // Reuse was detected or the family was revoked: the token is dead.
         await _revoked();
+        _lastFailure = RefreshFailure.revoked;
         return null;
       }
+      _lastFailure = RefreshFailure.refused;
       if (response.statusCode != 200) {
         return null;
       }
@@ -458,6 +471,7 @@ class TokenManager {
         return null;
       }
       final expiresIn = json?['expires_in'];
+      _lastFailure = null;
       _accessToken = access;
       _serverConfirmedRevocation = false;
       _expiresAt = _clock().add(
@@ -853,4 +867,27 @@ final class AdoptRefused implements Exception {
 /// Another holder did not release the account lock in time.
 final class _LockBusy implements Exception {
   const _LockBusy();
+}
+
+/// Why a [TokenManager.refresh] gave no token.
+enum RefreshFailure {
+  /// The request got no answer (no network, a refused connection): asking again is cheap.
+  unreachable,
+
+  /// The request timed out: the server may have answered and rotated the token, and the answer was
+  /// lost. The server accepts a rotated refresh token no more (it has no grace period), so the next
+  /// request with the old one reads as a reuse and revokes the sign-in, whenever it is made.
+  timedOut,
+
+  /// The server answered with something other than a token (an error, 401, 403 or 5xx).
+  refused,
+
+  /// The server said the refresh token is dead (`invalid_grant`): the account has to sign in again.
+  revoked,
+
+  /// No refresh token is stored: nobody is signed in under this account.
+  noToken,
+
+  /// Another isolate holds the account lock, or the lock could not be taken.
+  busy,
 }
