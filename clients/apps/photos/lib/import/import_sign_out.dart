@@ -39,8 +39,11 @@ enum ImportSignOutState {
   superseded,
 
   /// Another isolate or process owns the account's import, or its owner could not be opened (see
-  /// `ImportOwner`): this pass touched nothing, wrote no intent and fenced nothing. Whatever is owed stays owed and is retried by
-  /// [ImportSignOut.finishOwed], the gate and the next sign-out once the owner is gone.
+  /// `ImportOwner`): this pass touched nothing, wrote no intent and fenced nothing, so it left no
+  /// evidence either. Whatever the sign-out owes is owed through the ledger, and the way to finish
+  /// it is a new [ImportSignOut.run] once the owner is gone (the gate does that for an explicit
+  /// entry it finds open), not [ImportSignOut.finishOwed], which acts only on an intent or fence
+  /// that stands.
   heldElsewhere,
 }
 
@@ -141,8 +144,9 @@ final class ImportSignOut {
   // One pass at a time per account in this process, whichever object runs it; other accounts do
   // not wait. Across isolates and processes the pass first takes the account's owner
   // ([ImportOwner]): while another one owns the account it touches nothing (no intent, no fence,
-  // no deletion) and says [ImportSignOutState.heldElsewhere]; the cleanup stays owed and is
-  // retried. The intent is also re-read after the open, which catches a marker that another
+  // no deletion) and says [ImportSignOutState.heldElsewhere]; it leaves no marker, so the cleanup
+  // stays owed through the sign-out ledger only, and the gate runs it again once the owner is
+  // gone. The intent is also re-read after the open, which catches a marker that another
   // instance replaced BEFORE that look; with the owner held, nobody else writes in between.
   Future<ImportSignOutResult> _oneAtATime(
     Future<ImportSignOutResult> Function() pass,

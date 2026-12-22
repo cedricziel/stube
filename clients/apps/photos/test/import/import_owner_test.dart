@@ -50,16 +50,21 @@ void main() {
     return made;
   }
 
-  ImportSession makeImport({ImportGateLedger? gate}) => ImportSession(
+  ImportSession makeImport({
+    ImportGateLedger? gate,
+    ImportSessionStamp? Function()? stampOf,
+  }) => ImportSession(
     session: session,
     durable: durable,
     scope: scope,
-    stamp: () => ImportSessionStamp(
-      scope: scope,
-      household: 'h1',
-      tokenGeneration: 3,
-      aclEpoch: 0,
-    ),
+    stamp:
+        stampOf ??
+        () => ImportSessionStamp(
+          scope: scope,
+          household: 'h1',
+          tokenGeneration: 3,
+          aclEpoch: 0,
+        ),
     bridge: bridge,
     httpClient: CompositionWire(),
     conditions: () async =>
@@ -526,6 +531,60 @@ void main() {
       expect(
         File('${durable.path}/import/queue.sqlite').readAsStringSync(),
         'queue',
+      );
+    });
+
+    test('a_failure_after_the_writer_owns_the_account_gives_it_up', () async {
+      durable.createSync(recursive: true);
+      final other = await engine();
+      var reads = 0;
+      var failing = false;
+      // The first look has no owner; the second is made under the writer's ownership, and the
+      // binding then cannot be read.
+      final probe = _ProbedLedger(ledger, () async {
+        if (++reads == 2) failing = true;
+      });
+      import = makeImport(
+        gate: probe,
+        stampOf: () {
+          if (failing) throw StateError('binding unreadable');
+          return ImportSessionStamp(
+            scope: scope,
+            household: 'h1',
+            tokenGeneration: 3,
+            aclEpoch: 0,
+          );
+        },
+      );
+
+      expect(await import.open(), isNull);
+
+      expect(reads, 2, reason: 'the gate was read again under the writer');
+      expect(
+        await other.call('acquire', durable),
+        'acquired',
+        reason: 'no path out of open() keeps the account',
+      );
+    });
+
+    test('a_refused_sign_out_leaves_no_evidence_so_only_a_new_run_finishes_it', () async {
+      await seed();
+      final other = await engine();
+      await other.call('acquire', durable);
+      final sign = ImportSignOut(durable: durable, scope: scope);
+      expect((await sign.run()).state, ImportSignOutState.heldElsewhere);
+      await other.call('release', durable);
+      final before = everything();
+
+      // finishOwed acts only on an intent or fence that stands: there is none.
+      expect((await sign.finishOwed()).state, ImportSignOutState.clean);
+      expect(everything(), before, reason: 'finishOwed deleted nothing');
+
+      expect((await sign.run()).state, ImportSignOutState.clean);
+      expect(
+        everything(),
+        isNot(before),
+        reason: 'run removed the staged copies',
       );
     });
 

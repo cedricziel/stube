@@ -210,7 +210,8 @@ final class ImportSession {
   // ([ImportOwner]). An account that has an import is owned while the gate is read (nothing is
   // made for one the gate refuses); the writer's own ownership is taken before anything of the
   // import is made, kept for as long as the import is published, and given up on every other way
-  // out. Another owner is not an error: nothing is touched and the next call tries again.
+  // out. Another owner is not an error: nothing is touched, `open` answers null, and a caller that
+  // can wait asks again (the share flow does not yet: it ends the share, see the share-import tasks).
   Future<ImportComposition?> _make() async {
     final started = _stamp();
     if (started == null || started.scope != scope) return null;
@@ -244,19 +245,22 @@ final class ImportSession {
       return null;
     }
     if (looking == null) return null;
+    // The writer's ownership goes to the caller only when everything below holds; on every other
+    // way out, a throw included, it is given up here.
+    ImportOwnership? writer;
+    var handedOver = false;
     try {
       if (!await _gateOpen() || _over(started)) return null;
-      final writer = ImportOwner.tryAcquire(durable);
+      writer = ImportOwner.tryAcquire(durable);
       if (writer == null) return null;
-      if (looking.isNone && (!await _gateOpen() || _over(started))) {
-        writer.release();
-        return null;
-      }
+      if (looking.isNone && (!await _gateOpen() || _over(started))) return null;
+      handedOver = true;
       return writer;
     } on Object {
       return null;
     } finally {
       looking.release();
+      if (!handedOver) writer?.release();
     }
   }
 
