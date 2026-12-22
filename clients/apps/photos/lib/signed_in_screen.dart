@@ -270,7 +270,7 @@ class _SignedInScreenState extends State<SignedInScreen> {
             child: ownerAlbums,
           ),
           accountName: name ?? '',
-          onAccount: () => _pickAccount(context, renderedSession),
+          onAccount: busy ? null : () => _pickAccount(context, renderedSession),
           onLibraryReturned: () =>
               widget.onLibraryReturned?.call(renderedSession),
           onLibraryWillHide: () =>

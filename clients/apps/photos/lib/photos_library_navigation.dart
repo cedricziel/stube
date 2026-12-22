@@ -35,7 +35,9 @@ class PhotosLibraryNavigation extends StatefulWidget {
   final String accountName;
 
   /// Opens the existing account-selection surface.
-  final VoidCallback onAccount;
+  /// Opens the account menu; null while it cannot open (the screen is saving a switch), so the
+  /// button shows as off instead of taking a tap that does nothing.
+  final VoidCallback? onAccount;
 
   /// Runs only when the person switches from Albums back to Library.
   final VoidCallback? onLibraryReturned;
@@ -272,7 +274,7 @@ class _AccountAvatar extends StatelessWidget {
   const _AccountAvatar({required this.name, required this.onPressed});
 
   final String name;
-  final VoidCallback onPressed;
+  final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
