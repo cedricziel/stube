@@ -34,6 +34,21 @@ pub const PURGE_JOB: &str = "core.module-purge";
 /// Published once a module's data of a household is gone (design D14).
 pub const MODULE_PURGED: &str = "dev.stube.core.module.purged";
 
+/// Whether a purge of `module` is queued or running in `tx`'s household.
+pub(crate) async fn is_pending(tx: &mut HouseholdTx, module: &str) -> Result<bool, Problem> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM core.jobs \
+         WHERE household_id = $1 AND kind = $2 AND dedup_key = $3 \
+           AND state IN ('scheduled', 'pending', 'running'))",
+    )
+    .bind(tx.household())
+    .bind(PURGE_JOB)
+    .bind(module)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))
+}
+
 /// Removes `module`'s data of `tx`'s household: with `hook`, run in the module's context,
 /// when the module contributes one and with the default purge otherwise, and in both
 /// cases the household's settings of the module.

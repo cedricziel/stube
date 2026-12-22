@@ -92,10 +92,23 @@ impl HouseholdModulesStore {
             .execute(tx.conn())
             .await
             .map_err(internal)?;
+        self.choice(tx, module).await
+    }
+
+    /// The household's stored choice for `module`, if any, read without [`Self::lock`].
+    ///
+    /// # Errors
+    ///
+    /// `internal` when the database fails.
+    pub async fn choice(
+        &self,
+        tx: &mut HouseholdTx,
+        module: &str,
+    ) -> Result<Option<bool>, Problem> {
         sqlx::query_scalar(
             "SELECT enabled FROM core.household_modules WHERE household_id = $1 AND module_id = $2",
         )
-        .bind(household)
+        .bind(tx.household())
         .bind(module)
         .fetch_optional(tx.conn())
         .await
