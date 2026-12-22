@@ -231,6 +231,9 @@ pub enum StartupError {
     /// A search embedding space cannot be indexed.
     #[error("search: {0}")]
     Search(#[from] stube_search::SpacesError),
+    /// A declared recurring job is invalid or could not be stored.
+    #[error("{0}")]
+    RecurringJobs(#[from] stube_jobs::schedule::DeclaredError),
 }
 
 /// Runs the core part of startup after the listener is bound (database, role,
