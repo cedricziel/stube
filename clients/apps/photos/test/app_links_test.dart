@@ -48,8 +48,8 @@ void main() {
       reason: 'the OAuth callback does not land on MainActivity',
     );
     expect(
-      manifest,
-      isNot(contains('dev.stube.photos')),
+      RegExp(r'android:scheme="(?!https")').hasMatch(manifest),
+      isFalse,
       reason: 'no private-use scheme: any app could register it',
     );
 
