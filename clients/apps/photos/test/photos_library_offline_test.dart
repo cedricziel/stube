@@ -363,6 +363,8 @@ void main() {
 
     test('photos_turned_off_deletes_the_saved_months', () async {
       await browse(library());
+      // The leftovers of an earlier sign-in go too.
+      session = (await phone.seed())!;
       home.problem = ('not-found', 404);
       final off = library();
       await expectLater(

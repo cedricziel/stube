@@ -138,8 +138,8 @@ class TokenManager {
   /// with `invalid_grant`; temporary refresh failures never set this.
   bool get serverConfirmedRevocation => _serverConfirmedRevocation;
 
-  /// Whether the last [refresh] got no answer from the server at all, as opposed to a refusal or
-  /// an error answer.
+  /// Whether the last token request of a [refresh] got no answer from the server at all, as
+  /// opposed to a refusal or an error answer. A refresh that only starts leaves it as it is.
   bool get serverUnreachable => _serverUnreachable;
 
   /// When [accessToken] expires, when one is held.
@@ -399,7 +399,6 @@ class TokenManager {
   /// Returns null when the account is signed out or the request failed; a
   /// failed request keeps the stored token, so the next attempt uses it again.
   Future<String?> refresh() async {
-    _serverUnreachable = false;
     final LockFile lock;
     try {
       lock = await _lock();
@@ -408,8 +407,6 @@ class TokenManager {
     } on LockFileIOError {
       return null;
     }
-    // The refresh that held the lock may have set it.
-    _serverUnreachable = false;
     try {
       final stored = await _secrets.read(_refreshKey);
       if (stored == null) {
@@ -439,6 +436,7 @@ class TokenManager {
         _serverUnreachable = true;
         return null;
       }
+      _serverUnreachable = false;
       if (response.statusCode == 400 && _isInvalidGrant(response)) {
         // Reuse was detected or the family was revoked: the token is dead.
         await _revoked();

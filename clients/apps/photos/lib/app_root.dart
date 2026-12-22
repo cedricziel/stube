@@ -815,6 +815,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     if (setup != null) {
       _shareFlow = ShareFlow(
         bridge: setup.bridge,
+        holdEvery: setup.holdEvery,
+        holdRetries: setup.holdRetries,
         host: ShareFlowHost(
           session: _currentShareImport,
           context: () => mounted ? context : null,

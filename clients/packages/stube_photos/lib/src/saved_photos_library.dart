@@ -75,7 +75,7 @@ class SavedPhotosLibrary {
     } on Object catch (error) {
       if (error is StubeProblem &&
           error.type == 'urn:stube:problem:not-found') {
-        _write(() => _delete(_root));
+        _write(() => _delete(_base));
       }
       if (!_unreachable(error)) {
         if (error is! StateError) _offline.value = false;

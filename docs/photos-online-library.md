@@ -43,15 +43,15 @@ To see older photos, scroll past the end of the loaded month or tap **Older**. T
 
 ## Open one photo
 
-Tap a photo to open a still preview. Videos do not open. To select several photos, return to the Library grid and tap **Select**. The viewer loads screen-sized previews, not the original, and it never moves to another month: it steps only through the photos of the month you opened it from.
+Tap a photo to open a still preview. Videos do not open. To select several photos, return to the Library grid and tap **Select**. The viewer loads screen-sized previews, and the original only when you zoom in past 2x. It never moves to another month: it steps only through the photos of the month you opened it from.
 
 ![The still preview on a 390 dp wide screen: a synthetic colour block, the Back to Library and Photo info buttons, Previous photo and Next photo with the label Photo 3 of 7 between them. A real-widget render with synthetic data.](images/photos-online-library/still-viewer.png)
 
 - **Previous photo** and **Next photo** at the bottom step through that month in the order of the grid. At the first or last photo of the month, the button that has nowhere to go is not shown.
 - The label between them says where you are, for example **Photo 3 of 7**. It is shown only when the month has more than one photo.
 - Swipe left for the next photo and right for the previous one. A swipe moves only while the photo is not zoomed.
-- Pinch or double-tap to zoom, up to 2x. Drag to pan while zoomed. Resizing the window keeps the same part of the photo in view. Double-tap again to go back to 1x.
-- With a keyboard, focus the photo and press Enter or Space to zoom to 2x. Press either key again to reset. With the photo focused at normal zoom, use Left and Right to browse within the month or press **Home** or **End** to jump to its first or last photo. When zoomed in, use all four arrow keys to pan. With a screen reader, activate the photo to toggle zoom.
+- Pinch or double-tap to zoom. A double-tap goes to 2x and a pinch up to 5x. Past 2x the app downloads the original once to show full detail, which uses more data; if that isn't possible, it says so and keeps the preview. Drag to pan while zoomed. Resizing the window keeps the same part of the photo in view. Double-tap again to go back to 1x.
+- With a keyboard, focus the photo and press Enter or Space to zoom to 2x. Press either key again to reset. Press **+** or **−** to zoom in steps. With the photo focused at normal zoom, use Left and Right to browse within the month or press **Home** or **End** to jump to its first or last photo. When zoomed in, use all four arrow keys to pan. With a screen reader, activate the photo to toggle zoom.
 - **Reset zoom** appears beside Next only while the photo is zoomed, and goes away at 1x. At 1x there is no Reset.
 
 On a 320 dp wide, short screen the controls keep the same size and stay inside the screen:

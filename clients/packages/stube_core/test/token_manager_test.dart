@@ -439,6 +439,35 @@ void main() {
     expect(manager.serverUnreachable, isFalse);
   });
 
+  test('a_starting_refresh_keeps_what_the_last_one_reported', () async {
+    final store = _RecordingStore()
+      ..values['stube.refresh.account-1'] = 'refresh-0';
+    var calls = 0;
+    final answer = Completer<http.Response>();
+    final asked = Completer<void>();
+    final manager = TokenManager(
+      secrets: store,
+      accountKey: 'account-1',
+      tokenEndpoint: Uri.parse('https://home.example.org/oauth/token'),
+      clientId: 'stube-app',
+      lockDirectory: temp,
+      httpClient: MockClient((_) async {
+        if (calls++ == 0) throw http.ClientException('unreachable');
+        asked.complete();
+        return answer.future;
+      }),
+    );
+
+    await manager.refresh();
+    final next = manager.refresh();
+    expect(manager.serverUnreachable, isTrue);
+    await asked.future;
+    expect(manager.serverUnreachable, isTrue);
+    answer.complete(http.Response('', 503));
+    await next;
+    expect(manager.serverUnreachable, isFalse);
+  });
+
   test('invalid_grant_marks_account_signed_out', () async {
     final store = _RecordingStore()
       ..values['stube.refresh.account-1'] = 'refresh-0';
