@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -219,6 +220,43 @@ void main() {
     expect(find.text('Family trip'), findsOneWidget);
     expect(find.text('Back to Albums'), findsNothing);
     expect(requests, hasLength(2));
+  });
+
+  testWidgets('album_find_after_switch', (tester) async {
+    final client = MockClient(
+      (_) async => page([album('a1', 'Family'), album('a2', 'Trips')]),
+    );
+    addTearDown(client.close);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: SignedInScreen(
+          session: await session(tester),
+          httpClient: client,
+          isSessionActive: (_) => true,
+          onAuthenticationFailure: (_) async {},
+          libraryContentBuilder: (_) => const Text('Timeline'),
+        ),
+      ),
+    );
+    await tapAndSettle(tester, find.text('Albums'));
+    await loadAlbums(tester);
+    for (var visit = 0; visit < 2; visit++) {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await settle(tester);
+      expect(
+        tester
+            .widget<EditableText>(find.byType(EditableText))
+            .focusNode
+            .hasFocus,
+        isTrue,
+        reason: 'visit $visit',
+      );
+      await tapAndSettle(tester, find.text('Library'));
+      await tapAndSettle(tester, find.text('Albums'));
+    }
   });
 
   testWidgets('album_filter_keeps_cursor', (tester) async {
@@ -1282,6 +1320,14 @@ void main() {
     await tapAndSettle(tester, find.text('Load more albums'));
     expect(find.text('Family'), findsOneWidget);
     expect(find.text('Retry'), findsOneWidget);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+    expect(
+      tester.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus,
+      isTrue,
+    );
     secondPageFails = false;
     await tapAndSettle(tester, find.text('Retry'));
     expect(find.text('Family'), findsOneWidget);

@@ -240,6 +240,11 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 - **THEN** Hub and Photos open that album as if its row were tapped and Back retains the filter
 - **AND** submitting an empty, ambiguous, missing or stale match opens nothing. Submitting in Add to album never adds photos or opens an album.
 
+#### Scenario: Find a loaded album from the keyboard
+
+- **WHEN** a member presses Ctrl+F or Command+F while Filter loaded albums is available in Albums or Add to album
+- **THEN** the field receives focus and selects the existing text without opening an album, adding photos or making a request
+
 #### Scenario: Clear an album filter from the keyboard
 
 - **WHEN** a member presses Escape in a nonempty album filter

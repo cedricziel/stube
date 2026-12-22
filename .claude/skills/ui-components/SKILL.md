@@ -69,7 +69,7 @@ Use `StubeFilterField` for local filtering of loaded lists. The list owns the co
 
 Pass the timeline’s `hasMotion` flag to `StubeMediaItem` for Library and album tiles. The tile owns the badge and spoken label. Keep Library Home and End jumps within the current authorized month and disable them while zoomed. In the Library viewer, show the motion title only while the preview is visible and guard it with the same paint gate.
 
-Use `photoFindShortcuts` for keyboard Find in both Photos Libraries and on the shared Search screen. Bind it only when Search is available.
+Use `photoFindShortcuts` for keyboard Find in both Photos Libraries and on the shared Search screen. Bind it only when Search is available. Album lists bind it to their `StubeFilterField` through `focusNode`; a host that keeps focus outside the list forwards Find through `OwnerAlbumsSection.findRequests`.
 
 Use `ZoomableStill` inside `stube_photos` for loaded album and search previews. Key it to the image and keep loading and access checks with the caller. Only albums supply swipe navigation and a fixed viewport height.
 
