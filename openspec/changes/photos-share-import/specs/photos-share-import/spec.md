@@ -35,6 +35,20 @@ On Android the Photos app SHALL accept `ACTION_SEND` and `ACTION_SEND_MULTIPLE` 
 - **WHEN** the General app and Stube Photos are both installed and both declare a matching share target for the shared type (Files declares `*/*`, so the General app may)
 - **THEN** the person picks one in the OS chooser, only the app picked acts, neither passes the share to the other, and the General app's own share handling is unchanged; the change asserts nothing about how the OS lists or orders them
 
+### Requirement: The app is called Stube Photos on both platforms
+
+The launcher and the share sheet of the operating system SHALL list the app as "Stube Photos" on Android and on iOS, and the app SHALL use the same name for itself (its task in Recents, its window title). The package name, file names and links are not part of the name and do not change.
+
+#### Scenario: The launcher and the share sheet
+
+- **WHEN** the person looks for the app in the launcher, or opens the share sheet for a photo
+- **THEN** the entry reads "Stube Photos" on Android and on iOS, and the share target on Android carries the app's name because it declares none of its own
+
+#### Scenario: Recents
+
+- **WHEN** the person opens the app and then the list of recent apps
+- **THEN** the app's card reads "Stube Photos"
+
 ### Requirement: Eligibility is checked before any file is copied
 
 Before opening or copying any shared file, the app SHALL check that an eligible signed-in account with a household exists and, on iOS, that a fresh App Group snapshot exists. It SHALL check again at confirmation and at adoption. A share that fails a check before confirmation SHALL leave nothing staged and send nothing, and an account that signs out SHALL lose its staging. A confirmed batch whose household no longer matches SHALL be parked, never deleted.
