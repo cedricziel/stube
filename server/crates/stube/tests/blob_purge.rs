@@ -305,7 +305,8 @@ async fn module_purged_delivery_only_enqueues_purge_job() {
     fx.deliver(&event).await;
     fx.deliver(&event).await;
 
-    assert_eq!(fx.jobs().await, [(None, "pending".to_owned())]);
+    // An instance job, not yet promoted.
+    assert_eq!(fx.jobs().await, [(None, "scheduled".to_owned())]);
     assert_eq!(fx.references(fx.a).await, [(1, "photos".to_owned())]);
 }
 
