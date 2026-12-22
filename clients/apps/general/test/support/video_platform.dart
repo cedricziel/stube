@@ -11,6 +11,9 @@ class FakeVideoPlatform extends VideoPlayerPlatform {
   final disposed = <int>[];
   int plays = 0;
   int pauses = 0;
+
+  /// Whether a new player never finishes loading.
+  bool stalled = false;
   Duration position = Duration.zero;
   Duration length = const Duration(minutes: 10);
   final _events = <int, StreamController<VideoEvent>>{};
@@ -28,14 +31,15 @@ class FakeVideoPlatform extends VideoPlayerPlatform {
   Future<int?> createWithOptions(VideoCreationOptions options) async {
     sources.add(options.dataSource);
     final id = sources.length;
-    _events[id] = StreamController<VideoEvent>()
-      ..add(
-        VideoEvent(
-          eventType: VideoEventType.initialized,
-          size: const Size(160, 90),
-          duration: length,
-        ),
-      );
+    _events[id] = StreamController<VideoEvent>();
+    if (stalled) return id;
+    _events[id]!.add(
+      VideoEvent(
+        eventType: VideoEventType.initialized,
+        size: const Size(160, 90),
+        duration: length,
+      ),
+    );
     return id;
   }
 

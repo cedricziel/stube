@@ -107,6 +107,12 @@ class SavedPhotosLibrary {
     try {
       contents = await _client.getTimelineBucket(key: key);
     } on Object catch (error) {
+      if (error is StubeProblem &&
+          error.type == 'urn:stube:problem:not-found') {
+        // Without its ETag, nothing asked for before is saved either.
+        _etags.remove(key);
+        _write(() => _delete(_month(key)));
+      }
       if (!_unreachable(error)) rethrow;
       final saved = await _read(() => _savedMonth(key));
       _check(generation);
@@ -168,7 +174,7 @@ class SavedPhotosLibrary {
         handleDone: (sink) {
           final body = bytes.takeBytes();
           _write(() async {
-            if (body.isEmpty || _etags[month] != etag) return;
+            if (body.isEmpty || etag == null || _etags[month] != etag) return;
 
             await _add(month!, file, body);
           });

@@ -632,7 +632,7 @@ The app SHALL preview one still selected from current owner album contents by fe
 
 - **WHEN** the person opens a still preview from owner album contents
 - **THEN** the preview shows one still at a time with Back, navigation between eligible loaded photos and an owner-only Remove from album action
-- **AND** it offers no original download, video playback, sharing, info sheet or Files link
+- **AND** it offers no original download, sharing, info sheet or Files link, and no video playback other than Play motion on a motion photo
 
 #### Scenario: Inspect a loaded album still
 

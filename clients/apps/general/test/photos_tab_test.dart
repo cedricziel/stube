@@ -2761,6 +2761,22 @@ void main() {
       await leave(tester);
     });
 
+    testWidgets('video_that_never_loads_lets_go_when_it_closes', (
+      tester,
+    ) async {
+      player.stalled = true;
+      await openVideo(tester);
+      expect(player.alive, 1);
+      await leave(tester);
+
+      await tester.tap(find.byType(StubeMediaTile));
+      await idle(tester);
+      expect(player.alive, 1);
+      await turnOffPhotos(tester);
+      expect(find.byType(PhotosVideoPage), findsNothing);
+      await released(tester);
+    });
+
     testWidgets('video_ends_with_photos', (tester) async {
       await openVideo(tester);
       expect(player.alive, 1);

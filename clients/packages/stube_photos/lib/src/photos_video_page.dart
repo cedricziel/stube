@@ -59,6 +59,9 @@ class PhotosVideoPage extends StatefulWidget {
 
 class _PhotosVideoPageState extends State<PhotosVideoPage> {
   VideoPlayerController? _player;
+
+  /// The player that still loads.
+  VideoPlayerController? _opening;
   StubeProblem? _problem;
   Duration _position = Duration.zero;
   double? _dragging;
@@ -89,11 +92,11 @@ class _PhotosVideoPageState extends State<PhotosVideoPage> {
   }
 
   void _release() {
-    final player = _player;
-    _player = null;
-    if (player == null) return;
-    player.removeListener(_playerChanged);
-    unawaited(_dispose(player));
+    for (final player in [_player, _opening].nonNulls) {
+      player.removeListener(_playerChanged);
+      unawaited(_dispose(player));
+    }
+    _player = _opening = null;
   }
 
   /// The player resumes itself when the app returns. Disposed during that call, it starts a timer
@@ -125,20 +128,22 @@ class _PhotosVideoPageState extends State<PhotosVideoPage> {
       _release();
       _problem = null;
     });
-    VideoPlayerController? player;
     try {
       final source = await widget
           .createClient(session: widget.session, isCurrent: () => _live(run))
           .videoSource(widget.assetId, motion: widget.motion);
       if (!_live(run)) return;
-      player = VideoPlayerController.networkUrl(
+      final player = _opening = VideoPlayerController.networkUrl(
         source.url,
         httpHeaders: source.headers,
       );
       await player.initialize();
       if (_position > Duration.zero) await player.seekTo(_position);
-      if (!_live(run)) return unawaited(player.dispose());
-      setState(() => _player = player!..addListener(_playerChanged));
+      if (!_live(run)) return;
+      setState(() {
+        _opening = null;
+        _player = player..addListener(_playerChanged);
+      });
       await player.play();
     } on StubeProblem catch (problem) {
       if (!_live(run)) return;
@@ -148,7 +153,6 @@ class _PhotosVideoPageState extends State<PhotosVideoPage> {
         widget.onDenied?.call();
       }
     } on Object {
-      if (!identical(_player, player)) unawaited(player?.dispose());
       if (_live(run)) setState(_fail);
     }
   }

@@ -34,6 +34,9 @@ class _Home {
   var reachable = true;
   var silent = false;
   (String, int)? problem;
+
+  /// Answers one month with a problem.
+  (String, int)? monthProblem;
   var months = {'2026-07': 'july-1', '2026-06': 'june-1'};
   final paths = <String>[];
 
@@ -79,6 +82,13 @@ class _Home {
       });
     }
     if (path.startsWith('/api/photos/v1/timeline/buckets/')) {
+      if (monthProblem case (final type, final status)) {
+        return _json({
+          'type': 'urn:stube:problem:$type',
+          'title': 'No',
+          'status': status,
+        }, status);
+      }
       final key = request.url.pathSegments.last;
       return _json({
         'items': [
@@ -422,6 +432,32 @@ void main() {
       await off.written;
       expect(cache.listSync(recursive: true).whereType<File>(), isEmpty);
     });
+
+    for (final (type, status, kept) in [
+      ('not-found', 404, ['2026-06']),
+      ('forbidden', 403, ['2026-07', '2026-06']),
+    ]) {
+      test('a_month_answered_with_${status}_keeps_$kept', () async {
+        await browse(library());
+        final online = library();
+        await online.listTimelineBuckets();
+        final july = await online.getTimelineBucket('2026-07');
+        home.monthProblem = (type, status);
+        await expectLater(
+          online.getTimelineBucket('2026-07'),
+          throwsA(isA<StubeProblem>()),
+        );
+        // A tile still on screen saves nothing for a month that is gone.
+        await thumbnail(online, july.items.single.id);
+        await online.written;
+        final months = cache
+            .listSync(recursive: true)
+            .whereType<Directory>()
+            .where((d) => d.path.contains('/m-'));
+        expect(months, hasLength(kept.length));
+        expect(await offlineMonths(), kept);
+      });
+    }
 
     test('oldest_months_go_first_at_the_limit', () async {
       await browse(library());
