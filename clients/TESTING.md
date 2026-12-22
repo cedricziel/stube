@@ -253,6 +253,23 @@ gallery app with a few pictures, a video and a Live/motion photo.
 - [x] **password sign-in returns** (emulator, Android 16, first build) — sign in
       through the browser with a password and return through the app link: the
       code reaches Photos.
+- [ ] **a picture and a video of one family type together** — share a JPEG and a
+      PNG together, then a JPEG with a video: the sheet lists them all, Add
+      uploads each once, and the files in Files carry their own types (the type
+      of a file is never `image/*` or `*/*`).
+- [ ] **a network drop during an upload** — turn Wi-Fi off, wait for the row to
+      say it waits, turn it on: the upload goes on by itself and finishes. Also
+      make the server unreachable for a minute (stop it) during an upload and
+      start it again: the upload goes on by itself, with longer waits between the
+      tries, and is not tried again every few seconds while it is down.
+- [ ] **more than 100 items** — share more than 100 pictures: the sheet lists
+      100 and says how many more are over the limit for one share and were left
+      out. A share with a picture whose provider denies the read names it as
+      "could not be read and was left out".
+- [ ] **the app's own files cannot be shared to it** — from a second test app (or
+      `adb shell am start -a android.intent.action.SEND` with a `content://`
+      address of Photos' own share provider as the stream): the item is left out
+      and nothing of the app's files is copied.
 - [ ] **passkey sign-in returns** — the same with a passkey.
 - [ ] **two engines** — start a share from a cold start and, at once, open the
       app from the launcher: the share is read once and only one import runs; the
