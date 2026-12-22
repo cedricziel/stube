@@ -449,6 +449,7 @@ The app SHALL preview one still selected from current owner album contents by fe
 
 - **WHEN** a member swipes left for next or right for previous on a loaded album still, uses Previous photo or Next photo, or presses the corresponding arrow key
 - **THEN** the app clears the old preview and requests only the chosen preview in loaded server order. It skips videos and unavailable photos without wrapping or fetching another page.
+- **AND** Home and End jump directly to the first and last eligible loaded photos matching the active filter. Repeating the key at that boundary makes no request.
 - **AND** a pending preview, denied selection, inactive session or removal confirmation cannot advance. Back keeps the original grid position and returns keyboard focus to the opening tile when still available.
 
 #### Scenario: Find favourites within an owned album

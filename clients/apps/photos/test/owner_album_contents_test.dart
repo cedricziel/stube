@@ -1959,6 +1959,77 @@ void main() {
     );
   });
 
+  for (final home in [true, false]) {
+    testWidgets('album_preview_refresh_boundary ${home ? "Home" : "End"}', (
+      t,
+    ) async {
+      final refresh = Completer<http.Response>();
+      final client = previewClient(
+        contents: (call) => call == 1
+            ? page([
+                for (final key in ['one', 'two'])
+                  {...asset(key), 'favourite': true},
+              ])
+            : refresh.future,
+      );
+      addTearDown(client.close);
+      await startPreviewTest(t, client);
+      await tapAndSettle(t, find.byTooltip('Show favourites only'));
+      await t.tap(find.byTooltip('Refresh album contents'));
+      await t.pump();
+      await openPreview(t, home ? 'one' : 'two');
+      await waitForStill(t);
+      refresh.complete(
+        page([
+          {...asset('one'), 'favourite': !home},
+          {...asset('two'), 'favourite': home},
+        ]),
+      );
+      await settle(t);
+      expect(find.text('Photo 1 of 1 loaded'), findsNothing);
+      await t.sendKeyEvent(
+        home ? LogicalKeyboardKey.home : LogicalKeyboardKey.end,
+      );
+      await t.pump();
+      await waitForStill(t);
+      expect(find.text('Photo 1 of 1 loaded'), findsOneWidget);
+    });
+  }
+
+  testWidgets('album_preview_home_end', (t) async {
+    final requests = <http.Request>[];
+    final client = previewClient(
+      requests: requests,
+      contents: (_) => page([
+        asset('old'),
+        for (final name in ['one', 'two', 'sibling'])
+          {...asset(name), 'favourite': true},
+        {...asset('new'), 'kind': 'video', 'favourite': true},
+      ], cursor: 'more'),
+    );
+    addTearDown(client.close);
+    await startPreviewTest(t, client);
+    await tapAndSettle(t, find.byTooltip('Show favourites only'));
+    await openPreview(t);
+    await waitForStill(t);
+    for (final key in [LogicalKeyboardKey.end, LogicalKeyboardKey.home]) {
+      await t.sendKeyEvent(key);
+      await t.pump();
+      await waitForStill(t);
+      final position = key == LogicalKeyboardKey.end ? 3 : 1;
+      expect(find.text('Photo $position of 3 loaded'), findsOneWidget);
+      await t.sendKeyEvent(key);
+      await t.pumpAndSettle();
+    }
+    expect(requests.where((r) => r.url.path.endsWith('/assets')), hasLength(1));
+    expect(
+      requests
+          .where((r) => r.url.path.endsWith('/thumbnail/preview'))
+          .map((r) => r.url.pathSegments.reversed.elementAt(2)),
+      ['one', 'sibling', 'one'].map((key) => _assetId(key).split(':').last),
+    );
+  });
+
   testWidgets('album_preview_steps_in_loaded_order', (t) async {
     final requests = <http.Request>[];
     final client = previewClient(
@@ -1996,6 +2067,7 @@ void main() {
     await tapAndSettle(t, find.text('Remove from album'));
     expect(next, findsNothing);
     stale();
+    await t.sendKeyEvent(LogicalKeyboardKey.end);
     await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
     await t.pump();
     expect(previewWidget(t).image, same(first));
