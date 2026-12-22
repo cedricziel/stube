@@ -200,9 +200,11 @@ bool isCurrentSignOutSession(
 /// a refresh that gave none; null when asking again would not help or would do harm.
 ///
 /// No answer at all (offline) is cheap to ask again, every [every]. An answer that is not a token
-/// (an error, 401, 403, 5xx) and a request that timed out (the server may have rotated the token
-/// and the answer was lost: another try then looks like a reuse and revokes the sign-in) wait
-/// twice as long each time, up to [longest]. A refresh token the server declared dead, or none
+/// (an error, 401, 403, 5xx) and a request that timed out wait twice as long each time, up to
+/// [longest]: a server that is failing is not helped by being asked every few seconds. (A timed
+/// out request may have been answered and the token rotated, and the server accepts the old token
+/// no more, so the next try can sign the person out whenever it comes; waiting longer does not
+/// change that, see design A12.) A refresh token the server declared dead, or none
 /// stored, is not asked again: the sign-in is over.
 @visibleForTesting
 Duration? bindingRetryDelay({
@@ -558,6 +560,11 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     // A request that starts now is the one that counts: a retry still waiting is not a second one.
     _bindingRetry?.cancel();
     _bindingAwaited = session;
+    // What failed for one account says nothing of another's.
+    if (!identical(_bindingFailuresOf, session)) {
+      _bindingFailuresOf = session;
+      _bindingFailures = 0;
+    }
     final turn = ++_bindingTurn;
     unawaited(() async {
       RefreshFailure? failure;
@@ -590,6 +597,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
 
   Timer? _bindingRetry;
   int _bindingFailures = 0;
+  AccountSession? _bindingFailuresOf;
   int _bindingTurn = 0;
   bool _inBackground = false;
 
@@ -1025,6 +1033,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       _inBackground = false;
       _bindingAwaited = null;
+      // The person is here again: the next try is a first one.
+      _bindingFailures = 0;
       _reevaluateImports();
       _reevaluateShareImport(poll: true);
       _lookAgainAtOwedImport();

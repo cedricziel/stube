@@ -2188,9 +2188,73 @@ void main() {
         },
       );
 
+      testWidgets('a return starts the waits again from the first', (
+        tester,
+      ) async {
+        bindingRetry = const Duration(seconds: 5);
+        bindingRetryLongest = const Duration(minutes: 10);
+        final asked = <int>[];
+        await arrange(
+          tester,
+          expired: true,
+          tokenClient: failingToken(asked, () => http.Response('', 503)),
+        );
+        bindingGone = true;
+        hold();
+        await start(tester, armed: setup());
+        // Waits so far: 10 s, then 20 s: the third ask comes after about 30 s.
+        for (var i = 0; i < 40 && asked.length < 3; i++) {
+          await passFakeTime(tester, const Duration(seconds: 2));
+        }
+        expect(asked.length, greaterThanOrEqualTo(3));
+        // Let the third answer be handled, so the next wait (40 s) is armed.
+        await elapse(tester);
+
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await elapse(tester);
+        final afterReturn = asked.length;
+        expect(afterReturn, greaterThan(3), reason: 'the return asks');
+
+        // The first wait again is 10 s; the next one would have been 40 s.
+        await passFakeTime(tester, const Duration(seconds: 14));
+        expect(asked.length, greaterThan(afterReturn));
+      });
+
+      testWidgets(
+        'another account that shows starts the waits again from the first',
+        (tester) async {
+          bindingRetry = const Duration(seconds: 5);
+          bindingRetryLongest = const Duration(minutes: 10);
+          final asked = <int>[];
+          await arrange(
+            tester,
+            expired: true,
+            tokenClient: failingToken(asked, () => http.Response('', 503)),
+          );
+          bindingGone = true;
+          await start(tester, armed: setup());
+          for (var i = 0; i < 40 && asked.length < 3; i++) {
+            await passFakeTime(tester, const Duration(seconds: 2));
+          }
+          expect(asked.length, greaterThanOrEqualTo(3));
+          await elapse(tester);
+
+          await switchToBea(tester);
+          await elapse(tester);
+          final afterSwitch = asked.length;
+          expect(afterSwitch, greaterThan(3), reason: 'the other account asks');
+
+          await passFakeTime(tester, const Duration(seconds: 14));
+          expect(asked.length, greaterThan(afterSwitch));
+        },
+      );
+
       testWidgets(
         'nothing is asked of the server while the app is in the background, and the return asks again',
         (tester) async {
+          bindingRetry = const Duration(seconds: 5);
           final asked = <int>[];
           var online = false;
           await arrange(
@@ -2220,7 +2284,7 @@ void main() {
             AppLifecycleState.paused,
           );
           final before = asked.length;
-          await passFakeTime(tester, const Duration(seconds: 2));
+          await passFakeTime(tester, const Duration(seconds: 7));
           expect(
             asked.length,
             before,
@@ -2242,6 +2306,7 @@ void main() {
       testWidgets(
         'a return that asks for the token again does not leave an older retry to ask a second time',
         (tester) async {
+          bindingRetry = const Duration(seconds: 5);
           final asked = <int>[];
           var online = false;
           await arrange(
@@ -2277,7 +2342,7 @@ void main() {
             () => confirm.evaluate().isNotEmpty,
             'the sheet after the return',
           );
-          await passFakeTime(tester, const Duration(seconds: 2));
+          await passFakeTime(tester, const Duration(seconds: 7));
 
           expect(asked.length, first + 1, reason: 'only the return asked');
         },

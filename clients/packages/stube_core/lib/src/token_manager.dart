@@ -874,8 +874,9 @@ enum RefreshFailure {
   /// The request got no answer (no network, a refused connection): asking again is cheap.
   unreachable,
 
-  /// The request timed out: the server may have answered and rotated the token. Asking again at
-  /// once can look like a reuse of the old token, which revokes the sign-in.
+  /// The request timed out: the server may have answered and rotated the token, and the answer was
+  /// lost. The server accepts a rotated refresh token no more (it has no grace period), so the next
+  /// request with the old one reads as a reuse and revokes the sign-in, whenever it is made.
   timedOut,
 
   /// The server answered with something other than a token (an error, 401, 403 or 5xx).
