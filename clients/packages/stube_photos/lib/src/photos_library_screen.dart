@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' show max, min;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/rendering.dart' show RenderProxyBox;
 import 'package:flutter/scheduler.dart' show SchedulerPhase;
 import 'package:flutter/semantics.dart' show SemanticsService;
@@ -236,6 +237,7 @@ class PhotosLibraryScreen extends StatefulWidget {
     this.onDestinationVisibilityChanged,
     this.onReauthenticate,
     this.readSucceeded,
+    this.offline,
     this.onOpenBackup,
     super.key,
   }) : assert(renderMonth != null || createThumbnailLoader != null);
@@ -296,6 +298,9 @@ class PhotosLibraryScreen extends StatefulWidget {
   /// only after it did. It is only written, and it changes nothing here.
   final ValueNotifier<bool>? readSucceeded;
 
+  /// Whether the months shown are the saved copy; the screen then says so and offers Retry.
+  final ValueListenable<bool>? offline;
+
   /// Leads an empty Library to the phone's backup; null where none can start.
   final VoidCallback? onOpenBackup;
 
@@ -349,8 +354,12 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
 
   set _indexAccepted(bool accepted) {
     _indexAcceptedValue = accepted;
-    _readPublisher.publish(accepted);
+    _publishRead();
   }
+
+  /// A saved copy, of the month list or of one month, is no successful read.
+  void _publishRead() =>
+      _readPublisher.publish(_indexAccepted && widget.offline?.value != true);
 
   late final _readPublisher = PhotosLibraryReadPublisher(
     sink: () => widget.readSucceeded,
@@ -405,6 +414,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    widget.offline?.addListener(_publishRead);
     _createLoader();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
@@ -418,6 +428,10 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   @override
   void didUpdateWidget(PhotosLibraryScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.offline, widget.offline)) {
+      oldWidget.offline?.removeListener(_publishRead);
+      widget.offline?.addListener(_publishRead);
+    }
     if (!identical(oldWidget.session, widget.session)) {
       _previewRetryDeadlines.clear();
       _albumDeadline = null;
@@ -507,6 +521,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     _disposedForPreview = true;
     _previewOwnership.invalidate();
     WidgetsBinding.instance.removeObserver(this);
+    widget.offline?.removeListener(_publishRead);
     _retryTimer?.cancel();
     final listener = _loaderListener;
     if (listener != null) _loader.removeListener(listener);
@@ -2264,6 +2279,25 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     }
   }
 
+  Widget _withOfflineBanner(Widget content) {
+    final offline = widget.offline;
+    if (offline == null) return content;
+    return ValueListenableBuilder<bool>(
+      valueListenable: offline,
+      child: content,
+      builder: (_, isOffline, child) => Column(
+        children: [
+          if (isOffline)
+            StubeOfflineBanner(
+              onRetry: () =>
+                  unawaited(_loadLatest(resetMissingMonthRetries: true)),
+            ),
+          Expanded(child: child!),
+        ],
+      ),
+    );
+  }
+
   Widget _scrollableStatus(Widget child) => CustomScrollView(
     physics: const AlwaysScrollableScrollPhysics(),
     slivers: <Widget>[
@@ -2425,7 +2459,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       child: Focus(
         focusNode: _regionFocus,
         includeSemantics: false,
-        child: content,
+        child: _withOfflineBanner(content),
       ),
     );
     final still = _stillBeside;

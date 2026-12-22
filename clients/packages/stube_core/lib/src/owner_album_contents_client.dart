@@ -108,6 +108,9 @@ final class ThumbnailTransfer {
 
   Future<void> get _abortTrigger => _abort.future;
 
+  /// Completes [released] for a call answered without the network, from a saved copy.
+  void settleWithoutRequest() => _settle();
+
   void _settle() {
     _settled = true;
     _checkReleased();

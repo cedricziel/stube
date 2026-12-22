@@ -13,14 +13,14 @@ const _screens = [
 ];
 
 void main() {
-  test('photos_library_guide_names_online_only_scope_and_synthetic_data', () {
+  test('photos_library_guide_names_what_is_saved_and_synthetic_data', () {
     final guide = File('../../../docs/photos-online-library.md');
     expect(guide.existsSync(), isTrue);
     final text = guide.readAsStringSync();
 
-    expect(text, contains('online-only'));
+    expect(text, contains('Offline, showing saved items'));
     expect(text, contains('server-authorized photos'));
-    expect(text, contains('keeps no offline copy'));
+    expect(text, contains('Signing out deletes them.'));
     expect(text, contains('All sample content in this guide is synthetic.'));
     expect(text, contains('https://home.example.org'));
 
