@@ -185,8 +185,7 @@ is the build that carried the share target on `MainActivity` (`singleTask`);
 "second round" is the build with `ShareReceiverActivity` (server edge at
 8c5701bba, files shared from the Files app). Not yet run on any build: passkey
 sign-in, two engines, senders other than the Files app, a reboot after the
-process died in the middle of a share, and the left-out names of a mixed
-selection with a PDF. Use a debug build
+process died in the middle of a share, and an item whose provider gives no type. Use a debug build
 (`flutter build apk --debug --target-platform android-arm64` in
 `clients/apps/photos`), a household whose server has the Photos module, and a
 gallery app with a few pictures, a video and a Live/motion photo.
@@ -204,11 +203,12 @@ gallery app with a few pictures, a video and a Live/motion photo.
 - [x] **pictures with a video** (emulator, Android 16, second round) — Android
       declares the wildcard type, each item takes the provider's own type after
       the permit and all arrive. (First build: all were refused.)
-- [ ] **pictures with a PDF** — the sheet lists the pictures and says "1 item is
+- [x] **pictures with a PDF** (emulator, Android 16, third build: a PDF, a picture and a video together with the app closed; the sheet lists the picture and the video and says "1 item is not a photo or video and was left out" with the PDF's name; Add works; a video already in the library is not added twice; no grant is left) — the sheet lists the pictures and says "1 item is
       not a photo or video and was left out: <name>"; the PDF is not uploaded.
       An item whose type the provider does not give is named as "could not be
       identified", not as a non-photo. (Second round: the PDF was left out
-      without being named; fixed, not yet run.)
+      without being named. The "could not be identified" text has not been run
+      on a device.)
 - [x] **signed out** (emulator, Android 16, first build) — share while signed
       out: the share is kept, nothing is sent, and after signing in the sheet
       appears for it.

@@ -100,6 +100,18 @@ class ShareIntakeTest {
     }
 
     @Test
+    fun items_of_another_type_are_kept_for_naming_only_up_to_the_same_cap() {
+        // Each one kept takes a grant and a provider query for its name: the bound is the items'.
+        val streams = (0 until 150).map { IntentStream("content://p/$it", "application/pdf") }
+        val parsed = ShareIntake.parse(share(*streams.toTypedArray()))
+
+        assertEquals(ShareIntake.MAX_ITEMS, parsed.unsupported.size)
+        assertEquals((0 until ShareIntake.MAX_ITEMS).toList(), parsed.unsupported.map { it.index })
+        assertTrue(parsed.items.isEmpty())
+        assertEquals(3, ShareIntake.parse(share(*streams.toTypedArray()), maxItems = 3).unsupported.size)
+    }
+
+    @Test
     fun a_malformed_type_is_refused_not_guessed() {
         val parsed = ShareIntake.parse(
             share(

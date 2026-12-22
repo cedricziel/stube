@@ -104,7 +104,7 @@ object ShareIntake {
             val type = mediaType(stream.type ?: intent.type)
             if (type is TypeCheck.Refused) {
                 refused += RefusedMedia(index, type.reason)
-                if (type.reason == ItemRefusal.NotMedia) unsupported += IncomingMedia(index, uri!!, type.declared)
+                if (type.reason == ItemRefusal.NotMedia && unsupported.size < maxItems) unsupported += IncomingMedia(index, uri!!, type.declared)
             } else if (items.size >= maxItems) {
                 leftOut++
             } else {
