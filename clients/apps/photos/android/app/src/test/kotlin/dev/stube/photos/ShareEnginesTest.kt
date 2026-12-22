@@ -313,4 +313,60 @@ class ShareEnginesTest {
         val route = ShareRoute<ShareSink>()
         route.announce { throw AssertionError("nobody to tell") }
     }
+
+    @Test
+    fun a_detached_channel_answers_every_method_detached_and_changes_nothing() {
+        val holder = ShareHolder()
+        val engines = ShareEngines()
+        val first = Engine(holder, engines)
+        first.channel.onIntent(send(0))
+        val id = first.activeId
+        first.call("markEligible", id)
+        val permit = holder.permitOf(id)!!
+        val second = Engine(holder, engines)
+        engines.detach(first.channel)
+        // The next engine takes the share over, as the activity that was recreated does.
+        second.call("markEligible", id)
+        val fresh = holder.permitOf(id)!!
+
+        val late = mapOf<String, Any?>(
+            "shareId" to id,
+            "index" to 0,
+            "directory" to "/nowhere",
+            "name" to "s0",
+            "capRoom" to 1_000L,
+            "spaceRoom" to 1_000L,
+            "declaredSize" to -1L,
+        )
+        assertEquals(ChannelReply.Error("detached"), first.call("release", id))
+        assertEquals(ChannelReply.Error("detached"), first.call("describe", id))
+        assertEquals(ChannelReply.Error("detached"), first.channel.call("copyItem", late))
+        assertEquals(ChannelReply.Error("detached"), first.channel.call("activeShare", emptyMap()))
+
+        assertFalse("the first engine's copy stays stopped", permit.isValid())
+        assertTrue("the second engine's copy is untouched", fresh.isValid())
+        assertEquals("the share is still the active one", id, second.activeId)
+    }
+
+    @Test
+    fun the_engine_that_takes_a_share_after_the_first_detached_finishes_it_alone() {
+        val holder = ShareHolder()
+        val engines = ShareEngines()
+        val first = Engine(holder, engines)
+        first.channel.onIntent(send(0))
+        val id = first.activeId
+        first.call("markEligible", id)
+        engines.detach(first.channel)
+        val second = Engine(holder, engines)
+        assertEquals(id, second.activeId)
+        second.call("markEligible", id)
+
+        // The first engine's late release must not end what the second one is copying.
+        assertEquals(ChannelReply.Error("detached"), first.call("release", id))
+        assertEquals(id, second.activeId)
+        assertEquals(false, (Engine(holder, engines).call("release", id) as ChannelReply.Ok).value)
+
+        second.call("finish", id)
+        assertNull((second.channel.call("activeShare", emptyMap()) as ChannelReply.Ok).value)
+    }
 }
