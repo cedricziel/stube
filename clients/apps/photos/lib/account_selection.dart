@@ -352,7 +352,12 @@ class AccountSelection implements ImportGateLedger {
   ///
   /// A lock that stays busy for [lockPatience] or cannot be used at all fails the change with
   /// [SelectionUnavailable] before anything is read or written; there is never an unlocked write.
-  Future<T> _withFileLock<T>(Future<T> Function() run) {
+  /// [onLockFailure] runs once, and only then (not for a failure inside [run]): what a change
+  /// remembers when the file cannot be read, it remembers when the file cannot be locked.
+  Future<T> _withFileLock<T>(
+    Future<T> Function() run, {
+    void Function()? onLockFailure,
+  }) {
     final path = file.absolute.path;
     final previous = _fileTails[path] ?? Future<void>.value();
     final release = Completer<void>();
@@ -360,12 +365,20 @@ class AccountSelection implements ImportGateLedger {
     _fileTails[path] = tail;
     return () async {
       await previous;
-      SqliteLock? held;
       try {
-        held = await _takeProcessLock();
-        return await run();
+        final SqliteLock held;
+        try {
+          held = await _takeProcessLock();
+        } on SelectionUnavailable {
+          onLockFailure?.call();
+          rethrow;
+        }
+        try {
+          return await run();
+        } finally {
+          held.release();
+        }
       } finally {
-        held?.release();
         release.complete();
         if (identical(_fileTails[path], tail)) {
           _fileTails.removeWhere((key, _) => key == path);
@@ -378,7 +391,7 @@ class AccountSelection implements ImportGateLedger {
   /// other engine's holder is usually a few milliseconds from done.
   Future<SqliteLock> _takeProcessLock() async {
     final path = '${file.parent.path}/$_selectionLockFileName';
-    final giveUpAt = DateTime.now().add(lockPatience);
+    final waited = Stopwatch()..start();
     while (true) {
       final SqliteLock? lock;
       try {
@@ -388,7 +401,7 @@ class AccountSelection implements ImportGateLedger {
         throw const SelectionUnavailable();
       }
       if (lock != null) return lock;
-      if (!DateTime.now().isBefore(giveUpAt)) {
+      if (waited.elapsed >= lockPatience) {
         _note('lock-busy');
         throw const SelectionUnavailable();
       }
@@ -1386,7 +1399,7 @@ class AccountSelection implements ImportGateLedger {
   }) {
     return _enqueue(() async {
       late String contents;
-      await _withFileLock(() async {
+      await _withFileLock(onLockFailure: onReadFailure, () async {
         final latest = await _read();
         if (!_loaded) {
           onReadFailure?.call();
