@@ -180,6 +180,7 @@ Requires: photos group 10 ("Asset reads, originals and lookup"); photos group 12
 - [x] 19.3c Close the shared search preview with Escape. Prove with `photos_search_escape_returns_to_tile` and `hub_escape_keeps_search_results`.
 - [x] 19.3d Inspect a search result at 2× in Photos and Hub. Tests `search_zoom_uses_loaded_preview` and `hub_escape_keeps_search_results`.
 - [x] 19.3e Focus a fresh search or select the query from results with Control+F or Command+F. Tests `hub_find_on_fresh_search`, `search_find_selects_query` and `hub_find_edits_search_after_preview`.
+- [x] 19.3f Open Search from the active Hub Library with Control+F or Command+F. Tests `hub_library_find`, `hub_hidden_library_ignores_find` and `unconfirmed_search_is_hidden`.
 - [x] 19.4 Move the Library views (`PhotosLibraryScreen` and what it owns: month and thumbnail loaders, month grid, still preview, send-copy and save services) from `clients/apps/photos/lib` into `stube_photos`, exported from `package:stube_photos/stube_photos.dart`, unchanged in behavior (amendment A21). The Photos app imports them from the package and keeps its tests, now importing the package; the Search screens and the album views stay in the app. Proof: every existing `clients/apps/photos` test passes with only import changes, `dart analyze --fatal-infos` is clean and `scripts/check-client-boundaries.py` passes.
 
 ## 20. stube_photos: viewer and share (scope `app-photos`)

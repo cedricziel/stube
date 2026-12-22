@@ -44,8 +44,12 @@ class PhotosSearchScreen extends StatefulWidget {
     this.foregroundConfirmed,
     this.gate,
     this.focusLoadingOnOpen = false,
+    this.focusQueryOnOpen = false,
     super.key,
   });
+
+  /// Focus the field when the Library keyboard shortcut opens Search.
+  final bool focusQueryOnOpen;
 
   /// Keys the thumbnail cache; changes only with the account.
   final String accountKey;
@@ -650,6 +654,7 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
               child: TextField(
                 controller: _field,
                 focusNode: _fieldFocus,
+                autofocus: widget.focusQueryOnOpen && ready,
                 enabled: ready,
                 textInputAction: TextInputAction.search,
                 onSubmitted: _submit,
@@ -673,28 +678,10 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
         ),
       ),
     );
-    return CallbackShortcuts(
-      bindings: {
-        if (ready) ...{
-          const SingleActivator(
-            LogicalKeyboardKey.keyF,
-            control: true,
-            includeRepeats: false,
-          ): _editQuery,
-          const SingleActivator(
-            LogicalKeyboardKey.keyF,
-            meta: true,
-            includeRepeats: false,
-          ): _editQuery,
-        },
-      },
-      // Receive shortcuts before the first tap without opening the keyboard.
-      child: Focus(
-        autofocus: true,
-        skipTraversal: true,
-        includeSemantics: false,
-        child: screen,
-      ),
+    return photoFindShortcuts(
+      onFind: ready ? _editQuery : null,
+      autofocus: !widget.focusQueryOnOpen,
+      child: screen,
     );
   }
 
@@ -1048,5 +1035,36 @@ class _EmptyStatement extends StatelessWidget {
     icon: 'search',
     title: photosSearchEmptyTitle,
     description: photosSearchEmptyHint,
+  );
+}
+
+/// Handles Find within the active photo surface without a global key listener.
+Widget photoFindShortcuts({
+  required VoidCallback? onFind,
+  required Widget child,
+  bool autofocus = true,
+}) {
+  return CallbackShortcuts(
+    bindings: {
+      if (onFind != null) ...{
+        const SingleActivator(
+          LogicalKeyboardKey.keyF,
+          control: true,
+          includeRepeats: false,
+        ): onFind,
+        const SingleActivator(
+          LogicalKeyboardKey.keyF,
+          meta: true,
+          includeRepeats: false,
+        ): onFind,
+      },
+    },
+    // Receive shortcuts before the first tap without opening the keyboard.
+    child: Focus(
+      autofocus: autofocus,
+      skipTraversal: true,
+      includeSemantics: false,
+      child: child,
+    ),
   );
 }
