@@ -385,7 +385,11 @@ final class StageFull extends StageOutcome {
 final class StageRefused extends StageOutcome {
   /// Refused for [reason]; [platformCode] is the platform's fixed code when it
   /// is what said no (`not_active`, `cancelled`, `busy`, ...).
-  const StageRefused(this.reason, {this.platformCode});
+  const StageRefused(this.reason, {this.platformCode, this.copiesStay = false});
+
+  /// Cancelled while copying, and the copies could not be deleted: they stay until the next
+  /// cleanup.
+  final bool copiesStay;
 
   /// The cause.
   final Ineligible reason;
@@ -614,8 +618,11 @@ final class ShareGate {
       );
     } on StagingFenced {
       return const StageRefused(Ineligible.generationChanged);
-    } on StagingCancelled {
-      return const StageRefused(Ineligible.shareEnded);
+    } on StagingCancelled catch (cancelled) {
+      return StageRefused(
+        Ineligible.shareEnded,
+        copiesStay: cancelled.copiesStay,
+      );
     }
     return _bindStaged(batchId, account, checked as Eligible, result);
   }
