@@ -122,7 +122,7 @@ pub(crate) async fn upsert(
               AND core.job_schedules.timezone = EXCLUDED.timezone \
               AND core.job_schedules.enabled \
              THEN core.job_schedules.next_run_at ELSE EXCLUDED.next_run_at END, \
-           cron = EXCLUDED.cron, timezone = EXCLUDED.timezone, updated_at = now() \
+           cron = EXCLUDED.cron, timezone = EXCLUDED.timezone \
          RETURNING id",
     )
     .bind(ScheduleId::new())

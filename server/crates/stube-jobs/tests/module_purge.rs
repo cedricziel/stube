@@ -5,21 +5,17 @@
 pub mod common;
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use common::{Done, Fixture};
 use stube_jobs::KindRegistry;
-use stube_jobs::config::JobsConfig;
-use stube_jobs::module_purge::{self, KIND};
-use stube_jobs::runtime::{Role, Runtime};
-use stube_jobs::subscriptions::Subscriptions;
+use stube_jobs::module_purge::{remove_module_jobs, subscriber};
 use stube_sdk::events::{DeliveryTx, EventEnvelope, EventId};
-use stube_sdk::jobs::{EnqueueRequest, JobKind, Jobs, ScheduleRequest};
-use stube_sdk::{CORE_ID, GlobalId, HouseholdId, SharedMetrics};
+use stube_sdk::jobs::{EnqueueRequest, JobError, JobKind, Jobs, ScheduleRequest};
+use stube_sdk::{CORE_ID, GlobalId, HouseholdId};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-/// A fixture whose jobs sit on the queue `idle`, so only the purge job ever runs.
+/// A fixture with two households and a kind of `photos`, `files` and the core.
 async fn fixture() -> (Fixture, HouseholdId, HouseholdId) {
     let mut registry = KindRegistry::default();
     for (module, kind) in [
@@ -27,7 +23,7 @@ async fn fixture() -> (Fixture, HouseholdId, HouseholdId) {
         ("files", "files.thumbnail"),
         (CORE_ID, "core.module-purge"),
     ] {
-        registry.register(module, JobKind::new(kind, Arc::new(Done)).queue("idle"));
+        registry.register(module, JobKind::new(kind, Arc::new(Done)));
     }
     let fx = Fixture::from_registry(8, registry).await;
     let a = fx.household("A").await;
@@ -103,11 +99,10 @@ async fn schedules(fx: &Fixture, a: HouseholdId) -> Vec<(String, bool)> {
     schedules
 }
 
-/// The ids of every job but the cleanup's own, in order.
+/// The ids of every job, in order.
 async fn jobs(fx: &Fixture) -> Vec<Uuid> {
     let mut tx = fx.db().instance_tx().await.unwrap();
-    let ids = sqlx::query_scalar("SELECT id FROM core.jobs WHERE kind <> $1 ORDER BY id")
-        .bind(KIND)
+    let ids = sqlx::query_scalar("SELECT id FROM core.jobs ORDER BY id")
         .fetch_all(tx.conn())
         .await
         .unwrap();
@@ -115,16 +110,26 @@ async fn jobs(fx: &Fixture) -> Vec<Uuid> {
     ids
 }
 
-/// The states of the cleanup jobs.
-async fn cleanups(fx: &Fixture) -> Vec<String> {
+/// One call of the purge for `household`'s `module`.
+async fn remove(fx: &Fixture, household: HouseholdId, module: &str) -> Vec<String> {
+    let mut tx = fx.tx(CORE_ID, household).await;
+    let running = remove_module_jobs(&mut tx, module).await.unwrap();
+    tx.commit().await.unwrap();
+    running
+}
+
+async fn set_state(fx: &Fixture, job: Uuid, state: &str) {
     let mut tx = fx.db().instance_tx().await.unwrap();
-    let states = sqlx::query_scalar("SELECT state::text FROM core.jobs WHERE kind = $1")
-        .bind(KIND)
-        .fetch_all(tx.conn())
-        .await
-        .unwrap();
-    tx.rollback().await.unwrap();
-    states
+    sqlx::query(
+        "UPDATE core.jobs SET state = $2::core.job_state, claim_token = id, \
+         lease_expires_at = now() + interval '1 hour' WHERE id = $1",
+    )
+    .bind(job)
+    .bind(state)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
 }
 
 /// Records that `household`'s data of `module` was purged now, at position 10.
@@ -155,11 +160,9 @@ async fn purged(fx: &Fixture, household: HouseholdId, module: &str) -> EventEnve
 }
 
 async fn deliver(fx: &Fixture, event: &EventEnvelope) {
-    let db = fx.db().clone();
-    let (_, subscriber) = module_purge::parts(move || Some(db.clone()));
     let tx = fx.db().instance_tx().await.unwrap();
     let mut delivery = DeliveryTx::instance(tx.into_transaction());
-    subscriber
+    subscriber()
         .handler
         .handle(&mut delivery, event)
         .await
@@ -167,70 +170,19 @@ async fn deliver(fx: &Fixture, event: &EventEnvelope) {
     delivery.into_instance().unwrap().commit().await.unwrap();
 }
 
-/// Runs the queue `default`, where the cleanup job is.
-fn worker(fx: &Fixture) -> Runtime {
-    let db = fx.db().clone();
-    let (kind, _) = module_purge::parts(move || Some(db.clone()));
-    let mut kinds = KindRegistry::default();
-    kinds.register(CORE_ID, kind);
-    Runtime::start(
-        fx.db().clone(),
-        &Arc::new(kinds),
-        Arc::new(Subscriptions::new()),
-        &SharedMetrics::default(),
-        &JobsConfig::default(),
-        &Role::Worker {
-            queues: vec!["default".to_owned()],
-            concurrency: Some(1),
-        },
-    )
-}
-
-/// Waits until `done` holds, for up to 30 s.
-async fn until(mut done: impl AsyncFnMut() -> bool) {
-    tokio::time::timeout(Duration::from_secs(30), async {
-        while !done().await {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .unwrap();
-}
-
-async fn run_cleanup(fx: &Fixture) {
-    let runtime = worker(fx);
-    until(async || cleanups(fx).await == ["succeeded"]).await;
-    runtime.shutdown(Duration::from_secs(5)).await;
-}
-
-#[tokio::test]
-async fn purge_delivery_enqueues_one_deduplicated_job_on_redelivery() {
-    let (fx, a, _) = fixture().await;
-    let job = add(&fx, "photos", "photos.embed", a).await;
-    let event = purged(&fx, a, "photos").await;
-
-    deliver(&fx, &event).await;
-    deliver(&fx, &event).await;
-
-    assert_eq!(cleanups(&fx).await.len(), 1);
-    assert_eq!(jobs(&fx).await, [job], "the delivery deletes nothing");
-}
-
 #[tokio::test]
 async fn module_purged_deletes_only_that_modules_jobs() {
     let (fx, a, b) = fixture().await;
     add(&fx, "photos", "photos.embed", a).await;
+    let finished = add(&fx, "photos", "photos.embed", a).await;
+    set_state(&fx, finished, "succeeded").await;
     let files = add(&fx, "files", "files.thumbnail", a).await;
     let core = add(&fx, CORE_ID, "core.module-purge", a).await;
     let other = add(&fx, "photos", "photos.embed", b).await;
-    add_lane(&fx, "photos.files", a).await;
-    add_lane(&fx, "files.tags", a).await;
-    add_lane(&fx, "photos.files", b).await;
-    let event = purged(&fx, a, "photos").await;
 
-    deliver(&fx, &event).await;
-    run_cleanup(&fx).await;
+    let running = remove(&fx, a, "photos").await;
 
+    assert_eq!(running, Vec::<String>::new());
     let mut left = vec![files, core, other];
     left.sort();
     assert_eq!(jobs(&fx).await, left);
@@ -238,6 +190,66 @@ async fn module_purged_deletes_only_that_modules_jobs() {
         schedules(&fx, a).await,
         [("files".to_owned(), true), ("photos".to_owned(), false)]
     );
+}
+
+#[tokio::test]
+async fn module_purge_asks_running_jobs_to_stop_and_keeps_them() {
+    let (fx, a, _) = fixture().await;
+    let running = add(&fx, "photos", "photos.embed", a).await;
+    set_state(&fx, running, "running").await;
+    add(&fx, "photos", "photos.embed", a).await;
+
+    assert_eq!(remove(&fx, a, "photos").await, ["photos.embed"]);
+
+    assert_eq!(jobs(&fx).await, [running]);
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    let asked: bool = sqlx::query_scalar("SELECT cancel_requested FROM core.jobs WHERE id = $1")
+        .bind(running)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+    tx.rollback().await.unwrap();
+    assert!(asked);
+    // Its handler stopped.
+    set_state(&fx, running, "cancelled").await;
+    assert_eq!(remove(&fx, a, "photos").await, Vec::<String>::new());
+    assert_eq!(jobs(&fx).await, Vec::<Uuid>::new());
+}
+
+#[tokio::test]
+async fn a_dedup_key_used_before_a_purge_starts_a_new_job_after_it() {
+    let (fx, a, _) = fixture().await;
+    let photos = fx.jobs("photos");
+    let scan = || EnqueueRequest::new("photos.embed", "{}").dedup_key("scan");
+    let mut tx = fx.tx("photos", a).await;
+    let old = photos.enqueue(&mut tx, scan()).await.unwrap();
+    tx.commit().await.unwrap();
+
+    fx.set_module(a, "photos", false).await;
+    remove(&fx, a, "photos").await;
+    let mut tx = fx.tx("photos", a).await;
+    let refused = photos.enqueue(&mut tx, scan()).await;
+    tx.rollback().await.unwrap();
+    assert!(matches!(refused, Err(JobError::ModuleDisabled)));
+    fx.set_module(a, "photos", true).await;
+    let mut tx = fx.tx("photos", a).await;
+    let new = photos.enqueue(&mut tx, scan()).await.unwrap();
+    tx.commit().await.unwrap();
+
+    assert_ne!(new, old);
+    assert_eq!(jobs(&fx).await, [new.uuid()]);
+}
+
+#[tokio::test]
+async fn module_purged_moves_only_that_modules_lanes() {
+    let (fx, a, b) = fixture().await;
+    add_lane(&fx, "photos.files", a).await;
+    add_lane(&fx, "files.tags", a).await;
+    add_lane(&fx, "photos.files", b).await;
+    let event = purged(&fx, a, "photos").await;
+
+    deliver(&fx, &event).await;
+
     // Position 9: everything before the purge event is skipped, and it is not.
     assert_eq!(
         lanes(&fx, a).await,
@@ -247,67 +259,4 @@ async fn module_purged_deletes_only_that_modules_jobs() {
             ("photos.files".to_owned(), true, 9),
         ]
     );
-}
-
-#[tokio::test]
-async fn module_purge_keeps_jobs_and_schedules_made_after_the_purge() {
-    let (fx, a, _) = fixture().await;
-    add(&fx, "photos", "photos.embed", a).await;
-    let event = purged(&fx, a, "photos").await;
-    // The owner turns the module on again before the cleanup runs; the upsert renews the
-    // schedule.
-    let after = add(&fx, "photos", "photos.embed", a).await;
-
-    deliver(&fx, &event).await;
-    run_cleanup(&fx).await;
-
-    assert_eq!(jobs(&fx).await, [after]);
-    assert_eq!(schedules(&fx, a).await, [("photos".to_owned(), true)]);
-}
-
-#[tokio::test]
-async fn module_purge_cancels_running_jobs_before_deleting_them() {
-    let (fx, a, _) = fixture().await;
-    let running = add(&fx, "photos", "photos.embed", a).await;
-    let mut tx = fx.db().instance_tx().await.unwrap();
-    sqlx::query(
-        "UPDATE core.jobs SET state = 'running', claim_token = id, \
-         lease_expires_at = now() + interval '1 hour' WHERE id = $1",
-    )
-    .bind(running)
-    .execute(tx.conn())
-    .await
-    .unwrap();
-    tx.commit().await.unwrap();
-    let event = purged(&fx, a, "photos").await;
-    deliver(&fx, &event).await;
-    let runtime = worker(&fx);
-
-    // The cleanup waits for the running job, which is asked to stop.
-    until(async || {
-        let mut tx = fx.db().instance_tx().await.unwrap();
-        let asked: bool =
-            sqlx::query_scalar("SELECT cancel_requested FROM core.jobs WHERE id = $1")
-                .bind(running)
-                .fetch_one(tx.conn())
-                .await
-                .unwrap();
-        tx.rollback().await.unwrap();
-        asked
-    })
-    .await;
-    assert_eq!(jobs(&fx).await, [running]);
-    assert_ne!(cleanups(&fx).await, ["succeeded"]);
-    // Its handler stopped.
-    let mut tx = fx.db().instance_tx().await.unwrap();
-    sqlx::query("UPDATE core.jobs SET state = 'cancelled', finished_at = now() WHERE id = $1")
-        .bind(running)
-        .execute(tx.conn())
-        .await
-        .unwrap();
-    tx.commit().await.unwrap();
-
-    until(async || cleanups(&fx).await == ["succeeded"]).await;
-    runtime.shutdown(Duration::from_secs(5)).await;
-    assert_eq!(jobs(&fx).await, Vec::<Uuid>::new());
 }
