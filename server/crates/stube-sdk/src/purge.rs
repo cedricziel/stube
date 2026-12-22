@@ -1,0 +1,231 @@
+//! Removing one household's data of one module (core-foundation design D14, R51): the
+//! [`PurgeHook`] a module may contribute, and the [`default_purge`] that runs without one.
+
+use std::collections::BTreeSet;
+
+use crate::contributions::{AllContributions, Contribution, ContributionError, into_result};
+use crate::{
+    BoxFuture, Capability, ContributionValidator, CoreProblem, HouseholdTx, ModuleCtx, Problem,
+};
+
+/// Replaces the [`default_purge`] of the contributing module.
+///
+/// The core runs it for a module that is off for the household, then deletes that
+/// household's settings of the module in the same transaction.
+pub trait PurgeHook: Send + Sync {
+    /// Removes the data the module holds for `tx`'s household, writing through `tx`.
+    ///
+    /// The transaction can still roll back, and the purge then runs again, so effects
+    /// outside the database must be repeatable.
+    ///
+    /// # Errors
+    ///
+    /// Any failure rolls the whole purge back.
+    fn purge<'a>(
+        &'a self,
+        ctx: &'a ModuleCtx,
+        tx: &'a mut HouseholdTx,
+    ) -> BoxFuture<'a, Result<(), Problem>>;
+}
+
+impl Contribution for Box<dyn PurgeHook> {
+    const KIND: &'static str = "purge-hook";
+
+    fn required_capability(&self) -> Option<Capability> {
+        Some(Capability::Db)
+    }
+}
+
+/// Refuses a module with two purge hooks.
+#[derive(Debug)]
+pub struct PurgeHookValidator;
+
+impl ContributionValidator for PurgeHookValidator {
+    fn validate(&self, all: &AllContributions) -> Result<(), Vec<ContributionError>> {
+        let mut seen = BTreeSet::new();
+        let errors = all
+            .get::<Box<dyn PurgeHook>>()
+            .filter(|(module, _)| !seen.insert(*module))
+            .map(|(module, _)| ContributionError {
+                modules: vec![module],
+                kind: "purge-hook",
+                item: module.to_owned(),
+                reason: "contributed more than once".to_owned(),
+            })
+            .collect();
+        into_result(errors)
+    }
+}
+
+/// Deletes the rows of `tx`'s household from every table of `module`'s schema, tables
+/// that reference others first. Tables without a `household_id` column hold no
+/// household's data and are left alone.
+///
+/// Row-level security already limits `tx` to its household; the deletes name it too, so
+/// a table a module forgot to isolate keeps the other households' rows.
+///
+/// # Errors
+///
+/// `internal` when the database refuses a delete; `tx` must then roll back.
+pub async fn default_purge(tx: &mut HouseholdTx, module: &str) -> Result<(), Problem> {
+    let schema = format!("m_{}", module.replace('-', "_"));
+    let tables: Vec<(String, String)> = sqlx::query_as(
+        "SELECT c.relname::text, format('%I.%I', n.nspname, c.relname) \
+         FROM pg_class c \
+         JOIN pg_namespace n ON n.oid = c.relnamespace \
+         JOIN pg_attribute a ON a.attrelid = c.oid \
+           AND a.attname = 'household_id' AND NOT a.attisdropped \
+         WHERE n.nspname = $1 AND c.relkind IN ('r', 'p') AND NOT c.relispartition \
+         ORDER BY c.relname",
+    )
+    .bind(&schema)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(internal)?;
+    let references: Vec<(String, String)> = sqlx::query_as(
+        "SELECT child.relname::text, parent.relname::text \
+         FROM pg_constraint con \
+         JOIN pg_class child ON child.oid = con.conrelid \
+         JOIN pg_class parent ON parent.oid = con.confrelid \
+         JOIN pg_namespace n ON n.oid = child.relnamespace \
+         WHERE con.contype = 'f' AND n.nspname = $1 AND parent.relnamespace = n.oid",
+    )
+    .bind(&schema)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(internal)?;
+
+    let names: Vec<&str> = tables.iter().map(|(name, _)| name.as_str()).collect();
+    let references: Vec<(&str, &str)> = references
+        .iter()
+        .map(|(child, parent)| (child.as_str(), parent.as_str()))
+        .collect();
+    let statements: Vec<String> = delete_order(&names, &references)
+        .into_iter()
+        .map(|step| {
+            let deletes: Vec<String> = tables
+                .iter()
+                .filter(|(name, _)| step.contains(&name.as_str()))
+                .enumerate()
+                .map(|(i, (_, table))| {
+                    format!("d{i} AS (DELETE FROM {table} WHERE household_id = $1)")
+                })
+                .collect();
+            format!("WITH {} SELECT 1", deletes.join(", "))
+        })
+        .collect();
+    let household = tx.household();
+    // Twice: a delete trigger may write rows into a table that was already emptied.
+    for statement in statements.iter().chain(&statements) {
+        // Only quoted catalog names are spliced in.
+        sqlx::query(sqlx::AssertSqlSafe(statement.as_str()))
+            .bind(household)
+            .execute(tx.conn())
+            .await
+            .map_err(internal)?;
+    }
+    Ok(())
+}
+
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "used as `map_err(internal)`, which passes the error by value"
+)]
+fn internal(error: sqlx::Error) -> Problem {
+    tracing::error!(%error, "module data purge failed");
+    Problem::core(CoreProblem::Internal)
+}
+
+/// The tables in the order to delete them: one that references another comes before it.
+/// Tables that reference each other in a circle share a step.
+fn delete_order<'a>(tables: &[&'a str], references: &[(&str, &str)]) -> Vec<Vec<&'a str>> {
+    let mut left = tables.to_vec();
+    let mut steps = Vec::new();
+    while !left.is_empty() {
+        let next = left.iter().position(|table| {
+            !references
+                .iter()
+                .any(|(child, parent)| parent == table && child != table && left.contains(child))
+        });
+        match next {
+            Some(index) => steps.push(vec![left.remove(index)]),
+            None => steps.push(std::mem::take(&mut left)),
+        }
+    }
+    steps
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        Contributions, Manifest, Module, ModuleError, ModulesConfig, Registry, Validators,
+    };
+
+    #[test]
+    fn referencing_tables_are_deleted_first() {
+        let order = delete_order(
+            &["albums", "artists", "tracks"],
+            &[("tracks", "albums"), ("albums", "artists")],
+        );
+        assert_eq!(order, [vec!["tracks"], vec!["albums"], vec!["artists"]]);
+    }
+
+    #[test]
+    fn a_table_referencing_itself_is_not_a_circle() {
+        let order = delete_order(&["notebooks", "notes"], &[("notes", "notes")]);
+        assert_eq!(order, [vec!["notebooks"], vec!["notes"]]);
+    }
+
+    #[test]
+    fn tables_in_a_circle_are_deleted_in_one_step() {
+        let order = delete_order(
+            &["a", "b", "leaf"],
+            &[("a", "b"), ("b", "a"), ("leaf", "a")],
+        );
+        assert_eq!(order, [vec!["leaf"], vec!["a", "b"]]);
+    }
+
+    struct Hook;
+
+    impl PurgeHook for Hook {
+        fn purge<'a>(
+            &'a self,
+            _: &'a ModuleCtx,
+            _: &'a mut HouseholdTx,
+        ) -> BoxFuture<'a, Result<(), Problem>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    struct TwoHooks;
+
+    impl Module for TwoHooks {
+        fn manifest(&self) -> Manifest {
+            Manifest::new("notes", "1.0.0")
+                .contract("^1")
+                .capabilities(&[Capability::Db])
+        }
+
+        fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
+            for _ in 0..2 {
+                let hook: Box<dyn PurgeHook> = Box::new(Hook);
+                contributions.add(hook);
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn second_purge_hook_of_a_module_is_refused() {
+        let mut registry = Registry::default();
+        registry.provide(Capability::Db);
+        registry.register(Box::new(TwoHooks)).unwrap();
+        let order = registry.resolve(&ModulesConfig::default()).unwrap();
+
+        let errors = crate::contributions::collect(&order, &Validators::new()).unwrap_err();
+
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].kind, "purge-hook");
+    }
+}

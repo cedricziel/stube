@@ -28,6 +28,7 @@ pub mod page;
 pub mod pattern;
 pub mod principal;
 pub mod problem;
+pub mod purge;
 mod registry;
 pub mod route;
 pub mod scope;
@@ -112,6 +113,7 @@ pub use principal::{
     PrincipalKind, Role, Scopes, TokenVerifier,
 };
 pub use problem::{CoreProblem, FieldError, Problem};
+pub use purge::{PurgeHook, PurgeHookValidator, default_purge};
 pub use registry::{CORE_ID, ModulesConfig, RESERVED_IDS, Registry, RegistryError, StartupOrder};
 pub use route::{
     AuthMethods, Deprecation, DeprecationError, ErrorFormat, IdempotencyMode, ProtocolMethods,
