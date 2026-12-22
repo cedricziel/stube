@@ -419,21 +419,28 @@ class AccountSelection implements ImportGateLedger {
         'selection_revoked_invalid',
       ),
       signOutFences: signOutFences,
-      signOutAttempts: _attempts(decoded['signOutAttempts']),
+      signOutAttempts: _attempts(
+        decoded['signOutAttempts'],
+        fenced: signOutFences.values,
+      ),
     );
   }
 
   // The ledger of attempts. A value that cannot be read is never dropped: that would erase what
   // an attempt owed. It stays as an unresolved entry of unknown cause.
-  Map<String, SignOutAttempt> _attempts(Object? value) {
+  Map<String, SignOutAttempt> _attempts(
+    Object? value, {
+    required Iterable<String> fenced,
+  }) {
     if (value == null) return const {};
     if (value is! List) {
       _note('selection_sign_out_attempts_invalid');
       return {_damagedEntry.attemptId: _damagedEntry};
     }
     final attempts = <String, SignOutAttempt>{};
-    // Every id the file names, the conflicting ones included: nothing made up below takes one.
-    final reserved = <String>{_damagedEntry.attemptId};
+    // Every id the file names, the conflicting ones and every fence (the stored ones and the one the
+    // recovery marker gives) included: nothing made up below takes one, or it would stand for a fence.
+    final reserved = <String>{_damagedEntry.attemptId, ...fenced};
     // The accounts that two entries of one id, saying different things, name: for these the file
     // has no entry to believe. Which one comes first in the file decides nothing.
     final conflicts = <String, Set<String>>{};

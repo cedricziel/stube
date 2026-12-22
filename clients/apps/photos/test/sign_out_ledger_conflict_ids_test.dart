@@ -46,8 +46,11 @@ void main() {
 
   AccountSelection reopen() => AccountSelection(file, log: (_) {});
 
-  void seed(List<Map<String, Object?>> entries) => file.writeAsStringSync(
-    jsonEncode({'account': 'zed', 'signOutAttempts': entries}),
+  void seed(
+    List<Map<String, Object?>> entries, {
+    Map<String, Object?> extra = const {},
+  }) => file.writeAsStringSync(
+    jsonEncode({'account': 'zed', 'signOutAttempts': entries, ...extra}),
   );
 
   Future<Map<String, SignOutAttempt>> ledger() async =>
@@ -67,11 +70,12 @@ void main() {
 
   // The ledger the file reads as, in both orders of its entries: it is the same.
   Future<Map<String, SignOutAttempt>> bothOrders(
-    List<Map<String, Object?>> entries,
-  ) async {
-    seed(entries);
+    List<Map<String, Object?>> entries, {
+    Map<String, Object?> extra = const {},
+  }) async {
+    seed(entries, extra: extra);
     final forwards = await ledger();
-    seed(entries.reversed.toList());
+    seed(entries.reversed.toList(), extra: extra);
     final backwards = await ledger();
     expect(
       backwards,
@@ -219,6 +223,108 @@ void main() {
       expect(decoded['conflict-a-b-c-d']?.accountKey, 'b-c-d');
       expect(decoded['conflict-a-b-c-d#2']?.accountKey, 'c-d');
       expect(decoded['conflict-a-b-c-d#3']?.accountKey, 'd');
+    });
+  });
+
+  // A fence is an attempt id too: the file names it, and an entry of that name would stand for it.
+  // Bea's fence says `conflict-X-alex` (history no entry explains); Alex has a conflict on X.
+  group('an id a fence names is taken too', () {
+    final alex = _conflict('X', 'alex');
+    final fenceOfBea = {
+      'signOutFences': {'bea': 'conflict-X-alex'},
+    };
+    // The same fence, from the recovery marker only.
+    final markerOfBea = {
+      'signOutRecovery': {
+        'accountKey': 'bea',
+        'server': _origin,
+        'status': 'pending',
+        'attemptId': 'conflict-X-alex',
+      },
+    };
+
+    for (final MapEntry(key: where, value: extra) in {
+      'a stored fence': fenceOfBea,
+      'the fence the recovery marker gives': markerOfBea,
+    }.entries) {
+      test('$where: both are kept and bea is not read as clean', () async {
+        final decoded = await bothOrders(alex, extra: extra);
+
+        expect(decoded.containsKey('conflict-X-alex'), isFalse);
+        final made = await madeUp('alex');
+        expect(made.length, 1);
+        expect(made.keys.single, 'conflict-X-alex#2');
+        expect(await gate('alex'), ImportGate.ambiguous);
+        expect(await gate('bea'), ImportGate.ambiguous);
+        expect(await open('bea'), {'conflict-X-alex'});
+        expect(await open('alex'), {'conflict-X-alex#2'});
+        final settled = await reopen().read('bea', hasData: false);
+        expect(settled.gate, ImportGate.settle);
+      });
+    }
+
+    test(
+      'a fence named like the candidate and every variant is skipped',
+      () async {
+        final decoded = await bothOrders(
+          alex,
+          extra: {
+            'signOutFences': {
+              'bea': 'conflict-X-alex',
+              'dora': 'conflict-X-alex#3',
+            },
+            'signOutRecovery': {
+              'accountKey': 'cora',
+              'server': _origin,
+              'status': 'pending',
+              'attemptId': 'conflict-X-alex#2',
+            },
+          },
+        );
+
+        expect((await madeUp('alex')).keys, ['conflict-X-alex#4']);
+        expect(decoded.length, 1);
+        for (final key in ['bea', 'cora', 'dora']) {
+          expect(await gate(key), ImportGate.ambiguous, reason: key);
+        }
+      },
+    );
+
+    test('written back and read again, the history stays, and a cleanup resolves only the made-up entry', () async {
+      seed(alex, extra: fenceOfBea);
+      expect(await gate('bea'), ImportGate.ambiguous);
+
+      await reopen().select('zed');
+      await reopen().select('yan');
+
+      expect(await gate('bea'), ImportGate.ambiguous);
+      expect((await madeUp('alex')).keys, ['conflict-X-alex#2']);
+      final store = reopen();
+      final covered = await store.openEntries('alex');
+      final later = await store.beginSignOut('alex', _origin);
+      await store.updateSignOutStatus(
+        later,
+        SignOutRecoveryStatus.completed,
+        importCleaned: true,
+        covered: {...covered, later.attemptId},
+      );
+
+      expect(await gate('alex'), ImportGate.clean);
+      expect(await madeUp('alex'), isEmpty);
+      expect(await gate('bea'), ImportGate.ambiguous);
+      expect(await open('bea'), {'conflict-X-alex'});
+    });
+
+    test('a fence that collides with nothing leaves the plain name', () async {
+      final decoded = await bothOrders(
+        alex,
+        extra: {
+          'signOutFences': {'bea': 'unrelated-attempt'},
+        },
+      );
+
+      expect(decoded.keys, ['conflict-X-alex']);
+      expect(decoded['conflict-X-alex']?.accountKey, 'alex');
     });
   });
 
