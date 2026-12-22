@@ -344,6 +344,13 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 - **THEN** the app opens the existing editor with freshly read details and revision. Save refreshes the album list. Cancel before a change returns to the album unless the list needs refreshing.
 - **AND** denied contents offer no edit action. A stale action after a denied refresh sends no request.
 
+#### Scenario: Delete an owned album
+
+- **WHEN** an owner chooses Delete album in the album editor in Hub or Photos and confirms the question that names the album
+- **THEN** the app sends one delete, refreshes the album list and says beforehand that the photos stay in the library and that the deletion cannot be undone
+- **AND** Cancel has focus when the question opens; Cancel or Escape returns to the editor and sends nothing
+- **AND** a temporary failure keeps the question open for a retry, an album that is already gone refreshes the list, and a denied delete hides the album's details
+
 #### Scenario: Save the order of photos in an owned album
 
 - **WHEN** an owner opens Edit album in Hub or Photos

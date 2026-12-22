@@ -2419,6 +2419,106 @@ void main() {
     expect(find.text('Spring'), findsOneWidget);
   });
 
+  Future<void> askToDelete(WidgetTester tester) async {
+    server.secondAlbum = true;
+    await openAlbums(tester);
+    await tester.tap(find.byTooltip('Edit album Hillside'));
+    await idle(tester);
+    await tester.ensureVisible(find.text('Delete album'));
+    await tester.tap(find.text('Delete album'));
+    await idle(tester);
+    expect(find.textContaining('Delete “Hillside”?'), findsOneWidget);
+    expect(server.deletes, 0);
+  }
+
+  testWidgets('delete_album_confirmed_once', (tester) async {
+    await askToDelete(tester);
+    server.holdDelete = Completer<void>();
+    final delete = find.widgetWithText(TextButton, 'Delete');
+    final press = tester.widget<TextButton>(delete).onPressed!;
+    press();
+    press();
+    await idle(tester);
+    expect(find.text('Deleting album'), findsOneWidget);
+    server.holdDelete!.complete();
+    await idle(tester);
+    expect(server.deletes, 1);
+    expect(server.patches, isEmpty);
+    expect(server.removals, isEmpty);
+    expect(find.text('Hillside'), findsNothing);
+    expect(find.text('Winter'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await idle(tester);
+    expect(find.widgetWithText(TextField, 'Album name'), findsOneWidget);
+    expect(find.text('Create'), findsOneWidget);
+  });
+
+  testWidgets('delete_album_cancel', (tester) async {
+    await askToDelete(tester);
+    // Cancel has focus, so Enter never deletes.
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await idle(tester);
+    expect(find.textContaining('Delete “Hillside”?'), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await idle(tester);
+    expect(find.textContaining('Delete “Hillside”?'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await idle(tester);
+    expect(find.text('Edit album'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await idle(tester);
+    expect(find.text('Hillside'), findsOneWidget);
+    expect(server.deletes, 0);
+  });
+
+  for (final (name, status) in [
+    ('delete_album_denied', 403),
+    ('delete_album_retry', 503),
+    ('delete_album_already_gone', 404),
+  ]) {
+    testWidgets(name, (tester) async {
+      await askToDelete(tester);
+      server.deleteStatus = status;
+      server.albumDeleted = status == 404;
+      await tester.tap(find.widgetWithText(TextButton, 'Delete'));
+      await idle(tester);
+      if (status == 404) {
+        expect(find.text('Winter'), findsOneWidget);
+        expect(find.text('Hillside'), findsNothing);
+        return;
+      }
+      expect(find.text('problem'), findsOneWidget);
+      if (status == 403) {
+        expect(find.textContaining('Hillside'), findsNothing);
+        await tester.tap(find.text('Cancel'));
+        await idle(tester);
+        expect(find.text('Hillside'), findsOneWidget);
+        return;
+      }
+      server.deleteStatus = null;
+      await tester.tap(find.widgetWithText(TextButton, 'Delete'));
+      await idle(tester);
+      expect(server.deletes, 2);
+      expect(find.text('Hillside'), findsNothing);
+    });
+  }
+
+  testWidgets('delete_album_retired', (tester) async {
+    await askToDelete(tester);
+    server.holdDelete = Completer<void>();
+    await tester.tap(find.widgetWithText(TextButton, 'Delete'));
+    await idle(tester);
+    await turnOffPhotos(tester);
+    final requests = server.requests.length;
+    server.holdDelete!.complete();
+    await idle(tester);
+    expect(
+      server.requests.skip(requests).where((r) => r.path.contains('/albums')),
+      isEmpty,
+    );
+    expect(inBar('Photos'), findsNothing);
+  });
+
   testWidgets('rename_denied_keeps_old_name', (tester) async {
     await editAlbum(tester);
     server.renameStatus = 403;

@@ -398,6 +398,15 @@ class OwnerAlbumContentsClient {
     _checkCurrent();
   }
 
+  /// Deletes an owned album. Its photos stay in the library.
+  Future<void> deleteAlbum(String albumId) async {
+    final id = _localId(albumId, 'album');
+    await _prepareRequest();
+    await PhotosApi(_client(transport: _guardedTransport(isCurrent)))
+        .deleteAlbum(id: id);
+    _checkCurrent();
+  }
+
   /// Reads one page of owner-only assets for [albumId].
   ///
   /// A null [cursor] always makes a fresh first-page request. The API does not
