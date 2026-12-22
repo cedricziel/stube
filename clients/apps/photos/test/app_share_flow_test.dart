@@ -140,6 +140,7 @@ void main() {
   ShareImportSetup setup({
     StagingBounds bounds = const StagingBounds(),
     int holdRetries = 5,
+    int resumeRetries = 12,
   }) => ShareImportSetup(
     bridge: bridge,
     bounds: bounds,
@@ -1125,6 +1126,114 @@ void main() {
         expect(confirm, findsNothing, reason: 'no share was announced');
       },
     );
+
+    group('while another engine owns the account', () {
+      late OtherEngine other;
+
+      Future<void> otherOwns(WidgetTester tester) async {
+        other = (await tester.runAsync(OtherEngine.start))!;
+        addTearDown(() => tester.runAsync(other.kill));
+        expect(
+          await tester.runAsync(() => other.call('acquire', durableOf(alex))),
+          'acquired',
+        );
+      }
+
+      Future<void> lets(WidgetTester tester) =>
+          tester.runAsync(() => other.call('release', durableOf(alex)))
+              as Future<void>;
+
+      testWidgets(
+        'confirmed work is taken up once the other engine lets go, with no new share',
+        (tester) async {
+          await arrange(tester);
+          await confirmedByAnEarlierRun(tester);
+          bridge.active = null;
+          await otherOwns(tester);
+
+          await start(tester, armed: setup());
+          await elapse(tester);
+          expect(
+            wire.log,
+            isEmpty,
+            reason: 'the other engine owns the account',
+          );
+          expect(queues, isEmpty);
+
+          await lets(tester);
+          await until(
+            tester,
+            () => wire.where('POST', '/api/files/v1/files').isNotEmpty,
+            'the confirmed work to be linked',
+          );
+          await elapse(tester);
+
+          expect(wire.where('POST', '/api/files/v1/files'), hasLength(1));
+          expect(wire.upload.uploadCount, 1);
+          expect(confirm, findsNothing, reason: 'no share was announced');
+        },
+      );
+
+      testWidgets(
+        'giving up is not final: returning to the front tries again, and many returns run one resume',
+        (tester) async {
+          await arrange(tester);
+          await confirmedByAnEarlierRun(tester);
+          bridge.active = null;
+          await otherOwns(tester);
+
+          await start(tester, armed: setup(resumeRetries: 2));
+          // Well past the bound (2 tries, 50 ms apart): the resume has given up.
+          for (var i = 0; i < 4; i++) {
+            await elapse(tester);
+          }
+          await lets(tester);
+          await elapse(tester);
+          expect(
+            wire.log,
+            isEmpty,
+            reason: 'it gave up; nothing came by itself',
+          );
+
+          for (var i = 0; i < 3; i++) {
+            tester.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.resumed,
+            );
+          }
+          await until(
+            tester,
+            () => wire.where('POST', '/api/files/v1/files').isNotEmpty,
+            'the confirmed work to be linked after a return to the front',
+          );
+          await elapse(tester);
+
+          expect(wire.where('POST', '/api/files/v1/files'), hasLength(1));
+          expect(wire.upload.uploadCount, 1);
+          expect(queues, hasLength(1), reason: 'one import, one queue');
+        },
+      );
+
+      testWidgets('no resume is left running once the session ended', (
+        tester,
+      ) async {
+        await arrange(tester);
+        await confirmedByAnEarlierRun(tester);
+        bridge.active = null;
+        await otherOwns(tester);
+        await start(tester, armed: setup());
+        await elapse(tester);
+
+        await tester.pumpWidget(const SizedBox());
+        await elapse(tester);
+        await lets(tester);
+        for (var i = 0; i < 4; i++) {
+          await elapse(tester);
+        }
+
+        expect(queues, isEmpty, reason: 'nothing opened after the app went');
+        expect(wire.log, isEmpty);
+      });
+    });
 
     testWidgets('does not make a queue for an account that never shared', (
       tester,
