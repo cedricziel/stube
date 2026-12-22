@@ -632,6 +632,66 @@ void main() {
       expect(tester.getRect(viewer).width, 901);
     });
 
+    testWidgets('escape_from_the_grid_closes_the_photo_before_the_selection', (
+      tester,
+    ) async {
+      final rig = await openWide(tester, 4);
+      await tester.tap(find.text('Select'));
+      await tester.pump();
+      expect(await rig.focusTile(1), isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle(tester, done: () => viewer.evaluate().isEmpty);
+      expect(viewer, findsNothing);
+      expect(find.text('0 selected'), findsOneWidget);
+    });
+
+    testWidgets('escape_closes_photo_info_before_the_photo', (tester) async {
+      await openWide(tester, 4);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump();
+      await tester.tap(find.byTooltip('Photo info'));
+      await tester.pump();
+      expect(find.text('Photo info'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(find.text('Photo info'), findsNothing);
+      expect(viewer, findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle(tester, done: () => viewer.evaluate().isEmpty);
+      expect(viewer, findsNothing);
+    });
+
+    testWidgets('larger_text_alone_moves_the_photo_to_a_page', (tester) async {
+      await openWide(tester, 4);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      await tester.pump();
+      await tester.pump();
+      expect(tester.getRect(viewer).width, wide.width);
+      tester.platformDispatcher.textScaleFactorTestValue = 1;
+      await tester.pump();
+      await tester.pump();
+      expect(tester.getRect(viewer).width, lessThan(wide.width));
+    });
+
+    testWidgets('a_photo_that_ends_while_it_moves_still_closes', (
+      tester,
+    ) async {
+      final rig = await openWide(tester, 4);
+      for (final size in [const Size(390, 844), wide]) {
+        if (viewer.evaluate().isEmpty) await rig.openStill(4);
+        // The viewer is not rebuilt yet when its denial asks to close it.
+        final close = tester.widget<PhotosLibraryStillPreview>(viewer).onClose!;
+        tester.view.physicalSize = size;
+        close();
+        await settle(tester, done: () => viewer.evaluate().isEmpty);
+        expect(viewer, findsNothing);
+        expect(find.byType(PhotosLibraryScreen), findsOneWidget);
+      }
+    });
+
     Future<_Rig> openHidden(WidgetTester tester, String host) async {
       final rig = await _Rig.open(tester);
       addTearDown(rig.otherFocus.dispose);

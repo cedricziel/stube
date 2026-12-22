@@ -4,6 +4,7 @@ import 'dart:math' show max, min;
 import 'package:flutter/rendering.dart' show RenderProxyBox;
 import 'package:flutter/scheduler.dart' show SchedulerPhase;
 import 'package:flutter/semantics.dart' show SemanticsService;
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -421,8 +422,10 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     final onScreen = visible && TickerMode.valuesOf(context).enabled;
     if (_onScreen != onScreen) {
       _onScreen = onScreen;
-      _schedulePlaceStill();
     }
+    // Larger text may no longer leave room for both.
+    MediaQuery.textScalerOf(context);
+    _schedulePlaceStill();
   }
 
   @override
@@ -2392,22 +2395,30 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     final still = _stillBeside;
     return _WidthReader(
       onWidth: _onWidth,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(child: library),
-          if (still != null && still.waiting)
-            Offstage(
-              child: SizedBox(
-                width: _bothFitWidth,
-                child: still.builder(context),
-              ),
-            )
-          else if (still != null) ...[
-            const VerticalDivider(width: 1),
-            Expanded(flex: 2, child: still.builder(context)),
+      child: CallbackShortcuts(
+        bindings: {
+          // As in the viewer, but for a focus in the grid.
+          if (still != null && !still.waiting)
+            const SingleActivator(LogicalKeyboardKey.escape): () =>
+                unawaited(Navigator.of(context).maybePop()),
+        },
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(child: library),
+            if (still != null && still.waiting)
+              Offstage(
+                child: SizedBox(
+                  width: _bothFitWidth,
+                  child: still.builder(context),
+                ),
+              )
+            else if (still != null) ...[
+              const VerticalDivider(width: 1),
+              Expanded(flex: 2, child: still.builder(context)),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
@@ -2656,8 +2667,11 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       );
     }
 
-    void closePane() {
-      if (still.closed || still.route != null) return;
+    // Asks where it is now: it may have moved since the viewer was last built.
+    void close() {
+      if (still.closed) return;
+      final route = still.route;
+      if (route != null) return _dismissStill(route);
       _endStill(still);
       if (still.retired) {
         WidgetsBinding.instance
@@ -2681,7 +2695,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
           order: readOrder(),
           monthLabel: _monthLabel(context, accepted),
           onMove: move,
-          onClose: still.route == null ? closePane : null,
+          onClose: close,
           onRetire: () {
             if (still.retired || !_retireGridScope(epoch)) return;
             still.retired = true;
@@ -2720,6 +2734,13 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         still.onPopped();
       }),
     );
+  }
+
+  void _dismissStill(_StillPreviewRoute route) {
+    final navigator = route.navigator;
+    if (navigator == null || !route.isActive) return;
+    if (!route.isCurrent) return navigator.removeRoute(route);
+    if (navigator.canPop()) navigator.pop();
   }
 
   /// Takes [still] out of the pane.
@@ -2796,7 +2817,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     required PhotosLibraryStillOrder? order,
     required String monthLabel,
     required bool Function(PhotosLibraryStillDirection direction) onMove,
-    required VoidCallback? onClose,
+    required VoidCallback onClose,
     required VoidCallback onRetire,
   }) {
     final item = still.current.value;
@@ -2805,6 +2826,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     return PhotosLibraryStillPreview(
       key: still.viewer,
       onClose: onClose,
+      beside: still.route == null,
       visible: _onScreen,
       session: session,
       item: item,
