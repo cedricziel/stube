@@ -314,6 +314,64 @@ void main() {
       },
     );
 
+    test(
+      'an_ownership_refusal_is_told_apart_from_an_import_that_is_closed',
+      () async {
+        await seed();
+        final other = await engine();
+        expect(await other.call('acquire', durable), 'acquired');
+
+        expect(await import.tryOpen(), isA<ImportHeldElsewhere>());
+        expect(await import.tryOpen(), isA<ImportHeldElsewhere>());
+        expect(import.composition, isNull);
+        expect(writerOpens, 0);
+
+        await other.call('release', durable);
+        final opened = await import.tryOpen();
+        expect(opened, isA<ImportOpened>());
+        expect((opened as ImportOpened).composition, same(import.composition));
+        expect(await import.tryOpen(), isA<ImportOpened>());
+
+        await import.end();
+        expect(await import.tryOpen(), isA<ImportClosed>());
+      },
+    );
+
+    test('a_binding_that_moved_is_closed_and_not_waited_for', () async {
+      await seed();
+      import = makeImport(stampOf: () => null);
+
+      expect(await import.tryOpen(), isA<ImportClosed>());
+      expect(writerOpens, 0);
+    });
+
+    test(
+      'an_owner_that_cannot_be_opened_is_closed_and_not_waited_for',
+      () async {
+        await seed();
+        Directory('${durable.path}/$importOwnerFolderName/$importOwnerFileName')
+            .createSync(recursive: true);
+
+        expect(await import.tryOpen(), isA<ImportClosed>());
+      },
+    );
+
+    test('a_gate_that_is_not_clean_is_closed_and_not_waited_for', () async {
+      await seed();
+      final key = session.record.accountKey;
+      // An authentication failure waits for a genuine new sign-in: no owner letting go changes it.
+      await ledger.beginSignOut(
+        key,
+        canonicalOrigin(session.record.server).toString(),
+        cause: SignOutCause.authFailure,
+      );
+      final before = everything();
+
+      expect(await import.tryOpen(), isA<ImportClosed>());
+      expect(writerOpens, 0);
+      expect(everything(), before);
+    });
+
     test('the_gate_says_who_owns_it_and_touches_nothing', () async {
       await seed();
       final other = await engine();

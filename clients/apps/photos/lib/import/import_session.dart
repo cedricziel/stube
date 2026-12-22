@@ -30,6 +30,37 @@ typedef OpenImportWriter = Future<ImportQueue> Function(
   SendConditionsReader? conditions,
 });
 
+/// What [ImportSession.tryOpen] came to.
+sealed class ImportOpening {
+  const ImportOpening();
+}
+
+/// The import is open: its [composition] is published.
+final class ImportOpened extends ImportOpening {
+  /// The opened import.
+  const ImportOpened(this.composition);
+
+  /// The composition of the session.
+  final ImportComposition composition;
+}
+
+/// Another engine or process of the app owns the account's import right now (a session, a
+/// sign-out pass or a gate read of it). Nothing was touched and nothing was made, and the same call
+/// can succeed once that owner lets go: a caller that can wait asks again, and is the one that
+/// says when it stops.
+final class ImportHeldElsewhere extends ImportOpening {
+  /// The answer.
+  const ImportHeldElsewhere();
+}
+
+/// Nothing opens, and asking again does not change that by itself: the session ended or moved off
+/// its binding, the sign-out ledger does not let the account import (or a cleanup is owed), the
+/// owner cannot be opened, or the queue cannot be used (not this account's, newer, fenced).
+final class ImportClosed extends ImportOpening {
+  /// The answer.
+  const ImportClosed();
+}
+
 /// The writable import of ONE signed-in session object, built the first time a
 /// share is taken and ended with the session (photos-share-import 4.3f/4.4).
 ///
@@ -105,7 +136,7 @@ final class ImportSession {
   final String Function()? _newBatchId;
 
   final _ended = Completer<void>();
-  Future<ImportComposition?>? _opening;
+  Future<ImportOpening>? _opening;
   ImportComposition? _composition;
   final _published = ValueNotifier<ImportComposition?>(null);
   ImportQueue? _queue;
@@ -184,11 +215,20 @@ final class ImportSession {
   /// failed, or ended in null, is forgotten as soon as it is over, so a later
   /// call tries again; only a made composition is kept, and it is handed out
   /// only while the live binding is still the one it was made under.
-  Future<ImportComposition?> open() {
-    if (isEnded) return Future.value();
+  Future<ImportComposition?> open() => tryOpen().then(
+    (opening) => opening is ImportOpened ? opening.composition : null,
+  );
+
+  /// [open] with the reason it did not: [ImportOpened], [ImportHeldElsewhere] (another owner has
+  /// the account: ask again later) or [ImportClosed] (it does not open, and waiting will not
+  /// change that). The same single flight, and the same errors for a transient failure.
+  Future<ImportOpening> tryOpen() {
+    if (isEnded) return Future.value(const ImportClosed());
     final made = _composition;
     if (made != null) {
-      return Future.value(_opened == _stamp() ? made : null);
+      return Future.value(
+        _opened == _stamp() ? ImportOpened(made) : const ImportClosed(),
+      );
     }
     final running = _opening;
     if (running != null) return running;
@@ -210,19 +250,22 @@ final class ImportSession {
   // ([ImportOwner]). An account that has an import is owned while the gate is read (nothing is
   // made for one the gate refuses); the writer's own ownership is taken before anything of the
   // import is made, kept for as long as the import is published, and given up on every other way
-  // out. Another owner is not an error: nothing is touched, `open` answers null, and a caller that
-  // can wait asks again (the share flow does not yet: it ends the share, see the share-import tasks).
-  Future<ImportComposition?> _make() async {
+  // out. Another owner is not an error: nothing is touched, the answer is [ImportHeldElsewhere],
+  // and a caller that can wait asks again (the share flow does, for a bounded time).
+  Future<ImportOpening> _make() async {
     final started = _stamp();
-    if (started == null || started.scope != scope) return null;
+    if (started == null || started.scope != scope) return const ImportClosed();
     await _earlierEnded();
-    if (_over(started)) return null;
-    final owned = await _ownedOnceGateIsClean(started);
-    if (owned == null) return null;
+    if (_over(started)) return const ImportClosed();
+    final (:owned, :refusal) = await _ownedOnceGateIsClean(started);
+    if (owned == null) return refusal ?? const ImportClosed();
     try {
       final made = await _makeOwned(started, owned);
-      if (made == null) owned.release();
-      return made;
+      if (made == null) {
+        owned.release();
+        return const ImportClosed();
+      }
+      return ImportOpened(made);
     } on Object {
       owned.release();
       rethrow;
@@ -234,30 +277,38 @@ final class ImportSession {
   // gate is not clean nothing is made, staged or sent, and a kept or unknown history deletes
   // nothing. A gate settled with no owner is settled again once the writer owns the account: a
   // sign-out of another engine may have begun and ended in between. Null when the gate is not
-  // clean, the binding moved, another owner has the account or the owner cannot be opened.
-  Future<ImportOwnership?> _ownedOnceGateIsClean(
-    ImportSessionStamp started,
-  ) async {
+  // clean, the binding moved or the owner cannot be opened (no ownership, closed), or another owner
+  // has the account (no ownership, held elsewhere).
+  Future<({ImportOwnership? owned, ImportOpening? refusal})>
+  _ownedOnceGateIsClean(ImportSessionStamp started) async {
+    const closed = (owned: null, refusal: ImportClosed());
+    const elsewhere = (owned: null, refusal: ImportHeldElsewhere());
     final ImportOwnership? looking;
     try {
       looking = ImportOwner.tryAcquire(durable, onlyIfImportExists: true);
     } on Object {
-      return null;
+      return closed;
     }
-    if (looking == null) return null;
+    if (looking == null) return elsewhere;
     // The writer's ownership goes to the caller only when everything below holds; on every other
     // way out, a throw included, it is given up here.
     ImportOwnership? writer;
     var handedOver = false;
     try {
-      if (!await _gateOpen() || _over(started)) return null;
+      var refusal = await _gateRefusal();
+      if (refusal != null) return (owned: null, refusal: refusal);
+      if (_over(started)) return closed;
       writer = ImportOwner.tryAcquire(durable);
-      if (writer == null) return null;
-      if (looking.isNone && (!await _gateOpen() || _over(started))) return null;
+      if (writer == null) return elsewhere;
+      if (looking.isNone) {
+        refusal = await _gateRefusal();
+        if (refusal != null) return (owned: null, refusal: refusal);
+        if (_over(started)) return closed;
+      }
       handedOver = true;
-      return writer;
+      return (owned: writer, refusal: null);
     } on Object {
-      return null;
+      return closed;
     } finally {
       looking.release();
       if (!handedOver) writer?.release();
@@ -388,16 +439,19 @@ final class ImportSession {
     }
   }
 
-  // Whether the ledger lets the account's import open, after settling what it can settle (see
-  // [settleImportGate]). A marker the ledger does not explain also keeps the gate shut.
-  Future<bool> _gateOpen() async {
+  // Why the ledger does not let the account's import open, after settling what it can settle (see
+  // [settleImportGate]); null when it does. A marker the ledger does not explain also keeps the gate
+  // shut. An import that appeared under another owner while the gate was read is that owner's.
+  Future<ImportOpening?> _gateRefusal() async {
     final gate = await settleImportGate(
       durable: durable,
       scope: scope,
       accountKey: session.record.accountKey,
       ledger: _ledger,
     );
-    return gate == ImportGate.clean && !importSignOutPending(durable);
+    if (gate == ImportGate.ownedElsewhere) return const ImportHeldElsewhere();
+    if (gate == ImportGate.clean && !importSignOutPending(durable)) return null;
+    return const ImportClosed();
   }
 
   /// The caller's own albums as the confirmation sheet lists them, over this

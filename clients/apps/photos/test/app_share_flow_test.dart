@@ -32,6 +32,7 @@ import 'package:photos/photos_library_navigation.dart';
 import 'package:stube_core/stube_core.dart';
 
 import 'import/composition_support.dart' show CompositionWire, Req;
+import 'import/other_engine_support.dart';
 import 'import/share_intake_support.dart' show FakeBridge;
 import 'support/app_fixture.dart';
 
@@ -136,28 +137,28 @@ void main() {
     return bindingGone ? null : boundStamp(s);
   }
 
-  ShareImportSetup setup({StagingBounds bounds = const StagingBounds()}) =>
-      ShareImportSetup(
-        bridge: bridge,
-        bounds: bounds,
-        photosModuleOn: (_) => photosOn,
-        conditions: () async => conditions,
-        freeSpace: (_) async => freeSpace,
-        openWriter: (executor, scope, {conditions}) async {
-          opening = true;
-          await holdOpen?.future;
-          final q = await ImportQueue.open(
-            executor,
-            scope,
-            conditions: conditions,
-          );
-          queues.add(q);
-          return q;
-        },
-        watchEvery: const Duration(milliseconds: 10),
-        stopWait: const Duration(milliseconds: 200),
-        newBatchId: () => 'b1',
-      );
+  ShareImportSetup setup({
+    StagingBounds bounds = const StagingBounds(),
+    int holdRetries = 5,
+  }) => ShareImportSetup(
+    bridge: bridge,
+    bounds: bounds,
+    photosModuleOn: (_) => photosOn,
+    conditions: () async => conditions,
+    freeSpace: (_) async => freeSpace,
+    openWriter: (executor, scope, {conditions}) async {
+      opening = true;
+      await holdOpen?.future;
+      final q = await ImportQueue.open(executor, scope, conditions: conditions);
+      queues.add(q);
+      return q;
+    },
+    watchEvery: const Duration(milliseconds: 10),
+    stopWait: const Duration(milliseconds: 200),
+    newBatchId: () => 'b1',
+    holdEvery: const Duration(milliseconds: 100),
+    holdRetries: holdRetries,
+  );
 
   Widget app({ShareImportSetup? shareImport}) => StubeApp(
     httpClient: _Net(wire),
@@ -552,6 +553,92 @@ void main() {
       expect(confirm, findsNothing);
       expect(sent(), isEmpty);
     });
+  });
+
+  group('another engine of the app owns the account', () {
+    const waiting =
+        'Photos is busy finishing something else for this account. The shared '
+        'items are waiting and will be added when it is done.';
+    const gaveUp =
+        'Photos is still busy with this account. Nothing was sent. Share the '
+        'items again in a moment.';
+    late OtherEngine other;
+
+    Future<void> otherOwns(WidgetTester tester) async {
+      other = (await tester.runAsync(OtherEngine.start))!;
+      addTearDown(() => tester.runAsync(other.kill));
+      expect(
+        await tester.runAsync(() => other.call('acquire', durableOf(alex))),
+        'acquired',
+      );
+    }
+
+    testWidgets(
+      'a share is held and told about, and is taken once the other engine lets go',
+      (tester) async {
+        await arrange(tester);
+        await start(tester, armed: setup());
+        await otherOwns(tester);
+
+        arrive(2);
+        await until(
+          tester,
+          () => find.text(waiting).evaluate().isNotEmpty,
+          'the person to be told the share is waiting',
+        );
+
+        expect(bridge.log, isNot(contains('finish')), reason: 'still held');
+        expect(bridge.log, isNot(contains('markEligible')));
+        expect(bridge.providerCalls, 0);
+        expect(queues, isEmpty);
+        expect(sent(), isEmpty);
+
+        await tester.runAsync(() => other.call('release', durableOf(alex)));
+        await until(
+          tester,
+          () => confirm.evaluate().isNotEmpty,
+          'the sheet once the account is free',
+        );
+
+        expect(find.text('IMG_0.jpg'), findsOneWidget);
+        expect(sent(), isEmpty);
+      },
+    );
+
+    testWidgets(
+      'a share the other engine never lets go of is ended with words, once',
+      (tester) async {
+        await arrange(tester);
+        await start(tester, armed: setup(holdRetries: 2));
+        await otherOwns(tester);
+        Set<String> filesOnPhone() => {
+          for (final e in phone.root.listSync(recursive: true))
+            if (e is File) e.path,
+        };
+        final before = filesOnPhone();
+
+        arrive(2);
+        await until(
+          tester,
+          () => bridge.log.contains('finish'),
+          'the share to be ended',
+        );
+        await until(
+          tester,
+          () => find.text(gaveUp).evaluate().isNotEmpty,
+          'the share to be ended with words',
+          timeout: const Duration(seconds: 20),
+        );
+
+        expect(bridge.log.where((c) => c == 'finish'), hasLength(1));
+        expect(bridge.log, isNot(contains('markEligible')));
+        expect(bridge.providerCalls, 0);
+        expect(confirm, findsNothing);
+        expect(queues, isEmpty);
+        expect(sent(), isEmpty);
+        expect(filesOnPhone(), before, reason: 'nothing was made or deleted');
+      },
+    );
   });
 
   group('isolation', () {
