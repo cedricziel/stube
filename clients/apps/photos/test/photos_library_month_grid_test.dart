@@ -116,10 +116,12 @@ void main() {
     await tester.drag(view, const Offset(0, -320));
     await tester.pumpAndSettle();
     final top = tester.getTopLeft(view).dy;
+    // The photo kept in place is in the first row that is at least half in view.
     final first = List.generate(180, (i) => i).firstWhere(
       (i) =>
           tile(i).evaluate().isNotEmpty &&
-          tester.getBottomLeft(tile(i)).dy > top,
+          tester.getBottomLeft(tile(i)).dy - top >
+              tester.getSize(tile(i)).height / 2,
     );
     final before = tester.getRect(tile(first));
     await pinch(20, 100);
