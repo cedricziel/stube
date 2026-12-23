@@ -79,13 +79,15 @@ Albums are owner-only today: a row writes no authorization tuple, so added copie
 | Timeline, favourites, archive, month counts | one item per group                                         |
 | Albums, covers, counts                     | one item per group                                         |
 | `POST /assets/lookup`                      | shown copy's id; nothing when any held copy is hidden      |
-| Search summaries                           | a copy is left out only if an older held copy has the same searchable text, so no hit is lost |
+| Search summaries                           | a copy is left out only if an older held copy has the same title and body; hiding one copy hides all |
 | `GET /assets/{id}`, thumbnail, original, motion | unchanged for every copy                              |
 | Future `GET /assets`, map, people          | one item per group                                         |
 | Export, Files                              | every file                                                 |
 | MCP                                        | same services, same results                                |
 
 Apps and web need no change. They revalidate buckets by etag; a bucket whose members or effective flags change gets a new etag, so offline copies on the phone update on the next sync.
+
+Search decides this when a hit is rendered, from the current rows, so the index stays one document per asset. Two copies with the same text can still differ in capture time within a month: a date range that holds only the newer one then finds nothing.
 
 ### 7. Cost
 
