@@ -1,0 +1,231 @@
+// The switch "Keep backing up automatically" on the Backup screen (mobile-apps 16.4, amendment A34):
+// it shows the saved choice, saves a flip at once, makes the system follow it, and says in words
+// when the system has not caught up.
+
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:photos/backup/account_scope.dart';
+import 'package:photos/backup/automatic_backup.dart';
+import 'package:photos/backup/background_tasks.dart';
+import 'package:photos/backup/backup_policy.dart';
+import 'package:photos/backup/ledger_upload_state_store.dart';
+import 'package:photos/backup/native_uploads.dart';
+import 'package:photos/photos_backup_automatic_tile.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+import 'backup/support/fake_native_uploads.dart';
+
+const _scope = AccountScope(server: 'https://home.example.org', account: 'ada');
+final _key = nativeAccountKey(_scope);
+final _switch = find.byKey(const ValueKey('photos-backup-automatic'));
+final _note = find.byKey(const ValueKey('photos-backup-automatic-note'));
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const channel = MethodChannel(BackgroundTasks.channelName);
+  late Directory dir;
+  late Directory chunks;
+  late FakeNativeUploads uploads;
+  late AutomaticBackupSwitch file;
+  late List<String> asked;
+  Object? systemFailure;
+
+  AutomaticBackupControl control() => AutomaticBackupControl(
+    switchFile: file,
+    uploads: uploads,
+    accountKey: _key,
+    policy: () async => const BackupPolicy(),
+    wanted: (_) async => true,
+    tasks: BackgroundTasks(),
+  );
+
+  /// The file reads and writes finish on the real clock, one step at a time: give them turns.
+  Future<void> realIo(WidgetTester tester) async {
+    for (var i = 0; i < 60; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+    }
+  }
+
+  Future<void> show(WidgetTester tester, {String phone = 'iPhone'}) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: Scaffold(
+          body: AutomaticBackupSwitchTile(control: control(), phone: phone),
+        ),
+      ),
+    );
+    await realIo(tester);
+  }
+
+  bool shownOn(WidgetTester tester) =>
+      tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value;
+
+  Future<void> flip(WidgetTester tester) async {
+    await tester.tap(find.byType(Switch));
+    await realIo(tester);
+  }
+
+  Future<void> submitChunk() async {
+    File('${chunks.path}/c').writeAsBytesSync([1, 2, 3]);
+    await uploads.submit(
+      _key,
+      NativeTransferPolicy.wifiOnly,
+      id: 'c',
+      itemKey: ItemKeyCodec.encode('p1', 'photo'),
+      file: 'c',
+      url: 'https://home.example.org/api/v1/uploads/u',
+      offset: 0,
+      length: 3,
+      headers: const {},
+      authorization: 'Bearer t',
+    );
+  }
+
+  setUp(() {
+    dir = Directory.systemTemp.createTempSync('automatic-tile');
+    chunks = Directory('${dir.path}/chunks')..createSync();
+    uploads = FakeNativeUploads(chunks);
+    file = AutomaticBackupSwitch(Directory('${dir.path}/durable'), _scope);
+    asked = [];
+    systemFailure = null;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          asked.add(call.method);
+          if (systemFailure != null) throw systemFailure!;
+          return null;
+        });
+  });
+  tearDown(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, null);
+    dir.deleteSync(recursive: true);
+  });
+
+  testWidgets('is_off_until_the_person_turns_it_on_and_says_who_decides_when', (
+    tester,
+  ) async {
+    await show(tester);
+
+    expect(_switch, findsOneWidget);
+    expect(shownOn(tester), isFalse);
+    expect(find.text('Keep backing up automatically'), findsOneWidget);
+    expect(
+      find.textContaining('Your iPhone decides when; it can take hours.'),
+      findsOneWidget,
+    );
+    expect(_note, findsNothing);
+  });
+
+  testWidgets('the_words_name_the_phone_the_screen_is_on', (tester) async {
+    await show(tester, phone: 'phone');
+
+    expect(
+      find.textContaining('Your phone decides when; it can take hours.'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('shows_a_choice_that_was_saved_before', (tester) async {
+    await tester.runAsync(() => file.write(on: true));
+
+    await show(tester);
+
+    expect(shownOn(tester), isTrue);
+  });
+
+  testWidgets('turning_it_on_saves_it_and_asks_the_system_for_the_next_runs', (
+    tester,
+  ) async {
+    await show(tester);
+
+    await flip(tester);
+
+    expect(shownOn(tester), isTrue);
+    expect(await tester.runAsync(file.isOn), isTrue);
+    expect(asked, contains('schedule'));
+    expect(_note, findsNothing);
+  });
+
+  testWidgets('turning_it_off_stops_what_the_system_sends_now', (tester) async {
+    await tester.runAsync(() async {
+      await file.write(on: true);
+      await submitChunk();
+    });
+    await show(tester);
+    expect(uploads.chunks, hasLength(1));
+
+    await flip(tester);
+
+    expect(shownOn(tester), isFalse);
+    expect(await tester.runAsync(file.isOn), isFalse);
+    expect(uploads.chunks, isEmpty, reason: 'stopped and dropped at once');
+    expect(chunks.listSync(), isEmpty);
+    expect(asked, contains('cancel'), reason: 'the next runs are taken back');
+  });
+
+  testWidgets('a_task_that_does_not_stop_is_said_on_the_screen', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      await file.write(on: true);
+      await submitChunk();
+    });
+    uploads.quiet = false;
+    await show(tester);
+
+    await flip(tester);
+
+    expect(shownOn(tester), isFalse, reason: 'the choice is saved either way');
+    expect(await tester.runAsync(file.isOn), isFalse);
+    expect(_note, findsOneWidget);
+    expect(
+      find.textContaining('Still stopping: one upload the iPhone started'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets(
+    'a_system_that_cannot_be_reached_leaves_the_choice_saved_and_says_so',
+    (tester) async {
+      uploads.failing['stopAll'] = StateError('no channel');
+      await tester.runAsync(() => file.write(on: true));
+      await show(tester);
+
+      await flip(tester);
+
+      expect(await tester.runAsync(file.isOn), isFalse);
+      expect(
+        find.textContaining('could not be reached just now'),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
+    'the_switch_waits_for_the_answer_before_it_can_be_flipped_again',
+    (tester) async {
+      await show(tester);
+
+      await tester.tap(find.byType(Switch));
+      await tester.pump();
+
+      expect(
+        tester.widget<SwitchListTile>(find.byType(SwitchListTile)).onChanged,
+        isNull,
+        reason: 'a second flip waits for the first to be applied',
+      );
+      await realIo(tester);
+      expect(
+        tester.widget<SwitchListTile>(find.byType(SwitchListTile)).onChanged,
+        isNotNull,
+      );
+    },
+  );
+}

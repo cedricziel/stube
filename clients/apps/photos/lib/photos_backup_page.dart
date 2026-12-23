@@ -13,6 +13,7 @@ import 'backup/backup_start.dart';
 import 'backup/first_run_launcher.dart';
 import 'backup/pending_continue.dart';
 import 'backup/screen_awake.dart';
+import 'photos_backup_automatic_tile.dart';
 import 'photos_backup_composition.dart';
 import 'photos_backup_onboarding.dart';
 import 'photos_backup_status.dart';
@@ -394,6 +395,14 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
                 onFinishSetup: _openSetup,
                 onOpenSettings: _goToSettings,
                 screenStaysOn: staysOn,
+                automatic: backup.automatic == null
+                    ? null
+                    : AutomaticBackupSwitchTile(
+                        control: backup.automatic!,
+                        phone: defaultTargetPlatform == TargetPlatform.iOS
+                            ? 'iPhone'
+                            : 'phone',
+                      ),
               ),
         now: widget.now,
       );
@@ -548,7 +557,11 @@ class _BackupBar extends StatelessWidget {
     required this.onFinishSetup,
     required this.onOpenSettings,
     required this.screenStaysOn,
+    this.automatic,
   });
+
+  /// The switch for automatic backup, when it is offered.
+  final Widget? automatic;
 
   final bool pending;
   final bool busy;
@@ -577,6 +590,10 @@ class _BackupBar extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
+                  if (automatic != null) ...<Widget>[
+                    automatic!,
+                    SizedBox(height: tokens.space3),
+                  ],
                   Text(
                     _foregroundNote,
                     key: const ValueKey('photos-backup-foreground-note'),

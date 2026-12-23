@@ -10,9 +10,8 @@ import 'account_selection.dart';
 import 'app_storage.dart';
 import 'backup/automatic_backup.dart';
 import 'backup/background_tasks.dart';
-import 'backup/backup_enrollment.dart' show OpenBackupLedger, backupScopeFor;
+import 'backup/backup_enrollment.dart' show OpenBackupLedger;
 import 'backup/backup_policy.dart' show DeviceConditions, RunOrigin;
-import 'backup/backup_registration.dart' show savedBackupPolicy;
 import 'backup/backup_run_start.dart';
 import 'backup/current_household.dart';
 import 'backup/device_conditions.dart';
@@ -213,24 +212,6 @@ AccountSession? chooseSession(List<AccountSession> signedIn, String? selected) {
     return signedIn.where((s) => s.record.accountKey == selected).firstOrNull;
   }
   return signedIn.length == 1 ? signedIn.single : null;
-}
-
-/// Keeps the system's schedule as the account's saved choice and policy say (see [keepScheduled]).
-@visibleForTesting
-Future<bool> keepScheduledFor(
-  AccountSession session,
-  Directory base,
-  BackgroundTasks tasks,
-) {
-  final record = session.record;
-  final scope = backupScopeFor(record.server, record.accountId);
-  final durable = AccountDirectories(base)
-      .durableFor(record.server, record.accountId);
-  return keepScheduled(
-    switchFile: AutomaticBackupSwitch(durable, scope),
-    policy: () => savedBackupPolicy(durable, scope),
-    tasks: tasks,
-  );
 }
 
 /// The run itself, for the account [session] whose folders are under [base].
