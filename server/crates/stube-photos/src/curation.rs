@@ -149,7 +149,8 @@ pub(crate) async fn after_add(
 struct JobFailed(ErrorCode);
 
 /// Ends what `removed` photos granted through `album`, in the transaction that removes them,
-/// so that viewers lose them at their next request.
+/// so that viewers lose them at their next request. That includes the clip of a removed Live
+/// Photo that the album never held as an item of its own.
 pub(crate) async fn after_remove(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
@@ -158,7 +159,10 @@ pub(crate) async fn after_remove(
     removed: &[Uuid],
 ) -> Result<(), Problem> {
     let granted: Vec<Uuid> = sqlx::query_scalar(
-        "DELETE FROM album_grants WHERE album_id = $1 AND asset_id = ANY($2) RETURNING asset_id",
+        "DELETE FROM album_grants g WHERE g.album_id = $1 AND (g.asset_id = ANY($2) OR ( \
+           g.asset_id IN (SELECT id FROM m_photos.assets WHERE motion_of = ANY($2)) \
+           AND g.asset_id NOT IN (SELECT asset_id FROM album_items WHERE album_id = $1))) \
+         RETURNING g.asset_id",
     )
     .bind(album)
     .bind(removed)
@@ -750,6 +754,56 @@ mod tests {
         tx.commit().await.unwrap();
 
         assert_eq!(world.bob_sees([photo]).await, [false]);
+    }
+
+    #[tokio::test]
+    async fn removing_a_still_ends_the_grant_of_its_clip_that_is_no_item() {
+        let world = World::new("member").await;
+        let still = world.mine(1).await;
+        let clip = world.mine(2).await;
+        let space = Uuid::now_v7();
+        let mut tx = begin(world.db.db(), world.home).await;
+        sqlx::query("UPDATE m_photos.assets SET space_id = $1 WHERE id IN ($2, $3)")
+            .bind(space)
+            .bind(still)
+            .bind(clip)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE m_photos.assets SET kind = 'video', motion_of = $1, file_etag = 'e' \
+             WHERE id = $2",
+        )
+        .bind(still)
+        .bind(clip)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        sqlx::query("DELETE FROM m_photos.album_items WHERE asset_id = $1")
+            .bind(clip)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        world.check().await;
+        assert_eq!(world.bob_sees([still, clip]).await, [true, true]);
+
+        let h = crate::albums::tests::harness(world.db.db());
+        let mut tx = begin(world.db.db(), world.home).await;
+        let request = serde_json::json!({ "assets": [format!("stube:photos:asset:{still}")] });
+        crate::album_items::remove(
+            &h.ctx,
+            &mut tx,
+            &world.alice,
+            world.album,
+            crate::album_items::PhotosRemoveAssets::parse(&serde_json::to_vec(&request).unwrap())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        assert_eq!(world.bob_sees([still, clip]).await, [false, false]);
     }
 
     #[tokio::test]
