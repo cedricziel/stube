@@ -33,10 +33,12 @@ import 'import/import_sign_out.dart';
 import 'import/import_tray.dart';
 import 'import/imports_live_source.dart';
 import 'import/imports_offer.dart';
+import 'import/inbox_takeover.dart' show ShareInboxOf;
 import 'import/share_flow.dart';
 import 'import/share_import_setup.dart';
 import 'import/share_sheet.dart' show ShareAccount, ShareIdentity;
-import 'import/share_snapshot_feed.dart' show SnapshotAccountInput;
+import 'import/share_snapshot_feed.dart'
+    show SnapshotAccountInput, shareSignInId;
 import 'import/share_snapshot_setup.dart';
 import 'photos_backup_composition.dart';
 import 'photos_backup_onboarding.dart';
@@ -771,6 +773,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       onAuthenticationFailure: _authenticationFailure,
       ledger: services.selection,
       photosModuleOn: setup.photosModuleOn,
+      inbox: setup.inbox,
       openWriter: setup.openWriter,
       clock: setup.clock,
       bounds: setup.bounds,
@@ -893,14 +896,28 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   /// the front starts it again. Never two loops for one import, and none outlives its import.
   void _resumeConfirmedImport(ImportSession? import) {
     if (!mounted || import == null || import.isEnded) return;
-    if (identical(_resuming, import) || import.composition != null) return;
-    if (!importQueueFileFor(import.durable).existsSync()) return;
+    // An import that is already made takes up what the iPhone extension confirmed meanwhile.
+    if (import.composition != null) {
+      unawaited(import.resumeInbox());
+      return;
+    }
+    if (identical(_resuming, import)) return;
     _resuming = import;
     unawaited(
-      _resumeLoop(import).whenComplete(() {
+      _resumeIfWork(import).whenComplete(() {
         if (identical(_resuming, import)) _resuming = null;
       }),
     );
+  }
+
+  // Nothing is made for an account that never shared: it needs a queue file, or something the
+  // iPhone extension confirmed for it.
+  Future<void> _resumeIfWork(ImportSession import) async {
+    if (!importQueueFileFor(import.durable).existsSync() &&
+        !await _inboxHolds(widget.shareImport?.inbox, import.scope)) {
+      return;
+    }
+    await _resumeLoop(import);
   }
 
   ImportSession? _resuming;
@@ -1414,7 +1431,11 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     final services = _services;
     return services == null
         ? null
-        : SignOutImportHook(runs: _signOutRuns, selection: services.selection);
+        : SignOutImportHook(
+            runs: _signOutRuns,
+            selection: services.selection,
+            inbox: widget.shareImport?.inbox,
+          );
   }
 
   late final SignOutRuns _signOutRuns = widget.signOutRuns ?? SignOutRuns();
@@ -1458,31 +1479,64 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     // An account with nothing of an import on disk owes nothing to clean and is not looked at: the
     // gate that stands in front of every new import reads the ledger itself when work arrives. What
     // a removal left behind is something on disk too: the gate sweeps it.
-    if (!importFolderHasData(durable) && !discardedImportsExist(durable)) {
-      return Future<void>.value();
-    }
+    final inbox = widget.shareImport?.inbox;
+    final nothingOnDisk =
+        !importFolderHasData(durable) && !discardedImportsExist(durable);
+    if (nothingOnDisk && inbox == null) return Future<void>.value();
     _owedPassFor = session;
-    return _owedPass =
-        settleImportGate(
-          durable: durable,
-          scope: backupScopeFor(record.server, record.accountId),
-          accountKey: record.accountKey,
-          ledger: services.selection,
-        ).then<void>(
-          (gate) async {
-            // A gate that is not clean (the ledger could not be read, a sign-in is awaited) is asked
-            // again the next time, never remembered as settled; so is one whose sweep left a folder
-            // a removal made (it does not close the account, it only has to be swept).
-            if ((gate != ImportGate.clean || discardedImportsExist(durable)) &&
-                identical(_owedPassFor, session)) {
-              _owedPassFor = null;
-            }
-            await _offerRecovery(session, gate);
-          },
-          onError: (Object _) {
-            if (identical(_owedPassFor, session)) _owedPassFor = null;
-          },
-        );
+    return _owedPass = _settleOwed(
+      session,
+      services,
+      durable,
+      inbox: inbox,
+      nothingOnDisk: nothingOnDisk,
+    );
+  }
+
+  Future<void> _settleOwed(
+    AccountSession session,
+    _Services services,
+    Directory durable, {
+    required ShareInboxOf? inbox,
+    required bool nothingOnDisk,
+  }) async {
+    final record = session.record;
+    final scope = backupScopeFor(record.server, record.accountId);
+    try {
+      // What the iPhone extension left for the account is something on disk too.
+      if (nothingOnDisk && !await _inboxHolds(inbox, scope)) {
+        if (identical(_owedPassFor, session)) _owedPassFor = null;
+        return;
+      }
+      final gate = await settleImportGate(
+        durable: durable,
+        scope: scope,
+        accountKey: record.accountKey,
+        ledger: services.selection,
+        inbox: inbox,
+      );
+      // A gate that is not clean (the ledger could not be read, a sign-in is awaited) is asked
+      // again the next time, never remembered as settled; so is one whose sweep left a folder
+      // a removal made (it does not close the account, it only has to be swept).
+      if ((gate != ImportGate.clean || discardedImportsExist(durable)) &&
+          identical(_owedPassFor, session)) {
+        _owedPassFor = null;
+      }
+      await _offerRecovery(session, gate);
+    } on Object {
+      if (identical(_owedPassFor, session)) _owedPassFor = null;
+    }
+  }
+
+  // Whether the iPhone extension holds anything confirmed for [scope]'s account.
+  Future<bool> _inboxHolds(ShareInboxOf? find, AccountScope scope) async {
+    if (find == null) return false;
+    try {
+      final inbox = await find();
+      return inbox != null && inbox.accountDirectory(scope).existsSync();
+    } on Object {
+      return false;
+    }
   }
 
   // An account whose gate is ambiguous stays closed for good: the person is offered the one way out
@@ -3395,6 +3449,12 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         cause: authenticationFailure
             ? SignOutCause.authFailure
             : SignOutCause.explicit,
+        // What the iPhone extension calls this sign-in: a share it confirmed under it is not
+        // taken for the account once the person ended it.
+        endedSignIn: switch (session.record.signInId) {
+          final id? => shareSignInId(id),
+          null => null,
+        },
       );
     } on Object {
       _show(

@@ -1,8 +1,32 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart' show MethodChannel;
+
 import '../backup/account_scope.dart';
+import 'share_snapshot.dart' show shareSnapshotChannelName;
 import 'staging_area.dart';
+
+/// Finds the inbox: null where there is none (every platform but iOS, an iOS build without the App
+/// Group). Asked again after a null, so a slow or failed answer is not remembered.
+typedef ShareInboxOf = Future<ShareInbox?> Function();
+
+/// The inbox of the iOS runner, found through the runner's `groupDirectory` once and kept.
+ShareInboxOf shareInboxOnDevice({
+  MethodChannel channel = const MethodChannel(shareSnapshotChannelName),
+}) {
+  ShareInbox? found;
+  return () async {
+    if (found != null) return found;
+    try {
+      final path = await channel.invokeMethod<String>('groupDirectory');
+      if (path == null || !Directory(path).existsSync()) return null;
+      return found = ShareInbox(Directory('$path/share-inbox'));
+    } on Object {
+      return null;
+    }
+  };
+}
 
 /// What the iPhone Share extension leaves in the App Group folder (design D8, task 5.4):
 /// `share-inbox/pending/<batch>/` while a share is copied and
