@@ -338,7 +338,7 @@ struct BackgroundTasksTests {
     let (center, calls) = center()
     listen(center, calls)
     var completed = 0
-    let wake = UploadEventsWake(session: "dev.stube.photos.upload.wifi") { completed += 1 }
+    let wake = UploadEventsWake(session: "dev.stube.photos.upload.wifi") { _ in completed += 1 }
     center.handle(wake)
 
     #expect(calls.sent.first?.1["identifier"] as? String == "dev.stube.photos.upload-events")
@@ -354,7 +354,7 @@ struct BackgroundTasksTests {
     let (center, calls) = center()
     listen(center, calls)
     var completed = 0
-    center.handle(UploadEventsWake(session: "dev.stube.photos.upload.wifi") { completed += 1 })
+    center.handle(UploadEventsWake(session: "dev.stube.photos.upload.wifi") { _ in completed += 1 })
 
     calls.runAfterGrace()  // the deadline: Dart is told to stop
     #expect(calls.sent.map(\.0) == ["launch", "expire"])
@@ -370,7 +370,7 @@ struct BackgroundTasksTests {
     listen(center, calls)
     let backup = FakeTask("dev.stube.photos.backup")
     let refresh = FakeTask("dev.stube.photos.refresh")
-    let wake = UploadEventsWake(session: "dev.stube.photos.upload.wifi") {}
+    let wake = UploadEventsWake(session: "dev.stube.photos.upload.wifi") { _ in }
     center.handle(backup)
     center.handle(refresh)
     center.handle(wake)
@@ -410,8 +410,8 @@ struct BackgroundTasksTests {
     let (center, calls) = center()
     listen(center, calls)
     var done: [String] = []
-    let wifi = UploadEventsWake(session: "dev.stube.photos.upload.wifi") { done.append("wifi") }
-    let both = UploadEventsWake(session: "dev.stube.photos.upload.any") { done.append("any") }
+    let wifi = UploadEventsWake(session: "dev.stube.photos.upload.wifi") { _ in done.append("wifi") }
+    let both = UploadEventsWake(session: "dev.stube.photos.upload.any") { _ in done.append("any") }
     center.handle(wifi)
     center.handle(both)
     #expect(calls.sent.map(\.0) == ["launch", "launch"], "the second wake does not expire the first")
@@ -423,8 +423,8 @@ struct BackgroundTasksTests {
       identifier: "dev.stube.photos.upload-events", launch: calls.launches()[1], success: true)
     #expect(done == ["wifi", "any"])
 
-    let again = UploadEventsWake(session: "dev.stube.photos.upload.wifi") { done.append("again") }
-    let newer = UploadEventsWake(session: "dev.stube.photos.upload.wifi") { done.append("newer") }
+    let again = UploadEventsWake(session: "dev.stube.photos.upload.wifi") { _ in done.append("again") }
+    let newer = UploadEventsWake(session: "dev.stube.photos.upload.wifi") { _ in done.append("newer") }
     center.handle(again)
     center.handle(newer)
     #expect(done.contains("again"), "the same session's older wake is over")
@@ -439,7 +439,7 @@ struct BackgroundTasksTests {
   }
 }
 
-private final class FakeMessenger: NSObject, FlutterBinaryMessenger {
+final class FakeMessenger: NSObject, FlutterBinaryMessenger {
   var handlers: [String: FlutterBinaryMessageHandler] = [:]
 
   func send(onChannel channel: String, message: Data?) {}
@@ -453,13 +453,27 @@ private final class FakeMessenger: NSObject, FlutterBinaryMessenger {
   func cleanUpConnection(_ connection: FlutterBinaryMessengerConnection) {}
 
   /// What Dart's `invokeMethod` gets back: the value, or a `FlutterError`.
-  func call(_ method: String, _ arguments: Any? = nil) -> Any? {
+  func call(_ method: String, _ arguments: Any? = nil, on channel: String = BackgroundTasksChannel.name)
+    -> Any?
+  {
     let codec = FlutterStandardMethodCodec.sharedInstance()
     let message = codec.encode(FlutterMethodCall(methodName: method, arguments: arguments))
     var answer: Any?
-    handlers[BackgroundTasksChannel.name]?(message) { data in
+    handlers[channel]?(message) { data in
       answer = data.flatMap { codec.decodeEnvelope($0) }
     }
     return answer is NSNull ? nil : answer
+  }
+
+  /// The same for a handler that answers later (it does its work on a `Task`).
+  func callLater(_ method: String, _ arguments: Any? = nil, on channel: String) async -> Any? {
+    let codec = FlutterStandardMethodCodec.sharedInstance()
+    let message = codec.encode(FlutterMethodCall(methodName: method, arguments: arguments))
+    return await withCheckedContinuation { (continuation: CheckedContinuation<Any?, Never>) in
+      handlers[channel]?(message) { data in
+        let answer = data.flatMap { codec.decodeEnvelope($0) }
+        continuation.resume(returning: answer is NSNull ? nil : answer)
+      }
+    }
   }
 }

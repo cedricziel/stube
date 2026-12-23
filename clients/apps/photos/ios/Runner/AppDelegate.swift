@@ -39,7 +39,10 @@ import UIKit
         completionHandler: completionHandler)
       return
     }
-    BackgroundTaskCenter.shared.handle(UploadEventsWake(session: identifier, completion: completionHandler))
+    // The session is made again here, before any engine exists, so its results reach the journal.
+    if let wake = BackgroundUploadService.shared.wake(identifier: identifier, completion: completionHandler) {
+      BackgroundTaskCenter.shared.handle(wake)
+    }
   }
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
@@ -119,12 +122,14 @@ enum AppChannels {
     "dev.stube.photos/storage",
     "dev.stube.photos/device_conditions",
     "dev.stube.photos/staging_space",
+    BackgroundUploadChannel.name,
   ]
 
   static func registerForBackup(messenger: FlutterBinaryMessenger) {
     registerBackupExclusion(messenger: messenger)
     DeviceConditionsChannel.register(messenger: messenger)
     StagingSpaceChannel.register(messenger: messenger)
+    BackgroundUploadChannel.register(messenger: messenger)
   }
 
   /// Keeps the app's own folder (the server list and the accounts' records:
