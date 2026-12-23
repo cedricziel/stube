@@ -18,10 +18,12 @@ SnapshotEntry entry(
   AccountScope scope, {
   String? household = 'h1',
   String label = 'Ada on home.example',
+  String signIn = 's1',
   List<SnapshotAlbum>? albums = const [],
 }) => SnapshotEntry(
   scope: scope,
   household: household,
+  signIn: signIn,
   label: label,
   albums: albums,
 );
@@ -111,6 +113,7 @@ void main() {
         'accounts',
         'household',
         'label',
+        'signIn',
         'albums',
         'id',
         'name',
@@ -424,6 +427,16 @@ void main() {
       );
     });
 
+    test('a_new_sign_in_of_the_same_account_moves_the_generation', () async {
+      final first = await generationAfter([entry(ada)], ada);
+      expect(
+        await generationAfter([entry(ada, signIn: 's2')], ada),
+        greaterThan(first),
+        reason:
+            'signed out and in again: a batch confirmed before is not this one',
+      );
+    });
+
     test('an_unreadable_snapshot_is_replaced_by_a_higher_generation', () async {
       await publisher.publish(accounts: [entry(ada)], active: ada);
       final before = store.kept!.generation;
@@ -558,6 +571,7 @@ void main() {
       expect(back.active, bob);
       expect(back.accounts.map((a) => a.scope), [ada, bob]);
       expect(back.accounts[0].household, 'h1');
+      expect(back.accounts[0].signIn, 's1');
       expect(back.accounts[0].label, 'Ada on home.example');
       expect(back.accounts[0].albums.single.name, 'Trip');
       expect(back.accounts[0].albums.single.seenAt, seen);
