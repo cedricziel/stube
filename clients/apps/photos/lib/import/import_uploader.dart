@@ -18,6 +18,7 @@ abstract interface class BlobUploads {
     required int size,
     required UploadSource source,
     Future<void>? cancel,
+    void Function(int bytes)? onProgress,
   });
 }
 
@@ -37,12 +38,14 @@ final class ResumableBlobUploads implements BlobUploads {
     required int size,
     required UploadSource source,
     Future<void>? cancel,
+    void Function(int bytes)? onProgress,
   }) => uploader.upload(
     itemKey: itemKey,
     blake3: blake3,
     size: size,
     source: source,
     cancel: cancel,
+    onProgress: onProgress,
   );
 }
 
@@ -142,7 +145,13 @@ final class ImportUploader {
   /// source is opened or the adapter is called. A [cancel] that fails counts as
   /// completed: the caller's signal is broken, and stopping is the side that
   /// writes nothing. No error of it escapes.
-  Future<UploadOutcome> upload(String itemId, {Future<void>? cancel}) async {
+  ///
+  /// [onProgress] hears the bytes the server has confirmed of this item as the upload moves.
+  Future<UploadOutcome> upload(
+    String itemId, {
+    Future<void>? cancel,
+    void Function(int bytes)? onProgress,
+  }) async {
     var cancelled = false;
     final signal = cancel?.then<void>(
       (_) {
@@ -197,6 +206,7 @@ final class ImportUploader {
         size: item.size,
         source: sources.of(item),
         cancel: signal,
+        onProgress: onProgress,
       );
       // A reply that reaches a call the caller cancelled is discarded, whatever it
       // says: nothing is written, and a stored blob is found again by the next run.
