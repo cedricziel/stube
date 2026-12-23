@@ -248,6 +248,7 @@ final class ImportComposition {
           timeout: requestTimeout,
         ),
       ),
+      library: library,
       watchEvery: watchEvery,
       refreshConditions: refreshConditions,
       now: now,

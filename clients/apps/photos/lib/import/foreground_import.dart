@@ -14,6 +14,7 @@ import 'import_queue.dart';
 import 'import_reasons.dart';
 import 'import_uploader.dart';
 import 'landing_folder.dart';
+import 'library_adapters.dart' show importRequestHashLimit;
 import 'remote_access.dart';
 import 'server_pace.dart';
 import 'share_eligibility.dart';
@@ -129,6 +130,42 @@ final class SubmitResult {
   final ConfirmOutcome? confirmation;
 }
 
+/// How a library check ended.
+enum LibraryCheckOutcome {
+  /// The library was asked and answered.
+  checked,
+
+  /// No file of the share could be looked up (none was added with a hash).
+  nothing,
+
+  /// The share is not finished, is not this account's, or the library cannot be asked now.
+  notNow,
+
+  /// The library refused the look.
+  denied,
+
+  /// The server asked to slow down.
+  rateLimited,
+
+  /// The look got no answer. Not the same as "not found".
+  couldNotCheck,
+}
+
+/// What a library check found: how many files, and how many it did not find.
+final class LibraryCheck {
+  /// A check that ended as [outcome].
+  const LibraryCheck(this.outcome, {this.found = 0, this.notFound = 0});
+
+  /// How it ended.
+  final LibraryCheckOutcome outcome;
+
+  /// Files found in the library (only for [LibraryCheckOutcome.checked]).
+  final int found;
+
+  /// Files not found (only for [LibraryCheckOutcome.checked]).
+  final int notFound;
+}
+
 class _Run {
   _Run(this.batchId, this.total, this.createdAt) : settled = 0, leftOut = 0;
 
@@ -190,6 +227,8 @@ final class ForegroundImport {
     this.refreshConditions,
     this.networkRetryEvery = const Duration(seconds: 5),
     this.staleEvery = const Duration(hours: 1),
+    this.library,
+    this.libraryCheckLimit = importRequestHashLimit,
     this.libraryLooks = defaultLibraryLooks,
     DateTime Function()? now,
     this.pace,
@@ -239,6 +278,12 @@ final class ForegroundImport {
 
   /// How often a batch that paused for the network is looked at again.
   final Duration networkRetryEvery;
+
+  /// The library the person's check looks files up in (design A28); null: no check is offered.
+  final LibraryLookup? library;
+
+  /// The most hashes one request of the check carries.
+  final int libraryCheckLimit;
 
   /// How often a paused share is looked at for files whose week ran out ([holdStale]).
   final Duration staleEvery;
@@ -636,6 +681,85 @@ final class ForegroundImport {
   void _stopStaleWatch() {
     _staleWatch?.cancel();
     _staleWatch = null;
+  }
+
+  // The files the person's last library check did not find, by share: only what is shown.
+  final Map<String, Set<String>> _notFound = {};
+
+  /// The ids of the files the last [checkLibrary] of [batchId] did not find. Only what the lines
+  /// say: no state or asset of them was changed.
+  Set<String> libraryNotFound(String batchId) => _notFound[batchId] ?? const {};
+
+  /// The person asks whether the files of the finished share [batchId] are in the library
+  /// (design A28). Only on this call, never while the share runs or waits: it looks up the hash of
+  /// every `done` file that has one (also those with an asset recorded), in requests of at most
+  /// [libraryCheckLimit], and nothing but hashes is sent. A file found has its asset recorded
+  /// when it had none. A file not found is only listed ([libraryNotFound]): neither its state nor
+  /// its asset is touched, since the lookup leaves out what is hidden, in the trash or not made
+  /// yet. A look that was refused or failed changes and lists nothing, and says which it was.
+  Future<LibraryCheck> checkLibrary(String batchId) async {
+    final lookup = library;
+    if (lookup == null || _signedOut || _disposed || !await _scopeLive()) {
+      return const LibraryCheck(LibraryCheckOutcome.notNow);
+    }
+    final run = _runs[batchId];
+    if (run != null && _active(run)) {
+      return const LibraryCheck(LibraryCheckOutcome.notNow);
+    }
+    final batch = await queue.batch(batchId);
+    final rows = await queue.items(batchId);
+    if (batch == null ||
+        batch.state == 'cancelled' ||
+        rows.any((r) => !settledStates.contains(r.state))) {
+      return const LibraryCheck(LibraryCheckOutcome.notNow);
+    }
+    final looked = [
+      for (final r in rows)
+        if (r.state == 'done' && r.blake3 != null) r,
+    ];
+    if (looked.isEmpty) return const LibraryCheck(LibraryCheckOutcome.nothing);
+    final hashes = {for (final r in looked) r.blake3!}.toList();
+    final found = <String, String>{};
+    try {
+      for (var i = 0; i < hashes.length; i += libraryCheckLimit) {
+        found.addAll(
+          await lookup.lookup(
+            hashes.sublist(i, min(i + libraryCheckLimit, hashes.length)),
+          ),
+        );
+      }
+    } on RemoteAccessDenied {
+      return const LibraryCheck(LibraryCheckOutcome.denied);
+    } on RemoteFailure catch (e) {
+      return LibraryCheck(
+        e.kind == RemoteFailureKind.rateLimited
+            ? LibraryCheckOutcome.rateLimited
+            : LibraryCheckOutcome.couldNotCheck,
+      );
+    } on Object {
+      return const LibraryCheck(LibraryCheckOutcome.couldNotCheck);
+    }
+    if (_signedOut || _disposed || !await _scopeLive()) {
+      return const LibraryCheck(LibraryCheckOutcome.notNow);
+    }
+    final missing = <String>{};
+    var inLibrary = 0;
+    for (final r in looked) {
+      final asset = found[r.blake3];
+      if (asset == null) {
+        missing.add(r.id);
+        continue;
+      }
+      inLibrary++;
+      if (r.assetId == null) await queue.recordFoundInLibrary(r.id, asset);
+    }
+    _notFound[batchId] = missing;
+    if (_runs[batchId] case final run?) await _count(run);
+    return LibraryCheck(
+      LibraryCheckOutcome.checked,
+      found: inLibrary,
+      notFound: missing.length,
+    );
   }
 
   Future<void> _holdStaleQuietly() async {
