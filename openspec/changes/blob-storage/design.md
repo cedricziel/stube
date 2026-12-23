@@ -311,7 +311,7 @@ The upload path and `put` share one commit sequence. The bytes go to the backend
 
    For every "→ publish" case, set the upload to `committing` with `result_hash`, commit, and release the advisory lock.
 
-4. **Publish.** Without any lock, copy the staged file to the final key, then `head` it to confirm the size. Content-addressed writes are idempotent, so two concurrent publishers write the same bytes. If publishing fails, the commit gives up under the lock: it deletes the `pending` row it inserted, and the bytes it added to household usage, unless a reference, claim, charge or `committing` upload holds the blob. A held blob goes back to `missing` for the next upload to heal. A failed multipart publish is aborted.
+4. **Publish.** Without any lock, copy the staged file to the final key, then `head` it to confirm the size. Content-addressed writes are idempotent, so two concurrent publishers write the same bytes. If publishing fails, the commit gives up under the lock: it deletes the `pending` row it inserted, and the bytes it added to household usage, unless a reference, claim, charge or another `committing` upload holds the blob. A held blob goes back to `missing` for the next upload to heal. A failed multipart publish is aborted.
 5. **Finish.** In one `HouseholdTx`:
    - `UPDATE blobs SET state='present', last_verified_at=now(), pending_since=NULL WHERE state IN ('pending','present')`.
    - Upsert the claim, and insert the `blob_charges` row (adding to account usage only if the row is new).
@@ -319,7 +319,13 @@ The upload path and `put` share one commit sequence. The bytes go to the backend
    - Write the `upload.completed` outbox row, then commit.
    - Delete the staging file.
 
+   If this transaction fails, the upload is still `committing`, with its reservation and its staging file, and nothing is claimed or charged.
+
+Every transaction on this path takes its locks in one order: the advisory lock, the blob row, the upload row, the household's usage row, then the account's usage row. Cancel and expiry follow it from the upload row on. Creation reserves first and then inserts its upload row, which no other transaction can hold yet.
+
 GC (decision 6) never selects a `pending` row, so no object can be deleted between steps 3 and 5. Orphan cleanup skips any key that has a row. If the server crashes in step 4, the upload stays `committing`. The expiry job resumes the commit from the staging file if it still exists. If it does not, the job deletes the `pending` row, under the lock, when no other upload is `committing` with that hash, and fails the upload.
+
+**The upload row holds what the upload has reserved.** An upload of unknown length, or a single-request upload, reserves up to 8 MiB more at a time as the bytes arrive, and each step adds to `uploads.reserved` in the transaction that adds to the counters. Whoever ends the upload (completion, failure, cancel or expiry) releases exactly that. A crash between reserving and recording the offset therefore leaves nothing that no row accounts for. A `put` has no upload row; scrub reconciles what a crash leaves there.
 
 **Quota reservation** is atomic (review finding 8). One statement per level, household first and then account, in one transaction:
 
@@ -408,7 +414,7 @@ The race cases:
 
 `committing` is internal. HEAD reports `Upload-Complete: ?0` with the final offset, and appends get 409 `conflict` until `complete`. A request to an upload that is `cancelled`, `expired` or `failed`, or that does not exist, gets 404 `not-found`, so other accounts cannot tell these states apart.
 
-Only one append runs per upload at a time. An in-process registry of per-upload `tokio::sync::Mutex` is acquired with `try_lock`, and a concurrent append gets 409 `conflict`. The body streams outside any transaction. The upload row is locked only for the short offset update after `fsync`.
+Only one append runs per upload at a time. An in-process registry of per-upload `tokio::sync::Mutex` is acquired with `try_lock`, and a concurrent append gets 409 `conflict`. The body streams outside any transaction. The upload row is locked only for the short offset update after `fsync` and, while the length is unknown, for each reservation step. A single-request upload is `committing` while its body arrives, so it holds the same mutex until its request ends. The mutex holds no database connection. When the connection drops, the request ends and with it any chance that it completes the upload later.
 
 The expiry job takes the same lock before it expires an upload and skips one that is in use: a body can take longer than `upload_expiry` to arrive, which `last_activity_at` does not show. It then re-checks the state and the idle time under the row lock, so a cancel and the job never both release a reservation. It deletes the staging file before it releases the reservation. If the file cannot be deleted, the upload stays `open`, its bytes stay accounted for, and the next run tries again.
 

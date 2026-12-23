@@ -172,158 +172,17 @@ impl BlobStore {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use axum::Extension;
     use axum::body::Body;
-    use axum::extract::{FromRequestParts, Path};
+    use axum::extract::Path;
     use axum::response::Response;
     use bytes::Bytes;
-    use http::{HeaderMap, HeaderValue, Request, StatusCode};
-    use stube_db::households::Households;
-    use stube_db::migrate::migrate;
-    use stube_db::testing::TestDb;
-    use stube_sdk::http::HouseholdPrincipal;
-    use stube_sdk::principal::{Jti, PrincipalKind, Scopes};
-    use stube_sdk::{HouseholdTx, Principal, Problem};
+    use http::StatusCode;
+    use stube_sdk::Problem;
     use tokio::sync::{mpsc, oneshot};
 
     use super::*;
-    use crate::backend::Backend;
-    use crate::config::BlobsConfig;
-    use crate::store::StoreSettings;
-    use crate::upload::Creation;
-
-    struct Fixture {
-        db: TestDb,
-        store: BlobStore,
-        handle: BlobsApiHandle,
-        household: HouseholdId,
-        account: AccountId,
-        _staging: tempfile::TempDir,
-    }
-
-    impl Fixture {
-        async fn new() -> Self {
-            let db = TestDb::new().await.unwrap();
-            migrate(db.db(), &[stube_db::core_migrations(), crate::migrations()])
-                .await
-                .unwrap();
-            let staging = tempfile::tempdir().unwrap();
-            let store = BlobStore::new(
-                db.db().clone(),
-                Backend::in_memory(staging.path().to_owned()),
-                StoreSettings::from(&BlobsConfig::default()),
-            );
-            let handle = BlobsApiHandle::default();
-            handle.set(store.clone());
-            let household = Self::household(&db, "Home").await;
-            Self {
-                db,
-                store,
-                handle,
-                household,
-                account: AccountId::new(),
-                _staging: staging,
-            }
-        }
-
-        async fn household(db: &TestDb, name: &str) -> HouseholdId {
-            Households::new(db.db().clone())
-                .create(name)
-                .await
-                .unwrap()
-                .id
-        }
-
-        async fn tx(&self, household: HouseholdId) -> HouseholdTx {
-            let scope = TxScope::for_job(household, "core.blobs.test");
-            self.store.begin(&scope).await.unwrap()
-        }
-
-        /// An open upload of `length` bytes in `household`, with `staged` on disk.
-        async fn open(&self, household: HouseholdId, length: u64, staged: &[u8]) -> Uuid {
-            let creation = Creation {
-                complete: false,
-                length: Some(length),
-                media_type: None,
-                idempotency: None,
-            };
-            let scope = TxScope::for_job(household, "core.blobs.test");
-            let inserted = self
-                .store
-                .insert_upload(&scope, self.account, "client", &creation, length, &[0])
-                .await
-                .unwrap();
-            let crate::upload::Inserted::Fresh(upload) = inserted else {
-                panic!("the upload already existed");
-            };
-            let path = self.staged(household, upload.id);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, staged).unwrap();
-            upload.id
-        }
-
-        fn staged(&self, household: HouseholdId, id: Uuid) -> PathBuf {
-            staging_path(self.store.backend().staging_dir(), household, id)
-        }
-
-        /// Makes the household's upload `id` look untouched for 25 hours.
-        async fn age(&self, id: Uuid) {
-            let mut tx = self.tx(self.household).await;
-            sqlx::query(
-                "UPDATE core.uploads SET last_activity_at = now() - interval '25 hours' \
-                 WHERE id = $1",
-            )
-            .bind(id)
-            .execute(tx.conn())
-            .await
-            .unwrap();
-            tx.commit().await.unwrap();
-        }
-
-        async fn state(&self, household: HouseholdId, id: Uuid) -> String {
-            let mut tx = self.tx(household).await;
-            sqlx::query_scalar("SELECT state FROM core.uploads WHERE id = $1")
-                .bind(id)
-                .fetch_one(tx.conn())
-                .await
-                .unwrap()
-        }
-
-        /// What `household` and the account in it have reserved.
-        async fn reserved(&self, household: HouseholdId) -> Vec<i64> {
-            let mut tx = self.tx(household).await;
-            sqlx::query_scalar(
-                "SELECT reserved_bytes FROM core.storage_usage ORDER BY account_id NULLS FIRST",
-            )
-            .fetch_all(tx.conn())
-            .await
-            .unwrap()
-        }
-
-        async fn principal(&self) -> HouseholdPrincipal {
-            let scopes: Scopes = ["core:read", "core:write"].into_iter().collect();
-            let principal = Principal::mint(PrincipalKind::User, Jti::new("test"), scopes)
-                .with_account_id(self.account)
-                .with_household_id(self.household);
-            let (mut parts, ()) = Request::new(()).into_parts();
-            parts.extensions.insert(principal);
-            HouseholdPrincipal::from_request_parts(&mut parts, &())
-                .await
-                .unwrap()
-        }
-
-        async fn head(&self, id: Uuid) -> StatusCode {
-            crate::upload::head(
-                Extension(self.handle.clone()),
-                self.principal().await,
-                Path(id.to_string()),
-            )
-            .await
-            .map_or_else(|problem| problem.status(), |response| response.status())
-        }
-    }
+    use crate::testing::{Fixture, append_headers};
 
     #[tokio::test]
     async fn idle_upload_expires_releases_reservation_and_head_is_404() {
@@ -364,18 +223,11 @@ mod tests {
             body.poll_recv(cx)
                 .map(|chunk| chunk.map(Ok::<_, std::io::Error>))
         }));
-        let mut headers = HeaderMap::new();
-        for (name, value) in [
-            ("content-type", crate::append::PARTIAL_UPLOAD),
-            ("upload-offset", "0"),
-        ] {
-            headers.insert(name, HeaderValue::from_static(value));
-        }
         let append = tokio::spawn(crate::append::append(
             Extension(fx.handle.clone()),
             fx.principal().await,
             Path(id.to_string()),
-            headers,
+            append_headers(0, false),
             body,
         ));
         read.await.unwrap();

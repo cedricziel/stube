@@ -6,6 +6,8 @@ pub mod api;
 pub mod append;
 pub mod backend;
 pub mod check;
+#[cfg(test)]
+mod commit_tests;
 pub mod config;
 pub mod content;
 mod declare;
@@ -18,6 +20,8 @@ pub mod reservation;
 pub mod staging;
 pub mod storage;
 pub mod store;
+#[cfg(test)]
+mod testing;
 pub mod upload;
 pub mod usage;
 
