@@ -221,7 +221,12 @@ base class PhotosBackup {
   // Without the hold a run that is out of sight would be cut off unsaid, so it ends here.
   void _lost() {
     _kept = false;
-    final state = WidgetsBinding.instance.lifecycleState;
+    final AppLifecycleState? state;
+    try {
+      state = WidgetsBinding.instance.lifecycleState;
+    } on Object {
+      return; // No app runs around the run, so none was left.
+    }
     if (state != null &&
         state != AppLifecycleState.resumed &&
         state != AppLifecycleState.inactive) {
