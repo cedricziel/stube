@@ -351,6 +351,8 @@ class ResumableUploader {
       try {
         return await _attempt(call);
       } on UploadStop catch (stop) {
+        // The handoff's answer is final for this call: its caller decides what comes next.
+        if (stop.fromHandoff) rethrow;
         final failure = stop.failure;
         final kind = failure.kind;
         if (kind == UploadFailureKind.uploadGone &&
@@ -467,6 +469,7 @@ class ResumableUploader {
       if (handoff != null && length > 0) {
         throw UploadStop(
           await _handedOff(handoff, call, path, offset, length, last),
+          fromHandoff: true,
         );
       }
       call.progress.sent(offset + length);
@@ -499,7 +502,10 @@ class ResumableUploader {
   }
 
   /// What the handoff says of the append it took, as the failure that ends the call. An error
-  /// of it is `busy`: the append was not sent by this call, and nothing is cleared.
+  /// of it is `busy`: the append was not sent by this call, and nothing is cleared. A cancel
+  /// before the offer sends nothing; a cancel while the handoff works ends the call as
+  /// `cancelled` without waiting for it, and the chunk it was cutting may still reach the
+  /// transport, so the next call finds it there instead of sending the bytes again.
   Future<UploadFailure> _handedOff(
     ChunkHandoff handoff,
     _Call call,
@@ -507,9 +513,18 @@ class ResumableUploader {
     int offset,
     int length,
     bool last,
-  ) async {
-    try {
-      return await handoff(
+  ) {
+    if (call.cancel.fired) {
+      return Future.value(const UploadFailed(UploadFailureKind.cancelled));
+    }
+    final answer = Completer<UploadFailure>();
+    final unlisten = call.cancel.listen(() {
+      if (!answer.isCompleted) {
+        answer.complete(const UploadFailed(UploadFailureKind.cancelled));
+      }
+    });
+    Future.sync(
+      () => handoff(
         ChunkHandoffRequest(
           itemKey: call.itemKey,
           path: path,
@@ -518,10 +533,18 @@ class ResumableUploader {
           last: last,
           source: call.source,
         ),
-      );
-    } on Object {
-      return const UploadFailed(UploadFailureKind.busy);
-    }
+      ),
+    ).then(
+      (failure) {
+        if (!answer.isCompleted) answer.complete(failure);
+      },
+      onError: (Object _) {
+        if (!answer.isCompleted) {
+          answer.complete(const UploadFailed(UploadFailureKind.busy));
+        }
+      },
+    );
+    return answer.future.whenComplete(unlisten);
   }
 
   /// The saved state, or a stop when the store cannot say: it errs, does not answer within

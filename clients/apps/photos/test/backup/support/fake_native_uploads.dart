@@ -25,6 +25,9 @@ final class FakeNativeUploads implements NativeUploads {
   var swept = 0;
   var quiesced = <String>[];
   var quiet = true;
+
+  /// Runs first in [submit]; a test holds the hand-over here.
+  Future<void> Function()? beforeSubmit;
   var lastHeaders = <String, String>{};
   var lastUrl = '';
 
@@ -104,6 +107,7 @@ final class FakeNativeUploads implements NativeUploads {
     required Map<String, String> headers,
     required String authorization,
   }) async {
+    await beforeSubmit?.call();
     if (_chunks.length >= maxChunks && !_chunks.any((e) => e.id == id)) {
       _delete(file);
       throw const NativeBusy();

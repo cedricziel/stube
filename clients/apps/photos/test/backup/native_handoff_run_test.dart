@@ -99,7 +99,7 @@ void main() {
 
   var keys = 0;
 
-  Future<RunEnded> scheduledRun() async {
+  Future<RunEnded> scheduledRun({Future<void>? cancel}) async {
     final handoff = NativeChunkHandoff(
       uploads: native,
       accountKey: 'https://home.example|ada',
@@ -142,7 +142,8 @@ void main() {
       clock: () => DateTime.utc(2026, 4, 1),
       sleep: (d) async => sleeps.add(d),
     );
-    return (await run.run(origin: RunOrigin.scheduled)) as RunEnded;
+    return (await run.run(origin: RunOrigin.scheduled, cancel: cancel))
+        as RunEnded;
   }
 
   Future<String> status(int n) async => (await ledger.asset(key(n)))!.status;
@@ -316,5 +317,46 @@ void main() {
     );
     expect(native.chunks, isEmpty, reason: 'every chunk was acknowledged');
     expect(sleeps, isEmpty);
+  });
+
+  test('a_chunk_the_system_took_after_the_run_was_cancelled_is_found_and_not_sent_again', () async {
+    library.assetList = [photo(1)];
+    final cancel = Completer<void>();
+    final gate = Completer<void>();
+    native.beforeSubmit = () async {
+      if (!cancel.isCompleted) cancel.complete();
+      await gate.future;
+    };
+
+    final first = await scheduledRun(cancel: cancel.future);
+
+    expect(first.stopReason, 'cancelled');
+    expect(
+      native.submitted,
+      isEmpty,
+      reason: 'the hand-over is still under way',
+    );
+
+    gate.complete();
+    for (var i = 0; i < 20; i++) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    expect(
+      native.submitted,
+      hasLength(1),
+      reason: 'the system took it after all',
+    );
+    native.beforeSubmit = null;
+
+    final second = await scheduledRun();
+
+    expect(second.stopReason, isNull);
+    expect(
+      native.submitted,
+      hasLength(1),
+      reason: 'the bytes are not cut and sent again',
+    );
+    expect(native.resubmits, 0);
+    expect(native.chunks, hasLength(1));
   });
 }
