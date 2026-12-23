@@ -316,6 +316,20 @@ Backup setup and the backup settings SHALL offer "All photos", preselected, and 
 - **WHEN** the saved choice is in a form this build does not know
 - **THEN** no run starts, rather than backing up everything
 
+### Requirement: A new choice applies to what is already under way
+
+Saving a new choice, or turning backup off, SHALL apply to work under way: a run that is going SHALL send no item outside the new choice after the file it is on, transfers the system already holds for items outside it SHALL be stopped and discarded, and ledger rows SHALL be dropped only while holding the account's backup lock.
+
+#### Scenario: An album is taken out during a run
+
+- **WHEN** the person removes an album while a run is uploading from it
+- **THEN** the run stops at a file boundary or takes the new choice before its next item, and no further file of that album is started
+
+#### Scenario: The system still holds chunks
+
+- **WHEN** an iPhone holds chunks of items that are now outside the choice, or backup is turned off
+- **THEN** those transfers are cancelled and their chunk files removed, and the next launch does not record or send them
+
 ### Requirement: Backup settings can be changed and backup turned off
 
 The backup settings SHALL let the person change the album choice, the network rule and the charger rule of a set-up phone, and turn backup off. Turning it off SHALL stop a run that is going, turn automatic backup off and cancel its scheduled work, and SHALL let no run start until the person turns backup on again. Neither SHALL delete anything on the server or on the phone.
@@ -332,7 +346,17 @@ The backup settings SHALL let the person change the album choice, the network ru
 
 ### Requirement: Backed-up phone albums appear in the Stube library
 
-Each selected phone album SHALL appear as an album of the same name in the person's Stube library with its backed-up photos. The app SHALL write only into albums this device created, and SHALL only add to them.
+A setting, "Create my phone albums in Stube", SHALL be on by default with "Selected albums" and off by default with "All photos". While it is on, each selected album, or with "All photos" every album of the phone that is not cloud-shared, SHALL appear as an album of the same name in the person's Stube library with its backed-up photos. The app SHALL write only into albums this device created, and SHALL only add to them.
+
+#### Scenario: All photos, with albums
+
+- **WHEN** the person turns the setting on with "All photos"
+- **THEN** every album of the phone that is not cloud-shared is created in Stube
+
+#### Scenario: The setting is turned off
+
+- **WHEN** the person turns the setting off
+- **THEN** nothing more is added to Stube albums and none is deleted
 
 #### Scenario: The phone album shrinks or goes
 
