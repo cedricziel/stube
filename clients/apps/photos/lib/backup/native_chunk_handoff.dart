@@ -64,6 +64,9 @@ final class NativeChunkHandoff {
     required this.server,
     required this.accessToken,
     required this.policy,
+    this.automatic = _always,
+    this.signedOut = _always,
+    this.held = const {},
     DateTime Function()? clock,
     Random? random,
   }) : _clock = clock ?? DateTime.now,
@@ -81,8 +84,25 @@ final class NativeChunkHandoff {
   /// The account's access token, or null when it is signed out.
   final Future<String?> Function() accessToken;
 
-  /// The person's policy.
-  final BackupPolicy policy;
+  /// The person's policy as it is saved now: read again for every chunk, so a change of the network
+  /// rule during a run counts for the next chunk. `null` (the record is gone or cannot be read):
+  /// nothing new is handed over.
+  final Future<BackupPolicy?> Function() policy;
+
+  /// Whether automatic backup is on now, read before every chunk: nothing new is handed over once
+  /// the person turned it off.
+  final Future<bool> Function() automatic;
+
+  /// Whether the account is confirmed signed out (revoked by the server, or no tokens kept), as
+  /// distinct from a session that is merely not the active one any more. Only a confirmed sign-out
+  /// purges the account's uploads after a handoff.
+  final Future<bool> Function() signedOut;
+
+  /// The items whose chunks the start of the run could not put in order ([NativeReconciled.held]):
+  /// nothing new is handed over for them in this run.
+  final Set<String> held;
+
+  static Future<bool> _always() async => true;
 
   final DateTime Function() _clock;
   final Random _random;
@@ -98,15 +118,26 @@ final class NativeChunkHandoff {
     handoffFull: true,
   );
   static const _taken = UploadFailed(UploadFailureKind.handedOver);
+  static const _switchedOff = UploadFailed(
+    UploadFailureKind.handedOver,
+    handoffFull: true,
+    handoffStop: 'automatic-off',
+  );
   static const _signedOut = UploadFailed(UploadFailureKind.signInRequired);
 
   /// The handoff of [ResumableUploader].
   Future<UploadFailure> call(ChunkHandoffRequest request) async {
     final resource = ItemKeyCodec.decode(request.itemKey).resource;
-    final transfer = NativeTransferPolicy.forResource(policy, resource);
     final url = server.resolve(request.path).toString();
     var length = min(request.length, _cap);
     try {
+      // The old chunk of such an item may still go where the person does not want it: it is left
+      // alone and nothing new is made for it until a later run has put it in order.
+      if (held.contains(request.itemKey)) return _taken;
+      if (!await automatic()) return _switchedOff;
+      final current = await policy();
+      if (current == null) return _taken;
+      final transfer = NativeTransferPolicy.forResource(current, resource);
       var mine = await _chunksOf(request.itemKey);
       // Being full only stops items that hold nothing yet: one with a chunk in the journal is
       // what frees the room (a finished chunk is dropped, linked or followed by the next).
@@ -121,14 +152,15 @@ final class NativeChunkHandoff {
         mine = await _chunksOf(request.itemKey);
       }
       for (final chunk in mine.where((c) => c.url != url)) {
-        await uploads.acknowledge(chunk);
+        // Refused when its task runs now: it is not ours to drop and nothing is written beside it.
+        if (!await uploads.acknowledge(chunk)) return _taken;
       }
-      final current = [
+      final same = [
         for (final c in mine)
           if (c.url == url) c,
       ];
-      if (current.any((c) => c.running)) return _taken;
-      for (final chunk in current) {
+      if (same.any((c) => c.running)) return _taken;
+      for (final chunk in same) {
         final verdict = await _decide(chunk, request, transfer);
         switch (verdict) {
           case _Done(:final answer):
@@ -159,6 +191,14 @@ final class NativeChunkHandoff {
   Future<bool> holdsChunk(String itemKey) async =>
       (await _chunksOf(itemKey)).isNotEmpty;
 
+  Future<bool> _confirmedSignedOut() async {
+    try {
+      return await signedOut();
+    } on Object {
+      return false;
+    }
+  }
+
   Future<List<NativeChunk>> _chunksOf(String itemKey) async => [
     for (final chunk in await uploads.list(accountKey))
       if (chunk.itemKey == itemKey) chunk,
@@ -172,12 +212,12 @@ final class NativeChunkHandoff {
   ) async {
     if (chunk.offset != request.offset) {
       // Behind (or ahead of) where the server stands: nobody can use it as it is.
-      await uploads.acknowledge(chunk);
+      if (!await uploads.acknowledge(chunk)) return const _Done(_taken);
       return const _Next();
     }
     final result = chunk.result;
     if (result is NativeRefused) {
-      await uploads.acknowledge(chunk);
+      if (!await uploads.acknowledge(chunk)) return const _Done(_taken);
       return switch (result.status) {
         413 when chunk.length > smallChunkBytes => const _CutAgain(
           smallChunkBytes,
@@ -187,7 +227,7 @@ final class NativeChunkHandoff {
       };
     }
     if (result is NativeRetryLater && result.status == 507) {
-      await uploads.acknowledge(chunk);
+      if (!await uploads.acknowledge(chunk)) return const _Done(_taken);
       return _Done(
         UploadServerFailure(status: 507, problemType: 'about:blank'),
       );
@@ -207,7 +247,7 @@ final class NativeChunkHandoff {
     if (result is! NativeCancelled &&
         result is! NativeAuthStale &&
         chunk.attempt >= maxChunkAttempts - 1) {
-      await uploads.acknowledge(chunk);
+      if (!await uploads.acknowledge(chunk)) return const _Done(_taken);
       return const _Done(UploadFailed(UploadFailureKind.stalled));
     }
     if (chunk.attempt >= 1 &&
@@ -215,17 +255,31 @@ final class NativeChunkHandoff {
         (result is NativeNetwork ||
             result is NativeAccepted ||
             result is NativeRetryLater)) {
-      await uploads.acknowledge(chunk);
+      if (!await uploads.acknowledge(chunk)) return const _Done(_taken);
       return const _CutAgain(smallChunkBytes);
     }
     final token = await accessToken();
     final home = await _homeFor(chunk, transfer);
-    if (token != null &&
-        home != null &&
-        await uploads.resubmit(home, 'Bearer $token')) {
-      return const _Done(_taken);
+    if (token != null && home != null) {
+      // The token and the move took time: the person may have turned backup off or changed the
+      // network rule since. The chunk stays as it is; the next run's start puts it in order.
+      final stopped = await _lastLook(
+        transfer,
+        ItemKeyCodec.decode(request.itemKey).resource,
+      );
+      if (stopped != null) return _Done(stopped);
+      if (await uploads.resubmit(home, 'Bearer $token')) {
+        final settled = await _settledAfterHandover(
+          request.itemKey,
+          home.id,
+          transfer,
+          ItemKeyCodec.decode(request.itemKey).resource,
+        );
+        return _Done(settled ?? _taken);
+      }
     }
-    await uploads.acknowledge(home ?? chunk);
+    // Refused when its task runs now: it is not ours to drop.
+    if (!await uploads.acknowledge(home ?? chunk)) return const _Done(_taken);
     return const _Next();
   }
 
@@ -291,6 +345,7 @@ final class NativeChunkHandoff {
     int length,
   ) async {
     final last = request.last && length == request.length;
+    final resource = ItemKeyCodec.decode(request.itemKey).resource;
     // A signed-out account makes no folder, no session and no file: the token is asked first.
     if (await accessToken() == null) return _signedOut;
     final directory = await uploads.directory(accountKey, transfer);
@@ -317,6 +372,10 @@ final class NativeChunkHandoff {
       // The last look before the hand-over: a sign-out since the first one must not get a chunk up.
       final token = await accessToken();
       if (token == null) return _signedOut;
+      // Turned off, or moved to another network rule, while the chunk was written: nothing new
+      // goes to the system. The file is deleted and the item is cut again by a later run.
+      final stopped = await _lastLook(transfer, resource);
+      if (stopped != null) return stopped;
       await uploads.submit(
         accountKey,
         transfer,
@@ -334,7 +393,29 @@ final class NativeChunkHandoff {
         authorization: 'Bearer $token',
       );
       submitted = true;
-      if (await accessToken() == null) {
+      // The system has the chunk: a setting changed while it was handed over (its stop-and-drop
+      // may have listed the system's chunks before this one was in) is dealt with now. The change
+      // is saved before its stop-and-drop lists the chunks, and these reads come after the submit,
+      // so either the change saw this chunk or this look sees the change.
+      final settled = await _settledAfterHandover(
+        request.itemKey,
+        id,
+        transfer,
+        resource,
+      );
+      if (settled != null) return settled;
+      final String? after;
+      try {
+        after = await accessToken();
+      } on Object {
+        // The system has the chunk, and a refresh that failed is not a sign-out.
+        return _taken;
+      }
+      if (after == null) {
+        // Not the active session any more. Only a confirmed sign-out (revoked, or no tokens kept)
+        // may take the account's uploads with it: a session that was merely replaced (another
+        // account, a server switch, the same account open again) purges nothing.
+        if (!await _confirmedSignedOut()) return _taken;
         // The account was signed out while the chunk went in, possibly after its purge: whatever was
         // made for it since goes too, and the run does not wait for a task that will never be sent.
         try {
@@ -350,6 +431,50 @@ final class NativeChunkHandoff {
       // refusal or an error, nobody else ever would.
       if (!submitted) await _delete(file);
     }
+  }
+
+  /// The look right before a chunk goes to the system: null when it may, else the answer. The
+  /// switch is on and the saved policy still gives [resource] the network rule [transfer] was made
+  /// for; a policy that is gone or unreadable, or that now asks for another rule, hands over nothing.
+  Future<UploadFailure?> _lastLook(
+    NativeTransferPolicy transfer,
+    String resource,
+  ) async {
+    if (!await automatic()) return _switchedOff;
+    final saved = await policy();
+    if (saved == null ||
+        NativeTransferPolicy.forResource(saved, resource) != transfer) {
+      return _taken;
+    }
+    return null;
+  }
+
+  /// The look after a chunk is with the system, for a setting that changed while it was handed over:
+  /// null when nothing did. Backup turned off: everything of the account stops and goes, as turning it
+  /// off does. A network rule stricter than the chunk's session: the item's task stops and the chunk
+  /// is dropped, for a later run to cut again. A policy that cannot be read leaves the chunk, which
+  /// went by a rule that held when it was handed over.
+  Future<UploadFailure?> _settledAfterHandover(
+    String itemKey,
+    String id,
+    NativeTransferPolicy transfer,
+    String resource,
+  ) async {
+    if (!await automatic()) {
+      await uploads.stopAll(accountKey, drop: true);
+      return _switchedOff;
+    }
+    final saved = await policy();
+    if (saved == null ||
+        !transfer.exceeds(NativeTransferPolicy.forResource(saved, resource))) {
+      return null;
+    }
+    if (await uploads.quiesce(accountKey, itemKey)) {
+      for (final chunk in await _chunksOf(itemKey)) {
+        if (chunk.id == id) await uploads.acknowledge(chunk);
+      }
+    }
+    return _taken;
   }
 
   Future<_Read> _write(

@@ -7,7 +7,8 @@ import 'native_uploads.dart';
 /// dropped, so the app and a background session never append to one upload at once. The offset the
 /// server reports then is the truth the upload goes on from.
 ///
-/// A task that has not ended within the wait leaves the item `busy`: nothing was written to its
+/// A task that has not ended within the wait, or that cannot be told to stop, leaves the item
+/// `busy`: nothing was written to its
 /// upload, and the run comes back to it by itself like to any retryable item. A journal that cannot
 /// be read is not a reason to stop the person's backup: the server refuses an append at the wrong
 /// offset, which the uploader already handles.
@@ -53,22 +54,36 @@ final class QuiescedResumableUploader implements ResumableUploader {
   }) => _inner.checkPresence(blake3, cancel: cancel);
 
   Future<bool> _quiet(String itemKey) async {
+    final List<NativeChunk> mine;
     try {
-      final mine = [
+      mine = [
         for (final chunk in await _uploads.list(_accountKey))
           if (chunk.itemKey == itemKey) chunk,
       ];
-      if (mine.isEmpty) return true;
+    } on Object {
+      // The journal cannot be read: the one case in which the run goes on.
+      return true;
+    }
+    if (mine.isEmpty) return true;
+    try {
       if (mine.any((c) => c.running) &&
           !await _uploads.quiesce(_accountKey, itemKey)) {
         return false;
       }
-      for (final chunk in mine) {
-        await _uploads.acknowledge(chunk);
-      }
-      return true;
     } on Object {
-      return true;
+      // A task that cannot be told to stop may still run: the item waits.
+      return false;
     }
+    var quiet = true;
+    for (final chunk in mine) {
+      try {
+        // Refused when a task runs now (started after the list): the item waits.
+        if (!await _uploads.acknowledge(chunk)) quiet = false;
+      } on Object {
+        // One that fails does not keep the others from being tried; a finished chunk that stays
+        // is dealt with by the next reconcile.
+      }
+    }
+    return quiet;
   }
 }

@@ -608,7 +608,7 @@ void main() {
     // the sign-out must not wait for it, and the purge comes once it has stopped.
     Future<(FakeNativeUploads, Completer<void>)> signOutWhileClosing(
       WidgetTester tester, {
-      AccountSession? signInAgain,
+      AccountSession Function()? signInAgain,
     }) async {
       await arrange(tester);
       final chunks = Directory.systemTemp.createTempSync('native-signout');
@@ -620,7 +620,7 @@ void main() {
         backupBuilder: build,
         nativeUploads: uploads,
       );
-      sessionsMade.reappears = signInAgain;
+      sessionsMade.reappears = signInAgain?.call();
       await openBackup(tester);
       await tester.pageBack();
       await tester.pumpAndSettle();
@@ -674,14 +674,13 @@ void main() {
     testWidgets(
       'signing_in_again_at_once_keeps_the_new_sessions_chunks_from_the_late_purge',
       (tester) async {
-        final again = AccountSession(
-          record: alex.record,
-          server: alex.server,
-          tokens: alex.tokens,
-        );
         final (uploads, gate) = await signOutWhileClosing(
           tester,
-          signInAgain: again,
+          signInAgain: () => AccountSession(
+            record: alex.record,
+            server: alex.server,
+            tokens: alex.tokens,
+          ),
         );
         await elapse(tester);
 
