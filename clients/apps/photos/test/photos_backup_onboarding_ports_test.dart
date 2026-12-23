@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:photos/backup/backup_access.dart';
 import 'package:photos/backup/backup_access_request.dart';
 import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/backup/backup_ledger.dart';
@@ -969,6 +970,10 @@ void main() {
             folder: ExistingDeviceFolder(id: anna.id, name: anna.name),
             policy: const BackupPolicy(),
             since: null,
+            access: const BackupAccess(
+              media: LibraryAccess.full,
+              location: true,
+            ),
           ),
         ),
       );

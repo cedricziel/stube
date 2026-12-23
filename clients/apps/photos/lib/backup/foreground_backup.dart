@@ -345,10 +345,11 @@ final class ForegroundBackup {
       final String? now;
       try {
         now = await household();
-      } on Object {
+      } on Object catch (error) {
         // The reader answers `null` for a session that ended; anything it throws is the server.
-        return const DeviceFolderHashesUnknown(
+        return DeviceFolderHashesUnknown(
           DeviceFoldersProblem.unavailable,
+          wait: serverAskedWait(error),
         );
       }
       if (now != chosen.household) {

@@ -721,6 +721,16 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
     });
   }
 
+  /// Whether what the person confirmed still covers what can be read now: they are asked a
+  /// second time only when more of the library has become readable.
+  bool _stillCovers(PendingContinueConfirmation confirmed, BackupAccess now) =>
+      switch (confirmed.setup.confirmedAccess) {
+        null => false,
+        final then =>
+          then.media != LibraryAccess.limited ||
+              now.media != LibraryAccess.full,
+      };
+
   bool _resumeStill(int epoch) =>
       mounted && epoch == _epoch && !_finished && _resuming != null;
 
@@ -1020,6 +1030,7 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
                   ? PhotosPendingConsent(
                       key: ValueKey(('consent', _formGeneration)),
                       confirmation: _resuming!,
+                      autoStart: _stillCovers(_resuming!, access),
                       onStart: () => _launchResumed(access),
                       onLeave: _skip,
                     )

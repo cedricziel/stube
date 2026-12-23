@@ -134,7 +134,7 @@ void main() {
       await open(tester);
 
       expect(find.text('Photos/Anna'), findsOneWidget);
-      expect(find.text(anna.id), findsOneWidget);
+      expect(find.textContaining(anna.id), findsNothing);
       expect(
         find.text('Network: Wi-Fi and mobile data for photos and videos'),
         findsOneWidget,

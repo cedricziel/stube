@@ -15,6 +15,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:photos/backup/backup_access.dart';
 import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/backup/backup_ledger.dart';
 import 'package:photos/backup/backup_policy.dart';
@@ -405,6 +406,7 @@ void main() {
         folder: ExistingDeviceFolder(id: folder.id, name: folder.name),
         policy: policy,
         since: since,
+        access: const BackupAccess(media: LibraryAccess.full, location: true),
       ),
     );
     requests.clear();

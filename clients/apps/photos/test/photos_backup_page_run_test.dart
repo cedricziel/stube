@@ -9,6 +9,7 @@ import 'dart:io';
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:photos/backup/backup_access.dart';
 import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/backup/backup_registration.dart';
 import 'package:photos/backup/ledger_file.dart';
@@ -24,6 +25,9 @@ import 'support/backup_world.dart';
 
 final _setUp = find.byKey(const ValueKey('photos-backup-set-up'));
 final _backUpNow = find.byKey(const ValueKey('photos-backup-back-up-now'));
+final _confirmContinue = find.byKey(
+  const ValueKey('photos-pending-continue-confirm'),
+);
 final _finishSetup = find.byKey(const ValueKey('photos-backup-finish-setup'));
 final _openSettings = find.byKey(const ValueKey('photos-backup-open-settings'));
 final _skip = find.byKey(const ValueKey('photos-existing-folder-skip'));
@@ -80,6 +84,12 @@ void main() {
     await closing;
     await tester.runAsync(w.deleteFolder);
   }
+
+  /// The app died between saving the setup and binding the phone to its folder.
+  void interrupt() => File(
+    '${w.directories.durableFor(backupWorldOrigin, backupWorldAccount).path}'
+    '/$backupLedgerFileName',
+  ).deleteSync();
 
   void pageTest(
     String name,
@@ -168,6 +178,7 @@ void main() {
     pageTest('a saved setup that was not finished is finished, not '
         'replaced', (tester) async {
       await tester.runAsync(w.pendContinue);
+      interrupt();
       final backup = w.makeBackup();
       await show(tester, backup);
       await untilShown(tester, _finishSetup, 'Finish setup');
@@ -183,33 +194,86 @@ void main() {
 
       expect(w.filed(), isEmpty, reason: 'nothing starts before consent');
     });
-  });
 
-  group('a continued backup', () {
-    pageTest('offers Back up now once its run has ended, without reopening', (
-      tester,
-    ) async {
+    pageTest('an interrupted setup takes one confirmation and shows no '
+        'folder id', (tester) async {
       await tester.runAsync(w.pendContinue);
+      interrupt();
       final backup = w.makeBackup();
       await show(tester, backup);
       await untilShown(tester, _finishSetup, 'Finish setup');
       await tester.tap(_finishSetup);
-      for (final key in [
-        'photos-pending-continue-confirm',
-        'photos-pending-consent-start',
-      ]) {
-        final button = find.byKey(ValueKey(key));
-        await untilShown(tester, button, key);
-        await tester.tap(button);
-        await tester.pump();
-      }
-      await untilShown(tester, _backUpNow, 'Back up now');
+      await untilShown(tester, _confirmContinue, 'the saved setup');
+      expect(find.textContaining('stube:files'), findsNothing);
 
+      await tester.tap(_confirmContinue);
+      await until(tester, () => w.filed().length == 2, 'the backup');
+      await untilShown(tester, _backUpNow, 'the status');
+    });
+  });
+
+  group('a continued backup', () {
+    Future<void> runToItsEnd(WidgetTester tester, PhotosBackup backup) async {
+      await untilShown(tester, _backUpNow, 'Back up now');
       expect(_finishSetup, findsNothing);
+      await tester.tap(_backUpNow);
+      await tester.pump();
       await until(tester, () => !backup.busy, 'the run to end');
       await tester.pumpAndSettle();
+    }
+
+    pageTest('with an item that never reads says Back up now, also after a '
+        'restart, and files nothing twice', (tester) async {
+      await tester.runAsync(w.pendContinue);
+      w.source.items = [
+        for (final id in ['a', 'b', 'c']) backupWorldPhoto(id),
+      ];
+      w.source.unreadable.add('c');
+      final first = w.makeBackup();
+      await show(tester, first);
+      await runToItsEnd(tester, first);
+
+      expect(w.filed(), ['a.jpg', 'b.jpg']);
       expect(_backUpNow, findsOneWidget);
       expect(_finishSetup, findsNothing);
+
+      // The app was closed and opened again.
+      await tester.pumpWidget(const SizedBox());
+      var closed = false;
+      final closing = first.close().whenComplete(() => closed = true);
+      await until(tester, () => closed, 'the first backup to close');
+      await closing;
+      final again = w.makeBackup();
+      await show(tester, again);
+      await runToItsEnd(tester, again);
+
+      expect(find.byType(PhotosPendingContinue), findsNothing);
+      expect(w.filed(), ['a.jpg', 'b.jpg'], reason: 'nothing filed twice');
+      expect(_finishSetup, findsNothing);
+    });
+
+    pageTest('asks again when more of the library can be read than was '
+        'confirmed', (tester) async {
+      await tester.runAsync(
+        () => w.pendContinue(
+          access: const BackupAccess(
+            media: LibraryAccess.limited,
+            location: true,
+          ),
+        ),
+      );
+      final backup = w.makeBackup();
+      await show(tester, backup);
+      await untilShown(tester, _backUpNow, 'Back up now');
+
+      await tester.tap(_backUpNow);
+      await untilShown(
+        tester,
+        find.byType(PhotosPendingContinue),
+        'the saved setup',
+      );
+
+      expect(w.filed(), isEmpty);
     });
   });
 

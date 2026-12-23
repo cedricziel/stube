@@ -342,11 +342,31 @@ base class PhotosBackup {
       throw const FirstRunRefused(FirstRunRefusal.sessionEnded);
     }
     final access = await _library.readAccess(scope);
+    // A Continue that no run has finished yet runs as confirmed, from its saved record.
+    final pending = await pendingContinue();
     // Nothing awaits between here and the launch, so one check covers a stop during either wait.
     refuseIfStopped();
     if (access.media != LibraryAccess.full &&
         access.media != LibraryAccess.limited) {
       throw PhotosBackupAccessOff(access.media);
+    }
+    if (pending case PendingContinueFound(:final setup)) {
+      if (setup.confirmedAccess case final confirmed?) {
+        await host.resumeContinue(
+          BackupContinueSubmission(
+            scope: scope,
+            folder: setup.continueFolder!,
+            choice: BackupSetupChoice(
+              deviceName: setup.deviceName,
+              policy: setup.policy,
+              since: setup.since,
+            ),
+            access: confirmed,
+          ),
+          household: setup.household,
+        );
+        return PhotosBackUpNow.started;
+      }
     }
     // The run reads its policy and start day from the saved setup; only the account and the
     // access are taken from here.

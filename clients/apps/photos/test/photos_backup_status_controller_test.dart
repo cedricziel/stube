@@ -759,7 +759,8 @@ void main() {
     });
 
     test(
-      'an item the server asked to wait for shows when, until then',
+      'with no run going an item the server held back is still waiting, with '
+      'no time and no promise',
       () async {
         await scan(['A', 'B']);
         final key = await uploading('A');
@@ -770,8 +771,9 @@ void main() {
         final a = before.waiting.firstWhere((w) => w.id == 'A|photo');
         final b = before.waiting.firstWhere((w) => w.id == 'B|photo');
 
-        expect(a.hold, PhotosBackupHold.serverBusy);
-        expect(a.retryAt, until.toLocal());
+        expect(a.hold, PhotosBackupHold.stillWaiting);
+        expect(a.retryAt, isNull);
+        expect(a.hold.itemLabel, 'Still waiting. “Back up now” continues.');
         expect(b.hold, PhotosBackupHold.queued);
         expect(b.retryAt, isNull);
         expect(before.isClean, isFalse);
@@ -831,8 +833,8 @@ void main() {
       expect(status.phase, PhotosBackupPhase.paused);
       expect(status.hold, PhotosBackupHold.storageFullAccount);
       expect(
-        status.waiting.firstWhere((w) => w.id == 'A|photo').retryAt,
-        until.toLocal(),
+        status.waiting.firstWhere((w) => w.id == 'A|photo').hold,
+        PhotosBackupHold.stillWaiting,
       );
     });
 
@@ -1039,7 +1041,7 @@ void main() {
       );
     });
 
-    testWidgets('a deferred item says when it may be sent again', (
+    testWidgets('a deferred item with no run shows no next try', (
       tester,
     ) async {
       await tester.runAsync(
@@ -1059,9 +1061,11 @@ void main() {
       await show(tester);
 
       expect(
-        find.text('Waiting for the server · next try today at 2:50 PM'),
+        find.text('Still waiting. “Back up now” continues.'),
         findsOneWidget,
       );
+      expect(find.textContaining('next try'), findsNothing);
+      expect(find.textContaining('by itself'), findsNothing);
     });
 
     testWidgets('an unreadable ledger says so and offers to read again', (
