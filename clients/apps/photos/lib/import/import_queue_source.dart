@@ -17,7 +17,7 @@ import 'import_queue_screen.dart';
 /// existing path and only on the person's tap.
 ///
 /// **What is listed.** The confirmed batches of this binding's server, account
-/// and household, oldest first. The household must be named: a stamp with an
+/// and household, newest first, so the share just added is on top. The household must be named: a stamp with an
 /// empty one is refused, never read as "every household". A batch an earlier
 /// process left is listed too, read from its persisted items: `settled` is the
 /// items `done` or `skipped`, `leftOut` follows [ForegroundImport.isLeftOut], and
@@ -181,7 +181,7 @@ final class QueueImportSource implements ImportQueueSource {
             )
             .toList()
           ..sort((a, b) {
-            final byTime = a.createdAt.compareTo(b.createdAt);
+            final byTime = b.createdAt.compareTo(a.createdAt);
             return byTime != 0 ? byTime : a.id.compareTo(b.id);
           });
     for (final b in mine) {

@@ -271,6 +271,7 @@ void main() {
       final seen = listen(source);
       await until(() => seen.lists.isNotEmpty);
 
+      // Both were made at the harness's one fixed time: a tie, so by id.
       expect(seen.lists.last, ['b1', 'b2']);
       expect(source.batches, ['b1', 'b2']);
       final unfinished = source.rows.current('b1')!;
@@ -497,7 +498,7 @@ void main() {
       timeout: _limit,
     );
 
-    test('only this household\'s confirmed batches are listed, oldest first, a tie by id', () async {
+    test('only this household\'s confirmed batches are listed, newest first, a tie by id', () async {
       final q = await ImportQueue.open(
         NativeDatabase.memory(),
         const AccountScope(server: 'https://home.example', account: 'ada'),
@@ -549,7 +550,7 @@ void main() {
       );
       sources.add(source);
 
-      expect(await source.reload(), ['early', 'late', 'tie-a', 'tie-b']);
+      expect(await source.reload(), ['tie-a', 'tie-b', 'late', 'early']);
 
       for (final blank in ['', '  ']) {
         expect(
