@@ -106,6 +106,12 @@ final class BackgroundTaskCenter {
     let launch: Int
   }
 
+  /// How long the engine is kept for a run Dart is still unwinding. A run can wait on a token refresh,
+  /// which holds the account's token lock for the whole request and gives up after 30 s (`TokenManager`),
+  /// so the bound is that timeout plus time to release; a smaller one could destroy the engine under the
+  /// lock, which then carries this process's pid and is never recovered while the process lives.
+  static let defaultUnwindSeconds: TimeInterval = 40
+
   private let scheduler: BackgroundTaskScheduling
   private let graceSeconds: TimeInterval
   private let unwindSeconds: TimeInterval
@@ -133,7 +139,7 @@ final class BackgroundTaskCenter {
 
   init(
     scheduler: BackgroundTaskScheduling = BGTaskScheduler.shared, graceSeconds: TimeInterval = 5,
-    unwindSeconds: TimeInterval = 25,
+    unwindSeconds: TimeInterval = BackgroundTaskCenter.defaultUnwindSeconds,
     now: @escaping () -> Date = Date.init,
     after: @escaping (TimeInterval, @escaping () -> Void) -> Void = { delay, work in
       DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
