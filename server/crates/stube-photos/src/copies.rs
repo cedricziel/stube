@@ -4,10 +4,10 @@
 //! caller's flags. It reads nothing outside those ids, so no answer depends on what anyone
 //! else holds.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
-use stube_sdk::authz::Authz;
+use stube_sdk::authz::{Authz, MAX_BATCH, ObjectRef};
 use stube_sdk::db::sqlx;
 use stube_sdk::scope::HouseholdTx;
 use stube_sdk::{Principal, Problem};
@@ -72,17 +72,7 @@ pub(crate) async fn resolve(
     visible: &[Uuid],
     account: Option<Uuid>,
 ) -> Result<Listed, Problem> {
-    let rows: Vec<Row> = sqlx::query_as(
-        "SELECT a.id, a.content_blake3 AS hash, a.kind, a.state, a.motion_of, a.space_id, \
-           a.folder_path, a.file_etag IS NOT NULL AS has_etag \
-         FROM unnest($1::uuid[]) AS visible(id) \
-         JOIN m_photos.assets a ON a.id = visible.id \
-         WHERE a.trashed_at IS NULL",
-    )
-    .bind(visible)
-    .fetch_all(tx.conn())
-    .await
-    .map_err(|error| Problem::internal(&error))?;
+    let rows = read(tx, visible).await?;
     let flagged: Vec<(Uuid, bool, bool, bool)> = sqlx::query_as(
         "SELECT asset_id, favourite, archived, hidden FROM m_photos.asset_account_state \
           WHERE household_id = $1 AND account_id = $2 AND (favourite OR archived OR hidden)",
@@ -106,39 +96,136 @@ pub(crate) async fn resolve(
     Ok(list(&rows, &flags))
 }
 
-fn list(rows: &[Row], flags: &HashMap<Uuid, Flags>) -> Listed {
-    let visible: HashMap<Uuid, &Row> = rows.iter().map(|row| (row.id, row)).collect();
-    let mut withheld = HashSet::new();
-    let mut clips: HashMap<Uuid, &Row> = HashMap::new();
-    for clip in rows {
-        if let Some(still) = clip.motion_of.and_then(|still| visible.get(&still))
-            && pair_holds(clip, still)
-        {
-            withheld.insert(clip.id);
-            clips.insert(still.id, clip);
+/// What grouping reads of the live assets among `ids`.
+async fn read(tx: &mut HouseholdTx, ids: &[Uuid]) -> Result<Vec<Row>, Problem> {
+    sqlx::query_as(
+        "SELECT a.id, a.content_blake3 AS hash, a.kind, a.state, a.motion_of, a.space_id, \
+           a.folder_path, a.file_etag IS NOT NULL AS has_etag \
+         FROM unnest($1::uuid[]) AS wanted(id) \
+         JOIN m_photos.assets a ON a.id = wanted.id \
+         WHERE a.trashed_at IS NULL",
+    )
+    .bind(ids)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))
+}
+
+/// The Live Photo pairs among some rows.
+struct Pairs<'a> {
+    /// The clips their still withholds.
+    withheld: HashSet<Uuid>,
+    /// Each still's clip.
+    clips: HashMap<Uuid, &'a Row>,
+}
+
+impl<'a> Pairs<'a> {
+    fn among(rows: &'a [Row]) -> Self {
+        let visible: HashMap<Uuid, &Row> = rows.iter().map(|row| (row.id, row)).collect();
+        let mut withheld = HashSet::new();
+        let mut clips = HashMap::new();
+        for clip in rows {
+            if let Some(still) = clip.motion_of.and_then(|still| visible.get(&still))
+                && pair_holds(clip, still)
+            {
+                withheld.insert(clip.id);
+                clips.insert(still.id, clip);
+            }
         }
+        Self { withheld, clips }
     }
+
+    /// The key of `row`, or nothing when its content, or its clip's, is unknown.
+    fn key(&self, row: &'a Row) -> Option<Key<'a>> {
+        let motion = match self.clips.get(&row.id) {
+            Some(clip) => Some(clip.hash.as_deref()?),
+            None => None,
+        };
+        let content = row.hash.as_deref()?;
+        Some(Key { content, motion })
+    }
+}
+
+/// `named` and every copy of each that the caller holds in their library, so that a change
+/// to a photo reaches all of it. The copies of a still are the stills, never their clips.
+pub(crate) async fn with_copies(
+    tx: &mut HouseholdTx,
+    authz: &dyn Authz,
+    principal: &Principal,
+    named: &[Uuid],
+) -> Result<Vec<Uuid>, Problem> {
+    if named.is_empty() {
+        return Ok(Vec::new());
+    }
+    // Everything with the content of a named asset, and the clips those could pair with.
+    let same: Vec<Uuid> = sqlx::query_scalar(
+        "WITH same AS ( \
+           SELECT id FROM m_photos.assets \
+            WHERE household_id = $1 AND trashed_at IS NULL AND content_blake3 IN ( \
+              SELECT content_blake3 FROM m_photos.assets \
+               WHERE household_id = $1 AND id = ANY($2))) \
+         SELECT id FROM same \
+         UNION SELECT clip.id FROM m_photos.assets clip \
+            WHERE clip.household_id = $1 AND clip.trashed_at IS NULL \
+              AND clip.motion_of IN (SELECT id FROM same UNION SELECT unnest($2::uuid[]))",
+    )
+    .bind(tx.household())
+    .bind(named)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let mut held: BTreeSet<Uuid> = named.iter().copied().collect();
+    for chunk in same.chunks(MAX_BATCH) {
+        let objects: Vec<ObjectRef> = chunk
+            .iter()
+            .map(|id| ObjectRef::new("photos/asset", *id))
+            .collect();
+        let library = authz
+            .check_batch(tx, principal, "library", &objects)
+            .await?;
+        held.extend(
+            chunk
+                .iter()
+                .zip(library)
+                .filter(|(_, library)| *library)
+                .map(|(id, _)| *id),
+        );
+    }
+    let rows = read(tx, &held.into_iter().collect::<Vec<_>>()).await?;
+    let pairs = Pairs::among(&rows);
+    let named: HashSet<Uuid> = named.iter().copied().collect();
+    let wanted: HashSet<Key<'_>> = rows
+        .iter()
+        .filter(|row| named.contains(&row.id))
+        .filter_map(|row| pairs.key(row))
+        .collect();
+    Ok(rows
+        .iter()
+        .filter(|row| {
+            named.contains(&row.id)
+                || (!pairs.withheld.contains(&row.id)
+                    && pairs.key(row).is_some_and(|key| wanted.contains(&key)))
+        })
+        .map(|row| row.id)
+        .collect())
+}
+
+fn list(rows: &[Row], flags: &HashMap<Uuid, Flags>) -> Listed {
+    let pairs = Pairs::among(rows);
     // Per key: the rank and id of the shown copy, and the flags of all copies.
     let mut groups: HashMap<Key<'_>, ((bool, Uuid), Flags)> = HashMap::new();
     let mut alone = Vec::new();
     for row in rows {
-        if withheld.contains(&row.id) {
+        if pairs.withheld.contains(&row.id) {
             continue;
         }
         let own = flags.get(&row.id).copied().unwrap_or_default();
-        let motion = match clips.get(&row.id) {
-            // A clip of unknown content cannot be compared.
-            Some(clip) => clip.hash.as_deref().map(Some),
-            None => Some(None),
-        };
-        let (Some(content), Some(motion)) = (row.hash.as_deref(), motion) else {
+        let Some(key) = pairs.key(row) else {
             alone.push((row.id, own));
             continue;
         };
         let rank = (row.state == "failed", row.id);
-        let (shown, all) = groups
-            .entry(Key { content, motion })
-            .or_insert((rank, Flags::default()));
+        let (shown, all) = groups.entry(key).or_insert((rank, Flags::default()));
         *shown = (*shown).min(rank);
         all.favourite |= own.favourite;
         all.archived |= own.archived;

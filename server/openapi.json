@@ -2634,7 +2634,7 @@
             "additionalProperties": {
               "type": "string"
             },
-            "description": "The lowercase hash and the global id (`stube:photos:asset:<uuid>`) of the oldest asset\nwith that content in the caller's library; hashes without a match are absent.",
+            "description": "The lowercase hash and the global id (`stube:photos:asset:<uuid>`) of the asset the\ntimeline lists for that content in the caller's library; hashes without a match, or\nwith a copy the caller has hidden, are absent.",
             "propertyNames": {
               "type": "string"
             },
@@ -7607,7 +7607,7 @@
                 }
               }
             },
-            "description": "The oldest asset in the caller's library for each hash that has one"
+            "description": "The listed asset in the caller's library for each hash that has one"
           },
           "400": {
             "description": "More than 1000 hashes, or a hash that is not 64 hexadecimal digits"
