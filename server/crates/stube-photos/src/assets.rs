@@ -947,7 +947,8 @@ mod tests {
 
         assert_eq!(status, http::StatusCode::OK, "{body}");
         assert_absent(&body, &FILES_FIELDS);
-        assert_eq!(body["file_name"], "a.jpg");
+        // Seeing a photo without holding it does not tell the viewer its file's name.
+        assert_ne!(body["file_name"], "a.jpg");
         assert_eq!(
             body["location"]["latitude"], 48.1,
             "a member keeps the location"

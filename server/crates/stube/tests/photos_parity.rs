@@ -225,7 +225,8 @@ async fn photos_get_asset_matches_rest() {
     .await;
     let body = assert_same_object(&both(&f, sharee, &global_id));
     assert_no_files_metadata(&body);
-    assert_eq!(body["file_name"], "a.jpg");
+    // Not in their library: the name says when it was taken, not what the owner called it.
+    assert_eq!(body["file_name"], "2026-07-12_100000.jpg");
     assert_eq!(body["account_state"]["favourite"], false);
 
     // A member without access, and an id of another household.

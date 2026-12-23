@@ -63,7 +63,8 @@ pub(crate) struct Album {
     /// The caller's role: `owner`, or `viewer` of an album shared with them.
     pub(crate) role: &'static str,
     /// The owner, `stube:core:account:<uuid>`; their name is in the household's member list.
-    pub(crate) owner: String,
+    /// Optional for clients, which may meet a server that does not send it yet.
+    pub(crate) owner: Option<String>,
     /// For the owner of a shared album, how many of its photos others do not see.
     pub(crate) not_shown_to_others: Option<i64>,
     #[serde(with = "stube_sdk::time::serde::rfc3339")]
@@ -230,7 +231,7 @@ pub(crate) async fn create(
         sort: "taken_desc".to_owned(),
         revision: 1,
         role: "owner",
-        owner: account_id(account)?,
+        owner: Some(account_id(account)?),
         not_shown_to_others: None,
         created_at,
         updated_at,
@@ -273,7 +274,7 @@ pub(crate) async fn get(
         sort: row.sort,
         revision: row.revision,
         role: role(readable.mine()),
-        owner: account_id(readable.owner)?,
+        owner: Some(account_id(readable.owner)?),
         not_shown_to_others,
         created_at: row.created_at,
         updated_at: row.updated_at,
@@ -467,8 +468,8 @@ pub(crate) struct PhotosAlbumSummary {
     pub(crate) cover: Option<String>,
     /// The caller's role: `owner`, or `viewer`.
     pub(crate) role: &'static str,
-    /// The owner, `stube:core:account:<uuid>`.
-    pub(crate) owner: String,
+    /// The owner, `stube:core:account:<uuid>`; optional as on [`Album`].
+    pub(crate) owner: Option<String>,
     /// Whether anyone but the owner can see the album.
     pub(crate) shared: bool,
     #[serde(with = "stube_sdk::time::serde::rfc3339")]
@@ -578,6 +579,20 @@ pub(crate) async fn list(
     if rows.is_empty() {
         return Ok(empty());
     }
+    let items = summaries_of(ctx, tx, principal, account, rows, max_set).await?;
+    Ok(Page { items, next_cursor })
+}
+
+/// The summary of each of `rows` as `account` sees it: of their own albums what they hold, of
+/// one shared with them what is passed on.
+async fn summaries_of(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    account: Uuid,
+    rows: Vec<ListRow>,
+    max_set: u32,
+) -> Result<Vec<PhotosAlbumSummary>, Problem> {
     let own: Vec<Uuid> = rows
         .iter()
         .filter(|row| row.owner_account == account)
@@ -614,12 +629,12 @@ pub(crate) async fn list(
             count: held.count,
             cover: held.cover.map(asset_id).transpose()?,
             role: role(mine),
-            owner: account_id(row.owner_account)?,
+            owner: Some(account_id(row.owner_account)?),
             shared,
             updated_at: row.updated_at,
         });
     }
-    Ok(Page { items, next_cursor })
+    Ok(items)
 }
 
 /// The albums the caller holds `view` on, or `None` when authorization grants all of them
@@ -1514,7 +1529,7 @@ pub(crate) mod tests {
     fn query(filter: Option<&str>) -> AlbumsQuery {
         AlbumsQuery {
             filter: filter.map(str::to_owned),
-            page: stube_sdk::PageRequest::default(),
+            page: PageRequest::default(),
         }
     }
 
@@ -2784,7 +2799,10 @@ pub(crate) mod tests {
         assert_eq!(summary.cover, Some(global_asset(passed)));
         assert_eq!(
             summary.owner,
-            format!("stube:core:account:{}", owner.account_id().unwrap().uuid())
+            Some(format!(
+                "stube:core:account:{}",
+                owner.account_id().unwrap().uuid()
+            )),
         );
         let seen = get(&h.ctx, &mut tx, &bob, album).await.unwrap();
         assert_eq!((seen.role, seen.not_shown_to_others), ("viewer", None));
@@ -2793,9 +2811,9 @@ pub(crate) mod tests {
             shown(&h, &mut tx, &bob, album).await,
             [global_asset(passed)]
         );
-        assert!(titles(&h, &mut tx, &bob, None).await.is_empty());
+        assert_eq!(titles(&h, &mut tx, &bob, None).await, [""; 0]);
         assert_eq!(titles(&h, &mut tx, &bob, Some("all")).await, ["Trip"]);
-        assert!(titles(&h, &mut tx, &owner, Some("shared")).await.is_empty());
+        assert_eq!(titles(&h, &mut tx, &owner, Some("shared")).await, [""; 0]);
     }
 
     #[tokio::test]
@@ -2828,7 +2846,7 @@ pub(crate) mod tests {
             .await
             .unwrap_err();
             assert_eq!(status(&listed), 404);
-            assert!(titles(&h, &mut tx, who, Some("shared")).await.is_empty());
+            assert_eq!(titles(&h, &mut tx, who, Some("shared")).await, [""; 0]);
         }
     }
 

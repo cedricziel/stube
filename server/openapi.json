@@ -2160,13 +2160,28 @@
             "description": "The global album id, `stube:photos:album:<uuid>`.",
             "type": "string"
           },
+          "not_shown_to_others": {
+            "description": "For the owner of a shared album, how many of its photos others do not see.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "owner": {
+            "description": "The owner, `stube:core:account:<uuid>`; their name is in the household's member list.\nOptional for clients, which may meet a server that does not send it yet.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "revision": {
             "description": "Counts every change to the album.",
             "format": "int64",
             "type": "integer"
           },
           "role": {
-            "description": "The caller's role; `owner` while albums are owner-only.",
+            "description": "The caller's role: `owner`, or `viewer` of an album shared with them.",
             "type": "string"
           },
           "sort": {
@@ -2261,12 +2276,19 @@
             "description": "The global album id, `stube:photos:album:<uuid>`.",
             "type": "string"
           },
+          "owner": {
+            "description": "The owner, `stube:core:account:<uuid>`; optional as on [`Album`].",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "role": {
-            "description": "The caller's role; `owner` while albums are owner-only.",
+            "description": "The caller's role: `owner`, or `viewer`.",
             "type": "string"
           },
           "shared": {
-            "description": "Whether the album is shared; always `false` while albums are owner-only.",
+            "description": "Whether anyone but the owner can see the album.",
             "type": "boolean"
           },
           "title": {
