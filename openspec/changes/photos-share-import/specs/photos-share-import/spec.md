@@ -310,7 +310,7 @@ After confirmation the batch SHALL be written to a durable per-account queue bef
 #### Scenario: iOS extension ended early
 
 - **WHEN** the extension was terminated after staging but before the person confirmed
-- **THEN** the unconfirmed batch is never uploaded and, once its lease is 24 hours stale, is deleted
+- **THEN** the unconfirmed batch is never uploaded and, once its lease is 24 hours stale, is deleted by a sweep that does not own the account (the account's start sweep deletes it sooner when this app instance did not make it)
 
 #### Scenario: Background limits
 
@@ -427,7 +427,7 @@ Staged copies SHALL stay in app-private or App Group storage under an owner and 
 
 #### Scenario: Orphaned unconfirmed staging
 
-- **WHEN** a staging directory has no batch row, is not confirmed, and its lease is older than 24 hours
+- **WHEN** a sweep that does not own the account finds a staging directory with no batch row, not confirmed, and a lease older than 24 hours
 - **THEN** the next start deletes it (`share_import_sweeper_deletes_an_unconfirmed_dir_older_than_the_ttl`), and deletes nothing newer
 
 #### Scenario: Staging left by a copy that died
@@ -447,13 +447,13 @@ Staged copies SHALL stay in app-private or App Group storage under an owner and 
 
 #### Scenario: In-progress staging
 
-- **WHEN** a staging directory's lease was refreshed within the last 24 hours
+- **WHEN** a staging directory's lease was refreshed within the last 24 hours and the sweep does not own the account (the start sweep of the account's owner is the scenario "Staging left by a copy that died")
 - **THEN** the sweeper leaves it alone (`share_import_sweeper_keeps_in_progress_staging_with_a_fresh_lease`)
 
 #### Scenario: Crash between steps
 
 - **WHEN** the app or the extension was killed after copying and before writing the confirmed manifest, or after writing it and before the batch row exists
-- **THEN** a fresh lease protects the files, a stale unconfirmed one expires after 24 hours, and a confirmed one is adopted once by batch id
+- **THEN** a fresh lease protects the files from a sweep that does not own the account, a stale unconfirmed one expires after 24 hours, and a confirmed one is adopted once by batch id
 
 #### Scenario: Another account's staging
 
