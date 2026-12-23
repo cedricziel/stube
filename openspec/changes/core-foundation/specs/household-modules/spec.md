@@ -116,6 +116,40 @@ Each module MAY contribute a client surface: a navigation entry (name and icon f
 - **WHEN** a module's delete triggers write rows of the household again faster than the default purge removes them
 - **THEN** the purge fails, deletes nothing and emits no `dev.stube.core.module.purged`
 
+### Requirement: A module write does not outlive the module being turned off
+
+A request's transaction that writes a module's rows SHALL commit only if the household has not turned the module off by then. It SHALL otherwise fail like a request for a disabled module (`404`), write nothing to the database, and not be replayed for its `Idempotency-Key`.
+
+#### Scenario: Write admitted before the disable
+
+- **WHEN** a member's write to `notes` of household A is admitted, the admin turns `notes` off and the owner purges it, and the write then commits
+- **THEN** the write fails with `404`, `m_notes` holds no row of it, and turning `notes` on again shows none
+
+#### Scenario: Another instance with an old view
+
+- **WHEN** `notes` is turned off through one server instance and, within 5 s, a write reaches another instance that still takes it for on
+- **THEN** the response is `404` and nothing is written
+
+#### Scenario: Same key after turning the module on again
+
+- **WHEN** a write refused this way is retried with the same `Idempotency-Key` after `notes` is on again
+- **THEN** it runs and succeeds
+
+#### Scenario: Write that commits first
+
+- **WHEN** a write already passed the check when the purge starts
+- **THEN** the purge waits for its commit and deletes its rows
+
+#### Scenario: Another household
+
+- **WHEN** household A turns `notes` off while household B writes to `notes`
+- **THEN** the write of B succeeds
+
+#### Scenario: A change of the choice that does not finish
+
+- **WHEN** a write cannot tell within 2.5 s whether a waiting change of the choice turns the module off
+- **THEN** it fails with `503` `urn:stube:problem:not-ready` and writes nothing
+
 ### Requirement: A pending purge never deletes data created after re-enabling
 
 While a purge of a module is queued or running for a household, the server SHALL refuse to turn that module on for the household. The purge job SHALL re-check, under the same lock that enabling takes, that the module is still off for the household; if it is on, the job SHALL delete nothing and emit no `dev.stube.core.module.purged` event.

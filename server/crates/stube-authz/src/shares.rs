@@ -24,6 +24,7 @@ use stube_sdk::openapi::openapi::request_body::RequestBody;
 use stube_sdk::openapi::openapi::schema::{ObjectBuilder, Schema, Type};
 use stube_sdk::openapi::openapi::{Components, Content, Ref, Required};
 use stube_sdk::page::query_fingerprint;
+use stube_sdk::scope::HouseholdTx;
 use stube_sdk::time::OffsetDateTime;
 use stube_sdk::time::format_description::well_known::Rfc3339;
 use stube_sdk::{
@@ -219,6 +220,7 @@ pub async fn create(
     let role = share_role(api.engine(), &object, &request.role)?;
     let scope = TxScope::from_principal(principal)?;
     let mut tx = ctx.begin(&scope).await?;
+    guard_object_writes(&mut tx, &object);
     api.engine()
         .access(&mut tx, principal, "share", &object)
         .await?
@@ -400,7 +402,7 @@ pub async fn revoke(
 
 /// The rows of one object's shares.
 async fn shares_of_object(
-    tx: &mut stube_sdk::HouseholdTx,
+    tx: &mut HouseholdTx,
     household: HouseholdId,
     object: &ObjectRef,
     roles: &[String],
@@ -432,7 +434,7 @@ async fn shares_of_object(
 
 /// The share-role tuples naming `subjects`.
 async fn shares_for_me(
-    tx: &mut stube_sdk::HouseholdTx,
+    tx: &mut HouseholdTx,
     household: HouseholdId,
     subjects: &crate::engine::SubjectSet,
     pairs: &(Vec<String>, Vec<String>),
@@ -675,7 +677,7 @@ fn subject_invalid() -> Problem {
 
 /// The account or group belongs to the household; the household is the caller's.
 async fn validate_subject(
-    tx: &mut stube_sdk::HouseholdTx,
+    tx: &mut HouseholdTx,
     household: HouseholdId,
     subject: &ShareSubject,
 ) -> Result<(), Problem> {
@@ -719,6 +721,15 @@ pub(crate) async fn module_enabled(
         return Ok(true);
     }
     ctx.household_modules().is_enabled(household, module).await
+}
+
+/// Makes the commit of `tx` refuse if the household turned the object's module off, so
+/// a write admitted before that does not outlive the module's purge (D14). Removing a
+/// share is not guarded: it brings nothing back, and access must stay removable.
+pub(crate) fn guard_object_writes(tx: &mut HouseholdTx, object: &ObjectRef) {
+    if let Some((module, _)) = object.type_name.split_once('/') {
+        tx.guard_module_writes(module);
+    }
 }
 
 /// Every module on for the household, `core` included.
@@ -1159,6 +1170,28 @@ mod tests {
         let mut tx = fx.tx(h).await;
         assert!(engine().check(&mut tx, &bob, "edit", &f).await.unwrap());
         tx.rollback().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_module_turned_off_takes_no_new_share_but_gives_one_up() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let f = folder();
+        let owner = owner(&fx, h, &f).await;
+        let bob = fx.member(h, "member").await;
+        let ctx = context(&fx, &[]);
+        let api = handle(engine(), Catalog::knowing(&[&f]));
+        let api = api.get().unwrap();
+        let share = request(&f, &account(&bob), "viewer");
+        let made = create(&ctx, api, &owner, &share).await.unwrap();
+        fx.turn_off(h, "files").await;
+
+        let refused = create(&ctx, api, &owner, &request(&f, &account(&bob), "editor"))
+            .await
+            .unwrap_err();
+
+        assert_eq!(refused.type_uri(), CoreProblem::NotFound.type_uri());
+        revoke(&ctx, api, &owner, &made.id).await.unwrap();
     }
 
     #[tokio::test]

@@ -32,7 +32,7 @@ pub(crate) const CORE_DB_0001: Migration = Migration {
     sql: include_str!("../migrations/0001_tenancy.sql"),
 };
 
-static CORE_DB_MIGRATIONS: [Migration; 6] = [
+static CORE_DB_MIGRATIONS: [Migration; 7] = [
     CORE_DB_0001,
     Migration {
         version: 2,
@@ -58,6 +58,11 @@ static CORE_DB_MIGRATIONS: [Migration; 6] = [
         version: 6,
         name: "module_instance_settings",
         sql: include_str!("../migrations/0006_module_instance_settings.sql"),
+    },
+    Migration {
+        version: 7,
+        name: "module_write_gate",
+        sql: include_str!("../migrations/0007_module_write_gate.sql"),
     },
 ];
 
