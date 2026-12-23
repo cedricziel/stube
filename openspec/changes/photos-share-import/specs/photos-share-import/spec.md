@@ -600,8 +600,18 @@ Each failure SHALL be shown on the item or batch with its cause in plain words a
 
 #### Scenario: Confirmed work that did not finish
 
-- **WHEN** a confirmed item has not finished after 7 days
+- **WHEN** a confirmed item that has no Files entry and no library asset has not finished 7 days after its share was confirmed, or after the person last retried it or its share went on from a hold
 - **THEN** it is held with "This didn't finish. Retry or discard?", its staged file is kept, and it is deleted only when the person discards it
+
+#### Scenario: A file with its Files entry or asset keeps its own bounds
+
+- **WHEN** an item already has its Files entry or its library asset after 7 days
+- **THEN** it is not held for the 7-day prompt, and the bounds of its album step apply
+
+#### Scenario: A create that may have been sent is not made again by itself
+
+- **WHEN** an item at the link, whose create may have been sent, has not finished after 7 days
+- **THEN** it is held as an unconfirmed result, nothing sends that create again until the person retries, and discarding it says the file may already be in the library
 
 ### Requirement: Album membership waits for the library asset
 
