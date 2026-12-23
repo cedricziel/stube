@@ -6,6 +6,8 @@
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:drift/drift.dart'
+    show OpeningDetails, QueryExecutor, QueryExecutorUser;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photos/import/import_queue.dart';
 import 'package:photos/import/import_queue_file.dart';
@@ -37,12 +39,42 @@ Future<(Future<void> opened, Future<void> done)> readFor(
   return (opened.then<void>((_) {}), done.then<void>((_) {}));
 }
 
+/// Opens an executor and nothing else, to read a pragma from its connection.
+final class _Opener extends QueryExecutorUser {
+  @override
+  int get schemaVersion => 1;
+
+  @override
+  Future<void> beforeOpen(
+    QueryExecutor executor,
+    OpeningDetails details,
+  ) async {}
+}
+
 void main() {
+  test('the_writing_connection_waits_500_ms_for_a_lock_by_default', () async {
+    final dir = Directory.systemTemp.createTempSync('stube-writer-busy-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final executor = openImportWriterDatabase(File('${dir.path}/queue.sqlite'));
+    addTearDown(executor.close);
+    await executor.ensureOpen(_Opener());
+
+    final rows = await executor.runSelect('PRAGMA busy_timeout', const []);
+
+    expect(rows.single.values.single, importWriterBusyTimeoutMs);
+    expect(importWriterBusyTimeoutMs, 500);
+  });
+
+  // The wait is long here so that the test does not depend on the clock: a runner that starts the
+  // reader's commit late still finds the writer waiting. The default is proved by the test above.
   test('a_write_waits_for_a_reader_instead_of_failing', () async {
     final dir = Directory.systemTemp.createTempSync('stube-writer-busy-');
     addTearDown(() => dir.deleteSync(recursive: true));
     final file = File('${dir.path}/queue.sqlite');
-    final queue = await ImportQueue.open(openImportWriterDatabase(file), ada);
+    final queue = await ImportQueue.open(
+      openImportWriterDatabase(file, busyTimeoutMs: 30000),
+      ada,
+    );
     addTearDown(queue.close);
     final (opened, done) = await readFor(
       file.path,

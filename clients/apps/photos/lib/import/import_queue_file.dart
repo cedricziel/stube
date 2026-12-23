@@ -31,11 +31,14 @@ const importWriterBusyTimeoutMs = 500;
 
 /// The writing connection of the import queue at [file], the one place it is made. Without a
 /// wait, a commit that meets a reader fails at once as "database is locked", and the step of the
-/// import that wrote it fails with it.
-QueryExecutor openImportWriterDatabase(File file) => NativeDatabase(
+/// import that wrote it fails with it. [busyTimeoutMs] is how long a statement waits for a lock;
+/// only a test that must not depend on the clock gives another than the default.
+QueryExecutor openImportWriterDatabase(
+  File file, {
+  int busyTimeoutMs = importWriterBusyTimeoutMs,
+}) => NativeDatabase(
   file,
-  setup: (raw) =>
-      raw.execute('PRAGMA busy_timeout = $importWriterBusyTimeoutMs'),
+  setup: (raw) => raw.execute('PRAGMA busy_timeout = $busyTimeoutMs'),
 );
 
 /// Opens the queue at [file] for [scope] to look at it, or null when there is no such file.
