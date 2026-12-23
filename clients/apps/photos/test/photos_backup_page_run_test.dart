@@ -524,6 +524,72 @@ void main() {
     }
   });
 
+  group('leaving the app during a run', () {
+    final left = find.textContaining('stopped when you left Photos');
+
+    Future<PhotosBackup> leave(WidgetTester tester) async {
+      final backup = w.makeBackup();
+      await tester.runAsync(() => w.register(backup));
+      await show(tester, backup);
+      await untilShown(tester, _backUpNow, 'the status');
+      final read = w.source.hold = Completer<void>();
+      w.source.reached = Completer<void>();
+      await tester.tap(_backUpNow);
+      await until(tester, () => w.source.reached!.isCompleted, 'the run');
+      expect(left, findsNothing);
+      backup.stop();
+      read.complete();
+      await until(tester, () => !backup.busy, 'the run to end');
+      return backup;
+    }
+
+    pageTest('says afterwards that it stopped, until the next press', (
+      tester,
+    ) async {
+      platform(TargetPlatform.iOS);
+      await leave(tester);
+      expect(left, findsOneWidget);
+
+      w.source.hold = null;
+      await tester.tap(_backUpNow);
+      await untilShown(tester, find.text('Backup is up to date'), 'the run');
+      expect(left, findsNothing);
+    });
+
+    pageTest('says so also when Backup is opened only later', (tester) async {
+      platform(TargetPlatform.iOS);
+      final backup = await leave(tester);
+      await tester.pumpWidget(const SizedBox());
+
+      await show(tester, backup);
+      await untilShown(tester, left, 'the words');
+    });
+
+    pageTest('an Android phone that will not keep it going says so', (
+      tester,
+    ) async {
+      // No channel answers here, as on a phone that refuses.
+      platform(TargetPlatform.android);
+      final backup = w.makeBackup();
+      await tester.runAsync(() => w.register(backup));
+      await show(tester, backup);
+      await untilShown(tester, _backUpNow, 'the status');
+      expect(find.textContaining('goes on when you leave'), findsOneWidget);
+      final read = w.source.hold = Completer<void>();
+
+      await tester.tap(_backUpNow);
+      await untilShown(
+        tester,
+        find.textContaining('Keep Photos open until it is done'),
+        'the other words',
+      );
+
+      expect(find.textContaining('goes on when you leave'), findsNothing);
+      read.complete();
+      await until(tester, () => !backup.busy, 'the run to end');
+    });
+  });
+
   group('the screen stays on', () {
     pageTest('only while a run goes, on Android, and says so', (tester) async {
       final screen = _Screen();
@@ -569,14 +635,14 @@ void main() {
   });
 
   group('not set up', () {
-    pageTest('on an iPhone says that backup only runs while Photos is open', (
+    pageTest('on an iPhone says that leaving Photos stops a backup', (
       tester,
     ) async {
       platform(TargetPlatform.iOS);
       await show(tester, w.makeBackup());
       await untilShown(
         tester,
-        find.textContaining('only while Photos is open'),
+        find.textContaining('stops when you leave Photos or the screen locks'),
         'the words',
       );
     });

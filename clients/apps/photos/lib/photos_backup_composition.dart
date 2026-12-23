@@ -191,9 +191,8 @@ base class PhotosBackup {
       sleep: sleep,
     );
     _keeper.onLost = _lost;
-    _runs = launcher.states.listen(
-      (state) => state.phase == FirstRunPhase.running ? _hold() : _letGo(),
-    );
+    _runs = launcher.states.listen((_) => _keep());
+    _startWait.addListener(_keep);
   }
 
   /// The signed-in account.
@@ -219,6 +218,21 @@ base class PhotosBackup {
   /// Whether the run that goes is held by the phone, so leaving the app need not end it.
   bool get keptAlive => _kept;
 
+  /// Whether the phone refused the last hold or took it back, so that leaving the app ends a run.
+  ValueListenable<bool> get endsWhenLeft => _endsWhenLeft;
+  final _endsWhenLeft = ValueNotifier<bool>(false);
+
+  // A run is held, and a start from its first wait on. Between that wait and the run nothing is
+  // let go: a phone gives no new hold to an app that was left.
+  void _keep() {
+    final waits = _startWait.value;
+    if (launcher.running || waits != null && !waits.ended) {
+      _hold();
+    } else if (_starting == null) {
+      _letGo();
+    }
+  }
+
   // Claimed at once, so that leaving the app in this moment does not end the run; taken back
   // when the phone says no.
   void _hold() {
@@ -228,7 +242,11 @@ base class PhotosBackup {
     unawaited(
       _keeper.hold().then((held) {
         // The person may have left while the phone was asked.
-        if (!held && _holding) _lost();
+        if (held) {
+          _endsWhenLeft.value = false;
+        } else if (_holding) {
+          _lost();
+        }
       }),
     );
   }
@@ -242,6 +260,7 @@ base class PhotosBackup {
   // Without the hold a run that is out of sight would be cut off unsaid, so it ends here.
   void _lost() {
     _kept = false;
+    _endsWhenLeft.value = true;
     final AppLifecycleState? state;
     try {
       state = WidgetsBinding.instance.lifecycleState;
@@ -543,6 +562,7 @@ base class PhotosBackup {
     _startWait.value = waited != null && _isUnreachable(error)
         ? PhotosBackupStartWait(waited.hold, ended: true)
         : null;
+    _keep();
   }
 
   static bool _isUnreachable(Object? error) =>
