@@ -4,12 +4,15 @@
 
 use std::collections::HashMap;
 use std::num::NonZeroU32;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use axum::Router;
 use axum::body::Body;
+use axum::extract::State;
 use axum::http::{Method, Request, StatusCode};
+use axum::routing::{get, post};
+use axum::{Json, Router};
 use http_body_util::BodyExt as _;
 use serde_json::{Value, json};
 use stube_db::ModuleTxSource;
@@ -25,14 +28,17 @@ use stube_jobs::subscriptions::Subscriptions;
 use stube_sdk::contributions::collect;
 use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
 use stube_sdk::db::sqlx;
+use stube_sdk::openapi::openapi::path::OperationBuilder;
+use stube_sdk::route::RouteSpec;
 use stube_sdk::scope::{HouseholdTx, TxScope, TxSource};
 use stube_sdk::{
     AccountId, AppPasswordVerifier, Authz, BoxFuture, CORE_ID, Capability, Contributions,
-    CoreProblem, HouseholdId, Jti, Manifest, Migration, Module, ModuleCtx, ModuleError,
-    ModulesConfig, Principal, PrincipalKind, Problem, PurgeHook, Registry, Role, TokenVerifier,
-    Validators,
+    CoreProblem, HouseholdId, HouseholdPrincipal, Jti, Manifest, Migration, Module, ModuleCtx,
+    ModuleError, ModulesConfig, Principal, PrincipalKind, Problem, PurgeHook, Registry, Role,
+    TokenVerifier, Validators,
 };
 use stube_testkit::fakes::{AllModulesOn, NoCursors, NoSealer};
+use tokio::sync::Notify;
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
@@ -440,7 +446,55 @@ async fn custom_hook_is_called_instead_of_default() {
 }
 
 /// The module `notes`, on for households that made no choice.
-struct Notes;
+#[derive(Default)]
+struct Notes(Arc<Hold>);
+
+/// Where the write route of one server stops, between its insert and its commit.
+#[derive(Default)]
+struct Hold {
+    entered: Notify,
+    release: Notify,
+    /// How many writes reached the module.
+    writes: AtomicUsize,
+}
+
+/// `POST /tags`: the tag `held` waits for [`Hold::release`] before it commits.
+async fn add_tag(
+    hold: Arc<Hold>,
+    ctx: ModuleCtx,
+    principal: HouseholdPrincipal,
+    name: String,
+) -> Result<StatusCode, Problem> {
+    let mut tx = ctx.begin(&TxScope::from_principal(&principal)?).await?;
+    sqlx::query("INSERT INTO tags (household_id, name) VALUES ($1, $2)")
+        .bind(tx.household())
+        .bind(&name)
+        .execute(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    hold.writes.fetch_add(1, Ordering::SeqCst);
+    if name.contains("held") {
+        hold.entered.notify_one();
+        hold.release.notified().await;
+    }
+    tx.commit().await?;
+    Ok(StatusCode::CREATED)
+}
+
+/// `GET /tags`: the tags served to the household.
+async fn list_tags(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+) -> Result<Json<Vec<String>>, Problem> {
+    let mut tx = ctx.begin(&TxScope::from_principal(&principal)?).await?;
+    let tags = sqlx::query_scalar("SELECT name FROM tags WHERE household_id = $1 ORDER BY name")
+        .bind(tx.household())
+        .fetch_all(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    tx.commit().await?;
+    Ok(Json(tags))
+}
 
 impl Module for Notes {
     fn manifest(&self) -> Manifest {
@@ -452,6 +506,31 @@ impl Module for Notes {
 
     fn migrations(&self) -> &'static [Migration] {
         NOTES_MIGRATIONS
+    }
+
+    fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
+        let hold = Arc::clone(&self.0);
+        contributions.add(RouteSpec::new(
+            1,
+            Method::POST,
+            "/tags",
+            post(
+                move |State(ctx): State<ModuleCtx>, principal: HouseholdPrincipal, name: String| {
+                    add_tag(Arc::clone(&hold), ctx, principal, name)
+                },
+            ),
+            OperationBuilder::new().operation_id(Some("addTag")).build(),
+        ));
+        contributions.add(RouteSpec::new(
+            1,
+            Method::GET,
+            "/tags",
+            get(list_tags),
+            OperationBuilder::new()
+                .operation_id(Some("listTags"))
+                .build(),
+        ));
+        Ok(())
     }
 }
 
@@ -503,6 +582,9 @@ impl AppPasswordVerifier for NoPasswords {
 /// A server over one database: its routes and the job kinds its worker runs.
 struct Server {
     api: Router,
+    /// This server's own, cached, view of the households' choices.
+    modules: Arc<dyn stube_sdk::household_modules::HouseholdModules>,
+    hold: Arc<Hold>,
     kinds: Arc<KindRegistry>,
 }
 
@@ -528,7 +610,7 @@ fn member(
     Principal::mint(
         PrincipalKind::User,
         Jti::new(name),
-        ["core:read", "core:write"]
+        ["core:read", "core:write", "notes:read", "notes:write"]
             .into_iter()
             .chain(admin)
             .collect(),
@@ -653,7 +735,10 @@ fn server(db: &stube_db::Db, tokens: Tokens, setup: &Setup) -> Server {
             jobs_handle,
         )))
         .unwrap();
-    registry.register(Box::new(Notes)).unwrap();
+    let hold = Arc::new(Hold::default());
+    registry
+        .register(Box::new(Notes(Arc::clone(&hold))))
+        .unwrap();
     let order = registry.resolve(&ModulesConfig::default()).unwrap();
     let mut validators = Validators::new();
     stube_gateway::register_validators(&mut validators);
@@ -682,7 +767,7 @@ fn server(db: &stube_db::Db, tokens: Tokens, setup: &Setup) -> Server {
     modules_handle.set(stube::household_modules::Api::new(
         Arc::clone(&store),
         vec![stube::household_modules::ModuleEntry::new(
-            &Notes.manifest(),
+            &Notes::default().manifest(),
             None,
             instance_enabled,
         )],
@@ -733,16 +818,41 @@ fn server(db: &stube_db::Db, tokens: Tokens, setup: &Setup) -> Server {
         .build()
         .unwrap();
     let idempotency: Arc<dyn stube_sdk::Idempotency> =
-        Arc::new(stube_gateway::PgIdempotency::new(db.clone(), sealer).unwrap());
+        Arc::new(stube_gateway::PgIdempotency::new(db.clone(), Arc::clone(&sealer)).unwrap());
     // The concurrency test polls far past the default limits.
     let ample = stube_gateway::Quota::new(NonZeroU32::MAX, NonZeroU32::MAX);
     let mut limits = stube_gateway::RateLimitConfig::default();
     (limits.ip, limits.client, limits.account) = (ample, ample, ample);
+    let cached = Arc::clone(&modules);
+    let module_context = {
+        let (db, sealer, modules) = (db.clone(), Arc::clone(&sealer), Arc::clone(&modules));
+        move || {
+            ModuleCtxBuilder::new(
+                &Notes::default().manifest(),
+                Value::Null,
+                ModuleMetrics::new("notes", Arc::new(SharedMetrics::default())),
+            )
+            .tx_source(Arc::new(notes_source(&db)))
+            .sealer(Arc::clone(&sealer))
+            .household_modules(Arc::clone(&modules))
+            .cursors(Arc::new(stube_gateway::SealedCursors::new(Arc::clone(
+                &sealer,
+            ))))
+            .build()
+            .unwrap()
+        }
+    };
     let api = stube_gateway::with_error_rendering(
         stube_gateway::RouteTable::build(&contributions)
             .unwrap()
             .router(
-                &move |_| context(),
+                &move |module| {
+                    if module == "notes" {
+                        module_context()
+                    } else {
+                        context()
+                    }
+                },
                 &verifiers,
                 &stube_gateway::HouseholdBinding::new(db, modules),
                 &stube_gateway::RateLimits::new(
@@ -752,7 +862,12 @@ fn server(db: &stube_db::Db, tokens: Tokens, setup: &Setup) -> Server {
                 &idempotency,
             ),
     );
-    Server { api, kinds }
+    Server {
+        api,
+        kinds,
+        modules: cached,
+        hold,
+    }
 }
 
 struct Answer {
@@ -900,6 +1015,155 @@ async fn purged_events(db: &stube_db::Db) -> Vec<(Uuid, String, String)> {
     .unwrap();
     tx.commit().await.unwrap();
     rows
+}
+
+async fn tag(server: &Server, name: &str) -> Answer {
+    let mut request = Request::post("/api/notes/v1/tags")
+        .header("authorization", "Bearer alice")
+        .header("idempotency-key", format!("\"{name}\""));
+    request = request.header("content-type", "text/plain");
+    let response = server
+        .api
+        .clone()
+        .oneshot(request.body(Body::from(name.to_owned())).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    Answer {
+        status,
+        body: String::from_utf8(body.to_vec()).unwrap(),
+    }
+}
+
+/// Turns `notes` on again and asserts that nothing of the purged data comes back.
+async fn assert_nothing_comes_back(fx: &Fixture) {
+    let on = set_enabled(&fx.server, "carol", true).await;
+    assert_eq!(on.status, StatusCode::OK, "{}", on.body);
+    let listed = send(
+        &fx.server,
+        Method::GET,
+        "/api/notes/v1/tags",
+        "alice",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.body);
+    assert_eq!(listed.body, "[]");
+    assert_eq!(rows(&fx.db, fx.a).await, EMPTY);
+    assert_eq!(rows(&fx.db, fx.b).await, UNTOUCHED);
+}
+
+async fn accept_purge(fx: &Fixture) {
+    turn_off(fx).await;
+    let accepted = delete_data(&fx.server, "alice", None).await;
+    assert_eq!(accepted.status, StatusCode::ACCEPTED, "{}", accepted.body);
+}
+
+/// Until the purge job waits for a row lock, holding the module's lock.
+async fn purge_blocked_on_a_row(db: &stube_db::Db) {
+    let waiting = async {
+        loop {
+            let mut tx = db.instance_tx().await.unwrap();
+            let waits: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity \
+                 WHERE datname = current_database() AND wait_event = 'transactionid')",
+            )
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            if waits {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let waited = tokio::time::timeout(Duration::from_secs(20), waiting).await;
+    assert!(waited.is_ok(), "the purge never reached the row");
+}
+
+fn assert_refused(answer: &Answer) {
+    assert_eq!(answer.status, StatusCode::NOT_FOUND, "{}", answer.body);
+    assert_eq!(answer.field("type"), CoreProblem::NotFound.type_uri());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_write_admitted_before_the_disable_does_not_survive_a_finished_purge() {
+    let fx = fixture().await;
+    let purge = async {
+        fx.server.hold.entered.notified().await;
+        accept_purge(&fx).await;
+        run_jobs(&fx.db, &fx.server).await;
+        assert_eq!(purged_events(&fx.db).await.len(), 1);
+        fx.server.hold.release.notify_one();
+    };
+
+    let (answer, ()) = tokio::join!(tag(&fx.server, "held"), purge);
+
+    assert_refused(&answer);
+    assert_eq!(rows(&fx.db, fx.a).await, EMPTY);
+    assert_nothing_comes_back(&fx).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_write_committing_while_the_purge_runs_is_refused() {
+    let fx = fixture().await;
+    let entered = async {
+        fx.server.hold.entered.notified().await;
+    };
+    let mut answered = std::pin::pin!(tag(&fx.server, "held"));
+    tokio::select! {
+        answer = &mut answered => panic!("not held: {}", answer.body),
+        () = entered => {}
+    }
+    // A row the purge has to delete, locked: the purge stops half way.
+    let mut row = begin(&fx.db, fx.a).await;
+    sqlx::query("SELECT name FROM tags WHERE household_id = $1 AND name = 'home' FOR UPDATE")
+        .bind(fx.a)
+        .execute(row.conn())
+        .await
+        .unwrap();
+    accept_purge(&fx).await;
+    let commit = async {
+        purge_blocked_on_a_row(&fx.db).await;
+        fx.server.hold.release.notify_one();
+        let answer = tokio::time::timeout(Duration::from_secs(5), &mut answered)
+            .await
+            .expect("the write waited for the purge");
+        assert_eq!(purged_events(&fx.db).await, []);
+        row.rollback().await.unwrap();
+        answer
+    };
+
+    let (answer, ()) = tokio::join!(commit, run_jobs(&fx.db, &fx.server));
+
+    assert_refused(&answer);
+    assert_eq!(purged_events(&fx.db).await.len(), 1);
+    assert_eq!(rows(&fx.db, fx.a).await, EMPTY);
+    assert_nothing_comes_back(&fx).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_server_with_a_stale_view_cannot_write_after_the_purge() {
+    let fx = fixture().await;
+    let second = server(&fx.db, fx.tokens.clone(), &Setup::default());
+    assert!(second.modules.is_enabled(fx.a, "notes").await.unwrap());
+    accept_purge(&fx).await;
+    run_jobs(&fx.db, &fx.server).await;
+    assert_eq!(purged_events(&fx.db).await.len(), 1);
+    assert!(
+        second.modules.is_enabled(fx.a, "notes").await.unwrap(),
+        "the second server's view is stale, or the test proves nothing"
+    );
+
+    let answer = tag(&second, "stale").await;
+
+    assert_eq!(second.hold.writes.load(Ordering::SeqCst), 1, "not admitted");
+    assert_refused(&answer);
+    assert_eq!(rows(&fx.db, fx.a).await, EMPTY);
+    assert_nothing_comes_back(&fx).await;
 }
 
 #[tokio::test]
