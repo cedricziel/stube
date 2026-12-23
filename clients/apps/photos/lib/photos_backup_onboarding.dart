@@ -516,7 +516,11 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
         _formGeneration++;
         _step = _Access(
           broadened.access,
-          picked: const SetUpAsNew(),
+          picked: switch (_step) {
+            _Access(picked: final SetUpAsNew kept) => kept,
+            _ => const SetUpAsNew(),
+          },
+          kept: submission.choice,
           notice:
               'What this app may read changed while you were setting up, so '
               'please check the settings again.',
@@ -785,16 +789,19 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
   void _picked(ExistingFolderChoice choice) {
     final step = _step;
     if (_finished || step is! _Access) return;
-    setState(() => _step = _Access(step.access, picked: choice));
+    setState(
+      () => _step = _Access(step.access, picked: choice, kept: step.kept),
+    );
   }
 
-  /// Back to the choice, which looks again; nothing stays selected.
-  void _chooseAgain() {
+  /// Back to the choice, which looks again; nothing stays selected there, and what was set
+  /// in the form is kept for the next one.
+  void _chooseAgain(BackupSetupChoice kept) {
     final step = _step;
     if (_finished || step is! _Access) return;
     setState(() {
       _formGeneration++;
-      _step = _Access(step.access);
+      _step = _Access(step.access, kept: kept);
     });
   }
 
@@ -1044,14 +1051,18 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
                           initialChoice: kept,
                           now: widget.now,
                         ),
-                      _ => PhotosBackupSetupForm(
+                      (_, final other) => PhotosBackupSetupForm(
                         key: ValueKey(_formGeneration),
+                        takenNames: other is SetUpAsNew
+                            ? other.takenNames
+                            : const [],
                         scope: widget.scope,
                         suggestedDeviceName: widget.ports.suggestedDeviceName(
                           widget.scope,
                         ),
                         countItems: widget.ports.countItems,
                         onSubmit: (choice) => _submit(choice, access),
+                        initialChoice: kept,
                         onSkip: _skip,
                         now: widget.now,
                       ),

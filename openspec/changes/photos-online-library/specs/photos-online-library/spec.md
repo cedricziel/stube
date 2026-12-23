@@ -62,6 +62,11 @@ The Library SHALL order months newest first and load older months as the person 
 - **WHEN** the person opens Library and scrolls toward older content
 - **THEN** the newest month is shown first, older months load in chronological order as needed, no more than three bucket-content requests and six visible-thumbnail requests are in flight, and no more than three complete month bodies are retained
 
+#### Scenario: Return to a newer month
+
+- **WHEN** the person scrolls up past the top of an older month, or activates **Newer** there
+- **THEN** the next newer month opens at its end, so scrolling up continues in reverse order; a pending or failed step to an older month is dropped, and the newest month offers no **Newer**
+
 #### Scenario: Retain a bounded month window
 
 - **WHEN** the person scrolls to another month
@@ -153,8 +158,13 @@ The app SHALL revalidate unconditionally when Library is opened, returns to fore
 
 #### Scenario: Revalidate on foreground, return, and explicit refresh
 
-- **WHEN** Library opens, the app resumes in the foreground, navigation returns to Library, or the person pulls to refresh
+- **WHEN** Library opens, the app resumes in the foreground, navigation returns to Library, or the person pulls to refresh in the newest month or in a month that does not scroll
 - **THEN** the app requests a fresh bucket index and the visible months through the active account session
+
+#### Scenario: Pull at the top of an older month
+
+- **WHEN** the person pulls down at the top of an older month that scrolls
+- **THEN** the next newer month opens and no refresh starts
 
 #### Scenario: A late response belongs to an older refresh
 
