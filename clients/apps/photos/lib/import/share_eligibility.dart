@@ -207,7 +207,7 @@ final class ShareSnapshot {
   static const int knownSchema = 1;
 
   /// How old a snapshot may be and still be used.
-  static const Duration maxAge = Duration(days: 7);
+  static const Duration maxAge = Duration(days: 30);
 
   /// The snapshot's schema version.
   final int schema;
