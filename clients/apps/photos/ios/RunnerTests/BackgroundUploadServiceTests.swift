@@ -141,7 +141,37 @@ struct BackgroundUploadServiceTests {
     #expect(state?.result?.outcome == .accepted(offset: 2048))
     #expect(server.requests.first?.headers["authorization"] == "Bearer fresh")
 
-    service.acknowledge(session: name(id).identifier, id: sent.id)
+    #expect(await service.acknowledge(session: name(id).identifier, id: sent.id))
+    #expect(await service.list(account: id).isEmpty)
+  }
+
+  @Test func aChunkWhoseTaskRunsIsNotAcknowledgedAndNotDeletedFromUnderIt() async throws {
+    let gate = DispatchSemaphore(value: 0)
+    let server = try LoopbackServer { _ in
+      _ = gate.wait(timeout: .now() + 30)  // a chunk the server is slow to answer
+      return (204, [:])
+    }
+    try await server.start()
+    defer {
+      gate.signal()
+      server.stop()
+    }
+    let service = BackgroundUploadService(root: root())
+    let id = account()
+    defer { service.purge(account: id) }
+    let sent = try chunk(service, name(id), item: "slow", bytes: 4096, url: server.url)
+    try service.submit(name(id), chunk: sent, authorization: "Bearer t")
+    for _ in 0..<100 where server.requests.isEmpty { try await Task.sleep(nanoseconds: 50_000_000) }
+    let file = try service.uploader(name(id)).journal.chunkFileURL(sent.file)
+
+    let dropped = await service.acknowledge(session: name(id).identifier, id: sent.id)
+
+    #expect(!dropped, "the task still runs")
+    #expect(FileManager.default.fileExists(atPath: file.path), "its file is still there")
+    #expect(await service.list(account: id).map(\.chunk.id) == [sent.id])
+
+    #expect(await service.quiesce(account: id, itemKey: "slow", timeout: 10))
+    #expect(await service.acknowledge(session: name(id).identifier, id: sent.id), "idle now")
     #expect(await service.list(account: id).isEmpty)
   }
 
@@ -195,6 +225,157 @@ struct BackgroundUploadServiceTests {
     let one = try recorded(service, name(id))
     await service.stopAll(account: id, drop: false)
     #expect(await service.list(account: id).map(\.chunk.id) == [one.id])
+  }
+
+  // MARK: a resubmit between the task list and the delete
+
+  @Test func aChunkResubmittedBetweenTheTaskListAndTheDropIsNotDropped() async throws {
+    let service = BackgroundUploadService(root: root())
+    let id = account()
+    defer { service.purge(account: id) }
+    let idle = try recorded(service, name(id))
+    let file = try service.uploader(name(id)).journal.chunkFileURL(idle.file)
+    // The task list shows no task; before the drop is decided the scheduled run sends it again.
+    service.afterTaskListForTests = {
+      service.afterTaskListForTests = nil
+      _ = service.resubmit(session: self.name(id).identifier, id: idle.id, authorization: "Bearer t")
+    }
+
+    let dropped = await service.acknowledge(session: name(id).identifier, id: idle.id)
+
+    #expect(!dropped, "it is another attempt now")
+    #expect(FileManager.default.fileExists(atPath: file.path), "its file is still there")
+    #expect(await service.list(account: id).map(\.chunk.id) == [idle.id])
+  }
+
+  @Test func stoppingEverythingWithDropKeepsAChunkResubmittedSinceTheTaskList() async throws {
+    let service = BackgroundUploadService(root: root())
+    let id = account()
+    defer { service.purge(account: id) }
+    let idle = try recorded(service, name(id))
+    let file = try service.uploader(name(id)).journal.chunkFileURL(idle.file)
+    service.afterTaskListForTests = {
+      service.afterTaskListForTests = nil
+      _ = service.resubmit(session: self.name(id).identifier, id: idle.id, authorization: "Bearer t")
+    }
+
+    await service.stopAll(account: id, drop: true)
+
+    #expect(FileManager.default.fileExists(atPath: file.path), "the new attempt's file is not deleted")
+    #expect(await service.list(account: id).map(\.chunk.id) == [idle.id])
+  }
+
+  @Test func aChunkResubmittedBetweenTheTaskListAndTheMoveIsNotMoved() async throws {
+    let service = BackgroundUploadService(root: root())
+    let id = account()
+    defer { service.purge(account: id) }
+    let idle = try recorded(service, name(id))
+    service.afterTaskListForTests = {
+      service.afterTaskListForTests = nil
+      _ = service.resubmit(session: self.name(id).identifier, id: idle.id, authorization: "Bearer t")
+    }
+
+    let moved = await service.move(id: idle.id, from: name(id).identifier, to: name(id, cellular))
+
+    #expect(!moved)
+    #expect(try service.uploader(name(id)).journal.chunk(idle.id) != nil, "it stays where its task is")
+  }
+
+  // MARK: a resubmit half done
+
+  /// A resubmit of [id] that stops after its attempt is recorded and before its task starts; the
+  /// returned function lets it finish.
+  private func pausedResubmit(
+    _ service: BackgroundUploadService, _ name: UploadSessionName, id: String
+  ) throws -> () -> Void {
+    let recorded = DispatchSemaphore(value: 0)
+    let release = DispatchSemaphore(value: 0)
+    try service.uploader(name).betweenRecordAndStartForTests = {
+      recorded.signal()
+      _ = release.wait(timeout: .now() + 20)
+    }
+    DispatchQueue.global().async {
+      _ = service.resubmit(session: name.identifier, id: id, authorization: "Bearer t")
+    }
+    _ = recorded.wait(timeout: .now() + 10)
+    return { release.signal() }
+  }
+
+  private func slowServer() async throws -> (LoopbackServer, DispatchSemaphore) {
+    let gate = DispatchSemaphore(value: 0)
+    let server = try LoopbackServer { _ in
+      _ = gate.wait(timeout: .now() + 30)
+      return (204, [:])
+    }
+    try await server.start()
+    return (server, gate)
+  }
+
+  @Test func aDropThatLooksWhileAResubmitIsHalfDoneWaitsForItAndSeesItsTask() async throws {
+    let (server, gate) = try await slowServer()
+    defer {
+      gate.signal()
+      server.stop()
+    }
+    let service = BackgroundUploadService(root: root())
+    let id = account()
+    defer { service.purge(account: id) }
+    let idle = try chunk(service, name(id), item: "slow", url: server.url)
+    try service.uploader(name(id)).journal.record(idle)
+    let file = try service.uploader(name(id)).journal.chunkFileURL(idle.file)
+    let release = try pausedResubmit(service, name(id), id: idle.id)
+
+    async let dropped = service.acknowledge(session: name(id).identifier, id: idle.id)
+    try await Task.sleep(nanoseconds: 300_000_000)
+    release()
+
+    let wasDropped = await dropped
+    #expect(!wasDropped, "its task is there once the resubmit is done")
+    #expect(FileManager.default.fileExists(atPath: file.path))
+  }
+
+  @Test func aStopAllDropThatLooksWhileAResubmitIsHalfDoneKeepsTheChunk() async throws {
+    let (server, gate) = try await slowServer()
+    defer {
+      gate.signal()
+      server.stop()
+    }
+    let service = BackgroundUploadService(root: root())
+    let id = account()
+    defer { service.purge(account: id) }
+    let idle = try chunk(service, name(id), item: "slow", url: server.url)
+    try service.uploader(name(id)).journal.record(idle)
+    let file = try service.uploader(name(id)).journal.chunkFileURL(idle.file)
+    let release = try pausedResubmit(service, name(id), id: idle.id)
+
+    async let stopped: Void = service.stopAll(account: id, drop: true, timeout: 1)
+    try await Task.sleep(nanoseconds: 300_000_000)
+    release()
+    await stopped
+
+    #expect(FileManager.default.fileExists(atPath: file.path), "the new attempt's file is not deleted")
+  }
+
+  @Test func aMoveThatLooksWhileAResubmitIsHalfDoneLeavesTheChunkWhereItsTaskIs() async throws {
+    let (server, gate) = try await slowServer()
+    defer {
+      gate.signal()
+      server.stop()
+    }
+    let service = BackgroundUploadService(root: root())
+    let id = account()
+    defer { service.purge(account: id) }
+    let idle = try chunk(service, name(id), item: "slow", url: server.url)
+    try service.uploader(name(id)).journal.record(idle)
+    let release = try pausedResubmit(service, name(id), id: idle.id)
+
+    async let moved = service.move(id: idle.id, from: name(id).identifier, to: name(id, cellular))
+    try await Task.sleep(nanoseconds: 300_000_000)
+    release()
+
+    let wasMoved = await moved
+    #expect(!wasMoved)
+    #expect(try service.uploader(name(id)).journal.chunk(idle.id) != nil)
   }
 
   // MARK: a policy change
