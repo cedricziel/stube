@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/import/foreground_import.dart';
@@ -20,6 +21,11 @@ final class ItemsSource extends ScriptedSource implements ImportItemSource {
   Object? readFails;
   Completer<void>? readHold;
 
+  /// What the actions answer: false and 0 are "nothing was changed".
+  bool retryResult = true;
+  int retryAllResult = 2;
+  bool discardResult = true;
+
   Future<T> _act<T>(String call, T result) async {
     calls.add(call);
     await actionHold?.future;
@@ -29,14 +35,14 @@ final class ItemsSource extends ScriptedSource implements ImportItemSource {
 
   @override
   Future<bool> retryItem(String batchId, String itemId) =>
-      _act('retry:$itemId', true);
+      _act('retry:$itemId', retryResult);
 
   @override
-  Future<int> retryAll(String batchId) => _act('retryAll', 2);
+  Future<int> retryAll(String batchId) => _act('retryAll', retryAllResult);
 
   @override
   Future<bool> discardItem(String batchId, String itemId) =>
-      _act('discard:$itemId', true);
+      _act('discard:$itemId', discardResult);
 
   @override
   Future<List<ImportItemLine>> items(String batchId) async {
@@ -55,9 +61,11 @@ ImportItemLine line(
   int total = 3,
   bool canRetry = false,
   bool canDiscard = false,
+  bool mayBeInFiles = false,
 }) => ImportItemLine(
   canRetry: canRetry,
   canDiscard: canDiscard,
+  mayBeInFiles: mayBeInFiles,
   id: id,
   name: name,
   mediaType: 'image/jpeg',
@@ -335,6 +343,162 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(source.calls, ['discard:i1']);
+    });
+
+    testWidgets('discard_says_when_the_file_may_already_be_in_the_library', (
+      tester,
+    ) async {
+      await shown(tester, [
+        line(
+          'i1',
+          1,
+          needs,
+          name: 'IMG_1.jpg',
+          canDiscard: true,
+          mayBeInFiles: true,
+        ),
+      ]);
+      await tester.tap(discard('i1'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('It may already be in your library.'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining(
+          'The copy Stube Photos kept is deleted. The original stays where it is.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('the_buttons_say_what_they_act_on_and_can_be_activated', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      await shown(tester, [open('i1', 1)]);
+      for (final (finder, label) in [
+        (retry('i1'), 'Retry IMG_1.jpg'),
+        (discard('i1'), 'Discard IMG_1.jpg'),
+      ]) {
+        final data = tester.getSemantics(finder).getSemanticsData();
+        expect(data.label, label);
+        expect(
+          data.hasAction(SemanticsAction.tap),
+          isTrue,
+          reason: 'a screen reader can activate it',
+        );
+      }
+      semantics.dispose();
+    });
+
+    testWidgets('an_action_that_changed_nothing_says_so', (tester) async {
+      final source = await shown(tester, [open('i1', 1), open('i2', 2)]);
+      const said = 'Nothing changed. The share has moved on.';
+      source.retryResult = false;
+      await tester.tap(retry('i1'));
+      await tester.pumpAndSettle();
+      expect(find.text(said), findsOneWidget);
+
+      source.retryAllResult = 0;
+      await tester.tap(retryAll);
+      await tester.pumpAndSettle();
+      expect(find.text(said), findsOneWidget);
+
+      source.discardResult = false;
+      await tester.tap(discard('i1'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('Discard'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(said), findsOneWidget);
+
+      source.retryResult = true;
+      await tester.tap(retry('i1'));
+      await tester.pumpAndSettle();
+      expect(find.text(said), findsNothing);
+    });
+
+    testWidgets('a_share_that_runs_again_while_the_question_is_open', (
+      tester,
+    ) async {
+      final source = await shown(tester, [open('i1', 1)]);
+      await tester.tap(discard('i1'));
+      await tester.pumpAndSettle();
+
+      // The watch resumed the share: it runs, and the file has no buttons any more.
+      source.lines = [line('i1', 1, uploading, name: 'IMG_1.jpg')];
+      source.reading = at(ImportPhase.sending);
+      source.changes.add(source.reading!);
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Discard this file?'),
+        findsOneWidget,
+        reason: 'it stays',
+      );
+      expect(discard('i1'), findsNothing);
+
+      source.discardResult = false;
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('Discard'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(source.calls, ['discard:i1']);
+      expect(
+        find.text('Nothing changed. The share has moved on.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a_question_that_outlives_the_list_acts_on_nothing', (
+      tester,
+    ) async {
+      final source = ItemsSource(
+        at(ImportPhase.paused, pausedFor: 'unconfirmed'),
+      )..lines = [open('i1', 1)];
+      addTearDown(source.close);
+      final listed = ValueNotifier<bool>(true);
+      addTearDown(listed.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          home: ValueListenableBuilder<bool>(
+            valueListenable: listed,
+            builder: (context, on, _) => Scaffold(
+              body: on
+                  ? SingleChildScrollView(
+                      child: ImportProgressRow(batchId: 'b1', source: source),
+                    )
+                  : const Text('signed out'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(showFiles);
+      await tester.pumpAndSettle();
+      await tester.tap(discard('i1'));
+      await tester.pumpAndSettle();
+
+      // The account signs out while the question is open.
+      listed.value = false;
+      await tester.pump();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('Discard'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(source.calls, isEmpty);
     });
 
     testWidgets('a_failed_action_says_so_and_can_be_tried_again', (

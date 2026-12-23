@@ -43,6 +43,7 @@ class _ImportItemListState extends State<ImportItemList> {
   bool _again = false;
   bool _busy = false;
   bool _actionFailed = false;
+  bool _nothingChanged = false;
 
   /// Counts the shares this state has shown: a read that answers for an earlier one is dropped.
   int _shown = 0;
@@ -71,6 +72,7 @@ class _ImportItemListState extends State<ImportItemList> {
     _again = false;
     _busy = false;
     _actionFailed = false;
+    _nothingChanged = false;
     unawaited(_sub?.cancel());
     // Listen first, then read: a change between the two is never missed.
     _sub = widget.changes.listen((p) {
@@ -114,10 +116,14 @@ class _ImportItemListState extends State<ImportItemList> {
     setState(() {
       _busy = true;
       _actionFailed = false;
+      _nothingChanged = false;
     });
     var ok = true;
+    var changed = true;
     try {
-      await act();
+      // false and 0 are the source's "nothing was changed": the share moved on meanwhile.
+      final result = await act();
+      changed = result != false && result != 0;
     } on Object catch (error, stack) {
       ok = false;
       FlutterError.reportError(
@@ -132,17 +138,20 @@ class _ImportItemListState extends State<ImportItemList> {
     setState(() {
       _busy = false;
       _actionFailed = !ok;
+      _nothingChanged = ok && !changed;
     });
     _ask();
   }
 
   Future<void> _discard(ImportItemLine line) async {
+    final shown = _shown;
     final sure = await showDialog<bool>(
       context: context,
       builder: (dialog) => AlertDialog(
         title: const Text('Discard this file?'),
-        content: const Text(
-          'The copy Stube Photos kept is deleted. The original stays where it is.',
+        content: Text(
+          'The copy Stube Photos kept is deleted. The original stays where it is.'
+          '${line.mayBeInFiles ? ' It may already be in your library.' : ''}',
         ),
         actions: <Widget>[
           TextButton(
@@ -158,6 +167,8 @@ class _ImportItemListState extends State<ImportItemList> {
         ],
       ),
     );
+    // The list may be gone while the question was open (a sign-out, another share's list).
+    if (!mounted || shown != _shown) return;
     if (sure ?? false) {
       await _act(() => widget.items.discardItem(widget.batchId, line.id));
     }
@@ -212,12 +223,14 @@ class _ImportItemListState extends State<ImportItemList> {
                   style: theme.textTheme.bodyMedium,
                 ),
               ),
-            if (_actionFailed)
+            if (_actionFailed || _nothingChanged)
               Semantics(
                 liveRegion: true,
                 container: true,
-                child: const StubeMessageBlock.error(
-                  message: "Couldn't do that. Try again.",
+                child: StubeMessageBlock.error(
+                  message: _actionFailed
+                      ? "Couldn't do that. Try again."
+                      : 'Nothing changed. The share has moved on.',
                 ),
               ),
             if (lines != null && lines.where((l) => l.canRetry).length > 1)
@@ -281,26 +294,24 @@ class _Line extends StatelessWidget {
               alignment: WrapAlignment.end,
               children: <Widget>[
                 if (line.canRetry)
-                  Semantics(
-                    label: 'Retry ${line.label}',
-                    excludeSemantics: true,
-                    button: true,
-                    child: TextButton(
-                      key: ValueKey('import-item-retry-${line.id}'),
-                      style: touchTarget(),
-                      onPressed: busy ? null : onRetry,
+                  TextButton(
+                    key: ValueKey('import-item-retry-${line.id}'),
+                    style: touchTarget(),
+                    onPressed: busy ? null : onRetry,
+                    child: Semantics(
+                      label: 'Retry ${line.label}',
+                      excludeSemantics: true,
                       child: const Text('Retry'),
                     ),
                   ),
                 if (line.canDiscard)
-                  Semantics(
-                    label: 'Discard ${line.label}',
-                    excludeSemantics: true,
-                    button: true,
-                    child: TextButton(
-                      key: ValueKey('import-item-discard-${line.id}'),
-                      style: touchTarget(),
-                      onPressed: busy ? null : onDiscard,
+                  TextButton(
+                    key: ValueKey('import-item-discard-${line.id}'),
+                    style: touchTarget(),
+                    onPressed: busy ? null : onDiscard,
+                    child: Semantics(
+                      label: 'Discard ${line.label}',
+                      excludeSemantics: true,
                       child: const Text('Discard'),
                     ),
                   ),

@@ -9,6 +9,7 @@ import 'package:photos/import/foreground_import.dart';
 import 'package:photos/import/import_item_words.dart';
 import 'package:photos/import/import_progress_row.dart';
 import 'package:photos/import/import_queue.dart';
+import 'package:photos/import/share_intake.dart' show NativeShare;
 
 import 'foreground_support.dart';
 import 'planner_support.dart' show blake3Of;
@@ -292,6 +293,74 @@ void main() {
     await h.engine.whenIdle();
 
     expect((await h.rig.queue.item(items[0].id))!.state, 'done');
+  });
+
+  test('a_share_that_the_watch_runs_again_is_left_alone', () async {
+    final items = await pausedWith({0: 'blob_missing', 1: 'unreadable'});
+    final release = h.server.holdForTheTest(
+      (r) => r.method == 'POST' && r.path == '/api/v1/uploads',
+    );
+    // The retry resumes the share, and the upload of the one that goes on is held.
+    expect(await h.engine.retryItem('b1', items[0].id), isTrue);
+    await until(() => h.server.held?.isCompleted ?? false);
+    expect(h.engine.current('b1')!.phase, ImportPhase.sending);
+
+    final source = ImportRowSource.of(h.engine) as ImportItemSource;
+    final lines = {for (final l in await source.items('b1')) l.id: l};
+    expect(
+      [lines[items[1].id]!.canRetry, lines[items[1].id]!.canDiscard],
+      [false, false],
+    );
+    expect(await h.engine.discardItem('b1', items[1].id), isFalse);
+    expect(await h.engine.retryAll('b1'), 0);
+    expect((await h.rig.queue.item(items[1].id))!.state, 'held');
+    expect(stagedFile(items[1]).existsSync(), isTrue);
+    release();
+    await h.engine.whenIdle();
+  });
+
+  test('a_file_of_another_share_is_not_touched', () async {
+    final items = await pausedWith({0: 'unreadable', 1: 'unreadable'});
+    h.bridge.items = 2;
+    h.bridge.active = NativeShare(shareId: 2, itemCount: 2);
+    final other = await h.stage();
+    await h.intake.confirm(other);
+    final theirs = await h.rig.queue.items('b2');
+    await h.rig.queue.database.customStatement(
+      "UPDATE import_item SET state = 'held', reason = 'unreadable' WHERE id = '${theirs[0].id}'",
+    );
+
+    expect(await h.engine.discardItem('b1', theirs[0].id), isFalse);
+    expect(await h.engine.retryItem('b1', theirs[0].id), isFalse);
+    expect((await h.rig.queue.item(theirs[0].id))!.state, 'held');
+    expect(
+      File('${h.rig.area.accountDirectory.path}/b2/${theirs[0].stagedName}')
+          .existsSync(),
+      isTrue,
+    );
+    expect(await h.engine.discardItem('b1', items[0].id), isTrue);
+    expect(
+      (await h.rig.queue.items('b2')).map((i) => i.state),
+      isNot(contains('skipped')),
+      reason: 'the other share has nothing left out',
+    );
+  });
+
+  test('a_copy_that_cannot_be_deleted_does_not_undo_the_discard', () async {
+    final items = await pausedWith({0: 'unreadable', 1: 'unreadable'});
+    final folder = stagedFile(items[0]).parent;
+    await Process.run('chmod', ['555', folder.path]);
+    addTearDown(() => Process.run('chmod', ['755', folder.path]));
+
+    expect(await h.engine.discardItem('b1', items[0].id), isTrue);
+
+    final row = await h.rig.queue.item(items[0].id);
+    expect([row!.state, row.reason], ['skipped', 'discarded']);
+    expect(
+      stagedFile(items[0]).existsSync(),
+      isTrue,
+      reason: 'it goes with the share, which cleans its staging when it ends',
+    );
   });
 
   test('a_share_that_runs_is_left_alone', () async {
