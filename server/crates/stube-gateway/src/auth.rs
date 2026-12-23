@@ -584,6 +584,19 @@ mod tests {
         }
     }
 
+    /// Only the rate limit treats the two differently; the answer must not tell which.
+    #[tokio::test]
+    async fn expired_and_forged_tokens_get_the_same_answer() {
+        let answer = |token| {
+            let headers = [("authorization", token)];
+            async move { send(app(), "GET", "/api/files/v1/me", &headers).await }
+        };
+        assert_eq!(
+            answer("Bearer expired").await,
+            answer("Bearer forged").await
+        );
+    }
+
     #[tokio::test]
     async fn malformed_credentials_are_401_invalid_request() {
         for value in ["Token x", "Bearer", "Basic not-base64!"] {
