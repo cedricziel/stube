@@ -138,14 +138,48 @@ After a share is removed, a viewer leaves it, a photo is removed, trashed or del
 
 ### Requirement: A shared album outlives its owner's membership
 
-Pending open decision 2. When the owner of a shared album leaves the household, the album SHALL keep its audience and its shown photos and SHALL pass to the household's earliest owner. An unshared album SHALL NOT become visible to anyone, and neither SHALL private files or photos of the person who left.
+Pending open decision 2. When the owner of a shared album leaves, the album SHALL keep its audience and pass to the household's earliest owner. It SHALL keep only the photos whose files are in the leaver's home. An unshared album SHALL NOT become visible to anyone.
 
 #### Scenario: Shared album
 
-- **WHEN** A, who shared an album with B, leaves
-- **THEN** B sees the same photos and the household owner owns the album
+- **WHEN** A, who shared an album of A's own photos with B, leaves
+- **THEN** B sees the same photos and the household owner sees the album
+
+#### Scenario: A third person's photo leaves at the hand-over
+
+- **WHEN** A's shared album holds a photo of C's file that A could edit, and A leaves
+- **THEN** the photo is in nobody's view of the album, and C's own library is unchanged
+
+#### Scenario: C revokes after A has left
+
+- **WHEN** C removes a share that had let A edit that file, after A has left
+- **THEN** neither B nor the new owner can read the photo through the album
+
+#### Scenario: Everyone chosen by the leaver
+
+- **WHEN** A had shared with everyone in the household, A leaves and D joins later
+- **THEN** D sees the album
 
 #### Scenario: Unshared album and private photos
 
 - **WHEN** A leaves
 - **THEN** the household owner sees none of A's unshared albums or private photos
+
+### Requirement: A handed-over album only shrinks
+
+Pending open decision 2. The new owner of a handed-over album SHALL view it, remove people, remove photos and delete it. Nobody SHALL add a person or a photo to it.
+
+#### Scenario: The new owner tries to add
+
+- **WHEN** the new owner shares the album with another person or with everyone, or adds a photo
+- **THEN** the response is 403 `urn:stube:problem:forbidden` and nothing changes
+
+#### Scenario: The new owner removes
+
+- **WHEN** the new owner removes B's share, or removes a photo
+- **THEN** B loses the album, or the photo, at the next request
+
+#### Scenario: Someone who is neither
+
+- **WHEN** a member outside the audience who is not the new owner reads the album or removes a share of it
+- **THEN** the response is 404 `urn:stube:problem:not-found`

@@ -10,7 +10,8 @@ One group, one PR, in this order. Sharing is switched on only by group 5. Groups
 
 - [ ] 2.1 Publish `dev.stube.core.membership.updated|removed` (`identity` task 27.1, membership part); prove with `tests/events.rs::account_deletion_emits_removed_per_household` and `rolled_back_removal_emits_nothing`.
 - [ ] 2.2 Show the rejoin bug (issue #1447) with `rejoined_member_gets_home_and_albums_back`, and fix it.
-- [ ] 2.3 Pass shared albums to the household owner; prove with `members::tests::shared_album_keeps_its_audience_and_gets_an_owner` and `unshared_album_stays_hidden_from_the_household_owner`.
+- [ ] 2.3 Add the account of a home space to Files event data and record it on the asset; add the permission that removes another subject's share to the authorization types; prove with `events::tests::home_file_event_names_its_account` and `engine::tests::custodian_removes_shares_but_cannot_add`.
+- [ ] 2.4 Pass shared albums to the household owner as `custodian`; prove with `members::tests::shared_album_keeps_its_audience_and_gets_a_custodian`, `third_party_photo_is_withdrawn_at_hand_over`, `custodian_cannot_share_or_add` and `unshared_album_stays_hidden_from_the_household_owner`.
 
 ## 3. Photos: grants
 
