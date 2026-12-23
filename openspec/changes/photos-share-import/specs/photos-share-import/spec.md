@@ -362,6 +362,11 @@ After confirmation the batch SHALL be written to a durable per-account queue bef
 - **WHEN** every share is done or cancelled and no staged copies are owed
 - **THEN** the row is gone and takes no space; it follows the engine's own progress and adds no polling (`it_goes_when_every_share_is_done_and_comes_back_with_the_next`, and the cancel in the app test above)
 
+#### Scenario: The Library shows what a share added
+
+- **WHEN** a share is done and the library then holds the assets of the files it added
+- **THEN** the Library looks again by the path of a return to it and keeps its scroll position, so the person finds the new photo without leaving and coming back; the engine asks the library by hash after 1, 2, 4, 8, 16 and 32 s and no longer, tells the app after each look that finds assets, and asks for nothing when the share added no file (`the_library_is_told_when_the_asset_of_an_added_file_appears`, `the_look_has_an_end_when_the_asset_never_appears`, `a_share_of_files_the_library_already_held_changes_nothing`, `the_library_is_told_at_once_when_the_album_step_found_the_assets`; app: "what the engine says about the library makes the Library look again")
+
 ### Requirement: A manual share follows the network policy
 
 A share SHALL upload only on a network the person's policy allows, which by default is Wi-Fi only, with a metered Wi-Fi network counted as cellular and roaming never uploading. On a network that is not allowed the sheet SHALL show the batch's total size and offer a per-share opt-in to mobile data. A global opt-in SHALL set the default and the per-share choice SHALL override it.

@@ -553,6 +553,10 @@ final class ForegroundImport {
     }
   }
 
+  /// Says the library changed, as if a look had found assets; for tests.
+  @visibleForTesting
+  void tellLibraryForTest(String batchId) => _tellLibrary(batchId);
+
   void _tellLibrary(String batchId) {
     if (!_disposed && !_libraryEvents.isClosed) _libraryEvents.add(batchId);
   }
