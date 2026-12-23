@@ -150,6 +150,18 @@ abstract final class ImportReasons {
       'The library does not know these files yet.',
       byItself: false,
     ),
+    'album_changed': ImportReason(
+      "The album changed since you chose it, or can't be added to.",
+      byItself: false,
+    ),
+    'audience_unconfirmed': ImportReason(
+      'Confirm who can see the album.',
+      byItself: false,
+    ),
+    'audience_changed': ImportReason(
+      'Who can see the album may have changed.',
+      byItself: false,
+    ),
     'album_refused': ImportReason(
       'The album did not take the files.',
       byItself: false,
