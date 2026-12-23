@@ -14,7 +14,7 @@ bool isOnOrAfter(DateTime? since, int milliseconds) =>
 /// scanned, recorded, hashed, staged or sent, because the run never sees it. Every asset is
 /// judged on its own and the stream is read to its end: the library's order is the platform's
 /// nearest date, not this one, so an older asset says nothing about the ones after it.
-final class SinceLibrarySource implements LibrarySource {
+final class SinceLibrarySource implements LibraryListingSource {
   /// [source] limited to what is dated on or after [since]; `null` is all of it.
   SinceLibrarySource(this._source, this.since);
 
@@ -29,6 +29,16 @@ final class SinceLibrarySource implements LibrarySource {
   @override
   Stream<List<int>> open(String localId, String resource) =>
       _source.open(localId, resource);
+
+  @override
+  Stream<LibraryListing> listing() async* {
+    await for (final listed in _source.listing()) {
+      if (isOnOrAfter(since, listed.date.millisecondsSinceEpoch)) yield listed;
+    }
+  }
+
+  @override
+  Future<LibraryAsset?> named(String localId) => _source.namedById(localId);
 
   @override
   Stream<LibraryAsset> assets() async* {

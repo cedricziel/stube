@@ -71,3 +71,17 @@ abstract interface class PhotoLibraryPlatform {
   /// allowed appears, whatever its dates, size or duration.
   Future<List<PlatformAsset>> assetPage({required int page, required int size});
 }
+
+/// A platform that can list its assets without the names that cost a call per asset, and name one
+/// asset on request (an iPhone: each name is two reads of the asset's resources).
+abstract interface class ListingPhotoLibraryPlatform
+    implements PhotoLibraryPlatform {
+  /// Like [assetPage], but with an empty [PlatformAsset.title] and no rendition name.
+  Future<List<PlatformAsset>> listingPage({
+    required int page,
+    required int size,
+  });
+
+  /// The asset [id] with its names, or null when it is gone.
+  Future<PlatformAsset?> named(String id);
+}

@@ -36,7 +36,7 @@ import 'photo_library_platform.dart';
 /// * Known gap: hidden iOS assets are not listed, because PhotoKit's default
 ///   fetch excludes them (`includeHiddenAssets` is the plugin's switch). Hidden
 ///   photos are therefore not backed up until a product decision is made.
-final class PhotoManagerPlatform implements PhotoLibraryPlatform {
+final class PhotoManagerPlatform implements ListingPhotoLibraryPlatform {
   /// The system photo library.
   const PhotoManagerPlatform({this.titleLookup, this.kit = const PhotoKit()});
 
@@ -57,15 +57,15 @@ final class PhotoManagerPlatform implements PhotoLibraryPlatform {
   /// Every photo and video, whatever its dates, size or duration. A new group
   /// per call: the plugin stamps "now" into its date conditions when it is
   /// built, and a kept instance would carry that moment forever.
-  static FilterOptionGroup _filter() {
+  static FilterOptionGroup _filter({bool titles = true}) {
     final anyDate = DateTimeCond.def().copyWith(ignore: true);
     const anySize = SizeConstraint(ignoreSize: true);
     return FilterOptionGroup(
-      imageOption: const FilterOption(needTitle: true, sizeConstraint: anySize),
-      videoOption: const FilterOption(
-        needTitle: true,
+      imageOption: FilterOption(needTitle: titles, sizeConstraint: anySize),
+      videoOption: FilterOption(
+        needTitle: titles,
         sizeConstraint: anySize,
-        durationConstraint: DurationConstraint(
+        durationConstraint: const DurationConstraint(
           allowNullable: true,
           max: Duration(days: 36500),
         ),
@@ -108,31 +108,53 @@ final class PhotoManagerPlatform implements PhotoLibraryPlatform {
     required int page,
     required int size,
   }) async {
+    final entities = await _entities(page, size, titles: true);
+    return [for (final entity in entities) await _asset(entity, named: true)];
+  }
+
+  @override
+  Future<List<PlatformAsset>> listingPage({
+    required int page,
+    required int size,
+  }) async {
+    final entities = await _entities(page, size, titles: false);
+    return [for (final entity in entities) await _asset(entity, named: false)];
+  }
+
+  @override
+  Future<PlatformAsset?> named(String id) async {
+    final entity = await AssetEntity.fromId(id);
+    return entity == null ? null : _asset(entity, named: true);
+  }
+
+  Future<List<AssetEntity>> _entities(
+    int page,
+    int size, {
+    required bool titles,
+  }) async {
     final paths = await PhotoManager.getAssetPathList(
       onlyAll: true,
       type: RequestType.common,
-      filterOption: _filter(),
+      filterOption: _filter(titles: titles),
     );
     if (paths.isEmpty) return const [];
-    final entities = await paths.first.getAssetListPaged(
-      page: page,
-      size: size,
-    );
-    return [
-      for (final entity in entities)
-        PlatformAsset(
-          id: entity.id,
-          kind: entity.type == AssetType.video
-              ? LibraryKind.video
-              : LibraryKind.photo,
-          title: await _title(entity),
-          modifiedAt: _utc(entity.modifiedDateSecond) ?? _epoch,
-          createdAt: _utc(entity.createDateSecond),
-          isLivePhoto: entity.isLivePhoto,
-          renditionName: await _renditionName(entity),
-        ),
-    ];
+    return paths.first.getAssetListPaged(page: page, size: size);
   }
+
+  Future<PlatformAsset> _asset(
+    AssetEntity entity, {
+    required bool named,
+  }) async => PlatformAsset(
+    id: entity.id,
+    kind: entity.type == AssetType.video
+        ? LibraryKind.video
+        : LibraryKind.photo,
+    title: named ? await _title(entity) : '',
+    modifiedAt: _utc(entity.modifiedDateSecond) ?? _epoch,
+    createdAt: _utc(entity.createDateSecond),
+    isLivePhoto: entity.isLivePhoto,
+    renditionName: named ? await _renditionName(entity) : null,
+  );
 }
 
 /// What the plugin sends when a date is unknown: no value or exactly 0 (PhotoKit
