@@ -15,7 +15,7 @@ use stube::server;
 use stube_db::testing::TestDb;
 use tempfile::TempDir;
 
-use inprocess::{base_env, serve, sources, wait_ready};
+use inprocess::{base_env, serve, sources};
 use net::{closed_port, get};
 
 /// The value of `name` in a raw response, lowercased header names.
@@ -34,7 +34,7 @@ async fn shell_served_at_root_without_auth() {
     let addr = format!("127.0.0.1:{}", closed_port());
     let loaded = server::load(&sources(&base_env(&db, &addr), &dir), Vec::new()).unwrap();
     let running = serve(loaded, Router::new());
-    wait_ready(&addr).await;
+    running.wait_ready(&addr).await;
 
     let shell = stube_web::Shell::embedded().unwrap();
     for path in [
@@ -75,7 +75,7 @@ async fn bff_session_without_cookie_is_signed_out() {
     let addr = format!("127.0.0.1:{}", closed_port());
     let loaded = server::load(&sources(&base_env(&db, &addr), &dir), Vec::new()).unwrap();
     let running = serve(loaded, Router::new());
-    wait_ready(&addr).await;
+    running.wait_ready(&addr).await;
 
     let response = {
         let addr = addr.clone();

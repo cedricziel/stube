@@ -2,15 +2,23 @@
 
 use std::io::{Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-/// A port nothing listens on.
+/// A port nothing listens on, for a server to bind later. It comes from below the
+/// ephemeral range (32768 up on Linux), so no outgoing connection takes it in between,
+/// and it is not handed out twice by one test process.
 pub(crate) fn closed_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    // Another test process running at the same time starts elsewhere.
+    let start = std::process::id().wrapping_mul(127);
+    loop {
+        let offset = start.wrapping_add(NEXT.fetch_add(1, Ordering::Relaxed)) % 20_000;
+        let port = 10_000 + u16::try_from(offset).unwrap();
+        if TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
 }
 
 /// One HTTP/1.1 GET; returns the raw response.

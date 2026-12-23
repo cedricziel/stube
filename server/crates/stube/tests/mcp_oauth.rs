@@ -18,7 +18,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
-use inprocess::{base_env, serve, sources, wait_ready};
+use inprocess::{base_env, serve, sources};
 use stube::server;
 use stube_db::households::Households;
 use stube_db::testing::TestDb;
@@ -147,7 +147,7 @@ async fn start(db: &TestDb, dir: &TempDir) -> (String, inprocess::Running) {
     env.push(("STUBE_SERVER__PUBLIC_URL", format!("http://{addr}")));
     let loaded = server::load(&sources(&env, dir), Vec::new()).unwrap();
     let running = serve(loaded, Router::new());
-    wait_ready(&addr).await;
+    running.wait_ready(&addr).await;
     (addr, running)
 }
 
@@ -352,8 +352,8 @@ async fn with_mcp_disabled_consent_shows_no_tools_and_mcp_is_not_served() {
     let mut env = base_env(&db, &addr);
     env.push(("STUBE_SERVER__PUBLIC_URL", format!("http://{addr}")));
     let loaded = server::load(&sources(&env, &dir), Vec::new()).unwrap();
-    let _running = serve(loaded, Router::new());
-    wait_ready(&addr).await;
+    let running = serve(loaded, Router::new());
+    running.wait_ready(&addr).await;
     let cookie = format!("__Host-stube_session={}", signed_in_member(&db).await);
     let client = register(&addr);
 
