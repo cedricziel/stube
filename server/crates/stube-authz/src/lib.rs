@@ -8,6 +8,7 @@ pub mod builtins;
 pub mod config;
 mod consistency;
 pub mod engine;
+pub mod events;
 mod hooks;
 pub mod http;
 pub mod links;
