@@ -358,10 +358,26 @@ void main() {
       browser.answer = FakeBrowser.approveOwn;
       await tester.tap(find.text('Sign in again'));
       await settleFrames(tester);
-      await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
-      await settle(
+      // The library's own refresh, started by the 401, may still hold the account's lock when the
+      // person taps: the app says another task is signing in and to try again in a moment, and
+      // they do.
+      for (var attempt = 0; attempt < 5; attempt++) {
+        await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+        await settle(
+          tester,
+          done: () =>
+              state.discovery!.snapshot.generation == 2 ||
+              find
+                  .textContaining('Try again in a moment')
+                  .evaluate()
+                  .isNotEmpty,
+        );
+        if (state.discovery!.snapshot.generation == 2) break;
+      }
+      await settleOrFail(
         tester,
         done: () => state.discovery!.snapshot.generation == 2,
+        what: 'the second discovery generation',
       );
       await elapse(tester);
 
