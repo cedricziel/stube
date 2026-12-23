@@ -15,7 +15,7 @@ use std::io::{Read as _, Write as _};
 use std::sync::Arc;
 use std::time::Duration;
 
-use inprocess::{base_env, serve, sources, wait_ready};
+use inprocess::{base_env, serve, sources};
 use net::closed_port;
 use stube::server;
 use stube_db::ModuleTxSource;
@@ -216,7 +216,7 @@ async fn a_purge_through_the_api_removes_jobs_tuples_and_share_links() {
         server::load(&config, vec![Box::new(Notes)]).unwrap(),
         axum::Router::new(),
     );
-    wait_ready(&addr).await;
+    running.wait_ready(&addr).await;
     let db = test_db.db().clone();
     let household = Households::new(db.clone()).create("A").await.unwrap().id;
     let account = owner(&db, household).await;

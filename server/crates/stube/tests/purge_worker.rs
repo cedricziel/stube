@@ -9,7 +9,7 @@ mod net;
 
 use std::time::Duration;
 
-use inprocess::{base_env, serve, sources, wait_ready};
+use inprocess::{base_env, serve, sources};
 use net::closed_port;
 use stube::module_purge::PURGE_JOB;
 use stube::server;
@@ -44,7 +44,7 @@ async fn a_worker_runs_the_module_purge() {
     let load = || server::load(&config, vec![Box::new(Notes)]).unwrap();
     // The server migrates; the worker expects a current schema.
     let running = serve(load(), axum::Router::new());
-    wait_ready(&addr).await;
+    running.wait_ready(&addr).await;
     running.shutdown().await.unwrap();
 
     let db = test_db.db().clone();
