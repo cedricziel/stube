@@ -605,6 +605,10 @@ async fn toggle_folder(
         .filter(|(_, _, _, ready, paired)| if trashed { *paired } else { *ready })
         .map(|(asset, ..)| *asset)
         .collect();
+    if trashed {
+        let leaving: Vec<Uuid> = rows.iter().map(|(asset, ..)| *asset).collect();
+        hand_over(ctx, tx, &leaving).await?;
+    }
     let changed = rows
         .into_iter()
         .map(|(asset, version, pending, ..)| (asset, version, pending))
@@ -640,6 +644,9 @@ async fn handle_lifecycle(
             .await
             .map_err(|error| storage_error(&error))?;
             let seeds: Vec<Uuid> = changed.iter().map(|(asset, _, _)| *asset).collect();
+            if trashed {
+                hand_over(ctx, tx, &seeds).await?;
+            }
             crate::search::settle_toggled(ctx, tx, event.subject.uuid(), trashed, &seeds).await?;
             enqueue_restored(ctx, tx, changed, trashed).await?;
             if !seeds.is_empty() {
@@ -721,6 +728,20 @@ async fn update_file(
         .transpose()
         .map_err(|_| error_code("invalid-event"))?
         .map(|hash| hash.as_bytes().to_vec());
+    if content_changed {
+        // Before the row takes the new content, while its twins can still be found.
+        let leaving: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM m_photos.assets WHERE household_id = $1 AND file_id = $2 \
+             AND trashed_at IS NULL AND content_blake3 IS DISTINCT FROM $3",
+        )
+        .bind(tx.household())
+        .bind(event.subject.uuid())
+        .bind(&hash)
+        .fetch_all(tx.conn())
+        .await
+        .map_err(|error| storage_error(&error))?;
+        hand_over(ctx, tx, &leaving).await?;
+    }
     // CTE captures space_id and file_name before update to detect cross-space moves and
     // renames. $10 = data.space; the third RETURNING column is true when the file moved to a
     // new space and the fourth when its name changed.
@@ -982,15 +1003,16 @@ async fn delete_file(
     sidecar::lock_pairing(tx)
         .await
         .map_err(|error| storage_error(&error))?;
-    let asset: Option<(Uuid, i64)> = sqlx::query_as(
-        "SELECT id, revision FROM m_photos.assets WHERE household_id = $1 AND file_id = $2 FOR UPDATE",
+    let asset: Option<(Uuid, i64, bool)> = sqlx::query_as(
+        "SELECT id, revision, trashed_at IS NOT NULL FROM m_photos.assets \
+         WHERE household_id = $1 AND file_id = $2 FOR UPDATE",
     )
     .bind(tx.household())
     .bind(event.subject.uuid())
     .fetch_optional(tx.conn())
     .await
     .map_err(|error| storage_error(&error))?;
-    let Some((asset, revision)) = asset else {
+    let Some((asset, revision, trashed)) = asset else {
         sqlx::query("DELETE FROM m_photos.sidecar_files WHERE household_id = $1 AND file_id = $2")
             .bind(tx.household())
             .bind(event.subject.uuid())
@@ -999,6 +1021,11 @@ async fn delete_file(
             .map_err(|error| storage_error(&error))?;
         return Ok(());
     };
+    // A trashed copy handed over when it was trashed; doing it again would undo what the
+    // person has changed on the remaining copies since.
+    if !trashed {
+        hand_over(ctx, tx, &[asset]).await?;
+    }
     sqlx::query("DELETE FROM m_photos.sidecar_files WHERE household_id = $1 AND (file_id = $2 OR asset_id = $3)")
         .bind(tx.household())
         .bind(event.subject.uuid())
@@ -1053,6 +1080,23 @@ async fn delete_file(
         .await
         .map_err(|_| error_code("event-publish"))?;
     Ok(())
+}
+
+/// [`crate::handover::hand_over`] as a step of a Files event.
+async fn hand_over(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    leaving: &[Uuid],
+) -> Result<(), ErrorCode> {
+    crate::handover::hand_over(ctx, tx, leaving)
+        .await
+        .map_err(|problem| {
+            tracing::warn!(
+                ?problem,
+                "Photos could not hand a copy's flags and albums on"
+            );
+            error_code("photos-handover")
+        })
 }
 
 fn storage_error(error: &sqlx::Error) -> ErrorCode {
@@ -1468,7 +1512,15 @@ pub(crate) mod tests {
         queue: Arc<crate::search::tests::Queue>,
     ) -> Arc<dyn super::EventHandler> {
         let (events, jobs) = (Arc::new(EventRecorder::default()), Arc::default());
-        let ctx = context_with_search(serde_json::Value::Null, enabled, events, jobs, None, queue);
+        let ctx = context_with_search(
+            serde_json::Value::Null,
+            enabled,
+            events,
+            jobs,
+            None,
+            queue,
+            None,
+        );
         handler_from_context(ctx)
     }
 
@@ -1478,7 +1530,24 @@ pub(crate) mod tests {
         let (events, jobs) = (Arc::new(EventRecorder::default()), Arc::default());
         let blobs: Arc<dyn Blobs> = Arc::new(ReferenceSet::default());
         let config = serde_json::Value::Null;
-        let ctx = context_with_search(config, true, events, jobs, Some(blobs), queue);
+        let ctx = context_with_search(config, true, events, jobs, Some(blobs), queue, None);
+        handler_from_context(ctx)
+    }
+
+    /// A handler whose context also logs changes, which handing album places on needs, and
+    /// that can delete.
+    pub(crate) fn handler_with_albums(db: &stube_db::Db) -> Arc<dyn super::EventHandler> {
+        let (events, jobs) = (Arc::new(EventRecorder::default()), Arc::default());
+        let blobs: Arc<dyn Blobs> = Arc::new(ReferenceSet::default());
+        let ctx = context_with_search(
+            serde_json::Value::Null,
+            true,
+            events,
+            jobs,
+            Some(blobs),
+            Arc::default(),
+            Some(db),
+        );
         handler_from_context(ctx)
     }
 
@@ -1490,7 +1559,7 @@ pub(crate) mod tests {
         blobs: Option<Arc<dyn Blobs>>,
     ) -> ModuleCtx {
         let search = Arc::new(crate::search::tests::Queue::default());
-        context_with_search(config, enabled, events, jobs, blobs, search)
+        context_with_search(config, enabled, events, jobs, blobs, search, None)
     }
 
     fn context_with_search(
@@ -1500,6 +1569,7 @@ pub(crate) mod tests {
         jobs: Arc<JobsRecorder>,
         blobs: Option<Arc<dyn Blobs>>,
         search: Arc<crate::search::tests::Queue>,
+        albums: Option<&stube_db::Db>,
     ) -> ModuleCtx {
         let capabilities: &'static [Capability] = if blobs.is_some() {
             &[
@@ -1517,7 +1587,11 @@ pub(crate) mod tests {
                 Capability::Search,
             ]
         };
-        let manifest = Manifest::new("photos", "0.1.0").capabilities(capabilities);
+        let mut capabilities = capabilities.to_vec();
+        if albums.is_some() {
+            capabilities.push(Capability::Db);
+        }
+        let manifest = Manifest::new("photos", "0.1.0").capabilities(capabilities.leak());
         let metrics = ModuleMetrics::new("photos", Arc::new(SharedMetrics::default()));
         let authz: Arc<dyn Authz> = Arc::new(stube_authz::ModuleAuthz::new(
             Arc::new(crate::test_support::engine()),
@@ -1529,6 +1603,12 @@ pub(crate) mod tests {
             .service(Capability::Events, events)
             .service(Capability::Jobs, jobs_service)
             .search(search);
+        if let Some(db) = albums {
+            let source = stube_db::ModuleTxSource::new(db.clone(), "photos").unwrap();
+            builder = builder
+                .tx_source(Arc::new(source))
+                .changes(Arc::new(crate::albums::tests::ChangesRecorder::default()));
+        }
         if let Some(blobs) = blobs {
             builder = builder
                 .service(Capability::Blobs, blobs)
