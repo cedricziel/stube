@@ -159,10 +159,10 @@ final class PhotosBackupOnboardingLibrary {
     final photos = <int>[];
     final videos = <int>[];
     try {
-      await for (final asset in _source.assets()) {
+      await for (final asset in _source.listing()) {
         // Leaving the loop cancels the stream: an account that left stops the read.
         _requireCurrent(scope);
-        final when = (asset.takenAt ?? asset.modifiedAt).millisecondsSinceEpoch;
+        final when = asset.date.millisecondsSinceEpoch;
         (asset.kind == LibraryKind.video ? videos : photos).add(when);
       }
     } on OnboardingSessionChanged {

@@ -218,24 +218,36 @@ Future<StagePassOutcome> stageBackup({
   if (scan is ScanCancelled) return stopped(StageStopReason.cancelled);
 
   try {
-    await for (final asset in source.assets()) {
-      for (final resource in resourcesOf(asset)) {
+    await for (final asset in source.listing()) {
+      // Named once, and only for a resource that needs work: on an iPhone a name is two reads of
+      // the asset's resources, and a library that is up to date needs none.
+      Future<LibraryAsset?>? named;
+      for (final kind in asset.resources) {
         if (signal.cancelled) return stopped(StageStopReason.cancelled);
         final key = AssetKey(
           deviceId: deviceId,
           localId: asset.localId,
-          resource: resource.resource,
+          resource: kind,
         );
         final row = await ledger.asset(key);
         if (row == null) continue;
+        if (row.status != 'pending' && row.status != 'hashing') continue;
+
+        final resource = _resourceOf(
+          await (named ??= source.namedAsset(asset)),
+          kind,
+        );
+        if (resource == null) {
+          // The platform has nothing under this id any more, or no name for it.
+          counts = counts.copy(skippedStale: counts.skippedStale + 1);
+          continue;
+        }
         if (row.status == 'hashing' && row.blake3 != null) {
           // Hashed, but nobody took the copy: the pass that made it is over.
           await ledger.releaseHash(key);
           await ledger.markHashing(key);
         } else if (row.status == 'pending') {
           await ledger.markHashing(key);
-        } else if (row.status != 'hashing') {
-          continue;
         }
 
         final StageResult result;
@@ -559,4 +571,12 @@ final class _HandoverFailed implements Exception {
 
   final Object cause;
   final StackTrace stack;
+}
+
+LibraryResource? _resourceOf(LibraryAsset? named, String kind) {
+  if (named == null) return null;
+  for (final r in resourcesOf(named)) {
+    if (r.resource == kind) return r;
+  }
+  return null;
 }

@@ -1335,7 +1335,7 @@ final class _Session {
 }
 
 /// The library, asked for each item's bytes only while the network rule still allows it.
-final class _CheckedBeforeOpen implements LibrarySource {
+final class _CheckedBeforeOpen implements LibraryListingSource {
   _CheckedBeforeOpen(this._source, this._mayRead);
 
   final LibrarySource _source;
@@ -1348,6 +1348,12 @@ final class _CheckedBeforeOpen implements LibrarySource {
   Stream<LibraryAsset> assets() => _source.assets();
 
   @override
+  Stream<LibraryListing> listing() => _source.listing();
+
+  @override
+  Future<LibraryAsset?> named(String localId) => _source.namedById(localId);
+
+  @override
   Stream<List<int>> open(String localId, String resource) async* {
     if (!await _mayRead(resource)) {
       throw const LibraryOriginalUnavailable(OriginalWait.notAllowed);
@@ -1358,7 +1364,7 @@ final class _CheckedBeforeOpen implements LibrarySource {
 
 /// The library without its videos, for a policy that leaves them out: a video is not
 /// scanned, staged or uploaded, and a Live Photo is its still alone.
-final class _WithoutVideos implements LibrarySource {
+final class _WithoutVideos implements LibraryListingSource {
   _WithoutVideos(this._source);
 
   final LibrarySource _source;
@@ -1374,17 +1380,19 @@ final class _WithoutVideos implements LibrarySource {
   Stream<LibraryAsset> assets() async* {
     await for (final asset in _source.assets()) {
       if (asset.kind == LibraryKind.video) continue;
-      yield asset.pairedVideoName == null
-          ? asset
-          : LibraryAsset(
-              localId: asset.localId,
-              kind: asset.kind,
-              originalName: asset.originalName,
-              modifiedAt: asset.modifiedAt,
-              takenAt: asset.takenAt,
-              renditionName: asset.renditionName,
-              alternateName: asset.alternateName,
-            );
+      yield asset.withoutPairedVideo();
     }
   }
+
+  @override
+  Stream<LibraryListing> listing() async* {
+    await for (final listed in _source.listing()) {
+      if (listed.kind == LibraryKind.video) continue;
+      yield listed.withoutPairedVideo();
+    }
+  }
+
+  @override
+  Future<LibraryAsset?> named(String localId) async =>
+      (await _source.namedById(localId))?.withoutPairedVideo();
 }

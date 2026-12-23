@@ -201,6 +201,36 @@ void main() {
       ]);
       expect(lookups, 2, reason: 'only the assets without a title');
     });
+
+    test('a_listing_asks_for_no_title_and_keeps_every_other_filter', () async {
+      var lookups = 0;
+      library = [_asset('1', title: 'IMG_1.JPG'), _asset('2', subtype: 8)];
+      final platform = PhotoManagerPlatform(
+        titleLookup: (entity) async {
+          lookups++;
+          return 'LOOKED_UP.HEIC';
+        },
+      );
+
+      final listed = await PhotoManagerLibrarySource(platform)
+          .listing()
+          .toList();
+
+      expect(listed.map((l) => l.localId), ['1', '2']);
+      expect(lookups, 0, reason: 'a name costs a call an asset on a phone');
+      expect(methods().where((m) => m == 'hasAdjustments'), isEmpty);
+      for (final method in ['getAssetPathList', 'getAssetListPaged']) {
+        final child = childOf(method);
+        expect((child['image']! as Map)['title'], isFalse, reason: method);
+        expect((child['video']! as Map)['title'], isFalse, reason: method);
+        expect(
+          ((child['image']! as Map)['size']! as Map)['ignoreSize'],
+          isTrue,
+          reason: method,
+        );
+        expect((child['createDate']! as Map)['ignore'], isTrue, reason: method);
+      }
+    });
   });
 
   group('access', () {

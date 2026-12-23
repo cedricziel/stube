@@ -81,6 +81,108 @@ final class LibraryAsset {
 
   /// Whether this photo has a paired video.
   bool get isLivePhoto => pairedVideoName != null;
+
+  /// This asset without its Live Photo video, for a backup that leaves videos out.
+  LibraryAsset withoutPairedVideo() => pairedVideoName == null
+      ? this
+      : LibraryAsset(
+          localId: localId,
+          kind: kind,
+          originalName: originalName,
+          modifiedAt: modifiedAt,
+          takenAt: takenAt,
+          renditionName: renditionName,
+          alternateName: alternateName,
+        );
+}
+
+/// One library asset as listed: what a scan, a count and a date range need, and nothing that costs
+/// the platform a call per asset (the file names; on an iPhone, two reads of the asset's resources
+/// each). Its [resources] are the ones [resourcesOf] gives the same asset.
+final class LibraryListing {
+  /// A listed asset [localId] of [kind] with its [resources].
+  const LibraryListing({
+    required this.localId,
+    required this.kind,
+    required this.modifiedAt,
+    required this.resources,
+    this.takenAt,
+    this.asset,
+  });
+
+  /// The listing of an asset a source already knows by name.
+  factory LibraryListing.of(LibraryAsset asset) => LibraryListing(
+    localId: asset.localId,
+    kind: asset.kind,
+    modifiedAt: asset.modifiedAt,
+    takenAt: asset.takenAt,
+    resources: [for (final r in resourcesOf(asset)) r.resource],
+    asset: asset,
+  );
+
+  /// The platform's asset id.
+  final String localId;
+
+  /// Photo or video.
+  final LibraryKind kind;
+
+  /// When the asset was last modified.
+  final DateTime modifiedAt;
+
+  /// When the media was taken, if the platform knows.
+  final DateTime? takenAt;
+
+  /// The ledger resources of the asset, such as `photo` and `paired_video`.
+  final List<String> resources;
+
+  /// The asset with its names, when the listing already had them; otherwise it is asked for with
+  /// [LibraryListings.namedAsset] and only for what needs backing up.
+  final LibraryAsset? asset;
+
+  /// The date that decides whether the asset is inside a backup's range.
+  DateTime get date => takenAt ?? modifiedAt;
+
+  /// This listing without a Live Photo's video.
+  LibraryListing withoutPairedVideo() => LibraryListing(
+    localId: localId,
+    kind: kind,
+    modifiedAt: modifiedAt,
+    takenAt: takenAt,
+    resources: [
+      for (final r in resources)
+        if (r != 'paired_video') r,
+    ],
+    asset: asset?.withoutPairedVideo(),
+  );
+}
+
+/// A source that can list its assets without their names and name one on request.
+abstract interface class LibraryListingSource implements LibrarySource {
+  /// The assets the app may see, newest first, without the names ([LibraryListing.asset] null).
+  Stream<LibraryListing> listing();
+
+  /// The asset [localId] with its names, or null when it is gone or has none.
+  Future<LibraryAsset?> named(String localId);
+}
+
+/// The listing of any source.
+extension LibraryListings on LibrarySource {
+  /// The assets as listed: without names where the source can, else from [LibrarySource.assets].
+  Stream<LibraryListing> listing() => switch (this) {
+    final LibraryListingSource source => source.listing(),
+    _ => assets().map(LibraryListing.of),
+  };
+
+  /// [listed] with its names: the ones it carries, else asked of the source; null when the
+  /// source has none for it any more.
+  Future<LibraryAsset?> namedAsset(LibraryListing listed) async =>
+      listed.asset ?? await namedById(listed.localId);
+
+  /// The asset [localId] with its names, when the source can name one on request.
+  Future<LibraryAsset?> namedById(String localId) async => switch (this) {
+    final LibraryListingSource source => await source.named(localId),
+    _ => null,
+  };
 }
 
 /// One resource of an asset that is backed up, with the name it is stored as.
