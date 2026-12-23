@@ -370,6 +370,16 @@ Any grant failure returns `NotFound`.
 
 Two concurrent releases of the last two references now serialize on the row lock, so the second one sees no references and sets the hint. As a second line of defense, scrub sets `unreferenced_since` on any row that has neither references nor the hint.
 
+**Claim expiry** (part of `core.blobs.expire-uploads`): in batches of 500 per household, each in its own `HouseholdTx`:
+
+- Take expired claims with their blob rows, `FOR UPDATE SKIP LOCKED`. A blob that is being referenced, released or committed is left for the next run.
+- Delete those claims.
+- Then, in a new statement, drop the charges as `release` does. An account that still references the blob keeps paying, and other accounts' claims and charges stay.
+
+Blob rows, references and objects are not touched: GC decides about them. The job waits for an account's usage row for at most 500 ms, less than PostgreSQL's deadlock check. If a request holds that row and waits for one of the batch's blobs, the job gives up and tries again, not the request.
+
+A client that uploaded content but attaches it only after its claim has gone gets `NotFound`, and check reports the hash as absent, so it sends the bytes again.
+
 **GC** (`core.blobs.gc`, hourly instance job, `InstanceTx`):
 
 ```
@@ -419,6 +429,8 @@ The race cases:
 Only one append runs per upload at a time. An in-process registry of per-upload `tokio::sync::Mutex` is acquired with `try_lock`, and a concurrent append gets 409 `conflict`. The body streams outside any transaction. The upload row is locked only for the short offset update after `fsync` and, while the length is unknown, for each reservation step. A single-request upload is `committing` while its body arrives, so it holds the same mutex until its request ends. The mutex holds no database connection. When the connection drops, the request ends and with it any chance that it completes the upload later.
 
 The expiry job takes the same lock before it expires an upload and skips one that is in use: a body can take longer than `upload_expiry` to arrive, which `last_activity_at` does not show. It then re-checks the state and the idle time under the row lock, so a cancel and the job never both release a reservation. It deletes the staging file before it releases the reservation. If the file cannot be deleted, the upload stays `open`, its bytes stay accounted for, and the next run tries again.
+
+The same job purges finished uploads. "At once" for a cancelled upload means the next run, at most 15 minutes later; it answers 404 either way. The 24 hours of the others count from the moment they finished. The purge first deletes a staging file that was left behind, and keeps the row if that fails. It skips an upload whose lock is held, because an append can still be writing when its upload is cancelled.
 
 The job runs only in the server, on the queue `core-uploads`. `stube worker` is another process: it doesn't see the mutexes, so it could expire an upload that is still arriving, and its staging directory may be a different one. The server refuses `run_in = "worker"` for this queue, and a worker refuses to start with it.
 
