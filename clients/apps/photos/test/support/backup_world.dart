@@ -19,6 +19,7 @@ import 'package:photos/backup/existing_device_folders.dart'
     show ExistingDeviceFolder;
 import 'package:photos/backup/library_source.dart';
 import 'package:photos/backup/media_store_content.dart';
+import 'package:photos/backup/run_keeper.dart';
 import 'package:photos/backup/run_progress.dart';
 import 'package:photos/backup/staging_space.dart';
 import 'package:photos/photos_backup_composition.dart';
@@ -293,7 +294,7 @@ final class BackupWorld {
   final _made = <PhotosBackup>[];
 
   /// A backup of the account, closed by [close].
-  PhotosBackup makeBackup() {
+  PhotosBackup makeBackup({RunKeeper? keeper}) {
     final made = PhotosBackup(
       session: session,
       directories: directories,
@@ -310,6 +311,7 @@ final class BackupWorld {
           network: NetworkState(link: NetworkLink.wifi),
         ),
         stagingSpace: space,
+        keeper: keeper,
       ),
       sleep: (_) async {},
     )..attach(progress.add);
