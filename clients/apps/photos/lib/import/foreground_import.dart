@@ -369,6 +369,13 @@ final class ForegroundImport {
   // name.
   Future<void> _pause(_Run run, String? reason) async {
     final name = reason ?? 'waiting';
+    try {
+      // What the files wait for now: a pause before the plan (a landing folder that refuses) is
+      // read from the rows too, or it keeps what an earlier pause found.
+      await _tally(run);
+    } on Object {
+      // The queue cannot be read (closed with its store): the pause goes on with what it had.
+    }
     _set(
       run,
       ImportPhase.paused,

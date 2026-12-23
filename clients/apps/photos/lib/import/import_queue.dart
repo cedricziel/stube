@@ -57,7 +57,11 @@ enum CreateKeyReplacement {
 
   /// The server answered the create 404 (no claim on the blob): nothing was
   /// created, and the server replays that answer for the same key.
-  notFound('not_found');
+  notFound('not_found'),
+
+  /// The server refused the create for the caller's rights (403): nothing was
+  /// created, and the server replays that answer for the same key.
+  refused('refused');
 
   const CreateKeyReplacement(this.code);
 
@@ -1869,21 +1873,43 @@ final class ImportQueue {
 
   /// Holds the [step] (`linking` or `uploading`) of [itemId] for the person's
   /// decision, naming the [reason]; only while the item is still in that step.
+  ///
+  /// With [replacing], the key of that create body is replaced in the same write: the server
+  /// replays what it answered to a key, so a refusal held for the person must not be asked again
+  /// under it.
   Future<PlanWrite> holdStep(
     String itemId, {
     required StepIdentity identity,
     required String step,
     required String reason,
-  }) => _step(
-    itemId,
-    identity: identity,
-    from: [step],
-    change: (row, batch) => ImportItemsCompanion(
-      state: const Value('held'),
-      reason: Value(reason),
-      nextAttemptAt: const Value(null),
-    ),
-  );
+    CreateBody? replacing,
+  }) async {
+    final fresh = replacing == null ? null : await _freshKey(const {});
+    final rename = replacing == CreateBody.rename;
+    return _step(
+      itemId,
+      identity: identity,
+      from: [step],
+      change: (row, batch) => ImportItemsCompanion(
+        state: const Value('held'),
+        reason: Value(reason),
+        nextAttemptAt: const Value(null),
+        createKey: fresh == null || rename
+            ? const Value.absent()
+            : Value(fresh),
+        createKeyRename: fresh == null || !rename
+            ? const Value.absent()
+            : Value(fresh),
+        createParent: fresh == null ? const Value.absent() : const Value(null),
+        keyReplaced: fresh == null
+            ? const Value.absent()
+            : Value(
+                '${rename ? 'create_key_rename' : 'create_key'}:'
+                '${CreateKeyReplacement.refused.code}',
+              ),
+      ),
+    );
+  }
 
   /// Leaves [itemId] out for [reason] (a file the server will not take); only
   /// while the item is still in [step].

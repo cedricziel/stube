@@ -165,6 +165,40 @@ void main() {
     );
   });
 
+  test(
+    'resume_is_back_once_a_retry_ran_into_a_landing_folder_that_stops_it',
+    () async {
+      h.server.failWith = (r) => uploadCreation(r) ? 400 : null;
+      await run();
+      expect(ImportRowSource.of(h.engine).canResume('b1'), isFalse);
+
+      h.server.failWith = null;
+      h.rig.landingFiles.shares['stube:files:folder:0'] = 1;
+      expect(await h.engine.retryAll('b1'), 3);
+      await h.engine.whenIdle();
+
+      expect(h.engine.current('b1')!.phase, ImportPhase.paused);
+      expect(h.engine.current('b1')!.pausedFor, 'folder_shared');
+      expect(
+        ImportRowSource.of(h.engine).canResume('b1'),
+        isTrue,
+        reason: 'the files wait for the folder now, not for the person',
+      );
+    },
+  );
+
+  test('retry_after_a_refused_create_uses_a_new_key', () async {
+    h.rig.files.forbidCreates = true;
+    await run();
+    await settle('held', 'access');
+
+    h.rig.files.forbidCreates = false;
+    expect(await h.engine.retryAll('b1'), 3);
+    await settle('done');
+    final keys = h.rig.files.sent.map((s) => s.key).toList();
+    expect(keys.toSet(), hasLength(keys.length));
+  });
+
   test('resume_is_offered_while_a_file_waits_for_a_sign_in', () async {
     h.server.failWith = (r) => uploadCreation(r) ? 401 : null;
     await run();

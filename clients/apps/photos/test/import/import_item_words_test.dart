@@ -223,6 +223,19 @@ void main() {
       }
     });
 
+    test('a_lost_blob_that_is_sent_again_is_a_wait_until_it_is_held', () {
+      for (final s in ['uploading', 'linking']) {
+        final r = read(s, reason: 'blob_missing');
+        expect(r.status, 'Waiting', reason: s);
+        expect(r.detail, 'The server lost an upload. Sending it again.');
+        expect(r.needsPerson, isFalse, reason: s);
+        expect(r.waits, isTrue, reason: s);
+      }
+      final held = read('held', reason: 'blob_missing');
+      expect(held.status, 'Needs you');
+      expect(held.detail, 'The server lost an upload. Retry to send it again.');
+    });
+
     test('a_wait_the_engine_ends_by_itself_stays_a_wait', () {
       for (final reason in ['network', 'server_busy', 'timed_out']) {
         final r = read('uploading', reason: reason);

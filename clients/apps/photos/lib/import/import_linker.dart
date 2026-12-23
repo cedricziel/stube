@@ -354,7 +354,14 @@ final class _Run {
 
   Future<LinkOutcome> _rejected(UploadFailure failure, OnConflict mode) async {
     if (failure case UploadServerFailure(:final status, :final problemType)) {
-      if (status == 404) return _notFound(mode);
+      // Only the server's own not-found says nothing was created (the blob has no claim, or the
+      // folder is not visible): a 404 of anything in front of it says nothing about the key.
+      if (status == 404 && problemType == _serverNotFound) {
+        return _notFound(mode);
+      }
+      // The server keeps the answer it gave to a key and replays it, a refusal included: the
+      // create that follows a retry, once the right is back, is a new request.
+      if (status == 403) return _refused(mode);
       if (status == 409 && problemType.endsWith(':conflict')) {
         return _retry('in_flight');
       }
@@ -370,6 +377,25 @@ final class _Run {
     return _apply(
       actionFor(failure, attempts: item.attempts, jitter: linker._jitter),
     );
+  }
+
+  static const _serverNotFound = 'urn:stube:problem:not-found';
+
+  // The create was refused for the caller's rights: the item is held for them, and the key of the
+  // body that was refused is replaced so the answer is not replayed once the right is back.
+  Future<LinkOutcome> _refused(OnConflict mode) async {
+    final write = await queue.holdStep(
+      item.id,
+      identity: identity,
+      step: 'linking',
+      reason: 'access',
+      replacing: mode == OnConflict.rename
+          ? CreateBody.rename
+          : CreateBody.fail,
+    );
+    return write == PlanWrite.applied
+        ? const LinkOutcome(LinkResult.held, reason: 'access')
+        : _stale;
   }
 
   // 404 says the parent is not visible or the blob is not claimed, and the

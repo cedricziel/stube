@@ -80,7 +80,9 @@ abstract final class ImportItemWords {
     }
     // On its way. A reason the person has to act on is never a wait, whatever the state.
     final known = ImportReasons.of(reason);
-    if (known != null && !known.byItself) return _needsYou(reason);
+    // A lost blob is sent again by the engine until it is held; only then does it need the person.
+    final resent = reason == 'blob_missing';
+    if (known != null && !known.byItself && !resent) return _needsYou(reason);
     if (notRunning != null) {
       return ImportItemReading('Waiting', detail: notRunning);
     }
@@ -100,11 +102,12 @@ abstract final class ImportItemWords {
     if (reason != null || state == 'waiting_network') {
       return ImportItemReading(
         'Waiting',
-        detail:
-            known?.words ??
-            (reason == null
-                ? 'Waiting for a connection.'
-                : 'Waiting to try again.'),
+        detail: resent
+            ? 'The server lost an upload. Sending it again.'
+            : known?.words ??
+                  (reason == null
+                      ? 'Waiting for a connection.'
+                      : 'Waiting to try again.'),
         waits: true,
       );
     }
