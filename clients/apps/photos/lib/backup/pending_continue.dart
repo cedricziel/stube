@@ -69,5 +69,6 @@ bool isRepreparedSetup(BackupSetup earlier, BackupSetup later) =>
         since: later.since,
         confirmedAt: earlier.confirmedAt,
         continueFolder: later.continueFolder,
+        confirmedAccess: later.confirmedAccess,
       ),
     );

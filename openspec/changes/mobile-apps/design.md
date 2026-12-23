@@ -160,6 +160,8 @@ Concurrency: one engine run at a time per device, guarded by the same kind of fi
 
 Retries: network errors and 5xx retry with exponential backoff (1 s base, factor 2, jitter, cap 15 min) without counting toward the item limit; `Retry-After` on 429 or 503 is honoured. Item-level failures (digest mismatch twice, platform read errors, `payload-too-large`) count attempts; after 3 the item is `failed` with its problem and retried only on the next manual "Retry failed".
 
+A Continue stays `pending` until one clean run, because only a pending run reads the folder's hashes and adopts what is there. The record keeps what the app could read at confirmation; from then on the phone counts as set up (`BackupSetup.isConfirmed`), which is what automatic backup, settings and turning backup off must ask, and "Back up now" runs the continuing run.
+
 ### D7. Policies and scheduling: Android
 
 Policies (settings, per device, defaults in bold): network **Wi-Fi only** / Wi-Fi and cellular for photos / Wi-Fi and cellular for photos and videos; **pause on battery saver**; only while charging (off); include videos (**on**); back up from (**all photos and videos** / from setup date, chosen at onboarding with the count shown). A metered Wi-Fi network counts as cellular; roaming never uploads.

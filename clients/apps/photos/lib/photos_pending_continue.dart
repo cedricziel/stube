@@ -311,11 +311,6 @@ class _PhotosPendingContinueState extends State<PhotosPendingContinue> {
               key: const ValueKey('photos-pending-continue-name'),
               style: text.bodyLarge,
             ),
-            Text(
-              setup.continueFolder!.id,
-              key: const ValueKey('photos-pending-continue-id'),
-              style: text.bodySmall,
-            ),
             SizedBox(height: tokens.space4),
             for (final line in pendingContinueLines(setup.policy, setup.since))
               Text(line),
