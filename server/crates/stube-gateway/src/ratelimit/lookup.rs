@@ -19,7 +19,7 @@ use stube_sdk::{CoreProblem, Principal, Problem, SignatureCheck, TokenVerifier};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::Instant;
 
-use super::{Buckets, IpKey, Limiter, RateLimits, Unauthenticated, limited};
+use super::{Buckets, Charge, IpKey, Limiter, RateLimits, Unauthenticated, limited};
 use crate::auth::VERIFY_TIMEOUT;
 use crate::errors::rejection;
 
@@ -178,7 +178,7 @@ pub(crate) struct Lookup {
     unauthenticated: Unauthenticated,
     credential: Digest,
     /// `None` for a credential accepted lately.
-    charged: Option<Budget>,
+    charged: Option<(Budget, Charge)>,
     _slot: Option<Slot>,
 }
 
@@ -226,8 +226,9 @@ impl Lookup {
     }
 
     fn refund(&self) {
-        if let Some(budget) = self.charged {
-            self.limiter(budget).refund(&self.unauthenticated.ip);
+        if let Some((budget, charge)) = self.charged {
+            self.limiter(budget)
+                .refund(&self.unauthenticated.ip, charge);
         }
     }
 
@@ -298,7 +299,12 @@ impl Unauthenticated {
         self.charged(digest(kind, credential), Proof::Nothing).await
     }
 
-    fn leave(&self, credential: Digest, charged: Option<Budget>, slot: Option<Slot>) -> Lookup {
+    fn leave(
+        &self,
+        credential: Digest,
+        charged: Option<(Budget, Charge)>,
+        slot: Option<Slot>,
+    ) -> Lookup {
         Lookup {
             unauthenticated: self.clone(),
             credential,
@@ -323,14 +329,14 @@ impl Unauthenticated {
             return Err(limited(LOOKUP_WAIT, []));
         }
         let now = Instant::now();
-        let main = limits.ip_unauthenticated.acquire(&self.ip, now);
-        if main.allowed {
-            return Ok(lookup(Some(Budget::Main), Some(slot)));
-        }
-        let reserve = self.limits.reserve(proof).acquire(&self.ip, now);
-        if reserve.allowed {
-            return Ok(lookup(Some(Budget::Reserve(proof)), Some(slot)));
-        }
+        let main = match limits.ip_unauthenticated.charge(&self.ip, now) {
+            Ok(charge) => return Ok(lookup(Some((Budget::Main, charge)), Some(slot))),
+            Err(refused) => refused,
+        };
+        let reserve = match self.limits.reserve(proof).charge(&self.ip, now) {
+            Ok(charge) => return Ok(lookup(Some((Budget::Reserve(proof), charge)), Some(slot))),
+            Err(refused) => refused,
+        };
         Err(limited(
             main.retry_after.min(reserve.retry_after),
             limits.ip_unauthenticated.items(&main),

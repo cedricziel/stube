@@ -135,10 +135,20 @@ struct Decision {
     retry_after: Duration,
 }
 
+/// One key's bucket.
+struct Bucket {
+    /// The theoretical arrival time.
+    tat: Instant,
+    /// The stamp of the last use.
+    stamp: u64,
+    /// The charges that may be refunded and have not drained, in the order they were made:
+    /// the stamp of each and when it will have drained.
+    refundable: Vec<(u64, Instant)>,
+}
+
 /// The keyed buckets of one limiter.
 struct Buckets<K> {
-    /// Each key's theoretical arrival time, with the stamp of its last use.
-    tats: HashMap<K, (Instant, u64)>,
+    tats: HashMap<K, Bucket>,
     /// Keys by use, least recent first; an entry whose stamp is not its key's current
     /// one is stale and skipped.
     order: VecDeque<(K, u64)>,
@@ -151,14 +161,14 @@ struct Buckets<K> {
 impl<K: Hash + Eq + Clone> Buckets<K> {
     /// `key`'s arrival time; a key not held has a full bucket.
     fn tat(&self, key: &K, now: Instant) -> Instant {
-        self.tats.get(key).map_or(now, |(tat, _)| *tat)
+        self.tats.get(key).map_or(now, |bucket| bucket.tat)
     }
 
     /// Drops idle keys once a minute: a key whose arrival time has passed has a full
     /// bucket, so forgetting it changes nothing.
     fn sweep(&mut self, now: Instant) {
         if now.saturating_duration_since(self.swept) >= SWEEP_EVERY {
-            self.tats.retain(|_, (tat, _)| *tat > now);
+            self.tats.retain(|_, bucket| bucket.tat > now);
             self.compact();
             self.swept = now;
         }
@@ -168,7 +178,7 @@ impl<K: Hash + Eq + Clone> Buckets<K> {
     fn compact(&mut self) {
         let tats = &self.tats;
         self.order
-            .retain(|(key, stamp)| tats.get(key).is_some_and(|(_, current)| current == stamp));
+            .retain(|(key, stamp)| tats.get(key).is_some_and(|held| held.stamp == *stamp));
     }
 
     /// Records a request for `key` that moved its arrival time to `tat`; at
@@ -176,8 +186,9 @@ impl<K: Hash + Eq + Clone> Buckets<K> {
     fn take(&mut self, key: &K, tat: Instant, capacity: usize) {
         self.stamp += 1;
         let stamp = self.stamp;
-        if let Some(entry) = self.tats.get_mut(key) {
-            *entry = (tat, stamp);
+        if let Some(bucket) = self.tats.get_mut(key) {
+            bucket.tat = tat;
+            bucket.stamp = stamp;
         } else {
             while self.tats.len() >= capacity {
                 let Some((oldest, used)) = self.order.pop_front() else {
@@ -186,12 +197,17 @@ impl<K: Hash + Eq + Clone> Buckets<K> {
                 if self
                     .tats
                     .get(&oldest)
-                    .is_some_and(|(_, current)| *current == used)
+                    .is_some_and(|held| held.stamp == used)
                 {
                     self.tats.remove(&oldest);
                 }
             }
-            self.tats.insert(key.clone(), (tat, stamp));
+            let bucket = Bucket {
+                tat,
+                stamp,
+                refundable: Vec::new(),
+            };
+            self.tats.insert(key.clone(), bucket);
         }
         self.order.push_back((key.clone(), stamp));
         if self.order.len() > 2 * self.tats.len().max(1024) {
@@ -199,6 +215,10 @@ impl<K: Hash + Eq + Clone> Buckets<K> {
         }
     }
 }
+
+/// A request that [`Limiter::charge`] took and [`Limiter::refund`] may give back.
+#[derive(Clone, Copy)]
+struct Charge(u64);
 
 /// One keyed GCRA limit.
 struct Limiter<K> {
@@ -266,11 +286,48 @@ impl<K: Hash + Eq + Clone> Limiter<K> {
         decision
     }
 
-    /// Gives one request that was [`acquire`](Self::acquire)d back to `key`.
-    fn refund(&self, key: &K) {
-        let mut buckets = self.lock(Instant::now());
-        if let Some((tat, _)) = buckets.tats.get_mut(key) {
-            *tat = tat.checked_sub(self.quota.interval()).unwrap_or(*tat);
+    /// [`acquire`](Self::acquire)s a request that may be refunded.
+    ///
+    /// # Errors
+    ///
+    /// The refusal when the bucket does not allow it.
+    fn charge(&self, key: &K, now: Instant) -> Result<Charge, Decision> {
+        let mut buckets = self.lock(now);
+        let decision = self.decide(buckets.tat(key, now), now);
+        if !decision.allowed {
+            return Err(decision);
+        }
+        buckets.take(key, decision.tat, self.capacity);
+        let stamp = buckets.stamp;
+        if let Some(bucket) = buckets.tats.get_mut(key) {
+            bucket.refundable.retain(|(_, drained)| *drained > now);
+            bucket.refundable.push((stamp, decision.tat));
+        }
+        Ok(Charge(stamp))
+    }
+
+    /// Gives back to `key` what has not drained of `charge`. The charges made after it
+    /// then drain that much earlier, so their own refunds must not count on the old time.
+    fn refund(&self, key: &K, charge: Charge) {
+        let now = Instant::now();
+        let mut buckets = self.lock(now);
+        let Some(bucket) = buckets.tats.get_mut(key) else {
+            return;
+        };
+        let Some(at) = bucket
+            .refundable
+            .iter()
+            .position(|(stamp, _)| *stamp == charge.0)
+        else {
+            return;
+        };
+        let (_, drained) = bucket.refundable.remove(at);
+        let left = drained
+            .saturating_duration_since(now)
+            .min(self.quota.interval());
+        let later = bucket.refundable.iter_mut().skip(at).map(|(_, end)| end);
+        for end in later.chain([&mut bucket.tat]) {
+            *end = end.checked_sub(left).unwrap_or(*end);
         }
     }
 
@@ -1590,6 +1647,97 @@ mod tests {
                 status(&app, "/mcp", bearer("Bearer good")).await,
                 StatusCode::OK
             );
+        }
+    }
+
+    /// Which of the limits.
+    type Pick = fn(&Limits) -> &Limiter<IpKey>;
+
+    /// One address whose checks are charged to the main budget, and one whose checks are
+    /// charged to the reserve; both limits take one request per second.
+    fn budgets() -> [(Unauthenticated, Pick); 2] {
+        let of = |quota| Unauthenticated {
+            limits: limits_with(RateLimitConfig {
+                ip_unauthenticated: quota,
+                ..config(100_000, 100_000, 100_000)
+            }),
+            ip: IpKey::V4(1),
+        };
+        let spent = of(quota(1, 1));
+        spent.take().unwrap();
+        [
+            (of(quota(60, 60)), |limits| &limits.ip_unauthenticated),
+            (spent, |limits| &limits.lookup_reserve),
+        ]
+    }
+
+    /// How long `limiter` needs to drain what `address` still owes.
+    fn owed(address: &Unauthenticated, limiter: Pick) -> Duration {
+        let now = Instant::now();
+        let buckets = limiter(&address.limits.0).buckets.lock().unwrap();
+        buckets.tat(&address.ip, now).saturating_duration_since(now)
+    }
+
+    async fn check(address: &Unauthenticated, credential: &str) -> Lookup {
+        address.lookup("cookie", credential).await.unwrap()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_accepted_check_leaves_a_later_charge_alone() {
+        let who = member(Id::new(), HouseholdId::new(), "app");
+        for (address, limiter) in budgets() {
+            let slow = check(&address, "slow").await;
+            tokio::time::advance(Duration::from_millis(1500)).await;
+            let _later = check(&address, "later").await;
+            slow.accepted(&who);
+            assert_eq!(owed(&address, limiter), Duration::from_secs(1));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_half_drained_charge_gives_back_its_other_half() {
+        let who = member(Id::new(), HouseholdId::new(), "app");
+        for (address, limiter) in budgets() {
+            let half = check(&address, "half").await;
+            tokio::time::advance(Duration::from_millis(500)).await;
+            let _later = check(&address, "later").await;
+            half.accepted(&who);
+            assert_eq!(owed(&address, limiter), Duration::from_secs(1));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_refund_moves_the_open_charges_behind_it() {
+        let who = member(Id::new(), HouseholdId::new(), "app");
+        for (address, limiter) in budgets() {
+            let first = check(&address, "first").await;
+            let second = check(&address, "second").await;
+            first.accepted(&who);
+            // The second charge drains in the first one's place, before the third is made.
+            tokio::time::advance(Duration::from_millis(1500)).await;
+            let _third = check(&address, "third").await;
+            second.accepted(&who);
+            assert_eq!(owed(&address, limiter), Duration::from_secs(1));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn overlapping_accepted_checks_give_back_exactly_their_own_charges() {
+        let who = member(Id::new(), HouseholdId::new(), "app");
+        for (address, limiter) in budgets() {
+            let mut open = Vec::new();
+            for n in 0..lookup::LOOKUPS_IN_FLIGHT {
+                open.push(check(&address, &n.to_string()).await);
+            }
+            open.remove(3).refused();
+            // Last, first, last, ...: no order may matter.
+            while let Some(last) = open.pop() {
+                last.accepted(&who);
+                if !open.is_empty() {
+                    open.remove(0).accepted(&who);
+                }
+            }
+            assert_eq!(owed(&address, limiter), Duration::from_secs(1));
         }
     }
 

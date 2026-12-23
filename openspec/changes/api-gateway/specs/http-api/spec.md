@@ -328,7 +328,7 @@ The server SHALL verify a credential, except a share-link token, that it accepte
 
 #### Scenario: Dead web session beside a valid one
 
-- **WHEN** a browser tab keeps sending requests with an ended web session, more than the limit allows, and another browser at that IP uses a valid web session
+- **WHEN** a browser tab keeps sending requests with an ended web session, more than the limit allows, and another browser at that IP uses a valid web session that the server accepted in the last 10 minutes
 - **THEN** the ended session's requests get 401 and then 429, and the valid session's requests are served
 
 #### Scenario: Flood of bad web session cookies
@@ -362,7 +362,7 @@ The server SHALL look up at most eight personal access tokens, app passwords and
 
 #### Scenario: Browser opens a page with a valid session
 
-- **WHEN** a browser sends several hundred requests at once with a valid web session the server has not seen lately
+- **WHEN** a browser sends several hundred requests at once with a valid web session the server has not seen lately, from an IP that is below the limit
 - **THEN** all of them are served
 
 ### Requirement: Share-link redemption is limited per IP whatever credential it carries
