@@ -589,7 +589,13 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       _reevaluateImports();
       if (failure == null) {
         _bindingFailures = 0;
+        // The server answers again after a failure: a Library that shows its saved copy or its
+        // failure for want of the server looks again; one that shows the server's own answer does
+        // not (it would only scroll and flicker for nothing).
+        if (_bindingFailed) _lookAgainIfCutOff(session);
+        _bindingFailed = false;
       } else {
+        _bindingFailed = true;
         _retryBinding(session, failure);
       }
     }());
@@ -597,6 +603,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
 
   Timer? _bindingRetry;
   int _bindingFailures = 0;
+  bool _bindingFailed = false;
   AccountSession? _bindingFailuresOf;
   int _bindingTurn = 0;
   bool _inBackground = false;
@@ -2533,6 +2540,14 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     // inherited visibility update reaches the retained screen. The return
     // callback advances freshness together with its one refresh request.
     if (!visible) _libraryRequestGeneration++;
+  }
+
+  void _lookAgainIfCutOff(AccountSession session) {
+    final saved = _savedLibrary;
+    if (saved == null || !identical(saved.$1, session) || !saved.$2.needsLook) {
+      return;
+    }
+    _onLibraryReturned(session);
   }
 
   void _onLibraryReturned(AccountSession session) {

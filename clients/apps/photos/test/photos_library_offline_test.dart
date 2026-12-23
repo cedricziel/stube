@@ -307,6 +307,26 @@ void main() {
       expect(find.byType(StubeOfflineBanner), findsNothing);
     });
 
+    testWidgets(
+      'the_library_that_could_not_be_reached_and_has_nothing_saved_looks_again_when_the_server_is_back',
+      (tester) async {
+        await start(tester);
+        home.reachable = false;
+        final saved = Directory(savedPhotos().first);
+        await real(tester, () => saved.delete(recursive: true));
+        await launch(tester, retryEvery: const Duration(milliseconds: 200));
+        expect(find.text("Can't reach your server"), findsOneWidget);
+
+        home.reachable = true;
+        await settleOrFail(
+          tester,
+          done: () => find.byType(StubeMediaTile).evaluate().isNotEmpty,
+          what: 'the library to load once the server answers',
+        );
+        expect(find.text("Can't reach your server"), findsNothing);
+      },
+    );
+
     testWidgets('server_error_is_not_offline', (tester) async {
       await start(tester);
       home.problem = ('internal', 500);
@@ -415,6 +435,47 @@ void main() {
       }
       await library.written;
     }
+
+    test('needs_a_look_only_while_it_shows_what_the_server_could_not_give', () async {
+      final saved = library();
+      expect(saved.needsLook, isFalse);
+      await browse(saved);
+      expect(saved.needsLook, isFalse, reason: 'the server answered');
+
+      home.reachable = false;
+      await saved.listTimelineBuckets();
+      expect(saved.needsLook, isTrue, reason: 'the saved copy is shown');
+
+      home.reachable = true;
+      await saved.listTimelineBuckets();
+      expect(saved.needsLook, isFalse);
+
+      home.problem = ('internal', 500);
+      await expectLater(saved.listTimelineBuckets(), throwsA(isA<Object>()));
+      expect(
+        saved.needsLook,
+        isFalse,
+        reason:
+            'the server answered, with a problem: looking again says the same',
+      );
+      await saved.written;
+    });
+
+    test(
+      'needs_a_look_when_nothing_is_saved_and_the_server_cannot_be_reached',
+      () async {
+        home.reachable = false;
+        final empty = library();
+
+        await expectLater(empty.listTimelineBuckets(), throwsA(isA<Object>()));
+        expect(empty.needsLook, isTrue);
+
+        home.reachable = true;
+        await empty.listTimelineBuckets();
+        expect(empty.needsLook, isFalse);
+        await empty.written;
+      },
+    );
 
     Future<List<String>> offlineMonths() async {
       home.reachable = false;

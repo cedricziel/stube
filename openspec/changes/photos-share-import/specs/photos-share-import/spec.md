@@ -386,6 +386,11 @@ A batch SHALL be bound at confirmation to one server, account and household, and
 - **THEN** the share stays held, and when the network returns while the app is in front the household is asked again and the share is taken, without the person leaving and returning to the app
 - **AND** a server that answers without a token, or not in time, is asked again at growing intervals, a refresh token the server declared dead is not asked again, and nothing is asked while the app is in the background
 
+#### Scenario: The Library after the server is back
+
+- **WHEN** the Library shows its saved copy or cannot reach the server and the app then gets its token from the server again
+- **THEN** the Library looks again without the person tapping Retry or leaving the app (`the_library_looks_again_when_the_server_is_back_without_a_tap`), keeping the list where it is, and a Library that shows the server's own answer is not reloaded (`needs_a_look_only_while_it_shows_what_the_server_could_not_give`)
+
 #### Scenario: A share another engine is copying
 
 - **WHEN** a share is held by the platform and one app engine has begun to copy it while another engine, which found the account's import owned, runs out of waiting
