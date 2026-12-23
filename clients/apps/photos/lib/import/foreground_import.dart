@@ -278,6 +278,11 @@ final class ForegroundImport {
     return run == null ? null : _reading(run);
   }
 
+  /// The reading of every share this engine has taken, ended ones included.
+  List<ImportProgress> readings() => [
+    for (final r in _runs.values) _reading(r),
+  ];
+
   ImportProgress _reading(_Run run) => ImportProgress(
     batchId: run.batchId,
     phase: run.phase,
@@ -973,6 +978,8 @@ final class ForegroundImport {
       try {
         await cancellation.deleteStaging(id);
         _cleanupOwed.remove(id);
+        // Whoever draws the debt (the progress row, the tray) hears that it is gone.
+        if (_runs[id] case final run?) _events.add(_reading(run));
       } on Exception {
         // Still owed; the next call tries again.
       }
