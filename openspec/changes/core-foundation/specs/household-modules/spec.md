@@ -203,6 +203,26 @@ While a purge of a module is queued or running for a household, the server SHALL
 - **WHEN** the purge of `notes` for A has finished and the admin sends `{"enabled": true}`
 - **THEN** the response is `200` with `enabled: true` and `m_notes` holds no rows of A from before the purge
 
+#### Scenario: Purging or turning off again while a purge runs
+
+- **WHEN** the owner sends the purge request again, or `{"enabled": false}`, while a purge of `notes` for A is running
+- **THEN** the server answers without waiting for it: the purge request with `202` and the running purge's job, the `PUT` with `200` and `enabled: false` when the household's choice is already stored as off
+
+#### Scenario: Purging again while the purge is being cancelled
+
+- **WHEN** an admin cancelled the running purge of `notes` for A and the owner sends the purge request before it stopped
+- **THEN** the response is `409` with problem type `urn:stube:problem:conflict` without waiting, and turning `notes` on is still refused
+
+#### Scenario: Turning off stores the choice while a purge is pending
+
+- **WHEN** an admin of A, which made no choice for a module that is off by default, sends `{"enabled": false}` while its purge is pending
+- **THEN** the choice is stored as off, so a later default of on does not turn the module on
+
+#### Scenario: Purging again after the hook went out of reach
+
+- **WHEN** the instance disables a module with a purge hook after its purge was accepted and the owner sends the purge request again
+- **THEN** the response is `409` with problem type `urn:stube:problem:conflict`
+
 #### Scenario: Member denied while a purge is pending
 
 - **WHEN** a `member` of household A sends `{"enabled": true}` for `notes` while its purge is pending

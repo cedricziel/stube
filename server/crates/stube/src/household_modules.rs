@@ -7,6 +7,7 @@
 //! `dev.stube.core.module.enabled` or `.disabled` in the same transaction, only when the
 //! effective value actually changed.
 
+use crate::household_jobs::problem_response;
 use std::sync::{Arc, OnceLock};
 
 use axum::Extension;
@@ -27,6 +28,7 @@ use stube_sdk::openapi::openapi::request_body::RequestBody;
 use stube_sdk::openapi::openapi::response::Response;
 use stube_sdk::openapi::openapi::schema::{ObjectBuilder, Schema, Type};
 use stube_sdk::openapi::openapi::{Components, Content, Ref, Required};
+use stube_sdk::scope::HouseholdTx;
 use stube_sdk::surface::ClientSurface;
 use stube_sdk::{
     Contributions, CoreProblem, EventType, GlobalId, HouseholdId, Manifest, ModuleCtx, ModuleError,
@@ -243,7 +245,7 @@ pub async fn list(
 /// # Errors
 ///
 /// `forbidden` without `core/household#manage`, `not-found` for a module the instance does
-/// not have, `not-ready` before the core started, `validation` for a malformed body, and
+/// not have, `conflict` when turning on a module whose data is being purged, `not-ready` before the core started, `validation` for a malformed body, and
 /// `internal` when the store, the database or the event outbox fails.
 pub async fn toggle(
     ctx: &ModuleCtx,
@@ -273,6 +275,21 @@ pub async fn toggle(
         .iter()
         .find(|module| module.id == id)
         .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+    if request.enabled {
+        // Asked before the lock too: a running purge holds it until it is done.
+        refuse_enable_during_purge(api, &mut tx, id).await?;
+        api.store.lock(&mut tx, id).await?;
+        refuse_enable_during_purge(api, &mut tx, id).await?;
+    } else if crate::module_purge::pending_purge(&mut tx, id)
+        .await?
+        .is_some()
+        && api.store.choice(&mut tx, id).await? == Some(false)
+    {
+        // Already stored as off, and the purge holds the lock: nothing to write or wait for.
+        tx.commit().await?;
+        let effective = api.store.is_enabled(scope.household(), id).await?;
+        return Ok(module.item(effective));
+    }
     // `set` locks the (household, module) pair, writes the choice and reports whether the
     // effective value moved; only then does the change deserve an event.
     let changed = api
@@ -296,6 +313,34 @@ pub async fn toggle(
     api.store.commit(tx).await?;
     let effective = api.store.is_enabled(scope.household(), id).await?;
     Ok(module.item(effective))
+}
+
+/// Refuses to turn `module` on while a purge of its data is queued or running, so the
+/// purge cannot delete what is written afterwards (design D14).
+async fn refuse_enable_during_purge(
+    api: &Api,
+    tx: &mut HouseholdTx,
+    module: &str,
+) -> Result<(), Problem> {
+    if crate::module_purge::pending_purge(tx, module)
+        .await?
+        .is_none()
+    {
+        return Ok(());
+    }
+    if household_choice(api, tx, module).await? {
+        // Already on as far as the household goes: this turns nothing on.
+        return Ok(());
+    }
+    Err(Problem::core(CoreProblem::Conflict)
+        .with_detail("the module's data is being purged; turn it on once that finished"))
+}
+
+/// The household's own value of `module`, whatever the instance says.
+async fn household_choice(api: &Api, tx: &mut HouseholdTx, module: &str) -> Result<bool, Problem> {
+    let availability = api.store.availability(module)?;
+    let choice = api.store.choice(tx, module).await?;
+    Ok(availability.household_choice(choice))
 }
 
 /// `core/household:<uuid>`, the subject of the module events.
@@ -387,6 +432,11 @@ pub fn routes(handle: &ApiHandle) -> Vec<RouteSpec> {
         .response(
             "200",
             described("The module as the household now sees it", "ModuleItem"),
+        )
+        .response("404", problem_response("No such module"))
+        .response(
+            "409",
+            problem_response("The module's data is being purged, so it cannot be turned on"),
         )
         .build();
     let components = components();

@@ -10580,6 +10580,26 @@
             },
             "description": "Missing scope or permission"
           },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such module"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The module's data is being purged, so it cannot be turned on"
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -10685,7 +10705,7 @@
                 }
               }
             },
-            "description": "The household has not turned the module off, or its purge hook cannot run"
+            "description": "The household has not turned the module off, its purge hook cannot run, or its purge is being cancelled"
           },
           "422": {
             "content": {
