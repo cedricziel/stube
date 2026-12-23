@@ -1,0 +1,325 @@
+import XCTest
+
+
+final class ShareStagerTests: XCTestCase {
+  var group: URL!
+
+  override func setUpWithError() throws {
+    group = try makeGroup()
+    addTeardownBlock { try? FileManager.default.removeItem(at: self.group) }
+  }
+
+  func stager(
+    now: @escaping () -> Date = { noon }, free: Int64? = 100 << 30,
+    renamer: ((URL, URL) throws -> Void)? = nil
+  ) -> ShareStager {
+    var s = ShareStager(group: group)
+    s.now = now
+    s.freeSpace = { _ in free }
+    s.freeSpaceFloor = 1 << 30
+    if let renamer { s.renamer = renamer }
+    return s
+  }
+
+  func plan(_ providers: [SharedProvider]) -> ItemPlanner.Plan { ItemPlanner.plan(providers) }
+
+  // MARK: activation and types
+
+  func test_activation_rule_is_not_truepredicate() throws {
+    let plist = URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent().deletingLastPathComponent()
+      .appendingPathComponent("ShareExtension/Info.plist")
+    let info = try XCTUnwrap(
+      PropertyListSerialization.propertyList(from: Data(contentsOf: plist), format: nil)
+        as? [String: Any])
+    let extensionInfo = try XCTUnwrap(info["NSExtension"] as? [String: Any])
+    let attributes = try XCTUnwrap(extensionInfo["NSExtensionAttributes"] as? [String: Any])
+    let rule = try XCTUnwrap(attributes["NSExtensionActivationRule"])
+    XCTAssertTrue(rule is [String: Any], "a dictionary rule, never the string TRUEPREDICATE")
+    XCTAssertFalse(String(describing: rule).contains("TRUEPREDICATE"))
+  }
+
+  func test_unsupported_provider_is_left_out() {
+    let document = StubProvider(types: ["com.adobe.pdf"], name: "Report.pdf")
+    let link = StubProvider(types: ["public.url"], name: nil)
+    let photo = StubProvider(types: ["public.jpeg"], name: "beach")
+    let planned = plan([document, photo, link])
+    XCTAssertEqual(planned.items.map(\.displayName), ["beach.jpeg"])
+    XCTAssertEqual(planned.notMedia, ["Report.pdf", "Unnamed item"])
+    XCTAssertEqual(document.loads + link.loads + photo.loads, 0, "planning loads nothing")
+  }
+
+  func test_the_providers_own_best_type_is_chosen_not_a_conversion() {
+    let heic = StubProvider(types: ["public.heic", "public.jpeg"], name: "IMG_1")
+    let planned = plan([heic])
+    XCTAssertEqual(planned.items.first?.typeIdentifier, "public.heic")
+    XCTAssertEqual(planned.items.first?.displayName, "IMG_1.heic")
+    XCTAssertEqual(planned.items.first?.mediaType, "image/heic")
+  }
+
+  func test_more_than_a_hundred_items_are_counted_and_not_staged() {
+    let providers = (0..<103).map { StubProvider(name: "p\($0)") }
+    let planned = plan(providers)
+    XCTAssertEqual(planned.items.count, 100)
+    XCTAssertEqual(planned.overCap, 3)
+  }
+
+  // MARK: copying
+
+  func test_heic_is_copied_without_conversion() async throws {
+    let heic = StubProvider(types: ["public.heic"], name: "IMG_7", bytes: 3 * 1024 * 1024 + 17)
+    heic.fill = 0xC3
+    let batch = try await stager().stage(plan([heic]))
+    let file = batch.directory.appendingPathComponent(try XCTUnwrap(batch.files.first).id)
+    let copied = try Data(contentsOf: file)
+    XCTAssertEqual(copied.count, 3 * 1024 * 1024 + 17)
+    XCTAssertTrue(copied.allSatisfy { $0 == 0xC3 }, "the bytes are the sender's, untouched")
+    XCTAssertEqual(batch.files.first?.size, Int64(copied.count))
+    XCTAssertEqual(batch.files.first?.mediaType, "image/heic")
+  }
+
+  func test_copy_peak_memory_does_not_grow_with_file_size() async throws {
+    var peaks: [Int64] = []
+    for megabytes in [1, 256] {
+      let before = residentBytes()
+      let provider = StubProvider(types: ["public.mpeg-4"], name: "clip", bytes: megabytes << 20)
+      var highest = before
+      let batch = try await stager().stage(plan([provider])) { _, _ in
+        highest = max(highest, self.residentBytes())
+        return true
+      }
+      stager().discard(batch)
+      peaks.append(highest - before)
+    }
+    XCTAssertLessThan(peaks[1], 32 << 20, "256 MiB copied with a small, fixed footprint")
+    XCTAssertLessThan(peaks[1] - peaks[0], 24 << 20, "and not one that grows with the size")
+  }
+
+  func test_the_directory_names_are_the_apps_own() {
+    XCTAssertEqual(StagingKey.of("https://home.example"), "b155cac20653562c08a47864fb7ba742")
+    XCTAssertEqual(StagingKey.of("ada"), "fdee430d40bd57deeac186cd9790033d")
+  }
+
+  func test_the_copier_never_holds_more_than_one_chunk() throws {
+    let source = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try Data(repeating: 1, count: 1_000_000).write(to: source)
+    let target = group.appendingPathComponent("out")
+    var steps = 0
+    let written = try ChunkedCopier(chunkSize: 64 * 1024).copy(from: source, to: target) { _ in
+      steps += 1
+      return true
+    }
+    XCTAssertEqual(written, 1_000_000)
+    XCTAssertEqual(steps, 16, "ceil(1,000,000 / 65,536) pieces")
+  }
+
+  func test_a_cancelled_copy_leaves_nothing() async throws {
+    let provider = StubProvider(types: ["public.mpeg-4"], name: "clip", bytes: 8 << 20)
+    do {
+      _ = try await stager().stage(plan([provider])) { _, _ in false }
+      XCTFail("a cancelled copy must throw")
+    } catch ChunkedCopier.Failure.cancelled {
+    }
+    let pending = group.appendingPathComponent("share-inbox/pending")
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: pending.path), [])
+  }
+
+  func test_an_unreadable_item_is_left_out_and_the_others_stay() async throws {
+    let bad = StubProvider(name: "gone")
+    bad.failure = CocoaError(.fileReadNoSuchFile)
+    let good = StubProvider(name: "ok")
+    let batch = try await stager().stage(plan([bad, good]))
+    XCTAssertEqual(batch.files.map(\.displayName), ["ok.jpeg"])
+    XCTAssertEqual(batch.leftOut.couldNotRead, ["gone.jpeg"])
+  }
+
+  func test_an_item_with_no_room_is_left_out_by_name() async throws {
+    let big = StubProvider(name: "big", bytes: 2 << 20)
+    let batch = try await stager(free: (1 << 30) + (1 << 20)).stage(plan([big]))
+    XCTAssertTrue(batch.files.isEmpty)
+    XCTAssertEqual(batch.leftOut.noSpace, ["big.jpeg"])
+  }
+
+  func test_live_photo_parts_are_plain_items() async throws {
+    // Without the device spike (task 5.1) a Live Photo is whatever the sender hands over: two
+    // providers, a still and a movie, are two files. Nothing here claims to know it was one photo.
+    let still = StubProvider(types: ["public.heic"], name: "IMG_5")
+    let motion = StubProvider(types: ["com.apple.quicktime-movie"], name: "IMG_5")
+    let batch = try await stager().stage(plan([still, motion]))
+    XCTAssertEqual(batch.files.count, 2)
+    XCTAssertEqual(Set(batch.files.map(\.id)).count, 2)
+  }
+
+  // MARK: lease
+
+  func test_the_lease_is_renewed_while_a_long_copy_goes_on() async throws {
+    var clock = noon
+    let provider = StubProvider(types: ["public.mpeg-4"], name: "long", bytes: 4 << 20)
+    var seen: [String] = []
+    let s = stager(now: { clock })
+    let batch = try await s.stage(plan([provider])) { _, _ in
+      clock = clock.addingTimeInterval(6)
+      let lease = try? String(contentsOf: self.leasePath(self.group))
+      if let lease, seen.last != lease { seen.append(lease) }
+      return true
+    }
+    XCTAssertGreaterThan(seen.count, 1, "the lease moved on while bytes were still being copied")
+    XCTAssertTrue(FileManager.default.fileExists(atPath: batch.directory.appendingPathComponent("lease").path))
+  }
+
+  func leasePath(_ group: URL) -> URL {
+    let pending = group.appendingPathComponent("share-inbox/pending")
+    let id = try! FileManager.default.contentsOfDirectory(atPath: pending.path).first!
+    return pending.appendingPathComponent(id).appendingPathComponent("lease")
+  }
+
+  // MARK: commit
+
+  func test_the_manifest_is_unconfirmed_until_the_person_confirms() async throws {
+    let batch = try await stager().stage(plan([StubProvider()]))
+    // What a killed extension leaves: copies and a lease, no manifest, nothing the app takes.
+    XCTAssertFalse(
+      FileManager.default.fileExists(atPath: batch.directory.appendingPathComponent("manifest.json").path))
+    XCTAssertTrue(FileManager.default.fileExists(atPath: batch.directory.appendingPathComponent("lease").path))
+    let account = account()
+    let under = group.appendingPathComponent(
+      "share-inbox/\(StagingKey.of(account.server))/\(StagingKey.of(account.account))")
+    XCTAssertFalse(FileManager.default.fileExists(atPath: under.path))
+  }
+
+  func test_unconfirmed_manifest_is_never_picked_up() async throws {
+    // The moment a killed extension would leave behind: the batch is already in its account's
+    // folder with an `unconfirmed` manifest, and the commit (the confirmed manifest) has not
+    // happened. Looked at from where the app looks, there is nothing to take.
+    var moments: [(confirmed: Int, phases: [String])] = []
+    var moves = 0
+    let s = stager(renamer: { from, to in
+      moves += 1
+      if moves == 3 {
+        let all = try self.manifests(in: self.group)
+        moments.append((all.filter { $0["phase"] as? String == "confirmed" }.count,
+                        all.compactMap { $0["phase"] as? String }))
+      }
+      try ShareStager.systemRename(from, to)
+    })
+    let batch = try await s.stage(plan([StubProvider()]))
+    _ = try s.commit(
+      batch, account: account(), generation: 4, choices: ConfirmedChoices(albumId: nil),
+      reread: { usable() })
+    XCTAssertEqual(moments.count, 1)
+    XCTAssertEqual(moments[0].confirmed, 0)
+    XCTAssertEqual(moments[0].phases, ["unconfirmed"])
+  }
+
+  func test_manifest_is_written_by_atomic_rename() async throws {
+    var renames: [(String, String, Bool, Bool)] = []
+    let s = stager(renamer: { from, to in
+      if to.lastPathComponent == "manifest.json" {
+        let whole = (try? JSONSerialization.jsonObject(with: Data(contentsOf: from))) != nil
+        renames.append(
+          (from.lastPathComponent, to.lastPathComponent, whole,
+            FileManager.default.fileExists(atPath: to.path)))
+      }
+      try ShareStager.systemRename(from, to)
+    })
+    let batch = try await s.stage(plan([StubProvider()]))
+    _ = try s.commit(
+      batch, account: account(), generation: 4, choices: ConfirmedChoices(albumId: nil),
+      reread: { usable() })
+    XCTAssertEqual(renames.count, 2, "the unconfirmed and the confirmed manifest")
+    XCTAssertTrue(renames.allSatisfy { $0.0 == "manifest.json.tmp" && $0.2 }, "whole before the rename")
+    XCTAssertEqual(renames.map(\.3), [false, true], "the confirmed one replaces the earlier one")
+  }
+
+  func test_a_confirmed_batch_is_where_the_app_looks_and_holds_no_lease() async throws {
+    let batch = try await stager().stage(plan([StubProvider(), StubProvider(name: "two")]))
+    let manifest = try stager().commit(
+      batch, account: account(), generation: 4,
+      choices: ConfirmedChoices(albumId: "stube:photos:album:00000000-0000-4000-8000-000000000001"),
+      reread: { usable() })
+    XCTAssertEqual(manifest.phase, .confirmed)
+    let found = try confirmedManifests(in: group)
+    XCTAssertEqual(found.count, 1)
+    let json = found[0]
+    XCTAssertEqual(json["batch_id"] as? String, batch.id)
+    XCTAssertEqual(json["household_id"] as? String, "h1")
+    XCTAssertEqual(json["sign_in"] as? String, "s1")
+    XCTAssertEqual((json["items"] as? [Any])?.count, 2)
+    let choices = json["choices"] as? [String: Any]
+    XCTAssertEqual(choices?["role"] as? String, "owner")
+    XCTAssertTrue(choices?["ack"] is NSNull, "the extension never records an audience acknowledgement")
+    XCTAssertEqual(choices?["cellular"] as? Bool, false)
+    let directory = group.appendingPathComponent(
+      "share-inbox/\(StagingKey.of("https://home.example"))/\(StagingKey.of("ada"))/\(batch.id)")
+    XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("lease").path))
+    XCTAssertFalse(FileManager.default.fileExists(atPath: batch.directory.path), "moved, not copied")
+  }
+
+  func test_changed_snapshot_generation_at_confirm_writes_no_confirmed_manifest_and_deletes_the_unconfirmed_staged_bytes()
+    async throws
+  {
+    let batch = try await stager().stage(plan([StubProvider(bytes: 4096)]))
+    XCTAssertThrowsError(
+      try stager().commit(
+        batch, account: account(), generation: 4, choices: ConfirmedChoices(albumId: nil),
+        reread: { usable(generation: 5) })
+    ) { XCTAssertEqual($0 as? CommitFailure, .snapshotChanged) }
+    XCTAssertEqual(try confirmedManifests(in: group).count, 0)
+    XCTAssertEqual(try regularFiles(in: group.appendingPathComponent("share-inbox")).count, 0)
+  }
+
+  func test_a_sign_in_that_changed_is_a_changed_snapshot() async throws {
+    let batch = try await stager().stage(plan([StubProvider()]))
+    XCTAssertThrowsError(
+      try stager().commit(
+        batch, account: account(), generation: 4, choices: ConfirmedChoices(albumId: nil),
+        reread: { usable(accounts: [account(signIn: "s2")]) }))
+    XCTAssertEqual(try confirmedManifests(in: group).count, 0)
+  }
+
+  func test_a_manifest_made_for_the_golden_fixture_is_byte_identical() throws {
+    let manifest = StagedManifest(
+      batchId: "11111111-2222-4333-8444-555555555555", server: "https://home.example",
+      account: "ada", phase: .confirmed,
+      createdAt: Date(timeIntervalSince1970: 1_798_027_200),
+      confirmedAt: Date(timeIntervalSince1970: 1_798_027_260), householdId: "h1", signIn: "s1",
+      choices: ConfirmedChoices(albumId: nil),
+      items: [StagedFile(id: "i0", displayName: "IMG_1.heic", mediaType: "image/heic", size: 1024)])
+    let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .appendingPathComponent("Fixtures/confirmed-manifest.json")
+    let expected = try String(contentsOf: fixture).trimmingCharacters(in: .whitespacesAndNewlines)
+    XCTAssertEqual(String(data: try manifest.json(), encoding: .utf8), expected)
+  }
+
+  // MARK: helpers
+
+  func manifests(in group: URL) throws -> [[String: Any]] {
+    try regularFiles(in: group.appendingPathComponent("share-inbox")).compactMap { url in
+      guard url.lastPathComponent == "manifest.json" else { return nil }
+      return try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
+    }
+  }
+
+  func confirmedManifests(in group: URL) throws -> [[String: Any]] {
+    try manifests(in: group).filter { $0["phase"] as? String == "confirmed" }
+  }
+
+  func regularFiles(in root: URL) throws -> [URL] {
+    guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey])
+    else { return [] }
+    return walker.compactMap { $0 as? URL }.filter {
+      (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+    }
+  }
+
+  func residentBytes() -> Int64 {
+    var info = mach_task_basic_info()
+    var count = mach_msg_type_number_t(MemoryLayout<mach_task_basic_info>.size / MemoryLayout<natural_t>.size)
+    let result = withUnsafeMutablePointer(to: &info) {
+      $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+        task_info(mach_task_self_, task_flavor_t(MACH_TASK_BASIC_INFO), $0, &count)
+      }
+    }
+    return result == KERN_SUCCESS ? Int64(info.resident_size) : 0
+  }
+}
