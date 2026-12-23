@@ -180,6 +180,7 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
     _thumbnails = PhotosLibraryThumbnailLoader(
       accountKey: widget.accountKey,
       retryAfterCap: photosSearchRetryAfterCap,
+      automaticReloadLimit: null,
       fetch:
           ({
             required assetId,
@@ -197,6 +198,7 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
       accountKey: widget.accountKey,
       maxInFlight: 1,
       retryAfterCap: photosSearchRetryAfterCap,
+      automaticReloadLimit: null,
       fetch:
           ({
             required assetId,
