@@ -6,6 +6,7 @@ import 'package:stube_core/stube_core.dart';
 import 'backup_enrollment.dart';
 import 'backup_ledger.dart';
 import 'backup_policy.dart';
+import 'backup_problem.dart';
 import 'backup_registration.dart';
 import 'continue_completion.dart';
 import 'existing_device_folders.dart';
@@ -607,7 +608,13 @@ final class ContinuedRun {
 bool _unanswered(Exception error) =>
     error is http.ClientException ||
     error is TimeoutException ||
-    error is StubeProblem && error.type == sessionRefreshUnavailable.type;
+    error is StubeProblem &&
+        (error.type == sessionRefreshUnavailable.type ||
+            isServerAway(
+              status: error.status,
+              problemType: error.type,
+              retryAfter: error.retryAfter,
+            ));
 
 /// [asking] unless [cancel] completes first: then [BackupRunRefused] with [BackupRunRefusal.cancelled]
 /// and the answer, whenever it comes, is dropped.
