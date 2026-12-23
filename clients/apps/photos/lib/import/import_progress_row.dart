@@ -178,6 +178,8 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
       a.phase == b.phase &&
       a.settled == b.settled &&
       a.leftOut == b.leftOut &&
+      a.bytesDone == b.bytesDone &&
+      a.bytesTotal == b.bytesTotal &&
       a.pausedFor == b.pausedFor;
 
   @override
@@ -249,8 +251,8 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
             container: true,
             child: StubeProgressRow(
               label: status,
-              done: p.settled,
-              total: p.total,
+              done: p.bytesTotal > 0 ? p.bytesDone : p.settled,
+              total: p.bytesTotal > 0 ? p.bytesTotal : p.total,
               detail: detail,
             ),
           ),

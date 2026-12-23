@@ -121,6 +121,11 @@ class ResumableUploader {
   /// or an [UploadFailure]; a failure keeps what was saved.
   /// A hash or size out of range is [UploadFailureKind.invalidInput], before any request.
   ///
+  /// [onProgress] hears every offset the server confirmed, as an upload moves forward and not
+  /// more than once for an offset: the one a `HEAD` reports and the one after each append,
+  /// the size at the end. It is not called for an upload the server already held. A throw of
+  /// it is ignored.
+  ///
   /// A [presence] answer that covers [blake3] stands in for the check, so no check is sent:
   /// a hash it holds ends the call as [UploadAlreadyPresent], one it does not goes on to
   /// the upload. How long such an answer can be trusted is the caller's decision; an answer
@@ -151,13 +156,22 @@ class ResumableUploader {
     required UploadSource source,
     Future<void>? cancel,
     PresenceChecked? presence,
+    void Function(int bytes)? onProgress,
   }) async {
     if (!isValidUploadInput(blake3, size)) {
       return const UploadFailed(UploadFailureKind.invalidInput);
     }
     final caller = CancelSignal(cancel);
     try {
-      return await _run(itemKey, blake3, size, source, caller, presence);
+      return await _run(
+        itemKey,
+        blake3,
+        size,
+        source,
+        caller,
+        presence,
+        onProgress,
+      );
     } on UploadStop catch (stop) {
       // What a retry could not use is forgotten: the upload is gone, the server stored
       // other content, or the server would never take this size.
@@ -252,6 +266,7 @@ class ResumableUploader {
     UploadSource source,
     CancelSignal cancel,
     PresenceChecked? presence,
+    void Function(int bytes)? onProgress,
   ) async {
     // Lets a cancellation that is already complete be seen before the first request.
     await Future<void>.microtask(() {});
@@ -280,6 +295,7 @@ class ResumableUploader {
       source,
       cancel,
       trustCreate: state == null,
+      onProgress: onProgress,
     );
     call.state = state ?? await _begin(call);
     while (true) {
@@ -369,6 +385,7 @@ class ResumableUploader {
       // no limit, so it is verified as a completion before anything else.
       if (parseUploadComplete(answer.headers['upload-complete']) == true) {
         final completion = verifyReplayedCompletion(answer, call.blake3, size);
+        call.report(size);
         return UploadCompleted(
           completion,
           stateCleanupFailed: !await _clear(call.itemKey, call.cancel),
@@ -391,6 +408,7 @@ class ResumableUploader {
       call.limits = verifyHeadLimits(answer, size) ?? call.limits;
     }
     call.progress.seen(offset);
+    call.report(offset);
     while (true) {
       final length = min(_chunk(call.limits), size - offset);
       final last = offset + length == size;
@@ -411,6 +429,7 @@ class ResumableUploader {
       );
       if (last) {
         final completion = verifyCompleted(response, call.blake3, size);
+        call.report(size);
         return UploadCompleted(
           completion,
           stateCleanupFailed: !await _clear(call.itemKey, call.cancel),
@@ -418,6 +437,7 @@ class ResumableUploader {
       }
       offset = verifyAppended(response, offset + length);
       call.progress.seen(offset);
+      call.report(offset);
     }
   }
 
@@ -781,6 +801,7 @@ final class _Call {
     this.source,
     this.cancel, {
     required this.trustCreate,
+    this.onProgress,
   });
 
   final String itemKey;
@@ -796,6 +817,21 @@ final class _Call {
   var limits = (min: null as int?, max: null as int?);
   var restarted = false;
   final progress = _Progress();
+
+  final void Function(int bytes)? onProgress;
+  var _reported = 0;
+
+  /// Tells the caller [offset] when the server has confirmed more than it was told. What the
+  /// callback does, a throw included, never reaches the upload.
+  void report(int offset) {
+    if (offset <= _reported) return;
+    _reported = offset;
+    try {
+      onProgress?.call(offset);
+    } on Object {
+      // A screen that is gone must not fail an upload.
+    }
+  }
 
   /// Starts over under the new [fresh] state, once per call.
   void restart(UploadState fresh) {

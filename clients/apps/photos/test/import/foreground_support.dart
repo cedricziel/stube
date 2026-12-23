@@ -32,6 +32,7 @@ final class ClaimingUploads implements BlobUploads {
     required int size,
     required UploadSource source,
     Future<void>? cancel,
+    void Function(int bytes)? onProgress,
   }) async {
     final result = await inner.upload(
       itemKey: itemKey,
@@ -39,6 +40,7 @@ final class ClaimingUploads implements BlobUploads {
       size: size,
       source: source,
       cancel: cancel,
+      onProgress: onProgress,
     );
     if (result is UploadCompleted || result is UploadAlreadyPresent) {
       onStored(blake3);

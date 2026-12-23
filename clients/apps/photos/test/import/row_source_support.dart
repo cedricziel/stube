@@ -63,6 +63,8 @@ ImportProgress at(
   int total = 3,
   int settled = 0,
   int leftOut = 0,
+  int bytesDone = 0,
+  int bytesTotal = 0,
   String? pausedFor,
   String batch = 'b1',
 }) => ImportProgress(
@@ -71,6 +73,8 @@ ImportProgress at(
   total: total,
   settled: settled,
   leftOut: leftOut,
+  bytesDone: bytesDone,
+  bytesTotal: bytesTotal,
   pausedFor: pausedFor,
 );
 

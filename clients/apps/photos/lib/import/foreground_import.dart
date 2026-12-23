@@ -52,6 +52,8 @@ final class ImportProgress {
     required this.total,
     required this.settled,
     this.leftOut = 0,
+    this.bytesDone = 0,
+    this.bytesTotal = 0,
     this.pausedFor,
   });
 
@@ -72,6 +74,14 @@ final class ImportProgress {
   /// in the library, or one the share did not keep): `settled - leftOut` files
   /// were uploaded and linked.
   final int leftOut;
+
+  /// How many bytes of the share are up: the bytes of the finished files and of the files
+  /// whose upload is done, plus what the server has confirmed of the upload that runs. It
+  /// never goes down during a run.
+  final int bytesDone;
+
+  /// The bytes of every file of the share; 0 while no file has a size.
+  final int bytesTotal;
 
   /// The engine's own reason when [phase] is [ImportPhase.paused] (an item's
   /// hold or wait reason, or a send block of the queue such as `offline`).
@@ -114,6 +124,11 @@ class _Run {
   int settled;
   int leftOut;
   String? pausedFor;
+
+  // What of each item's bytes is up, by item id: whole once it is uploaded or settled, the
+  // server's confirmed offset while its upload runs. Only ever raised.
+  final Map<String, int> sent = {};
+  int bytesTotal = 0;
 
   // The first reason a step of this pass gave for leaving an item as it was.
   String? note;
@@ -269,6 +284,8 @@ final class ForegroundImport {
     total: run.total,
     settled: run.settled,
     leftOut: run.leftOut,
+    bytesDone: run.sent.values.fold(0, (a, b) => a + b),
+    bytesTotal: run.bytesTotal,
     pausedFor: run.phase == ImportPhase.paused ? run.pausedFor : null,
   );
 
@@ -752,6 +769,7 @@ final class ForegroundImport {
           if (out.step == UploadStep.uploaded ||
               out.step == UploadStep.alreadyPresent) {
             state = 'linking';
+            _raise(run, item.id, item.size);
           }
         }
         if (state == 'linking') {
@@ -844,7 +862,15 @@ final class ForegroundImport {
       }
     });
     return uploader
-        .upload(itemId, cancel: Future.any([signal, lost.future]))
+        .upload(
+          itemId,
+          cancel: Future.any([signal, lost.future]),
+          onProgress: (bytes) {
+            if (run.phase == ImportPhase.cancelled) return;
+            _raise(run, itemId, bytes);
+            _events.add(_reading(run));
+          },
+        )
         .whenComplete(watch.cancel);
   }
 
@@ -885,7 +911,15 @@ final class ForegroundImport {
       rows.where((r) => settledStates.contains(r.state)).length,
     );
     run.leftOut = max(run.leftOut, rows.where(isLeftOut).length);
+    run.bytesTotal = rows.fold(0, (a, r) => a + r.size);
+    for (final r in rows.where((r) => settledStates.contains(r.state))) {
+      _raise(run, r.id, r.size);
+    }
     if (run.phase != ImportPhase.cancelled) _events.add(_reading(run));
+  }
+
+  void _raise(_Run run, String itemId, int bytes) {
+    if (bytes > (run.sent[itemId] ?? 0)) run.sent[itemId] = bytes;
   }
 
   /// The person cancelled [batchId] from its progress row: what runs stops, the

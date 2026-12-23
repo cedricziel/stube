@@ -327,6 +327,11 @@ After confirmation the batch SHALL be written to a durable per-account queue bef
 - **WHEN** the person opens the queue
 - **THEN** every item shows its state and reason, a held or failed item offers retry and discard, and a finished item can be checked against the library by hash
 
+#### Scenario: A large file moves the bar while it uploads
+
+- **WHEN** one large file of a share is uploading
+- **THEN** the bar and its percentage follow the bytes the server has confirmed (`the_bar_follows_the_bytes_of_the_upload_that_runs`), so a single 200 MiB file does not sit at 0% until it is done; the line under the bar still counts files ("0 of 1 added"), no byte count or file name is shown, and the bar never goes back during a run, also when an upload resumes from the server's offset
+
 ### Requirement: A manual share follows the network policy
 
 A share SHALL upload only on a network the person's policy allows, which by default is Wi-Fi only, with a metered Wi-Fi network counted as cellular and roaming never uploading. On a network that is not allowed the sheet SHALL show the batch's total size and offer a per-share opt-in to mobile data. A global opt-in SHALL set the default and the per-share choice SHALL override it.
