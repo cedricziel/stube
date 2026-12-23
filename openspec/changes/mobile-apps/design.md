@@ -162,7 +162,7 @@ Retries: network errors and 5xx retry with exponential backoff (1 s base, factor
 
 ### D7. Policies and scheduling: Android
 
-Policies (settings, per device, defaults in bold): network **Wi-Fi only** / Wi-Fi and cellular for photos / Wi-Fi and cellular for photos and videos; **pause on battery saver**; only while charging (off); include videos (**on**); back up from (all time / **from setup date**, chosen at onboarding with the count shown). A metered Wi-Fi network counts as cellular; roaming never uploads.
+Policies (settings, per device, defaults in bold): network **Wi-Fi only** / Wi-Fi and cellular for photos / Wi-Fi and cellular for photos and videos; **pause on battery saver**; only while charging (off); include videos (**on**); back up from (**all photos and videos** / from setup date, chosen at onboarding with the count shown). A metered Wi-Fi network counts as cellular; roaming never uploads.
 
 - Periodic: WorkManager `PeriodicWorkRequest` every 60 minutes (minimum 15) with constraints from the policy (`NetworkType.UNMETERED` or `CONNECTED`, `requiresBatteryNotLow`, `requiresCharging`), exponential backoff.
 - New media: a WorkManager content-URI trigger on `MediaStore.Images.Media.EXTERNAL_CONTENT_URI` and `Video` (`addContentUriTrigger`, 30 s update delay) enqueues a one-time run.

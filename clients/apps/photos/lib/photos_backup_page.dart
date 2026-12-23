@@ -6,6 +6,7 @@ import 'package:stube_ui/stube_ui.dart';
 import 'backup/backup_enrollment.dart';
 import 'backup/backup_ledger.dart';
 import 'backup/backup_run_start.dart';
+import 'backup/backup_start.dart';
 import 'backup/first_run_launcher.dart';
 import 'backup/pending_continue.dart';
 import 'photos_backup_composition.dart';
@@ -55,11 +56,13 @@ class PhotosBackupPage extends StatefulWidget {
 
 class _PhotosBackupPageState extends State<PhotosBackupPage> {
   BackupEnrollment? _found;
+  BackupStart _start = const BackupStartUnknown();
   PhotosBackupStatusController? _controller;
   BackupLedger? _ledger;
   var _generation = 0;
   StreamSubscription<FirstRunState>? _runStates;
   var _pending = false;
+  var _setupRead = 0;
   var _starting = false;
   _Notice? _notice;
   Route<void>? _setupRoute;
@@ -80,6 +83,22 @@ class _PhotosBackupPageState extends State<PhotosBackupPage> {
           'Backup stopped because of an error. Press “Back up now” to try again.',
         );
       }
+    });
+    // A run can complete a setup, a continued one only at its end, so read it again.
+    unawaited(_readSetup());
+  }
+
+  /// Reads again what the saved setup says: whether it waits to be finished, and where the
+  /// backup starts.
+  Future<void> _readSetup() async {
+    final read = ++_setupRead;
+    final generation = _generation;
+    final pending = await _pendingSetup();
+    final start = await widget.backup?.startDay() ?? const BackupStartUnknown();
+    if (!mounted || read != _setupRead || generation != _generation) return;
+    setState(() {
+      _pending = pending;
+      _start = start;
     });
   }
 
@@ -102,6 +121,11 @@ class _PhotosBackupPageState extends State<PhotosBackupPage> {
       await _close(found is BackupEnrolled ? found.ledger : null);
       return;
     }
+    final start = await widget.backup?.startDay() ?? const BackupStartUnknown();
+    if (!mounted || generation != _generation) {
+      await _close(found is BackupEnrolled ? found.ledger : null);
+      return;
+    }
     final old = _release();
     PhotosBackupStatusController? controller;
     if (found is BackupEnrolled) {
@@ -117,6 +141,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage> {
     setState(() {
       _found = found;
       _pending = pending;
+      _start = start;
     });
     await _close(old);
   }
@@ -270,6 +295,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage> {
         status: controller.status,
         onRetryFailed: backup == null ? controller.retryFailed : _retryFailed,
         onReload: controller.refresh,
+        start: _start,
         bottom: backup == null
             ? null
             : _BackupBar(
