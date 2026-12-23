@@ -170,7 +170,7 @@ Retry repeats only the request that failed. The photos already on screen stay wh
 | Library too large | The library has more photos than the app can show. | No Retry is shown. |
 | Sign in again | Your session on this server expired. | Tap **Sign in again** and sign in as the same account. Your other accounts and Albums stay signed in. |
 
-If one photo cannot be shown, the rest of the Library is not affected. A photo the server no longer lets you see, or that is denied to you, is dropped from the grid and not asked for again. If a thumbnail is not ready yet, its tile stays and shows **Retry**.
+If one photo cannot be shown, the rest of the Library is not affected. A photo the server no longer lets you see, or that is denied to you, is dropped from the grid and not asked for again. If a thumbnail is not ready yet, its tile stays and shows **Retry**. If you scroll faster than your server allows, some tiles stay blank for a few seconds and then load by themselves. The Library skips photos you have already scrolled past.
 
 ### Without a connection
 
