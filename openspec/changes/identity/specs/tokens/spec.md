@@ -192,7 +192,7 @@ Responses that carry a secret (PAT and app-password values, client secrets, reco
 
 ### Requirement: App passwords
 
-An account SHALL be able to create app passwords (`POST /api/v1/me/app-passwords`, step-up) for the current household, named per device, with module scopes it holds, never `core:*` or `instance:admin`. They authenticate only as the HTTP Basic password (username = account username) on protocol routes under `/dav/`, never on `/api` or `/mcp`, and yield kind `user` with `client_id` `app-password:<id>`. Lookup is by hash first; only failures count, in separate buckets.
+An account SHALL be able to create app passwords (`POST /api/v1/me/app-passwords`, step-up) for the current household, named per device, with module scopes it holds, never `core:*` or `instance:admin`. They authenticate only as the HTTP Basic password (username = account username) on protocol routes under `/dav/`, never on `/api` or `/mcp`, and yield kind `user` with `client_id` `app-password:<id>`. Only failures count, per username, and SHALL NOT block a valid one.
 
 #### Scenario: DAV client signs in
 
@@ -207,7 +207,12 @@ An account SHALL be able to create app passwords (`POST /api/v1/me/app-passwords
 #### Scenario: Wrong app password
 
 - **WHEN** six wrong app passwords for one username arrive within 15 minutes
-- **THEN** the sixth is answered with 429 `urn:stube:problem:rate-limited` without evaluation
+- **THEN** the sixth is answered with 429 `urn:stube:problem:rate-limited`
+
+#### Scenario: Valid app password beside wrong ones
+
+- **WHEN** wrong app passwords for a username have reached the limit and its owner's DAV client presents a valid one
+- **THEN** the valid app password authenticates, and further wrong ones still get 429
 
 #### Scenario: Valid app password under password attack
 

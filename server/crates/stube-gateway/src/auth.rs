@@ -347,16 +347,20 @@ async fn principal(
         Some(Ok(principal)) => Ok(Some(principal)),
         // A failure of the verifier itself (its store is down) and a throttle of its own
         // pass as they are; every other answer is a rejection of the credential.
-        Some(Err(problem)) if !refuses(&problem) => Err(rejection(problem)),
+        Some(Err(problem))
+            if !refuses(&problem) || problem.status() == StatusCode::TOO_MANY_REQUESTS =>
+        {
+            Err(rejection(problem))
+        }
         Some(Err(_)) => refuse("invalid_token"),
         None => Err(rejection(Problem::core(CoreProblem::Internal))),
     }
 }
 
 /// Whether `problem` tells that the credential is bad, rather than that it was not
-/// checked.
+/// checked. That includes `429`: identity throttles wrong app passwords only.
 fn refuses(problem: &Problem) -> bool {
-    !problem.status().is_server_error() && problem.status() != StatusCode::TOO_MANY_REQUESTS
+    !problem.status().is_server_error()
 }
 
 /// A credential to check, owning all it takes to outlive the request.

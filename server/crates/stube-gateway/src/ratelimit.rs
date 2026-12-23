@@ -1360,9 +1360,9 @@ mod tests {
         assert_eq!(limits.0.accepted.held(), 1);
     }
 
-    /// Identity's own throttle did not look at the password.
+    /// Identity throttles wrong app passwords only.
     #[tokio::test]
-    async fn a_throttled_app_password_is_429_and_keeps_its_exemption() {
+    async fn an_app_password_refused_with_429_loses_its_exemption() {
         struct Throttled(Principal, std::sync::atomic::AtomicBool);
         impl stube_sdk::AppPasswordVerifier for Throttled {
             fn verify<'a>(
@@ -1411,8 +1411,8 @@ mod tests {
                 send_from(app.clone(), PEER, "GET", DAV, &[VALID_PASSWORD]).await;
             assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
             assert_eq!(headers[RETRY_AFTER], "900");
+            assert_eq!(limits.0.accepted.held(), 0);
         }
-        assert_eq!(limits.0.accepted.held(), 1);
     }
 
     /// A tool call may take long; calls beside it must not wait for its turn.
