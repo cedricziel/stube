@@ -147,6 +147,7 @@ final class ForegroundBackup {
     required this.source,
     required this.conditions,
     required this.policy,
+    this.savedPolicy,
     this.since = _allTime,
     required this.isCurrent,
     required this.sessionEnded,
@@ -201,6 +202,13 @@ final class ForegroundBackup {
 
   /// The person's backup policy; a run reads it once, when it starts.
   final BackupPolicy Function() policy;
+
+  /// The policy as it is saved now, for the scheduled run's handoff: asked before every chunk the
+  /// run hands to the system, so a change of the network rule during the run counts for the next
+  /// chunk. `null` from it (the record is gone or unreadable): nothing new is handed over. Without
+  /// it the handoff keeps the policy the run started with. Everything else of the run (start day,
+  /// folder, whether videos are scanned) is the policy read at its start.
+  final Future<BackupPolicy?> Function()? savedPolicy;
 
   /// The first day of the backup (`null`: all time); a run reads it once, when it starts, like
   /// [policy]. What is dated before it is not scanned, staged or sent.
@@ -355,7 +363,7 @@ final class ForegroundBackup {
         accountKey: accountKey,
         server: session.server.origin,
         accessToken: _handoffToken,
-        policy: policy,
+        policy: savedPolicy ?? () async => policy(),
         automatic: automatic.isOn,
         signedOut: _handoffSignedOut,
         held: reconciled.held,

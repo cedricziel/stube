@@ -51,7 +51,7 @@ void main() {
     accountKey: 'https://home.example.org|acct',
     server: Uri.parse('https://home.example.org'),
     accessToken: () async => tokenNow(),
-    policy: () => policy,
+    policy: () async => policy,
   );
 
   ChunkHandoffRequest request({
@@ -397,7 +397,7 @@ void main() {
         accountKey: 'k',
         server: Uri.parse('https://home.example.org'),
         accessToken: () async => 'tok',
-        policy: () => policy,
+        policy: () async => policy,
         clock: () => now,
       );
       await at().call(request());
@@ -486,7 +486,7 @@ void main() {
       accountKey: 'k',
       server: Uri.parse('https://home.example.org'),
       accessToken: () async => 'tok',
-      policy: () => policy,
+      policy: () async => policy,
     );
     await h.call(request());
     final second = await h.call(request(item: video));
@@ -516,7 +516,7 @@ void main() {
         accountKey: 'k',
         server: Uri.parse('https://home.example.org'),
         accessToken: () async => 'tok',
-        policy: () => policy,
+        policy: () async => policy,
       );
       await h.call(request(item: photo));
 
@@ -541,7 +541,7 @@ void main() {
       accountKey: 'k',
       server: Uri.parse('https://home.example.org'),
       accessToken: () async => 'tok',
-      policy: () => policy,
+      policy: () async => policy,
     );
     // The video has a finished chunk waiting in the journal.
     await h.call(request(item: video, offset: 0));
@@ -588,17 +588,95 @@ void main() {
       Future<bool> Function()? automatic,
       Future<bool> Function()? signedOut,
       Future<String?> Function()? accessToken,
+      Future<BackupPolicy?> Function()? saved,
       Set<String> held = const {},
     }) => NativeChunkHandoff(
       uploads: uploads,
       accountKey: 'https://home.example.org|acct',
       server: Uri.parse('https://home.example.org'),
       accessToken: accessToken ?? () async => tokenNow(),
-      policy: () => policy,
+      policy: saved ?? () async => policy,
       automatic: automatic ?? () async => true,
       signedOut: signedOut ?? () async => true,
       held: held,
     );
+
+    test('a_policy_that_is_gone_hands_nothing_new_over', () async {
+      final h = live(saved: () async => null);
+
+      final answer = await h.call(request());
+
+      expect(answer.kind, UploadFailureKind.handedOver);
+      expect(uploads.submitted, isEmpty);
+      expect(files(), isEmpty);
+    });
+
+    for (final (from, to) in [
+      (const BackupPolicy(), const BackupPolicy(cellular: CellularUse.photos)),
+      (const BackupPolicy(cellular: CellularUse.photos), const BackupPolicy()),
+    ]) {
+      test(
+        'a_network_rule_changed_while_the_chunk_is_written_hands_nothing_over_${to.cellular.name}',
+        () async {
+          policy = from;
+          final h = live();
+
+          final answer = await h.call(
+            request(source: _Source(1 << 30, onRead: () => policy = to)),
+          );
+
+          expect(answer.kind, UploadFailureKind.handedOver);
+          expect(uploads.submitted, isEmpty);
+          expect(
+            files(),
+            isEmpty,
+            reason: 'the copy made for the old rule went',
+          );
+        },
+      );
+    }
+
+    test(
+      'a_switch_turned_off_while_a_resubmit_waits_for_its_token_sends_nothing',
+      () async {
+        var on = true;
+        var tokens = 0;
+        final h = live(
+          automatic: () async => on,
+          accessToken: () async {
+            // Three reads belong to the cut; the fourth is the resubmit's.
+            if (++tokens == 4) on = false;
+            return 'tok-$tokens';
+          },
+        );
+        await h.call(request());
+        await uploads.finish(uploads.chunks.single, const NativeNetwork(-1005));
+
+        final answer = await h.call(request());
+
+        expect((answer as UploadFailed).handoffStop, 'automatic-off');
+        expect(uploads.resubmits, 0);
+      },
+    );
+
+    test('a_network_rule_changed_while_a_resubmit_waits_for_its_token_sends_nothing', () async {
+      var tokens = 0;
+      final h = live(
+        accessToken: () async {
+          if (++tokens == 4) {
+            policy = const BackupPolicy(cellular: CellularUse.photos);
+          }
+          return 'tok-$tokens';
+        },
+      );
+      await h.call(request());
+      await uploads.finish(uploads.chunks.single, const NativeNetwork(-1005));
+
+      final answer = await h.call(request());
+
+      expect(answer.kind, UploadFailureKind.handedOver);
+      expect(uploads.resubmits, 0);
+    });
 
     test(
       'turning_automatic_backup_off_during_the_run_stops_the_next_chunk',

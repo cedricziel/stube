@@ -155,7 +155,7 @@ void main() {
       accountKey: 'https://home.example|ada',
       server: Uri.parse('https://home.example.org'),
       accessToken: () async => 'tok',
-      policy: () => const BackupPolicy(),
+      policy: () async => const BackupPolicy(),
     );
     final run = ForegroundRun(
       ledger: ledger,

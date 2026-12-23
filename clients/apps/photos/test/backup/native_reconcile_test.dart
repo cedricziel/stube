@@ -104,7 +104,7 @@ void main() {
       accountKey: _account,
       server: Uri.parse('https://home.example.org'),
       accessToken: () async => 'tok',
-      policy: () => const BackupPolicy(),
+      policy: () async => const BackupPolicy(),
     );
     await handoff(
       ChunkHandoffRequest(
@@ -129,7 +129,7 @@ void main() {
       accountKey: _account,
       server: Uri.parse('https://home.example.org'),
       accessToken: () async => 'tok',
-      policy: () => const BackupPolicy(),
+      policy: () async => const BackupPolicy(),
     );
 
     await handoff(

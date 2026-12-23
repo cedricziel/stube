@@ -227,6 +227,60 @@ struct BackgroundUploadServiceTests {
     #expect(await service.list(account: id).map(\.chunk.id) == [one.id])
   }
 
+  // MARK: a resubmit between the task list and the delete
+
+  @Test func aChunkResubmittedBetweenTheTaskListAndTheDropIsNotDropped() async throws {
+    let service = BackgroundUploadService(root: root())
+    let id = account()
+    defer { service.purge(account: id) }
+    let idle = try recorded(service, name(id))
+    let file = try service.uploader(name(id)).journal.chunkFileURL(idle.file)
+    // The task list shows no task; before the drop is decided the scheduled run sends it again.
+    service.afterTaskListForTests = {
+      service.afterTaskListForTests = nil
+      _ = service.resubmit(session: self.name(id).identifier, id: idle.id, authorization: "Bearer t")
+    }
+
+    let dropped = await service.acknowledge(session: name(id).identifier, id: idle.id)
+
+    #expect(!dropped, "it is another attempt now")
+    #expect(FileManager.default.fileExists(atPath: file.path), "its file is still there")
+    #expect(await service.list(account: id).map(\.chunk.id) == [idle.id])
+  }
+
+  @Test func stoppingEverythingWithDropKeepsAChunkResubmittedSinceTheTaskList() async throws {
+    let service = BackgroundUploadService(root: root())
+    let id = account()
+    defer { service.purge(account: id) }
+    let idle = try recorded(service, name(id))
+    let file = try service.uploader(name(id)).journal.chunkFileURL(idle.file)
+    service.afterTaskListForTests = {
+      service.afterTaskListForTests = nil
+      _ = service.resubmit(session: self.name(id).identifier, id: idle.id, authorization: "Bearer t")
+    }
+
+    await service.stopAll(account: id, drop: true)
+
+    #expect(FileManager.default.fileExists(atPath: file.path), "the new attempt's file is not deleted")
+    #expect(await service.list(account: id).map(\.chunk.id) == [idle.id])
+  }
+
+  @Test func aChunkResubmittedBetweenTheTaskListAndTheMoveIsNotMoved() async throws {
+    let service = BackgroundUploadService(root: root())
+    let id = account()
+    defer { service.purge(account: id) }
+    let idle = try recorded(service, name(id))
+    service.afterTaskListForTests = {
+      service.afterTaskListForTests = nil
+      _ = service.resubmit(session: self.name(id).identifier, id: idle.id, authorization: "Bearer t")
+    }
+
+    let moved = await service.move(id: idle.id, from: name(id).identifier, to: name(id, cellular))
+
+    #expect(!moved)
+    #expect(try service.uploader(name(id)).journal.chunk(idle.id) != nil, "it stays where its task is")
+  }
+
   // MARK: a policy change
 
   @Test func aChunkIsMovedToTheSessionOfTheNewPolicyAndNeverStaysInTheOldOne() async throws {

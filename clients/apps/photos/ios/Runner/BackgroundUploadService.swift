@@ -159,6 +159,14 @@ final class BackgroundUploadService {
   private let after: (TimeInterval, @escaping () -> Void) -> Void
   private let lock = NSLock()
   private var uploaders: [String: BackgroundUploader] = [:]
+  /// Held for each step that changes a chunk's journal entry, file or task: submit, resubmit, and the
+  /// last step of a drop or a move (looking at the chunk again and deleting it). Never held across an
+  /// await, so a decision made on an earlier look is checked again, with the same lock that submit and
+  /// resubmit take, right before it is carried out.
+  private let chunkLock = NSLock()
+  /// For tests: runs after the running tasks were read and before a drop or move is decided, where a
+  /// resubmit can come in.
+  var afterTaskListForTests: (() async -> Void)?
 
   init(
     root: URL, limits: BackgroundUploadLimits = BackgroundUploadLimits(), discretionary: Bool = false,
@@ -217,6 +225,8 @@ final class BackgroundUploadService {
 
   /// Hands [chunk] to the session of [name], within the account's limits.
   func submit(_ name: UploadSessionName, chunk: BackgroundChunk, authorization: String) throws {
+    chunkLock.lock()
+    defer { chunkLock.unlock() }
     let target = try uploader(name)
     guard BackgroundJournal.isPlainFileName(chunk.file),
       FileManager.default.fileExists(atPath: target.journal.chunkFileURL(chunk.file).path)
@@ -262,9 +272,24 @@ final class BackgroundUploadService {
     guard let name = UploadSessionName(identifier: identifier), let target = try? uploader(name) else {
       return true
     }
-    guard let chunk = target.journal.chunk(id) else { return true }
+    guard let seen = target.journal.chunk(id) else { return true }
     let running = await target.runningDescriptions()
-    if running.contains(BackgroundUploader.description(id: id, attempt: chunk.attempt)) { return false }
+    await afterTaskListForTests?()
+    return dropIfIdle(target, id: id, attempt: seen.attempt, running: running)
+  }
+
+  /// Drops the chunk [id] if it is still the attempt that was seen and that attempt had no task in
+  /// [running]; the look at the journal and the delete are one step under [chunkLock], which resubmit
+  /// takes too, so no attempt can start between them. Another attempt (a resubmit since) is not ours
+  /// to drop.
+  private func dropIfIdle(
+    _ target: BackgroundUploader, id: String, attempt: Int, running: Set<String>
+  ) -> Bool {
+    chunkLock.lock()
+    defer { chunkLock.unlock() }
+    guard let now = target.journal.chunk(id) else { return true }
+    if now.attempt != attempt { return false }
+    if running.contains(BackgroundUploader.description(id: id, attempt: now.attempt)) { return false }
     target.acknowledge(id)
     return true
   }
@@ -274,6 +299,8 @@ final class BackgroundUploadService {
     guard let name = UploadSessionName(identifier: identifier), let target = try? uploader(name) else {
       return false
     }
+    chunkLock.lock()
+    defer { chunkLock.unlock() }
     return target.resubmit(id: id, authorization: authorization)
   }
 
@@ -315,10 +342,13 @@ final class BackgroundUploadService {
     for target in targets {
       // A task that did not end within the wait keeps its chunk: dropping it would leave a task
       // that sends a chunk the journal no longer knows.
+      // The chunks as they are before the task list is read: an attempt started after it is not
+      // in the list and is not to be dropped.
+      let seen = target.journal.chunks()
       let running = await target.runningDescriptions()
-      for chunk in target.journal.chunks()
-      where !running.contains(BackgroundUploader.description(id: chunk.id, attempt: chunk.attempt)) {
-        target.acknowledge(chunk.id)
+      await afterTaskListForTests?()
+      for chunk in seen {
+        _ = dropIfIdle(target, id: chunk.id, attempt: chunk.attempt, running: running)
       }
     }
   }
@@ -331,7 +361,20 @@ final class BackgroundUploadService {
       let chunk = origin.journal.chunk(id), BackgroundJournal.isPlainFileName(chunk.file)
     else { return false }
     let running = await origin.runningDescriptions()
-    if running.contains(BackgroundUploader.description(id: id, attempt: chunk.attempt)) { return false }
+    await afterTaskListForTests?()
+    return moveIfIdle(chunk, from: origin, to: target, running: running)
+  }
+
+  /// The move itself, one step under [chunkLock]: the chunk is looked at again, and a resubmit since
+  /// the task list (another attempt) means it has a task now.
+  private func moveIfIdle(
+    _ chunk: BackgroundChunk, from origin: BackgroundUploader, to target: BackgroundUploader,
+    running: Set<String>
+  ) -> Bool {
+    chunkLock.lock()
+    defer { chunkLock.unlock() }
+    guard let again = origin.journal.chunk(chunk.id), again.attempt == chunk.attempt else { return false }
+    if running.contains(BackgroundUploader.description(id: chunk.id, attempt: chunk.attempt)) { return false }
     let from = origin.journal.chunkFileURL(chunk.file)
     let to = target.journal.chunkFileURL(chunk.file)
     guard FileManager.default.fileExists(atPath: from.path),
@@ -341,7 +384,7 @@ final class BackgroundUploadService {
       try? FileManager.default.moveItem(at: to, to: from)
       return false
     }
-    origin.journal.forget(id)
+    origin.journal.forget(chunk.id)
     return true
   }
 
