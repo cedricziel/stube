@@ -102,8 +102,8 @@ impl Default for RateLimitConfig {
         Self {
             ip: quota(12_000, 5000),
             ip_unauthenticated: quota(300, 60),
-            client: quota(3000, 1200),
-            account: quota(6000, 2400),
+            client: quota(6000, 2400),
+            account: quota(12_000, 4800),
         }
     }
 }
@@ -1125,6 +1125,56 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// How many requests get 429 of one phone pair and of a scrolling person, all at one
+    /// address, in one minute. The phones are signed in to one account and send
+    /// `per_second` requests each; the other person loads 1,000 thumbnails in the first
+    /// five seconds.
+    async fn backup_beside_scrolling(per_second: u64) -> (u32, u32) {
+        let household = HouseholdId::new();
+        let tokens = FakeVerifier::default()
+            .accept("phones", member(Id::new(), household, "stube-app"))
+            .accept("scroller", member(Id::new(), household, "stube-app"));
+        let verifiers = Verifiers::builder()
+            .token(Arc::new(tokens))
+            .app_password(Arc::new(FakeAppPasswordVerifier::default()))
+            .build()
+            .unwrap();
+        let app = RouteTable::build(&contributions(vec![files()]).unwrap())
+            .unwrap()
+            .router(
+                &ctx,
+                &verifiers,
+                &crate::testing::binding(),
+                &limits_with(RateLimitConfig::default()),
+                &crate::testing::idempotency(),
+            );
+        let refused = async |token: &str| {
+            let header = format!("Bearer {token}");
+            let answer = status(&app, REST, Some(("authorization", &header))).await;
+            u32::from(answer != StatusCode::OK)
+        };
+        let (mut phones, mut scroller) = (0, 0);
+        for ms in (0..60_000_u64).step_by(5) {
+            if ms % (1000 / per_second) == 0 {
+                phones += refused("phones").await + refused("phones").await;
+            }
+            if ms < 5000 {
+                scroller += refused("scroller").await;
+            }
+            tokio::time::advance(Duration::from_millis(5)).await;
+        }
+        (phones, scroller)
+    }
+
+    /// Two phones of one person back up photos the server already has, while somebody else
+    /// scrolls. 40 requests a second is a phone that handles two photos at once, each in
+    /// 100 ms with two requests.
+    #[tokio::test(start_paused = true)]
+    async fn two_phones_back_up_while_another_person_scrolls_at_one_address() {
+        let refused = backup_beside_scrolling(40).await;
+        assert_eq!(refused, (0, 0));
     }
 
     #[tokio::test]

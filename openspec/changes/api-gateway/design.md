@@ -136,10 +136,10 @@ Keyed GCRA (a small in-crate implementation: a key's state is one arrival time),
 | ---------------------------- | ---------------------------------- | ---------------------- |
 | ip (layer 7)                 | IPv4 address; IPv6 /64             | 12,000/min, burst 5000 |
 | ip_unauthenticated (layer 9) | IPv4 address; IPv6 /64             | 300/min, burst 60      |
-| client (layer 12)            | (account_id or link_id, client_id) | 3000/min, burst 1200   |
-| account (layer 12)           | account_id                         | 6000/min, burst 2400   |
+| client (layer 12)            | (account_id or link_id, client_id) | 6000/min, burst 2400   |
+| account (layer 12)           | account_id                         | 12,000/min, burst 4800 |
 
-`ip` is only a flood guard. Its size follows from use, not from what an attacker may try: a month of 1,000 photos is 1,000 thumbnail requests, and four people behind one home address may scroll at once. Guessing is limited by `ip_unauthenticated`, which the authentication layer charges by outcome:
+`ip` is only a flood guard. Its size follows from use, not from what an attacker may try: a month of 1,000 photos is 1,000 thumbnail requests, and four people behind one home address may scroll at once. `client` and `account` follow from backup: two phones of one person share both, because the client is the app and not the device, and photos the server already has cost two quick requests each. A phone handles two photos at once; at 100 ms per photo that is 40 requests a second, and the limits leave room for 50 on each of two phones. Guessing is limited by `ip_unauthenticated`, which the authentication layer charges by outcome:
 
 | Request                                                                        | Charged to `ip_unauthenticated` | When that bucket is empty                                                          |
 | ------------------------------------------------------------------------------ | ------------------------------- | ---------------------------------------------------------------------------------- |

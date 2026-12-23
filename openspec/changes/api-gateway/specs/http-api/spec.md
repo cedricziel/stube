@@ -293,6 +293,11 @@ The server SHALL apply a per-client-IP limit before authenticating, keying IPv4 
 - **WHEN** a client sends requests from many addresses inside one IPv6 /64 beyond the IP limit
 - **THEN** the excess requests get 429 as if they came from one address
 
+#### Scenario: Backup beside scrolling at one address
+
+- **WHEN** two phones signed in to one account back up at once, each with 40 requests per second, while another person at the same address requests 1,000 thumbnails in five seconds
+- **THEN** none of those requests gets 429
+
 ### Requirement: Requests without a valid credential have a stricter limit per IP
 
 The server SHALL count requests without a credential, or with one it refuses, against a second, lower per-client-IP limit on REST, protocol and MCP routes. A valid credential, an access token that only expired and a check that failed on the server's side SHALL cost nothing there. At the limit, further counted requests SHALL receive 429, while access tokens SHALL still be verified, by signature before any database read.

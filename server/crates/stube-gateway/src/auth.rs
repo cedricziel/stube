@@ -360,8 +360,8 @@ async fn principal(
 
 /// The principal of the web session behind `cookie` on a `method` request to `path`
 /// with `headers`, or the verifier's refusal; a request that fails the CSRF check is
-/// answered at once. Resolving the session
-/// and verifying its token share one [`VERIFY_TIMEOUT`].
+/// answered at once. Resolving the session and verifying its token share one
+/// [`VERIFY_TIMEOUT`].
 async fn by_web_session(
     verifiers: &Verifiers,
     (method, path, headers): (&Method, &str, &HeaderMap),
