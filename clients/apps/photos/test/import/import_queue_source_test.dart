@@ -934,6 +934,37 @@ void main() {
       timeout: _limit,
     );
 
+    test(
+      'every reading carries the time of its share, from the batch row',
+      () async {
+        final a = await boot();
+        await adopt(a, [40]);
+        a.bridge.items = 1;
+        a.bridge.declared[0] = 41;
+        a.bridge.active = NativeShare(shareId: 2, itemCount: 1);
+        await a.engine.submit(await a.stage());
+        await a.engine.whenIdle();
+        final made = DateTime.fromMillisecondsSinceEpoch(
+          (await a.rig.queue.batch('b2'))!.createdAt,
+        );
+        expect(a.engine.current('b2')!.createdAt, made);
+        await a.crash();
+
+        final b = await boot(restartOf: a);
+        final source = sourceOf(b);
+        final seen = listen(source);
+        await until(() => seen.lists.isNotEmpty);
+
+        expect(source.rows.current('b1')!.createdAt, isNotNull);
+        expect(
+          source.rows.current('b2')!.createdAt,
+          made,
+          reason: 'the same time from the file alone',
+        );
+      },
+      timeout: _limit,
+    );
+
     test('a share of an earlier process waits with its own words and no '
         'percentage', () async {
       final a = await boot();

@@ -242,6 +242,7 @@ final class QueueImportSource implements ImportQueueSource {
       settled: settled,
       leftOut: leftOut,
       pausedFor: phase == ImportPhase.paused ? 'not_running' : null,
+      createdAt: ForegroundImport.batchTime(b),
     );
   }
 
