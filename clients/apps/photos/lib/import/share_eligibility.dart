@@ -141,16 +141,47 @@ final class SnapshotProblem extends EligibilityRead {
   final Ineligible reason;
 }
 
+/// An album of an account as the app last saw it: id and name only, with the
+/// time it was seen. Never a count, a role or a claim about who can see it.
+final class SnapshotAlbum {
+  /// The album [id] named [name] when the app listed albums at [seenAt].
+  const SnapshotAlbum({
+    required this.id,
+    required this.name,
+    required this.seenAt,
+  });
+
+  /// The album's global id.
+  final String id;
+
+  /// Its title.
+  final String name;
+
+  /// When the app last saw it in the account's list.
+  final DateTime seenAt;
+}
+
 /// An account as the App Group snapshot lists it.
 final class SnapshotAccount {
   /// [scope] with [household], or none.
-  const SnapshotAccount({required this.scope, required this.household});
+  const SnapshotAccount({
+    required this.scope,
+    required this.household,
+    this.label = '',
+    this.albums = const [],
+  });
 
   /// The server and account.
   final AccountScope scope;
 
   /// The household, or null when the session has none.
   final String? household;
+
+  /// The privacy-safe words the sheet names the account with.
+  final String label;
+
+  /// The account's own albums as last seen.
+  final List<SnapshotAlbum> albums;
 }
 
 /// The non-secret snapshot the app writes for the iOS Share extension (D8,
@@ -162,6 +193,7 @@ final class ShareSnapshot {
     required this.writtenAt,
     required this.generation,
     required this.accounts,
+    this.active,
     this.photosModuleOn = true,
   });
 
@@ -182,6 +214,9 @@ final class ShareSnapshot {
 
   /// The accounts it lists.
   final List<SnapshotAccount> accounts;
+
+  /// The account the app had in front, or null when none was.
+  final AccountScope? active;
 
   /// Whether the Photos module was on.
   final bool photosModuleOn;

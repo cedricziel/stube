@@ -13,6 +13,7 @@ import UIKit
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     registerBackupExclusion(messenger: engineBridge.applicationRegistrar.messenger())
+    registerShareSnapshot(messenger: engineBridge.applicationRegistrar.messenger())
     PhotoSaveChannel.register(messenger: engineBridge.applicationRegistrar.messenger())
     DeviceConditionsChannel.register(messenger: engineBridge.applicationRegistrar.messenger())
     StagingSpaceChannel.register(messenger: engineBridge.applicationRegistrar.messenger())
@@ -60,6 +61,44 @@ import UIKit
         result(true)
       } catch {
         result(FlutterError(code: "exclude_failed", message: nil, details: nil))
+      }
+    }
+  }
+
+  /// Answers Dart's writer of the Share extension's snapshot: where the App Group's folder is,
+  /// and the backup exclusion of a file in it. Without the group in the build's entitlements
+  /// (every build today) there is no folder: `groupDirectory` answers null and Dart writes
+  /// nothing. This adds no entitlement.
+  private func registerShareSnapshot(messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(
+      name: "dev.stube.photos/share_snapshot",
+      binaryMessenger: messenger
+    )
+    channel.setMethodCallHandler { call, result in
+      switch call.method {
+      case "groupDirectory":
+        let folder = FileManager.default.containerURL(
+          forSecurityApplicationGroupIdentifier: "group.dev.stube.photos"
+        )
+        result(folder?.path)
+      case "excludeFromBackup":
+        guard let arguments = call.arguments as? [String: Any],
+          let path = arguments["path"] as? String
+        else {
+          result(FlutterMethodNotImplemented)
+          return
+        }
+        var url = URL(fileURLWithPath: path, isDirectory: false)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        do {
+          try url.setResourceValues(values)
+          result(true)
+        } catch {
+          result(FlutterError(code: "exclude_failed", message: nil, details: nil))
+        }
+      default:
+        result(FlutterMethodNotImplemented)
       }
     }
   }
