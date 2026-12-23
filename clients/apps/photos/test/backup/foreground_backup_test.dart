@@ -18,7 +18,9 @@ import 'package:photos/backup/backup_ledger.dart';
 import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/backup/foreground_backup.dart';
 import 'package:photos/backup/foreground_run.dart';
+import 'package:photos/backup/ledger_upload_state_store.dart';
 import 'package:photos/backup/library_source.dart';
+import 'package:photos/backup/native_uploads.dart';
 import 'package:photos/backup/run_progress.dart';
 import 'package:photos/backup/staging_space.dart';
 import 'package:stube_core/hashing.dart';
@@ -27,6 +29,7 @@ import 'package:stube_core/stube_core.dart';
 import '../../../../packages/stube_core/test/support/fake_upload_server.dart';
 import '../support/app_fixture.dart' show FakeSecrets;
 import 'support/fake_files_server.dart';
+import 'support/fake_native_uploads.dart';
 
 final _t0 = DateTime.utc(2026, 3, 1);
 final _origin = Uri.parse('https://home.example.test');
@@ -168,6 +171,7 @@ void main() {
     AccountSession? as,
     StagingSpaceBridge? bridge,
     int chunkReserveBytes = 0,
+    NativeUploads? nativeUploads,
     Future<void> Function(Directory)? makeDirectory,
     DateTime? Function()? since,
   }) => ForegroundBackup(
@@ -189,6 +193,7 @@ void main() {
     uploadClient: network,
     stagingSpace: bridge ?? space,
     chunkReserveBytes: chunkReserveBytes,
+    nativeUploads: nativeUploads,
     clock: () => DateTime.utc(2026, 4, 1),
     sleep: (_) async {},
     makeDirectory: makeDirectory ?? (d) => d.create(recursive: true),
@@ -253,6 +258,124 @@ void main() {
     for (final n in files.nodes.values)
       if (n.kind == 'file' && n.live) n.name,
   ];
+
+  group('with the system\'s background uploads', () {
+    late Directory chunks;
+    late FakeNativeUploads native;
+    const accountKey = 'https://home.example.test|$_account';
+
+    setUp(() {
+      chunks = Directory('${dir.path}/chunks')..createSync();
+      native = FakeNativeUploads(chunks)..serverFor = network;
+    });
+
+    test(
+      'a_scheduled_run_hands_the_append_to_the_system_and_links_nothing',
+      () async {
+        library.assetList = [photo(1)];
+
+        final ended = await assemble(
+          nativeUploads: native,
+        ).run(origin: RunOrigin.scheduled) as RunEnded;
+
+        expect(ended.stopReason, isNull);
+        expect(ended.uploaded, 0, reason: 'sent is not backed up');
+        expect(native.submitted, hasLength(1));
+        expect(native.authorizations.single, 'Bearer active-token');
+        expect(files.nodes.values.where((n) => n.kind == 'file'), isEmpty);
+        final row = await ledger.asset(
+          AssetKey(deviceId: 'dev-1', localId: 'p1', resource: 'photo'),
+        );
+        expect(row!.status, 'uploading');
+      },
+    );
+
+    test(
+      'the_run_after_the_system_sent_it_links_and_drops_the_chunk',
+      () async {
+        library.assetList = [photo(1)];
+        await assemble(nativeUploads: native).run(origin: RunOrigin.scheduled);
+        await native.finish(native.chunks.single, const NativeAccepted(null));
+        claim([1]);
+
+        final ended = await assemble(
+          nativeUploads: native,
+        ).run(origin: RunOrigin.scheduled) as RunEnded;
+
+        expect(ended.uploaded, 1);
+        expect(filed(), ['IMG_1.jpg']);
+        expect(native.chunks, isEmpty);
+        expect(chunks.listSync(), isEmpty);
+      },
+    );
+
+    test('a_run_the_person_started_stops_the_systems_task_and_sends_the_item_itself', () async {
+      library.assetList = [photo(1)];
+      await assemble(nativeUploads: native).run(origin: RunOrigin.scheduled);
+      expect(native.running, 1);
+
+      claim([1]);
+      final ended = await assemble(nativeUploads: native).run() as RunEnded;
+
+      expect(native.quiesced, hasLength(1));
+      expect(ended.uploaded, 1);
+      expect(native.chunks, isEmpty);
+      expect(
+        native.submitted,
+        hasLength(1),
+        reason: 'nothing new was handed over',
+      );
+    });
+
+    test('a_scheduled_run_first_drops_what_the_system_holds_for_an_item_the_ledger_does_not_upload', () async {
+      library.assetList = [photo(1)];
+      await native.directory(accountKey, NativeTransferPolicy.wifiOnly);
+      File('${chunks.path}/stray').writeAsBytesSync([1, 2, 3]);
+      await native.submit(
+        accountKey,
+        NativeTransferPolicy.wifiOnly,
+        id: 'stray',
+        itemKey: ItemKeyCodec.encode('gone', 'photo'),
+        file: 'stray',
+        url: 'https://home.example.test/api/v1/uploads/x',
+        offset: 0,
+        length: 3,
+        headers: const {},
+        authorization: 'Bearer old',
+      );
+
+      await assemble(nativeUploads: native).run(origin: RunOrigin.scheduled);
+
+      expect(native.chunks.map((c) => c.itemKey), [
+        ItemKeyCodec.encode('p1', 'photo'),
+      ]);
+      expect(native.swept, 1);
+    });
+
+    test('a_scheduled_run_keeps_room_for_the_chunk_copies', () async {
+      library.assetList = [photo(1)];
+      space.free = (1 << 30) + (100 << 20);
+
+      final ended = await assemble(
+        nativeUploads: native,
+      ).run(origin: RunOrigin.scheduled) as RunEnded;
+
+      expect(ended.stopReason, 'waiting-for-space');
+      expect(native.submitted, isEmpty);
+    });
+
+    test('a_signed_out_account_hands_nothing_to_the_system', () async {
+      library.assetList = [photo(1)];
+      await session.tokens.signOut();
+
+      final result = await assemble(nativeUploads: native)
+          .run(origin: RunOrigin.scheduled);
+
+      expect(native.submitted, isEmpty);
+      expect(native.sessions, isEmpty);
+      expect(result, isA<RunEnded>());
+    });
+  });
 
   group('a run for the signed-in account', () {
     test(

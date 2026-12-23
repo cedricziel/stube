@@ -13,6 +13,7 @@ import 'foreground_backup.dart';
 import 'foreground_run.dart';
 import 'ledger_file.dart';
 import 'library_source.dart';
+import 'native_uploads.dart';
 import 'run_progress.dart';
 import 'staging_space.dart';
 
@@ -207,6 +208,7 @@ final class BackupRunStart {
     required this.currentHousehold,
     this.openLedger = openExistingBackupLedger,
     this.stagingSpace = const MethodChannelStagingSpaceBridge(),
+    this.nativeUploads,
     this.clock,
     this.sleep,
     this.temporaryToken,
@@ -247,6 +249,10 @@ final class BackupRunStart {
 
   /// The free space of the staging volume.
   final StagingSpaceBridge stagingSpace;
+
+  /// The system's background uploads (iPhone), or null where there are none; see
+  /// [ForegroundBackup.nativeUploads].
+  final NativeUploads? nativeUploads;
 
   /// A clock for the run, for tests.
   final DateTime Function()? clock;
@@ -402,6 +408,7 @@ final class BackupRunStart {
             httpClient: httpClient,
             uploadClient: uploadClient,
             stagingSpace: stagingSpace,
+            nativeUploads: nativeUploads,
             clock: clock,
             sleep: sleep,
             continuing: continuing
