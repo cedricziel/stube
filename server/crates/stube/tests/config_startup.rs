@@ -57,3 +57,52 @@ fn unknown_jobs_queue_exits_nonzero_without_binding() {
     assert_eq!(output.status.code(), Some(2), "{stderr}");
     assert!(stderr.contains("jobs.queues.mI"), "{stderr}");
 }
+
+/// Runs `stube` with `args` on `config` and a database it must never reach; its exit
+/// code and standard error.
+fn refused(args: &[&str], config: &str) -> (Option<i32>, String) {
+    let dir = tempfile::TempDir::new().unwrap();
+    let file = dir.path().join("stube.toml");
+    std::fs::write(&file, config).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_stube"))
+        .args(args)
+        .arg("--config")
+        .arg(&file)
+        .env_clear()
+        .env(
+            "STUBE_DATABASE__URL",
+            "postgres://stube@localhost/stube_never_used",
+        )
+        .env("STUBE_SERVER__LISTEN", "127.0.0.1:0")
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    // Both streams: the worker reports this one through its log.
+    let output_text = [output.stdout, output.stderr].concat();
+    (
+        output.status.code(),
+        String::from_utf8_lossy(&output_text).into_owned(),
+    )
+}
+
+#[test]
+fn the_upload_expiry_queue_cannot_be_moved_to_a_worker() {
+    let (code, output) = refused(&[], "[jobs.queues.core-uploads]\nrun_in = \"worker\"\n");
+
+    assert_eq!(code, Some(2), "{output}");
+    assert!(
+        output.contains("jobs.queues.core-uploads.run_in"),
+        "{output}"
+    );
+}
+
+#[test]
+fn a_worker_refuses_the_upload_expiry_queue() {
+    let (code, output) = refused(&["worker", "--queues", "default,core-uploads"], "");
+
+    assert_eq!(code, Some(1), "{output}");
+    assert!(
+        output.contains("a worker cannot run the queue `core-uploads`"),
+        "{output}"
+    );
+}

@@ -412,6 +412,8 @@ Only one append runs per upload at a time. An in-process registry of per-upload 
 
 The expiry job takes the same lock before it expires an upload and skips one that is in use: a body can take longer than `upload_expiry` to arrive, which `last_activity_at` does not show. It then re-checks the state and the idle time under the row lock, so a cancel and the job never both release a reservation. It deletes the staging file before it releases the reservation. If the file cannot be deleted, the upload stays `open`, its bytes stay accounted for, and the next run tries again.
 
+The job runs only in the server, on the queue `core-uploads`. `stube worker` is another process: it doesn't see the mutexes, so it could expire an upload that is still arriving, and its staging directory may be a different one. The server refuses `run_in = "worker"` for this queue, and a worker refuses to start with it.
+
 The 104 interim response is not sent in v1, because hyper 1.x has no server API for arbitrary 1xx responses. The draft makes 104 a SHOULD (§6.2). Without 104, a single-request upload (`POST` with `Upload-Complete: ?1`) cannot be resumed: if it breaks off, the client starts over. The Dart client therefore always creates the upload with an empty body and then appends.
 
 Responses carry `Upload-Draft-Interop-Version: 11`. The media type comes from the creation request's `Content-Type`.
