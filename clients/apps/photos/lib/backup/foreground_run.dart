@@ -1239,8 +1239,8 @@ final class _Session {
           _stopWith(reason);
         case ItemFailed():
           _failed++;
-        case ItemRestage() || ItemStale() || ItemNotReady():
-          // Not this run's work any more (replaced, released, not there).
+        case ItemRestage() || ItemStale() || ItemNotReady() || ItemHandedOver():
+          // Not this run's work any more (replaced, released, not there, or with the system).
           _unplan(item);
         case ItemCancelled():
           break;

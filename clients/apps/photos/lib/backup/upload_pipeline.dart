@@ -133,6 +133,15 @@ final class ItemWaiting extends ItemOutcome {
   final bool askedByServer;
 }
 
+/// The next append of the upload is with the system's background session now. Nothing is
+/// written: the row stays `uploading` with its copy and stored upload, nothing waits and nothing
+/// counts against the item. It is not backed up until a later turn sees the server complete the
+/// upload and links it.
+final class ItemHandedOver extends ItemOutcome {
+  /// A chunk that went to the system.
+  const ItemHandedOver();
+}
+
 /// The server's storage is full (a 507): the whole backup pauses and looks again after
 /// [recheckAfter]. The row and its copy are kept.
 final class ItemStorageFull extends ItemOutcome {
@@ -612,6 +621,9 @@ final class UploadPipeline {
   ) async {
     if (failure.kind == UploadFailureKind.cancelled || signal.cancelled) {
       return const ItemCancelled();
+    }
+    if (failure.kind == UploadFailureKind.handedOver) {
+      return const ItemHandedOver();
     }
     try {
       switch (classifyUploadFailure(

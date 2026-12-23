@@ -1,0 +1,375 @@
+// What the handoff of a scheduled run does with the system's journal: which chunk is cut, sent
+// again, kept or dropped for the offset the server reports now, and what it refuses to do.
+
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:photos/backup/backup_policy.dart';
+import 'package:photos/backup/ledger_upload_state_store.dart';
+import 'package:photos/backup/native_chunk_handoff.dart';
+import 'package:photos/backup/native_uploads.dart';
+import 'package:stube_core/upload.dart';
+
+import 'support/fake_native_uploads.dart';
+
+/// [size] bytes whose value is the offset modulo 251, and a record of what was opened.
+final class _Source implements UploadSource {
+  _Source(this.size, {this.short = 0, this.broken = false});
+
+  final int size;
+  final int short;
+  final bool broken;
+
+  @override
+  Stream<List<int>> open(int offset, int length) async* {
+    if (broken) throw const FileSystemException('gone');
+    final end = offset + length - short;
+    for (var at = offset; at < end; at += 65536) {
+      final count = end - at < 65536 ? end - at : 65536;
+      yield Uint8List.fromList([
+        for (var i = 0; i < count; i++) (at + i) % 251,
+      ]);
+    }
+  }
+}
+
+void main() {
+  late Directory dir;
+  late FakeNativeUploads uploads;
+  var token = 'tok-1';
+  String? tokenNow() => token.isEmpty ? null : token;
+  var policy = const BackupPolicy();
+
+  final photo = ItemKeyCodec.encode('asset-1', 'photo');
+  final video = ItemKeyCodec.encode('asset-2', 'video');
+
+  NativeChunkHandoff handoff() => NativeChunkHandoff(
+    uploads: uploads,
+    accountKey: 'https://home.example.org|acct',
+    server: Uri.parse('https://home.example.org'),
+    accessToken: () async => tokenNow(),
+    policy: policy,
+  );
+
+  ChunkHandoffRequest request({
+    String? item,
+    int offset = 0,
+    int length = 100,
+    bool last = false,
+    UploadSource? source,
+  }) => ChunkHandoffRequest(
+    itemKey: item ?? photo,
+    path: '/api/v1/uploads/u-1',
+    offset: offset,
+    length: length,
+    last: last,
+    source: source ?? _Source(1 << 30),
+  );
+
+  Future<UploadFailureKind> run(ChunkHandoffRequest r) async =>
+      (await handoff().call(r)).kind;
+
+  List<String> files() => dir.listSync().map((f) => f.path).toList();
+
+  setUp(() {
+    dir = Directory.systemTemp.createTempSync('handoff');
+    uploads = FakeNativeUploads(dir);
+    token = 'tok-1';
+    policy = const BackupPolicy();
+  });
+  tearDown(() => dir.deleteSync(recursive: true));
+
+  test(
+    'a_new_chunk_is_cut_from_the_offset_and_handed_over_with_its_headers',
+    () async {
+      final kind = await run(request(offset: 10, length: 100));
+
+      expect(kind, UploadFailureKind.handedOver);
+      final chunk = uploads.submitted.single;
+      expect(chunk.offset, 10);
+      expect(chunk.length, 100);
+      expect(chunk.itemKey, photo);
+      final bytes = File('${dir.path}/${chunk.file}').readAsBytesSync();
+      expect(bytes, [for (var i = 10; i < 110; i++) i % 251]);
+      expect(uploads.authorizations, ['Bearer tok-1']);
+    },
+  );
+
+  test('the_chunk_says_where_it_goes_and_whether_it_is_the_last', () async {
+    await run(request(offset: 5, length: 20, last: true));
+
+    final entry = uploads.chunks.single;
+    expect(entry.offset, 5);
+    // The platform got the headers and the address through submit; the fake keeps them.
+    expect(uploads.lastHeaders, {
+      'Upload-Offset': '5',
+      'Upload-Complete': '?1',
+      'Content-Type': 'application/partial-upload',
+    });
+    expect(uploads.lastUrl, 'https://home.example.org/api/v1/uploads/u-1');
+  });
+
+  test('a_chunk_that_still_runs_is_left_alone', () async {
+    await run(request());
+    final before = uploads.submitted.length;
+
+    final kind = await run(request());
+
+    expect(kind, UploadFailureKind.handedOver);
+    expect(uploads.submitted, hasLength(before));
+    expect(uploads.resubmits, 0);
+    expect(files(), hasLength(1));
+  });
+
+  test('a_chunk_the_connection_cut_is_sent_again_with_a_fresh_token', () async {
+    await run(request());
+    await uploads.finish(uploads.chunks.single, const NativeNetwork(-1005));
+    token = 'tok-2';
+
+    final kind = await run(request());
+
+    expect(kind, UploadFailureKind.handedOver);
+    expect(uploads.resubmits, 1);
+    expect(uploads.submitted, hasLength(1), reason: 'no second chunk is cut');
+    expect(uploads.authorizations.last, 'Bearer tok-2');
+  });
+
+  for (final result in <NativeChunkResult>[
+    const NativeAuthStale(),
+    const NativeRetryLater(503, null),
+    const NativeCancelled(),
+    const NativeAccepted(null),
+  ]) {
+    test(
+      'a_${result.runtimeType}_chunk_at_the_servers_offset_is_sent_again',
+      () async {
+        await run(request());
+        await uploads.finish(uploads.chunks.single, result);
+
+        await run(request());
+
+        expect(uploads.resubmits, 1);
+        expect(uploads.submitted, hasLength(1));
+      },
+    );
+  }
+
+  test('a_chunk_nobody_ever_heard_back_from_is_sent_again_when_it_starts_where_the_server_stands', () async {
+    await run(request());
+    uploads.forgetResult(uploads.chunks.single);
+
+    await run(request());
+
+    expect(uploads.resubmits, 1);
+  });
+
+  test('a_chunk_the_server_took_is_dropped_and_the_next_is_cut', () async {
+    await run(request(offset: 0, length: 100));
+    await uploads.finish(uploads.chunks.single, const NativeAccepted(100));
+
+    final kind = await run(request(offset: 100, length: 50, last: true));
+
+    expect(kind, UploadFailureKind.handedOver);
+    expect(uploads.acknowledged, 1);
+    expect(uploads.chunks.single.offset, 100);
+    expect(uploads.chunks.single.length, 50);
+    expect(files(), hasLength(1), reason: 'the old chunk file is gone');
+  });
+
+  test(
+    'a_chunk_that_starts_elsewhere_than_the_server_stands_is_never_sent_again',
+    () async {
+      await run(request(offset: 0, length: 100));
+      await uploads.finish(uploads.chunks.single, const NativeNetwork(-1001));
+
+      await run(request(offset: 40, length: 100));
+
+      expect(uploads.resubmits, 0);
+      expect(uploads.acknowledged, 1);
+      expect(uploads.chunks.single.offset, 40);
+    },
+  );
+
+  test(
+    'a_long_chunk_that_failed_on_the_network_twice_is_cut_again_at_8_mib',
+    () async {
+      const long = 32 << 20;
+      await run(request(length: long));
+      await uploads.finish(uploads.chunks.single, const NativeNetwork(-1005));
+      await run(request(length: long));
+      expect(
+        uploads.resubmits,
+        1,
+        reason: 'the first failure is sent again as it is',
+      );
+      await uploads.finish(uploads.chunks.single, const NativeNetwork(-1005));
+
+      await run(request(length: long, last: true));
+
+      expect(uploads.resubmits, 1);
+      expect(uploads.acknowledged, 1);
+      final cut = uploads.chunks.single;
+      expect(cut.length, smallChunkBytes);
+      expect(File('${dir.path}/${cut.file}').lengthSync(), smallChunkBytes);
+      expect(
+        uploads.lastHeaders['Upload-Complete'],
+        '?0',
+        reason: 'the cut stops short of the end',
+      );
+    },
+  );
+
+  test('a_short_chunk_is_not_cut_down_whatever_it_failed_on', () async {
+    for (var i = 0; i < 3; i++) {
+      await run(request(length: smallChunkBytes));
+      await uploads.finish(uploads.chunks.single, const NativeNetwork(-1005));
+    }
+
+    await run(request(length: smallChunkBytes));
+
+    expect(uploads.acknowledged, 0);
+    expect(uploads.resubmits, 3);
+  });
+
+  test('the_cut_down_chunk_is_the_last_when_it_reaches_the_end', () async {
+    await run(request(length: smallChunkBytes + 1, last: true));
+    await uploads.finish(uploads.chunks.single, const NativeNetwork(-1005));
+    await run(request(length: smallChunkBytes + 1, last: true));
+    await uploads.finish(uploads.chunks.single, const NativeNetwork(-1005));
+
+    await run(request(length: smallChunkBytes + 1, last: true));
+
+    expect(uploads.chunks.single.length, smallChunkBytes);
+    expect(uploads.lastHeaders['Upload-Complete'], '?0');
+  });
+
+  test('a_refusal_for_good_is_dropped_and_ends_the_item_as_refused', () async {
+    await run(request());
+    await uploads.finish(uploads.chunks.single, const NativeRefused(400));
+
+    final kind = await run(request());
+
+    expect(kind, UploadFailureKind.contractViolation);
+    expect(uploads.chunks, isEmpty);
+    expect(files(), isEmpty);
+  });
+
+  test('a_refusal_names_what_it_means', () async {
+    final kinds = <int, UploadFailureKind>{};
+    for (final status in [403, 413, 404, 409]) {
+      uploads.wipe();
+      await run(request());
+      await uploads.finish(uploads.chunks.single, NativeRefused(status));
+      kinds[status] = await run(request());
+    }
+    expect(kinds, {
+      403: UploadFailureKind.forbidden,
+      413: UploadFailureKind.payloadTooLarge,
+      404: UploadFailureKind.uploadGone,
+      409: UploadFailureKind.offsetMismatch,
+    });
+  });
+
+  test(
+    'a_full_account_takes_the_chunk_as_handed_over_and_leaves_no_file',
+    () async {
+      final small = FakeNativeUploads(dir, maxChunks: 1);
+      final h = NativeChunkHandoff(
+        uploads: small,
+        accountKey: 'k',
+        server: Uri.parse('https://home.example.org'),
+        accessToken: () async => 'tok',
+        policy: policy,
+      );
+      await h.call(request(item: photo));
+
+      final answer = await h.call(
+        request(item: ItemKeyCodec.encode('asset-3', 'photo')),
+      );
+
+      expect(answer.kind, UploadFailureKind.handedOver);
+      expect(small.chunks, hasLength(1));
+      expect(
+        files(),
+        hasLength(1),
+        reason: 'the platform deleted the second file',
+      );
+    },
+  );
+
+  test('a_signed_out_account_hands_nothing_over_and_leaves_no_file', () async {
+    token = '';
+
+    final kind = await run(request());
+
+    expect(kind, UploadFailureKind.signInRequired);
+    expect(uploads.submitted, isEmpty);
+    expect(files(), isEmpty);
+  });
+
+  test('a_source_that_changed_or_cannot_be_read_leaves_no_file', () async {
+    expect(
+      await run(request(source: _Source(1 << 30, short: 3))),
+      UploadFailureKind.sourceChanged,
+    );
+    expect(
+      await run(request(source: _Source(1 << 30, broken: true))),
+      UploadFailureKind.sourceUnreadable,
+    );
+    expect(uploads.submitted, isEmpty);
+    expect(files(), isEmpty);
+  });
+
+  test('the_policy_chooses_the_session_per_resource', () async {
+    policy = const BackupPolicy(cellular: CellularUse.photos);
+
+    await run(request(item: photo));
+    await run(request(item: video));
+
+    expect(uploads.directoryPolicies, [
+      NativeTransferPolicy.mobileData,
+      NativeTransferPolicy.wifiOnly,
+    ]);
+  });
+
+  test(
+    'releasing_an_item_stops_its_task_and_drops_its_chunks_and_files',
+    () async {
+      await run(request());
+      await run(request(item: video));
+
+      await handoff().release(photo);
+
+      expect(uploads.quiesced, [photo]);
+      expect(uploads.chunks.map((c) => c.itemKey), [
+        video,
+      ], reason: 'only that item');
+      expect(files(), hasLength(1));
+    },
+  );
+
+  test(
+    'an_item_whose_task_does_not_stop_keeps_its_chunks_for_the_next_run',
+    () async {
+      await run(request());
+      uploads.quiet = false;
+
+      await handoff().release(photo);
+
+      expect(uploads.chunks, hasLength(1));
+      expect(files(), hasLength(1));
+    },
+  );
+
+  test('the_chunk_size_of_a_run_follows_the_network', () {
+    const wifi = DeviceConditions(
+      network: NetworkState(link: NetworkLink.wifi),
+    );
+    const mobile = DeviceConditions(
+      network: NetworkState(link: NetworkLink.cellular),
+    );
+    expect(nativeChunkBytesFor(wifi), 32 << 20);
+    expect(nativeChunkBytesFor(mobile), 8 << 20);
+  });
+}

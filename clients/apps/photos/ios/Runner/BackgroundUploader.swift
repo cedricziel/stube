@@ -267,6 +267,14 @@ final class BackgroundUploader: NSObject, URLSessionTaskDelegate {
   private var handler: (() -> Void)?
   private var eventsCame = false
 
+  /// Events nobody asked for belong to what was sent before: a chunk that is sent now has not
+  /// delivered its own yet, so the next wake must not take them for its events.
+  private func forgetEarlyEvents() {
+    handlerLock.lock()
+    eventsCame = false
+    handlerLock.unlock()
+  }
+
   /// Called once the session has reported that it is invalid (after [invalidate]): only then may another
   /// session be made with the same identifier.
   var onInvalidated: (() -> Void)?
@@ -291,6 +299,7 @@ final class BackgroundUploader: NSObject, URLSessionTaskDelegate {
     var kept = chunk
     kept.headers = chunk.headers.filter { $0.key.lowercased() != "authorization" }
     try journal.record(kept)
+    forgetEarlyEvents()
     try start(kept, authorization: authorization)
   }
 
@@ -310,6 +319,7 @@ final class BackgroundUploader: NSObject, URLSessionTaskDelegate {
     chunk.attempt += 1
     guard (try? journal.record(chunk)) != nil else { return false }
     journal.dropResult(id)
+    forgetEarlyEvents()
     return (try? start(chunk, authorization: authorization)) != nil
   }
 

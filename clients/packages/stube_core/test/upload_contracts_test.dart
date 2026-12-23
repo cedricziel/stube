@@ -72,6 +72,7 @@ void main() {
         UploadFailureKind.authRetry,
         UploadFailureKind.stateUnavailable,
         UploadFailureKind.busy,
+        UploadFailureKind.handedOver,
         UploadFailureKind.timedOut,
       };
       for (final kind in UploadFailureKind.values) {

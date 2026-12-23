@@ -70,6 +70,10 @@ enum UploadFailureKind {
   /// Another request holds the upload's append lock; try again shortly.
   busy,
 
+  /// A [ChunkHandoff] took the append: the system's background session sends it now, and its
+  /// answer is read later. Nothing failed and nothing is cleared; the item is not backed up yet.
+  handedOver,
+
   /// The account is signed out.
   signInRequired,
 
@@ -151,6 +155,7 @@ final class UploadFailed extends UploadFailure {
     UploadFailureKind.authRetry ||
     UploadFailureKind.stateUnavailable ||
     UploadFailureKind.busy ||
+    UploadFailureKind.handedOver ||
     UploadFailureKind.timedOut => true,
     _ => false,
   };

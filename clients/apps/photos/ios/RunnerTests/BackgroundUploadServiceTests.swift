@@ -471,6 +471,20 @@ struct BackgroundUploadServiceTests {
     }
   }
 
+  @Test func eventsNobodyWaitedForDoNotCountForTheNextChunk() async throws {
+    let service = BackgroundUploadService(root: root())
+    let id = account()
+    defer { service.purge(account: id) }
+    let target = try service.uploader(name(id))
+    target.eventsDelivered()  // a delivery with no handler to take it
+    try service.submit(name(id), chunk: chunk(service, name(id)), authorization: "Bearer t")
+
+    var called = false
+    target.backgroundCompletion = { called = true }
+    try await Task.sleep(nanoseconds: 200_000_000)
+    #expect(!called, "the new chunk has not delivered its events yet")
+  }
+
   @Test func aSessionIsNotMadeAgainBeforeTheOldOneHasSaidItIsInvalid() async throws {
     let service = BackgroundUploadService(root: root())
     let id = account()

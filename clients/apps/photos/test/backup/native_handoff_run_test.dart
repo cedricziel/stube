@@ -1,0 +1,320 @@
+// A whole scheduled run whose uploads go to the system's background session: the real ledger,
+// scan-and-stage pass, staged copies, pipeline and uploader against the SDK's fake server, with
+// the handoff of a scheduled run and a fake of the system's sessions. What it must prove is what a
+// person sees: a batch handed over is "not backed up yet", never waiting for a busy server, and
+// never sent twice.
+
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:photos/backup/backup_ledger.dart';
+import 'package:photos/backup/backup_policy.dart';
+import 'package:photos/backup/files_target.dart';
+import 'package:photos/backup/foreground_run.dart';
+import 'package:photos/backup/library_source.dart';
+import 'package:photos/backup/native_chunk_handoff.dart';
+import 'package:photos/backup/native_uploads.dart';
+import 'package:photos/backup/run_progress.dart';
+import 'package:photos/backup/staged_copies.dart';
+import 'package:photos/backup/upload_pipeline.dart';
+import 'package:stube_api/stube_api.dart' show StubeClient;
+import 'package:stube_core/upload.dart';
+
+import '../../../../packages/stube_core/test/support/abort_aware_client.dart';
+import '../../../../packages/stube_core/test/support/fake_upload_server.dart';
+import 'support/fake_native_uploads.dart';
+
+const _scope = AccountScope(server: 'https://home.example', account: 'ada');
+const _wifi = DeviceConditions(network: NetworkState(link: NetworkLink.wifi));
+final _t0 = DateTime.utc(2026, 3, 1);
+
+Uint8List _bytes(int n) => Uint8List.fromList([
+  n >> 8 & 255,
+  n & 255,
+  for (var i = 2; i < 10; i++) (n * 7 + i) % 251,
+]);
+
+final class _Library implements LibrarySource {
+  var assetList = <LibraryAsset>[];
+  final opened = <String>[];
+
+  @override
+  Future<LibraryAccess> access() async => LibraryAccess.full;
+
+  @override
+  Stream<LibraryAsset> assets() async* {
+    for (final a in assetList) {
+      yield a;
+    }
+  }
+
+  @override
+  Stream<List<int>> open(String localId, String resource) {
+    opened.add('$localId/$resource');
+    return Stream.value(_bytes(int.parse(localId.substring(1))));
+  }
+}
+
+final class _Linker implements BackupLinker {
+  final requests = <LinkRequest>[];
+
+  @override
+  Future<LinkResult> link(LinkRequest request) async {
+    requests.add(request);
+    return Linked(
+      fileId: 'stube:files:file:${requests.length}',
+      fileName: request.name,
+    );
+  }
+}
+
+void main() {
+  driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+  late Directory dir;
+  late Directory staging;
+  late Directory chunks;
+  late BackupLedger ledger;
+  late StagedCopies copies;
+  late FakeUploadServer server;
+  late FakeNativeUploads native;
+  late _Library library;
+  late _Linker linker;
+  late List<Duration> sleeps;
+  late List<RunProgress> reports;
+
+  LibraryAsset photo(int n) => LibraryAsset(
+    localId: 'p$n',
+    kind: LibraryKind.photo,
+    originalName: 'IMG_$n.jpg',
+    modifiedAt: _t0.add(Duration(days: n)),
+    takenAt: _t0.add(Duration(days: n)),
+  );
+
+  AssetKey key(int n) =>
+      AssetKey(deviceId: 'dev-1', localId: 'p$n', resource: 'photo');
+
+  var keys = 0;
+
+  Future<RunEnded> scheduledRun() async {
+    final handoff = NativeChunkHandoff(
+      uploads: native,
+      accountKey: 'https://home.example|ada',
+      server: Uri.parse('https://home.example.org'),
+      accessToken: () async => 'tok',
+      policy: const BackupPolicy(),
+    );
+    final run = ForegroundRun(
+      ledger: ledger,
+      deviceId: 'dev-1',
+      source: library,
+      copies: copies,
+      pipeline: UploadPipeline(
+        ledger: ledger,
+        deviceId: 'dev-1',
+        copies: copies,
+        linker: linker,
+        jitter: () => 0,
+        uploaderFor: (store) => NativeHandoffUploader(
+          ResumableUploader(
+            client: StubeClient(
+              baseUrl: Uri.parse('https://home.example.org'),
+              bearerToken: () => 'tok',
+              httpClient: AbortAwareClient(server.client),
+            ),
+            store: store,
+            chunkBytes: 4,
+            newIdempotencyKey: () => 'key-${++keys}',
+            handoff: handoff.call,
+          ),
+          handoff,
+        ),
+      ),
+      verifyFolder: () async => const DeviceFolderDone(),
+      policy: const BackupPolicy(),
+      conditions: () async => _wifi,
+      lockFile: File('${dir.path}/backup.lock'),
+      freeBytes: () async => 100 << 30,
+      observer: reports.add,
+      clock: () => DateTime.utc(2026, 4, 1),
+      sleep: (d) async => sleeps.add(d),
+    );
+    return (await run.run(origin: RunOrigin.scheduled)) as RunEnded;
+  }
+
+  Future<String> status(int n) async => (await ledger.asset(key(n)))!.status;
+
+  Future<List<String>> statuses(int count) async => [
+    for (var n = 1; n <= count; n++) await status(n),
+  ];
+
+  setUp(() async {
+    dir = Directory.systemTemp.createTempSync('native-run');
+    staging = Directory('${dir.path}/staging')..createSync();
+    chunks = Directory('${dir.path}/chunks')..createSync();
+    ledger = await BackupLedger.open(
+      NativeDatabase(File('${dir.path}/ledger.sqlite')),
+      _scope,
+    );
+    await ledger.registerDevice(
+      id: 'dev-1',
+      owner: _scope,
+      household: 'h1',
+      name: 'Pixel',
+      createdAt: _t0,
+    );
+    copies = StagedCopies(staging, deviceId: 'dev-1');
+    server = FakeUploadServer();
+    native = FakeNativeUploads(chunks)..serverFor = server.client;
+    library = _Library();
+    linker = _Linker();
+    sleeps = [];
+    reports = [];
+    keys = 0;
+  });
+  tearDown(() async {
+    await ledger.close();
+    dir.deleteSync(recursive: true);
+  });
+
+  void forty() => library.assetList = [for (var n = 40; n >= 1; n--) photo(n)];
+
+  test('a_batch_of_forty_is_handed_over_and_the_run_ends_without_waiting_or_a_busy_server', () async {
+    forty();
+
+    final ended = await scheduledRun();
+
+    expect(ended.stopReason, isNull);
+    expect(sleeps, isEmpty, reason: 'no item sat out a wait');
+    expect((ended.uploaded, ended.failed, ended.skipped), (0, 0, 0));
+    expect(ended.retryNotBefore, isNull);
+    expect(native.chunks, hasLength(40));
+    expect(native.running, 40);
+    expect(await statuses(40), everyElement('uploading'));
+    expect(
+      linker.requests,
+      isEmpty,
+      reason: 'nothing is linked before the server has it',
+    );
+    expect(
+      reports.map((r) => r.itemsDone).reduce((a, b) => a > b ? a : b),
+      0,
+      reason: 'a chunk with the system is not a file that is backed up',
+    );
+    expect(
+      reports.map((r) => r.itemsWaiting).reduce((a, b) => a > b ? a : b),
+      0,
+      reason: 'and not an item that waits for a busy server',
+    );
+    expect(reports.last.stopReason, isNull);
+    expect(await ledger.asset(key(1)).then((r) => r!.retryNotBefore), isNull);
+    expect(server.uploadCount, 40);
+  });
+
+  test(
+    'a_second_run_while_the_forty_are_out_sends_and_stages_nothing_again',
+    () async {
+      forty();
+      await scheduledRun();
+      final opened = library.opened.length;
+      final staged = staging.listSync().length;
+      final reportsBefore = reports.length;
+
+      final ended = await scheduledRun();
+
+      expect(ended.stopReason, isNull);
+      expect(sleeps, isEmpty);
+      expect(
+        native.submitted,
+        hasLength(40),
+        reason: 'nothing is submitted twice',
+      );
+      expect(native.resubmits, 0);
+      expect(native.acknowledged, 0);
+      expect(server.uploadCount, 40, reason: 'no upload is made twice');
+      expect(
+        library.opened,
+        hasLength(opened),
+        reason: 'nothing is read again',
+      );
+      expect(staging.listSync(), hasLength(staged), reason: 'nor staged again');
+      expect(await statuses(40), everyElement('uploading'));
+      expect(
+        reports
+            .skip(reportsBefore)
+            .map((r) => r.itemsWaiting)
+            .fold(0, (a, b) => a > b ? a : b),
+        0,
+      );
+    },
+  );
+
+  test(
+    'items_that_stay_uploading_without_a_journal_are_picked_up_again',
+    () async {
+      forty();
+      await scheduledRun();
+      native.wipe();
+      final opened = library.opened.length;
+
+      final ended = await scheduledRun();
+
+      expect(ended.stopReason, isNull);
+      expect(
+        native.chunks,
+        hasLength(40),
+        reason: 'every item got a chunk again',
+      );
+      expect(native.submitted, hasLength(80));
+      expect(
+        library.opened,
+        hasLength(opened),
+        reason: 'from the copies already staged',
+      );
+      expect(sleeps, isEmpty);
+    },
+  );
+
+  test('an_item_is_backed_up_only_after_the_server_has_every_byte_and_the_link_is_made', () async {
+    library.assetList = [photo(1), photo(2), photo(3)];
+    // 10 bytes in chunks of 4: three chunks per item, one per run.
+    for (var round = 1; round <= 3; round++) {
+      final ended = await scheduledRun();
+      expect(ended.uploaded, 0, reason: 'round $round');
+      expect(
+        await statuses(3),
+        everyElement('uploading'),
+        reason: 'round $round',
+      );
+      expect(linker.requests, isEmpty, reason: 'round $round');
+      for (final chunk in native.chunks) {
+        await native.finish(chunk, const NativeAccepted(null));
+      }
+    }
+    expect(
+      [
+        for (final id in List.generate(3, (i) => i))
+          server.stored(uploadId(id + 1)).length,
+      ],
+      [10, 10, 10],
+      reason: 'the system sent every byte',
+    );
+    expect(linker.requests, isEmpty, reason: 'sent is not backed up');
+
+    final ended = await scheduledRun();
+
+    expect(ended.uploaded, 3);
+    expect(linker.requests, hasLength(3));
+    expect(await statuses(3), everyElement('done'));
+    expect(
+      native.submitted,
+      hasLength(9),
+      reason: 'three chunks of three items, each once',
+    );
+    expect(native.chunks, isEmpty, reason: 'every chunk was acknowledged');
+    expect(sleeps, isEmpty);
+  });
+}
