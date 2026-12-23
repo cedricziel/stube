@@ -329,6 +329,42 @@ gallery app with a few pictures, a video and a Live/motion photo.
 - [x] **no new permission** (emulator, Android 16, first build) — Settings > Apps
       > Photos > Permissions lists no new entry after installing.
 
+## Share to Photos (iPhone, photos-share-import group 5)
+
+Nothing below was run on an iPhone. The automated tests pin the extension's copy,
+its manifest and sheet model on a simulator, and the app's take-over of the inbox
+over a real folder and queue. Use the `share` flavor of the Photos project
+(`flutter build ios --flavor share`; the signed lanes build no extension), a
+household whose server has the Photos module, a phone with a few pictures, a
+video and a Live Photo, and a build of the app opened once while signed in.
+
+- [ ] **the extension is offered** — Stube Photos is in the share sheet of Photos
+      for a picture and a video, and not for a PDF or a contact.
+- [ ] **one photo** — share it, choose Add and keep the sheet open: it says the
+      upload starts when Stube Photos is opened; open the app and the photo is
+      uploaded once and appears in the library with its original bytes (a HEIC
+      stays HEIC).
+- [ ] **several photos and a video** — the sheet counts them; each arrives once.
+- [ ] **signed out, and a stale app** — sign out, then share: "Open Stube Photos
+      once, then share again", nothing is copied. Sign in and share again: it
+      works.
+- [ ] **the share is not lost** — confirm, then force-quit the app before opening
+      it: the next open uploads it.
+- [ ] **an album** — pick an album in the extension: the app asks who may see it
+      before adding the files; decline, and the files stay in the library only.
+- [ ] **Wi-Fi first** — confirm a share on mobile data: it waits for Wi-Fi, and
+      "Use mobile data for this share" sends it.
+- [ ] **sign-out deletes what waits** — confirm a share, sign out from the app
+      before opening it, sign in again: nothing of the old share is uploaded.
+- [ ] **the session ended** — confirm a share, let the server refuse the session,
+      sign in again to the same account: the share goes up; it never goes to
+      another account.
+- [ ] **a real Live Photo** — share one with both its parts: the library shows one
+      Live Photo (the device spike of task 5.1; the guide makes no claim until
+      this is run).
+- [ ] **a large video** — share one of several GB: the extension stays under the
+      memory limit and the copy can be cancelled.
+
 ## Screen readers on the start screens (mobile-apps group 17)
 
 Widget tests check the semantics the Photos start screens declare (headings,
