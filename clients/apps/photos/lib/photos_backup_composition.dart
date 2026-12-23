@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
 import 'package:stube_core/stube_core.dart';
 
@@ -18,6 +19,7 @@ import 'backup/ledger_file.dart';
 import 'backup/library_scan.dart';
 import 'backup/library_source.dart';
 import 'backup/pending_continue.dart';
+import 'backup/run_keeper.dart';
 import 'backup/run_progress.dart';
 import 'backup/since_library_source.dart';
 import 'backup/staging_space.dart';
@@ -40,7 +42,11 @@ final class PhotosBackupDevice {
     this.location,
     this.conditions,
     this.stagingSpace,
+    this.keeper,
   });
+
+  /// What keeps a run going after the app is left; the phone's by default.
+  final RunKeeper? keeper;
 
   /// The library the run reads; the phone's own by default.
   final LibrarySource? source;
@@ -121,7 +127,8 @@ base class PhotosBackup {
     DateTime Function()? clock,
     Future<void> Function(Duration)? sleep,
   }) : scope = backupScopeFor(session.record.server, session.record.accountId),
-       _isCurrent = isCurrent {
+       _isCurrent = isCurrent,
+       _keeper = device.keeper ?? MethodChannelRunKeeper() {
     final source = _source = device.source ?? deviceLibrarySource();
     _library = PhotosBackupOnboardingLibrary(
       access: BackupAccessFlow(
@@ -162,6 +169,10 @@ base class PhotosBackup {
       clock: clock,
       sleep: sleep,
     );
+    _keeper.onLost = _lost;
+    _runs = launcher.states.listen(
+      (state) => state.phase == FirstRunPhase.running ? _hold() : _letGo(),
+    );
   }
 
   /// The signed-in account.
@@ -178,6 +189,45 @@ base class PhotosBackup {
 
   late final PhotosBackupOnboardingLibrary _library;
   late final LibrarySource _source;
+  final RunKeeper _keeper;
+  StreamSubscription<FirstRunState>? _runs;
+  var _holding = false;
+  var _kept = false;
+  (int, int?)? _shown;
+
+  /// Whether the run that goes is held by the phone, so leaving the app need not end it.
+  bool get keptAlive => _kept;
+
+  // Claimed at once, so that leaving the app in this moment does not end the run; taken back
+  // when the phone says no.
+  void _hold() {
+    if (_holding) return;
+    _holding = _kept = true;
+    _shown = null;
+    unawaited(
+      _keeper.hold().then((held) {
+        if (!held) _kept = false;
+      }),
+    );
+  }
+
+  void _letGo() {
+    if (!_holding) return;
+    _holding = _kept = false;
+    unawaited(_keeper.release());
+  }
+
+  // Without the hold a run that is out of sight would be cut off unsaid, so it ends here.
+  void _lost() {
+    _kept = false;
+    final state = WidgetsBinding.instance.lifecycleState;
+    if (state != null &&
+        state != AppLifecycleState.resumed &&
+        state != AppLifecycleState.inactive) {
+      stop();
+    }
+  }
+
   final bool Function() _isCurrent;
   final _ended = Completer<void>();
   var _closed = false;
@@ -268,7 +318,14 @@ base class PhotosBackup {
   /// Replaces what was attached before; null detaches.
   void attach(RunObserver? observer) => _attached = observer;
 
-  void _relay(RunProgress progress) => _attached?.call(progress);
+  void _relay(RunProgress progress) {
+    final shown = (progress.itemsDone, progress.itemsTotal);
+    if (_kept && !progress.isFinal && shown != _shown) {
+      _shown = shown;
+      unawaited(_keeper.show(done: shown.$1, total: shown.$2));
+    }
+    _attached?.call(progress);
+  }
 
   /// What keeps the app from the whole library now: null when it may read all of it, else
   /// the selection, or that this cannot be told. It never prompts.
@@ -477,6 +534,9 @@ base class PhotosBackup {
     if (!_closed) {
       _closed = true;
       if (!_ended.isCompleted) _ended.complete();
+      unawaited(_runs?.cancel());
+      _letGo();
+      _keeper.onLost = null;
     }
     return host.close();
   }
