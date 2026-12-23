@@ -5,6 +5,7 @@ import 'destination_rules.dart' show DestinationOffer;
 import 'foreground_import.dart';
 import 'import_album_decision.dart';
 import 'import_composition.dart' show ImportSessionStamp;
+import 'import_folder_decision.dart';
 import 'import_item_words.dart';
 import 'import_progress_row.dart';
 import 'import_queue.dart';
@@ -288,7 +289,11 @@ final class QueueImportSource implements ImportQueueSource {
 }
 
 final class _Rows
-    implements ImportRowSource, ImportItemSource, ImportAlbumSource {
+    implements
+        ImportRowSource,
+        ImportItemSource,
+        ImportAlbumSource,
+        ImportFolderSource {
   _Rows(this._source);
 
   final QueueImportSource _source;
@@ -403,6 +408,18 @@ final class _Rows
   @override
   Future<bool> skipAlbum(String batchId) async =>
       (await _admit(batchId)).skipAlbum(batchId);
+
+  @override
+  Future<FolderHold?> folderHold(String batchId) async =>
+      (await _admit(batchId)).folderHold(batchId);
+
+  @override
+  Future<FolderAnswer> importAnyway(String batchId, String shown) async =>
+      (await _admit(batchId)).importAnyway(batchId, shown);
+
+  @override
+  Future<FolderAnswer> chooseNewFolder(String batchId) async =>
+      (await _admit(batchId)).chooseNewFolder(batchId);
 
   @override
   Future<void> cancel(String batchId) async {
