@@ -1,0 +1,40 @@
+# Tasks
+
+One group, one PR, in this order. Sharing is switched on only by group 5. Groups 2 and 4 wait for the open decisions in the design.
+
+## 1. Core: share events
+
+- [ ] 1.1 Publish `dev.stube.core.share.created|updated|deleted` in the service transaction and declare the event types (`authorization` task 13.1, share part); prove with `events::tests::share_created_event_commits_with_share`, `denied_share_emits_nothing` and `role_change_emits_share_updated`.
+
+## 2. Core and Photos: an owner who leaves (waits for the open decisions)
+
+- [ ] 2.1 Publish `dev.stube.core.membership.updated|removed` (`identity` task 27.1, membership part); prove with `tests/events.rs::account_deletion_emits_removed_per_household` and `rolled_back_removal_emits_nothing`.
+- [ ] 2.2 Show the rejoin bug (issue #1447) with `rejoined_member_gets_home_and_albums_back`, and fix it.
+- [ ] 2.3 Pass shared albums to the household owner; prove with `members::tests::shared_album_keeps_its_audience_and_gets_an_owner` and `unshared_album_stays_hidden_from_the_household_owner`.
+
+## 3. Photos: grants
+
+- [ ] 3.1 Write and remove `in_album` tuples by the pass-on rule, for the listed copy and the paired clip, with `photos.curation-check`; prove with `curation::tests::view_only_photo_gets_no_grant`, `revoked_right_withdraws_the_photo`, `expired_right_is_withdrawn_by_the_sweep` and `identical_copy_takes_over_a_deleted_one`.
+
+## 4. Photos: viewer reads (waits for the open decisions)
+
+- [ ] 4.1 `filter=shared`, album read and item list for viewers over REST and MCP; prove with `albums::tests::viewer_sees_passed_on_photos_only`, `member_without_share_gets_not_found`, `rest_and_mcp_agree` and `own_copy_changes_nothing`.
+- [ ] 4.2 The owner's count of photos not shown to others; prove with `albums::tests::owner_learns_how_many_others_do_not_see`.
+- [ ] 4.3 `private, no-cache` derivatives for callers without `library`; prove with `http::tests::album_only_thumbnail_is_not_immutable`.
+- [ ] 4.4 Regenerate the Dart client (`make api-client`).
+
+## 5. Sharing switched on
+
+- [ ] 5.1 Members-only relations in `AuthzTypeDef` and the engine; `photos/album#viewer` accepts accounts and household members only; no `editor` share role; prove with `engine::tests::guest_gets_nothing_from_members_only_tuple`.
+- [ ] 5.2 `ObjectResolver` for `photos/album` and a documented MCP parity exemption for sharing; prove with `tests/photos_albums.rs::owner_shares_and_viewer_reads`, `album_link_creation_is_refused` and `asset_share_creation_stays_not_found`.
+
+## 6. Web
+
+- [ ] 6.1 Share panel (moved to `web/packages/ui` from Files) with the count of photos others will not see and the note on later members, "Shared with me", leave; prove with component tests `share_screen_says_how_many_photos_are_not_shown` and `viewer_has_no_edit_actions`.
+- [ ] 6.2 Update the `ui-components` skill for the shared panel.
+
+## 7. Photos app
+
+- [ ] 7.1 The same in the Photos app; prove with widget tests of the same two names. Tell the owners of the album screens before changing their files.
+- [ ] 7.2 The share import screen names the audience of a shared album.
+- [ ] 7.3 Run the focused checks for what changed and the `verify` skill; all required CI checks pass.

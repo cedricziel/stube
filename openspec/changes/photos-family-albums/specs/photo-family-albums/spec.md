@@ -1,0 +1,141 @@
+# Spec Delta
+
+## Purpose
+
+Lets a household member share an album with people in the household, who look at it.
+
+## ADDED Requirements
+
+### Requirement: An owner shares an album for looking
+
+The owner of an album SHALL share it with accounts of household members or with everyone in the household except guests, as `viewer`, over `POST /api/v1/shares`, list its shares and remove them. Only the owner SHALL share. The household audience SHALL include people who join later, and the share screen SHALL say so. Other roles, groups, share links and guests SHALL NOT be offered or granted.
+
+#### Scenario: Share with a member
+
+- **WHEN** owner A shares an album with member B as `viewer`
+- **THEN** the response is 201 and B finds the album under `filter=shared` with A's name and `role` `viewer`
+
+#### Scenario: A later member sees it
+
+- **WHEN** the album is shared with everyone in the household and member C joins afterwards
+- **THEN** C sees the album
+
+#### Scenario: A guest sees nothing
+
+- **WHEN** an album is shared with everyone in the household, or with an account that is or becomes a guest
+- **THEN** the guest's album list does not hold it and reading it answers 404 `urn:stube:problem:not-found`
+
+#### Scenario: A viewer cannot reshare
+
+- **WHEN** viewer B posts a share or lists the shares of the album
+- **THEN** the response is 403 `urn:stube:problem:forbidden`
+
+#### Scenario: Someone without access
+
+- **WHEN** member C, without a share, reads the album or posts a share for it
+- **THEN** the response is 404 `urn:stube:problem:not-found`
+
+#### Scenario: Links are refused
+
+- **WHEN** the owner posts a share link for the album
+- **THEN** the response is 400 `urn:stube:problem:validation` and no link exists
+
+#### Scenario: Retried share
+
+- **WHEN** the owner repeats the share with the same `Idempotency-Key`
+- **THEN** the response replays and one share exists
+
+### Requirement: A viewer looks and does not change
+
+A viewer SHALL read the album, list its photos and read their thumbnails, previews, motion and originals, over REST and, for the album reads, MCP with the same results. A viewer SHALL NOT change the album, its photos or their state, SHALL NOT see file names or paths, and SHALL be able to leave a share that names their account. A shared photo SHALL NOT appear in the viewer's timeline, search or lookup through the album.
+
+#### Scenario: View and download
+
+- **WHEN** viewer B opens the album
+- **THEN** B sees its photos and videos and can download an original
+
+#### Scenario: Changes are refused
+
+- **WHEN** viewer B renames the album, adds or removes a photo or sets a favourite on a photo seen only through it
+- **THEN** the request is refused and nothing changes
+
+#### Scenario: Not in the timeline
+
+- **WHEN** B's timeline, search and lookup are read
+- **THEN** none of them holds a photo that B sees only through the album
+
+#### Scenario: REST and MCP agree
+
+- **WHEN** B reads the album and its photos over REST and over MCP
+- **THEN** both return the same album, photos and counts, and a member without a share gets `not-found` from both
+
+### Requirement: Only what the owner may pass on is shown
+
+The album SHALL show others a photo only while its owner holds `edit` or `share` on the photo's file. The owner SHALL keep seeing every photo of the album, and the share screen SHALL say how many of them others do not see. When the owner loses or gains that right, what others see SHALL follow.
+
+#### Scenario: A view-only photo is not passed on
+
+- **WHEN** A's album holds three photos of which one A can only view, and A shares it with B
+- **THEN** B sees two, A sees three, and A's share screen says that one photo is not shown to others
+
+#### Scenario: The right is revoked
+
+- **WHEN** C revokes A's share of the folder that holds a photo in A's shared album
+- **THEN** after the curation check B gets 404 for that photo and A's count of photos not shown to others goes up
+
+#### Scenario: The right expires
+
+- **WHEN** A's right on the file expires without an event
+- **THEN** B loses the photo within one hour
+
+### Requirement: A viewer learns nothing about other copies
+
+A shared album SHALL show each identical photo once. What a viewer receives SHALL be the same whether or not anyone else holds a copy of a shown photo.
+
+#### Scenario: The viewer has their own copy
+
+- **WHEN** B holds an identical copy of a photo in the album that B sees
+- **THEN** the album shows that photo once, B's own copy stays in B's timeline, and the album's items, counts and ETag are the same as for a viewer without a copy
+
+#### Scenario: The owner holds two copies
+
+- **WHEN** A's album holds a photo A has twice
+- **THEN** B sees it once and learns the file name of neither
+
+### Requirement: Access ends at the next request
+
+After a share is removed, a viewer leaves it, a photo is removed, trashed or deleted, or the album is deleted, every request of the viewer for what that access covered SHALL answer 404 `urn:stube:problem:not-found`. Derivatives served to a caller who holds the photo only through an album SHALL NOT be cacheable without revalidation.
+
+#### Scenario: Unshare
+
+- **WHEN** A removes B's share and B's client asks for a thumbnail it showed before
+- **THEN** the answer is 404
+
+#### Scenario: Trash and restore
+
+- **WHEN** A trashes a photo of the album and later restores it
+- **THEN** B loses it and then sees it again
+
+#### Scenario: Cache headers
+
+- **WHEN** B reads a thumbnail of a photo seen only through the album, with its current `v`
+- **THEN** the response carries `Cache-Control: private, no-cache`
+
+#### Scenario: A viewer leaves the household
+
+- **WHEN** viewer B is removed from the household
+- **THEN** B's share of the album is gone and does not return if B rejoins
+
+### Requirement: A shared album outlives its owner's membership
+
+Pending open decision 2. When the owner of a shared album leaves the household, the album SHALL keep its audience and its shown photos and SHALL pass to the household's earliest owner. An unshared album SHALL NOT become visible to anyone, and neither SHALL private files or photos of the person who left.
+
+#### Scenario: Shared album
+
+- **WHEN** A, who shared an album with B, leaves
+- **THEN** B sees the same photos and the household owner owns the album
+
+#### Scenario: Unshared album and private photos
+
+- **WHEN** A leaves
+- **THEN** the household owner sees none of A's unshared albums or private photos
