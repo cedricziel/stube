@@ -110,6 +110,8 @@ void main() {
           'added': 1772323200,
           'modified': 1772409600,
           'taken': 1772300000000,
+          'bucket': '-1739773001',
+          'bucketName': 'Camera',
         },
         {'id': 2, 'video': false, 'name': 'a.jpg', 'added': 5, 'modified': 6},
       ],
@@ -129,6 +131,8 @@ void main() {
     expect(rows[0].dateTakenMillis, 1772300000000);
     expect(rows[1].isVideo, isFalse);
     expect(rows[1].dateTakenMillis, isNull);
+    expect((rows[0].bucketId, rows[0].bucketName), ('-1739773001', 'Camera'));
+    expect((rows[1].bucketId, rows[1].bucketName), (null, null));
   });
 
   test('a_changed_volume_is_not_an_error', () async {
@@ -192,6 +196,8 @@ void main() {
       {...good, 'added': 1.5},
       {...good, 'modified': null},
       {...good, 'taken': 'soon'},
+      {...good, 'bucket': 7},
+      {...good, 'bucketName': 7},
     ]) {
       answer = (_) async => {
         'rows': [good, bad],
