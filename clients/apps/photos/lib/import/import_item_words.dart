@@ -36,7 +36,9 @@ abstract final class ImportItemWords {
   ///
   /// [notRunning] is why the share does not go on by itself (a pause the person has to end, or no
   /// run at all in this process), or null while it runs or is over: a file on its way then waits
-  /// with those words, with no percentage, and never says it continues.
+  /// with those words, with no percentage, and never says it continues. [waiting] is the words of a
+  /// pause the share goes on from by itself: a file on its way with no wait of its own says
+  /// "Waiting" with them too, and keeps its own wait when it has one.
   static ImportItemReading of({
     required String state,
     String? reason,
@@ -46,6 +48,7 @@ abstract final class ImportItemWords {
     int size = 0,
     int sent = 0,
     String? notRunning,
+    String? waiting,
   }) {
     switch (state) {
       case 'done':
@@ -85,6 +88,11 @@ abstract final class ImportItemWords {
     if (known != null && !known.byItself && !resent) return _needsYou(reason);
     if (notRunning != null) {
       return ImportItemReading('Waiting', detail: notRunning);
+    }
+    if (waiting != null &&
+        reason == null &&
+        const {'hashing', 'uploading', 'linking'}.contains(state)) {
+      return ImportItemReading('Waiting', detail: waiting, waits: true);
     }
     final inLibrary = !hasFile && hasAsset;
     switch (state) {
@@ -173,6 +181,13 @@ abstract final class ImportItemWords {
     );
   }
 
+  /// Why [share] is paused although it goes on by itself (a connection, a folder that could not be
+  /// checked yet), in its own words with what happens next. Null otherwise.
+  static String? whyWaiting(ImportProgress? share) =>
+      share != null && share.phase == ImportPhase.paused && share.goesOnByItself
+      ? ImportReasons.words(share.pausedFor, byItself: true)
+      : null;
+
   /// Why [share] does not go on by itself: the words of its pause, when it is paused and the engine
   /// says it will not go on without the person (or at all, as an earlier process's share). Null
   /// while it runs, waits for something that ends, or is over.
@@ -260,6 +275,7 @@ Future<List<ImportItemLine>> readImportItemLines(
   Map<String, int> sent = const {},
   String? notRunning,
   bool canAct = false,
+  String? waiting,
 ]) async {
   final rows = await queue.items(batchId);
   return [
@@ -285,6 +301,7 @@ Future<List<ImportItemLine>> readImportItemLines(
           size: rows[i].size,
           sent: sent[rows[i].id] ?? 0,
           notRunning: notRunning,
+          waiting: waiting,
         ),
       ),
   ];

@@ -74,6 +74,7 @@ final class _EngineSource implements ImportRowSource, ImportItemSource {
     _engine.itemBytes(batchId),
     ImportItemWords.whyNotRunning(_engine.current(batchId)),
     _engine.current(batchId)?.phase == ImportPhase.paused,
+    ImportItemWords.whyWaiting(_engine.current(batchId)),
   );
   @override
   Future<bool> retryItem(String batchId, String itemId) =>
