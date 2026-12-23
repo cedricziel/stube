@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'photos_backup_status.dart';
+import 'when_words.dart';
 
 /// How many waiting items the "Not backed up" list shows before it says how many more there are
 /// (the caller decides how many it passes; this is the most the screen lays out).
@@ -294,7 +295,7 @@ class _Headline extends StatelessWidget {
           if (lastRun != null) ...<Widget>[
             SizedBox(height: tokens.space1),
             Text(
-              'Last backup: ${_lastRun(context, lastRun, now())}',
+              'Last backup: ${whenWords(context, lastRun, now())}',
               style: style.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
             ),
           ],
@@ -411,19 +412,4 @@ String _at(BuildContext context, DateTime at, DateTime now) {
   return today == day
       ? 'today at $time'
       : '${l10n.formatMediumDate(at)} at $time';
-}
-
-String _lastRun(BuildContext context, DateTime at, DateTime now) {
-  final l10n = MaterialLocalizations.of(context);
-  final gap = now.difference(at);
-  if (gap < const Duration(minutes: 1)) return 'just now';
-  if (gap < const Duration(hours: 1)) return '${gap.inMinutes} min ago';
-  final time = l10n.formatTimeOfDay(TimeOfDay.fromDateTime(at));
-  final today = DateTime(now.year, now.month, now.day);
-  final day = DateTime(at.year, at.month, at.day);
-  return switch (today.difference(day).inDays) {
-    0 => 'today at $time',
-    1 => 'yesterday at $time',
-    _ => '${l10n.formatMediumDate(at)} at $time',
-  };
 }

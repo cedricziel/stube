@@ -287,6 +287,26 @@ gallery app with a few pictures, a video and a Live/motion photo.
       `adb shell am start -a android.intent.action.SEND` with a `content://`
       address of Photos' own share provider as the stream): the item is left out
       and nothing of the app's files is copied.
+- [ ] **a provider that does not answer** — share two pictures from a test app
+      whose provider sleeps (does not return from `query` or `openFile`) and one
+      from Files: after the limit (8 s for the name, 60 s for the open) the sheet
+      shows the picture from Files and says the others "took too long to open and
+      were left out"; share the same again several times, then a normal share: it
+      still works, and a provider that has not returned is not asked again until
+      it does.
+- [ ] **the preparing screen** — share three pictures from a test app whose
+      provider is slow to open (a few seconds each): after half a second a
+      "Preparing the shared items…" sheet shows with Cancel, a disabled Add
+      beside it and "0 of 3 items checked"; the count rises, and the same sheet
+      becomes the confirmation sheet (no second sheet slides in) with Cancel and
+      Add exactly where they were. Press where Add is just after the swap: nothing
+      is added; after half a second Add works. Share the same and press Cancel: the
+      sheet goes at once, nothing is added, nothing stays in the staging folder.
+      Press Cancel as the sheet swaps in: the share is cancelled. With a screen
+      reader on, the swap says "Add to Stube Photos" and the focus is on the
+      sheet. A share that is ready within half a second shows no preparing sheet.
+      End the session (for instance revoke it on the server) while the preparing sheet is up: it
+      goes and nothing is added.
 - [ ] **passkey sign-in returns** — the same with a passkey.
 - [ ] **two engines** — start a share from a cold start and, at once, open the
       app from the launcher: the share is read once and only one import runs; the

@@ -427,10 +427,27 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await settleOrFail(
+        tester,
+        done: () => find.byType(NavigationBar).evaluate().isNotEmpty,
+        what: 'the signed-in shell',
+      );
     }
 
-    Future<void> share(WidgetTester tester) async {
+    /// Delivers the shared file and waits for what the test asserts on next (the review page by
+    /// default; null waits for nothing), failing loudly if it never comes.
+    Future<void> share(
+      WidgetTester tester, {
+      String? shows = 'Share to Stube',
+    }) async {
       await real(tester, () => inbox.receive(source));
+      if (shows != null) {
+        await settleOrFail(
+          tester,
+          done: () => find.text(shows).evaluate().isNotEmpty,
+          what: 'the text "$shows"',
+        );
+      }
       await tester.pumpAndSettle();
     }
 
@@ -453,7 +470,11 @@ void main() {
         expect(uploads, isEmpty);
 
         await tester.tap(button('Send'));
-        await settle(tester, done: () => host.received.isNotEmpty);
+        await settleOrFail(
+          tester,
+          done: () => host.received.isNotEmpty,
+          what: 'the share to reach the host',
+        );
         await tester.pumpAndSettle();
 
         expect(uploads, hasLength(1));
@@ -472,7 +493,7 @@ void main() {
     testWidgets('no_matching_module_uploads_nothing', (tester) async {
       server.filesShareTargets = [];
       await open(tester);
-      await share(tester);
+      await share(tester, shows: 'No module accepts this type.');
 
       expect(find.text('No module accepts this type.'), findsOneWidget);
       expect(button('Send'), findsNothing);
@@ -497,7 +518,7 @@ void main() {
         'bundle': {'contract': '^1'},
       });
       await open(tester);
-      await share(tester);
+      await share(tester, shows: 'Send to');
 
       expect(find.text('Send to'), findsOneWidget);
       expect(find.text('Files'), findsOneWidget);
@@ -511,7 +532,11 @@ void main() {
       await tester.tap(find.text('Notes'));
       await tester.pumpAndSettle();
       await tester.tap(button('Send'));
-      await settle(tester, done: () => host.received.isNotEmpty);
+      await settleOrFail(
+        tester,
+        done: () => host.received.isNotEmpty,
+        what: 'the share to reach the host',
+      );
 
       expect(host.received.single.moduleId, 'notes');
       expect(host.received.single.path, '/attach');
@@ -527,10 +552,11 @@ void main() {
       await share(tester);
 
       await tester.tap(button('Send'));
-      await settle(
+      await settleOrFail(
         tester,
         done: () =>
             find.textContaining('storage is full').evaluate().isNotEmpty,
+        what: 'the storage-full message',
       );
       await tester.pumpAndSettle();
 
@@ -566,7 +592,12 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await share(tester);
+      await settleOrFail(
+        tester,
+        done: () => find.byType(NavigationBar).evaluate().isNotEmpty,
+        what: 'the signed-in shell',
+      );
+      await share(tester, shows: null);
 
       expect(find.text('Share to Stube'), findsNothing);
       expect(source.describes, 0);
@@ -584,7 +615,11 @@ void main() {
         await open(tester);
         await share(tester);
         await tester.tap(button('Send'));
-        await settle(tester, done: () => uploads.isNotEmpty);
+        await settleOrFail(
+          tester,
+          done: () => uploads.isNotEmpty,
+          what: 'the upload to start',
+        );
 
         await tester.pageBack();
         await tester.pump();
@@ -606,7 +641,11 @@ void main() {
       await open(tester);
       await share(tester);
       await tester.tap(button('Send'));
-      await settle(tester, done: () => uploads.isNotEmpty);
+      await settleOrFail(
+        tester,
+        done: () => uploads.isNotEmpty,
+        what: 'the upload to start',
+      );
 
       await real(tester, () => session.tokens.switchHousehold(cabinId));
       gate.complete();
@@ -642,7 +681,13 @@ void main() {
 
     tearDown(() => phone.dispose());
 
-    Future<void> launch(WidgetTester tester) async {
+    /// Starts the app and waits for [waitFor] (named [what]), what the test asserts on next, and
+    /// fails loudly if it never comes, so a slow machine cannot reach the assertion early.
+    Future<void> launch(
+      WidgetTester tester, {
+      required Finder waitFor,
+      required String what,
+    }) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -658,14 +703,22 @@ void main() {
           themeMode: ThemeMode.light,
         ),
       );
-      await settle(tester);
+      await settleOrFail(
+        tester,
+        done: () => waitFor.evaluate().isNotEmpty,
+        what: what,
+      );
     }
 
     testWidgets('a_share_no_host_can_take_is_dropped_unread', (tester) async {
       platform(TargetPlatform.android);
       await real(tester, phone.seed);
 
-      await launch(tester);
+      await launch(
+        tester,
+        waitFor: find.byType(NavigationBar),
+        what: 'the signed-in shell',
+      );
 
       expect(find.text('Share to Stube'), findsNothing);
       expect(source.describes, 0, reason: 'no name was read');
@@ -678,7 +731,11 @@ void main() {
     ) async {
       platform(TargetPlatform.android);
 
-      await launch(tester);
+      await launch(
+        tester,
+        waitFor: find.text('Find your Stube'),
+        what: 'the connect page',
+      );
 
       expect(find.text('Find your Stube'), findsOneWidget);
       expect(source.describes, 0);

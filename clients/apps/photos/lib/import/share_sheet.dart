@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'album_guard.dart';
+import 'album_picker.dart';
 import 'destination_rules.dart';
 import 'import_queue.dart';
 
@@ -129,6 +130,9 @@ final class ShareConfirmation {
   final bool cellular;
 }
 
+/// What the confirmation sheet is called.
+const shareSheetTitle = 'Add to Stube Photos';
+
 /// The confirmation sheet of a share (task 3.2, design D5, D7, D10, D11).
 ///
 /// It names the account, server and household, lists the items and the ones left out, offers
@@ -159,6 +163,7 @@ class ShareConfirmationSheet extends StatefulWidget {
     this.leftOut = const [],
     this.unidentified = const [],
     this.unreadable = const [],
+    this.tooSlow = const [],
     this.noSpace = const [],
     this.overSize = const [],
     this.overCap = 0,
@@ -166,8 +171,13 @@ class ShareConfirmationSheet extends StatefulWidget {
     this.problem,
     this.initial,
     this.now = DateTime.now,
+    this.settle = Duration.zero,
     super.key,
   });
+
+  /// How long Add stays off after the sheet shows. A sheet that replaces the preparing view, where
+  /// Cancel was, gives the person who is still pressing it a moment before Add can be pressed.
+  final Duration settle;
 
   /// The accounts that can take the share; empty when none is signed in.
   final List<ShareAccount> accounts;
@@ -187,6 +197,9 @@ class ShareConfirmationSheet extends StatefulWidget {
 
   /// The names of the items that could not be read.
   final List<String> unreadable;
+
+  /// The names of the items whose provider took too long (not a bad file).
+  final List<String> tooSlow;
 
   /// The names of the items the phone had no room for.
   final List<String> noSpace;
@@ -234,10 +247,18 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
   bool _acknowledged = false;
   bool _cellular = false;
   bool _done = false;
+  bool _settled = true;
+  Timer? _settling;
 
   @override
   void initState() {
     super.initState();
+    if (widget.settle > Duration.zero) {
+      _settled = false;
+      _settling = Timer(widget.settle, () {
+        if (mounted) setState(() => _settled = true);
+      });
+    }
     final accounts = widget.accounts;
     if (accounts.isEmpty) return;
     _select(
@@ -246,6 +267,12 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
         orElse: () => accounts.first,
       ),
     );
+  }
+
+  @override
+  void dispose() {
+    _settling?.cancel();
+    super.dispose();
   }
 
   // Everything the person decided belongs to one account: a new selection starts over, and an
@@ -302,6 +329,7 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
 
   bool get _canConfirm =>
       !_done &&
+      _settled &&
       !widget.busy &&
       (widget.problem?.retry ?? true) &&
       _account != null &&
@@ -346,7 +374,7 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
         if (didPop) _dismiss();
       },
       child: StubeSheet(
-        title: 'Add to Stube Photos',
+        title: shareSheetTitle,
         children: <Widget>[
           Flexible(
             child: SingleChildScrollView(
@@ -464,6 +492,17 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
           ),
         ),
       ),
+    if (widget.tooSlow.isNotEmpty)
+      Padding(
+        padding: EdgeInsets.all(tokens.space4),
+        child: StubeMessageBlock.info(
+          message: _named(
+            widget.tooSlow,
+            'took too long to open and was left out',
+            'took too long to open and were left out',
+          ),
+        ),
+      ),
     if (widget.noSpace.isNotEmpty)
       Padding(
         padding: EdgeInsets.all(tokens.space4),
@@ -555,47 +594,14 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
           selected: destination is PrivateDestination,
           onTap: () => _choose(const PrivateDestination()),
         ),
-        if (offer == null && !_broken)
-          const StubeLoading(label: 'Reading your albums'),
-        if (_broken || offer?.listState == AlbumListState.unavailable)
-          Padding(
-            padding: EdgeInsets.all(tokens.space4),
-            child: const StubeMessageBlock.error(
-              message: "Albums can't be listed right now.",
-            ),
-          ),
-        if (offer?.listState == AlbumListState.denied)
-          Padding(
-            padding: EdgeInsets.all(tokens.space4),
-            child: const StubeMessageBlock.info(
-              message: "Albums can't be listed for this account.",
-            ),
-          ),
-        for (final listing in offer?.albums ?? const <AlbumListing>[])
-          ListTile(
-            key: ValueKey('share-album-${listing.id}'),
-            title: Text(listing.name ?? 'Album'),
-            selected: destination.albumId == listing.id,
-            onTap: () => _choose(offer!.choose(listing.id)!),
-          ),
-        if (destination is AlbumDestination)
-          Padding(
-            padding: EdgeInsets.symmetric(horizontal: tokens.space4),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                StubeMessageBlock.info(message: destination.warning.text),
-                CheckboxListTile(
-                  key: const ValueKey('share-ack'),
-                  contentPadding: EdgeInsets.zero,
-                  controlAffinity: ListTileControlAffinity.leading,
-                  title: const Text('I understand'),
-                  value: _acknowledged,
-                  onChanged: (v) => setState(() => _acknowledged = v ?? false),
-                ),
-              ],
-            ),
-          ),
+        AlbumPicker(
+          offer: offer,
+          broken: _broken,
+          destination: destination,
+          acknowledged: _acknowledged,
+          onChoose: _choose,
+          onAcknowledged: (v) => setState(() => _acknowledged = v),
+        ),
       ],
     );
   }

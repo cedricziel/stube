@@ -190,6 +190,11 @@ abstract interface class ShareIntakeBridge {
 
   /// Ends [shareId]: its permit is gone and the next waiting share is promoted.
   Future<void> finish(int shareId);
+
+  /// Ends [shareId] like [finish], unless another engine is copying it: that share is the copier's
+  /// to end. Says whether it ended it. A share whose copy was cancelled (its engine went away) is
+  /// ended.
+  Future<bool> release(int shareId);
 }
 
 /// [ShareIntakeBridge] over the platform channel.
@@ -323,6 +328,11 @@ final class MethodChannelShareIntake implements ShareIntakeBridge {
   @override
   Future<void> finish(int shareId) =>
       _channel.invokeMethod<void>('finish', {'shareId': shareId});
+
+  @override
+  Future<bool> release(int shareId) async =>
+      await _channel.invokeMethod<bool>('release', {'shareId': shareId}) ??
+      true;
 }
 
 /// What the person's decision came to.
@@ -380,12 +390,14 @@ final class ShareIntake {
   /// The gate says yes before the platform is told the share is eligible; the
   /// provider's metadata is read after that; each item is copied one call at a
   /// time under the staging area's ledgers. A platform that fails is
-  /// [Ineligible.unavailable] with nothing staged.
+  /// [Ineligible.unavailable] with nothing staged. [onProgress] is told how many of the items are
+  /// ready, once the platform has named them and after each copy.
   Future<StageOutcome> stage(
     NativeShare share,
     EligibleAccount account,
-    int generation,
-  ) async {
+    int generation, {
+    void Function(int ready, int total)? onProgress,
+  }) async {
     try {
       final eligibility = await gate.check();
       if (eligibility is NotEligible) return StageRefused(eligibility.reason);
@@ -412,12 +424,20 @@ final class ShareIntake {
               size: info.size,
             ),
       ];
+      // The items whose provider went silent while they were copied (design D15).
+      final slow = <String>{};
+      var ready = 0;
+      onProgress?.call(0, items.length);
       final staged = await gate.stageNative(
         _newBatchId(),
         account,
         generation,
         items,
-        (call) => _copy(share.shareId, call),
+        (call) async {
+          final copied = await _copy(share.shareId, call, slow);
+          onProgress?.call(++ready, items.length);
+          return copied;
+        },
       );
       if (staged is! Staged) return staged;
       final names = {for (final item in items) item.id: item.displayName};
@@ -427,8 +447,17 @@ final class ShareIntake {
       };
       List<String> refusedFor(StagingRefusal reason) => [
         for (final e in staged.result.refused.entries)
-          if (e.value == reason) names[e.key] ?? _unnamed,
+          if (e.value == reason && !slow.contains(e.key))
+            names[e.key] ?? _unnamed,
       ];
+      // In the order of the share: the items copied too slowly are named, those whose name was
+      // never answered are not.
+      final tooSlow = <(int, String)>[
+        for (final id in slow)
+          (int.parse(id.substring(1)), names[id] ?? _unnamed),
+        for (final info in infos)
+          if (info.leftOut == 'timeout') (info.index, _unnamed),
+      ]..sort((a, b) => a.$1.compareTo(b.$1));
       return Staged(
         staged.share,
         unsupported: _named(infos, 'not_media'),
@@ -441,6 +470,7 @@ final class ShareIntake {
           for (final r in share.refused)
             if (r.reason != 'duplicate' && !named.contains(r.index)) _unnamed,
         ],
+        tooSlow: [for (final t in tooSlow) t.$2],
         noSpace: refusedFor(StagingRefusal.noSpace),
         overSize: refusedFor(StagingRefusal.cap),
         pastCap: share.leftOut,
@@ -492,7 +522,11 @@ final class ShareIntake {
     return null;
   }
 
-  Future<PlatformCopy> _copy(int shareId, PlatformCall call) async {
+  Future<PlatformCopy> _copy(
+    int shareId,
+    PlatformCall call,
+    Set<String> slow,
+  ) async {
     final index = int.parse(call.item.id.substring(1));
     final heartbeat = _Heartbeat(call.touchLease);
     final beats = bridge.events.listen((event) {
@@ -511,7 +545,9 @@ final class ShareIntake {
       switch (answer) {
         case NativeCopied(:final size):
           return PlatformCopied(size);
-        case NativeUnreadable():
+        case NativeUnreadable(:final cause):
+          // No place free for the open is the same to the person as a provider that is slow.
+          if (cause == 'timeout' || cause == 'busy') slow.add(call.item.id);
           return const PlatformSkipped(StagingRefusal.unreadable);
         case NativeBudgetStop(:final which):
           return PlatformSkipped(

@@ -110,8 +110,12 @@ final class StagingFenced extends StagingException {
 /// The share ended (cancelled or finished) while the platform was copying it:
 /// staging stopped and removed what this call had created.
 final class StagingCancelled extends StagingException {
-  /// The refusal carries no detail: a code is all a caller needs.
-  const StagingCancelled();
+  /// The refusal carries no detail but whether what it had created could be removed.
+  const StagingCancelled({this.copiesStay = false});
+
+  /// The copies this call had made could not be deleted: they stay, charged to the budget, until
+  /// the next cleanup.
+  final bool copiesStay;
 
   @override
   String toString() => 'StagingCancelled';
@@ -684,6 +688,8 @@ final class StagingBatch {
         choices: choices,
       ),
     );
+    // Decided: the phase protects the batch now, and it is no sheet of this isolate any more.
+    _area._forgetMade(_manifest.batchId);
     if (_lease.existsSync()) await _lease.delete();
   }
 
@@ -885,6 +891,47 @@ final class StagingArea {
 
   String _path(String batchId) => '${accountDirectory.path}/$batchId';
 
+  // One decision at a time per batch, across every area and gate on the account's directory:
+  // confirm, discard, adopt and the sweep take turns.
+  static final Map<String, Future<void>> _tails = {};
+
+  /// Runs [body] alone on batch [batchId]: another call for the same batch of the same account
+  /// directory (in this isolate) starts when it is done. Confirm, discard, adoption and the sweep
+  /// all go through it, so of two that meet exactly one acts first and the other reads what that
+  /// left.
+  Future<T> exclusive<T>(String batchId, Future<T> Function() body) async {
+    final key = _path(batchId);
+    final before = _tails[key] ?? Future<void>.value();
+    final done = Completer<void>();
+    final mine = before.then((_) => done.future);
+    _tails[key] = mine;
+    await before;
+    try {
+      return await body();
+    } finally {
+      done.complete();
+      if (identical(_tails[key], mine)) unawaited(_tails.remove(key));
+    }
+  }
+
+  // The batches this isolate made and has not deleted: it is copying them or holds their sheet.
+  // A dead copy of an earlier engine is in no such list, whatever its lease says.
+  static final Map<String, Set<String>> _madeHere = {};
+
+  /// Whether this isolate made batch [batchId] and has not deleted it: a copy of its own, or a
+  /// sheet it shows. The sweep of the owner of the account never takes such a batch.
+  bool madeHere(String batchId) =>
+      _madeHere[accountDirectory.path]?.contains(batchId) ?? false;
+
+  /// Forgets every batch this isolate made, as if they had been left by another engine.
+  @visibleForTesting
+  static void forgetBatchesMadeHere() => _madeHere.clear();
+
+  // The batch is decided or gone: it is no copy and no sheet of this isolate, whether or not its
+  // directory could be deleted. A directory that stays is a leftover for the next sweep.
+  void _forgetMade(String batchId) =>
+      _madeHere[accountDirectory.path]?.remove(batchId);
+
   /// Whether the server and account directories under the root are what they
   /// should be: real directories, or not there yet.
   ///
@@ -941,8 +988,14 @@ final class StagingArea {
         createdAt: now().toUtc(),
       ),
     );
-    await batch.touchLease();
-    await batch._setManifest(batch.manifest);
+    (_madeHere[accountDirectory.path] ??= {}).add(batchId);
+    try {
+      await batch.touchLease();
+      await batch._setManifest(batch.manifest);
+    } on Object {
+      _forgetMade(batchId);
+      rethrow;
+    }
     return batch;
   }
 
@@ -1004,10 +1057,14 @@ final class StagingArea {
     _checkId(batchId);
     _requireSafeDirectories();
     final path = _path(batchId);
-    if (FileSystemEntity.typeSync(path, followLinks: false) ==
-        FileSystemEntityType.directory) {
-      await onStep?.call('delete');
-      await Directory(path).delete(recursive: true);
+    try {
+      if (FileSystemEntity.typeSync(path, followLinks: false) ==
+          FileSystemEntityType.directory) {
+        await onStep?.call('delete');
+        await Directory(path).delete(recursive: true);
+      }
+    } finally {
+      _forgetMade(batchId);
     }
   }
 
@@ -1301,16 +1358,23 @@ final class StagingArea {
       await batch._setManifest(
         batch.manifest._with(phase: StagingPhase.unconfirmed, items: staged),
       );
-    } on Object {
+    } on Object catch (failure) {
       // The finished items' bytes go back only once the directory holding them
       // is gone; if it cannot be deleted they stay charged.
+      var removed = true;
+      // The share is over, whether or not its directory can be deleted.
+      _forgetMade(batch.manifest.batchId);
       try {
         await batch.directory.delete(recursive: true);
         // What a copy in flight still held goes back with the finished items'.
         budget.used -= mine + held.bytes;
         _Volume.of(_volumeKey).spent -= mine + held.bytes;
       } on Object {
-        // The original failure is the one to report.
+        // The original failure is the one to report, but a cancel is told that copies stay.
+        removed = false;
+      }
+      if (!removed && failure is StagingCancelled) {
+        throw const StagingCancelled(copiesStay: true);
       }
       rethrow;
     }

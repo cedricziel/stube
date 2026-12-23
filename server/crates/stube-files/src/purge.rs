@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use stube_sdk::authz::ObjectRef;
 use stube_sdk::db::sqlx;
 use stube_sdk::http::HouseholdPrincipal;
+use stube_sdk::jobs::JobError;
 use stube_sdk::jobs::{EnqueueRequest, ErrorCode, JobCtx, JobHandler, JobOutcome};
 use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::openapi::openapi::{Components, Content, Ref, Response as ApiResponse};
@@ -238,10 +239,9 @@ async fn enqueue(
         Some(root) => request.dedup_key(format!("files.purge:{root}")),
         None => request.dedup_key("files.purge"),
     };
-    jobs.enqueue(tx, request).await.map_err(|error| {
-        tracing::warn!(%error, "enqueueing a purge failed");
-        Problem::core(CoreProblem::Internal)
-    })
+    jobs.enqueue(tx, request)
+        .await
+        .map_err(JobError::into_problem)
 }
 
 /// Deletes up to [`PURGE_BATCH`] nodes of `root`'s subtree, or of every purging root,

@@ -140,6 +140,15 @@ async fn pair(
     crate::search::after_pairing(ctx, &mut tx, &outcome)
         .await
         .map_err(|_| retry(crate::search::INDEX_FAILED))?;
+    if outcome.overflow && seeds.len() > 1 {
+        // One crowded group, or many small ones together, must not keep the others unpaired.
+        let (left, right) = seeds.split_at(seeds.len() / 2);
+        for half in [left, right] {
+            enqueue_pair(ctx, &mut tx, half)
+                .await
+                .map_err(|_| retry("pair-enqueue"))?;
+        }
+    }
     job.complete_in(&mut tx)
         .await
         .map_err(|_| retry("lease-lost"))?;
@@ -294,6 +303,50 @@ pub(crate) mod tests {
         assert!(matches!(run(&cell, home, &[still]).await, JobOutcome::Done));
 
         assert_eq!(stored(db, home, video).await, Some(still));
+    }
+
+    #[tokio::test]
+    async fn pair_job_splits_a_batch_that_overflows_and_pairs_the_rest() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let (still, video) = seeded(db, home).await;
+        let space = Uuid::now_v7();
+        let mut tx = begin(db, home).await;
+        let crowd = insert(&mut tx, &clip("SAME.MOV", space)).await;
+        for _ in 0..128 {
+            insert(&mut tx, &photo("SAME.HEIC", space)).await;
+        }
+        tx.commit().await.unwrap();
+        let jobs = Arc::new(JobsRecorder::default());
+        let cell = context(db, json!({"live_photos_pairing": true}), jobs.clone());
+
+        assert!(matches!(
+            run(&cell, home, &[video, crowd]).await,
+            JobOutcome::Done
+        ));
+        let queued: Vec<PairPayload> = jobs
+            .0
+            .lock()
+            .unwrap()
+            .drain(..)
+            .map(|request| serde_json::from_str(&request.payload).unwrap())
+            .collect();
+        assert_eq!(queued.len(), 2);
+        for payload in &queued {
+            assert_eq!(payload.seeds.len(), 1);
+            assert!(matches!(
+                run(&cell, home, &payload.seeds).await,
+                JobOutcome::Done
+            ));
+        }
+
+        assert_eq!(stored(db, home, video).await, Some(still));
+        assert_eq!(stored(db, home, crowd).await, None);
+        assert!(
+            jobs.0.lock().unwrap().is_empty(),
+            "one overflowing seed is not queued again"
+        );
     }
 
     async fn revision_of(db: &stube_db::Db, home: HouseholdId, id: Uuid) -> i64 {

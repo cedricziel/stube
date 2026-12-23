@@ -156,8 +156,26 @@ async fn responses_never_contain_tokens() {
     assert_eq!(done.status, StatusCode::OK, "{}", done.body);
     let session = h.get(&mut browser, "/bff/session").await;
 
+    // The values that are random by design can spell a marker by chance, so they are
+    // taken out of the search, after checking that none of them is a token itself.
+    let csrf: serde_json::Value = serde_json::from_str(&session.body).unwrap();
+    let mut random = vec![csrf["csrf_token"].as_str().unwrap().to_owned()];
+    for cookie in done.set_cookies().into_iter().chain(session.set_cookies()) {
+        let value = cookie.split(';').next().unwrap().split_once('=').unwrap().1;
+        random.push(value.to_owned());
+    }
+    // A short value, such as a cleared cookie, is not random: it stays in the text.
+    random.retain(|value| value.len() >= 32);
+    for value in &random {
+        assert!(!value.contains("stube_rt_"), "a refresh token: {value}");
+        assert_ne!(value.split('.').count(), 3, "a JWT: {value}");
+    }
+
     for answer in [&done, &session] {
-        let everything = format!("{:?} {}", answer.headers, answer.body);
+        let mut everything = format!("{:?} {}", answer.headers, answer.body);
+        for value in &random {
+            everything = everything.replace(value, "<random>");
+        }
         for marker in [
             "stube_rt_",
             "eyJ",

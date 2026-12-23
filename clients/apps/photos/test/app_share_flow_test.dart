@@ -13,7 +13,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart' show MockClient;
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/account_selection.dart';
-import 'package:photos/app_root.dart' show AppRoot;
+import 'package:photos/app_root.dart' show AppRoot, AppRootState;
 import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/import/import_composition.dart' show ImportSessionStamp;
@@ -24,7 +24,12 @@ import 'package:photos/import/import_queue_screen.dart';
 import 'package:photos/import/import_session.dart';
 import 'package:photos/import/share_eligibility.dart'
     show EligibleAccount, Staged;
-import 'package:photos/import/share_flow.dart' show shareFailureWords;
+import 'package:photos/import/share_flow.dart'
+    show
+        copiesStayWords,
+        openOrSignInWords,
+        shareFailureWords,
+        signInFirstWords;
 import 'package:photos/import/share_import_setup.dart';
 import 'package:photos/import/share_intake.dart';
 import 'package:photos/import/staging_area.dart' show StagingBounds;
@@ -34,7 +39,7 @@ import 'package:stube_core/stube_core.dart';
 
 import 'import/composition_support.dart' show CompositionWire, Req;
 import 'import/other_engine_support.dart';
-import 'import/share_intake_support.dart' show FakeBridge;
+import 'import/share_intake_support.dart' show FakeBridge, isRoot, lock, unlock;
 import 'support/app_fixture.dart';
 
 const _secondServer = 'https://second.example.org';
@@ -56,14 +61,21 @@ final class _Net extends http.BaseClient {
 }
 
 class _Sessions extends AccountSessions {
-  _Sessions(Directory base, SecretStore secrets, this.sessions)
-    : super(
-        base: base,
-        secrets: secrets,
-        hooks: const AccountSignOutHooks.none(),
-      );
+  _Sessions(
+    Directory base,
+    SecretStore secrets,
+    this.sessions, [
+    this.signedOut = const [],
+  ]) : super(
+         base: base,
+         secrets: secrets,
+         hooks: const AccountSignOutHooks.none(),
+       );
 
   final List<AccountSession> sessions;
+
+  /// Accounts whose sign-in is over: the app shows their sign-in and offers [sessions] to open.
+  final List<AccountRecord> signedOut;
 
   /// While set, the restore of the accounts waits for it (a cold start that is still opening).
   Completer<void>? restoreGate;
@@ -71,7 +83,7 @@ class _Sessions extends AccountSessions {
   @override
   Future<RestoreResult> restore(List<Server> servers) async {
     await restoreGate?.future;
-    return RestoreResult(sessions: sessions);
+    return RestoreResult(sessions: sessions, signedOut: signedOut);
   }
 
   @override
@@ -105,6 +117,7 @@ void main() {
   var bindingGone = false;
   var stampThrowsOnce = false;
   var noAccounts = false;
+  var alexSignedOut = false;
   Completer<void>? restoreGate;
   Completer<void>? holdOpen;
   var opening = false;
@@ -138,9 +151,15 @@ void main() {
     return bindingGone ? null : boundStamp(s);
   }
 
+  // How soon the app asks again for the token that gives a cold start its household.
+  var bindingRetry = const Duration(milliseconds: 200);
+  var bindingRetryLongest = const Duration(seconds: 2);
+
   ShareImportSetup setup({
     StagingBounds bounds = const StagingBounds(),
     int holdRetries = 5,
+    Duration prepareAfter = const Duration(hours: 1),
+    Duration settleAfterSwap = Duration.zero,
     int resumeRetries = 12,
     Duration resumeEvery = const Duration(seconds: 5),
   }) => ShareImportSetup(
@@ -161,6 +180,8 @@ void main() {
     newBatchId: () => 'b1',
     holdEvery: const Duration(milliseconds: 100),
     holdRetries: holdRetries,
+    prepareAfter: prepareAfter,
+    settleAfterSwap: settleAfterSwap,
     resumeEvery: resumeEvery,
     resumeRetries: resumeRetries,
   );
@@ -169,14 +190,23 @@ void main() {
     httpClient: _Net(wire),
     openStorage: phone.open,
     secrets: phone.secrets,
-    createSessions: (base) =>
-        _Sessions(base, phone.secrets, noAccounts ? const [] : [alex, bea])
-          ..restoreGate = restoreGate,
+    createSessions: (base) => _Sessions(
+      base,
+      phone.secrets,
+      noAccounts
+          ? const []
+          : alexSignedOut
+          ? [bea]
+          : [alex, bea],
+      alexSignedOut ? [alex.record] : const [],
+    )..restoreGate = restoreGate,
     libraryContentBuilder: (s) => ListView(
       key: const ValueKey<String>('photos-library-scroll'),
       children: [Text('Library for ${s.record.name}')],
     ),
     importStamp: stampOf,
+    bindingRetryEvery: bindingRetry,
+    bindingRetryLongest: bindingRetryLongest,
     shareImport: shareImport,
     openImportQueue: openImports,
   );
@@ -247,6 +277,8 @@ void main() {
   }
 
   setUp(() {
+    bindingRetry = const Duration(milliseconds: 200);
+    bindingRetryLongest = const Duration(seconds: 2);
     bridge = FakeBridge()..active = null;
     wire = CompositionWire();
     queues = [];
@@ -258,6 +290,7 @@ void main() {
     bindingGone = false;
     stampThrowsOnce = false;
     noAccounts = false;
+    alexSignedOut = false;
     restoreGate = null;
     holdOpen = null;
     opening = false;
@@ -621,6 +654,388 @@ void main() {
     });
   });
 
+  group('a provider that is slow', () {
+    // Items whose copy waits for the test to let it go.
+    Completer<void> slowCopy() {
+      final release = Completer<void>();
+      final real = bridge.onCopy;
+      bridge.onCopy = (index, directory, name) async {
+        if (index == 0) await release.future;
+        return real?.call(index, directory, name);
+      };
+      return release;
+    }
+
+    final preparing = find.text('Preparing the shared items…');
+
+    testWidgets(
+      'a share that takes a while shows the preparing screen, which becomes the sheet',
+      (tester) async {
+        await arrange(tester);
+        final release = slowCopy();
+        await start(
+          tester,
+          armed: setup(prepareAfter: const Duration(milliseconds: 100)),
+        );
+
+        arrive(2);
+        await until(
+          tester,
+          () => preparing.evaluate().isNotEmpty,
+          'the preparing screen',
+        );
+        expect(find.text('0 of 2 items checked'), findsOneWidget);
+        expect(find.text('Cancel'), findsOneWidget);
+        expect(confirm, findsNothing);
+
+        release.complete();
+        await until(
+          tester,
+          () => confirm.evaluate().isNotEmpty,
+          'the confirmation sheet',
+        );
+
+        expect(preparing, findsNothing, reason: 'one screen, not two');
+        expect(find.text('IMG_0.jpg'), findsOneWidget);
+        expect(sent(), isEmpty);
+      },
+    );
+
+    testWidgets(
+      'cancelling the preparing screen stops the platform and leaves nothing behind',
+      (tester) async {
+        await arrange(tester);
+        final release = slowCopy();
+        await start(
+          tester,
+          armed: setup(prepareAfter: const Duration(milliseconds: 100)),
+        );
+
+        arrive(2);
+        await until(
+          tester,
+          () => preparing.evaluate().isNotEmpty,
+          'the preparing screen',
+        );
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        expect(bridge.log, contains('cancel'));
+        expect(preparing, findsNothing);
+
+        release.complete();
+        await until(
+          tester,
+          () => bridge.log.contains('finish'),
+          'the share to end',
+        );
+        await elapse(tester);
+
+        expect(confirm, findsNothing);
+        final left = await tester.runAsync(
+          () async => stagingOf(alex)
+              .listSync(recursive: true)
+              .whereType<File>()
+              .where(
+                (f) =>
+                    !f.path.endsWith('/manifest') && !f.path.endsWith('/lease'),
+              )
+              .toList(),
+        );
+        expect(left, isEmpty, reason: 'what was copied is deleted');
+        expect(sent(), isEmpty);
+      },
+    );
+
+    const cancelKey = ValueKey('share-preparing-cancel');
+    const addWhilePreparing = ValueKey('share-preparing-add');
+
+    testWidgets(
+      'Cancel and Add keep their places when the sheet replaces the preparing screen, and Add waits a moment',
+      (tester) async {
+        await arrange(tester);
+        final release = slowCopy();
+        await start(
+          tester,
+          armed: setup(
+            prepareAfter: const Duration(milliseconds: 100),
+            settleAfterSwap: const Duration(seconds: 3),
+          ),
+        );
+
+        arrive(2);
+        await until(
+          tester,
+          () => preparing.evaluate().isNotEmpty,
+          'the preparing screen',
+        );
+        final cancelAt = tester.getCenter(find.byKey(cancelKey));
+        final addAt = tester.getCenter(find.byKey(addWhilePreparing));
+        expect(
+          tester.widget<FilledButton>(find.byKey(addWhilePreparing)).onPressed,
+          isNull,
+        );
+
+        release.complete();
+        await until(
+          tester,
+          () => confirm.evaluate().isNotEmpty,
+          'the confirmation sheet',
+        );
+
+        expect(
+          tester.getCenter(dismiss),
+          cancelAt,
+          reason: 'Cancel is where it was',
+        );
+        expect(tester.getCenter(confirm), addAt, reason: 'Add is where it was');
+        // A press that was meant for the other button, right after the swap: no confirmation.
+        expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
+        await tester.tapAt(addAt);
+        await tester.pump();
+        expect(sent(), isEmpty);
+        expect(confirm, findsOneWidget, reason: 'the sheet stays');
+
+        await tester.pump(const Duration(seconds: 3));
+        await addAndWait(tester);
+        expect(find.byType(ImportProgressRow), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'a share that is ready before the preparing screen is due shows none, then or later',
+      (tester) async {
+        await arrange(tester);
+        await start(
+          tester,
+          armed: setup(prepareAfter: const Duration(seconds: 30)),
+        );
+
+        arrive(2);
+        var sawPreparing = false;
+        await until(tester, () {
+          sawPreparing |= preparing.evaluate().isNotEmpty;
+          return confirm.evaluate().isNotEmpty;
+        }, 'the confirmation sheet');
+
+        // The timer died with the staging: it does not put the preparing screen on a sheet later.
+        await tester.pump(const Duration(seconds: 31));
+        expect(sawPreparing || preparing.evaluate().isNotEmpty, isFalse);
+        expect(
+          tester.widget<FilledButton>(confirm).onPressed,
+          isNotNull,
+          reason: 'Add does not wait',
+        );
+      },
+    );
+
+    for (final (name, close) in <(String, Future<void> Function(WidgetTester))>[
+      ('back', (t) => t.binding.handlePopRoute()),
+      ('a tap outside', (t) => t.tapAt(const Offset(195, 20))),
+      ('a drag down', (t) => t.fling(preparing, const Offset(0, 500), 2000)),
+    ]) {
+      testWidgets('$name on the preparing screen is Cancel', (tester) async {
+        await arrange(tester);
+        final release = slowCopy();
+        await start(
+          tester,
+          armed: setup(prepareAfter: const Duration(milliseconds: 100)),
+        );
+        arrive(2);
+        await until(
+          tester,
+          () => preparing.evaluate().isNotEmpty,
+          'the preparing screen',
+        );
+
+        await close(tester);
+        await tester.pumpAndSettle();
+
+        expect(bridge.log, contains('cancel'));
+        expect(preparing, findsNothing);
+        release.complete();
+        await until(
+          tester,
+          () => bridge.log.contains('finish'),
+          'the share to end',
+        );
+        await elapse(tester);
+        expect(confirm, findsNothing);
+        expect(sent(), isEmpty);
+      });
+    }
+
+    testWidgets(
+      'the session ending while the preparing screen is up closes it and adds nothing',
+      (tester) async {
+        await arrange(tester);
+        final release = slowCopy();
+        await start(
+          tester,
+          armed: setup(
+            prepareAfter: const Duration(milliseconds: 100),
+            holdRetries: 40,
+          ),
+        );
+        arrive(2);
+        await until(
+          tester,
+          () => preparing.evaluate().isNotEmpty,
+          'the preparing screen',
+        );
+
+        // The session ends under the sheet (the app's binding is gone).
+        bindingGone = true;
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await until(
+          tester,
+          () => preparing.evaluate().isEmpty,
+          'the preparing screen to close',
+        );
+
+        expect(preparing, findsNothing);
+        expect(bridge.log, contains('cancel'));
+        release.complete();
+        await until(
+          tester,
+          () => bridge.log.contains('finish'),
+          'the share to end',
+        );
+        await elapse(tester);
+        expect(confirm, findsNothing);
+        expect(sent(), isEmpty);
+      },
+    );
+
+    // Copies that cannot be deleted: an entry in the batch that cannot be removed.
+    void blockBatch(String directory) {
+      final inner = Directory('$directory/inner')..createSync();
+      File('${inner.path}/f').writeAsStringSync('x');
+      lock(inner.path);
+      addTearDown(() => unlock(inner.path));
+    }
+
+    testWidgets(
+      'a Cancel during a copy whose copies cannot be deleted says they are removed later',
+      (tester) async {
+        if (isRoot()) return;
+        await arrange(tester);
+        final release = Completer<void>();
+        // As the platform answers a copy that was cancelled under it.
+        bridge.onCopy = (index, directory, name) async {
+          blockBatch(directory);
+          await release.future;
+          return const NativeCancelled();
+        };
+        await start(
+          tester,
+          armed: setup(prepareAfter: const Duration(milliseconds: 100)),
+        );
+        arrive(2);
+        await until(
+          tester,
+          () => preparing.evaluate().isNotEmpty,
+          'the preparing screen',
+        );
+
+        await tester.tap(find.byKey(cancelKey));
+        release.complete();
+        await until(
+          tester,
+          () => find.text(copiesStayWords).evaluate().isNotEmpty,
+          'the words that say the copies are removed later',
+        );
+
+        expect(confirm, findsNothing);
+        expect(sent(), isEmpty);
+      },
+    );
+
+    testWidgets(
+      'a Cancel that came after the last copy, whose copies cannot be deleted, says so too',
+      (tester) async {
+        if (isRoot()) return;
+        await arrange(tester);
+        final release = Completer<void>();
+        bridge.onCopy = (index, directory, name) async {
+          if (index == 0) await release.future;
+          if (index == 1) blockBatch(directory);
+          return null;
+        };
+        await start(
+          tester,
+          armed: setup(prepareAfter: const Duration(milliseconds: 100)),
+        );
+        arrive(2);
+        await until(
+          tester,
+          () => preparing.evaluate().isNotEmpty,
+          'the preparing screen',
+        );
+
+        await tester.tap(find.byKey(cancelKey));
+        release.complete();
+        await until(
+          tester,
+          () => find.text(copiesStayWords).evaluate().isNotEmpty,
+          'the words that say the copies are removed later',
+        );
+
+        expect(confirm, findsNothing);
+        expect(sent(), isEmpty);
+      },
+    );
+
+    testWidgets(
+      'when only some items took too long, the sentence stays the general one',
+      (tester) async {
+        await arrange(tester);
+        bridge
+          ..leftOut[0] = 'timeout'
+          ..leftOut[1] = 'not_media';
+        await start(tester, armed: setup());
+
+        arrive(2);
+        await until(
+          tester,
+          () => find
+              .text(
+                'None of the shared items could be added. Nothing was sent.',
+              )
+              .evaluate()
+              .isNotEmpty,
+          'the general words',
+        );
+
+        expect(find.textContaining('took too long'), findsNothing);
+      },
+    );
+
+    testWidgets('when every item took too long, the person is told so', (
+      tester,
+    ) async {
+      await arrange(tester);
+      bridge
+        ..leftOut[0] = 'timeout'
+        ..leftOut[1] = 'timeout';
+      await start(tester, armed: setup());
+
+      arrive(2);
+      await until(
+        tester,
+        () => find
+            .text('The shared items took too long to open. Nothing was sent.')
+            .evaluate()
+            .isNotEmpty,
+        'the words that say it took too long',
+      );
+
+      expect(confirm, findsNothing);
+      expect(sent(), isEmpty);
+    });
+  });
+
   group('another engine of the app owns the account', () {
     const waiting =
         'Photos is busy with this account. The shared items are waiting.';
@@ -848,6 +1263,91 @@ void main() {
         expect(filesOnPhone(), before, reason: 'nothing was made or deleted');
       },
     );
+
+    testWidgets(
+      'a share the other engine is copying is left alone when the wait runs out, and nothing is said of it',
+      (tester) async {
+        await arrange(tester);
+        await start(tester, armed: setup(holdRetries: 2));
+        await otherOwns(tester);
+        bridge.copiedElsewhere = true;
+
+        arrive(2);
+        await until(
+          tester,
+          () => bridge.log.contains('release'),
+          'the wait to run out',
+        );
+        await elapse(tester);
+
+        expect(
+          bridge.log,
+          isNot(contains('finish')),
+          reason: 'not ours to end',
+        );
+        expect(bridge.active, isNotNull, reason: 'still held for its copier');
+        expect(find.text(gaveUp), findsNothing);
+        expect(
+          find.text(waiting),
+          findsOneWidget,
+          reason: 'told once, while it waited',
+        );
+        expect(bridge.log, isNot(contains('markEligible')));
+        expect(confirm, findsNothing);
+        expect(sent(), isEmpty);
+      },
+    );
+
+    testWidgets(
+      'a share whose copier is gone is ended by the engine that is left, once its wait ran out',
+      (tester) async {
+        await arrange(tester);
+        await start(tester, armed: setup(holdRetries: 2));
+        // The engine that copied the share went away and gave it back: nothing copies it any more,
+        // so the engine that is left asks to release it, and it ends.
+        await otherOwns(tester);
+
+        arrive(2);
+        await until(
+          tester,
+          () => bridge.log.contains('release'),
+          'the engine to give the share up',
+        );
+        await until(
+          tester,
+          () => find.text(gaveUp).evaluate().isNotEmpty,
+          'the words of a share that was ended',
+          timeout: const Duration(seconds: 20),
+        );
+
+        expect(bridge.log.where((c) => c == 'finish'), hasLength(1));
+        expect(
+          bridge.log.indexOf('release'),
+          lessThan(bridge.log.indexOf('finish')),
+        );
+      },
+    );
+
+    testWidgets(
+      'a share that ended meanwhile is not spoken of by the engine that waited for it',
+      (tester) async {
+        await arrange(tester);
+        await start(tester, armed: setup(holdRetries: 2));
+        await otherOwns(tester);
+        bridge.releasedElsewhere = true;
+
+        arrive(2);
+        await until(
+          tester,
+          () => bridge.log.contains('release'),
+          'the wait to run out',
+        );
+        await elapse(tester);
+
+        expect(find.text(gaveUp), findsNothing);
+        expect(find.textContaining('Nothing was sent'), findsNothing);
+      },
+    );
   });
 
   group('isolation', () {
@@ -932,6 +1432,35 @@ void main() {
       );
       await elapse(tester);
     }
+
+    testWidgets('switching account while a share is read cancels it', (
+      tester,
+    ) async {
+      await arrange(tester);
+      final reading = Completer<void>();
+      final entered = Completer<void>();
+      bridge.onDescribe = () {
+        entered.complete();
+        return reading.future;
+      };
+      await start(tester, armed: setup());
+
+      arrive(2);
+      await until(tester, () => entered.isCompleted, 'the read of the names');
+      expect(bridge.log, isNot(contains('cancel')));
+
+      await switchToBea(tester);
+      await until(
+        tester,
+        () => bridge.log.contains('cancel'),
+        'the platform to be told to stop',
+      );
+      reading.complete();
+      await elapse(tester);
+
+      expect(confirm, findsNothing);
+      expect(sent(), isEmpty);
+    });
 
     void expectUntouched(WidgetTester tester) {
       expect(bridge.log, isNot(contains('markEligible')));
@@ -1147,28 +1676,200 @@ void main() {
       },
     );
 
-    testWidgets('leaves the share held when the restore ends with no account', (
-      tester,
-    ) async {
+    const signInFirst = signInFirstWords;
+
+    testWidgets(
+      'a share made while a signed-in account can be opened says to open it or sign in, and the sheet comes when it opens',
+      (tester) async {
+        await arrange(tester);
+        alexSignedOut = true;
+        bridge
+          ..items = 2
+          ..active = const NativeShare(shareId: 1, itemCount: 2);
+        await mount(tester, armed: setup());
+        await until(
+          tester,
+          () => find.text(openOrSignInWords).evaluate().isNotEmpty,
+          'the words that say to open an account or sign in',
+        );
+        expect(find.text(signInFirst), findsNothing);
+        expect(find.textContaining('Open Bea'), findsOneWidget);
+        expect(confirm, findsNothing);
+
+        await tester.tap(find.textContaining('Open Bea'));
+        await until(
+          tester,
+          () => confirm.evaluate().isNotEmpty,
+          'the sheet once an account opens',
+        );
+
+        expect(
+          find.text(openOrSignInWords),
+          findsNothing,
+          reason: 'the notice goes when an account opens',
+        );
+        expect(queues.single.scope, scopeOf(bea));
+      },
+    );
+
+    testWidgets(
+      'a share made while signed out says to sign in first, once, and leaves it held',
+      (tester) async {
+        await arrange(tester);
+        noAccounts = true;
+        bridge
+          ..items = 2
+          ..active = const NativeShare(shareId: 1, itemCount: 2);
+        await mount(tester, armed: setup());
+        await until(
+          tester,
+          () => find.text(signInFirst).evaluate().isNotEmpty,
+          'the words that say to sign in first',
+        );
+        bridge.controller.add(ShareArrived(bridge.active!));
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await elapse(tester);
+        await elapse(tester);
+
+        expect(
+          find.text(signInFirst),
+          findsOneWidget,
+          reason: 'once per share',
+        );
+        expect(
+          bridge.log,
+          everyElement('activeShare'),
+          reason: 'only asked what is held',
+        );
+        expect(bridge.active, isNotNull, reason: 'held for the sign-in');
+        expect(wire.log, isEmpty);
+        expect(queueOf(alex).existsSync(), isFalse);
+        expect(queueOf(bea).existsSync(), isFalse);
+        expect(queues, isEmpty);
+      },
+    );
+
+    // A signed-out screen that offers Bea, a share held, and the sign-in notice shown for it.
+    Future<void> signedOutWithBea(WidgetTester tester) async {
       await arrange(tester);
-      noAccounts = true;
+      alexSignedOut = true;
       bridge
         ..items = 2
         ..active = const NativeShare(shareId: 1, itemCount: 2);
       await mount(tester, armed: setup());
-      await elapse(tester);
-      await elapse(tester);
-      bridge.controller.add(ShareArrived(bridge.active!));
-      await elapse(tester);
+      await until(
+        tester,
+        () => find.text(openOrSignInWords).evaluate().isNotEmpty,
+        'the words that say to open an account or sign in',
+      );
+    }
 
-      expect(asks(), 0);
-      expect(bridge.log, isEmpty);
-      expect(bridge.active, isNotNull);
-      expect(wire.log, isEmpty);
-      expect(queueOf(alex).existsSync(), isFalse);
-      expect(queueOf(bea).existsSync(), isFalse);
-      expect(queues, isEmpty);
-    });
+    ScaffoldMessengerState messenger(WidgetTester tester) =>
+        ScaffoldMessenger.of(tester.element(find.byType(Scaffold).first));
+
+    testWidgets(
+      'an account that opens after the notice timed out neither throws nor hides another notice',
+      (tester) async {
+        await signedOutWithBea(tester);
+        // The browser sign-in takes longer than the notice stays up, and something else is said.
+        await tester.pump(const Duration(seconds: 6));
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.text(openOrSignInWords), findsNothing);
+        messenger(tester).showSnackBar(
+          const SnackBar(
+            content: Text('Another notice'),
+            duration: Duration(minutes: 1),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.text('Another notice'), findsOneWidget);
+
+        await tester.tap(find.textContaining('Open Bea'));
+        await until(
+          tester,
+          () => confirm.evaluate().isNotEmpty,
+          'the sheet once the account opens',
+        );
+
+        expect(tester.takeException(), isNull);
+        expect(find.text('Another notice'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'a notice queued behind another one is dropped when an account opens, and the other stays',
+      (tester) async {
+        await arrange(tester);
+        alexSignedOut = true;
+        bridge
+          ..items = 2
+          ..active = null;
+        await mount(tester, armed: setup());
+        await until(
+          tester,
+          () => find.textContaining('Open Bea').evaluate().isNotEmpty,
+          'the page that offers Bea',
+        );
+        messenger(tester).showSnackBar(
+          const SnackBar(
+            content: Text('Another notice'),
+            duration: Duration(minutes: 1),
+          ),
+        );
+        await tester.pump();
+        // The share arrives while that notice is up: ours waits behind it.
+        bridge.active = const NativeShare(shareId: 1, itemCount: 2);
+        bridge.controller.add(ShareArrived(bridge.active!));
+        await elapse(tester);
+        expect(find.text('Another notice'), findsOneWidget);
+        expect(find.text(openOrSignInWords), findsNothing);
+
+        await tester.tap(find.textContaining('Open Bea'));
+        await until(
+          tester,
+          () => confirm.evaluate().isNotEmpty,
+          'the sheet once the account opens',
+        );
+        expect(
+          find.text('Another notice'),
+          findsOneWidget,
+          reason: 'not ours to close',
+        );
+        messenger(tester).hideCurrentSnackBar();
+        for (var i = 0; i < 20; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+
+        expect(tester.takeException(), isNull);
+        expect(
+          find.text(openOrSignInWords),
+          findsNothing,
+          reason: 'it never shows once an account has opened',
+        );
+      },
+    );
+
+    testWidgets(
+      'a share made while the accounts are still being restored says nothing',
+      (tester) async {
+        await arrange(tester);
+        restoreGate = Completer<void>();
+        bridge
+          ..items = 2
+          ..active = const NativeShare(shareId: 1, itemCount: 2);
+        await mount(tester, armed: setup());
+        bridge.controller.add(ShareArrived(bridge.active!));
+        await elapse(tester);
+        await elapse(tester);
+
+        expect(find.text(signInFirst), findsNothing);
+        expect(bridge.log, isEmpty);
+        restoreGate!.complete();
+      },
+    );
 
     testWidgets(
       'takes up what the person confirmed before the app stopped, once, with no new share',
@@ -1717,6 +2418,289 @@ void main() {
         },
       );
 
+      testWidgets(
+        'a cold start that is offline takes the held share when the network returns, with no resume',
+        (tester) async {
+          var online = false;
+          var asked = 0;
+          await arrange(
+            tester,
+            expired: true,
+            tokenClient: MockClient((_) async {
+              asked++;
+              if (!online) throw http.ClientException('offline');
+              bindingGone = false;
+              return http.Response(
+                jsonEncode({
+                  'access_token': 'refreshed-token',
+                  'refresh_token': 'rotated-token',
+                  'expires_in': 3600,
+                }),
+                200,
+                headers: {'content-type': 'application/json'},
+              );
+            }),
+          );
+          bindingGone = true;
+          hold();
+          await start(tester, armed: setup());
+          await until(tester, () => asked > 0, 'the first try of the token');
+          expect(confirm, findsNothing, reason: 'offline: no household');
+
+          online = true;
+
+          await until(
+            tester,
+            () => confirm.evaluate().isNotEmpty,
+            'the sheet once the network is back, without a resume',
+          );
+        },
+      );
+
+      // The token request counts itself and answers [answer].
+      MockClient failingToken(
+        List<int> asked,
+        http.Response Function() answer,
+      ) => MockClient((_) async {
+        asked.add(1);
+        return answer();
+      });
+
+      // The first token request is made after the Library shows, not before: wait for it instead of
+      // reading the count after a fixed number of frames, which a loaded runner does not reach.
+      Future<void> firstAsk(WidgetTester tester, List<int> asked) =>
+          until(tester, () => asked.isNotEmpty, 'the first token request');
+
+      Future<void> passFakeTime(WidgetTester tester, Duration time) async {
+        for (var left = time; left > Duration.zero;) {
+          const step = Duration(milliseconds: 250);
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 20)),
+          );
+          await tester.pump(step);
+          left -= step;
+        }
+      }
+
+      // Lets fake time pass until the server is asked once more than [before] times, and fails when
+      // that takes longer than [within]. A fixed span can end before the answer to the last request
+      // was handled in real time (the next wait is armed only then); a limit below the unreset wait
+      // still tells a restarted wait from one that kept doubling.
+      Future<void> askedAgain(
+        WidgetTester tester,
+        List<int> asked,
+        int before, {
+        required Duration within,
+      }) async {
+        const step = Duration(seconds: 1);
+        for (var left = within; asked.length <= before; left -= step) {
+          if (left <= Duration.zero) {
+            fail(
+              'not asked again within ${within.inSeconds} s: the waits did not start again',
+            );
+          }
+          await passFakeTime(tester, step);
+        }
+      }
+
+      testWidgets(
+        'a server that answers with an error is asked again after twice the wait, not after the first',
+        (tester) async {
+          bindingRetry = const Duration(seconds: 5);
+          bindingRetryLongest = const Duration(minutes: 1);
+          final asked = <int>[];
+          await arrange(
+            tester,
+            expired: true,
+            tokenClient: failingToken(asked, () => http.Response('', 503)),
+          );
+          bindingGone = true;
+          hold();
+          await start(tester, armed: setup());
+          await firstAsk(tester, asked);
+          expect(asked, hasLength(1));
+
+          await passFakeTime(tester, const Duration(seconds: 6));
+          expect(
+            asked,
+            hasLength(1),
+            reason: 'not after 5 s: the wait doubled',
+          );
+
+          await passFakeTime(tester, const Duration(seconds: 12));
+          expect(asked, hasLength(2), reason: 'after the doubled wait');
+        },
+      );
+
+      testWidgets('a return starts the waits again from the first', (
+        tester,
+      ) async {
+        bindingRetry = const Duration(seconds: 5);
+        bindingRetryLongest = const Duration(minutes: 10);
+        final asked = <int>[];
+        await arrange(
+          tester,
+          expired: true,
+          tokenClient: failingToken(asked, () => http.Response('', 503)),
+        );
+        bindingGone = true;
+        hold();
+        await start(tester, armed: setup());
+        // Waits so far: 10 s, then 20 s: the third ask comes after about 30 s.
+        for (var i = 0; i < 40 && asked.length < 3; i++) {
+          await passFakeTime(tester, const Duration(seconds: 2));
+        }
+        expect(asked.length, greaterThanOrEqualTo(3));
+        // Let the third answer be handled, so the next wait (40 s) is armed.
+        await elapse(tester);
+
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await elapse(tester);
+        final afterReturn = asked.length;
+        expect(afterReturn, greaterThan(3), reason: 'the return asks');
+
+        // The first wait again is 10 s; the next one would have been 40 s.
+        await askedAgain(
+          tester,
+          asked,
+          afterReturn,
+          within: const Duration(seconds: 30),
+        );
+      });
+
+      testWidgets(
+        'another account that shows starts the waits again from the first',
+        (tester) async {
+          bindingRetry = const Duration(seconds: 5);
+          bindingRetryLongest = const Duration(minutes: 10);
+          final asked = <int>[];
+          await arrange(
+            tester,
+            expired: true,
+            tokenClient: failingToken(asked, () => http.Response('', 503)),
+          );
+          bindingGone = true;
+          await start(tester, armed: setup());
+          for (var i = 0; i < 40 && asked.length < 3; i++) {
+            await passFakeTime(tester, const Duration(seconds: 2));
+          }
+          expect(asked.length, greaterThanOrEqualTo(3));
+          await elapse(tester);
+
+          await switchToBea(tester);
+          await elapse(tester);
+          final afterSwitch = asked.length;
+          expect(afterSwitch, greaterThan(3), reason: 'the other account asks');
+
+          await askedAgain(
+            tester,
+            asked,
+            afterSwitch,
+            within: const Duration(seconds: 30),
+          );
+        },
+      );
+
+      testWidgets(
+        'nothing is asked of the server while the app is in the background, and the return asks again',
+        (tester) async {
+          bindingRetry = const Duration(seconds: 5);
+          final asked = <int>[];
+          var online = false;
+          await arrange(
+            tester,
+            expired: true,
+            tokenClient: MockClient((_) async {
+              asked.add(1);
+              if (!online) throw http.ClientException('offline');
+              bindingGone = false;
+              return http.Response(
+                jsonEncode({
+                  'access_token': 'refreshed-token',
+                  'refresh_token': 'rotated-token',
+                  'expires_in': 3600,
+                }),
+                200,
+                headers: {'content-type': 'application/json'},
+              );
+            }),
+          );
+          bindingGone = true;
+          hold();
+          await start(tester, armed: setup());
+          await firstAsk(tester, asked);
+
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.paused,
+          );
+          final before = asked.length;
+          await passFakeTime(tester, const Duration(seconds: 7));
+          expect(
+            asked.length,
+            before,
+            reason: 'no timer runs in the background',
+          );
+
+          online = true;
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.resumed,
+          );
+          await until(
+            tester,
+            () => confirm.evaluate().isNotEmpty,
+            'the sheet after the return',
+          );
+        },
+      );
+
+      testWidgets(
+        'a return that asks for the token again does not leave an older retry to ask a second time',
+        (tester) async {
+          bindingRetry = const Duration(seconds: 5);
+          final asked = <int>[];
+          var online = false;
+          await arrange(
+            tester,
+            expired: true,
+            tokenClient: MockClient((_) async {
+              asked.add(1);
+              if (!online) throw http.ClientException('offline');
+              bindingGone = false;
+              return http.Response(
+                jsonEncode({
+                  'access_token': 'refreshed-token',
+                  'refresh_token': 'rotated-token',
+                  'expires_in': 3600,
+                }),
+                200,
+                headers: {'content-type': 'application/json'},
+              );
+            }),
+          );
+          bindingGone = true;
+          hold();
+          await start(tester, armed: setup());
+          await firstAsk(tester, asked);
+          final first = asked.length;
+
+          // The retry is pending (200 ms); the return asks at once and succeeds.
+          online = true;
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.resumed,
+          );
+          await until(
+            tester,
+            () => confirm.evaluate().isNotEmpty,
+            'the sheet after the return',
+          );
+          await passFakeTime(tester, const Duration(seconds: 7));
+
+          expect(asked.length, first + 1, reason: 'only the return asked');
+        },
+      );
+
       testWidgets('another account that shows is polled for itself', (
         tester,
       ) async {
@@ -2236,5 +3220,147 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+  });
+
+  group('progress at the front (photos-share-import 4.13)', () {
+    final tray = find.byKey(const ValueKey('import-tray-row'));
+
+    Future<void> goBack(WidgetTester tester) async {
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await elapse(tester);
+    }
+
+    testWidgets(
+      'after the person leaves the progress screen one row still shows the running share, opens Imports, and goes when the share is cancelled',
+      (tester) async {
+        await arrange(tester);
+        await start(tester, armed: setup());
+        await openSheet(tester, items: 1);
+        final release = wire.upload.holdForTheTest((s) => s.method == 'PATCH');
+        await addAndWait(tester);
+        await until(
+          tester,
+          () => wire.upload.held?.isCompleted ?? false,
+          'the upload to reach the server',
+        );
+
+        await goBack(tester);
+
+        expect(find.byType(ImportQueueScreen), findsNothing);
+        expect(tray, findsOneWidget, reason: 'the share is still going up');
+        expect(find.text('Uploading'), findsOneWidget);
+        expect(find.text('0 of 1 added'), findsOneWidget);
+
+        await tester.tap(tray);
+        await tester.pumpAndSettle();
+        await elapse(tester);
+        expect(find.byType(ImportQueueScreen), findsOneWidget);
+
+        await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+        await until(
+          tester,
+          () => wire.deletes >= 1,
+          'the abort to reach the server',
+        );
+        release();
+        await elapse(tester);
+        await goBack(tester);
+
+        expect(tray, findsNothing, reason: 'nothing is open any more');
+        expect(find.text('Uploading'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'a share that waits for the network says so and keeps its row',
+      (tester) async {
+        await arrange(tester);
+        await start(tester, armed: setup());
+        await openSheet(tester);
+        conditions = const DeviceConditions(
+          network: NetworkState(link: NetworkLink.none),
+        );
+        await addAndWait(tester);
+        await until(
+          tester,
+          () => find
+              .textContaining('Waiting for a connection')
+              .evaluate()
+              .isNotEmpty,
+          'the engine to pause',
+        );
+        await goBack(tester);
+
+        expect(tray, findsOneWidget);
+        expect(find.text('Paused'), findsOneWidget);
+        expect(find.text('Waiting for a connection.'), findsOneWidget);
+      },
+    );
+
+    testWidgets('nothing shows before a share was added', (tester) async {
+      await arrange(tester);
+      await start(tester, armed: setup());
+
+      expect(tray, findsNothing);
+    });
+  });
+
+  group('the Library looks again when a share has changed it (4.14)', () {
+    AppRootState root(WidgetTester tester) =>
+        tester.state<AppRootState>(find.byType(AppRoot));
+
+    testWidgets(
+      'what the engine says about the library makes the Library look again, once per telling',
+      (tester) async {
+        await arrange(tester);
+        await start(tester, armed: setup());
+        await openSheet(tester, items: 1);
+        wire.upload.holdForTheTest((s) => s.method == 'PATCH');
+        await addAndWait(tester);
+        final engine = root(tester).shareEngine;
+        expect(engine, isNotNull, reason: 'the share made the import');
+        final before = root(tester).libraryRefreshRequests;
+
+        engine!.tellLibraryForTest('b1');
+        await tester.pump();
+
+        expect(root(tester).libraryRefreshRequests, before + 1);
+        engine.tellLibraryForTest('b1');
+        await tester.pump();
+        expect(root(tester).libraryRefreshRequests, before + 2);
+      },
+    );
+
+    testWidgets('nothing looks again before a share was added', (tester) async {
+      await arrange(tester);
+      await start(tester, armed: setup());
+
+      expect(root(tester).shareEngine, isNull);
+      expect(root(tester).libraryRefreshRequests, 0);
+    });
+
+    testWidgets('after the import ended, a late telling changes nothing', (
+      tester,
+    ) async {
+      await arrange(tester);
+      await start(tester, armed: setup());
+      await openSheet(tester, items: 1);
+      wire.upload.holdForTheTest((s) => s.method == 'PATCH');
+      await addAndWait(tester);
+      final engine = root(tester).shareEngine!;
+      final before = root(tester).libraryRefreshRequests;
+
+      bindingGone = true;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      await elapse(tester);
+      engine.tellLibraryForTest('b1');
+      await tester.pump();
+
+      expect(root(tester).libraryRefreshRequests, before);
+      expect(tester.takeException(), isNull);
+    });
   });
 }

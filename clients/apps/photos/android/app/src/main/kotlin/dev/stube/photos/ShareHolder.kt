@@ -167,6 +167,9 @@ class EligibilityPermit internal constructor(
     /** What stops a copy of this share that is blocked in the provider. */
     val control = CopyControl(closer)
 
+    /** The providers that went silent in this share: asked no more until it ends. */
+    val silence = SilentAuthorities()
+
     /** The accepted URI of item [index] of share [forShare]; none for anything else. */
     fun uriFor(forShare: Long, index: Int): String? = if (forShare == shareId) uris[index] else null
 
@@ -187,6 +190,9 @@ class EligibilityPermit internal constructor(
         control.cancel()
     }
 }
+
+/** What [ShareHolder.release] did: whether the share ended, and the waiting one it promoted. */
+data class Release(val ended: Boolean, val promoted: HeldShare?)
 
 data class HeldShare(val id: Long, val parsed: ParsedShare)
 
@@ -281,11 +287,41 @@ class ShareHolder(
     }
 
     /**
+     * The engine that copied the active share [shareId] is gone: its copy is stopped and its permit
+     * is dropped, and the share stays held, not cancelled, so the next engine that asks for it can
+     * take it again (the activity was recreated). The old permit stays dead: a late end of the old
+     * copy cannot touch the next one.
+     */
+    @Synchronized
+    fun abandon(shareId: Long) {
+        if (current?.id != shareId) return
+        permit?.revoke()
+        permit = null
+    }
+
+    /**
      * Ends [shareId] (done, cancelled or refused). Ending the active share revokes its permit and
      * promotes the oldest waiting one, which is returned; ending a waiting one removes it.
      */
     @Synchronized
-    fun finish(shareId: Long): HeldShare? {
+    fun finish(shareId: Long): HeldShare? = end(shareId).promoted
+
+    /**
+     * Ends [shareId] like [finish], unless a copy of it is running (it has its permit and was not
+     * cancelled): that share belongs to the engine that copies it, and an engine that only waited
+     * for it leaves it alone. A cancelled share, whose copy was stopped, is ended, and so is one
+     * whose copier went away ([abandon]). A share that is
+     * not held any more (the copier ended it meanwhile) is none of the caller's to end: false.
+     */
+    @Synchronized
+    fun release(shareId: Long): Release {
+        // A share the holder no longer has was ended by whoever copied it: nothing was ended here.
+        if (current?.id != shareId && waiting.none { it.id == shareId }) return Release(false, null)
+        if (current?.id == shareId && permit != null && !cancelled) return Release(false, null)
+        return end(shareId)
+    }
+
+    private fun end(shareId: Long): Release {
         if (current?.id == shareId) {
             val ended = current!!
             permit?.revoke()
@@ -293,10 +329,10 @@ class ShareHolder(
             cancelled = false
             current = if (waiting.isEmpty()) null else waiting.removeAt(0)
             release(ended.parsed)
-            return current
+            return Release(true, current)
         }
         waiting.filter { it.id == shareId }.forEach { release(it.parsed) }
         waiting.removeAll { it.id == shareId }
-        return null
+        return Release(true, null)
     }
 }

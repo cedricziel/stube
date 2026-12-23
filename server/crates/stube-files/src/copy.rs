@@ -14,12 +14,14 @@ use serde::{Deserialize, Serialize};
 use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::db::sqlx;
 use stube_sdk::http::HouseholdPrincipal;
+use stube_sdk::jobs::JobError;
 use stube_sdk::jobs::{EnqueueRequest, ErrorCode, JobCtx, JobKind, JobOutcome, JobPayload};
 use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::openapi::openapi::request_body::RequestBody;
 use stube_sdk::openapi::openapi::{
     Components, Content, Ref, RefOr, Required, Response as ApiResponse,
 };
+use stube_sdk::scope::Actor;
 use stube_sdk::{
     BlobHash, ChangeKind, CoreProblem, FieldError, GlobalId, Grant, HouseholdTx, ModuleCtx,
     Principal, Problem, RouteSpec, TxScope,
@@ -286,7 +288,7 @@ async fn copy(
             .map_err(|error| Problem::internal(&error))?
             .enqueue(&mut tx, request)
             .await
-            .map_err(|error| Problem::internal(&error))?;
+            .map_err(JobError::into_problem)?;
         let folder = crate::nodes::item_in(ctx, &mut tx, principal, root_id).await?;
         (
             StatusCode::ACCEPTED,
@@ -718,15 +720,28 @@ pub async fn step(
     let mut batch = CopyBatchContext { scope, space };
     for batch_row in &rows {
         let name = Name::parse(&batch_row.source.name, "/name")?;
-        let id = copy_node_scoped(
-            ctx,
-            &mut tx,
-            &mut batch,
-            batch_row.destination_parent,
-            &batch_row.source,
-            &name,
-        )
-        .await?;
+        let parent = batch_row.destination_parent;
+        let source = &batch_row.source;
+        // The job may only use the scoped writes, and a WebDAV request, which copies
+        // the batches itself, only the principal's.
+        let id = if let Actor::Principal(principal) = scope.actor() {
+            copy_node(ctx, &mut tx, principal, space, parent, source, &name).await?
+        } else {
+            // The scoped copy publishes nothing, unlike the principal's.
+            let id = copy_node_scoped(ctx, &mut tx, &mut batch, parent, source, &name).await?;
+            let kind = Kind::parse(&source.kind)?;
+            crate::events::node(
+                ctx,
+                &mut tx,
+                None,
+                crate::events::verb(kind, crate::events::Verb::Created),
+                ChangeKind::Created,
+                id,
+                &[],
+            )
+            .await?;
+            id
+        };
         sqlx::query(
             "UPDATE m_files.copy_nodes SET target_id = $3 WHERE household_id = core.current_household() \
              AND target_root = $1 AND source_id = $2 AND target_id IS NULL",
@@ -737,17 +752,6 @@ pub async fn step(
         .execute(tx.conn())
         .await
         .map_err(|e| Problem::internal(&e))?;
-        let kind = Kind::parse(&batch_row.source.kind)?;
-        crate::events::node(
-            ctx,
-            &mut tx,
-            None,
-            crate::events::verb(kind, crate::events::Verb::Created),
-            ChangeKind::Created,
-            id,
-            &[],
-        )
-        .await?;
     }
     // The parent tuple writes above serialize this transaction with ACL updates.
     // Check while holding that lock so a denial rolls back the entire batch.

@@ -108,6 +108,17 @@ impl TxScope {
     }
 }
 
+/// The name of the advisory lock of one module in one household: held exclusive by a
+/// change of the choice and by a purge, shared by what must not overlap them.
+#[doc(hidden)]
+#[must_use]
+pub fn module_lock_name(household: HouseholdId, module: &str) -> String {
+    format!("stube/household-module/{household}/{module}")
+}
+
+/// How long a commit waits for a change of a module choice that is under way.
+const TOGGLE_WAIT: &str = "2500ms";
+
 /// A database transaction bound to one household: row-level security limits its
 /// queries to that household's rows while the binding is in place.
 ///
@@ -122,6 +133,8 @@ pub struct HouseholdTx {
     tx: Transaction<'static, Postgres>,
     household: HouseholdId,
     search_path: String,
+    /// The module whose data the commit must still be allowed to change.
+    guarded_module: Option<String>,
     /// Built only by the host (`new` is behind `core-mint`), so only there is it read.
     #[cfg(any(test, feature = "core-mint"))]
     state: TxState,
@@ -156,7 +169,20 @@ impl HouseholdTx {
             tx,
             household,
             search_path,
+            guarded_module: None,
             state: TxState::default(),
+        }
+    }
+
+    /// Makes the commit of what this transaction wrote depend on the household not
+    /// having turned `module` off.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "core-mint"))]
+    pub fn guard_module_writes(&mut self, module: impl Into<String>) {
+        let module = module.into();
+        // The core has no choice a household can turn off.
+        if module != crate::CORE_ID {
+            self.guarded_module = Some(module);
         }
     }
 
@@ -199,32 +225,66 @@ impl HouseholdTx {
         &mut self.tx
     }
 
-    /// Commits the transaction if its household binding is unchanged.
+    /// Commits the transaction if its household binding is unchanged and, for a
+    /// module's request that wrote, the household has not turned the module off.
     ///
     /// # Errors
     ///
-    /// `internal` when the binding changed (the transaction is rolled back) or the
-    /// database fails; the cause is logged.
+    /// The transaction is rolled back with `not-found` when the household turned the
+    /// module off, `not-ready` when a change of that choice did not finish in time, and
+    /// `internal` when the binding changed. `internal` also when the database fails.
+    /// The cause is logged.
     pub async fn commit(mut self) -> Result<(), Problem> {
-        let (household, scope, search_path): (Option<String>, Option<String>, String) =
-            sqlx::query_as(
+        // The check rides on the query every commit sends, so it costs no round trip.
+        let query = match &self.guarded_module {
+            // Left to right: the wait is bounded before the gate takes the lock.
+            // Only the commit follows, so no other statement gets the bound.
+            Some(module) => sqlx::query_as(
                 "SELECT current_setting('stube.household_id', true), \
-                        current_setting('stube.scope', true), \
-                        current_setting('search_path')",
+                 current_setting('stube.scope', true), current_setting('search_path'), \
+                 CASE WHEN set_config('lock_timeout', $3, true) IS NOT NULL \
+                 THEN core.module_write_gate($1, $2, $4) END",
             )
-            .fetch_one(&mut *self.tx)
-            .await
-            .map_err(internal)?;
+            .bind(self.household)
+            .bind(module.clone())
+            .bind(TOGGLE_WAIT)
+            .bind(module_lock_name(self.household, module)),
+            None => sqlx::query_as(
+                "SELECT current_setting('stube.household_id', true), \
+                 current_setting('stube.scope', true), current_setting('search_path'), 'ok'",
+            ),
+        };
+        let (household, scope, search_path, gate): (
+            Option<String>,
+            Option<String>,
+            String,
+            String,
+        ) = query.fetch_one(&mut *self.tx).await.map_err(internal)?;
         let bound = household.as_deref() == Some(self.household.uuid().to_string().as_str())
             && scope.as_deref().unwrap_or_default().is_empty()
             && search_path == self.search_path;
-        if !bound {
+        let refusal = if bound {
+            match gate.as_str() {
+                "ok" => None,
+                // What the gateway answers for a module that is off. A retry after the
+                // module is on again must run, not replay this.
+                "off" => Some(Problem::core(CoreProblem::NotFound).not_replayable()),
+                "busy" => Some(Problem::core(CoreProblem::NotReady)),
+                other => {
+                    tracing::error!(gate = other, "module write check failed; rolling back");
+                    Some(Problem::core(CoreProblem::Internal))
+                }
+            }
+        } else {
             tracing::error!(
                 household = %self.household,
                 "household transaction binding changed inside the transaction; rolling back"
             );
+            Some(Problem::core(CoreProblem::Internal))
+        };
+        if let Some(problem) = refusal {
             self.tx.rollback().await.map_err(internal)?;
-            return Err(Problem::core(CoreProblem::Internal));
+            return Err(problem);
         }
         self.tx.commit().await.map_err(internal)
     }

@@ -20,6 +20,7 @@ use crate::contributions::{
 use crate::ctx::CapabilityError;
 use crate::ids::HouseholdId;
 use crate::module::Capability;
+use crate::problem::{CoreProblem, Problem};
 use crate::scope::{HouseholdTx, TxScope};
 
 crate::id_kind!(Job, "core", "job");
@@ -139,6 +140,19 @@ pub enum JobError {
     /// The database failed; the cause is logged.
     #[error("internal")]
     Internal,
+}
+
+impl JobError {
+    /// The answer to a request whose job was refused. A module the household turned
+    /// off answers like any request for it and is not replayed, so a retry runs once
+    /// it is on again (core-foundation D14). Everything else is `internal`.
+    #[must_use]
+    pub fn into_problem(self) -> Problem {
+        match self {
+            Self::ModuleDisabled => Problem::core(CoreProblem::NotFound).not_replayable(),
+            other => Problem::internal(&other),
+        }
+    }
 }
 
 /// A request to run a job once, built with [`EnqueueRequest::new`].
@@ -693,6 +707,15 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use super::*;
+
+    #[test]
+    fn a_job_refused_for_a_disabled_module_answers_like_the_disabled_module() {
+        let refused = JobError::ModuleDisabled.into_problem();
+        assert_eq!(refused.type_uri(), CoreProblem::NotFound.type_uri());
+
+        let other = JobError::HouseholdDeleted.into_problem();
+        assert_eq!(other.type_uri(), CoreProblem::Internal.type_uri());
+    }
 
     struct NoControl;
 

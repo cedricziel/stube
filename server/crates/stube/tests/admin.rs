@@ -21,7 +21,7 @@ use stube_db::testing::TestDb;
 use stube_sdk::{BoxFuture, Manifest, Module, ModuleCtx, ModuleError};
 use tempfile::TempDir;
 
-use inprocess::{base_env, serve, sources, wait_ready};
+use inprocess::{base_env, serve, sources};
 use net::{closed_port, get, wait_for};
 
 /// Registers one counter at start.
@@ -63,7 +63,7 @@ async fn metrics_served_on_admin_listener() {
     let dir = TempDir::new().unwrap();
     let loaded = server::load(&sources(&admin_env(&db, &addr, &admin), &dir), Vec::new()).unwrap();
     let running = serve(loaded, Router::new());
-    wait_ready(&addr).await;
+    running.wait_ready(&addr).await;
 
     let metrics = fetch(&admin, "/metrics").await;
     let readyz = fetch(&admin, "/readyz").await;
@@ -96,7 +96,7 @@ async fn metrics_not_on_public_listener() {
     let dir = TempDir::new().unwrap();
     let loaded = server::load(&sources(&admin_env(&db, &addr, &admin), &dir), Vec::new()).unwrap();
     let running = serve(loaded, Router::new());
-    wait_ready(&addr).await;
+    running.wait_ready(&addr).await;
 
     let response = fetch(&addr, "/metrics").await;
 
@@ -158,7 +158,7 @@ async fn admin_disabled_binds_no_port() {
     env.push(("STUBE_OBSERVABILITY__ADMIN_LISTEN", admin.clone()));
     let loaded = server::load(&sources(&env, &dir), Vec::new()).unwrap();
     let running = serve(loaded, Router::new());
-    wait_ready(&addr).await;
+    running.wait_ready(&addr).await;
 
     assert!(
         TcpListener::bind(&admin).is_ok(),
@@ -180,7 +180,7 @@ async fn metrics_use_route_template_without_ids() {
     let loaded = server::load(&sources(&admin_env(&db, &addr, &admin), &dir), Vec::new()).unwrap();
     let routes = Router::new().route("/api/files/v1/items/{id}", route_get(|| async { "item" }));
     let running = serve(loaded, routes);
-    wait_ready(&addr).await;
+    running.wait_ready(&addr).await;
     let id = "stube:files:item:0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b10";
 
     let item = fetch(&addr, &format!("/api/files/v1/items/{id}")).await;
@@ -207,7 +207,7 @@ async fn unmatched_route_label() {
     let dir = TempDir::new().unwrap();
     let loaded = server::load(&sources(&admin_env(&db, &addr, &admin), &dir), Vec::new()).unwrap();
     let running = serve(loaded, Router::new());
-    wait_ready(&addr).await;
+    running.wait_ready(&addr).await;
 
     let missing = fetch(&addr, "/no/such/path-0193a4f2").await;
     // A made-up method: counted, but not as a new label value.
@@ -250,7 +250,7 @@ async fn module_counter_is_prefixed() {
     let modules: Vec<Box<dyn Module>> = vec![Box::new(Counting("files", "uploads"))];
     let loaded = server::load(&sources(&admin_env(&db, &addr, &admin), &dir), modules).unwrap();
     let running = serve(loaded, Router::new());
-    wait_ready(&addr).await;
+    running.wait_ready(&addr).await;
 
     let metrics = fetch(&admin, "/metrics").await;
 

@@ -68,6 +68,22 @@ impl Fixture {
         p
     }
 
+    /// Stores that the household turned `module` off, which [`Modules`] does not see:
+    /// the view a request admitted before the change still has.
+    pub(crate) async fn turn_off(&self, household: HouseholdId, module: &str) {
+        let mut tx = self.tx(household).await;
+        sqlx::query(
+            "INSERT INTO core.household_modules (household_id, module_id, enabled) \
+             VALUES ($1, $2, false)",
+        )
+        .bind(household)
+        .bind(module)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
     /// A household transaction on the core tables.
     pub(crate) async fn tx(&self, household: HouseholdId) -> HouseholdTx {
         ModuleTxSource::new(self.db().clone(), "core")

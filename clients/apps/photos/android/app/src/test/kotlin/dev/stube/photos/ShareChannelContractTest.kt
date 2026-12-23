@@ -18,6 +18,9 @@ import org.junit.rules.TemporaryFolder
  * case without one (or a set-up without a case) fails, so the two sides cannot drift apart.
  */
 class ShareChannelContractTest {
+    @get:org.junit.Rule
+    val freshBlocked = FreshBlockedProviders()
+
     @get:Rule
     val folder = TemporaryFolder()
 
@@ -160,16 +163,29 @@ class ShareChannelContractTest {
                 describer.meta["content://p/1"] = null
                 describer.meta["content://p/2"] = ItemMetadata("IMG_3.mp4", -5)
             }),
+            "describe_ok_silent_item" to spec(given = {
+                channel.onIntent(send("content://p/0", "content://q/1", "content://p/2"))
+                eligible()
+                describer.meta["content://p/0"] = ItemMetadata("IMG_1.jpg", 1234)
+                describer.meta["content://p/2"] = ItemMetadata("IMG_3.mp4", -5)
+                holder.permitOf(1L)!!.silence.metadataSilent("content://q/1")
+            }),
             "describe_not_eligible" to spec(given = { three() }),
             "describe_unknown_share" to spec(given = { three(); eligible() }),
             "describe_bad_args" to spec(given = { three(); eligible() }),
             "describe_error_cancelled" to spec(given = { three(); eligible(); channel.call("cancel", mapOf("shareId" to 1L)) }),
-            "describe_error_busy" to spec(describeOpener = BoundedOpener(0), given = { three(); eligible() }),
+            "describe_ok_busy_item" to spec(describeOpener = BoundedOpener(0), given = { three(); eligible() }),
             "copy_copied" to spec(given = { three(); eligible(); serve() }),
             "copy_unreadable_denied" to spec(given = { three(); eligible(); fail("content://p/0") { SecurityException("grant") } }),
             "copy_unreadable_missing" to spec(given = { three(); eligible() }),
             "copy_unreadable_io" to spec(given = { three(); eligible(); fail("content://p/0") { IOException("io") } }),
             "copy_unreadable_busy" to spec(opener = BoundedOpener(0), given = { three(); eligible(); serve() }),
+            "copy_unreadable_timeout" to spec(given = {
+                three()
+                eligible()
+                serve()
+                holder.permitOf(1L)!!.silence.metadataSilent("content://p/0")
+            }),
             "copy_refused_bad_name" to spec(given = { three(); eligible(); serve() }),
             "copy_refused_name_taken" to spec(given = { three(); eligible(); serve(); File(batch, "s0").writeText("x") }),
             "copy_refused_not_in_share" to spec(given = { three(); eligible() }),
@@ -203,6 +219,10 @@ class ShareChannelContractTest {
                 channel.onIntent(send("content://q/0"))
             }),
             "finish_bad_args" to spec(given = { three(); eligible() }),
+            "release_ends_a_share_nobody_copies" to spec(given = { three() }),
+            "release_leaves_a_share_that_is_copied" to spec(given = { three(); eligible() }),
+            "release_unknown_share" to spec(given = { three() }),
+            "release_bad_args" to spec(given = { three() }),
             "unknown_method" to spec(given = { three() }),
             "ping_share_arrived" to spec(trigger = { three() }),
             "ping_share_arrived_with_refusals" to spec(trigger = { mixed() }),

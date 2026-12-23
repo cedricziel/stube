@@ -5,16 +5,20 @@ import 'dart:math';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import 'album_adder.dart';
+import 'album_guard.dart' show AlbumListing;
+import 'destination_rules.dart' show DestinationOffer;
 import 'import_cancellation.dart';
 import 'import_linker.dart';
 import 'import_planner.dart';
 import 'import_queue.dart';
+import 'import_reasons.dart';
 import 'import_uploader.dart';
 import 'landing_folder.dart';
 import 'remote_access.dart';
 import 'server_pace.dart';
 import 'share_eligibility.dart';
 import 'share_intake.dart';
+import 'staged_files.dart';
 import 'staging_area.dart';
 
 /// Where a batch is in the foreground import.
@@ -52,7 +56,11 @@ final class ImportProgress {
     required this.total,
     required this.settled,
     this.leftOut = 0,
+    this.bytesDone = 0,
+    this.bytesTotal = 0,
     this.pausedFor,
+    this.goesOnByItself = false,
+    this.createdAt,
   });
 
   /// The batch the row is for.
@@ -73,9 +81,26 @@ final class ImportProgress {
   /// were uploaded and linked.
   final int leftOut;
 
+  /// How many bytes of the share are up: the bytes of the finished files and of the files
+  /// whose upload is done, plus what the server has confirmed of the upload that runs. It
+  /// never goes down during a run.
+  final int bytesDone;
+
+  /// The bytes of every file of the share; 0 while no file has a size.
+  final int bytesTotal;
+
   /// The engine's own reason when [phase] is [ImportPhase.paused] (an item's
   /// hold or wait reason, or a send block of the queue such as `offline`).
   final String? pausedFor;
+
+  /// Whether a paused run goes on without the person: the engine resumes it itself when the
+  /// network allows it, a wait it parked an item with is over, or a server it could not ask
+  /// answers. False when nothing waits for it but the person (a refusal, another account, a
+  /// shared folder, no room), and always false unless [phase] is [ImportPhase.paused].
+  final bool goesOnByItself;
+
+  /// When the share was made, from the batch's own row; null when a reading is made without it.
+  final DateTime? createdAt;
 }
 
 /// How [ForegroundImport.submit] ended.
@@ -105,15 +130,26 @@ final class SubmitResult {
 }
 
 class _Run {
-  _Run(this.batchId, this.total) : settled = 0, leftOut = 0;
+  _Run(this.batchId, this.total, this.createdAt) : settled = 0, leftOut = 0;
 
   final String batchId;
+  final DateTime? createdAt;
   final ImportCancel token = ImportCancel();
   ImportPhase phase = ImportPhase.queued;
   int total;
   int settled;
   int leftOut;
   String? pausedFor;
+  bool goesOn = false;
+
+  // Every file still open waits for the person, who has the buttons of the file for it: a Resume
+  // of the share would find nothing to run.
+  bool onlyFilesWait = false;
+
+  // What of each item's bytes is up, by item id: whole once it is uploaded or settled, the
+  // server's confirmed offset while its upload runs. Only ever raised.
+  final Map<String, int> sent = {};
+  int bytesTotal = 0;
 
   // The first reason a step of this pass gave for leaving an item as it was.
   String? note;
@@ -153,6 +189,7 @@ final class ForegroundImport {
     this.watchEvery = const Duration(seconds: 1),
     this.refreshConditions,
     this.networkRetryEvery = const Duration(seconds: 5),
+    this.libraryLooks = defaultLibraryLooks,
     DateTime Function()? now,
     this.pace,
     @visibleForTesting this.beforeCheck,
@@ -201,6 +238,21 @@ final class ForegroundImport {
 
   /// How often a batch that paused for the network is looked at again.
   final Duration networkRetryEvery;
+
+  /// How long to wait before each look, after a share is done, for the library's assets of the
+  /// files it added (Photos makes an asset from the file's event a moment after the link, design
+  /// D6). One look per entry and no more: the look has an end.
+  final List<Duration> libraryLooks;
+
+  /// The waits of [libraryLooks] by default: the album step's own backoff, up to a minute.
+  static const defaultLibraryLooks = [
+    Duration(seconds: 1),
+    Duration(seconds: 2),
+    Duration(seconds: 4),
+    Duration(seconds: 8),
+    Duration(seconds: 16),
+    Duration(seconds: 32),
+  ];
 
   /// What the server has said about its pace. When it refuses (`429`), the first refusal ends the
   /// pass over the items and the whole import waits once, then goes on by itself: the limit is on
@@ -257,11 +309,31 @@ final class ForegroundImport {
   /// Every change of a batch's progress, in order.
   Stream<ImportProgress> get progress => _events.stream;
 
+  /// The id of a batch whose files the library now holds assets of (or some of them): what the
+  /// Library shows has changed, so it looks again. At most once per look of [libraryLooks].
+  Stream<String> get libraryChanged => _libraryEvents.stream;
+  final StreamController<String> _libraryEvents = StreamController.broadcast();
+
   /// The progress of [batchId] now, or null for a batch this engine did not take.
   ImportProgress? current(String batchId) {
     final run = _runs[batchId];
     return run == null ? null : _reading(run);
   }
+
+  /// The bytes of each item of [batchId] that are up, by item id (whole once uploaded, the server's
+  /// confirmed offset while the upload runs); empty for a batch this engine did not take.
+  Map<String, int> itemBytes(String batchId) =>
+      Map.unmodifiable(_runs[batchId]?.sent ?? const <String, int>{});
+
+  /// The reading of every share this engine has taken, ended ones included.
+  List<ImportProgress> readings() => [
+    for (final r in _runs.values) _reading(r),
+  ];
+
+  /// When [batch] was made, from its own row.
+  static DateTime? batchTime(ImportBatchRow? batch) => batch == null
+      ? null
+      : DateTime.fromMillisecondsSinceEpoch(batch.createdAt);
 
   ImportProgress _reading(_Run run) => ImportProgress(
     batchId: run.batchId,
@@ -269,18 +341,60 @@ final class ForegroundImport {
     total: run.total,
     settled: run.settled,
     leftOut: run.leftOut,
+    bytesDone: run.sent.values.fold(0, (a, b) => a + b),
+    bytesTotal: run.bytesTotal,
     pausedFor: run.phase == ImportPhase.paused ? run.pausedFor : null,
+    goesOnByItself: run.phase == ImportPhase.paused && run.goesOn,
+    createdAt: run.createdAt,
   );
 
-  void _set(_Run run, ImportPhase phase, {String? pausedFor}) {
+  void _set(
+    _Run run,
+    ImportPhase phase, {
+    String? pausedFor,
+    bool goesOn = false,
+  }) {
     // A stop is final: a step that finishes late does not bring the row back.
     if (run.phase == ImportPhase.cancelled) return;
     run.phase = phase;
     run.pausedFor = pausedFor;
+    run.goesOn = goesOn;
     _events.add(_reading(run));
     if (phase == ImportPhase.paused) _pauses++;
     if (phase == ImportPhase.paused && !_disposed) {
       _networkWatch ??= Timer.periodic(networkRetryEvery, (_) => _watchWaits());
+    }
+  }
+
+  // Pauses [run] for [reason], with what the engine itself will do about it: the same questions
+  // the watch asks later, asked once here so the reading never has to be guessed from the reason's
+  // name.
+  Future<void> _pause(_Run run, String? reason) async {
+    final name = reason ?? 'waiting';
+    try {
+      // What the files wait for now: a pause before the plan (a landing folder that refuses) is
+      // read from the rows too, or it keeps what an earlier pause found.
+      await _tally(run);
+    } on Object {
+      // The queue cannot be read (closed with its store): the pause goes on with what it had.
+    }
+    _set(
+      run,
+      ImportPhase.paused,
+      pausedFor: name,
+      goesOn: await _pauseGoesOn(run, name),
+    );
+  }
+
+  Future<bool> _pauseGoesOn(_Run run, String reason) async {
+    if (run.failed || _signedOut || _disposed || queue.isClosing) return false;
+    try {
+      if (_networkReasons.contains(reason)) return true;
+      final block = await queue.sendBlockFor(run.batchId);
+      if (_networkReasons.contains(block)) return true;
+      return block == null && await _expectedRetry(run) != null;
+    } on Object {
+      return false;
     }
   }
 
@@ -344,6 +458,8 @@ final class ForegroundImport {
           watched = true;
         } else if (reason == null && await _goesOn(run)) {
           watched = true;
+        } else {
+          await _notWatched(run, reason);
         }
       }
       // A run that paused while this look was awaiting the queue was not asked about: the watch
@@ -353,21 +469,49 @@ final class ForegroundImport {
       // The queue cannot be read (closed with its store): nothing left to watch. The person's
       // Resume and the next pause start the watch again.
       _stopNetworkWatch();
+      for (final run in _runs.values) {
+        if (run.phase == ImportPhase.paused) _stopSaying(run, run.pausedFor);
+      }
     } finally {
       _watching = false;
     }
   }
 
-  // Whether the paused [run], which the queue lets send, goes on without the person: it is
-  // resumed when its time has come, and true says it is still to be looked at.
-  Future<bool> _goesOn(_Run run) async {
+  // The watch looked at the paused [run] and found nothing it goes on for: what it said it waited
+  // for (the network) is over or was never the whole reason, so the reading says what it waits for
+  // now, [block] or the reason of an open item, and that the engine does not go on by itself.
+  Future<void> _notWatched(_Run run, String? block) async {
+    if (!run.goesOn) return;
+    var present = block;
+    if (present == null) {
+      for (final row in await queue.items(run.batchId)) {
+        if (!settledStates.contains(row.state) && row.reason != null) {
+          present = row.reason;
+          break;
+        }
+      }
+    }
+    _stopSaying(run, present);
+  }
+
+  void _stopSaying(_Run run, String? reason) {
+    if (!run.goesOn || run.phase != ImportPhase.paused) return;
+    run.goesOn = false;
+    run.pausedFor = reason ?? run.pausedFor;
+    _events.add(_reading(run));
+  }
+
+  // What a paused [run], which the queue lets send, waits for when the person is not needed: null
+  // when nothing but the person ends it, else the earliest time an item's wait is over, and
+  // whether some item has work no wait explains.
+  Future<({bool unexplained, DateTime? due})?> _expectedRetry(_Run run) async {
     // A batch held for the person (a shared landing folder, a folder it may not read) is not
     // looked at: the queue's send block does not report a hold, so it is read here. Only the
     // hold of a server that could not be asked (`folder_unknown`) is a wait that ends by itself.
     final owner = await queue.batch(run.batchId);
-    if (owner == null) return false;
+    if (owner == null) return null;
     final unreachable = owner.state == 'held';
-    if (unreachable && owner.reason != 'folder_unknown') return false;
+    if (unreachable && owner.reason != 'folder_unknown') return null;
     DateTime? due;
     var unexplained = unreachable;
     for (final item in await queue.items(run.batchId)) {
@@ -385,7 +529,16 @@ final class ForegroundImport {
         if (due == null || when.isBefore(due)) due = when;
       }
     }
-    if (!unexplained && due == null) return false;
+    if (!unexplained && due == null) return null;
+    return (unexplained: unexplained, due: due);
+  }
+
+  // Whether the paused [run], which the queue lets send, goes on without the person: it is
+  // resumed when its time has come, and true says it is still to be looked at.
+  Future<bool> _goesOn(_Run run) async {
+    final expected = await _expectedRetry(run);
+    if (expected == null) return false;
+    final (:unexplained, :due) = expected;
     // A wait that is not over yet is waited out; one that is over, or none at all, is the watch's
     // to act on, however often it was resumed: the time of an item stays in the past while the
     // run stops before it (a held folder, a lookup that fails), so every resume that gets
@@ -407,6 +560,65 @@ final class ForegroundImport {
   void stopWatching() {
     _disposed = true;
     _stopNetworkWatch();
+    for (final MapEntry(key: done, value: timer) in _looking.entries.toList()) {
+      timer.cancel();
+      if (!done.isCompleted) done.complete(false);
+    }
+    _looking.clear();
+  }
+
+  // The waits of the look for the library's assets that are running.
+  final Map<Completer<bool>, Timer> _looking = {};
+
+  // False when the import was stopped before [wait] was over.
+  Future<bool> _waitToLook(Duration wait) {
+    final done = Completer<bool>();
+    _looking[done] = Timer(wait, () {
+      _looking.remove(done);
+      if (!done.isCompleted) done.complete(!_disposed);
+    });
+    return done.future;
+  }
+
+  // A share that is done changed the Library once Photos holds the assets of what it added. The
+  // album step already learned the assets of an album share; for the rest the engine asks the
+  // library by hash after each wait of [libraryLooks] and stops at the last or when every asset
+  // is found. Never a look past that, and none for a share that added nothing.
+  Future<void> _watchLibrary(_Run run) async {
+    try {
+      final added = [
+        for (final r in await queue.items(run.batchId))
+          if (r.state == 'done' && r.fileId != null) r,
+      ];
+      if (added.isEmpty) return;
+      final waiting = {
+        for (final r in added)
+          if (r.assetId == null && r.blake3 != null) r.blake3!,
+      };
+      if (waiting.length < added.length) _tellLibrary(run.batchId);
+      for (final wait in libraryLooks) {
+        if (waiting.isEmpty || !await _waitToLook(wait)) return;
+        if (_signedOut || _disposed || !_bound) return;
+        try {
+          final found = await planner.library.lookup(waiting.toList());
+          if (found.isEmpty) continue;
+          waiting.removeAll(found.keys);
+          _tellLibrary(run.batchId);
+        } on Exception {
+          // This look found nothing out; the next one asks again.
+        }
+      }
+    } on Object {
+      // The queue closed under the look: the import is over.
+    }
+  }
+
+  /// Says the library changed, as if a look had found assets; for tests.
+  @visibleForTesting
+  void tellLibraryForTest(String batchId) => _tellLibrary(batchId);
+
+  void _tellLibrary(String batchId) {
+    if (!_disposed && !_libraryEvents.isClosed) _libraryEvents.add(batchId);
   }
 
   void _stopNetworkWatch() {
@@ -450,12 +662,13 @@ final class ForegroundImport {
     }
     if (_signedOut) return Submission.refused;
     final total = (await queue.items(batchId)).length;
+    final createdAt = batchTime(await queue.batch(batchId));
     await beforeJoin?.call(batchId);
     // Another call may have taken the batch while the items were read, and the
     // session may have ended: look at both now, with no await from here to the
     // run's entry in [_runs].
     if (!_bound) return Submission.refused;
-    if (!_runs.containsKey(batchId)) _enqueue(batchId, total);
+    if (!_runs.containsKey(batchId)) _enqueue(batchId, total, createdAt);
     return Submission.queued;
   }
 
@@ -476,11 +689,25 @@ final class ForegroundImport {
   /// for a deadline or repeats by itself; the owner calls again.
   Future<Map<String, Submission>> resumePending() async {
     if (_signedOut) return const {};
+    await _signedInAgain();
     final adopted = await intake.resume(queue);
     final taken = {
       for (final e in adopted.entries) e.key: await _taken(e.key, e.value),
     };
     return {...taken, ...await _recover(except: taken.keys.toSet())};
+  }
+
+  // A step that waited for a sign-in waits until the queue is told one happened, and nothing else
+  // tells it. This engine is bound to a live session of the account, so it is told when the work
+  // is taken up (a session that opens, the person's Resume): a token the server still refuses
+  // parks the step again.
+  Future<void> _signedInAgain() async {
+    if (!_bound) return;
+    try {
+      await queue.resumeAfterSignIn();
+    } on ImportQueueException {
+      // The generation moved on (a sign-out, a new session): the caller's own checks say so.
+    }
   }
 
   // The states in which an item still has work this engine drives.
@@ -513,21 +740,70 @@ final class ForegroundImport {
       await beforeRecover?.call(listed.id);
       if (!await _scopeLive()) break;
       final batch = await queue.batch(listed.id);
-      if (batch == null || batch.state != 'staged') continue;
+      if (batch == null) continue;
+      if (batch.state == 'held' &&
+          ImportQueue.landingFolderHolds.contains(batch.reason)) {
+        // Held for its landing folder (its audience, or a folder that could not be checked):
+        // nothing to run, but the person's buttons (Import anyway, a new private folder) and the
+        // retry of a folder the server could not be asked about act through a paused run.
+        final open = (await queue.items(batch.id))
+            .any((i) => !settledStates.contains(i.state));
+        if (open && _runs[batch.id] == null && await _scopeLive()) {
+          await _adoptHeld(batch, await queue.items(batch.id));
+        }
+        continue;
+      }
+      if (batch.state != 'staged') continue;
       final items = await queue.items(batch.id);
-      if (!items.any((i) => _wanted(i.state))) continue;
+      final wanted = items.any((i) => _wanted(i.state));
+      // Nothing to run, but every open file waits for the person's Retry or Discard.
+      final onlyHeld = !wanted && _onlyFilesWait(items);
+      if (!wanted && !onlyHeld) continue;
       final block = await queue.sendBlockFor(batch.id);
       if (!await _scopeLive()) break;
       if (sessionBlocks.contains(block)) {
-        out[batch.id] = Submission.parked;
+        if (wanted) out[batch.id] = Submission.parked;
+        continue;
+      }
+      if (onlyHeld) {
+        // No await from here to the run's entry in [_runs].
+        if (_runs[batch.id] == null) await _adoptHeld(batch, items);
         continue;
       }
       // No await from here to the run's entry in [_runs].
       final joined = _runs[batch.id];
-      if (joined == null) _enqueue(batch.id, items.length);
+      if (joined == null) _enqueue(batch.id, items.length, batchTime(batch));
       if (joined == null || _active(joined)) out[batch.id] = Submission.queued;
     }
     return out;
+  }
+
+  // Every file still open waits for the person (held, or waiting on their storage or sign-in).
+  static bool _onlyFilesWait(List<ImportItemRow> items) {
+    final open = items.where((r) => !settledStates.contains(r.state)).toList();
+    return open.isNotEmpty &&
+        open.every((r) => ImportReasons.canDiscard(r.state, r.reason));
+  }
+
+  // A share a restart found with only such files has nothing to run, but the buttons of its files
+  // act through a run: it is taken up paused, sending nothing, with the reason of its first file.
+  Future<void> _adoptHeld(
+    ImportBatchRow batch,
+    List<ImportItemRow> items,
+  ) async {
+    final run = _runs[batch.id] = _Run(
+      batch.id,
+      items.length,
+      batchTime(batch),
+    );
+    final reason = batch.state == 'held'
+        ? batch.reason
+        : items
+              .where((r) => !settledStates.contains(r.state))
+              .map((r) => r.reason)
+              .whereType<String>()
+              .firstOrNull;
+    await _pause(run, reason);
   }
 
   // A run that is waiting its turn or going on, not one that stopped.
@@ -539,10 +815,239 @@ final class ForegroundImport {
     ImportPhase.paused || ImportPhase.done || ImportPhase.cancelled => false,
   };
 
+  /// The person retries [itemId] of the paused share [batchId]: the item goes on from its own step
+  /// ([ImportQueue.retryPart]) and the share runs again. False when nothing was moved: no such
+  /// share here, a share that does not wait for the person, another share's item, an item that
+  /// does not wait for the person or is already linked.
+  Future<bool> retryItem(String batchId, String itemId) async {
+    final run = _askable(batchId);
+    if (run == null) return false;
+    final item = await queue.item(itemId);
+    if (item == null || item.batchId != batchId) return false;
+    if (!ImportReasons.canRetry(item.state, item.reason)) return false;
+    if (!await queue.retryPart(itemId)) return false;
+    await resume(batchId);
+    return true;
+  }
+
+  /// The person retries every file of the paused share [batchId] that waits for them: each goes on
+  /// from its own step and the share runs once. Returns how many were moved. When the queue fails
+  /// after some files were moved, those are still counted and run, and the failure is rethrown.
+  Future<int> retryAll(String batchId) async {
+    final run = _askable(batchId);
+    if (run == null) return 0;
+    var moved = 0;
+    Object? failure;
+    StackTrace? trace;
+    try {
+      for (final item in await queue.items(batchId)) {
+        if (ImportReasons.canRetry(item.state, item.reason) &&
+            await queue.retryPart(item.id)) {
+          moved++;
+        }
+      }
+    } on Object catch (e, st) {
+      failure = e;
+      trace = st;
+    }
+    if (moved > 0) {
+      try {
+        await _count(run);
+      } on Object {
+        // The run's own pass counts again.
+      }
+      await resume(batchId);
+    }
+    if (failure != null) Error.throwWithStackTrace(failure, trace!);
+    return moved;
+  }
+
+  /// The person discards [itemId] of the paused share [batchId]: that file is left out
+  /// ([ImportQueue.discardItem]), its staged copy is deleted and nothing else of the share is
+  /// touched; the share runs again so it can end when this was the last open file. The original
+  /// the person shared stays where it is. False when nothing was discarded.
+  Future<bool> discardItem(String batchId, String itemId) async {
+    final run = _askable(batchId);
+    if (run == null) return false;
+    final row = await queue.discardItem(batchId, itemId);
+    if (row == null) return false;
+    try {
+      await StagedFiles(area).delete(row);
+    } on Object {
+      // The copy goes with the share's staging when it ends.
+    }
+    await _count(run);
+    await resume(batchId);
+    return true;
+  }
+
+  /// What the person may decide for the paused share [batchId] whose landing folder is shared, or
+  /// null: no such share here, or it is not held for its folder's audience.
+  Future<FolderHold?> folderHold(String batchId) async {
+    if (_askable(batchId) == null) return null;
+    final batch = await queue.batch(batchId);
+    if (batch == null ||
+        batch.state != 'held' ||
+        batch.reason != 'folder_shared') {
+      return null;
+    }
+    final folder = await queue.landingFolder(batch.householdId);
+    return FolderHold(
+      importAnyway: folder?.audienceSeen != null,
+      seen: folder?.audienceSeen,
+      name: folder?.name,
+    );
+  }
+
+  /// The person chose "Import anyway" for the shared landing folder of the paused share [batchId],
+  /// having been shown the audience [shown] ([FolderHold.seen]). The folder is checked again and
+  /// what it finds is acknowledged only if it is exactly what the person was shown and what the
+  /// hold says now ([LandingFolders.importAnyway]); then the share goes on. Anything else is said
+  /// in the answer, and the share stays paused with the reason the check found.
+  Future<FolderAnswer> importAnyway(String batchId, String shown) async {
+    final run = _askable(batchId);
+    if (run == null) return FolderAnswer.notNow;
+    return _answered(run, await landing.importAnyway(batchId, shown: shown));
+  }
+
+  /// The person chose a new private folder for the paused share [batchId] held for its shared
+  /// folder: the next free name is created, recorded and checked like any other, and the share
+  /// goes on into it, unless a folder above is shared too (then none is made).
+  Future<FolderAnswer> chooseNewFolder(String batchId) async {
+    final run = _askable(batchId);
+    if (run == null) return FolderAnswer.notNow;
+    final batch = await queue.batch(batchId);
+    if (batch == null ||
+        batch.state != 'held' ||
+        batch.reason != 'folder_shared') {
+      return FolderAnswer.notNow;
+    }
+    return _answered(run, await landing.chooseNewFolder(batchId));
+  }
+
+  // What the check of a folder decision means for the paused [run]: the share goes on, or it stays
+  // paused with what the check found now, so the row says the truth and a folder the server could
+  // not be asked about is tried again by the engine's own retry.
+  Future<FolderAnswer> _answered(_Run run, LandingOutcome out) async {
+    if (out.isReady) {
+      await resume(run.batchId);
+      return FolderAnswer.done;
+    }
+    switch (out.reason) {
+      case 'folder_shared':
+        return FolderAnswer.changed;
+      case 'folder_unknown' || 'access':
+        await _pause(run, out.reason);
+        return FolderAnswer.couldNotCheck;
+      case LandingOutcome.parentShared:
+        return FolderAnswer.parentShared;
+      default:
+        return FolderAnswer.notNow;
+    }
+  }
+
+  /// What the person may decide at the album step of the paused share [batchId], or null: the
+  /// share is not paused here, has no album, or no file is held for the album.
+  Future<AlbumHold?> albumHold(String batchId) async {
+    if (_askable(batchId) == null) return null;
+    final albumId = (await queue.batch(batchId))?.albumId;
+    if (albumId == null) return null;
+    final reasons = [
+      for (final r in await queue.items(batchId))
+        if (r.state == 'held' && ImportQueue.albumReasons.contains(r.reason))
+          r.reason,
+    ];
+    if (reasons.isEmpty) return null;
+    return AlbumHold(
+      albumId: albumId,
+      audience: reasons.any(ImportQueue.audienceReasons.contains),
+    );
+  }
+
+  /// The own albums the person may add to, as the list says now; null when this engine has no
+  /// album step.
+  Future<DestinationOffer?> ownAlbums() async {
+    final adder = albumAdder;
+    return adder == null ? null : DestinationOffer.read(adder.albums);
+  }
+
+  /// The person chose "Add anyway" for the audience of the paused share [batchId]'s album, as the
+  /// list showed it ([shown]: id, role and whether it is shared). It records that acknowledgement
+  /// and nothing else, and the share runs again: the live check still reads the list before every
+  /// add, so a list that changed since the warning (shared now, another role) holds the files
+  /// again, and an album that is gone or not writable is never added to. False when nothing was
+  /// recorded: no such paused share here, or [shown] is not the album the share names.
+  Future<bool> addAnyway(String batchId, AlbumListing shown) async {
+    final run = _askable(batchId);
+    if (run == null) return false;
+    final batch = await queue.batch(batchId);
+    if (batch == null ||
+        batch.albumId != shown.id ||
+        batch.albumRole != shown.role) {
+      return false;
+    }
+    await queue.acknowledgeAudience(
+      batchId,
+      albumId: shown.id,
+      role: shown.role,
+      shared: shown.shared,
+      now: _now(),
+    );
+    await resume(batchId);
+    return true;
+  }
+
+  /// The person chose [album] for the paused share [batchId] after being shown its audience
+  /// warning ([album] carries what the list said). The share moves to that album with new add keys
+  /// and the acknowledgement of this album only; files already in the first album stay there and
+  /// nothing is uploaded or linked again. The live check still decides: a new album that is not
+  /// writable holds the files again. False when there is no such paused share here.
+  Future<bool> chooseAlbum(String batchId, AlbumListing album) async {
+    final run = _askable(batchId);
+    if (run == null) return false;
+    await queue.chooseAlbum(batchId, albumId: album.id, role: album.role);
+    await queue.acknowledgeAudience(
+      batchId,
+      albumId: album.id,
+      role: album.role,
+      shared: album.shared,
+      now: _now(),
+    );
+    await resume(batchId);
+    return true;
+  }
+
+  /// The person skipped the album of the paused share [batchId]: the files stay in the library,
+  /// the album step ends ([ImportQueue.skipAlbum]) and the share can finish. False when there is
+  /// no such paused share here.
+  Future<bool> skipAlbum(String batchId) async {
+    final run = _askable(batchId);
+    if (run == null) return false;
+    await queue.skipAlbum(batchId);
+    await _count(run);
+    await resume(batchId);
+    return true;
+  }
+
+  // The run of [batchId] when the person may act on its files: this session's, not over and paused.
+  _Run? _askable(String batchId) {
+    final run = _runs[batchId];
+    if (run == null || _signedOut || !_bound) return null;
+    return run.phase == ImportPhase.paused ? run : null;
+  }
+
+  /// Whether a Resume of the paused share [batchId] would run something: not when it has no run
+  /// here, is not paused, or every file still open waits for the person's Retry or Discard.
+  bool canResume(String batchId) {
+    final run = _runs[batchId];
+    return run != null && run.phase == ImportPhase.paused && !run.onlyFilesWait;
+  }
+
   /// Runs a paused batch again: its waits are due or the person fixed what held it.
   Future<void> resume(String batchId) async {
     final run = _runs[batchId];
     if (run == null) return;
+    await _signedInAgain();
     // The person asked: the watch counts its own tries afresh.
     run.softTries = 0;
     run.softAt = Duration.zero;
@@ -561,8 +1066,8 @@ final class ForegroundImport {
     _start();
   }
 
-  void _enqueue(String batchId, int total) {
-    final run = _runs[batchId] = _Run(batchId, total);
+  void _enqueue(String batchId, int total, DateTime? createdAt) {
+    final run = _runs[batchId] = _Run(batchId, total, createdAt);
     _events.add(_reading(run));
     _waiting.add(run);
     _start();
@@ -594,18 +1099,18 @@ final class ForegroundImport {
         } on ImportBatchCancelled {
           _set(run, ImportPhase.cancelled);
         } on ImportQueueException {
-          _set(run, ImportPhase.paused, pausedFor: 'unavailable');
+          await _pause(run, 'unavailable');
         } on Exception catch (e) {
           // One share failing must not orphan the ones behind it. The reason is
           // the engine's own word for the class of failure, never the error's
           // text, which can name a path.
           run.failed = e is! RemoteFailure;
-          _set(run, ImportPhase.paused, pausedFor: _classified(e));
+          await _pause(run, _classified(e));
         } on Error catch (e, st) {
           // A defect: the batch pauses so the rest go on, and the error is
           // reported to the zone, not swallowed.
           run.failed = true;
-          _set(run, ImportPhase.paused, pausedFor: 'internal');
+          await _pause(run, 'internal');
           Zone.current.handleUncaughtError(e, st);
         }
         _running = null;
@@ -655,6 +1160,7 @@ final class ForegroundImport {
     // Only the album step is left (a restart found the files linked): no
     // landing folder, plan, upload or link is made again.
     if (albumAdder != null && !await _hasFileWork(id)) {
+      await _tally(run);
       _set(run, ImportPhase.sending);
       if (await _albums(run)) return _settle(run);
       return _finish(run);
@@ -663,7 +1169,7 @@ final class ForegroundImport {
     _set(run, ImportPhase.preparing);
     final folder = await landing.prepare(id);
     if (!folder.isReady) {
-      return _set(run, ImportPhase.paused, pausedFor: folder.reason);
+      return _pause(run, folder.reason);
     }
     if (!await _live(run)) return _settle(run);
 
@@ -672,7 +1178,7 @@ final class ForegroundImport {
     await _count(run);
     if (plan.cancelled || !await _live(run)) return _settle(run);
     if (plan.pausedFor != null) {
-      return _set(run, ImportPhase.paused, pausedFor: plan.pausedFor);
+      return _pause(run, plan.pausedFor);
     }
 
     _set(run, ImportPhase.sending);
@@ -752,6 +1258,7 @@ final class ForegroundImport {
           if (out.step == UploadStep.uploaded ||
               out.step == UploadStep.alreadyPresent) {
             state = 'linking';
+            _raise(run, item.id, item.size);
           }
         }
         if (state == 'linking') {
@@ -812,7 +1319,7 @@ final class ForegroundImport {
   Future<void> _settle(_Run run) async {
     if (!await _live(run)) return _set(run, ImportPhase.cancelled);
     final block = await queue.sendBlockFor(run.batchId);
-    _set(run, ImportPhase.paused, pausedFor: block ?? 'interrupted');
+    await _pause(run, block ?? 'interrupted');
   }
 
   // An upload is a run of requests inside one call. While it runs, a watch
@@ -844,7 +1351,15 @@ final class ForegroundImport {
       }
     });
     return uploader
-        .upload(itemId, cancel: Future.any([signal, lost.future]))
+        .upload(
+          itemId,
+          cancel: Future.any([signal, lost.future]),
+          onProgress: (bytes) {
+            if (run.phase == ImportPhase.cancelled) return;
+            _raise(run, itemId, bytes);
+            _events.add(_reading(run));
+          },
+        )
         .whenComplete(watch.cancel);
   }
 
@@ -858,11 +1373,13 @@ final class ForegroundImport {
       } on Exception {
         _cleanupOwed.add(run.batchId);
       }
-      return _set(run, ImportPhase.done);
+      _set(run, ImportPhase.done);
+      unawaited(_watchLibrary(run));
+      return;
     }
     final reason =
         run.note ?? open.map((r) => r.reason).whereType<String>().firstOrNull;
-    _set(run, ImportPhase.paused, pausedFor: reason ?? 'waiting');
+    await _pause(run, reason);
   }
 
   /// The item states in which an item is finished.
@@ -878,6 +1395,12 @@ final class ForegroundImport {
       (r.state == 'done' && r.assetId != null && r.fileId == null);
 
   Future<void> _count(_Run run) async {
+    await _tally(run);
+    if (run.phase != ImportPhase.cancelled) _events.add(_reading(run));
+  }
+
+  // Reads the counts and bytes of the batch into [run], without telling anyone.
+  Future<void> _tally(_Run run) async {
     final rows = await queue.items(run.batchId);
     run.total = rows.length;
     run.settled = max(
@@ -885,7 +1408,23 @@ final class ForegroundImport {
       rows.where((r) => settledStates.contains(r.state)).length,
     );
     run.leftOut = max(run.leftOut, rows.where(isLeftOut).length);
-    if (run.phase != ImportPhase.cancelled) _events.add(_reading(run));
+    run.onlyFilesWait = _onlyFilesWait(rows);
+    run.bytesTotal = rows.fold(0, (a, r) => a + r.size);
+    for (final r in rows.where(_isUp)) {
+      _raise(run, r.id, r.size);
+    }
+  }
+
+  /// The item's bytes are all up: it is settled, or past the upload (waiting to be linked, for its
+  /// asset or for the album), or it already has its Files entry or library asset, held or not.
+  static bool _isUp(ImportItemRow r) =>
+      settledStates.contains(r.state) ||
+      const {'linking', 'waiting_asset', 'adding_to_album'}.contains(r.state) ||
+      r.fileId != null ||
+      r.assetId != null;
+
+  void _raise(_Run run, String itemId, int bytes) {
+    if (bytes > (run.sent[itemId] ?? 0)) run.sent[itemId] = bytes;
   }
 
   /// The person cancelled [batchId] from its progress row: what runs stops, the
@@ -925,6 +1464,8 @@ final class ForegroundImport {
       try {
         await cancellation.deleteStaging(id);
         _cleanupOwed.remove(id);
+        // Whoever draws the debt (the progress row, the tray) hears that it is gone.
+        if (_runs[id] case final run?) _events.add(_reading(run));
       } on Exception {
         // Still owed; the next call tries again.
       }
@@ -946,4 +1487,52 @@ final class ForegroundImport {
     }
     return report;
   }
+}
+
+/// A share paused at the album step: the album it names and whether a file waits for the person's
+/// acknowledgement of its audience ("Add anyway" is offered only then).
+final class AlbumHold {
+  /// A hold on [albumId].
+  const AlbumHold({required this.albumId, required this.audience});
+
+  /// The album the share names.
+  final String albumId;
+
+  /// Whether a file waits for the audience acknowledgement.
+  final bool audience;
+}
+
+/// A share paused because its landing folder is shared: whether "Import anyway" may be offered
+/// (the check read the whole audience, so there is something the person can acknowledge).
+final class FolderHold {
+  /// A folder hold.
+  const FolderHold({required this.importAnyway, this.seen, this.name});
+
+  /// Whether the whole audience was read.
+  final bool importAnyway;
+
+  /// A hash of the audience this hold found: what "Import anyway" must be given back to
+  /// acknowledge exactly that. Held in memory only, never shown or logged.
+  final String? seen;
+
+  /// The recorded folder's name, to say which folder it is; drawn, never logged.
+  final String? name;
+}
+
+/// What a folder decision of the person came to.
+enum FolderAnswer {
+  /// The share goes on.
+  done,
+
+  /// Who can see the folder is not what the person was shown: asked again.
+  changed,
+
+  /// The folder could not be checked now (the server could not be asked, or may not be read).
+  couldNotCheck,
+
+  /// A new private folder cannot be had, because a folder above it is shared.
+  parentShared,
+
+  /// The share is not waiting for this decision.
+  notNow,
 }

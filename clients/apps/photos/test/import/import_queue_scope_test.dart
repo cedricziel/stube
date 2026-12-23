@@ -105,7 +105,7 @@ void main() {
     await q.close();
     await expectLater(open(ada), throwsA(isA<ImportScopeMismatch>()));
 
-    final newer = sqlite3.openInMemory()..execute('PRAGMA user_version = 2');
+    final newer = sqlite3.openInMemory()..execute('PRAGMA user_version = 3');
     await expectLater(
       openQueue(executor: NativeDatabase.opened(newer)),
       throwsA(isA<ImportSchemaTooNew>()),

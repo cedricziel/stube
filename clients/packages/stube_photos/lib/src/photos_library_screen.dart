@@ -580,6 +580,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   }
 
   void _replaceLoader() {
+    _tileReturn.place = null;
     ++_loadGeneration;
     _previewOwnership.invalidate();
     _retryTimer?.cancel();
@@ -1335,6 +1336,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   }
 
   void _invalidateForRefresh() {
+    _tileReturn.keepPlace();
     _previewOwnership.invalidate();
     _clearing = true;
     _loader.clear();
@@ -1358,6 +1360,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     bool autoSkipEmptyMonth,
   ) async {
     final loader = _loader;
+    _tileReturn.keepPlace();
     _previewOwnership.invalidate();
     final refreshRequest = widget.refreshRequest;
     _autoSkipEmptyMonthGeneration = autoSkipEmptyMonth ? generation : null;
@@ -2386,6 +2389,10 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       );
     }
 
+    // A place kept across a refresh is for the same person and a good outcome.
+    if (_status != null || _reauthenticationRequired || !_isCurrentSession()) {
+      _tileReturn.place = null;
+    }
     final Widget content;
     if (!_isCurrentSession()) {
       content = _reauthenticationMessage();

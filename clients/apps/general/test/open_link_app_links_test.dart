@@ -297,14 +297,30 @@ void main() {
 
     tearDown(() => phone.dispose());
 
-    Future<void> launch(WidgetTester tester, _FakeSharedText source) async {
+    /// Starts the app. [waitFor] (named [what]) is what the test asserts on next: it waits for
+    /// exactly that and fails loudly if it never comes, so a slow machine cannot reach the
+    /// assertion early. [diskDelay] holds the storage open back, as a slow phone does.
+    Future<void> launch(
+      WidgetTester tester,
+      _FakeSharedText source, {
+      required Finder waitFor,
+      required String what,
+      Duration diskDelay = Duration.zero,
+    }) async {
+      final disk = Completer<void>();
+      await real(tester, () async {
+        Timer(diskDelay, disk.complete);
+      });
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       await tester.pumpWidget(
         StubeApp(
           httpClient: server.client,
-          openStorage: phone.open,
+          openStorage: () async {
+            await disk.future;
+            return phone.open();
+          },
           secrets: phone.secrets,
           browser: signInBrowser,
           webviewCookies: FakeCookieStore(),
@@ -313,21 +329,49 @@ void main() {
           themeMode: ThemeMode.light,
         ),
       );
-      await settle(tester);
+      await settleOrFail(
+        tester,
+        done: () => waitFor.evaluate().isNotEmpty,
+        what: what,
+      );
     }
 
     final reviewed = find.textContaining("Files isn't available here");
+    final shell = find.byType(NavigationBar);
+    final connect = find.text('Find your Stube');
 
     testWidgets('a_web_link_that_started_the_app_waits_for_the_account', (
       tester,
     ) async {
       platform(TargetPlatform.android);
       await real(tester, phone.seed);
-
-      await launch(tester, _FakeSharedText(_folder));
+      await launch(
+        tester,
+        _FakeSharedText(_folder),
+        waitFor: reviewed,
+        what: 'the review of the link',
+      );
 
       expect(reviewed, findsOneWidget, reason: 'cold start reaches the review');
     });
+
+    testWidgets(
+      'a_web_link_that_started_a_slow_phone_still_reaches_the_review',
+      (tester) async {
+        platform(TargetPlatform.android);
+        await real(tester, phone.seed);
+
+        await launch(
+          tester,
+          _FakeSharedText(_folder),
+          waitFor: reviewed,
+          what: 'the review of the link',
+          diskDelay: const Duration(seconds: 4),
+        );
+
+        expect(reviewed, findsOneWidget, reason: 'the wait is for the review');
+      },
+    );
 
     testWidgets('a_web_link_while_the_app_runs_reaches_the_review', (
       tester,
@@ -335,11 +379,15 @@ void main() {
       platform(TargetPlatform.android);
       await real(tester, phone.seed);
       final source = _FakeSharedText();
-      await launch(tester, source);
+      await launch(tester, source, waitFor: shell, what: 'the signed-in shell');
       expect(reviewed, findsNothing);
 
       source.deliver(_folder);
-      await settle(tester, done: () => reviewed.evaluate().isNotEmpty);
+      await settleOrFail(
+        tester,
+        done: () => reviewed.evaluate().isNotEmpty,
+        what: 'the review of the link',
+      );
 
       expect(reviewed, findsOneWidget, reason: 'warm start reaches the review');
     });
@@ -347,8 +395,8 @@ void main() {
     testWidgets('a_web_link_with_no_one_signed_in_is_dropped', (tester) async {
       platform(TargetPlatform.android);
       final source = _FakeSharedText();
-      await launch(tester, source);
-      expect(find.text('Find your Stube'), findsOneWidget);
+      await launch(tester, source, waitFor: connect, what: 'the connect page');
+      expect(connect, findsOneWidget);
 
       source.deliver(_folder);
       await tester.pump();
@@ -356,14 +404,16 @@ void main() {
       await tester.enterText(find.byType(TextField), 'home.example.org');
       await tester.pump();
       await tester.tap(find.widgetWithText(FilledButton, 'Connect'));
-      await settle(
+      await settleOrFail(
         tester,
         done: () => find.text('Sign in').evaluate().isNotEmpty,
+        what: 'the sign-in page',
       );
       await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
-      await settle(
+      await settleOrFail(
         tester,
         done: () => find.byType(NavigationBar).evaluate().isNotEmpty,
+        what: 'the signed-in shell',
       );
 
       expect(find.byType(NavigationBar), findsOneWidget);

@@ -169,6 +169,22 @@ object ShareIntake {
 
     private const val MAX_DECODES = 4
 
+    /**
+     * The provider an address names, spelled one way: the host of its authority as written and as
+     * percent-decoded (to a fixed point), lower case, without user info or port, cut at a backslash.
+     * Spellings of one authority are one key.
+     */
+    fun authorityKey(uri: String): String {
+        val scheme = SCHEME.find(uri)?.value ?: return uri.lowercase()
+        var authority = authorityOf(uri.substring(scheme.length))
+        for (stage in 0 until MAX_DECODES) {
+            val decoded = authorityOf(percentDecoded(authority))
+            if (decoded == authority) break
+            authority = decoded
+        }
+        return authority.substringBefore('\\').substringAfterLast('@').substringBefore(':').lowercase()
+    }
+
     private fun authorityOf(afterScheme: String): String =
         afterScheme.removePrefix("//").takeWhile { it != '/' && it != '?' && it != '#' }
 

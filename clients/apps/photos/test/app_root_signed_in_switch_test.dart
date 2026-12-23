@@ -180,12 +180,15 @@ void main() {
     BrowserAuthenticator? browser,
     DateTime Function()? now,
   }) async {
+    // The earlier app of a test may still hold an account's lock for a moment (a refresh in
+    // flight): the restore waits for it as the app does, and a busy machine must not turn that
+    // wait into a locked account. No test here expects a locked restore.
     final actualRestore = realRestore
         ? await real(
             tester,
-            () => phone
-                .sessions(lock: const Duration(milliseconds: 60))
-                .restore(restoreServers ?? [serverAt(home), serverAt(_second)]),
+            () => phone.sessions().restore(
+              restoreServers ?? [serverAt(home), serverAt(_second)],
+            ),
           )
         : null;
     phone.accounts.createSync(recursive: true);
@@ -434,6 +437,10 @@ void main() {
       [alex, bea],
       realRestore: true,
       selectedAccount: bea.record.accountKey,
+    );
+    await settle(
+      tester,
+      done: () => find.bySemanticsLabel('Account, Bea').evaluate().isNotEmpty,
     );
     expect(find.bySemanticsLabel('Account, Bea'), findsOneWidget);
   });
@@ -1814,16 +1821,24 @@ void main() {
       await accountMenu(tester);
       await tester.tap(find.widgetWithText(TextButton, 'Sign out'));
       await tester.pumpAndSettle();
-      final backup = find.textContaining('upload the same photos again.');
+      final backup = find.textContaining('stay in your library.');
       expect(backup, findsOneWidget);
       final dialogScroll = find.descendant(
         of: find.byType(AlertDialog),
         matching: find.byType(Scrollable),
       );
-      await tester.drag(dialogScroll, const Offset(0, -900));
+      await tester.drag(dialogScroll, const Offset(0, -3000));
       await tester.pumpAndSettle();
 
-      expect(backup.hitTestable(), findsOneWidget);
+      // The last paragraph is taller than the dialog at this scale, so its
+      // end, not its middle, is what has to be reachable: it rests above the
+      // actions.
+      expect(
+        tester.getRect(backup).bottom,
+        lessThanOrEqualTo(
+          tester.getRect(find.widgetWithText(FilledButton, 'Sign out')).top,
+        ),
+      );
       expect(
         find.widgetWithText(TextButton, 'Cancel').hitTestable(),
         findsOneWidget,

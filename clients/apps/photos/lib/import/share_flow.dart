@@ -9,6 +9,7 @@ import 'share_confirmation_route.dart';
 import 'share_decision.dart';
 import 'share_eligibility.dart';
 import 'share_intake.dart';
+import 'share_preparing.dart';
 import 'share_sheet.dart';
 
 /// What the share flow asks of the app around it.
@@ -22,7 +23,16 @@ final class ShareFlowHost {
     required this.accountOf,
     required this.tell,
     required this.showProgress,
+    this.signInWords = _nothing,
   });
+
+  static String? _nothing() => null;
+
+  /// What to tell the person when the app shows that nobody is signed in (the sign-in or server
+  /// screen): [signInFirstWords], or [openOrSignInWords] when the screen offers a signed-in account
+  /// to open. Null while an account shows, and while the accounts are still being restored, which
+  /// is no answer yet.
+  final String? Function() signInWords;
 
   /// The import of the session that is shown now, or null when none is signed
   /// in (or its binding is gone). Asked at every step, never kept.
@@ -42,11 +52,22 @@ final class ShareFlowHost {
   final void Function(ImportSession session) showProgress;
 }
 
+/// What the person is told when a share is held and nobody is signed in: it waits for the sign-in.
+const signInFirstWords = 'Sign in to Stube Photos first.';
+
+/// The same when the screen offers another signed-in account to open: opening it takes the share.
+const openOrSignInWords = 'Open an account or sign in first.';
+
 /// What the person is told when taking a share failed unexpectedly. Before Add nothing was sent;
 /// after it something may have been queued and stays visible in Imports, so nothing is promised.
 String shareFailureWords({required bool confirmed}) => confirmed
     ? 'Adding the shared items could not be completed. What was queued stays in Imports.'
     : 'That share could not be added. Nothing was sent.';
+
+/// What a Cancel says when the copies it was to delete could not be removed: nobody can try again
+/// once the screen is gone, and the next cleanup takes them.
+const copiesStayWords =
+    'Stube could not remove the copies of the shared items just now. They are removed later.';
 
 /// Takes the shares the platform holds through the whole way to the engine
 /// (photos-share-import 4.2 and 4.3), for the signed-in session the app shows:
@@ -75,7 +96,8 @@ String shareFailureWords({required bool confirmed}) => confirmed
 /// times, and a later poll or event (the app returning to the front, a new share) takes it again
 /// from the start. If the other owner has not let go by then, the share is finished with words that
 /// say nothing was sent and to share again. Anything else that closes the import ends the share at
-/// once, as before.
+/// once, as before. The share belongs to the engine that began to copy it: an engine that has not
+/// ends it only if no other engine copies it, and says nothing when one does (design A11).
 ///
 /// The flow is not armed unless the app is given a bridge: on Android the app is given one
 /// (`shareImportFor`), elsewhere nothing here runs.
@@ -86,6 +108,8 @@ final class ShareFlow {
     required this.host,
     this.holdEvery = const Duration(seconds: 3),
     this.holdRetries = 5,
+    this.prepareAfter = const Duration(milliseconds: 500),
+    this.settleAfterSwap = const Duration(milliseconds: 500),
   }) {
     _events = bridge.events.listen(_onEvent, onError: (Object _) {});
   }
@@ -102,6 +126,12 @@ final class ShareFlow {
   /// How many times a share is looked at again before it is ended for good.
   final int holdRetries;
 
+  /// How long a share may be read from its providers before the preparing screen shows.
+  final Duration prepareAfter;
+
+  /// How long Add stays off on a sheet that replaced the preparing view.
+  final Duration settleAfterSwap;
+
   late final StreamSubscription<ShareEvent> _events;
   bool _busy = false;
   bool _again = false;
@@ -109,6 +139,11 @@ final class ShareFlow {
   bool _delegated = false;
   ShareDecision? _decision;
   ImportSession? _deciding;
+
+  // The share being read from its providers, and the session it is read for.
+  NativeShare? _staging;
+  ImportSession? _stagingFor;
+  SharePreparation? _preparing;
 
   /// Whether a share is being handled.
   bool get busy => _busy;
@@ -121,15 +156,29 @@ final class ShareFlow {
   /// The session [ended]: a sheet open for it is dismissed, so no decision is
   /// taken for an account that is not shown any more.
   void sessionEnded(ImportSession ended) {
+    if (identical(_stagingFor, ended)) {
+      _cancelStaging();
+      _preparing?.closeAfterFrame();
+    }
     if (!identical(_deciding, ended)) return;
     final decision = _decision;
     if (decision != null) unawaited(decision.sessionEnded());
+  }
+
+  // The platform stops asking the providers and its copies end as cancelled; the intake then
+  // deletes what was staged and ends the share.
+  void _cancelStaging() {
+    final share = _staging;
+    if (share == null) return;
+    unawaited(bridge.cancel(share.shareId).catchError((Object _) {}));
   }
 
   /// Stops listening. A sheet that is open is dismissed.
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _cancelStaging();
+    _preparing?.closeAfterFrame();
     unawaited(_events.cancel());
     final decision = _decision;
     if (decision != null) unawaited(decision.sessionEnded());
@@ -178,6 +227,7 @@ final class ShareFlow {
   Future<void> _take() async {
     final session = host.session();
     final pinned = session?.stampNow;
+    if (session == null && host.signInWords() != null) return _askToSignIn();
     if (session == null || pinned == null) return;
     NativeShare? share;
     try {
@@ -192,11 +242,35 @@ final class ShareFlow {
       await _handle(held, session, pinned);
     } on Object {
       // The intake ends the share on the platform itself once it has it.
-      if (!_delegated) await _finish(held);
+      // A share another engine copies, or already ended, is its copier's to speak of.
+      if (!_delegated && !await _release(held)) return;
       host.tell(
         shareFailureWords(confirmed: _decision?.state == DecisionState.added),
       );
     }
+  }
+
+  // The share the person was told to sign in for: it stays held, and is taken once an account is
+  // signed in. Told once per share, however often the app looks at it.
+  int? _toldToSignIn;
+
+  Future<void> _askToSignIn() async {
+    final NativeShare? share;
+    try {
+      share = await bridge.activeShare();
+    } on Object {
+      return;
+    }
+    // The answer took time: an account may show now, and then the share is taken, not told about.
+    final words = host.signInWords();
+    if (share == null ||
+        _disposed ||
+        words == null ||
+        share.shareId == _toldToSignIn) {
+      return;
+    }
+    _toldToSignIn = share.shareId;
+    host.tell(words);
   }
 
   bool _holds(ImportSession session, ImportSessionStamp pinned) =>
@@ -208,17 +282,19 @@ final class ShareFlow {
   Future<void> _moved(NativeShare share) =>
       _refuse(share, _words(Ineligible.generationChanged));
 
-  Future<void> _finish(NativeShare share) async {
+  // Ends a share this engine has not begun to copy. Another engine may have: it is the one that
+  // ends that share and says what became of it, so nothing is ended or said here. True when it ended.
+  Future<bool> _release(NativeShare share) async {
     try {
-      await bridge.finish(share.shareId);
+      return await bridge.release(share.shareId);
     } on Object {
       // The platform drops it with the process at the latest.
+      return true;
     }
   }
 
   Future<void> _refuse(NativeShare share, String words) async {
-    host.tell(words);
-    await _finish(share);
+    if (await _release(share)) host.tell(words);
   }
 
   Future<void> _handle(
@@ -282,26 +358,77 @@ final class ShareFlow {
     // happens.
     _delegated = true;
     final StageOutcome outcome;
-    try {
-      outcome = await composition.intake.stage(
-        share,
-        account.single,
-        eligibility.generation,
+    _staging = share;
+    _stagingFor = session;
+    // A share that is not read within a moment gets a screen of its own, which becomes the sheet.
+    final preparation = SharePreparation(
+      onCancel: () => unawaited(_quietly(() => bridge.cancel(share.shareId))),
+    );
+    _preparing = preparation;
+    final showPreparing = Timer(prepareAfter, () {
+      final context = host.context();
+      if (context == null || !context.mounted || !_holds(session, pinned)) {
+        return;
+      }
+      final route = sharePreparingRoute(
+        context: context,
+        preparation: preparation,
       );
-    } on Object {
-      // The intake ended the share on the platform itself.
-      host.tell(_words(Ineligible.unavailable));
-      return;
-    }
-    switch (outcome) {
-      case StageRefused(:final reason):
-        host.tell(_words(reason));
-      case StageFull():
-        host.tell(
-          'Earlier shared items are still waiting. Add or cancel them first.',
+      preparation.attach(
+        route,
+        Navigator.of(context).push<ShareRouteResult>(route),
+      );
+    });
+    try {
+      try {
+        outcome = await composition.intake.stage(
+          share,
+          account.single,
+          eligibility.generation,
+          onProgress: preparation.progress,
         );
-      case Staged():
-        await _decide(session, pinned, composition, outcome);
+      } on Object {
+        // The intake ended the share on the platform itself.
+        if (!preparation.cancelled) host.tell(_words(Ineligible.unavailable));
+        return;
+      } finally {
+        showPreparing.cancel();
+        _staging = null;
+        _stagingFor = null;
+      }
+      switch (outcome) {
+        case _ when preparation.cancelled:
+          // The person cancelled while the providers were asked: what was copied is deleted.
+          if (outcome is StageRefused && outcome.copiesStay) {
+            host.tell(copiesStayWords);
+          }
+          if (outcome is Staged) {
+            final removed = await ShareDecision(
+              share: outcome.share,
+              engine: composition.engine,
+            ).dismiss();
+            if (removed == DecisionOutcome.failed) host.tell(copiesStayWords);
+          }
+        case StageRefused(:final reason):
+          host.tell(_words(reason));
+        case StageFull():
+          host.tell(
+            'Earlier shared items are still waiting. Add or cancel them first.',
+          );
+        case Staged():
+          await _decide(session, pinned, composition, outcome, preparation);
+      }
+    } finally {
+      preparation.close();
+      if (identical(_preparing, preparation)) _preparing = null;
+    }
+  }
+
+  Future<void> _quietly(Future<void> Function() call) async {
+    try {
+      await call();
+    } on Object {
+      // The platform drops it with the process at the latest.
     }
   }
 
@@ -310,12 +437,17 @@ final class ShareFlow {
     ImportSessionStamp pinned,
     ImportComposition composition,
     Staged outcome,
+    SharePreparation preparation,
   ) async {
     final staged = outcome.share;
     final decision = ShareDecision(share: staged, engine: composition.engine);
     if (staged.result.staged.isEmpty) {
       await decision.dismiss();
-      host.tell('None of the shared items could be added. Nothing was sent.');
+      host.tell(
+        _allTooSlow(outcome)
+            ? 'The shared items took too long to open. Nothing was sent.'
+            : 'None of the shared items could be added. Nothing was sent.',
+      );
       return;
     }
     final context = host.context();
@@ -329,8 +461,11 @@ final class ShareFlow {
     _deciding = session;
     final now = session.conditionsNow;
     final shown = host.accountOf(session);
-    final route = shareConfirmationRoute(
-      context: context,
+    // The sheet takes the place of the preparing view: Add waits a moment, so a press that was
+    // meant for Cancel is not taken for Add.
+    final swapping = preparation.shown;
+    final body = shareConfirmationBody(
+      settle: swapping ? settleAfterSwap : Duration.zero,
       decision: decision,
       accounts: [shown],
       albumsFor: (_) => session.albums(),
@@ -346,6 +481,7 @@ final class ShareFlow {
       leftOut: outcome.unsupported,
       unidentified: outcome.unidentified,
       unreadable: outcome.unreadable,
+      tooSlow: outcome.tooSlow,
       noSpace: outcome.noSpace,
       overSize: outcome.overSize,
       overCap: staged.result.leftOut + outcome.pastCap,
@@ -354,7 +490,11 @@ final class ShareFlow {
           networkWait(now.network, cellularAllowed: false) == null,
       initial: shown.identity,
     );
-    final result = await Navigator.of(context).push<ShareRouteResult>(route);
+    // On the preparing screen when there is one, so the person sees one screen; else a new route.
+    final result = swapping
+        ? await preparation.present(body, () => unawaited(decision.dismiss()))
+        : await Navigator.of(context)
+              .push<ShareRouteResult>(shareBodyRoute(context, body));
     if (result == null) return;
     switch (result.outcome) {
       case ShareRouteOutcome.added:
@@ -370,6 +510,15 @@ final class ShareFlow {
         });
     }
   }
+
+  // Every item was lost to a provider that took too long, and to nothing else.
+  static bool _allTooSlow(Staged outcome) =>
+      outcome.tooSlow.isNotEmpty &&
+      outcome.unreadable.isEmpty &&
+      outcome.unsupported.isEmpty &&
+      outcome.unidentified.isEmpty &&
+      outcome.noSpace.isEmpty &&
+      outcome.overSize.isEmpty;
 
   static String _words(Ineligible reason) => switch (reason) {
     Ineligible.noAccount => 'Sign in to Stube to add shared photos.',

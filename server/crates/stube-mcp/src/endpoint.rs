@@ -158,7 +158,10 @@ impl ServerHandler for StubeMcp {
             ));
         };
         let view = self.view(&context).await?;
-        let scope = stube_sdk::TxScope::for_job(household, format!("mcp.{}", request.name));
+        // A request's scope, so a tool's write is refused like a REST write when the
+        // household turns the module off while the call runs (core-foundation D14).
+        let scope = stube_sdk::TxScope::from_principal(principal)
+            .map_err(|_| ErrorData::internal_error("the request has no household", None))?;
         let ctx = CallCtx::new(principal.clone(), scope, context.ct.clone());
         let args = request.arguments.map_or_else(
             || serde_json::Value::Object(serde_json::Map::new()),

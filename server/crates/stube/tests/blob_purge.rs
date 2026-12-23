@@ -10,7 +10,7 @@ mod net;
 use std::sync::Arc;
 use std::time::Duration;
 
-use inprocess::{base_env, serve, sources, wait_ready};
+use inprocess::{base_env, serve, sources};
 use net::closed_port;
 use stube::blob_purge::{BLOB_PURGE_JOB, SUBSCRIBER};
 use stube::server;
@@ -365,7 +365,7 @@ async fn a_worker_releases_the_blobs_of_a_purged_module() {
     let load = || server::load(&config, Vec::new()).unwrap();
     // The server migrates; the worker expects a current schema.
     let running = serve(load(), axum::Router::new());
-    wait_ready(&addr).await;
+    running.wait_ready(&addr).await;
     running.shutdown().await.unwrap();
 
     let db = test_db.db().clone();

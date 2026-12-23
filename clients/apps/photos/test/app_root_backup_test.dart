@@ -198,6 +198,17 @@ void main() {
       tester.runAsync(() => Future<void>.delayed(d)).then((_) => tester.pump());
 
   Future<void> openBackup(WidgetTester tester) async {
+    // Right after an account switch the screen is still saving the choice, and the Account button
+    // is off until that ends: wait for what a person waits for, not for a guess.
+    final account = find.ancestor(
+      of: find.byTooltip('Account'),
+      matching: find.byType(IconButton),
+    );
+    await settleOrFail(
+      tester,
+      done: () => tester.widget<IconButton>(account).onPressed != null,
+      what: 'the Account button to be on',
+    );
     await tester.tap(find.byTooltip('Account'));
     await tester.pumpAndSettle();
     // The menu is a sheet over the page: on a slow machine its entries come a frame or more

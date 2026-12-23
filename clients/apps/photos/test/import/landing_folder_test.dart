@@ -564,13 +564,15 @@ void main() {
       expect(b.landingFolder, outcome.folderId);
     });
 
-    test('a_new_folder_under_a_shared_root_is_held_again', () async {
+    test('a_new_folder_under_a_shared_root_is_not_made', () async {
       files.shares[files.root] = 1;
       expect((await landing.prepare('b1')).reason, 'folder_shared');
+      final created = files.created.length;
 
       final outcome = await landing.chooseNewFolder('b1');
 
-      expect(outcome.reason, 'folder_shared');
+      expect(outcome.reason, 'parent_shared');
+      expect(files.created, hasLength(created), reason: 'no empty folder');
       expect((await queue.batch('b1'))!.state, 'held');
     });
   });
@@ -851,4 +853,7 @@ final class _GatedRoot implements LandingFiles {
 
   @override
   Future<int> linkCount(String folderId) => _inner.linkCount(folderId);
+
+  @override
+  Future<List<String>> audience(String folderId) => _inner.audience(folderId);
 }

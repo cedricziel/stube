@@ -1,11 +1,13 @@
 import 'dart:async';
 
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/semantics.dart' show SemanticsService;
 import 'package:material_ui/material_ui.dart';
 
 import 'album_guard.dart' show AlbumList;
 import 'share_decision.dart';
 import 'share_eligibility.dart';
+import 'share_preparing.dart';
 import 'share_sheet.dart';
 
 /// How the confirmation route of one share ended.
@@ -100,17 +102,64 @@ ModalBottomSheetRoute<ShareRouteResult> shareConfirmationRoute({
   List<String> leftOut = const [],
   List<String> unidentified = const [],
   List<String> unreadable = const [],
+  List<String> tooSlow = const [],
   List<String> noSpace = const [],
   List<String> overSize = const [],
   int overCap = 0,
   ShareIdentity? initial,
   DateTime Function() now = DateTime.now,
 }) {
-  final navigator = Navigator.of(context);
-  final localizations = MaterialLocalizations.of(context);
+  final body = shareConfirmationBody(
+    decision: decision,
+    accounts: accounts,
+    albumsFor: albumsFor,
+    items: items,
+    networkAllowed: networkAllowed,
+    leftOut: leftOut,
+    unidentified: unidentified,
+    unreadable: unreadable,
+    tooSlow: tooSlow,
+    noSpace: noSpace,
+    overSize: overSize,
+    overCap: overCap,
+    initial: initial,
+    now: now,
+  );
+  return shareBodyRoute(context, body);
+}
+
+/// A route showing [body], which is given the route it is on.
+ModalBottomSheetRoute<ShareRouteResult> shareBodyRoute(
+  BuildContext context,
+  Widget Function(ModalBottomSheetRoute<ShareRouteResult> route) body,
+) {
   late final ModalBottomSheetRoute<ShareRouteResult> route;
-  route = ModalBottomSheetRoute<ShareRouteResult>(
-    builder: (_) => _ShareConfirmationHost(
+  route = _sheetRoute(context, (_) => body(route));
+  return route;
+}
+
+/// What the confirmation route shows for [decision], given the route it is on: the sheet, owned
+/// by the host that decides when the route may close. The preparing route ([sharePreparingRoute])
+/// takes it over when staging ends, so a share that took a while stays on one screen.
+Widget Function(ModalBottomSheetRoute<ShareRouteResult> route)
+shareConfirmationBody({
+  required ShareDecision decision,
+  required List<ShareAccount> accounts,
+  required AlbumList Function(ShareAccount account) albumsFor,
+  required List<ShareItem> items,
+  required bool networkAllowed,
+  List<String> leftOut = const [],
+  List<String> unidentified = const [],
+  List<String> unreadable = const [],
+  List<String> tooSlow = const [],
+  List<String> noSpace = const [],
+  List<String> overSize = const [],
+  int overCap = 0,
+  ShareIdentity? initial,
+  DateTime Function() now = DateTime.now,
+  Duration settle = Duration.zero,
+}) =>
+    (route) => _ShareConfirmationHost(
       decision: decision,
       route: route,
       sheet: decision.sheet(
@@ -120,14 +169,100 @@ ModalBottomSheetRoute<ShareRouteResult> shareConfirmationRoute({
         leftOut: leftOut,
         unidentified: unidentified,
         unreadable: unreadable,
+        tooSlow: tooSlow,
         noSpace: noSpace,
         overSize: overSize,
         overCap: overCap,
         networkAllowed: networkAllowed,
         initial: initial,
         now: now,
+        settle: settle,
       ),
+    );
+
+/// The route of the screen that stands for a share while its providers are asked: the preparing
+/// view with its count and Cancel (design D15), which [SharePreparation.present] turns into the
+/// confirmation sheet on the same route. Back is Cancel.
+ModalBottomSheetRoute<ShareRouteResult> sharePreparingRoute({
+  required BuildContext context,
+  required SharePreparation preparation,
+}) {
+  late final ModalBottomSheetRoute<ShareRouteResult> route;
+  route = _sheetRoute(
+    context,
+    (_) => ListenableBuilder(
+      listenable: preparation,
+      builder: (_, _) {
+        final body = preparation.body;
+        if (body != null) return _Replaced(child: body(route));
+        return PopScope<Object?>(
+          canPop: false,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) preparation.cancel();
+          },
+          child: SharePreparingView(preparation: preparation),
+        );
+      },
     ),
+  );
+  return route;
+}
+
+// The confirmation sheet where the preparing view was: a screen reader is told that the screen
+// changed, with its title, and the focus is on it, since the button that had it is gone.
+class _Replaced extends StatefulWidget {
+  const _Replaced({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_Replaced> createState() => _ReplacedState();
+}
+
+class _ReplacedState extends State<_Replaced> {
+  final _focus = FocusNode(debugLabel: 'share-confirmation');
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      // Another route that came on top meanwhile has the person's attention: it keeps it.
+      if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+      _focus.requestFocus();
+      unawaited(
+        SemanticsService.sendAnnouncement(
+          View.of(context),
+          shareSheetTitle,
+          Directionality.of(context),
+        ),
+      );
+    });
+  }
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    scopesRoute: true,
+    namesRoute: true,
+    label: shareSheetTitle,
+    explicitChildNodes: true,
+    child: Focus(focusNode: _focus, child: widget.child),
+  );
+}
+
+ModalBottomSheetRoute<ShareRouteResult> _sheetRoute(
+  BuildContext context,
+  WidgetBuilder builder,
+) {
+  final navigator = Navigator.of(context);
+  final localizations = MaterialLocalizations.of(context);
+  return ModalBottomSheetRoute<ShareRouteResult>(
+    builder: builder,
     capturedThemes: InheritedTheme.capture(
       from: context,
       to: navigator.context,
@@ -140,7 +275,6 @@ ModalBottomSheetRoute<ShareRouteResult> shareConfirmationRoute({
     useSafeArea: true,
     settings: const RouteSettings(name: 'photos.share-confirmation'),
   );
-  return route;
 }
 
 /// The result a terminal [decision] closes its route with; null while open.

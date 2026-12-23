@@ -1,7 +1,12 @@
 import 'dart:async';
 
+import 'album_guard.dart' show AlbumListing;
+import 'destination_rules.dart' show DestinationOffer;
 import 'foreground_import.dart';
+import 'import_album_decision.dart';
 import 'import_composition.dart' show ImportSessionStamp;
+import 'import_folder_decision.dart';
+import 'import_item_words.dart';
 import 'import_progress_row.dart';
 import 'import_queue.dart';
 import 'import_queue_screen.dart';
@@ -17,7 +22,7 @@ import 'import_queue_screen.dart';
 /// existing path and only on the person's tap.
 ///
 /// **What is listed.** The confirmed batches of this binding's server, account
-/// and household, oldest first. The household must be named: a stamp with an
+/// and household, newest first, so the share just added is on top. The household must be named: a stamp with an
 /// empty one is refused, never read as "every household". A batch an earlier
 /// process left is listed too, read from its persisted items: `settled` is the
 /// items `done` or `skipped`, `leftOut` follows [ForegroundImport.isLeftOut], and
@@ -181,7 +186,7 @@ final class QueueImportSource implements ImportQueueSource {
             )
             .toList()
           ..sort((a, b) {
-            final byTime = a.createdAt.compareTo(b.createdAt);
+            final byTime = b.createdAt.compareTo(a.createdAt);
             return byTime != 0 ? byTime : a.id.compareTo(b.id);
           });
     for (final b in mine) {
@@ -241,6 +246,7 @@ final class QueueImportSource implements ImportQueueSource {
       settled: settled,
       leftOut: leftOut,
       pausedFor: phase == ImportPhase.paused ? 'not_running' : null,
+      createdAt: ForegroundImport.batchTime(b),
     );
   }
 
@@ -282,7 +288,12 @@ final class QueueImportSource implements ImportQueueSource {
   }
 }
 
-final class _Rows implements ImportRowSource {
+final class _Rows
+    implements
+        ImportRowSource,
+        ImportItemSource,
+        ImportAlbumSource,
+        ImportFolderSource {
   _Rows(this._source);
 
   final QueueImportSource _source;
@@ -318,16 +329,13 @@ final class _Rows implements ImportRowSource {
 
   // Only a batch the engine itself holds can be run again.
   @override
-  bool canResume(String batchId) =>
-      _live(batchId)?.current(batchId)?.phase == ImportPhase.paused;
+  bool canResume(String batchId) => _live(batchId)?.canResume(batchId) ?? false;
 
-  // The one door of every action: the batch is listed under the live binding,
-  // and the file's fence and epoch are looked at again, all before the engine is
-  // called. Refused with [ImportAccountClosing] when the binding is over and
-  // with [ImportUnknownBatch] for an id it did not list.
-  Future<ForegroundImport> _admit(String batchId) async {
-    final engine = _engine;
-    if (engine == null) throw StateError('No engine to act with.');
+  // The binding is live and lists [batchId], and the file's fence is clear: one look, made
+  // before an action or a read and again after a read. A fence or epoch that moved ends the
+  // source. Refused with [ImportAccountClosing] when the binding is over and with
+  // [ImportUnknownBatch] for an id it did not list.
+  Future<void> _check(String batchId) async {
     if (!_source._bound) throw const ImportAccountClosing();
     if (!_source._listed.contains(batchId)) throw const ImportUnknownBatch();
     final fenced = await _source.queue.isFenced();
@@ -336,8 +344,82 @@ final class _Rows implements ImportRowSource {
       throw const ImportAccountClosing();
     }
     if (!_source._listed.contains(batchId)) throw const ImportUnknownBatch();
+  }
+
+  // The one door of every action: [_check], all before the engine is called.
+  Future<ForegroundImport> _admit(String batchId) async {
+    final engine = _engine;
+    if (engine == null) throw StateError('No engine to act with.');
+    await _check(batchId);
     return engine;
   }
+
+  // Reading only: the lines of a listed batch of the live binding, from the queue's own rows. The
+  // fence is looked at before and after the read, so a sign-out through another handle hands out
+  // no file name.
+  @override
+  Future<List<ImportItemLine>> items(String batchId) async {
+    await _check(batchId);
+    final lines = await readImportItemLines(
+      _source.queue,
+      batchId,
+      _engine?.itemBytes(batchId) ?? const {},
+      ImportItemWords.whyNotRunning(current(batchId)),
+      _engine?.current(batchId)?.phase == ImportPhase.paused,
+      ImportItemWords.whyWaiting(current(batchId)),
+    );
+    await _check(batchId);
+    return lines;
+  }
+
+  @override
+  Future<bool> retryItem(String batchId, String itemId) async =>
+      (await _admit(batchId)).retryItem(batchId, itemId);
+
+  @override
+  Future<int> retryAll(String batchId) async =>
+      (await _admit(batchId)).retryAll(batchId);
+
+  @override
+  Future<bool> discardItem(String batchId, String itemId) async =>
+      (await _admit(batchId)).discardItem(batchId, itemId);
+
+  // The album decisions go through the same door: a listed batch of the live binding, the engine
+  // that holds it, and nothing for any other id.
+  @override
+  Future<AlbumHold?> albumHold(String batchId) async =>
+      (await _admit(batchId)).albumHold(batchId);
+
+  @override
+  Future<DestinationOffer?> ownAlbums() async {
+    final engine = _engine;
+    if (engine == null || !_source._bound) return null;
+    return engine.ownAlbums();
+  }
+
+  @override
+  Future<bool> addAnyway(String batchId, AlbumListing shown) async =>
+      (await _admit(batchId)).addAnyway(batchId, shown);
+
+  @override
+  Future<bool> chooseAlbum(String batchId, AlbumListing album) async =>
+      (await _admit(batchId)).chooseAlbum(batchId, album);
+
+  @override
+  Future<bool> skipAlbum(String batchId) async =>
+      (await _admit(batchId)).skipAlbum(batchId);
+
+  @override
+  Future<FolderHold?> folderHold(String batchId) async =>
+      (await _admit(batchId)).folderHold(batchId);
+
+  @override
+  Future<FolderAnswer> importAnyway(String batchId, String shown) async =>
+      (await _admit(batchId)).importAnyway(batchId, shown);
+
+  @override
+  Future<FolderAnswer> chooseNewFolder(String batchId) async =>
+      (await _admit(batchId)).chooseNewFolder(batchId);
 
   @override
   Future<void> cancel(String batchId) async {

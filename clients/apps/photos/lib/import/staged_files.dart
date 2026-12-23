@@ -46,6 +46,30 @@ final class StagedFiles implements StagedSource, StagedUploadSources {
   static bool _name(String s) =>
       s.isNotEmpty && s != '.' && s != '..' && !s.contains(RegExp(r'[/\\]'));
 
+  /// Deletes the staged copy of [item] and nothing else: the same safe path as a read, so a link or
+  /// a path outside the account's staging is never followed. True when the copy is gone (or was
+  /// not there), false when the path is not what staging made or the delete failed.
+  Future<bool> delete(ImportItemRow item) async {
+    final file = _safe(item);
+    if (file == null) return !_present(item);
+    try {
+      await file.delete();
+      return true;
+    } on FileSystemException {
+      return false;
+    }
+  }
+
+  // Whether something sits at the item's path that is not a plain file made by staging.
+  bool _present(ImportItemRow item) =>
+      _name(item.batchId) &&
+      _name(item.stagedName) &&
+      FileSystemEntity.typeSync(
+            '${area.accountDirectory.path}/${item.batchId}/${item.stagedName}',
+            followLinks: false,
+          ) !=
+          FileSystemEntityType.notFound;
+
   @override
   Future<PieceReader> open(ImportItemRow item) async {
     final file = _safe(item);
