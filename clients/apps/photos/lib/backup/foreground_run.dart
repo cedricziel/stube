@@ -187,6 +187,7 @@ final class ForegroundRun {
     this.stagedAhead = 4,
     this.maxWaits = 3,
     this.maxInRunWait = const Duration(minutes: 2),
+    this.maxServerWait = const Duration(minutes: 10),
     this.presenceMaxAge = const Duration(minutes: 10),
     this.presenceBatchLimit = maxPresenceHashes,
     this.sweepOrphans = sweepStagingOrphans,
@@ -251,8 +252,13 @@ final class ForegroundRun {
   /// How many staged items may wait for the uploader.
   final int stagedAhead;
 
-  /// How many times an item may be asked to wait in one run.
+  /// How many times one item may fail to go and be tried again in one run. Waits the server
+  /// asks for (`Retry-After`) do not count: [maxServerWait] bounds those.
   final int maxWaits;
+
+  /// How long the server may keep asking the run to wait while nothing goes through, before
+  /// the run ends with `server-busy`.
+  final Duration maxServerWait;
 
   /// The longest wait this run sits out for one item. A longer one (a server's long
   /// `Retry-After`) leaves the item for a later run and is reported as
@@ -509,8 +515,11 @@ final class _Session {
     try {
       await producer;
       await Future.wait(_active.toList());
-      reason = _reason ?? _stageReason;
       retryNotBefore = await _earliestLeft();
+      reason =
+          _reason ??
+          _stageReason ??
+          (_serverBusy && retryNotBefore != null ? 'server-busy' : null);
       rowClosed = true;
       await run.ledger.endRun(
         id,
@@ -659,6 +668,8 @@ final class _Session {
       if (deadline != null && deadline.isAfter(now)) {
         _setParked(item);
         if (deadline.difference(now) > run.maxInRunWait) {
+          // Only the server asks for a wait that long.
+          _serverBusy = true;
           _leave(item, deadline);
           continue;
         }
@@ -921,11 +932,13 @@ final class _Session {
             _stopWith('sign-in-required');
           case ItemAccessDenied():
             _stopWith('access-denied');
-          case ItemWaiting(:final wait):
+          case ItemWaiting(:final wait, :final askedByServer):
+            // The server only asked to wait: the next batch is asked as one again.
+            _batching = true;
             for (final item in ready) {
               final hash = item.row.generation?.blake3;
               if (hash != null && hashes.contains(hash)) {
-                await _park(item, wait);
+                await _park(item, wait, askedByServer: askedByServer);
               }
             }
             _emit();
@@ -995,25 +1008,57 @@ final class _Session {
     return first;
   }
 
+  // Since when the server has been asking to wait with nothing going through, and whether
+  // an item was left behind for it.
+  DateTime? _busySince;
+  var _serverBusy = false;
+
   // Parks [item] for [wait]: kept in the ledger first, so a run that ends or dies before the
   // wait is over leaves it for the next one. A row that was replaced or finished meanwhile
-  // takes no wait, and then the item is not waiting for anything: it is dropped. Past the
-  // limits of a run it is left for a later one.
-  Future<void> _park(_Item item, Duration wait) async {
+  // takes no wait, and then the item is not waiting for anything: it is dropped. A wait the
+  // server asked for is sat out again and again, up to [ForegroundRun.maxServerWait]; the
+  // app's own retries are counted against [ForegroundRun.maxWaits]. Past these limits the
+  // item is left for a later run.
+  Future<void> _park(
+    _Item item,
+    Duration wait, {
+    required bool askedByServer,
+  }) async {
     _queue.remove(item);
-    final at = run.clock().add(wait);
+    final now = run.clock();
+    // "Retry-After: 0" must not spin.
+    if (askedByServer && wait < const Duration(seconds: 1)) {
+      wait = const Duration(seconds: 1);
+    }
+    final at = now.add(wait);
     final generation = item.row.generation;
     final kept =
         generation != null &&
         await run.ledger.deferItem(item.key, at, ifGeneration: generation);
-    if (!kept) _unplan(item);
-    if (kept) _setParked(item);
-    if (kept && wait <= run.maxInRunWait && ++item.waits <= run.maxWaits) {
+    if (!kept) {
+      _unplan(item);
+      if (_held.remove(item)) _wake.wake();
+      return;
+    }
+    _setParked(item);
+    final short = wait <= run.maxInRunWait;
+    var tooBusy = false;
+    if (askedByServer) {
+      final since = _busySince ??= now;
+      // A transfer still under way may be the one that shows the server is taking again.
+      tooBusy =
+          short &&
+          at.difference(since) > run.maxServerWait &&
+          _active.length <= 1;
+      if (!short || tooBusy) _serverBusy = true;
+    }
+    if (short && (askedByServer ? !tooBusy : ++item.waits <= run.maxWaits)) {
       item.notBefore = at;
       _queue.add(item);
       return;
     }
-    if (kept) _leave(item, at);
+    _leave(item, at);
+    if (tooBusy) _stopWith('server-busy');
     if (_held.remove(item)) _wake.wake();
   }
 
@@ -1121,6 +1166,7 @@ final class _Session {
       );
       switch (outcome) {
         case ItemBackedUp():
+          _busySince = null;
           confirmed =
               hash != null && (given?.present.containsKey(hash) ?? false);
           _uploaded++;
@@ -1135,8 +1181,8 @@ final class _Session {
               }
             });
           }
-        case ItemWaiting(:final wait):
-          await _park(item, wait);
+        case ItemWaiting(:final wait, :final askedByServer):
+          await _park(item, wait, askedByServer: askedByServer);
         case ItemStorageFull(:final scope, :final recheckAfter):
           _storage ??= StorageFullStop(scope, recheckAfter);
           final recheckAt = run.clock().add(recheckAfter);

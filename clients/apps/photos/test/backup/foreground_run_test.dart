@@ -1158,22 +1158,78 @@ void main() {
       expect(sleeps.first, lessThanOrEqualTo(const Duration(seconds: 30)));
     });
 
-    test('an_item_that_waits_too_often_is_left_for_the_next_run', () async {
+    test('an_item_that_keeps_failing_to_go_is_left_for_the_next_run', () async {
       library.assetList = [photo(1)];
-      linker.answers.addAll(
-        List.filled(10, const LinkLater(wait: Duration(seconds: 5))),
-      );
+      linker.answers.addAll(List.filled(10, const LinkLater()));
 
       final ended = await runOnce(with_: runner(maxWaits: 2));
 
       expect(linker.requests, hasLength(3));
       expect((ended.uploaded, ended.stopReason), (0, null));
       expect(await status('p1'), anyOf('uploading', 'linking'));
-      expect(
-        ended.retryNotBefore,
-        clock.add(const Duration(seconds: 5)),
-        reason: 'the last wait the server asked for, kept for whoever starts the next run',
+    });
+
+    test('a_server_that_keeps_asking_to_wait_is_waited_for', () async {
+      library.assetList = [photo(1)];
+      linker.answers.addAll(
+        List.filled(10, const LinkLater(wait: Duration(seconds: 5))),
       );
+
+      final ended = await runOnce();
+
+      expect((ended.uploaded, ended.stopReason), (1, null));
+      expect(sleeps, List.filled(10, const Duration(seconds: 5)));
+    });
+
+    test('a_server_busy_for_too_long_ends_the_run_saying_so', () async {
+      library.assetList = [photo(2), photo(1)];
+      for (final n in [1, 2]) {
+        linker.replies['IMG_$n.jpg'] = const LinkLater(
+          wait: Duration(seconds: 30),
+        );
+      }
+      final started = clock;
+
+      final ended = await runOnce();
+
+      expect((ended.uploaded, ended.stopReason), (0, 'server-busy'));
+      expect(
+        clock.difference(started),
+        lessThanOrEqualTo(const Duration(minutes: 10)),
+      );
+      expect(
+        clock.difference(started),
+        greaterThan(const Duration(minutes: 8)),
+      );
+      expect(ended.retryNotBefore, isNotNull);
+      expect(await ledger.uploadQueue('dev-1'), hasLength(2));
+    });
+
+    test('each_item_that_goes_starts_the_waiting_over', () async {
+      library.assetList = [for (var n = 4; n >= 1; n--) photo(n)];
+      for (var n = 0; n < 4; n++) {
+        linker.answers.add(const LinkLater(wait: Duration(minutes: 2)));
+        linker.answers.add(const LinkLater(wait: Duration(minutes: 2)));
+        linker.answers.add(
+          Linked(fileId: 'stube:files:file:$n', fileName: 'IMG.jpg'),
+        );
+      }
+
+      final ended = await runOnce(with_: runner(stagedAhead: 1));
+
+      expect((ended.uploaded, ended.stopReason), (4, null));
+    });
+
+    test('a_cancel_ends_the_wait_for_a_busy_server', () async {
+      library.assetList = [photo(1)];
+      linker.answers.add(const LinkLater(wait: Duration(seconds: 30)));
+      final cancel = Completer<void>();
+      onSleep = cancel.complete;
+
+      final ended = await runOnce(cancel: cancel.future);
+
+      expect((ended.uploaded, ended.stopReason), (0, 'cancelled'));
+      expect(linker.requests, hasLength(1));
     });
 
     test(
@@ -1888,6 +1944,25 @@ void main() {
       expect(creations(), isEmpty);
     });
 
+    test('a_refused_check_leaves_later_checks_batched', () async {
+      library.assetList = [photo(3), photo(2), photo(1)];
+      var refused = false;
+      server.intercept = (r) {
+        if (!isCheck(r) || refused) return null;
+        refused = true;
+        return problem(
+          429,
+          'urn:stube:problem:rate-limited',
+          headers: {'retry-after': '2'},
+        );
+      };
+
+      final ended = await runOnce(with_: runner(stagedAhead: 3));
+
+      expect(ended.uploaded, 3);
+      expect([for (final r in checks()) asked(r).length], [3, 3]);
+    });
+
     test('a_retry_after_on_the_check_parks_every_item_of_the_batch_across_a_restart', () async {
       library.assetList = [photo(3), photo(2), photo(1)];
       server.intercept = (r) => isCheck(r)
@@ -1904,6 +1979,7 @@ void main() {
 
       expect(first.uploaded, 0);
       expect(first.retryNotBefore, deadline);
+      expect(first.stopReason, 'server-busy');
       expect(checks(), hasLength(1));
       expect(creations(), isEmpty);
       for (final id in ['p1', 'p2', 'p3']) {

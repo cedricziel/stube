@@ -158,7 +158,7 @@ Device name: the platform's device name (iOS returns only the model name, such a
 
 Concurrency: one engine run at a time per device, guarded by the same kind of file lock as D3 (`backup.lock`); 2 concurrent transfers by default (1 on cellular).
 
-Retries: network errors and 5xx retry with exponential backoff (1 s base, factor 2, jitter, cap 15 min) without counting toward the item limit; `Retry-After` on 429 or 503 is honoured. Item-level failures (digest mismatch twice, platform read errors, `payload-too-large`) count attempts; after 3 the item is `failed` with its problem and retried only on the next manual "Retry failed".
+Retries: network errors and 5xx retry with exponential backoff (1 s base, factor 2, jitter, cap 15 min) without counting toward the item limit; `Retry-After` on 429 or 503 is honoured, without counting toward the item limit: the run sits the wait out and goes on, and ends with `server-busy` only after ten minutes of such waits with nothing going through, or for a wait longer than two minutes. A refused batch check does not end batching. Item-level failures (digest mismatch twice, platform read errors, `payload-too-large`) count attempts; after 3 the item is `failed` with its problem and retried only on the next manual "Retry failed".
 
 ### D7. Policies and scheduling: Android
 
