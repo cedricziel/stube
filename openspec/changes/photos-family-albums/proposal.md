@@ -10,7 +10,7 @@ A member collects the photos of a holiday into an album and nobody else in the h
 
 - The person sharing picks household members, or "Everyone in the household", on the web or in the Photos app, sees who has access and removes them.
 - The other person finds the album under "Shared with me", with the owner's name, views it and downloads from it, and can leave the share.
-- Only photos whose file the owner may pass on (`edit` or `share` on the file) are shown to others. The share screen says how many photos the others will not see.
+- Only photos whose file the owner may edit are shown to others. The share screen says how many photos the others will not see.
 - The photos of a shared album do not enter the viewer's timeline, search or lookup.
 - Module change in Photos, with two core additions that other modules need too: share events (Photos, Files) and membership events (Photos, Files).
 

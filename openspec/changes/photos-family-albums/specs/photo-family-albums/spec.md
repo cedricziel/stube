@@ -47,12 +47,17 @@ The owner of an album SHALL share it with accounts of household members or with 
 
 ### Requirement: A viewer looks and does not change
 
-A viewer SHALL read the album, list its photos and read their thumbnails, previews, motion and originals, over REST and, for the album reads, MCP with the same results. A viewer SHALL NOT change the album, its photos or their state, SHALL NOT see file names or paths, and SHALL be able to leave a share that names their account. A shared photo SHALL NOT appear in the viewer's timeline, search or lookup through the album.
+A viewer SHALL read the album, list its photos and read their thumbnails, previews, motion and originals, over REST and, for the album reads, MCP with the same results. A viewer SHALL NOT change the album, its photos or their state, SHALL NOT receive file names or paths, a download's headers included, and SHALL be able to leave a share that names their account. A shared photo SHALL NOT appear in the viewer's timeline, search or lookup through the album.
 
 #### Scenario: View and download
 
 - **WHEN** viewer B opens the album
 - **THEN** B sees its photos and videos and can download an original
+
+#### Scenario: The download name
+
+- **WHEN** B downloads the original of `private-name.HEIC`, taken 2026-07-12 10:00:00, seen only through the album
+- **THEN** `Content-Disposition` names `2026-07-12_100000.heic` and no response header holds `private-name`
 
 #### Scenario: Changes are refused
 
@@ -71,12 +76,17 @@ A viewer SHALL read the album, list its photos and read their thumbnails, previe
 
 ### Requirement: Only what the owner may pass on is shown
 
-The album SHALL show others a photo only while its owner holds `edit` or `share` on the photo's file. The owner SHALL keep seeing every photo of the album, and the share screen SHALL say how many of them others do not see. When the owner loses or gains that right, what others see SHALL follow.
+The album SHALL show others a photo only while its owner holds `edit` on the photo's file. A right to share that comes from managing the household SHALL NOT count. The owner SHALL keep seeing every photo of the album, and the share screen SHALL say how many of them others do not see. When the owner loses or gains that right, what others see SHALL follow.
 
 #### Scenario: A view-only photo is not passed on
 
 - **WHEN** A's album holds three photos of which one A can only view, and A shares it with B
 - **THEN** B sees two, A sees three, and A's share screen says that one photo is not shown to others
+
+#### Scenario: A household manager cannot pass on what they may only look at
+
+- **WHEN** member C shares a photo with manager M for viewing only, M adds it to M's album and shares the album with B
+- **THEN** B does not see the photo, and M's share screen counts it as not shown to others
 
 #### Scenario: The right is revoked
 

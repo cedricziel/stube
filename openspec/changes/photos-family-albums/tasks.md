@@ -14,14 +14,15 @@ One group, one PR, in this order. Sharing is switched on only by group 5. Groups
 
 ## 3. Photos: grants
 
-- [ ] 3.1 Write and remove `in_album` tuples by the pass-on rule, for the listed copy and the paired clip, with `photos.curation-check`; prove with `curation::tests::view_only_photo_gets_no_grant`, `revoked_right_withdraws_the_photo`, `expired_right_is_withdrawn_by_the_sweep` and `identical_copy_takes_over_a_deleted_one`.
+- [ ] 3.1 Write and remove `in_album` tuples by the pass-on rule, for the listed copy and the paired clip, with `photos.curation-check`; declare `curate` as `source->edit` only; prove with `curation::tests::view_only_photo_gets_no_grant`, `manager_with_view_only_gets_no_grant`, `revoked_right_withdraws_the_photo`, `expired_right_is_withdrawn_by_the_sweep` and `identical_copy_takes_over_a_deleted_one`.
 
 ## 4. Photos: viewer reads (waits for the open decisions)
 
 - [ ] 4.1 `filter=shared`, album read and item list for viewers over REST and MCP; prove with `albums::tests::viewer_sees_passed_on_photos_only`, `member_without_share_gets_not_found`, `rest_and_mcp_agree` and `own_copy_changes_nothing`.
 - [ ] 4.2 The owner's count of photos not shown to others; prove with `albums::tests::owner_learns_how_many_others_do_not_see`.
 - [ ] 4.3 `private, no-cache` derivatives for callers without `library`; prove with `http::tests::album_only_thumbnail_is_not_immutable`.
-- [ ] 4.4 Regenerate the Dart client (`make api-client`).
+- [ ] 4.4 Name a download by time taken for callers without `library`; prove with `http::tests::album_only_download_carries_no_file_name`.
+- [ ] 4.5 Regenerate the Dart client (`make api-client`).
 
 ## 5. Sharing switched on
 

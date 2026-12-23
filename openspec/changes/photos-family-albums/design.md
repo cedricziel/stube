@@ -20,9 +20,11 @@ Photos registers an `ObjectResolver` for `photos/album`, not for `photos/asset`.
 
 ### 3. What is passed on
 
-A photo is shown to others only while the album owner holds `curate` on it: `edit` **or** `share` on its file. This settles the wording of photos design D7 (`edit + share`) to the rule the code declares. Household managers hold `share` on every Files node, so they pass on what they can see.
+A photo is shown to others only while the album owner holds `edit` on its file. Photos declares `curate` as `source->edit` only; today it is `source->edit` or `source->share`, and photos design D7 says `edit + share`.
 
-Photos writes one `in_album` tuple per passed-on photo, and the paired clip of a Live Photo when the owner holds `curate` on both. A photo the owner may not pass on stays in the owner's album and is counted for the share screen.
+`share` is left out because of household managers: they hold `share` on every Files node through `household:manage`, which is for managing files and is no consent of the person who shared a photo with them to look at. Nothing else gives `share` without `edit` (a home's owner and the folders above also give `edit`), so `edit` alone draws the line, with no engine change. A manager can still change who edits a shared space, which managers control by design; that gives them no right on another member's home.
+
+Photos writes one `in_album` tuple per passed-on photo, and one for the paired clip of a Live Photo when the owner holds `curate` on both. A photo the owner may not pass on stays in the owner's album and is counted for the share screen.
 
 The `photos.curation-check` job of photos design D7 removes a tuple when the owner no longer holds `curate`, and adds it when the owner gains it. It runs on share changes, file moves and membership changes, debounced by 30 seconds, and hourly, because an expiring share publishes no event.
 
@@ -33,6 +35,8 @@ A viewer sees exactly the photos with a tuple for that album, never more through
 Identical copies are shown once, as in `photos-identical-once`. The tuple is written for the listed copy only, the oldest copy the owner may pass on. A viewer who has their own copy sees the album's photo, and their own copy stays in their timeline; the album says nothing about it.
 
 A viewer cannot favourite, archive, hide, add or remove in a shared album, and sees no file name or path.
+
+A download by a caller without `library` is named from the time taken and the file's extension, `YYYY-MM-DD_HHMMSS.ext`. `Content-Disposition` and every other header carry that name only, never the file's own. The extension is lowercased and kept only when it is 1 to 8 ASCII letters or digits.
 
 ### 5. When access ends
 
