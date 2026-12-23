@@ -277,12 +277,13 @@ void main() {
 
     tearDown(() => phone.dispose());
 
-    /// Starts the app. With [signedIn] the account is seeded and the test waits for the shell
-    /// and fails loudly if it never comes, so a slow machine cannot reach an assertion early.
+    /// Starts the app. With [waitFor] (named [what]) the test waits for exactly what it asserts on
+    /// next and fails loudly if it never comes, so a slow machine cannot reach an assertion early.
     Future<void> launch(
       WidgetTester tester,
       _FakeSharedText source, {
-      bool signedIn = false,
+      Finder? waitFor,
+      String what = '',
     }) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1;
@@ -299,11 +300,11 @@ void main() {
           themeMode: ThemeMode.light,
         ),
       );
-      if (signedIn) {
+      if (waitFor != null) {
         await settleOrFail(
           tester,
-          done: () => find.byType(NavigationBar).evaluate().isNotEmpty,
-          what: 'the signed-in shell',
+          done: () => waitFor.evaluate().isNotEmpty,
+          what: what,
         );
       } else {
         await settle(tester);
@@ -311,6 +312,7 @@ void main() {
     }
 
     final reviewed = find.textContaining("Files isn't available here");
+    final shell = find.byType(NavigationBar);
 
     testWidgets('a_scheme_link_that_started_the_app_waits_for_the_account', (
       tester,
@@ -318,7 +320,12 @@ void main() {
       platform(TargetPlatform.android);
       await real(tester, phone.seed);
 
-      await launch(tester, _FakeSharedText(_wrapped), signedIn: true);
+      await launch(
+        tester,
+        _FakeSharedText(_wrapped),
+        waitFor: reviewed,
+        what: 'the review of the link',
+      );
 
       expect(reviewed, findsOneWidget, reason: 'cold start reaches the review');
     });
@@ -329,11 +336,15 @@ void main() {
       platform(TargetPlatform.android);
       await real(tester, phone.seed);
       final source = _FakeSharedText();
-      await launch(tester, source, signedIn: true);
+      await launch(tester, source, waitFor: shell, what: 'the signed-in shell');
       expect(reviewed, findsNothing);
 
       source.deliver(_wrapped);
-      await settle(tester, done: () => reviewed.evaluate().isNotEmpty);
+      await settleOrFail(
+        tester,
+        done: () => reviewed.evaluate().isNotEmpty,
+        what: 'the review of the link',
+      );
 
       expect(reviewed, findsOneWidget, reason: 'warm start reaches the review');
     });
@@ -344,7 +355,7 @@ void main() {
       platform(TargetPlatform.android);
       await real(tester, phone.seed);
       final source = _FakeSharedText();
-      await launch(tester, source, signedIn: true);
+      await launch(tester, source, waitFor: shell, what: 'the signed-in shell');
 
       for (final bad in [
         'dev.stube.general://evil/open?url=${Uri.encodeComponent(_folder)}',
@@ -397,7 +408,12 @@ void main() {
       await real(tester, phone.seed);
       final source = _FakeSharedText(_folder);
 
-      await launch(tester, source, signedIn: true);
+      await launch(
+        tester,
+        source,
+        waitFor: reviewed,
+        what: 'the review of the link',
+      );
 
       expect(reviewed, findsOneWidget);
     });
