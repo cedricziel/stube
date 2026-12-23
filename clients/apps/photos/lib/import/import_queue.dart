@@ -2524,6 +2524,37 @@ final class ImportQueue {
     }
   });
 
+  /// "Skip the album": the batch has no album from now on, and every item that had
+  /// reached the album step without joining it ends `done` with the reason
+  /// `not_added_to_album`, keeping its library file and asset. Items already in the
+  /// album stay there and keep their key. Files still on their way (not yet at the
+  /// album step) go on and end in the library alone. It is [changeAlbum] to none
+  /// plus the end of the step, in one transaction. Returns how many items it ended.
+  Future<int> skipAlbum(String batchId) => _tx(() async {
+    final owner = await batch(batchId) ?? (throw const ImportUnknownBatch());
+    if (_ended(owner)) throw const ImportBatchCancelled();
+    await changeAlbum(batchId, albumId: null);
+    var ended = 0;
+    for (final item in await items(batchId)) {
+      if (item.albumAdded ||
+          !_inAlbumStep(item) ||
+          !(_albumStates.contains(item.state) ||
+              (item.state == 'held' && albumReasons.contains(item.reason)))) {
+        continue;
+      }
+      await _update(
+        item.id,
+        const ImportItemsCompanion(
+          state: Value('done'),
+          reason: Value('not_added_to_album'),
+          nextAttemptAt: Value(null),
+        ),
+      );
+      ended++;
+    }
+    return ended;
+  });
+
   // Whether the item reached the album step: it has its Files entry, or (an
   // item the library already held) only its asset.
   static bool _inAlbumStep(ImportItemRow item) =>
