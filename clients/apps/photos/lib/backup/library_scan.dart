@@ -92,17 +92,17 @@ Future<ScanOutcome> scanLibrary(
       return ScanNoAccess(access);
     }
     var added = 0, changed = 0, unchanged = 0, assets = 0;
-    final batch = <LibraryAsset>[];
+    final batch = <LibraryListing>[];
 
     Future<void> flush() async {
       if (batch.isEmpty) return;
       final scanned = <ScannedResource>[];
       for (final asset in batch) {
-        for (final r in resourcesOf(asset)) {
+        for (final r in asset.resources) {
           scanned.add(
             ScannedResource(
               localId: asset.localId,
-              resource: r.resource,
+              resource: r,
               modifiedAt: asset.modifiedAt,
               takenAt: asset.takenAt,
             ),
@@ -116,7 +116,7 @@ Future<ScanOutcome> scanLibrary(
       batch.clear();
     }
 
-    await for (final asset in source.assets()) {
+    await for (final asset in source.listing()) {
       assets++;
       batch.add(asset);
       if (batch.length >= _batchSize) await flush();

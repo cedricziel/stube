@@ -411,7 +411,17 @@ void main() {
       expect(onMobile.uploaded, 6);
       expect(linker.maxConcurrent, 1);
 
-      linker = _Linker();
+      // The first link waits until a second one has started, so two overlap however the staging
+      // of the next photo is timed; a run that never starts a second one gives up waiting.
+      final second = Completer<void>();
+      linker = _Linker()
+        ..onLink = ((started) {
+          if (started >= 2 && !second.isCompleted) second.complete();
+        })
+        ..hold = ((_) => second.future.timeout(
+          const Duration(seconds: 5),
+          onTimeout: () {},
+        ));
       library.assetList = [for (var n = 12; n >= 7; n--) photo(n)];
       now = _wifi;
       await runOnce();

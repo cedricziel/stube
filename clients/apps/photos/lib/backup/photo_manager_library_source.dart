@@ -28,7 +28,7 @@ import 'photo_library_platform.dart';
 ///
 /// A library that changes between pages can repeat or skip an asset; both are
 /// harmless because a scan is idempotent and the next one catches up.
-final class PhotoManagerLibrarySource implements LibrarySource {
+final class PhotoManagerLibrarySource implements LibraryListingSource {
   /// A source over [platform] that reads [pageSize] assets at a time.
   PhotoManagerLibrarySource(this._platform, {this.pageSize = 200, this.content})
     : assert(pageSize > 0, 'pageSize must be positive');
@@ -74,21 +74,76 @@ final class PhotoManagerLibrarySource implements LibrarySource {
         throw LibraryPlatformFailed(cause.runtimeType.toString());
       }
       for (final asset in batch) {
-        if (asset.id.isEmpty || asset.title.isEmpty) continue;
-        yield LibraryAsset(
+        final named = _named(asset);
+        if (named != null) yield named;
+      }
+      if (batch.length < pageSize) return;
+    }
+  }
+
+  /// The listing: the same assets, without the names a platform that can list lazily asks a call
+  /// for each. On a platform that cannot, it is [assets] with the names it has.
+  @override
+  Stream<LibraryListing> listing() async* {
+    final platform = _platform;
+    if (platform is! ListingPhotoLibraryPlatform) {
+      yield* assets().map(LibraryListing.of);
+      return;
+    }
+    final granted = await access();
+    if (granted != LibraryAccess.full && granted != LibraryAccess.limited) {
+      return;
+    }
+    for (var page = 0; ; page++) {
+      final List<PlatformAsset> batch;
+      try {
+        batch = await platform.listingPage(page: page, size: pageSize);
+      } on Object catch (cause) {
+        throw LibraryPlatformFailed(cause.runtimeType.toString());
+      }
+      for (final asset in batch) {
+        if (asset.id.isEmpty) continue;
+        yield LibraryListing(
           localId: asset.id,
           kind: asset.kind,
-          originalName: asset.title,
           modifiedAt: asset.modifiedAt,
           takenAt: asset.createdAt,
-          renditionName: asset.renditionName,
-          pairedVideoName: asset.kind == LibraryKind.photo && asset.isLivePhoto
-              ? _videoName(asset.title)
-              : null,
+          resources: [
+            asset.kind == LibraryKind.video ? 'video' : 'photo',
+            if (asset.kind == LibraryKind.photo && asset.isLivePhoto)
+              'paired_video',
+          ],
         );
       }
       if (batch.length < pageSize) return;
     }
+  }
+
+  @override
+  Future<LibraryAsset?> named(String localId) async {
+    final platform = _platform;
+    if (platform is! ListingPhotoLibraryPlatform) return null;
+    try {
+      final asset = await platform.named(localId);
+      return asset == null ? null : _named(asset);
+    } on Object catch (cause) {
+      throw LibraryPlatformFailed(cause.runtimeType.toString());
+    }
+  }
+
+  LibraryAsset? _named(PlatformAsset asset) {
+    if (asset.id.isEmpty || asset.title.isEmpty) return null;
+    return LibraryAsset(
+      localId: asset.id,
+      kind: asset.kind,
+      originalName: asset.title,
+      modifiedAt: asset.modifiedAt,
+      takenAt: asset.createdAt,
+      renditionName: asset.renditionName,
+      pairedVideoName: asset.kind == LibraryKind.photo && asset.isLivePhoto
+          ? _videoName(asset.title)
+          : null,
+    );
   }
 
   /// Reading content is the hashing step's job (mobile-apps 12.2). Only a
