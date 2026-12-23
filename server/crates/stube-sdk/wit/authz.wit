@@ -1,7 +1,7 @@
 // Authorization host interface (authorization design D1, D2). The principal and the
 // household transaction are implicit in the host call context, so a WASM module cannot
 // check or write on behalf of anyone else.
-package stube:core@1.10.0;
+package stube:core@1.12.0;
 
 interface authz-types {
   // `<module>/<type>` and the object's UUID.
@@ -62,4 +62,9 @@ interface authz {                    // host import; needs the `authz` capabilit
   acl-epoch: func() -> result<u64, authz-error>;
   // Whether the caller held `permission` on each removed object when it was removed (D11).
   check-removed: func(permission: string, objects: list<object-ref>) -> result<list<bool>, authz-error>;
+  // `check-batch` for a member of the household by account id, read for all the objects
+  // at once: for a job or event delivery, which has no principal of that account.
+  check-batch-as: func(account: string, permission: string, objects: list<object-ref>) -> result<list<bool>, authz-error>;
+  // `check-batch-as`, also over what removed objects granted when they were removed.
+  check-removed-batch-as: func(account: string, permission: string, objects: list<object-ref>) -> result<list<bool>, authz-error>;
 }

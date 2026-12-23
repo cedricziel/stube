@@ -305,11 +305,40 @@ impl Principal {
 pub trait TokenVerifier: Send + Sync {
     /// The principal for `bearer`, or `unauthenticated`.
     fn verify<'a>(&'a self, bearer: &'a str) -> BoxFuture<'a, Result<Principal, Problem>>;
+
+    /// What `bearer` alone tells, without a lookup or a password hash. Rate limits
+    /// decide by it whether [`verify`](Self::verify) may run.
+    ///
+    /// # Errors
+    ///
+    /// A problem when the signing keys cannot be read.
+    fn check_signature<'a>(
+        &'a self,
+        _bearer: &'a str,
+    ) -> BoxFuture<'a, Result<SignatureCheck, Problem>> {
+        Box::pin(std::future::ready(Ok(SignatureCheck::Unsigned)))
+    }
+}
+
+/// What a bearer credential tells without a lookup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignatureCheck {
+    /// It has no signature: only a lookup or a password hash can refuse it.
+    Unsigned,
+    /// This server did not issue it for this resource; `verify` refuses it.
+    Forged,
+    /// This server issued it for this resource and it has expired, so the client must
+    /// refresh it; `verify` refuses it.
+    Expired,
+    /// This server issued it for this resource and it has not expired. It may still be
+    /// revoked, which takes a lookup.
+    Signed,
 }
 
 /// Verifies an app password for protocol clients (R60); implemented by identity.
 pub trait AppPasswordVerifier: Send + Sync {
-    /// The principal for `username` and `password`, or `unauthenticated`.
+    /// The principal for `username` and `password`, or `unauthenticated`;
+    /// `rate-limited` instead only for wrong ones, never for a valid password.
     fn verify<'a>(
         &'a self,
         username: &'a str,

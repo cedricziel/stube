@@ -178,8 +178,8 @@ impl RouteTable {
     /// The router serving every route, each handler with its module's context from
     /// `ctx_of` (called once per module), behind the route lookup,
     /// deprecation headers, IP rate limit (with `limits`), body limit, authentication (with `verifiers`),
-    /// scope, step-up on instance-admin routes, household binding (with `binding`),
-    /// principal rate limit, idempotency (with `idempotency`) and timeout layers; plus the
+    /// principal rate limit, scope, step-up on instance-admin routes, household binding
+    /// (with `binding`), idempotency (with `idempotency`) and timeout layers; plus the
     /// well-known redirects. Paths outside the table are `404 not-found`.
     pub fn router(
         &self,
@@ -196,13 +196,13 @@ impl RouteTable {
                 .collect(),
         );
         let inner = with_authentication(
-            with_scope_check(with_step_up(with_household_binding(
-                with_principal_limit(
+            with_principal_limit(
+                with_scope_check(with_step_up(with_household_binding(
                     with_idempotency(with_timeout(self.routes(ctx_of)), Arc::clone(idempotency)),
-                    limits.clone(),
-                ),
-                binding.clone(),
-            ))),
+                    binding.clone(),
+                ))),
+                limits.clone(),
+            ),
             verifiers.clone(),
         );
         // Deprecation headers right inside the lookup, so every answer of a deprecated

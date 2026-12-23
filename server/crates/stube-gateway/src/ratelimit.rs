@@ -1,12 +1,18 @@
-//! Rate limiting (design §7): a per-IP limit before any credential work (layer 7) and,
-//! after authentication, a per-(account or share link, client) limit with a
-//! per-account aggregate over all of an account's clients (layer 12).
+//! Rate limiting (design §7): a per-IP flood limit before any credential work (layer 7),
+//! a stricter per-IP limit on requests without a valid credential ([`Unauthenticated`],
+//! charged by the authentication layer) and, right inside authentication, a
+//! per-(account or share link, client) limit with a per-account aggregate over all of an
+//! account's clients (layer 10).
 //!
 //! Each limit is a keyed GCRA bucket held in memory: a key's state is its theoretical
 //! arrival time, so a full bucket and a forgotten key are the same thing. Idle keys
 //! are dropped once a minute, and a limiter holds at most [`MAX_KEYS`] keys, dropping
 //! the oldest first. Responses carry `RateLimit-Policy` and `RateLimit`
 //! (draft-ietf-httpapi-ratelimit-headers); a `429 rate-limited` adds `Retry-After`.
+
+mod lookup;
+
+pub(crate) use lookup::{Bearer, Lookup};
 
 use std::collections::{HashMap, VecDeque};
 use std::hash::Hash;
@@ -20,11 +26,13 @@ use axum::extract::{Request, State};
 use axum::middleware::{self, Next};
 use axum::response::Response;
 use http::header::RETRY_AFTER;
-use http::{HeaderMap, HeaderName, HeaderValue};
+use http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use serde::Deserialize;
-use stube_sdk::{AccountId, ClientId, CoreProblem, GlobalId, Principal, Problem};
+use stube_sdk::{AccountId, ClientId, CoreProblem, GlobalId, Principal, Problem, TokenVerifier};
 use tokio::time::Instant;
 
+use crate::auth::bearer;
+use crate::auth::settled_bearer;
 use crate::errors::rejection;
 
 const RATELIMIT: HeaderName = HeaderName::from_static("ratelimit");
@@ -77,8 +85,11 @@ const fn quota(per_minute: u32, burst: u32) -> Quota {
 #[serde(default)]
 #[non_exhaustive]
 pub struct RateLimitConfig {
-    /// Per client IP (IPv6 by /64), before authentication.
+    /// Per client IP (IPv6 by /64), before authentication: a flood guard for all of an
+    /// address's requests.
     pub ip: Quota,
+    /// Per client IP, for requests without a valid credential.
+    pub ip_unauthenticated: Quota,
     /// Per (account or share link, OAuth client).
     pub client: Quota,
     /// Per account, over all its clients.
@@ -95,12 +106,20 @@ impl RateLimitConfig {
 impl Default for RateLimitConfig {
     fn default() -> Self {
         Self {
-            ip: quota(300, 60),
-            client: quota(600, 120),
-            account: quota(1200, 240),
+            ip: quota(12_000, 5000),
+            ip_unauthenticated: quota(300, 60),
+            client: quota(6000, 2400),
+            account: quota(12_000, 4800),
         }
     }
 }
+
+/// Checks per IP of credentials that cost a lookup or a password hash, once
+/// `ip_unauthenticated` is empty: anonymous requests and forged tokens alone cannot keep
+/// an address's web session, personal access token or app password from its first check.
+/// Access tokens this server signed have a reserve of the same size to themselves: apps
+/// get a new one every few minutes, and nobody else can use that reserve up.
+const LOOKUP_RESERVE: Quota = quota(60, 60);
 
 /// What one limiter answers for one request.
 #[derive(Debug, Clone, Copy)]
@@ -116,10 +135,20 @@ struct Decision {
     retry_after: Duration,
 }
 
+/// One key's bucket.
+struct Bucket {
+    /// The theoretical arrival time.
+    tat: Instant,
+    /// The stamp of the last use.
+    stamp: u64,
+    /// The charges that may be refunded and have not drained, in the order they were made:
+    /// the stamp of each and when it will have drained.
+    refundable: Vec<(u64, Instant)>,
+}
+
 /// The keyed buckets of one limiter.
 struct Buckets<K> {
-    /// Each key's theoretical arrival time, with the stamp of its last use.
-    tats: HashMap<K, (Instant, u64)>,
+    tats: HashMap<K, Bucket>,
     /// Keys by use, least recent first; an entry whose stamp is not its key's current
     /// one is stale and skipped.
     order: VecDeque<(K, u64)>,
@@ -132,14 +161,14 @@ struct Buckets<K> {
 impl<K: Hash + Eq + Clone> Buckets<K> {
     /// `key`'s arrival time; a key not held has a full bucket.
     fn tat(&self, key: &K, now: Instant) -> Instant {
-        self.tats.get(key).map_or(now, |(tat, _)| *tat)
+        self.tats.get(key).map_or(now, |bucket| bucket.tat)
     }
 
     /// Drops idle keys once a minute: a key whose arrival time has passed has a full
     /// bucket, so forgetting it changes nothing.
     fn sweep(&mut self, now: Instant) {
         if now.saturating_duration_since(self.swept) >= SWEEP_EVERY {
-            self.tats.retain(|_, (tat, _)| *tat > now);
+            self.tats.retain(|_, bucket| bucket.tat > now);
             self.compact();
             self.swept = now;
         }
@@ -149,7 +178,7 @@ impl<K: Hash + Eq + Clone> Buckets<K> {
     fn compact(&mut self) {
         let tats = &self.tats;
         self.order
-            .retain(|(key, stamp)| tats.get(key).is_some_and(|(_, current)| current == stamp));
+            .retain(|(key, stamp)| tats.get(key).is_some_and(|held| held.stamp == *stamp));
     }
 
     /// Records a request for `key` that moved its arrival time to `tat`; at
@@ -157,8 +186,9 @@ impl<K: Hash + Eq + Clone> Buckets<K> {
     fn take(&mut self, key: &K, tat: Instant, capacity: usize) {
         self.stamp += 1;
         let stamp = self.stamp;
-        if let Some(entry) = self.tats.get_mut(key) {
-            *entry = (tat, stamp);
+        if let Some(bucket) = self.tats.get_mut(key) {
+            bucket.tat = tat;
+            bucket.stamp = stamp;
         } else {
             while self.tats.len() >= capacity {
                 let Some((oldest, used)) = self.order.pop_front() else {
@@ -167,12 +197,17 @@ impl<K: Hash + Eq + Clone> Buckets<K> {
                 if self
                     .tats
                     .get(&oldest)
-                    .is_some_and(|(_, current)| *current == used)
+                    .is_some_and(|held| held.stamp == used)
                 {
                     self.tats.remove(&oldest);
                 }
             }
-            self.tats.insert(key.clone(), (tat, stamp));
+            let bucket = Bucket {
+                tat,
+                stamp,
+                refundable: Vec::new(),
+            };
+            self.tats.insert(key.clone(), bucket);
         }
         self.order.push_back((key.clone(), stamp));
         if self.order.len() > 2 * self.tats.len().max(1024) {
@@ -180,6 +215,10 @@ impl<K: Hash + Eq + Clone> Buckets<K> {
         }
     }
 }
+
+/// A request that [`Limiter::charge`] took and [`Limiter::refund`] may give back.
+#[derive(Clone, Copy)]
+struct Charge(u64);
 
 /// One keyed GCRA limit.
 struct Limiter<K> {
@@ -245,6 +284,51 @@ impl<K: Hash + Eq + Clone> Limiter<K> {
             buckets.take(key, decision.tat, self.capacity);
         }
         decision
+    }
+
+    /// [`acquire`](Self::acquire)s a request that may be refunded.
+    ///
+    /// # Errors
+    ///
+    /// The refusal when the bucket does not allow it.
+    fn charge(&self, key: &K, now: Instant) -> Result<Charge, Decision> {
+        let mut buckets = self.lock(now);
+        let decision = self.decide(buckets.tat(key, now), now);
+        if !decision.allowed {
+            return Err(decision);
+        }
+        buckets.take(key, decision.tat, self.capacity);
+        let stamp = buckets.stamp;
+        if let Some(bucket) = buckets.tats.get_mut(key) {
+            bucket.refundable.retain(|(_, drained)| *drained > now);
+            bucket.refundable.push((stamp, decision.tat));
+        }
+        Ok(Charge(stamp))
+    }
+
+    /// Gives back to `key` what has not drained of `charge`. The charges made after it
+    /// then drain that much earlier, so their own refunds must not count on the old time.
+    fn refund(&self, key: &K, charge: Charge) {
+        let now = Instant::now();
+        let mut buckets = self.lock(now);
+        let Some(bucket) = buckets.tats.get_mut(key) else {
+            return;
+        };
+        let Some(at) = bucket
+            .refundable
+            .iter()
+            .position(|(stamp, _)| *stamp == charge.0)
+        else {
+            return;
+        };
+        let (_, drained) = bucket.refundable.remove(at);
+        let left = drained
+            .saturating_duration_since(now)
+            .min(self.quota.interval());
+        let later = bucket.refundable.iter_mut().skip(at).map(|(_, end)| end);
+        for end in later.chain([&mut bucket.tat]) {
+            *end = end.checked_sub(left).unwrap_or(*end);
+        }
     }
 
     /// This limit's `RateLimit-Policy` and `RateLimit` items for `decision`.
@@ -324,6 +408,11 @@ pub type ClientIp = Arc<dyn Fn(&http::Extensions, &HeaderMap) -> Option<IpAddr> 
 
 struct Limits {
     ip: Limiter<IpKey>,
+    ip_unauthenticated: Limiter<IpKey>,
+    lookup_reserve: Limiter<IpKey>,
+    signed_reserve: Limiter<IpKey>,
+    slots: lookup::Slots,
+    accepted: lookup::Accepted,
     client: Limiter<(Holder, Option<ClientId>)>,
     account: Limiter<AccountId>,
     client_ip: ClientIp,
@@ -337,6 +426,7 @@ impl std::fmt::Debug for RateLimits {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RateLimits")
             .field("ip", &self.0.ip.quota)
+            .field("ip_unauthenticated", &self.0.ip_unauthenticated.quota)
             .field("client", &self.0.client.quota)
             .field("account", &self.0.account.quota)
             .finish_non_exhaustive()
@@ -348,10 +438,44 @@ impl RateLimits {
     pub fn new(config: &RateLimitConfig, client_ip: ClientIp) -> Self {
         Self(Arc::new(Limits {
             ip: Limiter::new("ip", config.ip, MAX_KEYS),
+            ip_unauthenticated: Limiter::new(
+                "ip_unauthenticated",
+                config.ip_unauthenticated,
+                MAX_KEYS,
+            ),
+            lookup_reserve: Limiter::new("lookup_reserve", LOOKUP_RESERVE, MAX_KEYS),
+            signed_reserve: Limiter::new("signed_reserve", LOOKUP_RESERVE, MAX_KEYS),
+            slots: lookup::Slots::default(),
+            accepted: lookup::Accepted::new(),
             client: Limiter::new("client", config.client, MAX_KEYS),
             account: Limiter::new("account", config.account, MAX_KEYS),
             client_ip,
         }))
+    }
+}
+
+/// The limit on one IP's requests without a valid credential. The per-IP layer puts it
+/// into the request; whoever authenticates the request charges it.
+#[derive(Clone)]
+pub(crate) struct Unauthenticated {
+    limits: RateLimits,
+    ip: IpKey,
+}
+
+impl Unauthenticated {
+    /// Counts one anonymous request or one refused signature.
+    ///
+    /// # Errors
+    ///
+    /// The `429` when the address has none left.
+    pub(crate) fn take(&self) -> Result<(), Response> {
+        let limiter = &self.limits.0.ip_unauthenticated;
+        let decision = limiter.acquire(&self.ip, Instant::now());
+        if decision.allowed {
+            Ok(())
+        } else {
+            Err(limited(decision.retry_after, limiter.items(&decision)))
+        }
     }
 }
 
@@ -360,12 +484,62 @@ pub(crate) fn with_ip_limit(routes: Router, limits: RateLimits) -> Router {
     routes.layer(middleware::from_fn_with_state(limits, limit_ip))
 }
 
-/// Puts only the per-IP limit around `routes`, before any credential work.
+/// Puts only the per-IP limits around `routes`, which authenticate bearer tokens with
+/// `verifier` themselves and answer `401` when they refuse one.
 ///
 /// The MCP endpoint mounts outside the route table (mcp-host design D2), so it asks for
-/// the same first gate the gateway applies to every other public request.
-pub fn ip_limited(routes: Router, limits: RateLimits) -> Router {
-    with_ip_limit(routes, limits)
+/// the same first gates the gateway applies to every other public request.
+pub fn ip_limited(routes: Router, limits: RateLimits, verifier: Arc<dyn TokenVerifier>) -> Router {
+    with_ip_limit(
+        routes.layer(middleware::from_fn_with_state(verifier, limit_refused)),
+        limits,
+    )
+}
+
+/// [`Unauthenticated`] for routes that authenticate their requests themselves.
+async fn limit_refused(
+    State(verifier): State<Arc<dyn TokenVerifier>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let Some(unauthenticated) = request.extensions().get::<Unauthenticated>().cloned() else {
+        return rejection(Problem::core(CoreProblem::Internal));
+    };
+    let Some(token) = bearer(request.headers()) else {
+        return match unauthenticated.take() {
+            Ok(()) => next.run(request).await,
+            Err(limited) => limited,
+        };
+    };
+    let lookup = match unauthenticated.bearer(&*verifier, &token).await {
+        Ok(Bearer::Check(lookup)) => lookup,
+        Ok(Bearer::Expired) => return next.run(request).await,
+        Ok(Bearer::Forged) => {
+            return match unauthenticated.take() {
+                Ok(()) => next.run(request).await,
+                Err(limited) => limited,
+            };
+        }
+        Err(refused) => return refused,
+    };
+    if lookup.is_charged() {
+        // Checked by itself: the answer may take as long as a tool call, and its status
+        // does not tell whether the token or the tool failed.
+        return match settled_bearer(verifier, token, lookup).await {
+            Some(Ok(_)) => next.run(request).await,
+            // The routes word the refusal.
+            Some(Err(problem)) if problem.status() == StatusCode::UNAUTHORIZED => {
+                next.run(request).await
+            }
+            Some(Err(problem)) => rejection(problem),
+            None => rejection(Problem::core(CoreProblem::Internal)),
+        };
+    }
+    let response = next.run(request).await;
+    if response.status() == StatusCode::UNAUTHORIZED {
+        lookup.refused_bearer(&*verifier, &token).await;
+    }
+    response
 }
 
 /// Puts the per-principal limits around `routes`; the authentication layer must wrap
@@ -374,14 +548,19 @@ pub(crate) fn with_principal_limit(routes: Router, limits: RateLimits) -> Router
     routes.layer(middleware::from_fn_with_state(limits, limit_principal))
 }
 
-async fn limit_ip(State(limits): State<RateLimits>, request: Request, next: Next) -> Response {
+async fn limit_ip(State(limits): State<RateLimits>, mut request: Request, next: Next) -> Response {
     let Some(ip) = (limits.0.client_ip)(request.extensions(), request.headers()) else {
         return rejection(Problem::core(CoreProblem::Internal));
     };
-    let decision = limits.0.ip.acquire(&IpKey::from(ip), Instant::now());
+    let ip = IpKey::from(ip);
+    let decision = limits.0.ip.acquire(&ip, Instant::now());
     if !decision.allowed {
         return limited(decision.retry_after, limits.0.ip.items(&decision));
     }
+    request.extensions_mut().insert(Unauthenticated {
+        limits: limits.clone(),
+        ip,
+    });
     let mut response = next.run(request).await;
     annotate(response.headers_mut(), limits.0.ip.items(&decision));
     response
@@ -457,15 +636,15 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use axum::routing::get;
-    use http::{Method, StatusCode};
+    use http::Method;
     use stube_identity::authn::ip::{ClientIpConfig, ForwardedHeader};
     use stube_sdk::openapi::openapi::path::Operation;
-    use stube_sdk::{HouseholdId, Id, Jti, PrincipalKind, RouteSpec};
+    use stube_sdk::{HouseholdId, Id, Jti, PrincipalKind, ProtocolSpec, RouteMeta, RouteSpec};
 
     use super::*;
     use crate::testing::{
-        FakeAppPasswordVerifier, FakeVerifier, TestModule, contributions, ctx, limits_with,
-        send_from,
+        FakeAppPasswordVerifier, FakeVerifier, FakeWebSessions, TestModule, contributions, ctx,
+        limits_with, send_from,
     };
     use crate::{RouteTable, Verifiers};
 
@@ -484,13 +663,17 @@ mod tests {
     }
 
     fn app(tokens: FakeVerifier, limits: &RateLimits) -> Router {
+        app_of(files(), tokens, limits)
+    }
+
+    fn app_of(module: TestModule, tokens: FakeVerifier, limits: &RateLimits) -> Router {
         let verifiers = Verifiers::builder()
             .token(Arc::new(tokens))
             .app_password(Arc::new(FakeAppPasswordVerifier::default()))
             .build()
             .unwrap();
         crate::with_error_rendering(
-            RouteTable::build(&contributions(vec![files()]).unwrap())
+            RouteTable::build(&contributions(vec![module]).unwrap())
                 .unwrap()
                 .router(
                     &ctx,
@@ -508,6 +691,7 @@ mod tests {
         let burst = |n| Quota::new(one, NonZeroU32::new(n).unwrap());
         RateLimitConfig {
             ip: burst(ip),
+            ip_unauthenticated: burst(1000),
             client: burst(client),
             account: burst(account),
         }
@@ -545,12 +729,12 @@ mod tests {
             &limits_with(config(3, 1000, 1000)),
         );
         for _ in 0..3 {
-            let (status, headers, _) = get_items(&app, PEER, "garbage").await;
+            let (status, headers, _) = get_items(&app, PEER, "pat-garbage").await;
             assert_eq!(status, StatusCode::UNAUTHORIZED);
             assert!(headers.contains_key(RATELIMIT_POLICY), "{headers:?}");
         }
         for _ in 0..5 {
-            let (status, headers, body) = get_items(&app, PEER, "garbage").await;
+            let (status, headers, body) = get_items(&app, PEER, "pat-garbage").await;
             assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
             assert!(body.contains("urn:stube:problem:rate-limited"), "{body}");
             assert!(headers.contains_key(RETRY_AFTER), "{headers:?}");
@@ -744,6 +928,817 @@ mod tests {
             StatusCode::TOO_MANY_REQUESTS
         );
         assert_eq!(get_items(&app, PEER, "two").await.0, StatusCode::OK);
+    }
+
+    /// Limits where only `ip_unauthenticated`, with a burst of `burst`, can refuse.
+    fn unauthenticated(burst: u32) -> RateLimits {
+        limits_with(RateLimitConfig {
+            ip_unauthenticated: Quota::new(NonZeroU32::MIN, NonZeroU32::new(burst).unwrap()),
+            ..config(100_000, 100_000, 100_000)
+        })
+    }
+
+    /// `files` with a protocol route, behind a web session, an app password and
+    /// every kind of bearer token.
+    fn web_app(limits: &RateLimits, calls: &Arc<AtomicUsize>) -> Router {
+        let scopes = || ["files:read"].into_iter().collect();
+        let link = Principal::mint_link(
+            "stube:core:link:0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b10"
+                .parse()
+                .unwrap(),
+            HouseholdId::new(),
+            Jti::new("link"),
+            scopes(),
+        );
+        let who = || member(Id::new(), HouseholdId::new(), "app");
+        let sessions = FakeWebSessions::default().session("s1", "web", "csrf-1");
+        let verifiers = Verifiers::builder()
+            .token(Arc::new(
+                FakeVerifier::default()
+                    .accept("good", who())
+                    .accept("web", who())
+                    .accept("pat-good", who())
+                    .accept("link", link)
+                    .fail("down", Problem::core(CoreProblem::Internal))
+                    .counting(Arc::clone(calls)),
+            ))
+            .app_password(Arc::new(FakeAppPasswordVerifier::default().accept(
+                "alice",
+                "pw",
+                who(),
+            )))
+            .web_session(Arc::new(sessions), "https://home.example")
+            .build()
+            .unwrap();
+        let module = TestModule::new("files", |c| {
+            c.add(RouteSpec::new(
+                1,
+                Method::GET,
+                "/items",
+                get(|| async { "items" }),
+                Operation::new(),
+            ))
+            .add(
+                ProtocolSpec::new("/dav/files/{*path}", get(|| async { "dav" }))
+                    .with_meta(RouteMeta::protocol()),
+            );
+        });
+        crate::with_error_rendering(
+            RouteTable::build(&contributions(vec![module]).unwrap())
+                .unwrap()
+                .router(
+                    &ctx,
+                    &verifiers,
+                    &crate::testing::binding(),
+                    limits,
+                    &crate::testing::idempotency(),
+                ),
+        )
+    }
+
+    const REST: &str = "/api/files/v1/items";
+    const DAV: &str = "/dav/files/a";
+    const VALID_COOKIE: (&str, &str) = ("cookie", "__Host-stube_web=s1");
+    const BAD_COOKIE: (&str, &str) = ("cookie", "__Host-stube_web=gone");
+    /// `alice:pw` and `alice:no`.
+    const VALID_PASSWORD: (&str, &str) = ("authorization", "Basic YWxpY2U6cHc=");
+    const BAD_PASSWORD: (&str, &str) = ("authorization", "Basic YWxpY2U6bm8=");
+
+    async fn status(app: &Router, path: &str, header: Option<(&str, &str)>) -> StatusCode {
+        let headers: Vec<_> = header.into_iter().collect();
+        send_from(app.clone(), PEER, "GET", path, &headers).await.0
+    }
+
+    #[tokio::test]
+    async fn forged_tokens_do_not_lock_out_valid_signed_ones() {
+        let app = web_app(&unauthenticated(3), &Arc::default());
+        for _ in 0..3 {
+            let (status, _, _) = get_items(&app, PEER, "forged").await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED);
+        }
+        let (refused, headers, _) = get_items(&app, PEER, "forged").await;
+        assert_eq!(refused, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(
+            headers[RATELIMIT_POLICY],
+            "\"ip_unauthenticated\";q=3;w=180"
+        );
+        assert_eq!(headers[RETRY_AFTER], "60");
+        for token in ["good", "link"] {
+            assert_eq!(get_items(&app, PEER, token).await.0, StatusCode::OK);
+        }
+        // Another address has its own budget.
+        let (other, _, _) = get_items(&app, "198.51.100.8:1", "forged").await;
+        assert_eq!(other, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn expired_tokens_cost_nothing() {
+        let app = web_app(&unauthenticated(1), &Arc::default());
+        for _ in 0..5 {
+            let (status, _, _) = get_items(&app, PEER, "expired").await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED);
+        }
+        assert_eq!(status(&app, REST, None).await, StatusCode::OK);
+        // The budget is spent: an expired token still learns that it must refresh.
+        assert_eq!(
+            status(&app, REST, None).await,
+            StatusCode::TOO_MANY_REQUESTS
+        );
+        let (status, _, _) = get_items(&app, PEER, "expired").await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn anonymous_and_unreadable_requests_are_counted() {
+        for (path, header, first) in [
+            (REST, None, StatusCode::OK),
+            (DAV, None, StatusCode::UNAUTHORIZED),
+            (
+                REST,
+                Some(("authorization", "Digest x")),
+                StatusCode::UNAUTHORIZED,
+            ),
+            (REST, Some(VALID_PASSWORD), StatusCode::UNAUTHORIZED),
+        ] {
+            let app = web_app(&unauthenticated(1), &Arc::default());
+            assert_eq!(status(&app, path, header).await, first, "{path} {header:?}");
+            assert_eq!(
+                status(&app, path, header).await,
+                StatusCode::TOO_MANY_REQUESTS,
+                "{path} {header:?}"
+            );
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn refused_credentials_never_lock_out_a_valid_one_beside_them() {
+        for (path, valid, bad) in [
+            (REST, VALID_COOKIE, BAD_COOKIE),
+            (
+                REST,
+                ("authorization", "Bearer pat-good"),
+                ("authorization", "Bearer pat-bad"),
+            ),
+            (DAV, VALID_PASSWORD, BAD_PASSWORD),
+        ] {
+            let app = web_app(&unauthenticated(1), &Arc::default());
+            for _ in 0..200 {
+                assert_eq!(status(&app, path, Some(valid)).await, StatusCode::OK);
+            }
+            // The valid ones cost nothing: the whole budget and reserve are left.
+            for _ in 0..=LOOKUP_RESERVE.burst.get() {
+                assert_eq!(
+                    status(&app, path, Some(bad)).await,
+                    StatusCode::UNAUTHORIZED
+                );
+            }
+            for _ in 0..200 {
+                assert_eq!(
+                    status(&app, path, Some(bad)).await,
+                    StatusCode::TOO_MANY_REQUESTS
+                );
+                assert_eq!(status(&app, path, Some(valid)).await, StatusCode::OK);
+            }
+            assert_eq!(get_items(&app, PEER, "good").await.0, StatusCode::OK);
+        }
+    }
+
+    /// A browser tab whose session ended keeps asking for thumbnails, at the defaults.
+    #[tokio::test(start_paused = true)]
+    async fn a_dead_cookie_does_not_disturb_a_valid_session_for_half_an_hour() {
+        let app = web_app(&limits_with(RateLimitConfig::default()), &Arc::default());
+        assert_eq!(status(&app, REST, Some(VALID_COOKIE)).await, StatusCode::OK);
+        for _ in 0..1000 {
+            status(&app, REST, Some(BAD_COOKIE)).await;
+        }
+        // Longer than an exemption lasts without use.
+        for _ in 0..1800 {
+            for _ in 0..6 {
+                status(&app, REST, Some(BAD_COOKIE)).await;
+            }
+            assert_eq!(status(&app, REST, Some(VALID_COOKIE)).await, StatusCode::OK);
+            tokio::time::advance(Duration::from_secs(1)).await;
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_accepted_credential_is_verified_every_time_and_loses_its_exemption() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let tokens = FakeVerifier::default()
+            .accept("pat-good", member(Id::new(), HouseholdId::new(), "app"))
+            .counting(Arc::clone(&calls));
+        let revoked = tokens.revoked();
+        let app = app(tokens, &unauthenticated(1));
+        for _ in 0..5 {
+            assert_eq!(get_items(&app, PEER, "pat-good").await.0, StatusCode::OK);
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 5);
+        revoked.lock().unwrap().insert("pat-good".to_owned());
+        for _ in 0..100 {
+            get_items(&app, PEER, "pat-good").await;
+        }
+        // Its first refusal used the budget, the others only the reserve.
+        assert_eq!(calls.load(Ordering::SeqCst), 5 + 1 + 60);
+    }
+
+    /// Whoever holds a revoked token that has not expired gets no more lookups with it than
+    /// with any other bad credential, and nobody else's tokens suffer.
+    #[tokio::test(start_paused = true)]
+    async fn revoked_signed_tokens_are_looked_up_within_the_budget_only() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let who = || member(Id::new(), HouseholdId::new(), "app");
+        let tokens = FakeVerifier::default()
+            .accept("good", who())
+            .accept("fresh", who())
+            .reject("revoked")
+            .counting(Arc::clone(&calls));
+        let app = app(tokens, &unauthenticated(1));
+        // Credentials anybody can make up use up what they can.
+        for _ in 0..100 {
+            get_items(&app, PEER, "forged").await;
+            get_items(&app, PEER, "pat-bad").await;
+        }
+        assert_eq!(get_items(&app, PEER, "good").await.0, StatusCode::OK);
+        assert_eq!(calls.swap(0, Ordering::SeqCst), 60 + 1);
+
+        let mut answers = Vec::new();
+        for _ in 0..100 {
+            answers.push(get_items(&app, PEER, "revoked").await.0);
+        }
+        assert!(answers[..60].iter().all(|a| *a == StatusCode::UNAUTHORIZED));
+        assert!(
+            answers[60..]
+                .iter()
+                .all(|a| *a == StatusCode::TOO_MANY_REQUESTS)
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 60);
+        assert_eq!(get_items(&app, PEER, "good").await.0, StatusCode::OK);
+        let elsewhere = get_items(&app, "198.51.100.8:1", "fresh").await.0;
+        assert_eq!(elsewhere, StatusCode::OK);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_token_that_expires_while_exempt_costs_nothing() {
+        let tokens = FakeVerifier::default()
+            .accept("aging-token", member(Id::new(), HouseholdId::new(), "app"));
+        let ended = tokens.revoked();
+        let app = app(tokens, &unauthenticated(1));
+        assert_eq!(get_items(&app, PEER, "aging-token").await.0, StatusCode::OK);
+        ended.lock().unwrap().insert("aging-token".to_owned());
+        for _ in 0..100 {
+            let answer = get_items(&app, PEER, "aging-token").await.0;
+            assert_eq!(answer, StatusCode::UNAUTHORIZED);
+        }
+        let forged = get_items(&app, PEER, "forged").await.0;
+        assert_eq!(forged, StatusCode::UNAUTHORIZED, "the budget is whole");
+    }
+
+    /// `count` requests with `token` at once.
+    async fn at_once(app: &Router, token: &'static str, count: usize) -> Vec<StatusCode> {
+        let requests: Vec<_> = (0..count)
+            .map(|_| {
+                let app = app.clone();
+                tokio::spawn(async move { get_items(&app, PEER, token).await.0 })
+            })
+            .collect();
+        let mut answers = Vec::with_capacity(count);
+        for request in requests {
+            answers.push(request.await.unwrap());
+        }
+        answers
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn parallel_refused_lookups_stay_within_the_budget() {
+        for delay in [Duration::ZERO, Duration::from_millis(500)] {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let tokens = FakeVerifier::default()
+                .slow(delay)
+                .counting(Arc::clone(&calls));
+            let limits = limits_with(RateLimitConfig::default());
+            let app = app(tokens, &limits);
+            for _ in 0..20 {
+                at_once(&app, "pat-bad", 200).await;
+            }
+            let calls = calls.load(Ordering::SeqCst);
+            // Both bursts, and what they regain in the time the requests took.
+            let regained = if delay.is_zero() { 0 } else { 6 * 40 };
+            assert!((60..=120 + regained).contains(&calls), "{delay:?}: {calls}");
+            assert_eq!(limits.0.slots.addresses(), 0);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_valid_credential_seen_first_in_many_parallel_requests_is_served() {
+        let tokens = FakeVerifier::default()
+            .accept("pat-good", member(Id::new(), HouseholdId::new(), "app"))
+            .slow(Duration::from_millis(500));
+        let app = app(tokens, &unauthenticated(60));
+        let answers = at_once(&app, "pat-good", 500).await;
+        assert!(answers.iter().all(|status| *status == StatusCode::OK));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn lookups_that_time_out_stay_charged_and_given_up_ones_keep_their_turn() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let tokens = FakeVerifier::default()
+            .slow(Duration::from_secs(3600))
+            .counting(Arc::clone(&calls));
+        let limits = unauthenticated(1);
+        let app = app(tokens, &limits);
+        assert_eq!(
+            get_items(&app, PEER, "pat-bad").await.0,
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+        let forged = get_items(&app, PEER, "forged").await.0;
+        assert_eq!(forged, StatusCode::TOO_MANY_REQUESTS, "it cost the budget");
+        for _ in 0..100 {
+            let given_up = get_items(&app, PEER, "pat-bad");
+            let _ = tokio::time::timeout(Duration::from_millis(1), given_up).await;
+        }
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1 + lookup::LOOKUPS_IN_FLIGHT,
+            "checks run on, so hanging up makes no room for more"
+        );
+        tokio::time::sleep(Duration::from_secs(11)).await;
+        assert_eq!(limits.0.slots.addresses(), 0);
+    }
+
+    /// Whoever hangs up early must not use up what other people's new tokens need.
+    #[tokio::test(start_paused = true)]
+    async fn a_valid_credential_costs_nothing_when_its_request_is_given_up() {
+        for token in ["good", "pat-good", "link"] {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let link = Principal::mint_link(
+                "stube:core:link:0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b10"
+                    .parse()
+                    .unwrap(),
+                HouseholdId::new(),
+                Jti::new("link"),
+                ["files:read"].into_iter().collect(),
+            );
+            let who = || member(Id::new(), HouseholdId::new(), "app");
+            let tokens = FakeVerifier::default()
+                .accept("good", who())
+                .accept("pat-good", who())
+                .accept("link", link)
+                .slow(Duration::from_millis(5))
+                .counting(Arc::clone(&calls));
+            let limits = unauthenticated(1);
+            let app = app(tokens, &limits);
+            for _ in 0..200 {
+                let given_up = get_items(&app, PEER, token);
+                let _ = tokio::time::timeout(Duration::from_millis(1), given_up).await;
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert!(calls.load(Ordering::SeqCst) >= 200, "{token}");
+            let forged = get_items(&app, PEER, "forged").await.0;
+            assert_eq!(forged, StatusCode::UNAUTHORIZED, "{token}: budget is whole");
+            assert_eq!(get_items(&app, PEER, token).await.0, StatusCode::OK);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn repeated_outages_count_for_credentials_not_accepted_lately() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let tokens = FakeVerifier::default()
+            .fail("down", Problem::core(CoreProblem::Internal))
+            .counting(Arc::clone(&calls));
+        let app = app(tokens, &unauthenticated(1));
+        for n in 0..100 {
+            let expected = if n < 61 {
+                StatusCode::INTERNAL_SERVER_ERROR
+            } else {
+                StatusCode::TOO_MANY_REQUESTS
+            };
+            let answer = get_items(&app, PEER, "down").await.0;
+            assert_eq!(answer, expected, "request {n}");
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 61);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_token_revoked_during_parallel_use_loses_its_exemption() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let tokens = FakeVerifier::default()
+            .accept("good", member(Id::new(), HouseholdId::new(), "app"))
+            .slow(Duration::from_millis(5))
+            .counting(Arc::clone(&calls));
+        let revoked = tokens.revoked();
+        let limits = unauthenticated(1);
+        let app = app(tokens, &limits);
+        assert!(at_once(&app, "good", 50).await.contains(&StatusCode::OK));
+        let used = {
+            let app = app.clone();
+            tokio::spawn(async move { at_once(&app, "good", 50).await })
+        };
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        revoked.lock().unwrap().insert("good".to_owned());
+        let refused = at_once(&app, "good", 50).await;
+        assert!(refused.iter().all(|a| *a == StatusCode::UNAUTHORIZED));
+        // These were verified before the token was revoked.
+        assert!(used.await.unwrap().iter().all(|a| *a == StatusCode::OK));
+
+        assert_eq!(limits.0.accepted.held(), 0);
+        calls.store(0, Ordering::SeqCst);
+        for _ in 0..20 {
+            at_once(&app, "good", 50).await;
+        }
+        assert!(calls.load(Ordering::SeqCst) <= 61);
+    }
+
+    #[tokio::test]
+    async fn share_link_tokens_are_not_remembered() {
+        let limits = unauthenticated(1);
+        let app = web_app(&limits, &Arc::default());
+        for _ in 0..100 {
+            assert_eq!(get_items(&app, PEER, "link").await.0, StatusCode::OK);
+        }
+        assert_eq!(limits.0.accepted.held(), 0);
+        assert_eq!(get_items(&app, PEER, "good").await.0, StatusCode::OK);
+        assert_eq!(limits.0.accepted.held(), 1);
+    }
+
+    /// Identity throttles wrong app passwords only.
+    #[tokio::test]
+    async fn an_app_password_refused_with_429_loses_its_exemption() {
+        struct Throttled(Principal, std::sync::atomic::AtomicBool);
+        impl stube_sdk::AppPasswordVerifier for Throttled {
+            fn verify<'a>(
+                &'a self,
+                _: &'a str,
+                _: &'a str,
+            ) -> stube_sdk::BoxFuture<'a, Result<Principal, Problem>> {
+                let throttled = self.1.swap(true, Ordering::SeqCst);
+                let answer = if throttled {
+                    let wait = HeaderValue::from_static("900");
+                    Err(Problem::core(CoreProblem::RateLimited).with_header(RETRY_AFTER, wait))
+                } else {
+                    Ok(self.0.clone())
+                };
+                Box::pin(std::future::ready(answer))
+            }
+        }
+        let limits = unauthenticated(1);
+        let who = member(Id::new(), HouseholdId::new(), "app");
+        let verifiers = Verifiers::builder()
+            .token(Arc::new(FakeVerifier::default()))
+            .app_password(Arc::new(Throttled(who, false.into())))
+            .build()
+            .unwrap();
+        let module = TestModule::new("files", |c| {
+            c.add(
+                ProtocolSpec::new("/dav/files/{*path}", get(|| async { "dav" }))
+                    .with_meta(RouteMeta::protocol()),
+            );
+        });
+        let app = RouteTable::build(&contributions(vec![module]).unwrap())
+            .unwrap()
+            .router(
+                &ctx,
+                &verifiers,
+                &crate::testing::binding(),
+                &limits,
+                &crate::testing::idempotency(),
+            );
+        assert_eq!(
+            status(&app, DAV, Some(VALID_PASSWORD)).await,
+            StatusCode::OK
+        );
+        for _ in 0..3 {
+            let (status, headers, _) =
+                send_from(app.clone(), PEER, "GET", DAV, &[VALID_PASSWORD]).await;
+            assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+            assert_eq!(headers[RETRY_AFTER], "900");
+            assert_eq!(limits.0.accepted.held(), 0);
+        }
+    }
+
+    /// A tool call may take long; calls beside it must not wait for its turn.
+    #[tokio::test(start_paused = true)]
+    async fn long_answers_of_self_authenticating_routes_hold_no_turn() {
+        let slow = get(|| async {
+            tokio::time::sleep(Duration::from_secs(25)).await;
+            "mcp"
+        });
+        let mut tokens = FakeVerifier::default();
+        for n in 0..40 {
+            let token = format!("agent-{n}");
+            tokens = tokens.accept(&token, member(Id::new(), HouseholdId::new(), "agent"));
+        }
+        let routes = Router::new().route("/mcp", slow);
+        let app = ip_limited(routes, unauthenticated(60), Arc::new(tokens));
+        let calls: Vec<_> = (0..40)
+            .map(|n| {
+                let app = app.clone();
+                let bearer = format!("Bearer agent-{n}");
+                tokio::spawn(
+                    async move { status(&app, "/mcp", Some(("authorization", &bearer))).await },
+                )
+            })
+            .collect();
+        for call in calls {
+            assert_eq!(call.await.unwrap(), StatusCode::OK);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_valid_credential_does_not_lift_the_limit_of_a_route_counted_per_address() {
+        let module = || {
+            TestModule::new("files", |c| {
+                c.add(
+                    RouteSpec::new(
+                        1,
+                        Method::GET,
+                        "/items",
+                        get(|| async { "items" }),
+                        Operation::new(),
+                    )
+                    .with_meta(RouteMeta::rest(&Method::GET).counted_per_address()),
+                );
+            })
+        };
+        let tokens = || {
+            FakeVerifier::default()
+                .accept("good", member(Id::new(), HouseholdId::new(), "app"))
+                .accept("pat-good", member(Id::new(), HouseholdId::new(), "app"))
+        };
+        for token in ["good", "pat-good"] {
+            let app = app_of(module(), tokens(), &unauthenticated(3));
+            for _ in 0..3 {
+                assert_eq!(get_items(&app, PEER, token).await.0, StatusCode::OK);
+            }
+            assert_eq!(
+                get_items(&app, PEER, token).await.0,
+                StatusCode::TOO_MANY_REQUESTS
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn requests_without_the_scope_count_for_their_principal() {
+        let stranger = Principal::mint(
+            PrincipalKind::User,
+            Jti::new("t"),
+            ["calendar:read"].into_iter().collect(),
+        )
+        .with_account_id(Id::new())
+        .with_household_id(HouseholdId::new());
+        let app = app(
+            FakeVerifier::default().accept("a", stranger),
+            &limits_with(config(1000, 2, 1000)),
+        );
+        for expected in [
+            StatusCode::FORBIDDEN,
+            StatusCode::FORBIDDEN,
+            StatusCode::TOO_MANY_REQUESTS,
+        ] {
+            assert_eq!(get_items(&app, PEER, "a").await.0, expected);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn no_lookup_is_made_once_both_budgets_are_spent() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let app = web_app(&unauthenticated(1), &calls);
+        for _ in 0..100 {
+            get_items(&app, PEER, "pat-bad").await;
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 61);
+    }
+
+    /// The defaults let four people behind one address each load 1,000 thumbnails as
+    /// fast as the network allows, by token or web session.
+    #[tokio::test(start_paused = true)]
+    async fn four_people_scroll_a_thousand_photos_each_at_one_address() {
+        let household = HouseholdId::new();
+        let mut tokens = FakeVerifier::default();
+        let mut sessions = FakeWebSessions::default();
+        for n in 0..4 {
+            let person = format!("person-{n}");
+            tokens = tokens.accept(&person, member(Id::new(), household, "stube-app"));
+            sessions = sessions.session(&person, &person, "csrf");
+        }
+        let verifiers = Verifiers::builder()
+            .token(Arc::new(tokens))
+            .app_password(Arc::new(FakeAppPasswordVerifier::default()))
+            .web_session(Arc::new(sessions), "https://home.example")
+            .build()
+            .unwrap();
+        for web in [false, true] {
+            let app = RouteTable::build(&contributions(vec![files()]).unwrap())
+                .unwrap()
+                .router(
+                    &ctx,
+                    &verifiers,
+                    &crate::testing::binding(),
+                    &limits_with(RateLimitConfig::default()),
+                    &crate::testing::idempotency(),
+                );
+            for photo in 0..1000 {
+                for n in 0..4 {
+                    let header = if web {
+                        ("cookie", format!("__Host-stube_web=person-{n}"))
+                    } else {
+                        ("authorization", format!("Bearer person-{n}"))
+                    };
+                    let header = Some((header.0, header.1.as_str()));
+                    let answer = status(&app, REST, header).await;
+                    assert_eq!(answer, StatusCode::OK, "photo {photo} of person {n}");
+                }
+            }
+        }
+    }
+
+    /// How many requests get 429 of one phone pair and of a scrolling person, all at one
+    /// address, in one minute. The phones are signed in to one account and send
+    /// `per_second` requests each; the other person loads 1,000 thumbnails in the first
+    /// five seconds.
+    async fn backup_beside_scrolling(per_second: u64) -> (u32, u32) {
+        let household = HouseholdId::new();
+        let tokens = FakeVerifier::default()
+            .accept("phones", member(Id::new(), household, "stube-app"))
+            .accept("scroller", member(Id::new(), household, "stube-app"));
+        let verifiers = Verifiers::builder()
+            .token(Arc::new(tokens))
+            .app_password(Arc::new(FakeAppPasswordVerifier::default()))
+            .build()
+            .unwrap();
+        let app = RouteTable::build(&contributions(vec![files()]).unwrap())
+            .unwrap()
+            .router(
+                &ctx,
+                &verifiers,
+                &crate::testing::binding(),
+                &limits_with(RateLimitConfig::default()),
+                &crate::testing::idempotency(),
+            );
+        let refused = async |token: &str| {
+            let header = format!("Bearer {token}");
+            let answer = status(&app, REST, Some(("authorization", &header))).await;
+            u32::from(answer != StatusCode::OK)
+        };
+        let (mut phones, mut scroller) = (0, 0);
+        for ms in (0..60_000_u64).step_by(5) {
+            if ms % (1000 / per_second) == 0 {
+                phones += refused("phones").await + refused("phones").await;
+            }
+            if ms < 5000 {
+                scroller += refused("scroller").await;
+            }
+            tokio::time::advance(Duration::from_millis(5)).await;
+        }
+        (phones, scroller)
+    }
+
+    /// Two phones of one person back up photos the server already has, while somebody else
+    /// scrolls. 40 requests a second is a phone that handles two photos at once, each in
+    /// 100 ms with two requests.
+    #[tokio::test(start_paused = true)]
+    async fn two_phones_back_up_while_another_person_scrolls_at_one_address() {
+        let refused = backup_beside_scrolling(40).await;
+        assert_eq!(refused, (0, 0));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn self_authenticating_routes_share_the_unauthenticated_limit() {
+        async fn guard(request: Request, next: Next) -> Response {
+            match bearer(request.headers()).as_deref() {
+                Some("good") => next.run(request).await,
+                _ => rejection(Problem::core(CoreProblem::Unauthenticated)),
+            }
+        }
+        let app = |limits| {
+            let routes = Router::new()
+                .route("/mcp", get(|| async { "mcp" }))
+                .layer(middleware::from_fn(guard));
+            let tokens = FakeVerifier::default()
+                .accept("good", member(Id::new(), HouseholdId::new(), "app"))
+                .reject("revoked");
+            ip_limited(routes, limits, Arc::new(tokens))
+        };
+        let bearer = |token| Some(("authorization", token));
+        let revoked = app(unauthenticated(1));
+        for n in 0..100 {
+            let expected = if n < 61 {
+                StatusCode::UNAUTHORIZED
+            } else {
+                StatusCode::TOO_MANY_REQUESTS
+            };
+            let answer = status(&revoked, "/mcp", bearer("Bearer revoked")).await;
+            assert_eq!(answer, expected, "request {n}");
+        }
+        for refused in [None, bearer("Bearer forged")] {
+            let app = app(unauthenticated(1));
+            assert_eq!(
+                status(&app, "/mcp", bearer("Bearer expired")).await,
+                StatusCode::UNAUTHORIZED
+            );
+            assert_eq!(
+                status(&app, "/mcp", refused).await,
+                StatusCode::UNAUTHORIZED
+            );
+            assert_eq!(
+                status(&app, "/mcp", refused).await,
+                StatusCode::TOO_MANY_REQUESTS
+            );
+            assert_eq!(
+                status(&app, "/mcp", bearer("Bearer good")).await,
+                StatusCode::OK
+            );
+        }
+    }
+
+    /// Which of the limits.
+    type Pick = fn(&Limits) -> &Limiter<IpKey>;
+
+    /// One address whose checks are charged to the main budget, and one whose checks are
+    /// charged to the reserve; both limits take one request per second.
+    fn budgets() -> [(Unauthenticated, Pick); 2] {
+        let of = |quota| Unauthenticated {
+            limits: limits_with(RateLimitConfig {
+                ip_unauthenticated: quota,
+                ..config(100_000, 100_000, 100_000)
+            }),
+            ip: IpKey::V4(1),
+        };
+        let spent = of(quota(1, 1));
+        spent.take().unwrap();
+        [
+            (of(quota(60, 60)), |limits| &limits.ip_unauthenticated),
+            (spent, |limits| &limits.lookup_reserve),
+        ]
+    }
+
+    /// How long `limiter` needs to drain what `address` still owes.
+    fn owed(address: &Unauthenticated, limiter: Pick) -> Duration {
+        let now = Instant::now();
+        let buckets = limiter(&address.limits.0).buckets.lock().unwrap();
+        buckets.tat(&address.ip, now).saturating_duration_since(now)
+    }
+
+    async fn check(address: &Unauthenticated, credential: &str) -> Lookup {
+        address.lookup("cookie", credential).await.unwrap()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_accepted_check_leaves_a_later_charge_alone() {
+        let who = member(Id::new(), HouseholdId::new(), "app");
+        for (address, limiter) in budgets() {
+            let slow = check(&address, "slow").await;
+            tokio::time::advance(Duration::from_millis(1500)).await;
+            let _later = check(&address, "later").await;
+            slow.accepted(&who);
+            assert_eq!(owed(&address, limiter), Duration::from_secs(1));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_half_drained_charge_gives_back_its_other_half() {
+        let who = member(Id::new(), HouseholdId::new(), "app");
+        for (address, limiter) in budgets() {
+            let half = check(&address, "half").await;
+            tokio::time::advance(Duration::from_millis(500)).await;
+            let _later = check(&address, "later").await;
+            half.accepted(&who);
+            assert_eq!(owed(&address, limiter), Duration::from_secs(1));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_refund_moves_the_open_charges_behind_it() {
+        let who = member(Id::new(), HouseholdId::new(), "app");
+        for (address, limiter) in budgets() {
+            let first = check(&address, "first").await;
+            let second = check(&address, "second").await;
+            first.accepted(&who);
+            // The second charge drains in the first one's place, before the third is made.
+            tokio::time::advance(Duration::from_millis(1500)).await;
+            let _third = check(&address, "third").await;
+            second.accepted(&who);
+            assert_eq!(owed(&address, limiter), Duration::from_secs(1));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn overlapping_accepted_checks_give_back_exactly_their_own_charges() {
+        let who = member(Id::new(), HouseholdId::new(), "app");
+        for (address, limiter) in budgets() {
+            let mut open = Vec::new();
+            for n in 0..lookup::LOOKUPS_IN_FLIGHT {
+                open.push(check(&address, &n.to_string()).await);
+            }
+            open.remove(3).refused();
+            // Last, first, last, ...: no order may matter.
+            while let Some(last) = open.pop() {
+                last.accepted(&who);
+                if !open.is_empty() {
+                    open.remove(0).accepted(&who);
+                }
+            }
+            assert_eq!(owed(&address, limiter), Duration::from_secs(1));
+        }
     }
 
     #[test]

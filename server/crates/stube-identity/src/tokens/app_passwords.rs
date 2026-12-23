@@ -1,8 +1,7 @@
 //! App passwords (design.md §4): opaque `stube_app_` values used as the HTTP Basic
 //! password on protocol routes under `/dav/`, never as bearer tokens. They are bound
 //! to one household, carry module scopes only, and are looked up by hash; failed
-//! lookups count in their own throttle buckets, so the `login:` limits never block a
-//! valid app password.
+//! lookups count in their own throttle bucket, and no throttle blocks a valid one.
 
 use std::fmt;
 use std::sync::Arc;
@@ -237,22 +236,40 @@ impl AppPasswords {
 
     /// The principal `username` and `password` authenticate, or why not.
     ///
+    /// Wrong input is counted for the username only after the lookup, so that whoever
+    /// knows a username cannot keep its owner's devices out. A value has 256 random bits,
+    /// so looking up every guess does not help to find one.
+    ///
     /// # Errors
     ///
-    /// [`AppPasswordError::RateLimited`] before any lookup while the username has too
-    /// many failures, [`AppPasswordError::Unauthenticated`] for any wrong input, or
-    /// [`AppPasswordError::Db`].
+    /// [`AppPasswordError::Unauthenticated`] for any wrong input,
+    /// [`AppPasswordError::RateLimited`] instead once the username has too many of them,
+    /// or [`AppPasswordError::Db`].
     pub async fn authenticate(
         &self,
         username: &str,
         password: &str,
     ) -> Result<Principal, AppPasswordError> {
-        // A malformed value can never match, but still counts as a failure.
+        if let Some(principal) = self.valid(username, password).await? {
+            return Ok(principal);
+        }
+        let key = username_key(username);
+        let _counted = self
+            .throttle
+            .reserve(Bucket::AppPasswordUsername, &key, self.clock.now())
+            .await?;
+        Err(AppPasswordError::Unauthenticated)
+    }
+
+    /// The principal of `username`'s app password `password`, if it is valid now.
+    async fn valid(
+        &self,
+        username: &str,
+        password: &str,
+    ) -> Result<Option<Principal>, AppPasswordError> {
         let Some(token) = OpaqueToken::parse(OpaqueKind::AppPassword, password) else {
-            let _counted = self.reserve(username).await?;
-            return Err(AppPasswordError::Unauthenticated);
+            return Ok(None);
         };
-        let reserved = self.reserve(username).await?;
         let mut tx = self.db.instance_tx().await?;
         let row: Option<(Uuid, AccountId, HouseholdId, Vec<String>)> = sqlx::query_as(
             "SELECT id, account_id, household_id, scopes FROM core.app_passwords \
@@ -262,15 +279,15 @@ impl AppPasswords {
         .fetch_optional(tx.conn())
         .await?;
         let Some((id, account_id, household_id, scopes)) = row else {
-            return Err(AppPasswordError::Unauthenticated);
+            return Ok(None);
         };
         let Some(standing) = standing(&mut tx, account_id, Some(household_id)).await? else {
-            return Err(AppPasswordError::Unauthenticated);
+            return Ok(None);
         };
         // The Basic username must name the account the hash belongs to; unknown and
         // known names take the same path.
         if username_key(username) != standing.username() {
-            return Err(AppPasswordError::Unauthenticated);
+            return Ok(None);
         }
         sqlx::query("UPDATE core.app_passwords SET last_used_at = $2 WHERE id = $1")
             .bind(id)
@@ -278,7 +295,6 @@ impl AppPasswords {
             .execute(tx.conn())
             .await?;
         tx.commit().await?;
-        self.release(reserved).await;
         let scopes = for_role(scopes, standing.role);
         let mut principal = Principal::mint(
             PrincipalKind::User,
@@ -291,30 +307,7 @@ impl AppPasswords {
         if let Some(role) = standing.role {
             principal = principal.with_membership_role(role);
         }
-        Ok(principal)
-    }
-
-    /// Reserves one attempt of `username`'s failure bucket.
-    async fn reserve(
-        &self,
-        username: &str,
-    ) -> Result<crate::authn::throttle::Reservation, AppPasswordError> {
-        Ok(self
-            .throttle
-            .reserve(
-                Bucket::AppPasswordUsername,
-                &username_key(username),
-                self.clock.now(),
-            )
-            .await?)
-    }
-
-    /// Takes back a reservation whose attempt succeeded; a failure only leaves one
-    /// extra failure counted, so it is logged.
-    async fn release(&self, reservation: crate::authn::throttle::Reservation) {
-        if let Err(error) = self.throttle.release(reservation).await {
-            tracing::warn!(%error, "could not release an app password throttle reservation");
-        }
+        Ok(Some(principal))
     }
 }
 

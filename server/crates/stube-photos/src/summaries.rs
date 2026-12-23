@@ -4,11 +4,14 @@
 //! Photos contributes no object resolver, so no share link, activity entry or other surface
 //! can render an asset through this.
 
+use std::collections::HashSet;
+
+use stube_sdk::authz::Authz;
 use stube_sdk::db::sqlx;
 use stube_sdk::principal::PrincipalKind;
 use stube_sdk::scope::{Actor, HouseholdTx};
 use stube_sdk::search::SearchSummaries;
-use stube_sdk::{BoxFuture, GlobalId, ModuleCtx, ObjectSummary, Problem, TxScope};
+use stube_sdk::{BoxFuture, GlobalId, ModuleCtx, ObjectSummary, Principal, Problem, TxScope};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -28,11 +31,11 @@ impl SearchSummaries for AssetSummaries {
         ids: &'a [GlobalId],
     ) -> BoxFuture<'a, Result<Vec<ObjectSummary>, Problem>> {
         Box::pin(async move {
-            let Some(account) = account_of(scope) else {
+            let Some((principal, account)) = caller(scope) else {
                 return Ok(Vec::new());
             };
             let mut tx = ctx.begin(scope).await?;
-            let found = summaries_in(&mut tx, account, ids).await?;
+            let found = summaries_in(&mut tx, ctx.authz()?, principal, account, ids).await?;
             tx.commit().await?;
             Ok(found)
         })
@@ -41,11 +44,11 @@ impl SearchSummaries for AssetSummaries {
 
 /// The account a search hit renders for: a signed-in member, never a link or an actor
 /// without an account.
-fn account_of(scope: &TxScope) -> Option<Uuid> {
+fn caller(scope: &TxScope) -> Option<(&Principal, Uuid)> {
     match scope.actor() {
-        Actor::Principal(principal) if principal.kind() != PrincipalKind::Link => {
-            principal.account_id().map(|account| account.uuid())
-        }
+        Actor::Principal(principal) if principal.kind() != PrincipalKind::Link => principal
+            .account_id()
+            .map(|account| (principal.as_ref(), account.uuid())),
         _ => None,
     }
 }
@@ -60,23 +63,49 @@ struct SummaryRow {
     updated_at: OffsetDateTime,
 }
 
-/// Summaries of those `ids` that are eligible now and not hidden by `account`.
+/// Summaries of those `ids` that are eligible now. A photo of which `account` hid any copy
+/// has none, and neither has a copy whose older twin in the caller's library is found by the
+/// same text: that one is the hit, so nothing that only one copy matches is lost.
 async fn summaries_in(
     tx: &mut HouseholdTx,
+    authz: &dyn Authz,
+    principal: &Principal,
     account: Uuid,
     ids: &[GlobalId],
 ) -> Result<Vec<ObjectSummary>, Problem> {
     let ids: Vec<Uuid> = ids.iter().map(GlobalId::uuid).collect();
+    let copies = crate::copies::copies_of(tx, authz, principal, &ids).await?;
+    let every: Vec<Uuid> = copies.values().flatten().copied().collect();
+    let hidden: HashSet<Uuid> = sqlx::query_scalar(
+        "SELECT asset_id FROM m_photos.asset_account_state \
+          WHERE household_id = core.current_household() AND asset_id = ANY($1) \
+            AND account_id = $2 AND hidden",
+    )
+    .bind(&every)
+    .bind(account)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?
+    .into_iter()
+    .collect();
+    let texts = crate::search::texts(tx, &every).await?;
+    let shown: Vec<Uuid> = ids
+        .iter()
+        .copied()
+        .filter(|id| {
+            let copies = copies.get(id).map_or(&[][..], Vec::as_slice);
+            !copies.iter().any(|copy| hidden.contains(copy))
+                && !copies
+                    .iter()
+                    .any(|copy| copy < id && texts.get(copy) == texts.get(id))
+        })
+        .collect();
     let rows = sqlx::query_as::<_, SummaryRow>(sqlx::AssertSqlSafe(format!(
         "SELECT id, file_name, description, media_type, updated_at \
            FROM m_photos.assets \
-          WHERE household_id = core.current_household() AND id = ANY($1) AND {ELIGIBLE} \
-            AND NOT EXISTS (SELECT 1 FROM m_photos.asset_account_state s \
-                             WHERE s.household_id = assets.household_id \
-                               AND s.asset_id = assets.id AND s.account_id = $2 AND s.hidden)"
+          WHERE household_id = core.current_household() AND id = ANY($1) AND {ELIGIBLE}"
     )))
-    .bind(ids)
-    .bind(account)
+    .bind(shown)
     .fetch_all(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
@@ -95,21 +124,114 @@ fn summary(row: SummaryRow) -> Result<ObjectSummary, Problem> {
 
 #[cfg(test)]
 mod tests {
-    use stube_sdk::principal::{Jti, Scopes};
+    use std::sync::Arc;
+
+    use stube_authz::ModuleAuthz;
+    use stube_sdk::principal::{Jti, Role, Scopes};
     use stube_sdk::{AccountId, HouseholdId, Principal};
 
     use super::*;
+    use crate::http::tests::asset;
     use crate::search::tests::{New, READY, insert};
-    use crate::test_support::{begin, household, migrated};
+    use crate::test_support::{begin, engine, household, member, migrated};
 
     fn gid(id: Uuid) -> GlobalId {
         GlobalId::from_parts("photos", "asset", id).unwrap()
     }
 
+    /// A member of the transaction's household with `account`, holding nothing.
+    fn viewer(tx: &HouseholdTx, account: Uuid) -> Principal {
+        Principal::mint(PrincipalKind::User, Jti::new("t"), Scopes::default())
+            .with_account_id(AccountId::from_uuid(account).unwrap())
+            .with_household_id(tx.household())
+            .with_membership_role(Role::Member)
+    }
+
+    async fn found(tx: &mut HouseholdTx, who: &Principal, ids: &[GlobalId]) -> Vec<ObjectSummary> {
+        let authz = ModuleAuthz::new(Arc::new(engine()), "photos");
+        summaries_in(tx, &authz, who, who.account_id().unwrap().uuid(), ids)
+            .await
+            .unwrap()
+    }
+
     async fn summarize(tx: &mut HouseholdTx, account: Uuid, ids: &[Uuid]) -> Vec<Uuid> {
         let ids: Vec<GlobalId> = ids.iter().copied().map(gid).collect();
-        let found = summaries_in(tx, account, &ids).await.unwrap();
-        found.iter().map(|summary| summary.id.uuid()).collect()
+        let who = viewer(tx, account);
+        let found = found(tx, &who, &ids).await;
+        let mut found: Vec<Uuid> = found.iter().map(|summary| summary.id.uuid()).collect();
+        found.sort_unstable();
+        found
+    }
+
+    /// An asset of `owner` with the content `byte` repeated, named `name`.
+    async fn copy(tx: &mut HouseholdTx, owner: &Principal, byte: u8, name: &str) -> Uuid {
+        let id = asset(tx, owner, Uuid::now_v7(), "2026-07-12 10:00:00").await;
+        sqlx::query("UPDATE m_photos.assets SET content_blake3 = $2, file_name = $3 WHERE id = $1")
+            .bind(id)
+            .bind(vec![byte; 32])
+            .bind(name)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        id
+    }
+
+    /// What `who` finds among `ids`, ascending.
+    async fn hits(tx: &mut HouseholdTx, who: &Principal, ids: &[Uuid]) -> Vec<Uuid> {
+        summarize(tx, who.account_id().unwrap().uuid(), ids).await
+    }
+
+    #[tokio::test]
+    async fn a_twin_is_left_out() {
+        let db = migrated().await;
+        let home = household(db.db(), "home").await;
+        let alice = member(db.db(), home, "member").await;
+        let mut tx = begin(db.db(), home).await;
+        let first = copy(&mut tx, &alice, 1, "beach.jpg").await;
+        let second = copy(&mut tx, &alice, 1, "beach.jpg").await;
+
+        assert_eq!(hits(&mut tx, &alice, &[first, second]).await, [first]);
+        // A page holding only the newer copy drops it too: the older one has its own hit.
+        assert_eq!(hits(&mut tx, &alice, &[second]).await, Vec::<Uuid>::new());
+
+        hide(&mut tx, second, alice.account_id().unwrap().uuid()).await;
+        assert_eq!(
+            hits(&mut tx, &alice, &[first, second]).await,
+            Vec::<Uuid>::new(),
+            "hiding one copy hides the photo"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_differently_named_copy_stays() {
+        let db = migrated().await;
+        let home = household(db.db(), "home").await;
+        let alice = member(db.db(), home, "member").await;
+        let mut tx = begin(db.db(), home).await;
+        let first = copy(&mut tx, &alice, 1, "beach.jpg").await;
+        let renamed = copy(&mut tx, &alice, 1, "holiday.jpg").await;
+        let other = copy(&mut tx, &alice, 2, "beach.jpg").await;
+
+        let mut expected = vec![first, renamed, other];
+        expected.sort_unstable();
+        assert_eq!(
+            hits(&mut tx, &alice, &[first, renamed, other]).await,
+            expected
+        );
+    }
+
+    #[tokio::test]
+    async fn another_members_copy_changes_nothing() {
+        let db = migrated().await;
+        let home = household(db.db(), "home").await;
+        let alice = member(db.db(), home, "member").await;
+        let bob = member(db.db(), home, "member").await;
+        let mut tx = begin(db.db(), home).await;
+        let theirs = copy(&mut tx, &bob, 1, "beach.jpg").await;
+        let mine = copy(&mut tx, &alice, 1, "beach.jpg").await;
+        hide(&mut tx, theirs, alice.account_id().unwrap().uuid()).await;
+
+        assert_eq!(hits(&mut tx, &alice, &[mine]).await, [mine]);
     }
 
     async fn hide(tx: &mut HouseholdTx, asset: Uuid, account: Uuid) {
@@ -138,9 +260,8 @@ mod tests {
                 .await
                 .unwrap();
 
-        let found = summaries_in(&mut tx, Uuid::now_v7(), &[gid(id)])
-            .await
-            .unwrap();
+        let who = viewer(&tx, Uuid::now_v7());
+        let found = found(&mut tx, &who, &[gid(id)]).await;
 
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].id, gid(id));
@@ -249,9 +370,8 @@ mod tests {
         let id = Uuid::now_v7();
         insert(&mut tx, id, &READY).await;
 
-        let mut found = summaries_in(&mut tx, Uuid::now_v7(), &[gid(id)])
-            .await
-            .unwrap();
+        let who = viewer(&tx, Uuid::now_v7());
+        let mut found = found(&mut tx, &who, &[gid(id)]).await;
 
         // A random id and the time of writing can hold a canary's digits by chance.
         for summary in &mut found {
@@ -285,11 +405,15 @@ mod tests {
     fn link_principal_gets_no_summary() {
         let account = AccountId::new();
 
+        let rendered_for = |scope: &TxScope| caller(scope).map(|(_, account)| account);
         assert_eq!(
-            account_of(&scope(PrincipalKind::User, Some(account))),
+            rendered_for(&scope(PrincipalKind::User, Some(account))),
             Some(account.uuid())
         );
-        assert_eq!(account_of(&scope(PrincipalKind::Link, Some(account))), None);
-        assert_eq!(account_of(&scope(PrincipalKind::User, None)), None);
+        assert_eq!(
+            rendered_for(&scope(PrincipalKind::Link, Some(account))),
+            None
+        );
+        assert_eq!(rendered_for(&scope(PrincipalKind::User, None)), None);
     }
 }

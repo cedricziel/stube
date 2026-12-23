@@ -89,9 +89,9 @@ Outer layers wrap the whole router (run for every request, matched or not). Inne
  7 IpRateLimit                         per IP (/64 for IPv6) -> 429, before any credential work
  8 BodyLimit                           Content-Length check -> 413; else body wrapped with a counting limit
  9 Authenticate                        Bearer -> TokenVerifier; Basic -> AppPasswordVerifier (protocol routes only) -> 401
-10 RequireScope                        <owner>:read|write + extra_scopes -> 403
-11 HouseholdBinding                    household active, membership, module enabled for household -> 401 / 404
-12 PrincipalRateLimit                  per (account|link, client) and per-account aggregate -> 429
+10 PrincipalRateLimit                  per (account|link, client) and per-account aggregate -> 429, before any 403
+11 RequireScope                        <owner>:read|write + extra_scopes -> 403
+12 HouseholdBinding                    household active, membership, module enabled for household -> 401 / 404
 13 Idempotency                         household principals, RouteMeta.idempotency != None
 14 (Deprecation moved to 6a)
 15 Timeout                             RouteMeta.timeout (default 30 s) unless streaming -> 500 internal
@@ -130,13 +130,43 @@ FROM core.households h WHERE h.id = $1;
 
 ### 7. Rate limiting
 
-Keyed GCRA (a small in-crate implementation: a key's state is one arrival time), in memory, `[server.rate_limit]` (`ip`, `client`, `account`, each `{ per_minute, burst }`):
+Keyed GCRA (a small in-crate implementation: a key's state is one arrival time), in memory, `[server.rate_limit]` (`ip`, `ip_unauthenticated`, `client`, `account`, each `{ per_minute, burst }`):
 
-| Bucket             | Key                                | Default             |
-| ------------------ | ---------------------------------- | ------------------- |
-| ip (layer 7)       | IPv4 address; IPv6 /64             | 300/min, burst 60   |
-| client (layer 12)  | (account_id or link_id, client_id) | 600/min, burst 120  |
-| account (layer 12) | account_id                         | 1200/min, burst 240 |
+| Bucket                       | Key                                | Default                |
+| ---------------------------- | ---------------------------------- | ---------------------- |
+| ip (layer 7)                 | IPv4 address; IPv6 /64             | 12,000/min, burst 5000 |
+| ip_unauthenticated (layer 9) | IPv4 address; IPv6 /64             | 300/min, burst 60      |
+| client (layer 10)            | (account_id or link_id, client_id) | 6000/min, burst 2400   |
+| account (layer 10)           | account_id                         | 12,000/min, burst 4800 |
+
+`ip` is only a flood guard. Its size follows from use, not from what an attacker may try: a month of 1,000 photos is 1,000 thumbnail requests, and four people behind one home address may scroll at once. `client` and `account` follow from backup: two phones of one person share both, because the client is the app and not the device, and photos the server already has cost two quick requests each. A phone handles two photos at once; at 100 ms per photo that is 40 requests a second, and the limits leave room for 50 on each of two phones. Guessing is limited by `ip_unauthenticated`, which the authentication layer charges by outcome:
+
+| Request | Charged to `ip_unauthenticated` | When that bucket is empty |
+| --- | --- | --- |
+| no credential, or an unreadable one | yes, before it is served | 429 |
+| share-link redemption, whatever credential it carries | yes | 429 |
+| access token, forged or for another resource | yes, by its signature alone | 429, without a lookup |
+| access token, signed by this server but expired | no | 401, so the client refreshes |
+| any credential accepted lately, except a share-link token | no | verified and served |
+| access token this server signed, not seen lately, and every share-link token | before the lookup; refunded if valid | from a reserve of 60/min, burst 60, for signed tokens only; then 429 without a lookup |
+| personal access token, app password or web session, not seen lately | before the check; refunded if valid | from another reserve of 60/min, burst 60; then 429 without a lookup |
+| a check of the last two that fails on the server's side (5xx) or times out | yes | as above |
+| wrong app password that identity's own throttle answers with 429 | yes | the throttle's 429 is passed on |
+
+The signature of an access token is always checked, because that takes the cached keys and no database read. One request at a time reads the keys again after 60 s; the others use the old ones meanwhile, and so does everybody while the read fails. That ends 120 s after the last successful read, so a removed key verifies at most two minutes longer. After a failed read the next one waits a second. `TokenVerifier::check_signature` tells the gateway whether a bearer is forged, expired, signed or has no signature at all; the last is the default, so a verifier that does not implement it has all its tokens treated as costly. A signed token may still be revoked, which takes a lookup, as refusing the other credentials does. These lookups are handled in `ratelimit/lookup.rs`:
+
+- **Charged first, refunded if valid.** Charging after the refusal would forgive everything that is checked at the same moment, for as long as checks are slow. A check that fails on the server's side or times out keeps its charge, or an overloaded database would make the flood free. A check that counts runs in a task of its own and is settled there, so it keeps its turn and its charge until the end when the client hangs up, and a valid credential still gets its refund. Otherwise somebody with a public share link could hang up early again and again and use up what new access tokens at that address need. A refund gives back only what has not drained of the check's own charge, so a slow check takes nothing from the requests counted after it.
+- **At most eight checks at a time per address.** This keeps a flood from taking the database pool, and keeps a browser's first parallel requests from using up the budget before the first of them is refunded. Others wait up to a second.
+- **Accepted credentials are exempt** from the budget and the queue for 10 minutes after their last use. Up to 10,000 are held, as SHA-256 digests in memory. They are verified all the same, and a refusal ends the exemption. Share-link tokens are not held, because anybody can redeem a public link any number of times and push the others out. So a tab with a dead session cannot lock out the other sessions at its address.
+- **Signed tokens have their own reserve and turns.** An app gets a new access token every ten minutes, so it is regularly one the server has not seen. Cookies and tokens that anybody can make up cannot use up this reserve; only somebody who holds a revoked token of this server can, for as long as that has not expired.
+
+What remains: while a flood keeps both budgets of an address empty, a credential the server has not seen lately, such as a session that was just signed in, can get 429 until a check comes free. A signed-in app is affected only while somebody at its address floods with a revoked token that has not expired, for at most ten minutes per token.
+
+A route that accepts a secret in its body sets `RouteMeta::counted_per_address` (module contract 1.11). Share-link redemption does: each one may cost an Argon2 hash, and with a valid token attached it would otherwise count only for that token's client.
+
+The principal limit runs before the scope and household checks, because those read the database and a client could otherwise send any number of requests that end in 403. The MCP endpoint, which authenticates by itself, gets the two per-IP limits through `ip_limited`. That checks a token not accepted lately once by itself, because the answer may take as long as a tool call and its status does not tell whether the token or the tool failed. A check that fails on the server's side is a 500 there.
+
+Identity's sign-in throttles (identity §7) are separate and unchanged. Behind a reverse proxy missing from `[server] trusted_proxies`, every visitor has the proxy's address and shares both per-IP buckets: one visitor's failed requests can then refuse everybody's anonymous requests and credentials not seen lately. The setting must list the proxy's single address: a whole Docker network includes the bridge gateway, under which direct visitors can appear and then choose their address with `X-Forwarded-For`.
 
 Client IP: socket peer unless in `[server] trusted_proxies`, then the right-most untrusted hop of the forwarding header (`X-Forwarded-For`, or `Forwarded` per `identity.forwarded_header`); the server passes identity's `ClientIpConfig` so both count a client the same way. A principal with neither account nor link is not counted per principal. Responses carry `RateLimit-Policy` / `RateLimit` (draft-ietf-httpapi-ratelimit-headers); 429 adds `Retry-After`. Idle keys evicted every minute; the ip map is bounded at 100 000 keys (oldest evicted first).
 

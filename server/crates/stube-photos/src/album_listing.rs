@@ -62,7 +62,7 @@ pub(crate) async fn list_assets(
     page: &PageRequest,
     max_set: u32,
 ) -> Result<Page<PhotosTimelineBucketItem>, Problem> {
-    let (account, sort) = own_album(ctx, tx, principal, album, false).await?;
+    let (_, sort) = own_album(ctx, tx, principal, album, false).await?;
     let fingerprint = query_fingerprint(&serde_json::json!({ "album": album, "sort": sort }))?;
     let after: Option<ItemCursor> = page
         .cursor
@@ -75,6 +75,17 @@ pub(crate) async fn list_assets(
         })
         .transpose()?;
     let library = library_ids(tx, ctx.authz()?, principal, max_set).await?;
+    let listed = crate::copies::listed(tx, ctx.authz()?, principal, &library).await?;
+    let members: Vec<(Uuid, bool)> = sqlx::query_as(
+        "SELECT a.id, a.state = 'failed' FROM album_items i JOIN m_photos.assets a \
+           ON a.household_id = i.household_id AND a.id = i.asset_id \
+         WHERE i.album_id = $1 AND a.trashed_at IS NULL",
+    )
+    .bind(album)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let shown = listed.among(members);
     let limit = i64::from(page.limit());
     let (column, cast, direction, comparison) = match sort.as_str() {
         "taken_asc" => ("a.taken_local", "timestamp", "ASC", ">"),
@@ -83,28 +94,27 @@ pub(crate) async fn list_assets(
     };
     let statement = format!(
         "SELECT a.id, a.taken_local, a.width, a.height, a.kind, a.duration_ms, \
-           COALESCE(s.favourite, false) AS favourite, COALESCE(s.archived, false) AS archived, \
+           shown.favourite, shown.archived, \
            a.thumbhash, \
            COALESCE((SELECT LEFT(d.blob_hash, 12) FROM m_photos.derivatives d \
                      WHERE d.household_id = a.household_id AND d.asset_id = a.id \
                        AND d.variant = 'thumb' ORDER BY d.format LIMIT 1), a.revision::text) AS thumb_v, \
            {column}::text AS sort_key \
-         FROM album_items i JOIN m_photos.assets a \
-           ON a.household_id = i.household_id AND a.id = i.asset_id \
-         LEFT JOIN m_photos.asset_account_state s \
-           ON s.household_id = a.household_id AND s.asset_id = a.id AND s.account_id = $2 \
-         WHERE i.album_id = $3 AND a.id = ANY($1::uuid[]) AND a.trashed_at IS NULL AND NOT COALESCE(s.hidden, false) AND {withheld} \
+         FROM unnest($1::uuid[], $2::bool[], $7::bool[]) AS shown(id, favourite, archived) \
+         JOIN album_items i ON i.asset_id = shown.id AND i.album_id = $3 \
+         JOIN m_photos.assets a ON a.household_id = i.household_id AND a.id = i.asset_id \
+         WHERE a.trashed_at IS NULL \
            AND ($4::text IS NULL OR ({column}, a.id) {comparison} ($4::{cast}, $5)) \
-         ORDER BY {column} {direction}, a.id {direction} LIMIT $6",
-        withheld = crate::timeline::not_a_withheld_clip!(),
+         ORDER BY {column} {direction}, a.id {direction} LIMIT $6"
     );
     let mut rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(statement))
-        .bind(&library)
-        .bind(account)
+        .bind(&shown.ids)
+        .bind(&shown.favourite)
         .bind(album)
         .bind(after.as_ref().map(|after| after.key.clone()))
         .bind(after.as_ref().map(|after| after.id))
         .bind(limit + 1)
+        .bind(&shown.archived)
         .fetch_all(tx.conn())
         .await
         .map_err(|error| Problem::internal(&error))?;
@@ -188,6 +198,68 @@ mod tests {
             .unwrap();
         }
         (album, [ten, eleven, noon])
+    }
+
+    async fn content(tx: &mut HouseholdTx, ids: &[Uuid], byte: u8) {
+        sqlx::query("UPDATE assets SET content_blake3 = $2 WHERE id = ANY($1)")
+            .bind(ids)
+            .bind(vec![byte; 32])
+            .execute(tx.conn())
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn identical_items_count_once() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let h = harness(db);
+        let mut tx = begin(db, home).await;
+        let album = album_of(&h, &mut tx, &owner, "Copies").await;
+        let first = held(&mut tx, album, &owner, "2026-07-12 10:00:00").await;
+        let second = held(&mut tx, album, &owner, "2026-07-12 11:00:00").await;
+        content(&mut tx, &[first, second], 1).await;
+        // A copy outside the album lends its flags to the one inside.
+        let outside = asset(&mut tx, &owner, Uuid::now_v7(), "2026-07-12 10:00:00").await;
+        content(&mut tx, &[outside], 1).await;
+        set(
+            &mut tx,
+            "INSERT INTO m_photos.asset_account_state (household_id, asset_id, account_id, favourite) \
+             VALUES (core.current_household(), $1, $2, true)",
+            outside,
+            Some(owner.account_id().unwrap().uuid()),
+        )
+        .await;
+
+        let one = (
+            1,
+            Some(global(first)),
+            Some(global(first)),
+            vec![global(first)],
+        );
+        assert_eq!(shape(&h, &mut tx, &owner, album).await, one);
+        let listed = list_assets(&h.ctx, &mut tx, &owner, album, &page(None, None), MAX_SET)
+            .await
+            .unwrap();
+        assert!(listed.items[0].favourite);
+
+        // An explicit cover that names another copy shows the listed one.
+        set(
+            &mut tx,
+            "UPDATE albums SET cover_asset_id = $1 WHERE $2::uuid IS NULL",
+            second,
+            None,
+        )
+        .await;
+        assert_eq!(shape(&h, &mut tx, &owner, album).await, one);
+
+        hide(&mut tx, outside, &owner).await;
+        assert_eq!(
+            shape(&h, &mut tx, &owner, album).await,
+            (0, None, None, vec![])
+        );
     }
 
     #[tokio::test]

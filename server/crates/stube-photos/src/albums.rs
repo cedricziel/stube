@@ -2,7 +2,7 @@
 //! collection. Membership lives in `album_items` alone; the album's only authorization
 //! tuple is its `owner`, so an album gives nobody access to a photo (design D11).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -20,6 +20,7 @@ use stube_sdk::{IdempotencyCompletion, Page, PageRequest, StoredResponse, query_
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::copies::Listed;
 use crate::library::{LIBRARY_TOO_LARGE, ensure_library_size, library_ids};
 
 /// The event type published when an album is created.
@@ -298,13 +299,13 @@ async fn cover_of(
         .ok_or_else(|| Problem::core(CoreProblem::NotFound))?
         .uuid();
     // `pair_still` is the live still that withholds a clip, if its pair holds.
-    let items: Vec<(Uuid, Option<Uuid>)> = sqlx::query_as(concat!(
+    let items: Vec<(Uuid, Option<Uuid>, bool)> = sqlx::query_as(concat!(
         "SELECT x.id, CASE WHEN x.motion_of IS NOT NULL AND EXISTS ( \
                 SELECT 1 FROM m_photos.assets still \
                  WHERE still.household_id = x.household_id AND still.id = x.motion_of \
                    AND still.trashed_at IS NULL AND ",
         crate::timeline::pair_holds!("x", "still"),
-        ") THEN x.motion_of END AS pair_still \
+        ") THEN x.motion_of END AS pair_still, COALESCE(x.id = a.cover_asset_id, false) \
          FROM album_items i JOIN albums a \
            ON a.household_id = i.household_id AND a.id = i.album_id \
          JOIN assets x ON x.household_id = i.household_id AND x.id = i.asset_id \
@@ -323,7 +324,7 @@ async fn cover_of(
     .map_err(|error| Problem::internal(&error))?;
     let mut checks = 0;
     let mut examined = true;
-    'probe: for (id, pair_still) in &items {
+    'probe: for (id, pair_still, explicit) in &items {
         for (n, object) in [Some(*id), *pair_still].into_iter().flatten().enumerate() {
             if checks == COVER_PROBE {
                 examined = false;
@@ -343,16 +344,22 @@ async fn cover_of(
                 continue 'probe;
             }
         }
-        return Ok(Some(*id));
+        let cover = cover_for(ctx, tx, principal, album, account, *id, *explicit).await?;
+        if cover.is_some() {
+            return Ok(cover);
+        }
     }
     if examined && items.len() < COVER_PROBE {
         return Ok(None);
     }
     match library_ids(tx, authz, principal, library_limit(ctx)?).await {
-        Ok(library) => Ok(held_items(tx, &[album], &library, account)
-            .await?
-            .remove(&album)
-            .and_then(|held| held.cover)),
+        Ok(library) => {
+            let listed = crate::copies::listed(tx, authz, principal, &library).await?;
+            Ok(held_items(tx, &[album], &listed)
+                .await?
+                .remove(&album)
+                .and_then(|held| held.cover))
+        }
         Err(problem) if problem.type_uri() == LIBRARY_TOO_LARGE => Ok(None),
         Err(problem) => Err(problem),
     }
@@ -518,7 +525,8 @@ pub(crate) async fn list(
     }
     let library = library_ids(tx, ctx.authz()?, principal, max_set).await?;
     let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
-    let mut held = held_items(tx, &ids, &library, account).await?;
+    let listed = crate::copies::listed(tx, ctx.authz()?, principal, &library).await?;
+    let mut held = held_items(tx, &ids, &listed).await?;
     let items = rows
         .into_iter()
         .map(|row| {
@@ -583,46 +591,103 @@ struct ListRow {
 /// What the caller holds of one album.
 #[derive(Debug, Default, sqlx::FromRow)]
 struct Held {
-    id: Uuid,
     count: i64,
     cover: Option<Uuid>,
 }
 
-/// The count and cover of each of `albums` over the photos in `library`. Only items that
-/// are held, not in the trash, not hidden by `account` (design D8) and not a Live Photo clip
-/// that its still withholds, as the timeline does, count. The cover is the explicit
-/// `cover_asset_id` when it is one of those items, and otherwise the one with the latest
-/// `taken_local`, the greater id breaking a tie; an album with none has no cover.
+/// An album's explicit cover and its items, newest first.
+#[derive(Default)]
+struct Members {
+    cover: Option<Uuid>,
+    items: Vec<(Uuid, bool)>,
+}
+
+/// The count and cover of each of `albums` over the photos the caller lists. An item counts
+/// if it is held, not in the trash, not a Live Photo clip that its still withholds and not a
+/// photo `listed` marks hidden (design D8), and copies of one photo count once, as in the
+/// timeline. The cover is the explicit `cover_asset_id`'s photo when it is one of those,
+/// and otherwise the one with the latest `taken_local`, the greater id breaking a tie; an
+/// album with none has no cover.
 async fn held_items(
     tx: &mut HouseholdTx,
     albums: &[Uuid],
-    library: &[Uuid],
-    account: Uuid,
+    listed: &Listed,
 ) -> Result<HashMap<Uuid, Held>, Problem> {
-    let rows: Vec<Held> = sqlx::query_as(concat!(
-        "WITH held AS (SELECT i.album_id, a.id AS asset_id, a.taken_local \
-                         FROM album_items i JOIN assets a \
-                           ON a.household_id = i.household_id AND a.id = i.asset_id \
-                        WHERE i.album_id = ANY($2) AND a.id = ANY($1::uuid[]) \
-                          AND a.trashed_at IS NULL \
-                          AND NOT EXISTS (SELECT 1 FROM m_photos.asset_account_state s \
-                                           WHERE s.household_id = a.household_id AND s.asset_id = a.id \
-                                             AND s.account_id = $3 AND s.hidden) AND ",
-        crate::timeline::not_a_withheld_clip!(),
-        ") SELECT al.id, count(h.asset_id) AS count, \
-                (array_agg(h.asset_id ORDER BY COALESCE(h.asset_id = al.cover_asset_id, false) DESC, \
-                                               h.taken_local DESC, h.asset_id DESC) \
-                   FILTER (WHERE h.asset_id IS NOT NULL))[1] AS cover \
-           FROM albums al LEFT JOIN held h ON h.album_id = al.id \
-          WHERE al.id = ANY($2) GROUP BY al.id, al.cover_asset_id"
-    ))
-    .bind(library)
+    let rows: Vec<(Uuid, Option<Uuid>, Uuid, bool)> = sqlx::query_as(
+        "SELECT al.id, al.cover_asset_id, a.id, a.state = 'failed' \
+           FROM albums al \
+           JOIN album_items i ON i.household_id = al.household_id AND i.album_id = al.id \
+           JOIN assets a ON a.household_id = i.household_id AND a.id = i.asset_id \
+          WHERE al.id = ANY($1) AND a.trashed_at IS NULL \
+          ORDER BY a.taken_local DESC, a.id DESC",
+    )
     .bind(albums)
-    .bind(account)
     .fetch_all(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    Ok(rows.into_iter().map(|held| (held.id, held)).collect())
+    let mut albums: HashMap<Uuid, Members> = HashMap::new();
+    for (album, cover, id, failed) in rows {
+        let members = albums.entry(album).or_default();
+        members.cover = cover;
+        members.items.push((id, failed));
+    }
+    Ok(albums
+        .into_iter()
+        .map(|(album, members)| {
+            let shown: HashSet<Uuid> = listed
+                .among(members.items.iter().copied())
+                .ids
+                .into_iter()
+                .collect();
+            let explicit = members.cover.and_then(|explicit| {
+                let wanted = listed.shown_of(explicit);
+                shown.iter().find(|id| listed.shown_of(**id) == wanted)
+            });
+            let cover = explicit.copied().or_else(|| {
+                members
+                    .items
+                    .iter()
+                    .map(|(id, _)| *id)
+                    .find(|id| shown.contains(id))
+            });
+            let count = i64::try_from(shown.len()).unwrap_or(i64::MAX);
+            (album, Held { count, cover })
+        })
+        .collect())
+}
+
+/// The cover `candidate` stands for in `album`, by the rules of [`held_items`] but looking
+/// only at its copies. Nothing when its photo is hidden, or when a copy later in the probe's
+/// order stands for it; an explicit cover stands for its photo whatever the order.
+async fn cover_for(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    album: Uuid,
+    account: Uuid,
+    candidate: Uuid,
+    explicit: bool,
+) -> Result<Option<Uuid>, Problem> {
+    let copies: Vec<Uuid> = crate::copies::copies_of(tx, ctx.authz()?, principal, &[candidate])
+        .await?
+        .into_values()
+        .flatten()
+        .collect();
+    let (hidden, shown): (bool, Option<Uuid>) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM m_photos.asset_account_state \
+                         WHERE asset_id = ANY($2) AND account_id = $3 AND hidden), \
+           (SELECT a.id FROM album_items i JOIN assets a \
+              ON a.household_id = i.household_id AND a.id = i.asset_id \
+             WHERE i.album_id = $1 AND a.id = ANY($2) AND a.trashed_at IS NULL \
+             ORDER BY a.state = 'failed', a.id LIMIT 1)",
+    )
+    .bind(album)
+    .bind(&copies)
+    .bind(account)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    Ok(shown.filter(|shown| !hidden && (explicit || *shown == candidate)))
 }
 
 pub(crate) fn asset_id(id: Uuid) -> Result<String, Problem> {

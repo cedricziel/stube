@@ -4,7 +4,7 @@
 use stube_sdk::authz::{
     Access, Authz, AuthzError, ListedObjects, ObjectRef, SubjectRef, TupleKey, TupleWrite,
 };
-use stube_sdk::{BoxFuture, HouseholdTx, Principal};
+use stube_sdk::{AccountId, BoxFuture, HouseholdTx, Principal};
 
 use crate::engine::Engine;
 
@@ -27,6 +27,28 @@ impl Authz for Engine {
         objects: &'a [ObjectRef],
     ) -> BoxFuture<'a, Result<Vec<bool>, AuthzError>> {
         Box::pin(Self::check_batch(self, tx, p, permission, objects))
+    }
+
+    fn check_batch_as<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        account: AccountId,
+        permission: &'a str,
+        objects: &'a [ObjectRef],
+    ) -> BoxFuture<'a, Result<Vec<bool>, AuthzError>> {
+        Box::pin(Self::check_batch_as(self, tx, account, permission, objects))
+    }
+
+    fn check_removed_batch_as<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        account: AccountId,
+        permission: &'a str,
+        objects: &'a [ObjectRef],
+    ) -> BoxFuture<'a, Result<Vec<bool>, AuthzError>> {
+        Box::pin(Self::check_removed_batch_as(
+            self, tx, account, permission, objects,
+        ))
     }
 
     fn access<'a>(
