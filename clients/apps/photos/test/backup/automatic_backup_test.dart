@@ -112,6 +112,27 @@ void main() {
     );
 
     test(
+      'turning_it_off_stops_the_uploads_even_when_the_policy_cannot_be_read',
+      () async {
+        await file.write(on: true);
+        await chunkOf(NativeTransferPolicy.wifiOnly);
+        final unreadable = AutomaticBackupControl(
+          switchFile: file,
+          uploads: uploads,
+          accountKey: _key,
+          policy: () async => throw StateError('policy file unreadable'),
+          wanted: (_) async => true,
+        );
+
+        final done = await unreadable.setAutomatic(on: false);
+
+        expect(done.inEffect, isTrue);
+        expect(uploads.chunks, isEmpty);
+        expect(chunks.listSync(), isEmpty);
+      },
+    );
+
+    test(
       'a_task_that_does_not_stop_is_reported_so_the_screen_can_say_so',
       () async {
         await chunkOf(NativeTransferPolicy.wifiOnly);

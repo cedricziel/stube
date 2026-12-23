@@ -253,11 +253,20 @@ final class BackgroundUploadService {
     return states
   }
 
-  func acknowledge(session identifier: String, id: String) {
+  /// Drops the chunk [id] of the session [identifier] (journal entry, result and file), unless its
+  /// task runs at this moment: the answer is false and nothing is dropped, so a chunk the app listed
+  /// as idle and a scheduled run resubmitted since is not deleted from under its task. A chunk that
+  /// is already gone counts as dropped.
+  @discardableResult
+  func acknowledge(session identifier: String, id: String) async -> Bool {
     guard let name = UploadSessionName(identifier: identifier), let target = try? uploader(name) else {
-      return
+      return true
     }
+    guard let chunk = target.journal.chunk(id) else { return true }
+    let running = await target.runningDescriptions()
+    if running.contains(BackgroundUploader.description(id: id, attempt: chunk.attempt)) { return false }
     target.acknowledge(id)
+    return true
   }
 
   @discardableResult
@@ -303,7 +312,15 @@ final class BackgroundUploadService {
       try? await Task.sleep(nanoseconds: 50_000_000)
     }
     guard drop else { return }
-    for target in targets { target.journal.chunks().forEach { target.acknowledge($0.id) } }
+    for target in targets {
+      // A task that did not end within the wait keeps its chunk: dropping it would leave a task
+      // that sends a chunk the journal no longer knows.
+      let running = await target.runningDescriptions()
+      for chunk in target.journal.chunks()
+      where !running.contains(BackgroundUploader.description(id: chunk.id, attempt: chunk.attempt)) {
+        target.acknowledge(chunk.id)
+      }
+    }
   }
 
   /// Moves the chunk [id] of the session [from] into the session of [to] (its file is renamed; no task
@@ -483,9 +500,9 @@ enum BackgroundUploadChannel {
         guard let key = args["accountKey"] as? String else { return result(invalid) }
         Task { reply(result, await service.list(account: key).map { $0.wire }) }
       case "acknowledge":
-        service.acknowledge(
-          session: args["session"] as? String ?? "", id: args["id"] as? String ?? "")
-        result(nil)
+        let session = args["session"] as? String ?? ""
+        let id = args["id"] as? String ?? ""
+        Task { reply(result, await service.acknowledge(session: session, id: id)) }
       case "resubmit":
         result(
           service.resubmit(

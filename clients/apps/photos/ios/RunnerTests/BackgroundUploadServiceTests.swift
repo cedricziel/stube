@@ -141,7 +141,37 @@ struct BackgroundUploadServiceTests {
     #expect(state?.result?.outcome == .accepted(offset: 2048))
     #expect(server.requests.first?.headers["authorization"] == "Bearer fresh")
 
-    service.acknowledge(session: name(id).identifier, id: sent.id)
+    #expect(await service.acknowledge(session: name(id).identifier, id: sent.id))
+    #expect(await service.list(account: id).isEmpty)
+  }
+
+  @Test func aChunkWhoseTaskRunsIsNotAcknowledgedAndNotDeletedFromUnderIt() async throws {
+    let gate = DispatchSemaphore(value: 0)
+    let server = try LoopbackServer { _ in
+      _ = gate.wait(timeout: .now() + 30)  // a chunk the server is slow to answer
+      return (204, [:])
+    }
+    try await server.start()
+    defer {
+      gate.signal()
+      server.stop()
+    }
+    let service = BackgroundUploadService(root: root())
+    let id = account()
+    defer { service.purge(account: id) }
+    let sent = try chunk(service, name(id), item: "slow", bytes: 4096, url: server.url)
+    try service.submit(name(id), chunk: sent, authorization: "Bearer t")
+    for _ in 0..<100 where server.requests.isEmpty { try await Task.sleep(nanoseconds: 50_000_000) }
+    let file = try service.uploader(name(id)).journal.chunkFileURL(sent.file)
+
+    let dropped = await service.acknowledge(session: name(id).identifier, id: sent.id)
+
+    #expect(!dropped, "the task still runs")
+    #expect(FileManager.default.fileExists(atPath: file.path), "its file is still there")
+    #expect(await service.list(account: id).map(\.chunk.id) == [sent.id])
+
+    #expect(await service.quiesce(account: id, itemKey: "slow", timeout: 10))
+    #expect(await service.acknowledge(session: name(id).identifier, id: sent.id), "idle now")
     #expect(await service.list(account: id).isEmpty)
   }
 

@@ -10,7 +10,8 @@ import 'native_uploads.dart';
 const automaticBackupFileName = 'automatic-backup.json';
 
 /// The person's choice to keep backing up automatically (amendment A34), kept in the account's own
-/// durable folder: `{"version":1,"automatic":true}`. Without the file, or when it cannot be read,
+/// durable folder: `{"version":1,"server":"<origin>","account":"<id>","automatic":true}`; the choice counts
+/// only for the server and account named in it. Without the file, or when it cannot be read,
 /// the choice is off: nothing runs in the background that the person did not turn on.
 final class AutomaticBackupSwitch {
   /// The switch of [scope] in [durable].
@@ -110,10 +111,13 @@ final class AutomaticBackupControl {
   Future<SettingApplied> apply() async {
     final native = uploads;
     if (native == null) return const SettingApplied();
+    final automatic = await switchFile.isOn();
+    // Off stops everything and drops it, whatever the policy is: it is not even read, so a policy
+    // that cannot be read cannot keep the system's tasks going.
     final done = await NativeReconcile(uploads: native, accountKey: accountKey)
         .run(
-          automatic: await switchFile.isOn(),
-          policy: await policy(),
+          automatic: automatic,
+          policy: automatic ? await policy() : const BackupPolicy(),
           wanted: wanted,
         );
     return SettingApplied(stillRunning: done.stillRunning, failed: done.failed);

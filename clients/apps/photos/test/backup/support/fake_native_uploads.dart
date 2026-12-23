@@ -169,20 +169,47 @@ final class FakeNativeUploads implements NativeUploads {
     submitted.add(entry.view);
   }
 
+  /// Runs after [list] took its snapshot: what starts here is not in the list the caller holds.
+  void Function()? afterList;
+
   @override
   Future<List<NativeChunk>> list(String accountKey) async {
     _maybeFail('list');
-    return chunks;
+    final snapshot = chunks;
+    afterList?.call();
+    return snapshot;
   }
 
+  /// A task of [chunk] starts at this moment, as a scheduled run's resubmit would.
+  void start(NativeChunk chunk) {
+    _chunks.firstWhere((e) => e.id == chunk.id)
+      ..running = true
+      ..result = null;
+  }
+
+  /// Chunks whose acknowledging throws, by id.
+  final failingAcknowledge = <String>{};
+
   @override
-  Future<void> acknowledge(NativeChunk chunk) async {
+  Future<bool> acknowledge(NativeChunk chunk) async {
+    if (failingAcknowledge.contains(chunk.id)) {
+      throw StateError('acknowledge failed');
+    }
     final at = _chunks.indexWhere((e) => e.id == chunk.id);
-    if (at < 0) return;
+    if (at < 0) return true;
+    // Like the platform: what runs now is not dropped, whatever the caller's list said.
+    if (_chunks[at].running) {
+      refusedAcknowledge++;
+      return false;
+    }
     _delete(_chunks[at].file);
     _chunks.removeAt(at);
     acknowledged++;
+    return true;
   }
+
+  /// How often an acknowledge was refused because the chunk's task runs.
+  var refusedAcknowledge = 0;
 
   @override
   Future<bool> resubmit(NativeChunk chunk, String authorization) async {

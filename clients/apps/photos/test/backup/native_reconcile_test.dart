@@ -104,7 +104,7 @@ void main() {
       accountKey: _account,
       server: Uri.parse('https://home.example.org'),
       accessToken: () async => 'tok',
-      policy: const BackupPolicy(),
+      policy: () => const BackupPolicy(),
     );
     await handoff(
       ChunkHandoffRequest(
@@ -129,7 +129,7 @@ void main() {
       accountKey: _account,
       server: Uri.parse('https://home.example.org'),
       accessToken: () async => 'tok',
-      policy: const BackupPolicy(),
+      policy: () => const BackupPolicy(),
     );
 
     await handoff(
@@ -328,6 +328,109 @@ void main() {
       );
     },
   );
+
+  group('what the start could not put in order', () {
+    test('a_chunk_that_does_not_stop_holds_its_item', () async {
+      await chunkOf(photo, NativeTransferPolicy.mobileData);
+      uploads.quiet = false;
+
+      final done = await reconcile();
+
+      expect(done.held, {photo});
+      expect(done.stillRunning, 1);
+      expect(done.journalUnreadable, isFalse);
+    });
+
+    test('a_move_that_fails_holds_its_item_and_not_the_others', () async {
+      await chunkOf(photo, NativeTransferPolicy.mobileData);
+      await chunkOf(video, NativeTransferPolicy.wifiOnly);
+      uploads.failing['move'] = StateError('move');
+
+      final done = await reconcile();
+
+      expect(done.held, {photo});
+      expect(done.failed, isTrue);
+    });
+
+    test('an_item_the_ledger_cannot_answer_for_is_held', () async {
+      await chunkOf(photo, NativeTransferPolicy.wifiOnly);
+
+      final done = await NativeReconcile(uploads: uploads, accountKey: _account)
+          .run(
+            automatic: true,
+            policy: const BackupPolicy(),
+            wanted: (_) async => throw StateError('ledger'),
+          );
+
+      expect(done.held, {photo});
+      expect(uploads.chunks, hasLength(1), reason: 'left as it is');
+    });
+
+    test('an_unreadable_journal_is_said_so_and_names_no_item', () async {
+      await chunkOf(photo, NativeTransferPolicy.wifiOnly);
+      uploads.failing['list'] = StateError('journal');
+
+      final done = await reconcile();
+
+      expect(done.journalUnreadable, isTrue);
+      expect(done.held, isEmpty);
+    });
+
+    test('a_chunk_that_starts_running_after_the_list_is_not_dropped_when_it_cannot_move', () async {
+      final made = await chunkOf(photo, NativeTransferPolicy.mobileData);
+      await uploads.finish(made, const NativeNetwork(-1005));
+      uploads.moveRefuses = true;
+      uploads.afterList = () {
+        uploads.start(made);
+        uploads.afterList = null;
+      };
+
+      final done = await reconcile();
+
+      expect(done.dropped, 0);
+      expect(done.stillRunning, 1);
+      expect(done.held, {photo});
+      expect(
+        uploads.chunks.single.id,
+        made.id,
+        reason: 'its task keeps its chunk',
+      );
+      expect(File('${dir.path}/${made.id}').existsSync(), isTrue);
+    });
+
+    test(
+      'a_dropped_item_whose_task_starts_after_the_list_keeps_its_chunk',
+      () async {
+        final made = await chunkOf(photo, NativeTransferPolicy.wifiOnly);
+        await uploads.finish(made, const NativeNetwork(-1005));
+        uploads.afterList = () {
+          uploads.start(made);
+          uploads.afterList = null;
+        };
+
+        final done = await reconcile(wanted: (_) => false);
+
+        expect(done.dropped, 0);
+        expect(done.stillRunning, 1);
+        expect(uploads.chunks, hasLength(1));
+      },
+    );
+
+    test(
+      'one_acknowledge_that_fails_does_not_keep_the_others_from_being_dropped',
+      () async {
+        final one = await chunkOf(photo, NativeTransferPolicy.wifiOnly);
+        await chunkOf(photo, NativeTransferPolicy.wifiOnly);
+        uploads.failingAcknowledge.add(one.id);
+
+        final done = await reconcile(wanted: (_) => false);
+
+        expect(done.dropped, 1);
+        expect(done.failed, isTrue);
+        expect(uploads.chunks.map((c) => c.id), [one.id]);
+      },
+    );
+  });
 
   test('a_channel_that_fails_ends_the_reconcile_and_throws_nothing', () async {
     await chunkOf(photo, NativeTransferPolicy.mobileData);

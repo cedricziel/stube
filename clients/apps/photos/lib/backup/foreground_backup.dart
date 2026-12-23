@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_core/upload.dart';
 
+import 'automatic_backup.dart';
 import 'backup_enrollment.dart';
 import 'backup_ledger.dart';
 import 'backup_policy.dart';
@@ -321,22 +322,43 @@ final class ForegroundBackup {
     NativeChunkHandoff? handoff;
     var chunkBytes = defaultUploadChunkBytes;
     if (native != null && origin == RunOrigin.scheduled) {
+      final automatic = AutomaticBackupSwitch(
+        durable,
+        backupScopeFor(session.record.server, session.record.accountId),
+      );
+      Future<bool> wanted(String itemKey) =>
+          _stillUploading(ledger, deviceId, itemKey);
+      final reconcile = NativeReconcile(
+        uploads: native,
+        accountKey: accountKey,
+      );
+      if (!await automatic.isOn()) {
+        // Off: everything the system holds stops and goes, and this run hands nothing over.
+        await reconcile.run(automatic: false, policy: policy(), wanted: wanted);
+        return const RunNotStarted();
+      }
       final now = await conditions();
       requireActive();
       chunkBytes = nativeChunkBytesFor(now);
       // What the system holds is brought in line with the person's choices before it gets more.
-      await NativeReconcile(uploads: native, accountKey: accountKey).run(
+      // What could not be (a task that does not stop, a move that failed) is left as it is and gets
+      // nothing new in this run; with no readable journal the run hands nothing over at all.
+      final reconciled = await reconcile.run(
         automatic: true,
         policy: policy(),
-        wanted: (itemKey) => _stillUploading(ledger, deviceId, itemKey),
+        wanted: wanted,
       );
       requireActive();
+      if (reconciled.journalUnreadable) return const RunNotStarted();
       handoff = NativeChunkHandoff(
         uploads: native,
         accountKey: accountKey,
         server: session.server.origin,
         accessToken: _handoffToken,
-        policy: policy(),
+        policy: policy,
+        automatic: automatic.isOn,
+        signedOut: _handoffSignedOut,
+        held: reconciled.held,
       );
     }
     return ForegroundRun(
@@ -427,6 +449,13 @@ final class ForegroundBackup {
     if (!isCurrent() || session.tokens.serverConfirmedRevocation) return null;
     if (await session.tokens.presence() == TokenPresence.absent) return null;
     throw StateError('no access token right now');
+  }
+
+  /// Whether the account is confirmed signed out: the server revoked the session, or no tokens are
+  /// kept. A session that is merely not the active one any more is not.
+  Future<bool> _handoffSignedOut() async {
+    if (session.tokens.serverConfirmedRevocation) return true;
+    return await session.tokens.presence() == TokenPresence.absent;
   }
 
   // The household the session is in now must be the chosen one before the folder is listed; a
