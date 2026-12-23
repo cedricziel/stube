@@ -5,6 +5,7 @@
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:photo_manager/photo_manager.dart';
 import 'package:photos/backup/library_source.dart';
 import 'package:photos/backup/photo_manager_library_source.dart';
 import 'package:photos/backup/photo_manager_platform.dart';
@@ -57,6 +58,7 @@ void main() {
   late List<Map<String, Object?>> library;
   late int permission;
   late Object? permissionFailure;
+  late Map<String, List<Map<String, Object?>>> albums;
 
   List<String> methods() => [for (final c in calls) c.method];
 
@@ -71,6 +73,7 @@ void main() {
     library = [];
     permission = _authorized;
     permissionFailure = null;
+    albums = {};
     messenger.setMockMethodCallHandler(_channel, (call) async {
       calls.add(
         _Call(call.method, Map<Object?, Object?>.from(call.arguments as Map)),
@@ -81,6 +84,20 @@ void main() {
           if (failure != null) throw failure;
           return permission;
         case 'getAssetPathList':
+          if ((call.arguments as Map)['onlyAll'] == false) {
+            return {
+              'data': [
+                for (final MapEntry(:key, :value) in albums.entries)
+                  {
+                    'id': key,
+                    'name': 'Album $key',
+                    'isAll': false,
+                    'albumType': 1,
+                    'assetCount': value.length,
+                  },
+              ],
+            };
+          }
           return {
             'data': [
               {
@@ -92,16 +109,25 @@ void main() {
               },
             ],
           };
+        case 'getAssetCountFromPath':
+          return albums[(call.arguments as Map)['id']]!.length;
+        case 'getAssetListRange':
+          final range = call.arguments as Map<Object?, Object?>;
+          return {
+            'data': albums[range['id']]!.sublist(
+              range['start']! as int,
+              range['end']! as int,
+            ),
+          };
         case 'getAssetListPaged':
           final arguments = call.arguments as Map<Object?, Object?>;
+          final of = albums[arguments['id']] ?? library;
           final page = arguments['page']! as int;
           final size = arguments['size']! as int;
           final start = page * size;
-          final end = (start + size).clamp(0, library.length);
+          final end = (start + size).clamp(0, of.length);
           return {
-            'data': start >= library.length
-                ? <Object?>[]
-                : library.sublist(start, end),
+            'data': start >= of.length ? <Object?>[] : of.sublist(start, end),
           };
       }
       return null;
@@ -119,6 +145,81 @@ void main() {
 
   Future<List<LibraryAsset>> scan() =>
       PhotoManagerLibrarySource(const PhotoManagerPlatform()).assets().toList();
+
+  group('albums', () {
+    PhotoManagerLibrarySource source() =>
+        PhotoManagerLibrarySource(const PhotoManagerPlatform(), pageSize: 2);
+
+    test(
+      'albums_have_name_cover_and_count_and_empty_ones_are_left_out',
+      () async {
+        albums = {
+          'a': [_asset('1'), _asset('2')],
+          'empty': [],
+        };
+
+        final found = await source().albums();
+
+        expect(found.single.id, 'a');
+        expect(found.single.name, 'Album a');
+        expect(found.single.count, 2);
+        expect(found.single.coverId, '1');
+      },
+    );
+
+    test('assets_of_several_albums_are_read_to_the_last_page', () async {
+      albums = {
+        'a': [_asset('1'), _asset('2'), _asset('3')],
+        'b': [_asset('3'), _asset('4')],
+        'c': [_asset('5')],
+      };
+
+      expect(await source().assetsInAlbums({'a', 'b', 'gone'}), {
+        '1',
+        '2',
+        '3',
+        '4',
+      });
+    });
+
+    test('cloud_shared_albums_are_not_offered', () async {
+      await source().albums();
+
+      final call = calls.singleWhere((c) => c.method == 'getAssetPathList');
+      final darwin = (call.arguments['pathOption']! as Map)['darwin'] as Map;
+      final offered = (darwin['subType'] as List).toSet();
+      expect(call.arguments['hasAll'], isFalse);
+      for (final left in [
+        PMDarwinAssetCollectionSubtype.any,
+        PMDarwinAssetCollectionSubtype.albumCloudShared,
+        PMDarwinAssetCollectionSubtype.albumMyPhotoStream,
+        PMDarwinAssetCollectionSubtype.smartAlbumAllHidden,
+        PMDarwinAssetCollectionSubtype.smartAlbumUserLibrary,
+      ]) {
+        expect(offered, isNot(contains(left.value)), reason: left.name);
+      }
+      expect(
+        offered,
+        containsAll([
+          PMDarwinAssetCollectionSubtype.albumRegular.value,
+          PMDarwinAssetCollectionSubtype.smartAlbumFavorites.value,
+          PMDarwinAssetCollectionSubtype.smartAlbumScreenshots.value,
+          PMDarwinAssetCollectionSubtype.smartAlbumVideos.value,
+        ]),
+      );
+    });
+
+    test('without_access_there_are_no_albums', () async {
+      permission = _denied;
+      albums = {
+        'a': [_asset('1')],
+      };
+
+      expect(await source().albums(), isEmpty);
+      expect(await source().assetsInAlbums({'a'}), isEmpty);
+      expect(methods().toSet(), {'getPermissionState'});
+    });
+  });
 
   group('filter', () {
     test('filter_keeps_undated_and_later_assets', () async {

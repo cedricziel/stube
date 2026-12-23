@@ -88,6 +88,10 @@ base class _SpyBackup extends PhotosBackup {
 
   var stops = 0;
   var closes = 0;
+  var held = false;
+
+  @override
+  bool get keptAlive => held;
 
   @override
   void stop() {
@@ -336,7 +340,10 @@ void main() {
         reason: 'an Android phone can set up a backup',
       );
       expect(find.text('Back up now'), findsNothing);
-      expect(find.textContaining('only while Photos is open'), findsOneWidget);
+      expect(
+        find.textContaining('goes on when you leave Photos'),
+        findsOneWidget,
+      );
       expect(find.textContaining('up to date'), findsNothing);
       expect(opens.files, isEmpty);
       expect(ledgerOf(alex).existsSync(), isFalse);
@@ -573,6 +580,23 @@ void main() {
       expect(made.single.launcher.state.phase, FirstRunPhase.idle);
       expect(made.single.busy, isFalse, reason: 'nothing restarted by itself');
       expect(made.single.closes, 0);
+    });
+
+    testWidgets('going to the background leaves a run the phone holds', (
+      tester,
+    ) async {
+      await arrange(tester);
+      await start(tester, silentNetwork(), backupBuilder: build);
+      await openBackup(tester);
+      made.single.held = true;
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+
+      expect(made.single.stops, 0);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      await real_(tester, const Duration(milliseconds: 100));
     });
 
     testWidgets(

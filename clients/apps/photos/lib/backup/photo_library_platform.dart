@@ -85,3 +85,15 @@ abstract interface class ListingPhotoLibraryPlatform
   /// The asset [id] with its names, or null when it is gone.
   Future<PlatformAsset?> named(String id);
 }
+
+/// A platform that knows the albums of the library. Both calls are for an app that may read it.
+abstract interface class AlbumPhotoLibraryPlatform
+    implements PhotoLibraryPlatform {
+  /// The albums that hold anything the app may see, without the one that holds everything and
+  /// without what is not the person's own library (cloud-shared and hidden).
+  Future<List<LibraryAlbum>> albums();
+
+  /// The ids of the assets in any of [albumIds], read [size] at a time; an unknown id adds
+  /// nothing.
+  Future<Set<String>> assetsInAlbums(Set<String> albumIds, {required int size});
+}

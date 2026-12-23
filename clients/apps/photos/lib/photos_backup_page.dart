@@ -419,7 +419,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
             icon: 'photos',
             description:
                 'Nothing is backed up from this phone to this account yet. '
-                '$_foregroundNote',
+                '${_foregroundNote(defaultTargetPlatform)}',
             action: Column(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
@@ -496,10 +496,14 @@ class _Unresolved extends StatelessWidget {
   }
 }
 
-const _foregroundNote =
-    'Backup works only while Photos is open. If you leave the app, it stops; '
-    'open Backup and press “Back up now” to carry on. Nothing already sent is '
-    'sent again.';
+String _foregroundNote(TargetPlatform platform) =>
+    platform == TargetPlatform.android
+    ? 'A backup you start goes on when you leave Photos, and shows a '
+          'notification. Closing Photos from the recent apps ends it; “Back up '
+          'now” carries on, and nothing already sent is sent again.'
+    : 'Backup works only while Photos is open. If you leave the app, it stops; '
+          'open Backup and press “Back up now” to carry on. Nothing already '
+          'sent is sent again.';
 
 /// Something the person should read about their last press, in words.
 final class _Notice {
@@ -595,7 +599,7 @@ class _BackupBar extends StatelessWidget {
                     SizedBox(height: tokens.space3),
                   ],
                   Text(
-                    _foregroundNote,
+                    _foregroundNote(defaultTargetPlatform),
                     key: const ValueKey('photos-backup-foreground-note'),
                     style: Theme.of(context).textTheme.bodyMedium
                         ?.copyWith(color: scheme.onSurfaceVariant),

@@ -238,6 +238,22 @@ void main() {
       expect(source.assetsRead, 0);
     });
 
+    test('the_count_of_what_is_not_recorded_asks_for_no_name', () async {
+      final source = _LazySource([_photo(1, live: true), _photo(2), _photo(3)]);
+      await scanLibrary(_LazySource([_photo(1, live: true)]), ledger, 'dev-1');
+
+      final count = await countNotRecorded(
+        source,
+        ledger,
+        'dev-1',
+        includeVideos: true,
+      );
+
+      expect(count, 2, reason: 'p2 and p3 have no row; p1 is recorded');
+      expect(source.named_, isEmpty);
+      expect(source.assetsRead, 0, reason: 'nothing was read with names');
+    });
+
     test(
       'names_are_asked_for_what_is_staged_once_an_asset_and_for_nothing_else',
       () async {
