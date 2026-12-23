@@ -12,7 +12,7 @@ import 'package:photos/import/import_composition.dart' show ImportSessionStamp;
 import 'package:photos/import/import_progress_row.dart';
 import 'package:photos/import/import_queue_screen.dart';
 
-final class ScriptedSource implements ImportRowSource {
+class ScriptedSource implements ImportRowSource {
   ScriptedSource(this.reading);
 
   ImportProgress? reading;

@@ -307,6 +307,11 @@ final class ForegroundImport {
     return run == null ? null : _reading(run);
   }
 
+  /// The bytes of each item of [batchId] that are up, by item id (whole once uploaded, the server's
+  /// confirmed offset while the upload runs); empty for a batch this engine did not take.
+  Map<String, int> itemBytes(String batchId) =>
+      Map.unmodifiable(_runs[batchId]?.sent ?? const <String, int>{});
+
   /// The reading of every share this engine has taken, ended ones included.
   List<ImportProgress> readings() => [
     for (final r in _runs.values) _reading(r),
