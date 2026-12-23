@@ -200,7 +200,10 @@ void main() {
       ]) {
         expect(await write, PlanWrite.stale);
       }
-      expect(await queue.sendToUpload('i1', identity: id), UploadSend.stale);
+      expect(
+        await queue.sendToUpload('i1', identity: id, body: CreateBody.fail),
+        UploadSend.stale,
+      );
       expect((await queue.item('i1'))!.state, 'staged');
     });
 
@@ -217,7 +220,10 @@ void main() {
         await queue.recordLinked('i1', identity: id, fileId: 'f'),
         PlanWrite.alreadyDecided,
       );
-      expect(await queue.sendToUpload('i1', identity: id), UploadSend.stale);
+      expect(
+        await queue.sendToUpload('i1', identity: id, body: CreateBody.fail),
+        UploadSend.stale,
+      );
     });
 
     test('parking_counts_attempts_and_keeps_the_step', () async {

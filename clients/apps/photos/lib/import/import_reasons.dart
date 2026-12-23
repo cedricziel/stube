@@ -129,7 +129,7 @@ abstract final class ImportReasons {
       byItself: false,
     ),
     'blob_missing': ImportReason(
-      'The server lost an upload. Resume to send it again.',
+      'The server lost an upload. Retry to send it again.',
       byItself: false,
     ),
     'motion_first': ImportReason(

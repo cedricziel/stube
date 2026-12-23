@@ -57,6 +57,11 @@ final class FakeFilesLinks implements FilesLinks {
   /// Answers handed out first, before the server's own logic (and not stored).
   final List<LinkResponse> script = [];
 
+  /// Whether a create the server turned away as not found (no claim on the blob) is stored and
+  /// replayed for the same key, as the real server does for every answer it gave: only a new key
+  /// finds out what the world holds now.
+  bool replaysNotFound = true;
+
   /// The next create is carried out and stored, but its answer is lost.
   bool loseNextAnswer = false;
 
@@ -141,9 +146,10 @@ final class FakeFilesLinks implements FilesLinks {
         response = LinkCreated(id);
       }
     }
-    // Only a request that was carried out is stored; an error that stopped it
-    // before (no claim on the blob) is not, so a later retry can succeed.
-    if (response is! LinkRejected) {
+    // A request that was carried out is stored, and so is the 404 of one that found no claim on
+    // its blob; another error that stopped it before is not, so a later retry can succeed.
+    if (response is! LinkRejected ||
+        (replaysNotFound && _isNotFound(response))) {
       stored[idempotencyKey] = (body: body, response: response);
     }
     await afterCall?.call('create');
@@ -153,6 +159,10 @@ final class FakeFilesLinks implements FilesLinks {
     }
     return response;
   }
+
+  static bool _isNotFound(LinkRejected r) =>
+      r.failure is UploadServerFailure &&
+      (r.failure as UploadServerFailure).status == 404;
 
   @override
   Future<LinkedNode?> node(String id) async {

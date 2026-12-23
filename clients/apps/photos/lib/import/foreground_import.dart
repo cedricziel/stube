@@ -140,6 +140,10 @@ class _Run {
   String? pausedFor;
   bool goesOn = false;
 
+  // Every file still open waits for the person, who has the buttons of the file for it: a Resume
+  // of the share would find nothing to run.
+  bool onlyFilesWait = false;
+
   // What of each item's bytes is up, by item id: whole once it is uploaded or settled, the
   // server's confirmed offset while its upload runs. Only ever raised.
   final Map<String, int> sent = {};
@@ -689,7 +693,12 @@ final class ForegroundImport {
   // is taken up (a session that opens, the person's Resume): a token the server still refuses
   // parks the step again.
   Future<void> _signedInAgain() async {
-    if (_bound) await queue.resumeAfterSignIn();
+    if (!_bound) return;
+    try {
+      await queue.resumeAfterSignIn();
+    } on ImportQueueException {
+      // The generation moved on (a sign-out, a new session): the caller's own checks say so.
+    }
   }
 
   // The states in which an item still has work this engine drives.
@@ -803,6 +812,13 @@ final class ForegroundImport {
     final run = _runs[batchId];
     if (run == null || _signedOut || !_bound) return null;
     return run.phase == ImportPhase.paused ? run : null;
+  }
+
+  /// Whether a Resume of the paused share [batchId] would run something: not when it has no run
+  /// here, is not paused, or every file still open waits for the person's Retry or Discard.
+  bool canResume(String batchId) {
+    final run = _runs[batchId];
+    return run != null && run.phase == ImportPhase.paused && !run.onlyFilesWait;
   }
 
   /// Runs a paused batch again: its waits are due or the person fixed what held it.
@@ -1170,6 +1186,10 @@ final class ForegroundImport {
       rows.where((r) => settledStates.contains(r.state)).length,
     );
     run.leftOut = max(run.leftOut, rows.where(isLeftOut).length);
+    final open = rows.where((r) => !settledStates.contains(r.state)).toList();
+    run.onlyFilesWait =
+        open.isNotEmpty &&
+        open.every((r) => ImportReasons.canDiscard(r.state, r.reason));
     run.bytesTotal = rows.fold(0, (a, r) => a + r.size);
     for (final r in rows.where(_isUp)) {
       _raise(run, r.id, r.size);

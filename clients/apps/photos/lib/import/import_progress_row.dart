@@ -59,7 +59,7 @@ final class _EngineSource implements ImportRowSource, ImportItemSource {
   @override
   bool canCancel(String batchId) => true;
   @override
-  bool canResume(String batchId) => true;
+  bool canResume(String batchId) => _engine.canResume(batchId);
   @override
   Future<void> cancel(String batchId) => _engine.cancel(batchId);
   @override

@@ -343,7 +343,11 @@ void main() {
       final second = await linker.link('i1');
 
       expect(second.result, LinkResult.linked);
-      expect(server.sent.map((s) => s.key).toSet(), hasLength(1));
+      expect(
+        server.sent.map((s) => s.key).toSet(),
+        hasLength(2),
+        reason: 'the 404 said nothing was created, and the server replays it for the same key',
+      );
     });
   });
 

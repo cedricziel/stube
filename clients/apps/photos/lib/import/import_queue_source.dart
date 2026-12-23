@@ -320,8 +320,7 @@ final class _Rows implements ImportRowSource, ImportItemSource {
 
   // Only a batch the engine itself holds can be run again.
   @override
-  bool canResume(String batchId) =>
-      _live(batchId)?.current(batchId)?.phase == ImportPhase.paused;
+  bool canResume(String batchId) => _live(batchId)?.canResume(batchId) ?? false;
 
   // The binding is live and lists [batchId], and the file's fence is clear: one look, made
   // before an action or a read and again after a read. A fence or epoch that moved ends the

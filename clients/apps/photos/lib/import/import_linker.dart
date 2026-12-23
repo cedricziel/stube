@@ -388,7 +388,10 @@ final class _Run {
     if (!checked.isReady) {
       return LinkOutcome(LinkResult.blocked, reason: checked.reason);
     }
-    switch (await queue.sendToUpload(item.id, identity: identity)) {
+    final body = mode == OnConflict.rename
+        ? CreateBody.rename
+        : CreateBody.fail;
+    switch (await queue.sendToUpload(item.id, identity: identity, body: body)) {
       case UploadSend.sent:
         return const LinkOutcome(LinkResult.needsUpload);
       case UploadSend.held:

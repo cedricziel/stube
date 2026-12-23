@@ -117,7 +117,8 @@ void main() {
         (
           name: 'sendToUpload',
           state: 'linking',
-          call: (id) => q.sendToUpload(id, identity: step),
+          call: (id) =>
+              q.sendToUpload(id, identity: step, body: CreateBody.fail),
         ),
         (
           name: 'beginHashing',

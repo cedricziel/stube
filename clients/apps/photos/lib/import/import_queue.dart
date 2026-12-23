@@ -53,7 +53,11 @@ enum CreateKeyReplacement {
 
   /// The landing folder changed after a create was claimed for the old one,
   /// and the old folder was read back first: nothing of the item was there.
-  parentChanged('parent_changed');
+  parentChanged('parent_changed'),
+
+  /// The server answered the create 404 (no claim on the blob): nothing was
+  /// created, and the server replays that answer for the same key.
+  notFound('not_found');
 
   const CreateKeyReplacement(this.code);
 
@@ -1069,16 +1073,25 @@ final class ImportQueue {
       );
       return true;
     }
-    if (row.state == 'held' && _retryableByKey.contains(row.reason)) {
+    // A create was sent for the body in play only when a folder was claimed for it: an item the
+    // upload could not confirm has none, and nothing of it is in Files to be doubled.
+    if (row.state == 'held' &&
+        _retryableByKey.contains(row.reason) &&
+        row.createParent != null) {
       await retryUnconfirmed(itemId);
       return true;
     }
     await _update(
       itemId,
       ImportItemsCompanion(
-        state: Value(row.blake3 == null ? 'staged' : 'uploading'),
+        // A refused library lookup (`access`) held the item before it was planned: it is planned
+        // again (its hash is kept), so a photo the library already has is not made twice.
+        state: Value(
+          row.blake3 == null || row.reason == 'access' ? 'staged' : 'uploading',
+        ),
         reason: const Value(null),
         attempts: const Value(0),
+        blobMisses: const Value(0),
         nextAttemptAt: const Value(null),
       ),
     );
@@ -1111,6 +1124,9 @@ final class ImportQueue {
             nextAttemptAt: Value(null),
           ),
         );
+        // Another file that is the same bytes was left out for this one: it is the share's copy now.
+        final hash = row.blake3;
+        if (hash != null) await _reopenTwins(batchId, hash, except: itemId);
         return row;
       });
 
@@ -1811,9 +1827,15 @@ final class ImportQueue {
   /// The server holds no claim on the bytes: [itemId] goes back to `uploading`
   /// and the miss is counted. The [maxBlobMisses]th further miss holds the item
   /// (`blob_missing`) instead, so a blob the server keeps losing cannot loop.
+  ///
+  /// The 404 is a definite answer, nothing was created, and the server replays
+  /// the answer it gave to a key: the key of the [body] that got it is replaced,
+  /// so the create after the next upload is a new request, and the folder it
+  /// was claimed for is let go.
   Future<UploadSend> sendToUpload(
     String itemId, {
     required StepIdentity identity,
+    required CreateBody body,
   }) => _tx(() async {
     final row = await _itemOrNull(itemId);
     if (row == null) return UploadSend.stale;
@@ -1824,6 +1846,8 @@ final class ImportQueue {
       return UploadSend.stale;
     }
     final held = row.blobMisses >= maxBlobMisses;
+    final key = await _freshKey(const {});
+    final rename = body == CreateBody.rename;
     await _update(
       itemId,
       ImportItemsCompanion(
@@ -1831,6 +1855,13 @@ final class ImportQueue {
         reason: const Value('blob_missing'),
         blobMisses: Value(row.blobMisses + 1),
         nextAttemptAt: const Value(null),
+        createKey: rename ? const Value.absent() : Value(key),
+        createKeyRename: rename ? Value(key) : const Value.absent(),
+        createParent: const Value(null),
+        keyReplaced: Value(
+          '${rename ? 'create_key_rename' : 'create_key'}:'
+          '${CreateKeyReplacement.notFound.code}',
+        ),
       ),
     );
     return held ? UploadSend.held : UploadSend.sent;
