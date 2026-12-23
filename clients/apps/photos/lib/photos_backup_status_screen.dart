@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'backup/backup_start.dart';
 import 'photos_backup_status.dart';
 import 'when_words.dart';
 
@@ -23,7 +24,7 @@ class PhotosBackupStatusScreen extends StatelessWidget {
     required this.onRetryFailed,
     this.onReload,
     this.bottom,
-    this.since,
+    this.start = const BackupStartsAllTime(),
     this.now = DateTime.now,
     super.key,
   });
@@ -43,8 +44,8 @@ class PhotosBackupStatusScreen extends StatelessWidget {
   /// The current time.
   final DateTime Function() now;
 
-  /// The day backup starts from, or null when it covers everything or is not known.
-  final DateTime? since;
+  /// Where the backup starts.
+  final BackupStart start;
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -60,7 +61,7 @@ class PhotosBackupStatusScreen extends StatelessWidget {
                 onRetryFailed: onRetryFailed,
                 onReload: onReload,
                 now: now,
-                since: since,
+                start: start,
               ),
       ),
     ),
@@ -73,7 +74,7 @@ class _Body extends StatelessWidget {
     required this.onRetryFailed,
     required this.onReload,
     required this.now,
-    required this.since,
+    required this.start,
   });
 
   final PhotosBackupStatus status;
@@ -81,7 +82,7 @@ class _Body extends StatelessWidget {
   final VoidCallback? onReload;
   final DateTime Function() now;
 
-  final DateTime? since;
+  final BackupStart start;
 
   @override
   Widget build(BuildContext context) {
@@ -105,7 +106,7 @@ class _Body extends StatelessWidget {
               padding: EdgeInsets.all(tokens.space4),
               sliver: SliverList.list(
                 children: <Widget>[
-                  _Headline(status: status, now: now, since: since),
+                  _Headline(status: status, now: now, start: start),
                   if (status.phase == PhotosBackupPhase.unreadable &&
                       onReload != null)
                     Align(
@@ -235,12 +236,12 @@ class _Headline extends StatelessWidget {
   const _Headline({
     required this.status,
     required this.now,
-    required this.since,
+    required this.start,
   });
 
   final PhotosBackupStatus status;
   final DateTime Function() now;
-  final DateTime? since;
+  final BackupStart start;
 
   @override
   Widget build(BuildContext context) {
@@ -259,9 +260,13 @@ class _Headline extends StatelessWidget {
         message: 'The backup state could not be read.',
       ),
       PhotosBackupPhase.idle => Text(
-        status.isClean && since != null
-            ? 'Up to date from ${_day(since!)}'
-            : _idleHeadline(status),
+        !status.isClean
+            ? _idleHeadline(status)
+            : switch (start) {
+                BackupStartsAllTime() => _idleHeadline(status),
+                BackupStartsOn(:final day) => 'Up to date from ${_day(day)}',
+                BackupStartUnknown() => 'Nothing waiting to back up',
+              },
         style: style.titleMedium,
       ),
       PhotosBackupPhase.backingUp => Text(
@@ -284,7 +289,7 @@ class _Headline extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           lead,
-          if (since != null &&
+          if (start is BackupStartsOn &&
               status.phase == PhotosBackupPhase.idle &&
               status.isClean) ...<Widget>[
             SizedBox(height: tokens.space1),

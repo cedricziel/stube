@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:photos/backup/backup_start.dart';
 import 'package:photos/photos_backup_status.dart';
 import 'package:photos/photos_backup_status_screen.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -245,7 +246,7 @@ void main() {
           theme: StubeTheme.light(),
           home: PhotosBackupStatusScreen(
             status: status,
-            since: DateTime(2026, 4, 19),
+            start: BackupStartsOn(DateTime(2026, 4, 19)),
             onRetryFailed: () {},
             now: () => _now,
           ),
@@ -258,6 +259,27 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Backup is up to date'), findsNothing);
+    });
+
+    testWidgets('an unknown start day claims nothing about completeness', (
+      tester,
+    ) async {
+      status.value = PhotosBackupStatus(phase: PhotosBackupPhase.idle);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          home: PhotosBackupStatusScreen(
+            status: status,
+            start: const BackupStartUnknown(),
+            onRetryFailed: () {},
+            now: () => _now,
+          ),
+        ),
+      );
+
+      expect(find.text('Nothing waiting to back up'), findsOneWidget);
+      expect(find.textContaining('p to date'), findsNothing);
+      expect(find.textContaining('Older photos'), findsNothing);
     });
 
     testWidgets('only a clean backup says up to date', (tester) async {

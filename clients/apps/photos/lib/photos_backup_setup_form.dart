@@ -367,6 +367,8 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
                 decoration: InputDecoration(
                   labelText: 'Device name',
                   errorText: _nameProblem,
+                  // The end of the sentence says what to do, at any text size.
+                  errorMaxLines: 20,
                 ),
               ),
             ),

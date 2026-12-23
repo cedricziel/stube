@@ -4,6 +4,7 @@
 
 import 'dart:async';
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/account_scope.dart';
@@ -849,6 +850,44 @@ void main() {
       await tester.pump();
       expect(said, findsNothing);
     });
+
+    for (final scale in [1.0, 3.0]) {
+      testWidgets(
+        'what_to_do_about_a_name_is_not_cut_off_at_text_scale_$scale',
+        (tester) async {
+          phone(tester);
+          tester.platformDispatcher.textScaleFactorTestValue = scale;
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+          await tester.pumpWidget(form(counting: false));
+          for (final (name, said) in [
+            ('a/b', deviceFolderNameProblem('a/b')!),
+            ('iOS device', 'already on your server. Choose another name.'),
+          ]) {
+            await tester.ensureVisible(_name);
+            await tester.enterText(_name, name);
+            await tester.pump();
+            if (name == 'iOS device') {
+              await tester.ensureVisible(_submit);
+              await tester.tap(_submit);
+              await tester.pump();
+              caller.submitReplies.single.completeError(
+                const BackupRegistrationFailure(
+                  BackupRegistrationProblem.folderNameTaken,
+                ),
+              );
+              await tester.pumpAndSettle();
+            }
+            final laidOut = tester.renderObject<RenderParagraph>(
+              find.descendant(
+                of: find.textContaining(said),
+                matching: find.byType(RichText),
+              ),
+            );
+            expect(laidOut.didExceedMaxLines, isFalse, reason: name);
+          }
+        },
+      );
+    }
 
     testWidgets('any_other_failure_is_scrolled_into_sight', (tester) async {
       phone(tester);

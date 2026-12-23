@@ -9,6 +9,7 @@ import 'backup/backup_enrollment.dart';
 import 'backup/backup_ledger.dart';
 import 'backup/backup_policy.dart';
 import 'backup/backup_registration.dart';
+import 'backup/backup_start.dart';
 import 'backup/current_household.dart';
 import 'backup/device_conditions.dart';
 import 'backup/first_run_launcher.dart';
@@ -264,16 +265,20 @@ base class PhotosBackup {
 
   void _relay(RunProgress progress) => _attached?.call(progress);
 
-  /// The day this phone's backup starts from, or null for everything or when it cannot be told.
-  Future<DateTime?> startDay() async {
+  /// Where this phone's backup starts; unknown when its setup cannot be read.
+  Future<BackupStart> startDay() async {
     try {
       final setup = await readBackupSetup(
         directories.durableFor(session.record.server, session.record.accountId),
         scope,
       );
-      return setup?.since;
+      if (setup == null) return const BackupStartUnknown();
+      return switch (setup.since) {
+        final day? => BackupStartsOn(day),
+        null => const BackupStartsAllTime(),
+      };
     } on Object {
-      return null;
+      return const BackupStartUnknown();
     }
   }
 

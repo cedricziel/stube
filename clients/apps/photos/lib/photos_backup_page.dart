@@ -6,6 +6,7 @@ import 'package:stube_ui/stube_ui.dart';
 import 'backup/backup_enrollment.dart';
 import 'backup/backup_ledger.dart';
 import 'backup/backup_run_start.dart';
+import 'backup/backup_start.dart';
 import 'backup/first_run_launcher.dart';
 import 'backup/pending_continue.dart';
 import 'photos_backup_composition.dart';
@@ -55,7 +56,7 @@ class PhotosBackupPage extends StatefulWidget {
 
 class _PhotosBackupPageState extends State<PhotosBackupPage> {
   BackupEnrollment? _found;
-  DateTime? _since;
+  BackupStart _start = const BackupStartUnknown();
   PhotosBackupStatusController? _controller;
   BackupLedger? _ledger;
   var _generation = 0;
@@ -103,7 +104,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage> {
       await _close(found is BackupEnrolled ? found.ledger : null);
       return;
     }
-    final since = await widget.backup?.startDay();
+    final start = await widget.backup?.startDay() ?? const BackupStartUnknown();
     if (!mounted || generation != _generation) {
       await _close(found is BackupEnrolled ? found.ledger : null);
       return;
@@ -123,7 +124,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage> {
     setState(() {
       _found = found;
       _pending = pending;
-      _since = since;
+      _start = start;
     });
     await _close(old);
   }
@@ -277,7 +278,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage> {
         status: controller.status,
         onRetryFailed: backup == null ? controller.retryFailed : _retryFailed,
         onReload: controller.refresh,
-        since: _since,
+        start: _start,
         bottom: backup == null
             ? null
             : _BackupBar(

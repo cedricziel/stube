@@ -81,11 +81,12 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 
 - **WHEN** a backup that starts from a day has nothing failed and nothing waiting
 - **THEN** the Backup screen says "Up to date from" that day and that older photos and videos on this phone are not backed up, never "Backup is up to date"
+- **AND** when the start day cannot be read, it says "Nothing waiting to back up" and claims nothing about completeness
 
 #### Scenario: The folder name is already on the server
 
 - **WHEN** the suggested device name is the name of an earlier backup folder that was found
-- **THEN** the form suggests it with the next free number; and when a chosen name is taken all the same, the name field says so and is scrolled into view, and the folder of that name is neither used nor changed
+- **THEN** the form suggests it with the next free number; and when a chosen name is taken all the same, the name field says so in a whole sentence at any text size and is scrolled into view, and the folder of that name is neither used nor changed
 
 ### Requirement: Timeline
 
