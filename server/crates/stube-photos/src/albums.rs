@@ -54,7 +54,7 @@ pub(crate) struct Album {
     pub(crate) id: String,
     pub(crate) title: String,
     pub(crate) description: String,
-    /// The global id of the cover asset, only while the caller holds it in their library.
+    /// The global id of the cover asset, a photo the caller may see.
     pub(crate) cover: Option<String>,
     /// `taken_desc`, `taken_asc` or `added_desc`.
     pub(crate) sort: String,
@@ -462,7 +462,7 @@ pub(crate) struct PhotosAlbumSummary {
     pub(crate) id: String,
     pub(crate) title: String,
     pub(crate) description: String,
-    /// The photos in the album that the caller holds and that are not in the trash.
+    /// The photos in the album the caller may see that are not in the trash.
     pub(crate) count: i64,
     /// The global id of the cover asset; see [`held_items`].
     pub(crate) cover: Option<String>,
