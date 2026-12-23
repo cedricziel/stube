@@ -1,10 +1,13 @@
 // What the handoff of a scheduled run does with the system's journal: which chunk is cut, sent
 // again, kept or dropped for the offset the server reports now, and what it refuses to do.
 
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:photos/backup/account_scope.dart';
+import 'package:photos/backup/automatic_backup.dart';
 import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/backup/ledger_upload_state_store.dart';
 import 'package:photos/backup/native_chunk_handoff.dart';
@@ -51,7 +54,7 @@ void main() {
     accountKey: 'https://home.example.org|acct',
     server: Uri.parse('https://home.example.org'),
     accessToken: () async => tokenNow(),
-    policy: policy,
+    policy: () async => policy,
   );
 
   ChunkHandoffRequest request({
@@ -397,7 +400,7 @@ void main() {
         accountKey: 'k',
         server: Uri.parse('https://home.example.org'),
         accessToken: () async => 'tok',
-        policy: policy,
+        policy: () async => policy,
         clock: () => now,
       );
       await at().call(request());
@@ -486,7 +489,7 @@ void main() {
       accountKey: 'k',
       server: Uri.parse('https://home.example.org'),
       accessToken: () async => 'tok',
-      policy: policy,
+      policy: () async => policy,
     );
     await h.call(request());
     final second = await h.call(request(item: video));
@@ -516,7 +519,7 @@ void main() {
         accountKey: 'k',
         server: Uri.parse('https://home.example.org'),
         accessToken: () async => 'tok',
-        policy: policy,
+        policy: () async => policy,
       );
       await h.call(request(item: photo));
 
@@ -541,7 +544,7 @@ void main() {
       accountKey: 'k',
       server: Uri.parse('https://home.example.org'),
       accessToken: () async => 'tok',
-      policy: policy,
+      policy: () async => policy,
     );
     // The video has a finished chunk waiting in the journal.
     await h.call(request(item: video, offset: 0));
@@ -581,6 +584,370 @@ void main() {
       await limited.finish(chunk, const NativeAccepted(null));
     }
     expect(limited.chunks.where((c) => c.itemKey == video), hasLength(1));
+  });
+
+  group('a run in motion', () {
+    NativeChunkHandoff live({
+      Future<bool> Function()? automatic,
+      Future<bool> Function()? signedOut,
+      Future<String?> Function()? accessToken,
+      Future<BackupPolicy?> Function()? saved,
+      Set<String> held = const {},
+    }) => NativeChunkHandoff(
+      uploads: uploads,
+      accountKey: 'https://home.example.org|acct',
+      server: Uri.parse('https://home.example.org'),
+      accessToken: accessToken ?? () async => tokenNow(),
+      policy: saved ?? () async => policy,
+      automatic: automatic ?? () async => true,
+      signedOut: signedOut ?? () async => true,
+      held: held,
+    );
+
+    group('a setting turned while the chunk is being handed over', () {
+      late AutomaticBackupSwitch switchFile;
+      late AutomaticBackupControl control;
+      const key = 'https://home.example.org|acct';
+
+      late Directory durable;
+      tearDown(() => durable.deleteSync(recursive: true));
+
+      setUp(() async {
+        durable = Directory.systemTemp.createTempSync('durable');
+        switchFile = AutomaticBackupSwitch(
+          durable,
+          const AccountScope(
+            server: 'https://home.example.org',
+            account: 'ada',
+          ),
+        );
+        await switchFile.write(on: true);
+        control = AutomaticBackupControl(
+          switchFile: switchFile,
+          uploads: uploads,
+          accountKey: key,
+          policy: () async => policy,
+          wanted: (_) async => true,
+        );
+      });
+
+      NativeChunkHandoff watching({Future<BackupPolicy?> Function()? saved}) =>
+          live(automatic: switchFile.isOn, saved: saved);
+
+      test('backup_turned_off_between_the_switch_read_and_the_policy_read_leaves_no_chunk', () async {
+        final hold = Completer<void>();
+        var reads = 0;
+        final h = watching(
+          saved: () async {
+            // The first read starts the call; the second is the last look before the submit.
+            if (++reads == 2) await hold.future;
+            return policy;
+          },
+        );
+
+        final pending = h.call(request());
+        while (reads < 2) {
+          await Future<void>.delayed(Duration.zero);
+        }
+        await control.setAutomatic(on: false);
+        expect(uploads.chunks, isEmpty, reason: 'nothing to drop yet');
+        hold.complete();
+        final answer = await pending;
+
+        expect((answer as UploadFailed).handoffStop, 'automatic-off');
+        expect(uploads.chunks, isEmpty, reason: 'the chunk did not stay');
+        expect(files(), isEmpty);
+      });
+
+      test('backup_turned_off_at_the_submit_itself_leaves_no_chunk', () async {
+        uploads.beforeSubmit = () => control.setAutomatic(on: false);
+
+        final answer = await watching().call(request());
+
+        expect((answer as UploadFailed).handoffStop, 'automatic-off');
+        expect(uploads.chunks, isEmpty);
+        expect(files(), isEmpty);
+      });
+
+      test('backup_turned_off_while_a_resubmit_goes_leaves_no_chunk', () async {
+        await watching().call(request());
+        await uploads.finish(uploads.chunks.single, const NativeNetwork(-1005));
+        final hold = Completer<void>();
+        var reads = 0;
+        final h = watching(
+          saved: () async {
+            if (++reads == 2) await hold.future;
+            return policy;
+          },
+        );
+
+        final pending = h.call(request());
+        while (reads < 2) {
+          await Future<void>.delayed(Duration.zero);
+        }
+        // Saved, and its stop-and-drop has not listed this chunk (yet, or it listed before the
+        // resubmit started a task): only the handoff's own look after the resubmit can see it.
+        await switchFile.write(on: false);
+        expect(uploads.chunks, hasLength(1));
+        hold.complete();
+        await pending;
+        expect(uploads.resubmits, 1);
+        expect(uploads.chunks, isEmpty);
+      });
+
+      test(
+        'a_rule_turned_to_wifi_only_at_the_submit_drops_the_chunk',
+        () async {
+          policy = const BackupPolicy(cellular: CellularUse.photos);
+          uploads.beforeSubmit = () async => policy = const BackupPolicy();
+
+          final answer = await watching().call(request());
+
+          expect(answer.kind, UploadFailureKind.handedOver);
+          expect(
+            uploads.chunks,
+            isEmpty,
+            reason: 'it was made for mobile data',
+          );
+          expect(files(), isEmpty);
+        },
+      );
+    });
+
+    test('a_policy_that_is_gone_hands_nothing_new_over', () async {
+      final h = live(saved: () async => null);
+
+      final answer = await h.call(request());
+
+      expect(answer.kind, UploadFailureKind.handedOver);
+      expect(uploads.submitted, isEmpty);
+      expect(files(), isEmpty);
+    });
+
+    for (final (from, to) in [
+      (const BackupPolicy(), const BackupPolicy(cellular: CellularUse.photos)),
+      (const BackupPolicy(cellular: CellularUse.photos), const BackupPolicy()),
+    ]) {
+      test(
+        'a_network_rule_changed_while_the_chunk_is_written_hands_nothing_over_${to.cellular.name}',
+        () async {
+          policy = from;
+          final h = live();
+
+          final answer = await h.call(
+            request(source: _Source(1 << 30, onRead: () => policy = to)),
+          );
+
+          expect(answer.kind, UploadFailureKind.handedOver);
+          expect(uploads.submitted, isEmpty);
+          expect(
+            files(),
+            isEmpty,
+            reason: 'the copy made for the old rule went',
+          );
+        },
+      );
+    }
+
+    test(
+      'a_switch_turned_off_while_a_resubmit_waits_for_its_token_sends_nothing',
+      () async {
+        var on = true;
+        var tokens = 0;
+        final h = live(
+          automatic: () async => on,
+          accessToken: () async {
+            // Three reads belong to the cut; the fourth is the resubmit's.
+            if (++tokens == 4) on = false;
+            return 'tok-$tokens';
+          },
+        );
+        await h.call(request());
+        await uploads.finish(uploads.chunks.single, const NativeNetwork(-1005));
+
+        final answer = await h.call(request());
+
+        expect((answer as UploadFailed).handoffStop, 'automatic-off');
+        expect(uploads.resubmits, 0);
+      },
+    );
+
+    test('a_network_rule_changed_while_a_resubmit_waits_for_its_token_sends_nothing', () async {
+      var tokens = 0;
+      final h = live(
+        accessToken: () async {
+          if (++tokens == 4) {
+            policy = const BackupPolicy(cellular: CellularUse.photos);
+          }
+          return 'tok-$tokens';
+        },
+      );
+      await h.call(request());
+      await uploads.finish(uploads.chunks.single, const NativeNetwork(-1005));
+
+      final answer = await h.call(request());
+
+      expect(answer.kind, UploadFailureKind.handedOver);
+      expect(uploads.resubmits, 0);
+    });
+
+    test(
+      'turning_automatic_backup_off_during_the_run_stops_the_next_chunk',
+      () async {
+        var on = true;
+        final h = live(automatic: () async => on);
+        expect((await h.call(request())).kind, UploadFailureKind.handedOver);
+        expect(uploads.submitted, hasLength(1));
+
+        on = false;
+        final answer = await h.call(request(item: video));
+
+        expect(answer, isA<UploadFailed>());
+        expect((answer as UploadFailed).handoffStop, 'automatic-off');
+        expect(answer.handoffFull, isTrue);
+        expect(uploads.submitted, hasLength(1), reason: 'nothing new went in');
+        expect(files(), hasLength(1), reason: 'and no file was left');
+      },
+    );
+
+    test(
+      'a_switch_turned_off_while_the_chunk_is_written_hands_nothing_over',
+      () async {
+        var on = true;
+        var reads = 0;
+        final h = live(
+          automatic: () async {
+            // The first look is before the chunk is cut; the person turns it off after that.
+            if (reads++ >= 1) on = false;
+            return on;
+          },
+        );
+
+        final answer = await h.call(request());
+
+        expect((answer as UploadFailed).handoffStop, 'automatic-off');
+        expect(uploads.submitted, isEmpty);
+        expect(files(), isEmpty);
+      },
+    );
+
+    test(
+      'a_stricter_policy_during_the_run_counts_for_the_next_chunk',
+      () async {
+        policy = const BackupPolicy(cellular: CellularUse.photos);
+        final h = live();
+        await h.call(request());
+        expect(uploads.directoryPolicies.last, NativeTransferPolicy.mobileData);
+
+        policy = const BackupPolicy();
+        await h.call(request(item: ItemKeyCodec.encode('asset-5', 'photo')));
+
+        expect(
+          uploads.directoryPolicies.last,
+          NativeTransferPolicy.wifiOnly,
+          reason: 'the policy is read again for every chunk',
+        );
+      },
+    );
+
+    test('an_item_the_start_could_not_put_in_order_gets_nothing_new', () async {
+      final h = live(held: {photo});
+
+      final answer = await h.call(request());
+
+      expect(answer.kind, UploadFailureKind.handedOver);
+      expect((answer as UploadFailed).handoffFull, isFalse);
+      expect(uploads.submitted, isEmpty);
+      expect(files(), isEmpty);
+      // Another item of the run goes on.
+      expect(
+        (await h.call(request(item: video))).kind,
+        UploadFailureKind.handedOver,
+      );
+      expect(uploads.submitted, hasLength(1));
+    });
+
+    test(
+      'a_token_read_that_throws_after_the_submit_leaves_the_chunk_taken',
+      () async {
+        var reads = 0;
+        final h = live(
+          accessToken: () async {
+            if (++reads >= 3) throw StateError('refresh failed');
+            return 'tok-1';
+          },
+        );
+
+        final answer = await h.call(request());
+
+        expect(answer.kind, UploadFailureKind.handedOver);
+        expect((answer as UploadFailed).handoffStop, isNull);
+        expect(answer.handoffFull, isFalse);
+        expect(uploads.submitted, hasLength(1));
+        expect(uploads.purged, isEmpty);
+      },
+    );
+
+    test('a_session_that_is_merely_replaced_purges_nothing', () async {
+      var reads = 0;
+      final h = live(
+        accessToken: () async => ++reads >= 3 ? null : 'tok-1',
+        signedOut: () async => false,
+      );
+
+      final answer = await h.call(request());
+
+      expect(answer.kind, UploadFailureKind.handedOver);
+      expect(uploads.submitted, hasLength(1), reason: 'the system has it');
+      expect(
+        uploads.purged,
+        isEmpty,
+        reason: 'the account may still be signed in',
+      );
+    });
+
+    test('a_confirmed_sign_out_after_the_submit_purges_the_account', () async {
+      var reads = 0;
+      final h = live(
+        accessToken: () async => ++reads >= 3 ? null : 'tok-1',
+        signedOut: () async => true,
+      );
+
+      final answer = await h.call(request());
+
+      expect(answer.kind, UploadFailureKind.signInRequired);
+      expect(uploads.purged, hasLength(1));
+    });
+
+    test('a_chunk_that_starts_running_after_the_list_is_not_dropped', () async {
+      await run(request());
+      final old = uploads.chunks.single;
+      await uploads.finish(old, const NativeAccepted(null));
+      final other = ChunkHandoffRequest(
+        itemKey: photo,
+        path: '/api/v1/uploads/another',
+        offset: 0,
+        length: 100,
+        last: false,
+        source: _Source(1 << 30),
+      );
+      // The chunk belongs to another upload: it is stale, but a task starts on it after the list.
+      uploads.afterList = () {
+        uploads.start(old);
+        uploads.afterList = null;
+      };
+
+      final answer = await live().call(other);
+
+      expect(answer.kind, UploadFailureKind.handedOver);
+      expect(uploads.refusedAcknowledge, 1);
+      expect(uploads.chunks.single.id, old.id, reason: 'still there');
+      expect(
+        uploads.submitted,
+        hasLength(1),
+        reason: 'nothing written beside it',
+      );
+    });
   });
 
   test('a_signed_out_account_hands_nothing_over_and_leaves_no_file', () async {

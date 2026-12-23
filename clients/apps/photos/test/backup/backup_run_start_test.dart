@@ -16,6 +16,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:photos/backup/automatic_backup.dart';
 import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/backup/backup_ledger.dart';
 import 'package:photos/backup/backup_policy.dart';
@@ -24,6 +25,7 @@ import 'package:photos/backup/backup_run_start.dart';
 import 'package:photos/backup/foreground_run.dart';
 import 'package:photos/backup/ledger_file.dart';
 import 'package:photos/backup/library_source.dart';
+import 'package:photos/backup/native_uploads.dart';
 import 'package:photos/backup/staging_space.dart';
 import 'package:stube_core/hashing.dart';
 import 'package:stube_core/stube_core.dart';
@@ -31,6 +33,7 @@ import 'package:stube_core/stube_core.dart';
 import '../../../../packages/stube_core/test/support/fake_upload_server.dart';
 import '../support/app_fixture.dart' show FakeSecrets;
 import 'support/fake_files_server.dart';
+import 'support/fake_native_uploads.dart';
 
 final _origin = Uri.parse('https://home.example.test');
 const _account = 'stube:identity:account:alex';
@@ -233,6 +236,7 @@ void main() {
     Future<String?> Function()? currentHousehold,
     OpenBackupLedger? openLedger,
     bool Function()? isCurrent,
+    NativeUploads? native,
   }) => BackupRunStart(
     session: as ?? session,
     directories: directories,
@@ -246,6 +250,7 @@ void main() {
     currentHousehold: currentHousehold ?? () async => household,
     openLedger: openLedger ?? countingOpen,
     stagingSpace: _Space(),
+    nativeUploads: native,
     clock: () => DateTime.utc(2026, 4, 1),
     sleep: (_) async {},
   );
@@ -1059,6 +1064,67 @@ void main() {
       await prepared.close();
       await expectZeroWork();
     });
+  });
+
+  group('a scheduled run follows the saved network rule', () {
+    late FakeNativeUploads native;
+
+    setUp(() async {
+      final chunks = Directory('${dir.path}/chunks')..createSync();
+      native = FakeNativeUploads(chunks);
+      await register(policy: const BackupPolicy(cellular: CellularUse.photos));
+      await AutomaticBackupSwitch(durable, scope).write(on: true);
+      library.assetList = [_photo(1), _photo(2)];
+      // One transfer at a time on mobile data: the second chunk is cut after the first is in.
+      conditions = _cellular;
+    });
+
+    List<String> sessionsOfChunks() => [
+      for (final c in native.submitted)
+        NativeTransferPolicy.ofSession(c.session)!.code,
+    ];
+
+    test('the_first_chunk_goes_by_the_policy_the_run_started_with', () async {
+      final result = await starter(
+        native: native,
+      ).run(origin: RunOrigin.scheduled) as RunEnded;
+
+      expect(result.stopReason, isNull);
+      expect(sessionsOfChunks(), ['ce', 'ce']);
+    });
+
+    test(
+      'a_policy_changed_to_wifi_only_during_the_run_counts_for_the_next_chunk',
+      () async {
+        native.beforeSubmit = () async {
+          if (native.submitted.isEmpty) {
+            rewriteSetup(
+              (m) =>
+                  (m['policy'] as Map<String, Object?>)['cellular'] = 'never',
+            );
+          }
+        };
+
+        await starter(native: native).run(origin: RunOrigin.scheduled);
+
+        expect(sessionsOfChunks(), ['ce', 'w']);
+      },
+    );
+
+    test(
+      'a_record_that_cannot_be_read_any_more_hands_nothing_new_over',
+      () async {
+        native.beforeSubmit = () async {
+          if (native.submitted.isEmpty) {
+            setupFile().writeAsStringSync('not json');
+          }
+        };
+
+        await starter(native: native).run(origin: RunOrigin.scheduled);
+
+        expect(sessionsOfChunks(), ['ce'], reason: 'only the first went in');
+      },
+    );
   });
 
   group('two accounts', () {

@@ -301,8 +301,10 @@ abstract interface class NativeUploads {
   /// Every chunk of the account, in every session.
   Future<List<NativeChunk>> list(String accountKey);
 
-  /// Forgets the chunk and its result and deletes its file.
-  Future<void> acknowledge(NativeChunk chunk);
+  /// Forgets the chunk and its result and deletes its file; false, and nothing dropped, when the
+  /// chunk's task still runs at this moment (the platform checks, not the caller's earlier list: a
+  /// task started since would send a chunk the journal no longer knows).
+  Future<bool> acknowledge(NativeChunk chunk);
 
   /// Sends the chunk again as its next attempt; false when it cannot (unknown or its file is gone).
   Future<bool> resubmit(NativeChunk chunk, String authorization);
@@ -405,8 +407,12 @@ final class MethodChannelNativeUploads implements NativeUploads {
   }
 
   @override
-  Future<void> acknowledge(NativeChunk chunk) =>
-      _call<void>('acknowledge', {'session': chunk.session, 'id': chunk.id});
+  Future<bool> acknowledge(NativeChunk chunk) async =>
+      await _call<bool>('acknowledge', {
+        'session': chunk.session,
+        'id': chunk.id,
+      }) ??
+      false;
 
   @override
   Future<bool> resubmit(NativeChunk chunk, String authorization) async =>
