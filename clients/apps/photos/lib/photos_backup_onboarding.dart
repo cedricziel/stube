@@ -390,6 +390,7 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
   /// Starts the flow: the saved pending Continue first when it can be looked for, otherwise the
   /// access.
   void _begin() {
+    _asked = false;
     _resuming = null;
     _prepared = false;
     if (widget.ports.continuing?.pending != null) {
@@ -451,13 +452,30 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
     });
   }
 
+  // Whether the system was asked in this flow and answered.
+  var _asked = false;
+
+  // Android has no "never asked": access that was never requested reads as denied. So while
+  // it is off the person is asked first; a request that comes back denied, at once when it
+  // was refused for good, leaves the settings.
+  LibraryAccess _offered(LibraryAccess media) =>
+      defaultTargetPlatform == TargetPlatform.android &&
+          media == LibraryAccess.denied &&
+          !_asked
+      ? LibraryAccess.notDetermined
+      : media;
+
   Future<void> _ask() async {
     if (_finished) return;
     final current = _step;
     if (current is! _Access || current.asking) return;
     final epoch = ++_epoch;
     setState(() => _step = _Access(current.access, asking: true));
-    await _answer(epoch, () => widget.ports.requestAccess(widget.scope));
+    await _answer(epoch, () async {
+      final granted = await widget.ports.requestAccess(widget.scope);
+      _asked = true;
+      return granted;
+    });
   }
 
   Future<void> _answer(int epoch, Future<BackupAccess> Function() call) async {
@@ -955,7 +973,7 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
       :final pinned,
       :final kept,
     ) =>
-      switch (access.media) {
+      switch (_offered(access.media)) {
         LibraryAccess.notDetermined => _Choice(
           body: const _Explanation(),
           primary: asking

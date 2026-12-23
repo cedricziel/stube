@@ -42,7 +42,7 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 
 #### Scenario: Backup is set up and started only from the Backup screen
 
-(On the iPhone; on other platforms the Backup screen stays a read-only status.)
+(On an iPhone and on Android; on other platforms the Backup screen stays a read-only status.)
 
 - **WHEN** a person signed in to an account that has no backup on this phone opens Backup
 - **THEN** the screen says that backup works only while Photos is open and offers "Set up backup" (or "Finish setup" when a Continue was saved and not finished); nothing is read, asked, written or sent until they use it, and the sign-in itself never starts the setup
@@ -72,10 +72,21 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 - **WHEN** an Android owner opens Account and Backup, sets the backup up and presses "Back up now"
 - **THEN** the same setup, run and status as on an iPhone apply, the explanation also says that without access to the location of photos only videos are backed up and photos wait, and while a run goes and the Backup screen is in front the screen stays on and the page says so; it may turn off again when the run ends or the person leaves the page
 
+#### Scenario: A phone that was never asked is asked
+
+- **WHEN** access to photos is off on Android, which reports access that was never requested the same way as refused access
+- **THEN** the setup explains and offers "Allow access", which asks; only a request that comes back refused offers the phone's settings
+
+#### Scenario: Photos waiting only for their location
+
+- **WHEN** a run ends with nothing waiting to be read but images whose location Android would remove
+- **THEN** the headline says the photos wait until access to their location is allowed in the phone's settings, and to press "Back up now" then
+
 #### Scenario: A selection is never called up to date
 
 - **WHEN** the app may read only the items the person selected and nothing is left to send
-- **THEN** the headline names those items, never "Backup is up to date", and says below that the other photos are not backed up
+- **THEN** the headline names those items with their number, never "Backup is up to date", and says below that the other photos are not backed up
+- **AND** when what may be read cannot be told, or access is off, the screen claims no completeness either
 
 #### Scenario: A waiting item says why
 

@@ -85,6 +85,25 @@ void main() {
       expect(find.text('The items you selected are backed up'), findsOneWidget);
     });
 
+    testWidgets('access that cannot be told claims nothing', (tester) async {
+      status.value = PhotosBackupStatus(phase: PhotosBackupPhase.idle);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          home: PhotosBackupStatusScreen(
+            status: status,
+            onRetryFailed: () {},
+            selection: const PhotosBackupSelection.unknown(),
+            now: () => _now,
+          ),
+        ),
+      );
+
+      expect(find.text('Nothing waiting to back up'), findsOneWidget);
+      expect(find.text('Backup is up to date'), findsNothing);
+      expect(find.textContaining('other photos'), findsNothing);
+    });
+
     testWidgets('a start day is named', (tester) async {
       await showSelection(
         tester,
@@ -152,6 +171,26 @@ void main() {
         TargetPlatform.iOS,
       }),
     );
+
+    testWidgets('a run that waits only for the location says what to do', (
+      tester,
+    ) async {
+      await show(
+        tester,
+        PhotosBackupStatus(
+          phase: PhotosBackupPhase.paused,
+          hold: PhotosBackupHold.fromCode('waiting-for-location'),
+        ),
+      );
+
+      expect(
+        find.text(
+          'Your photos wait until you allow access to their location in your '
+          "phone's settings. Then press “Back up now”.",
+        ),
+        findsOneWidget,
+      );
+    });
 
     testWidgets('Android names no iCloud in the headline', (tester) async {
       await show(

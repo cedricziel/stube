@@ -779,7 +779,11 @@ final class _Session {
           _already += counts.alreadyBackedUp + counts.adopted;
           _discovered = true;
           if (counts.waitingForOriginal > 0) {
-            _stageReason ??= 'waiting-for-original';
+            // Pressing again never helps a missing permission, so it has its own words.
+            _stageReason ??=
+                counts.waitingForLocation == counts.waitingForOriginal
+                ? 'waiting-for-location'
+                : 'waiting-for-original';
           }
           _emit();
         case StageStopped(:final reason, :final counts):

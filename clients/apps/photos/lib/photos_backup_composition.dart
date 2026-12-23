@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import 'package:stube_core/stube_core.dart';
 
 import 'backup/account_scope.dart';
+import 'backup/backup_access.dart';
 import 'backup/backup_access_request.dart';
 import 'backup/backup_enrollment.dart';
 import 'backup/backup_ledger.dart';
@@ -22,7 +23,8 @@ import 'backup/staging_space.dart';
 import 'photos_backup_onboarding.dart';
 import 'photos_backup_onboarding_host.dart';
 import 'photos_backup_onboarding_library.dart';
-import 'photos_backup_setup_form.dart' show BackupSetupChoice;
+import 'photos_backup_setup_form.dart'
+    show BackupSetupChoice, BackupSetupCountRequest;
 import 'photos_backup_status.dart';
 
 /// The phone's side of a backup, which a build supplies and a test replaces. Every part defaults
@@ -266,16 +268,44 @@ base class PhotosBackup {
 
   void _relay(RunProgress progress) => _attached?.call(progress);
 
-  /// The selection the app is limited to now, or null when it may read the whole library or
-  /// that cannot be told. It never prompts.
+  /// What keeps the app from the whole library now: null when it may read all of it, else
+  /// the selection, or that this cannot be told. It never prompts.
   Future<PhotosBackupSelection?> selection() async {
+    final BackupAccess access;
     try {
-      final access = await _library.readAccess(scope);
-      return access.selectedOnly
-          ? PhotosBackupSelection(access.selectedCount)
-          : null;
+      access = await _library.readAccess(scope);
     } on Object {
-      return null;
+      return const PhotosBackupSelection.unknown();
+    }
+    return switch (access.media) {
+      LibraryAccess.full => null,
+      LibraryAccess.limited => PhotosBackupSelection(await _countSelected()),
+      _ => const PhotosBackupSelection.unknown(),
+    };
+  }
+
+  int? _selected;
+
+  // The items of the selection that this backup covers. Counted only once a backup is set up,
+  // and never beside a run, which reads the library itself.
+  Future<int?> _countSelected() async {
+    if (busy) return _selected;
+    try {
+      final setup = await readBackupSetup(
+        directories.durableFor(session.record.server, session.record.accountId),
+        scope,
+      );
+      if (setup == null) return _selected = null;
+      final count = await _library.countItems(
+        BackupSetupCountRequest(
+          scope: scope,
+          since: setup.since,
+          includeVideos: setup.policy.includeVideos,
+        ),
+      );
+      return _selected = count > 0 ? count : null;
+    } on Object {
+      return _selected = null;
     }
   }
 

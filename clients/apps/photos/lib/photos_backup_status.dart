@@ -106,11 +106,13 @@ enum PhotosBackupHold {
     shortMessage: 'Some items could not be read',
   ),
 
-  /// One item's image is not read, because Android would hand it out without its location.
+  /// Images are not read, because Android would hand them out without their location.
   waitingForLocation(
     'waiting-for-location',
-    'Waits until you allow access to its location',
+    'Your photos wait until you allow access to their location in your '
+        "phone's settings. Then press “Back up now”.",
     needsPerson: true,
+    shortMessage: 'Waits until you allow access to its location',
   ),
 
   /// One item's bytes were not handed out.
@@ -470,11 +472,18 @@ final class PhotosBackupStatus {
       !lastRunError;
 }
 
-/// The app may read only some of the library, so nothing may say the phone is backed up.
+/// The app may not read the whole library, or cannot tell whether it may, so nothing may say
+/// the phone is backed up. A screen is given none of these only for full access.
 final class PhotosBackupSelection {
-  /// A selection of [count] items, or of a number the phone did not give.
-  const PhotosBackupSelection(this.count);
+  /// A selection of [count] items, or of a number that could not be counted.
+  const PhotosBackupSelection(this.count) : known = true;
 
-  /// How many items may be read, when known.
+  /// What may be read cannot be told, or nothing may.
+  const PhotosBackupSelection.unknown() : count = null, known = false;
+
+  /// How many items may be read, when counted.
   final int? count;
+
+  /// Whether the person is known to have selected the items.
+  final bool known;
 }

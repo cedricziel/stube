@@ -283,6 +283,8 @@ class _Headline extends StatelessWidget {
       PhotosBackupPhase.idle => Text(
         !status.isClean
             ? _idleHeadline(status)
+            : selection != null && !selection!.known
+            ? 'Nothing waiting to back up'
             : selection != null && start is! BackupStartUnknown
             ? _selectionHeadline(selection!, start)
             : switch (start) {
@@ -317,7 +319,7 @@ class _Headline extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           lead,
-          if (selection != null) ...<Widget>[
+          if (selection?.known ?? false) ...<Widget>[
             SizedBox(height: tokens.space1),
             Text(
               'Your other photos are not backed up.',

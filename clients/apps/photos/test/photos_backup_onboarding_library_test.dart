@@ -608,6 +608,8 @@ void main() {
         await tester.pump();
         expect(find.text('Set up backup'), findsWidgets);
       },
+      // Android asks before it shows the denied screen.
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
     );
 
     testWidgets('a press while it opens is one open, and a session change '
@@ -647,7 +649,7 @@ void main() {
 
       expect(find.textContaining('could not be opened'), findsNothing);
       expect(open, findsOneWidget);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
   });
 
   group('behind the onboarding flow', () {

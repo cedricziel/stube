@@ -65,6 +65,9 @@ final class _Library implements LibrarySource {
   var enumerations = 0;
   Set<String> failOpen = {};
   Set<String> unavailable = {};
+
+  /// Images Android would hand out without their location.
+  var unlocated = <String>{};
   void Function(int opened)? onOpen;
 
   /// Assets whose content is another asset's: `p2` holding the bytes of `p1`.
@@ -86,6 +89,11 @@ final class _Library implements LibrarySource {
     opened.add('$localId/$resource');
     onOpen?.call(opened.length);
     if (failOpen.contains(localId)) return Stream.error(StateError('gone'));
+    if (unlocated.contains(localId)) {
+      return Stream.error(
+        const LibraryOriginalUnavailable(OriginalWait.location),
+      );
+    }
     if (unavailable.contains(localId)) {
       return Stream.error(const LibraryOriginalUnavailable());
     }
@@ -789,6 +797,28 @@ void main() {
 
       expect(ended.stopReason, 'waiting-for-charger');
       expect(library.enumerations, 0);
+    });
+
+    test(
+      'photos_waiting_only_for_their_location_end_the_run_saying_so',
+      () async {
+        library.assetList = [photo(2), photo(1)];
+        library.unlocated = {'p2'};
+
+        final ended = await runOnce();
+
+        expect((ended.uploaded, ended.stopReason), (1, 'waiting-for-location'));
+      },
+    );
+
+    test('a_location_and_another_wait_end_the_run_as_unreadable', () async {
+      library.assetList = [photo(3), photo(2), photo(1)];
+      library.unlocated = {'p2'};
+      library.unavailable = {'p3'};
+
+      final ended = await runOnce();
+
+      expect(ended.stopReason, 'waiting-for-original');
     });
 
     test('an_item_that_cannot_be_read_waits_and_the_run_says_so', () async {

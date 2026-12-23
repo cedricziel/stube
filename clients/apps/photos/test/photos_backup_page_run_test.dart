@@ -139,13 +139,40 @@ void main() {
       await tester.tap(_backUpNow);
       await untilShown(
         tester,
-        find.textContaining('you selected'),
-        'the finished run',
+        find.text('The 2 items you selected are backed up'),
+        'the finished run with its count',
       );
 
       expect(find.text('Your other photos are not backed up.'), findsOneWidget);
       expect(find.text('Backup is up to date'), findsNothing);
     });
+  });
+
+  group('access that cannot be told or is gone', () {
+    for (final (name, lose) in <(String, void Function(BackupWorld))>[
+      ('a failed read', (w) => w.source.accessFails = true),
+      ('revoked access', (w) => w.source.level = LibraryAccess.denied),
+    ]) {
+      pageTest('$name never reads as up to date', (tester) async {
+        final backup = w.makeBackup();
+        await tester.runAsync(() => w.register(backup));
+        await show(tester, backup);
+        await untilShown(tester, _backUpNow, 'the status');
+        await tester.tap(_backUpNow);
+        await untilShown(
+          tester,
+          find.text('Backup is up to date'),
+          'the finished run',
+        );
+        await tester.pumpWidget(const SizedBox());
+        lose(w);
+        await show(tester, backup);
+        await untilShown(tester, _backUpNow, 'the status again');
+
+        expect(find.text('Backup is up to date'), findsNothing);
+        expect(find.text('Nothing waiting to back up'), findsOneWidget);
+      });
+    }
   });
 
   group('the screen stays on', () {

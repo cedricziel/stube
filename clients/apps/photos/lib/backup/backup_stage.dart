@@ -42,6 +42,7 @@ final class StageCounts {
     this.adopted = 0,
     this.skippedStale = 0,
     this.waitingForOriginal = 0,
+    this.waitingForLocation = 0,
     this.failed = 0,
   });
 
@@ -64,6 +65,9 @@ final class StageCounts {
   /// location permission is granted. Not a failure.
   final int waitingForOriginal;
 
+  /// How many of [waitingForOriginal] wait only for the location permission.
+  final int waitingForLocation;
+
   /// Resources whose read failed; each counts one attempt in the ledger.
   final int failed;
 
@@ -74,6 +78,7 @@ final class StageCounts {
     int? adopted,
     int? skippedStale,
     int? waitingForOriginal,
+    int? waitingForLocation,
     int? failed,
   }) => StageCounts(
     staged: staged ?? this.staged,
@@ -81,6 +86,7 @@ final class StageCounts {
     adopted: adopted ?? this.adopted,
     skippedStale: skippedStale ?? this.skippedStale,
     waitingForOriginal: waitingForOriginal ?? this.waitingForOriginal,
+    waitingForLocation: waitingForLocation ?? this.waitingForLocation,
     failed: failed ?? this.failed,
   );
 }
@@ -249,6 +255,9 @@ Future<StagePassOutcome> stageBackup({
           await ledger.noteWaiting(key, waiting.reason.problem);
           counts = counts.copy(
             waitingForOriginal: counts.waitingForOriginal + 1,
+            waitingForLocation:
+                counts.waitingForLocation +
+                (waiting.reason == OriginalWait.location ? 1 : 0),
           );
           continue;
         } on LedgerException {
