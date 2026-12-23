@@ -9,7 +9,9 @@ struct BackgroundChunk: Codable, Equatable {
   var id: String
   /// The ledger's key of the item this chunk belongs to.
   var itemKey: String
-  /// The chunk file: the bytes from [offset], at most the server's `max-append-size`.
+  /// The name of the chunk file in the journal's chunk folder ([BackgroundJournal.chunkFileURL]): the
+  /// bytes from [offset], at most the server's `max-append-size`. A name, never a path: iOS may move
+  /// the app's container when it updates the app, and the folder moves with it.
   var file: String
   /// Where to `PATCH`.
   var url: URL
@@ -19,6 +21,9 @@ struct BackgroundChunk: Codable, Equatable {
   var length: Int64
   /// The headers of the request, such as `Upload-Offset`, `Upload-Complete` and `Content-Type`.
   var headers: [String: String]
+  /// How often this chunk was sent: the first send is 1, each [BackgroundUploader.resubmit] adds one. A
+  /// result of an older attempt is ignored.
+  var attempt: Int = 1
 }
 
 /// How one append ended, in the words the app decides by. The uploader reads nothing into it:
@@ -38,15 +43,20 @@ enum BackgroundOutcome: Codable, Equatable {
   /// The task was cancelled.
   case cancelled
 
-  /// Reads the answer of a task. [status] is nil when no HTTP answer came.
+  /// Reads the answer of a task. [status] is nil when no HTTP answer came. A cancel is a cancel. An
+  /// answer that came is what the server said, also when the connection broke after it (a server that
+  /// answers `401` without reading the body and closes): only a `2xx` that came with an error is not
+  /// believed, because the bytes may not all have been taken.
   static func classify(status: Int?, headers: [String: String], error: URLError?) -> BackgroundOutcome {
-    if let error {
-      return error.code == .cancelled ? .cancelled : .network(code: error.code.rawValue)
+    if let error, error.code == .cancelled { return .cancelled }
+    guard let status else {
+      return .network(code: error?.code.rawValue ?? URLError.badServerResponse.rawValue)
     }
-    guard let status else { return .network(code: URLError.badServerResponse.rawValue) }
-    let lower = Dictionary(uniqueKeysWithValues: headers.map { ($0.key.lowercased(), $0.value) })
+    let lower = Dictionary(
+      headers.map { ($0.key.lowercased(), $0.value) }, uniquingKeysWith: { first, _ in first })
     switch status {
     case 200..<300:
+      if let error { return .network(code: error.code.rawValue) }
       return .accepted(offset: lower["upload-offset"].flatMap { Int64($0) })
     case 401:
       return .authStale
@@ -62,6 +72,7 @@ enum BackgroundOutcome: Codable, Equatable {
 struct BackgroundResult: Codable, Equatable {
   var id: String
   var itemKey: String
+  var attempt: Int = 1
   var outcome: BackgroundOutcome
   var finishedAt: Date
 }
@@ -78,27 +89,53 @@ struct BackgroundTransferPolicy: Equatable {
     allowsCellular: false, allowsExpensive: false, allowsConstrained: false)
 }
 
-/// The journal of a background session: one small file per chunk and one per result, in a folder
-/// that is kept out of device backups. It survives a relaunch and holds nothing secret.
+/// The journal of a background session: one small file per chunk and one per result, and the chunk
+/// files themselves, in one folder that is kept out of device backups. It survives a relaunch and an
+/// app update that moves the container (it stores no absolute path), and holds nothing secret.
 final class BackgroundJournal {
   let directory: URL
+  /// Where the chunk files live: the caller writes a chunk here, under the name it gives the chunk.
+  let chunksDirectory: URL
   private let manager = FileManager.default
   private let lock = NSLock()
 
   init(directory: URL) throws {
     self.directory = directory
-    try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+    self.chunksDirectory = directory.appendingPathComponent("chunks", isDirectory: true)
+    try manager.createDirectory(at: chunksDirectory, withIntermediateDirectories: true)
     var url = directory
     var values = URLResourceValues()
     values.isExcludedFromBackup = true
     try url.setResourceValues(values)
   }
 
-  private func chunkURL(_ id: String) -> URL { directory.appendingPathComponent("\(id).chunk.json") }
-  private func resultURL(_ id: String) -> URL { directory.appendingPathComponent("\(id).result.json") }
+  /// A file name that stays one path component: letters, digits, `-` and `_` are kept and anything
+  /// else, a `/` in an asset id or a `.`, is written as `%XX`.
+  static func safeName(_ id: String) -> String {
+    var allowed = CharacterSet.alphanumerics
+    allowed.insert(charactersIn: "-_")
+    let encoded = id.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
+    return encoded.isEmpty ? "%00" : encoded
+  }
+
+  /// Whether [name] may name a chunk file: one plain component.
+  static func isPlainFileName(_ name: String) -> Bool {
+    !name.isEmpty && name != "." && name != ".." && !name.contains("/") && !name.contains("\0")
+  }
+
+  /// Where the chunk file [name] is. Check [isPlainFileName] first.
+  func chunkFileURL(_ name: String) -> URL { chunksDirectory.appendingPathComponent(name) }
+
+  private func chunkURL(_ id: String) -> URL {
+    directory.appendingPathComponent("\(Self.safeName(id)).chunk.json")
+  }
+  private func resultURL(_ id: String) -> URL {
+    directory.appendingPathComponent("\(Self.safeName(id)).result.json")
+  }
 
   /// Writes [chunk] before the task exists, so a task the system has is always known here.
   func record(_ chunk: BackgroundChunk) throws {
+    guard Self.isPlainFileName(chunk.file) else { throw CocoaError(.fileWriteInvalidFileName) }
     lock.lock()
     defer { lock.unlock() }
     try JSONEncoder().encode(chunk).write(to: chunkURL(chunk.id), options: .atomic)
@@ -110,11 +147,30 @@ final class BackgroundJournal {
     return (try? Data(contentsOf: chunkURL(id))).flatMap { try? JSONDecoder().decode(BackgroundChunk.self, from: $0) }
   }
 
-  func save(_ result: BackgroundResult) {
+  /// Every chunk the journal knows, oldest name first.
+  func chunks() -> [BackgroundChunk] {
     lock.lock()
     defer { lock.unlock() }
-    guard let data = try? JSONEncoder().encode(result) else { return }
-    try? data.write(to: resultURL(result.id), options: .atomic)
+    return ((try? manager.contentsOfDirectory(atPath: directory.path)) ?? [])
+      .filter { $0.hasSuffix(".chunk.json") }.sorted()
+      .compactMap { name in
+        (try? Data(contentsOf: directory.appendingPathComponent(name)))
+          .flatMap { try? JSONDecoder().decode(BackgroundChunk.self, from: $0) }
+      }
+  }
+
+  /// Writes [result]; false when it could not be written (the caller must not say it was).
+  @discardableResult
+  func save(_ result: BackgroundResult) -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    guard let data = try? JSONEncoder().encode(result) else { return false }
+    do {
+      try data.write(to: resultURL(result.id), options: .atomic)
+      return true
+    } catch {
+      return false
+    }
   }
 
   /// The results nobody has acknowledged yet, oldest first.
@@ -130,14 +186,22 @@ final class BackgroundJournal {
       .sorted { ($0.finishedAt, $0.id) < ($1.finishedAt, $1.id) }
   }
 
+  /// Drops the result of [id] (a new attempt will write another).
+  func dropResult(_ id: String) {
+    lock.lock()
+    defer { lock.unlock() }
+    try? manager.removeItem(at: resultURL(id))
+  }
+
   /// Forgets a chunk and its result and deletes the chunk file: the app has read the result.
   func acknowledge(_ id: String) {
     lock.lock()
     defer { lock.unlock() }
     if let data = try? Data(contentsOf: chunkURL(id)),
-      let chunk = try? JSONDecoder().decode(BackgroundChunk.self, from: data)
+      let chunk = try? JSONDecoder().decode(BackgroundChunk.self, from: data),
+      Self.isPlainFileName(chunk.file)
     {
-      try? manager.removeItem(atPath: chunk.file)
+      try? manager.removeItem(at: chunkFileURL(chunk.file))
     }
     try? manager.removeItem(at: chunkURL(id))
     try? manager.removeItem(at: resultURL(id))
@@ -187,75 +251,114 @@ final class BackgroundUploader: NSObject, URLSessionTaskDelegate {
   }
 
   /// Hands [chunk] to the session with [authorization] as its `Authorization` header. The chunk is
-  /// in the journal before the task starts.
+  /// in the journal before the task starts, and the header is not. The chunk file must already be
+  /// in [BackgroundJournal.chunksDirectory].
   func submit(_ chunk: BackgroundChunk, authorization: String) throws {
     var kept = chunk
     kept.headers = chunk.headers.filter { $0.key.lowercased() != "authorization" }
     try journal.record(kept)
-    start(kept, authorization: authorization)
+    try start(kept, authorization: authorization)
   }
 
-  /// Sends the journalled chunk [id] again with a new [authorization]; false when it is unknown or
-  /// its file is gone. Its old result is dropped first: a new one will replace it.
+  /// Sends the journalled chunk [id] again with a new [authorization] as the next attempt, and stops
+  /// the task of the old one; false when it is unknown or its file is gone. Its old result is dropped
+  /// first: a new one will replace it, and a late word of the old attempt is ignored.
+  ///
+  /// Only send a chunk again when the server's `HEAD` reports the offset of the chunk itself; any
+  /// other offset means the chunk is dropped and a new one is cut.
   @discardableResult
   func resubmit(id: String, authorization: String) -> Bool {
-    guard let chunk = journal.chunk(id), FileManager.default.fileExists(atPath: chunk.file) else {
-      return false
-    }
+    guard var chunk = journal.chunk(id),
+      BackgroundJournal.isPlainFileName(chunk.file),
+      FileManager.default.fileExists(atPath: journal.chunkFileURL(chunk.file).path)
+    else { return false }
+    cancelTasks(description: Self.description(id: id, attempt: chunk.attempt))
+    chunk.attempt += 1
+    guard (try? journal.record(chunk)) != nil else { return false }
     journal.dropResult(id)
-    start(chunk, authorization: authorization)
-    return true
+    return (try? start(chunk, authorization: authorization)) != nil
   }
 
   /// The results of chunks that finished and were not acknowledged, oldest first.
   func pendingResults() -> [BackgroundResult] { journal.results() }
+
+  /// The chunks that have no result and no task in the session: the app was killed between writing
+  /// the chunk and starting the task, or a result could not be written. The app starts them again.
+  func orphans() async -> [BackgroundChunk] {
+    let running = Set(await session.allTasks.compactMap(\.taskDescription))
+    let finished = Set(journal.results().map(\.id))
+    return journal.chunks().filter {
+      !finished.contains($0.id)
+        && !running.contains(Self.description(id: $0.id, attempt: $0.attempt))
+    }
+  }
 
   /// The app has read [id]'s result: the journal and the chunk file go.
   func acknowledge(_ id: String) { journal.acknowledge(id) }
 
   /// Cancels the chunk's task, if it still runs. It ends as `cancelled`.
   func cancel(id: String) {
+    guard let chunk = journal.chunk(id) else { return }
+    cancelTasks(description: Self.description(id: id, attempt: chunk.attempt))
+  }
+
+  static func description(id: String, attempt: Int) -> String { "\(id)#\(attempt)" }
+
+  private static func parse(description: String) -> (id: String, attempt: Int)? {
+    guard let hash = description.lastIndex(of: "#"),
+      let attempt = Int(description[description.index(after: hash)...])
+    else { return nil }
+    return (String(description[..<hash]), attempt)
+  }
+
+  private func cancelTasks(description: String) {
     session.getAllTasks { tasks in
-      tasks.filter { $0.taskDescription == id }.forEach { $0.cancel() }
+      tasks.filter { $0.taskDescription == description }.forEach { $0.cancel() }
     }
   }
 
-  private func start(_ chunk: BackgroundChunk, authorization: String) {
+  private func start(_ chunk: BackgroundChunk, authorization: String) throws {
+    guard BackgroundJournal.isPlainFileName(chunk.file) else {
+      throw CocoaError(.fileWriteInvalidFileName)
+    }
     var request = URLRequest(url: chunk.url)
     request.httpMethod = "PATCH"
     for (name, value) in chunk.headers where name.lowercased() != "authorization" {
       request.setValue(value, forHTTPHeaderField: name)
     }
     request.setValue(authorization, forHTTPHeaderField: "Authorization")
-    let task = session.uploadTask(with: request, fromFile: URL(fileURLWithPath: chunk.file))
-    task.taskDescription = chunk.id
+    let task = session.uploadTask(with: request, fromFile: journal.chunkFileURL(chunk.file))
+    task.taskDescription = Self.description(id: chunk.id, attempt: chunk.attempt)
     task.resume()
   }
 
+  /// Records how the task described by [description] ended. A word of an older attempt is ignored,
+  /// and [onResult] is told only of a result that is in the journal.
+  func finish(description: String, status: Int?, headers: [String: String], error: URLError?) {
+    guard let parsed = Self.parse(description: description),
+      let chunk = journal.chunk(parsed.id), chunk.attempt == parsed.attempt
+    else { return }
+    let result = BackgroundResult(
+      id: chunk.id, itemKey: chunk.itemKey, attempt: chunk.attempt,
+      outcome: BackgroundOutcome.classify(status: status, headers: headers, error: error),
+      finishedAt: Date())
+    guard journal.save(result) else { return }
+    onResult?(result)
+  }
+
   func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-    guard let id = task.taskDescription, let chunk = journal.chunk(id) else { return }
+    guard let description = task.taskDescription else { return }
     let http = task.response as? HTTPURLResponse
     var headers: [String: String] = [:]
     for (key, value) in http?.allHeaderFields ?? [:] {
       if let key = key as? String, let value = value as? String { headers[key] = value }
     }
-    let outcome = BackgroundOutcome.classify(
-      status: http?.statusCode, headers: headers, error: error as? URLError)
-    let result = BackgroundResult(
-      id: id, itemKey: chunk.itemKey, outcome: outcome, finishedAt: Date())
-    journal.save(result)
-    onResult?(result)
+    finish(description: description, status: http?.statusCode, headers: headers, error: error as? URLError)
   }
 
   func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
     let completion = backgroundCompletion
     backgroundCompletion = nil
     DispatchQueue.main.async { completion?() }
-  }
-}
-
-extension BackgroundJournal {
-  fileprivate func dropResult(_ id: String) {
-    try? FileManager.default.removeItem(at: directory.appendingPathComponent("\(id).result.json"))
   }
 }
