@@ -36,7 +36,7 @@ final _choiceSkip = find.byKey(const ValueKey('photos-existing-folder-skip'));
 final _name = find.byKey(const ValueKey('photos-backup-setup-name'));
 final _submit = find.byKey(const ValueKey('photos-backup-setup-submit'));
 final _back = find.byKey(const ValueKey('photos-backup-setup-back'));
-final _fromAll = find.byKey(const ValueKey('photos-backup-setup-from-all'));
+final _fromToday = find.byKey(const ValueKey('photos-backup-setup-from-today'));
 final _failed = find.textContaining('could not be set up');
 final _gone = find.textContaining('That folder changed');
 
@@ -199,7 +199,7 @@ void main() {
       await openContinueForm(tester);
       await tester.tap(find.text('Wi-Fi and mobile data for photos'));
       await tester.pump();
-      await tester.tap(_fromAll);
+      await tester.tap(_fromToday);
       await tester.pump();
       await tester.tap(_submit);
       await tester.pump();
@@ -210,7 +210,7 @@ void main() {
       expect(sent.folder.name, _anna.name);
       expect(sent.choice.deviceName, _anna.name);
       expect(sent.choice.policy.cellular, CellularUse.photos);
-      expect(sent.choice.since, isNull);
+      expect(sent.choice.since, DateTime(2026, 12, 19));
       expect(fake.registrations, isEmpty, reason: 'not a new device');
       expect(fake.starts, isEmpty);
     });
@@ -377,7 +377,7 @@ void main() {
       await tester.pump();
       await tester.tap(find.text('Only while charging'));
       await tester.pump();
-      await tester.tap(_fromAll);
+      await tester.tap(_fromToday);
       await tester.pump();
     }
 
@@ -386,7 +386,7 @@ void main() {
       expect(sent.choice.policy.includeVideos, isFalse);
       expect(sent.choice.policy.onlyWhileCharging, isTrue);
       expect(sent.choice.policy.pauseOnBatterySaver, isTrue);
-      expect(sent.choice.since, isNull);
+      expect(sent.choice.since, DateTime(2026, 12, 19));
     }
 
     testWidgets('a kept setup, then broadened access, shows the chosen values '
@@ -468,6 +468,8 @@ void main() {
       tester,
     ) async {
       await openContinueForm(tester);
+      await tester.tap(_fromToday);
+      await tester.pump();
       await tester.tap(_submit);
       await tester.pump();
       expect(fake.prepares.single.choice.since, DateTime(2026, 12, 19));
@@ -513,7 +515,40 @@ void main() {
       expect(sent.choice.policy.cellular, CellularUse.never);
       expect(sent.choice.policy.includeVideos, isTrue);
       expect(sent.choice.policy.onlyWhileCharging, isFalse);
-      expect(sent.choice.since, DateTime(2026, 12, 19));
+      expect(sent.choice.since, isNull, reason: 'the default again');
+    });
+  });
+
+  group('a chosen start', () {
+    Future<void> press(WidgetTester tester, Finder finder) async {
+      await tester.tap(finder);
+      await tester.pump();
+    }
+
+    testWidgets('is kept through "Choose another backup"', (tester) async {
+      await openContinueForm(tester);
+      await press(tester, _fromToday);
+      await press(tester, _back);
+      fake.finds.last.complete(const DeviceFoldersFound([_anna, _pixel]));
+      await tester.pump();
+      await press(tester, _continueAnna);
+      await press(tester, _submit);
+
+      expect(fake.prepares.single.choice.since, DateTime(2026, 12, 19));
+    });
+
+    testWidgets('of a new device is kept when the access grew', (tester) async {
+      await openChoice(tester);
+      await press(tester, _asNew);
+      await press(tester, _fromToday);
+      await press(tester, _submit);
+      fake.registerReplies.single.completeError(
+        OnboardingAccessBroadened(access(LibraryAccess.full)),
+      );
+      await tester.pump();
+      await press(tester, _submit);
+
+      expect(fake.registrations.last.choice.since, DateTime(2026, 12, 19));
     });
   });
 

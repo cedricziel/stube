@@ -12,7 +12,7 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 
 #### Scenario: Complete onboarding
 
-- **WHEN** a person adds their server, signs in, grants full library access, keeps the name "Anna's iPhone", and chooses Wi-Fi only from the setup date
+- **WHEN** a person adds their server, signs in, grants full library access, keeps the name "Anna's iPhone", and chooses Wi-Fi only from the setup date instead of everything
 - **THEN** the app shows the timeline and the backup status "Up to date" or "Backing up"
 
 #### Scenario: Library access denied
@@ -71,6 +71,17 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 
 - **WHEN** an item's bytes cannot be fetched, such as an iCloud original that does not download, or the network rule no longer allows the run before its read starts
 - **THEN** nothing is sent for it, it is not counted as backed up, the Backup screen says that some items could not be read, and a later run reads it again
+
+#### Scenario: Everything is the preselected start
+
+- **WHEN** the setup form opens for a new backup or to continue an earlier one, and the person has chosen no start before
+- **THEN** "All photos and videos" is selected and listed before "From today"; with videos left out it says "All photos"
+- **AND** setup stays possible while the items are still being counted
+
+#### Scenario: A chosen start is kept
+
+- **WHEN** the person chose a start and goes back to the choice of earlier backups, the form is shown again because library access grew, or a saved unfinished setup is resumed
+- **THEN** that start is shown and used, and a phone that is already set up keeps its start day
 
 #### Scenario: Where to start is seen at once
 

@@ -66,8 +66,8 @@ typedef BackupSetupCounter = Future<int> Function(
 /// With [fixedDeviceName] the form continues an earlier backup instead (mobile-apps 17.2): the
 /// folder was chosen on its own screen, so its name is shown and cannot be edited, the policy and
 /// start day are asked as always, and the submitted choice carries that name. A different
-/// [fixedDeviceName] starts the form over; [onBack] (when given) returns to that choice and is
-/// off while a submit is under way.
+/// [fixedDeviceName] starts the form over; [onBack] (when given) returns to that choice with what
+/// is set in the form, and is off while a submit is under way.
 ///
 /// It is a page body: put it under a `Scaffold`.
 class PhotosBackupSetupForm extends StatefulWidget {
@@ -98,7 +98,7 @@ class PhotosBackupSetupForm extends StatefulWidget {
   final String? fixedDeviceName;
 
   /// Goes back to the choice of an earlier folder; null shows no such button.
-  final VoidCallback? onBack;
+  final ValueChanged<BackupSetupChoice>? onBack;
 
   /// The account the device is set up for.
   final AccountScope scope;
@@ -123,7 +123,10 @@ class PhotosBackupSetupForm extends StatefulWidget {
   State<PhotosBackupSetupForm> createState() => _PhotosBackupSetupFormState();
 }
 
+/// Where a backup starts. [_fromByDefault] is what a form nobody chose in shows.
 enum _From { today, allTime }
+
+const _fromByDefault = _From.allTime;
 
 sealed class _Count {
   const _Count();
@@ -158,7 +161,7 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
   var _pauseOnBatterySaver = true;
   var _onlyWhileCharging = false;
   var _includeVideos = true;
-  var _from = _From.today;
+  var _from = _fromByDefault;
   DateTime? _keptDay;
   _Count _count = const _CountUnavailable();
   var _countGeneration = 0;
@@ -207,7 +210,11 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
     _onlyWhileCharging = policy.onlyWhileCharging;
     _includeVideos = policy.includeVideos;
     _keptDay = kept?.since;
-    _from = kept != null && kept.since == null ? _From.allTime : _From.today;
+    _from = switch (kept) {
+      null => _fromByDefault,
+      BackupSetupChoice(since: null) => _From.allTime,
+      _ => _From.today,
+    };
     _submitting = false;
     _submitted = false;
     _submitFailed = false;
@@ -282,6 +289,17 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
 
   String _day(DateTime d) => '${d.day} ${_months[d.month - 1]} ${d.year}';
 
+  BackupSetupChoice _choice(String deviceName) => BackupSetupChoice(
+    deviceName: deviceName,
+    policy: BackupPolicy(
+      cellular: _cellular,
+      pauseOnBatterySaver: _pauseOnBatterySaver,
+      onlyWhileCharging: _onlyWhileCharging,
+      includeVideos: _includeVideos,
+    ),
+    since: _since,
+  );
+
   Future<void> _submit() async {
     if (_locked || !_valid) return;
     final epoch = _epoch;
@@ -293,18 +311,7 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
     String? taken;
     final name = _trimmedName!;
     try {
-      await widget.onSubmit(
-        BackupSetupChoice(
-          deviceName: name,
-          policy: BackupPolicy(
-            cellular: _cellular,
-            pauseOnBatterySaver: _pauseOnBatterySaver,
-            onlyWhileCharging: _onlyWhileCharging,
-            includeVideos: _includeVideos,
-          ),
-          since: _since,
-        ),
-      );
+      await widget.onSubmit(_choice(name));
     } on BackupRegistrationFailure catch (failure) {
       ok = false;
       if (failure.problem == BackupRegistrationProblem.folderNameTaken &&
@@ -394,6 +401,14 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
               title: 'Back up from',
               children: <Widget>[
                 RadioListTile<_From>(
+                  key: const ValueKey('photos-backup-setup-from-all'),
+                  value: _From.allTime,
+                  enabled: !locked,
+                  title: Text(
+                    _includeVideos ? 'All photos and videos' : 'All photos',
+                  ),
+                ),
+                RadioListTile<_From>(
                   key: const ValueKey('photos-backup-setup-from-today'),
                   value: _From.today,
                   enabled: !locked,
@@ -402,12 +417,6 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
                         ? 'From today (${_day(_today)})'
                         : 'From ${_day(_keptDay!)}',
                   ),
-                ),
-                RadioListTile<_From>(
-                  key: const ValueKey('photos-backup-setup-from-all'),
-                  value: _From.allTime,
-                  enabled: !locked,
-                  title: const Text('All time'),
                 ),
               ],
             ),
@@ -492,7 +501,7 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
         if (widget.onBack case final back?)
           TextButton(
             key: const ValueKey('photos-backup-setup-back'),
-            onPressed: locked ? null : back,
+            onPressed: locked ? null : () => back(_choice(_trimmedName ?? '')),
             child: const Text('Choose another backup'),
           ),
         TextButton(

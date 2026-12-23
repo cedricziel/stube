@@ -520,6 +520,7 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
             _Access(picked: final SetUpAsNew kept) => kept,
             _ => const SetUpAsNew(),
           },
+          kept: submission.choice,
           notice:
               'What this app may read changed while you were setting up, so '
               'please check the settings again.',
@@ -788,16 +789,19 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
   void _picked(ExistingFolderChoice choice) {
     final step = _step;
     if (_finished || step is! _Access) return;
-    setState(() => _step = _Access(step.access, picked: choice));
+    setState(
+      () => _step = _Access(step.access, picked: choice, kept: step.kept),
+    );
   }
 
-  /// Back to the choice, which looks again; nothing stays selected.
-  void _chooseAgain() {
+  /// Back to the choice, which looks again; nothing stays selected there, and what was set
+  /// in the form is kept for the next one.
+  void _chooseAgain(BackupSetupChoice kept) {
     final step = _step;
     if (_finished || step is! _Access) return;
     setState(() {
       _formGeneration++;
-      _step = _Access(step.access);
+      _step = _Access(step.access, kept: kept);
     });
   }
 
@@ -1058,6 +1062,7 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
                         ),
                         countItems: widget.ports.countItems,
                         onSubmit: (choice) => _submit(choice, access),
+                        initialChoice: kept,
                         onSkip: _skip,
                         now: widget.now,
                       ),
