@@ -36,13 +36,23 @@ struct ChunkedCopier {
   ) throws -> Int64 {
     guard let reader = try? FileHandle(forReadingFrom: source) else { throw Failure.cannotRead }
     defer { try? reader.close() }
-    guard FileManager.default.createFile(atPath: destination.path, contents: nil),
-      let writer = try? FileHandle(forWritingTo: destination)
-    else { throw Failure.cannotWrite }
+    // Created exclusively, and through open(2) so a full disk at creation says so (a `createFile`
+    // that returns false has dropped the reason).
+    let descriptor = Darwin.open(destination.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+    guard descriptor >= 0 else {
+      throw Self.classify(NSError(domain: NSPOSIXErrorDomain, code: Int(errno)))
+    }
+    let writer = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
     var written: Int64 = 0
     do {
       while true {
-        let piece: Data? = try autoreleasepool { try reader.read(upToCount: chunkSize) }
+        let piece: Data?
+        do {
+          piece = try autoreleasepool { try reader.read(upToCount: chunkSize) }
+        } catch {
+          // A source that opened and then fails to read is the photo's fault, not the disk's.
+          throw Failure.cannotRead
+        }
         guard let piece, !piece.isEmpty else { break }
         try writer.write(contentsOf: piece)
         written += Int64(piece.count)
