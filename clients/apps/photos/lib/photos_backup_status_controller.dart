@@ -52,6 +52,7 @@ class PhotosBackupStatusController {
   // What the ledger said at the last read that was applied, and the newest run's last report.
   PhotosBackupStatus? _ledgerStatus;
   RunProgress? _run;
+  PhotosBackupStartWait? _startWait;
 
   // Reads are numbered when they start. One that ends after a newer one was applied is older
   // than what is shown, and one that started before the last run ended saw the ledger with the
@@ -75,6 +76,13 @@ class PhotosBackupStatusController {
   /// report from an older run than the newest one seen, one after the last report of its run,
   /// and anything after [dispose] is dropped.
   RunObserver get runObserver => _onReport;
+
+  /// Shows the wait of a press that has not become a run yet; null when there is none.
+  void showStart(PhotosBackupStartWait? wait) {
+    if (_disposed) return;
+    _startWait = wait;
+    _publish();
+  }
 
   void _onReport(RunProgress report) {
     if (_disposed) return;
@@ -159,8 +167,11 @@ class PhotosBackupStatusController {
   PhotosBackupStatus? _compose() {
     final run = _run;
     final base = _ledgerStatus;
+    final start = _startWait;
     PhotosBackupStatus? composed;
-    if (run == null) {
+    if (start != null && base != null) {
+      composed = _starting(start, base);
+    } else if (run == null) {
       composed = base;
     } else if (!run.isFinal) {
       composed = _live(
@@ -175,7 +186,8 @@ class PhotosBackupStatusController {
       composed = _ended(run, base);
     }
     if (composed == null) return null;
-    if (run == null || run.isFinal) composed = _withoutPromises(composed);
+    final goesOn = start != null ? !start.ended : run != null && !run.isFinal;
+    if (!goesOn) composed = _withoutPromises(composed);
     return composed.withRetryState(retrying: _retrying, error: _retryError);
   }
 
@@ -200,6 +212,22 @@ class PhotosBackupStatusController {
           else
             item,
       ],
+    );
+  }
+
+  PhotosBackupStatus _starting(
+    PhotosBackupStartWait start,
+    PhotosBackupStatus base,
+  ) {
+    // Once the wait is over, what the ledger knows to be in the way says more.
+    final known =
+        base.phase == PhotosBackupPhase.paused ||
+        base.phase == PhotosBackupPhase.unreadable;
+    if (start.ended && known) return base;
+    return base.withRun(
+      phase: PhotosBackupPhase.waiting,
+      hold: start.hold,
+      holdEnded: start.ended,
     );
   }
 

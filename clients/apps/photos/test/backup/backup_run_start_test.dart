@@ -614,12 +614,31 @@ void main() {
         () async => null,
         () async => '',
         () async => '  ',
-        () async => throw http.ClientException('down'),
+        () async => throw const StubeProblem(
+          type: 'about:blank',
+          title: 'refused',
+          status: 403,
+        ),
       ]) {
         final refused = await refusalOf(
           () => starter(currentHousehold: read).run(),
         );
         expect(refused.refusal, BackupRunRefusal.householdUnknown);
+      }
+      await expectZeroWork();
+    });
+
+    test('a_server_that_gives_no_answer', () async {
+      await register();
+      for (final read in <Future<String?> Function()>[
+        () async => throw http.ClientException('down'),
+        () async => throw TimeoutException('silent'),
+        () async => throw sessionRefreshUnavailable,
+      ]) {
+        final refused = await refusalOf(
+          () => starter(currentHousehold: read).run(),
+        );
+        expect(refused.refusal, BackupRunRefusal.serverUnreachable);
       }
       await expectZeroWork();
     });
