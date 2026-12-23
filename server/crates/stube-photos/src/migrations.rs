@@ -55,6 +55,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "trashed-by-folder",
         sql: include_str!("../migrations/0010_trashed_by_folder.sql"),
     },
+    Migration {
+        version: 11,
+        name: "album-grants",
+        sql: include_str!("../migrations/0011_album_grants.sql"),
+    },
 ];
 
 #[cfg(test)]
@@ -65,7 +70,7 @@ mod tests {
     use crate::test_support::{begin, household, migrated};
 
     /// Every table the migrations create; the RLS test writes one row into each.
-    const TABLES: [&str; 10] = [
+    const TABLES: [&str; 11] = [
         "m_photos.assets",
         "m_photos.asset_overrides",
         "m_photos.asset_account_state",
@@ -76,6 +81,7 @@ mod tests {
         "m_photos.stube_sidecars",
         "m_photos.albums",
         "m_photos.album_items",
+        "m_photos.album_grants",
     ];
 
     /// Inserts an asset for `file_id`; returns its id or the database error.
@@ -97,7 +103,7 @@ mod tests {
         .map(|_| id)
     }
 
-    /// One row in each of the ten tables, in `home`'s own transaction.
+    /// One row in each of the tables, in `home`'s own transaction.
     async fn fill(db: &stube_db::Db, home: stube_sdk::HouseholdId) {
         let mut tx = begin(db, home).await;
         let asset = insert_asset(&mut tx, Uuid::now_v7()).await.unwrap();
@@ -118,6 +124,8 @@ mod tests {
              VALUES (core.current_household(), $1, $1, 'a')",
             "INSERT INTO m_photos.album_items (household_id, album_id, asset_id, added_by) \
              VALUES (core.current_household(), $1, $1, $1)",
+            "INSERT INTO m_photos.album_grants (household_id, album_id, asset_id) \
+             VALUES (core.current_household(), $1, $1)",
         ] {
             sqlx::query(statement)
                 .bind(asset)

@@ -217,6 +217,7 @@ pub(crate) async fn add(
     if !outcome.added.is_empty() {
         let change = Change::new(ActivityType::Add, "assets-added", &outcome.added);
         record(ctx, tx, album, account, change).await?;
+        crate::curation::after_add(ctx, tx, album, account).await?;
     }
     Ok(outcome)
 }
@@ -277,6 +278,7 @@ pub(crate) async fn remove(
     .fetch_all(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
+    crate::curation::after_remove(ctx, tx, principal, album, &gone).await?;
     for id in eligible {
         outcome.removed.push(asset_id(id)?);
     }

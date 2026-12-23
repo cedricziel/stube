@@ -173,6 +173,36 @@ void main() {
       control.send('release');
     });
 
+    test(
+      'recover_clears_the_lock_of_an_isolate_that_died_in_this_process',
+      () async {
+        final held = ReceivePort();
+        final exited = ReceivePort();
+        final isolate = await Isolate.spawnUri(
+          File('test/support/lock_isolate.dart').absolute.uri,
+          [lock.path],
+          held.sendPort,
+          onExit: exited.sendPort,
+          packageConfig: await Isolate.packageConfig,
+        );
+        await held.first;
+        expect(await LockFile.recover(lock), LockRecovery.unprovable);
+
+        isolate.kill(priority: Isolate.immediate);
+        await exited.first;
+
+        // The files of a dead isolate are closed as its group is torn down.
+        var outcome = await LockFile.recover(lock);
+        for (var i = 0; i < 200 && outcome == LockRecovery.unprovable; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+          outcome = await LockFile.recover(lock);
+        }
+        expect(outcome, LockRecovery.recovered);
+        expect(names(), isEmpty);
+      },
+      skip: Platform.isLinux ? false : 'needs the open files under /proc',
+    );
+
     test('recover_leaves_a_lock_it_cannot_prove_dead', () async {
       final unprovable = <String, String>{
         'empty': '',
