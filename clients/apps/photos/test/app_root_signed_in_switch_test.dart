@@ -1821,16 +1821,24 @@ void main() {
       await accountMenu(tester);
       await tester.tap(find.widgetWithText(TextButton, 'Sign out'));
       await tester.pumpAndSettle();
-      final backup = find.textContaining('upload the same photos again.');
+      final backup = find.textContaining('stay in your library.');
       expect(backup, findsOneWidget);
       final dialogScroll = find.descendant(
         of: find.byType(AlertDialog),
         matching: find.byType(Scrollable),
       );
-      await tester.drag(dialogScroll, const Offset(0, -900));
+      await tester.drag(dialogScroll, const Offset(0, -3000));
       await tester.pumpAndSettle();
 
-      expect(backup.hitTestable(), findsOneWidget);
+      // The last paragraph is taller than the dialog at this scale, so its
+      // end, not its middle, is what has to be reachable: it rests above the
+      // actions.
+      expect(
+        tester.getRect(backup).bottom,
+        lessThanOrEqualTo(
+          tester.getRect(find.widgetWithText(FilledButton, 'Sign out')).top,
+        ),
+      );
       expect(
         find.widgetWithText(TextButton, 'Cancel').hitTestable(),
         findsOneWidget,

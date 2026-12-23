@@ -438,11 +438,28 @@ class _SignedInScreenState extends State<SignedInScreen> {
       builder: (_) => AlertDialog(
         scrollable: true,
         title: const Text('Sign out of Photos?'),
-        content: const Text(
-          'Photos will end this phone’s session and ask the server to revoke it '
-          'when reachable. This removes the sign-in and cached media from this '
-          'phone. Your backup history stays, so signing in again will not '
-          'upload the same photos again.',
+        content: Builder(
+          builder: (context) {
+            final tokens = Theme.of(context).extension<StubeTokens>();
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Photos will end this phone’s session and ask the server to '
+                  'revoke it when reachable. This removes the sign-in and '
+                  'cached media from this phone. Your backup history stays, so '
+                  'signing in again will not upload the same photos again.',
+                ),
+                SizedBox(height: tokens?.space3 ?? 0),
+                const Text(
+                  'Anything you shared to Photos that is still being added is '
+                  'stopped and removed from this phone. Files already added '
+                  'stay in your library.',
+                ),
+              ],
+            );
+          },
         ),
         actions: [
           TextButton(
