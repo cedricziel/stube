@@ -672,6 +672,7 @@ final class ForegroundImport {
     // Only the album step is left (a restart found the files linked): no
     // landing folder, plan, upload or link is made again.
     if (albumAdder != null && !await _hasFileWork(id)) {
+      await _tally(run);
       _set(run, ImportPhase.sending);
       if (await _albums(run)) return _settle(run);
       return _finish(run);
@@ -904,6 +905,12 @@ final class ForegroundImport {
       (r.state == 'done' && r.assetId != null && r.fileId == null);
 
   Future<void> _count(_Run run) async {
+    await _tally(run);
+    if (run.phase != ImportPhase.cancelled) _events.add(_reading(run));
+  }
+
+  // Reads the counts and bytes of the batch into [run], without telling anyone.
+  Future<void> _tally(_Run run) async {
     final rows = await queue.items(run.batchId);
     run.total = rows.length;
     run.settled = max(
@@ -912,11 +919,18 @@ final class ForegroundImport {
     );
     run.leftOut = max(run.leftOut, rows.where(isLeftOut).length);
     run.bytesTotal = rows.fold(0, (a, r) => a + r.size);
-    for (final r in rows.where((r) => settledStates.contains(r.state))) {
+    for (final r in rows.where(_isUp)) {
       _raise(run, r.id, r.size);
     }
-    if (run.phase != ImportPhase.cancelled) _events.add(_reading(run));
   }
+
+  /// The item's bytes are all up: it is settled, or past the upload (waiting to be linked, for its
+  /// asset or for the album), or it already has its Files entry or library asset, held or not.
+  static bool _isUp(ImportItemRow r) =>
+      settledStates.contains(r.state) ||
+      const {'linking', 'waiting_asset', 'adding_to_album'}.contains(r.state) ||
+      r.fileId != null ||
+      r.assetId != null;
 
   void _raise(_Run run, String itemId, int bytes) {
     if (bytes > (run.sent[itemId] ?? 0)) run.sent[itemId] = bytes;
