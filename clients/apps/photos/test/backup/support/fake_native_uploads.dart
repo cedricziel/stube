@@ -26,6 +26,15 @@ final class FakeNativeUploads implements NativeUploads {
   var quiesced = <String>[];
   var quiet = true;
 
+  /// An error the channel throws from the named method, or null.
+  final failing = <String, Object>{};
+
+  /// The folder [directory] answers when it is not [root].
+  String? directoryOverride;
+
+  /// The time a [finish] is stamped with.
+  DateTime Function()? clock;
+
   /// Runs first in [submit]; a test holds the hand-over here.
   Future<void> Function()? beforeSubmit;
   var lastHeaders = <String, String>{};
@@ -71,7 +80,8 @@ final class FakeNativeUploads implements NativeUploads {
     }
     entry
       ..running = false
-      ..result = result;
+      ..result = result
+      ..finishedAt = (clock ?? DateTime.now)();
   }
 
   /// The app never heard how [chunk] ended (it was killed first): no result, no task.
@@ -79,6 +89,11 @@ final class FakeNativeUploads implements NativeUploads {
       _chunks.firstWhere((e) => e.id == chunk.id)
         ..running = false
         ..result = null;
+
+  void _maybeFail(String method) {
+    final error = failing[method];
+    if (error != null) throw error;
+  }
 
   void _delete(String file) {
     final f = File('${root.path}/$file');
@@ -90,8 +105,9 @@ final class FakeNativeUploads implements NativeUploads {
     String accountKey,
     NativeTransferPolicy policy,
   ) async {
+    _maybeFail('directory');
     directoryPolicies.add(policy);
-    return root.path;
+    return directoryOverride ?? root.path;
   }
 
   @override
@@ -108,6 +124,7 @@ final class FakeNativeUploads implements NativeUploads {
     required String authorization,
   }) async {
     await beforeSubmit?.call();
+    _maybeFail('submit');
     if (_chunks.length >= maxChunks && !_chunks.any((e) => e.id == id)) {
       _delete(file);
       throw const NativeBusy();
@@ -130,7 +147,10 @@ final class FakeNativeUploads implements NativeUploads {
   }
 
   @override
-  Future<List<NativeChunk>> list(String accountKey) async => chunks;
+  Future<List<NativeChunk>> list(String accountKey) async {
+    _maybeFail('list');
+    return chunks;
+  }
 
   @override
   Future<void> acknowledge(NativeChunk chunk) async {
@@ -151,6 +171,7 @@ final class FakeNativeUploads implements NativeUploads {
       ..attempt += 1
       ..running = true
       ..result = null
+      ..finishedAt = null
       ..token = authorization;
     resubmits++;
     authorizations.add(authorization);
@@ -200,16 +221,19 @@ final class _Entry {
   var attempt = 0;
   var running = true;
   NativeChunkResult? result;
+  DateTime? finishedAt;
 
   NativeChunk get view => NativeChunk(
     session: 'dev.stube.photos.upload.fake.w',
     id: id,
     itemKey: itemKey,
     file: file,
+    url: url,
     offset: offset,
     length: length,
     attempt: attempt,
     running: running,
     result: result,
+    finishedAt: finishedAt,
   );
 }

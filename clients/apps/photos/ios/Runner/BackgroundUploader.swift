@@ -10,7 +10,7 @@ struct BackgroundChunk: Codable, Equatable {
   /// The ledger's key of the item this chunk belongs to.
   var itemKey: String
   /// The name of the chunk file in the journal's chunk folder ([BackgroundJournal.chunkFileURL]): the
-  /// bytes from [offset], at most the server's `max-append-size`. A name, never a path: iOS may move
+  /// bytes from [offset], as many as the app cut (32 MiB or 8 MiB). A name, never a path: iOS may move
   /// the app's container when it updates the app, and the folder moves with it.
   var file: String
   /// Where to `PATCH`.

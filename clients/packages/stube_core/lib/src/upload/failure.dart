@@ -74,6 +74,10 @@ enum UploadFailureKind {
   /// answer is read later. Nothing failed and nothing is cleared; the item is not backed up yet.
   handedOver,
 
+  /// A transport kept sending the same append without the server's offset moving, up to the
+  /// limit it set itself; the caller counts it as a failed attempt of the item.
+  stalled,
+
   /// The account is signed out.
   signInRequired,
 
@@ -130,6 +134,8 @@ final class UploadFailed extends UploadFailure {
     UploadFailureKind kind, {
     this.cause,
     this.maxSize,
+    this.handoffFull = false,
+    this.handoffStop,
     super.stateCleanupFailed,
   }) : kind = kind == UploadFailureKind.server
            ? UploadFailureKind.contractViolation
@@ -145,6 +151,14 @@ final class UploadFailed extends UploadFailure {
   /// For [UploadFailureKind.payloadTooLarge]: the largest upload in bytes the server's
   /// `Upload-Limit` advertised, when it advertised a usable one.
   final int? maxSize;
+
+  /// For [UploadFailureKind.handedOver]: the transport holds as much as it takes, so a run
+  /// should stage and start nothing more.
+  final bool handoffFull;
+
+  /// For [UploadFailureKind.handedOver]: a fixed code for why the run's work ends now (the phone
+  /// has no room for a chunk file, the transport is unavailable), or null.
+  final String? handoffStop;
 
   @override
   bool get retryable => switch (kind) {
@@ -165,6 +179,8 @@ final class UploadFailed extends UploadFailure {
     kind,
     cause: cause,
     maxSize: maxSize,
+    handoffFull: handoffFull,
+    handoffStop: handoffStop,
     stateCleanupFailed: true,
   );
 

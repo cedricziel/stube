@@ -257,7 +257,7 @@ void main() {
 
   test('a_refusal_names_what_it_means', () async {
     final kinds = <int, UploadFailureKind>{};
-    for (final status in [403, 413, 404, 409]) {
+    for (final status in [403, 413, 404, 418]) {
       uploads.wipe();
       await run(request());
       await uploads.finish(uploads.chunks.single, NativeRefused(status));
@@ -267,8 +267,242 @@ void main() {
       403: UploadFailureKind.forbidden,
       413: UploadFailureKind.payloadTooLarge,
       404: UploadFailureKind.uploadGone,
-      409: UploadFailureKind.offsetMismatch,
+      418: UploadFailureKind.contractViolation,
     });
+  });
+
+  for (final status in [409, 412, 416]) {
+    test(
+      'a_${status}_means_out_of_step_and_the_next_chunk_is_cut_from_the_offset_head_reported',
+      () async {
+        await run(request(offset: 0));
+        await uploads.finish(uploads.chunks.single, NativeRefused(status));
+
+        final kind = await run(request(offset: 0));
+
+        expect(kind, UploadFailureKind.handedOver);
+        expect(uploads.acknowledged, 1);
+        expect(uploads.chunks.single.offset, 0);
+        expect(uploads.submitted, hasLength(2), reason: 'a new chunk was cut');
+      },
+    );
+  }
+
+  test('a_413_on_a_long_chunk_is_a_proxys_body_limit_and_the_chunk_is_cut_again_at_8_mib', () async {
+    final h = handoff();
+    await h.call(request(length: 32 << 20));
+    await uploads.finish(uploads.chunks.single, const NativeRefused(413));
+
+    final answer = await h.call(request(length: 32 << 20));
+
+    expect(answer.kind, UploadFailureKind.handedOver);
+    expect(uploads.chunks.single.length, smallChunkBytes);
+    // The run remembers it: the next chunk of any item is cut small at once.
+    await uploads.finish(uploads.chunks.single, const NativeAccepted(null));
+    await h.call(request(offset: smallChunkBytes, length: 32 << 20));
+    expect(uploads.chunks.last.length, smallChunkBytes);
+    await h.call(request(item: video, length: 32 << 20));
+    expect(uploads.chunks.last.length, smallChunkBytes);
+  });
+
+  test('a_413_on_a_chunk_of_8_mib_or_less_is_reported_as_too_large', () async {
+    await run(request(length: smallChunkBytes));
+    await uploads.finish(uploads.chunks.single, const NativeRefused(413));
+
+    expect(
+      await run(request(length: smallChunkBytes)),
+      UploadFailureKind.payloadTooLarge,
+    );
+  });
+
+  ChunkHandoffRequest newUpload() => ChunkHandoffRequest(
+    itemKey: photo,
+    path: '/api/v1/uploads/u-2',
+    offset: 0,
+    length: 100,
+    last: false,
+    source: _Source(1 << 30),
+  );
+
+  test('a_chunk_of_another_upload_is_never_the_current_one', () async {
+    await run(request());
+    await uploads.finish(uploads.chunks.single, const NativeNetwork(-1005));
+
+    final kind = (await handoff().call(newUpload())).kind;
+
+    expect(kind, UploadFailureKind.handedOver);
+    expect(
+      uploads.resubmits,
+      0,
+      reason: 'the old address is not sent to again',
+    );
+    expect(uploads.acknowledged, 1);
+    expect(uploads.chunks.single.url, endsWith('/u-2'));
+  });
+
+  test('a_running_chunk_of_another_upload_is_stopped_and_does_not_count_as_under_way', () async {
+    await run(request());
+
+    await handoff().call(newUpload());
+
+    expect(uploads.quiesced, [photo]);
+    expect(uploads.chunks.single.url, endsWith('/u-2'));
+    expect(uploads.chunks.single.running, isTrue);
+  });
+
+  test(
+    'a_running_chunk_of_another_upload_that_does_not_stop_is_left_alone',
+    () async {
+      await run(request());
+      uploads.quiet = false;
+
+      await handoff().call(newUpload());
+
+      expect(
+        uploads.submitted,
+        hasLength(1),
+        reason: 'nothing is written to the new upload yet',
+      );
+    },
+  );
+
+  test('a_phone_without_room_for_the_chunk_file_leaves_the_item_alone_and_stops_the_handing_over', () async {
+    uploads.directoryOverride = '${dir.path}/missing/folder';
+
+    final answer = await handoff().call(request());
+
+    expect(answer.kind, UploadFailureKind.handedOver);
+    expect((answer as UploadFailed).handoffFull, isTrue);
+    expect(answer.handoffStop, 'waiting-for-space');
+    expect(uploads.submitted, isEmpty);
+  });
+
+  test('a_source_that_cannot_be_read_is_not_a_phone_without_room', () async {
+    final answer = await handoff().call(
+      request(source: _Source(1 << 30, broken: true)),
+    );
+
+    expect(answer.kind, UploadFailureKind.sourceUnreadable);
+  });
+
+  test(
+    'a_server_that_asked_to_wait_is_not_asked_again_before_it_has_passed',
+    () async {
+      var now = DateTime.utc(2026, 4, 1, 12);
+      uploads.clock = () => now;
+      NativeChunkHandoff at() => NativeChunkHandoff(
+        uploads: uploads,
+        accountKey: 'k',
+        server: Uri.parse('https://home.example.org'),
+        accessToken: () async => 'tok',
+        policy: policy,
+        clock: () => now,
+      );
+      await at().call(request());
+      await uploads.finish(
+        uploads.chunks.single,
+        const NativeRetryLater(429, 30),
+      );
+
+      now = now.add(const Duration(seconds: 10));
+      final early = await at().call(request());
+
+      expect(early, isA<UploadServerFailure>());
+      expect(
+        (early as UploadServerFailure).retryAfter,
+        const Duration(seconds: 20),
+      );
+      expect(uploads.resubmits, 0);
+
+      now = now.add(const Duration(seconds: 25));
+      final later = await at().call(request());
+
+      expect(later.kind, UploadFailureKind.handedOver);
+      expect(uploads.resubmits, 1);
+    },
+  );
+
+  test('a_507_is_a_full_store_and_the_chunk_is_dropped', () async {
+    await run(request());
+    await uploads.finish(
+      uploads.chunks.single,
+      const NativeRetryLater(507, null),
+    );
+
+    final answer = await handoff().call(request());
+
+    expect(answer, isA<UploadServerFailure>());
+    expect((answer as UploadServerFailure).status, 507);
+    expect(uploads.chunks, isEmpty);
+  });
+
+  test('a_chunk_that_never_moves_the_offset_is_cut_down_and_then_the_item_counts_a_failed_attempt', () async {
+    final h = handoff();
+    await h.call(request(length: 32 << 20));
+    UploadFailureKind? ended;
+    var rounds = 0;
+    while (ended == null && rounds++ < 20) {
+      // A hotel's login page: every send is answered 200 and the offset stays.
+      await uploads.finish(uploads.chunks.single, const NativeAccepted(null));
+      final answer = await h.call(request(length: 32 << 20));
+      if (answer.kind != UploadFailureKind.handedOver) ended = answer.kind;
+    }
+
+    expect(ended, UploadFailureKind.stalled);
+    expect(uploads.chunks, isEmpty);
+    expect(
+      uploads.submitted.any((c) => c.length == smallChunkBytes),
+      isTrue,
+      reason: 'it dropped to 8 MiB first',
+    );
+    expect(uploads.resubmits, lessThanOrEqualTo(maxChunkAttempts));
+  });
+
+  test(
+    'an_error_of_the_channel_ends_the_work_without_a_wait_and_leaves_no_file',
+    () async {
+      for (final method in ['list', 'directory', 'submit']) {
+        uploads.wipe();
+        uploads.failing
+          ..clear()
+          ..[method] = StateError('channel');
+
+        final answer = await handoff().call(request());
+
+        expect(answer.kind, UploadFailureKind.handedOver, reason: method);
+        expect((answer as UploadFailed).handoffStop, 'error', reason: method);
+        expect(answer.handoffFull, isTrue, reason: method);
+        expect(files(), isEmpty, reason: method);
+      }
+    },
+  );
+
+  test('the_system_being_full_is_remembered_for_the_run', () async {
+    final small = FakeNativeUploads(dir, maxChunks: 1);
+    final h = NativeChunkHandoff(
+      uploads: small,
+      accountKey: 'k',
+      server: Uri.parse('https://home.example.org'),
+      accessToken: () async => 'tok',
+      policy: policy,
+    );
+    await h.call(request());
+    final second = await h.call(request(item: video));
+    expect((second as UploadFailed).handoffFull, isTrue);
+    expect(h.full, isTrue);
+    final cut = small.submitted.length;
+
+    final third = await h.call(
+      request(item: ItemKeyCodec.encode('asset-9', 'photo')),
+    );
+
+    expect((third as UploadFailed).handoffFull, isTrue);
+    expect(
+      small.submitted,
+      hasLength(cut),
+      reason: 'nothing was cut or submitted for it',
+    );
+    expect(files(), hasLength(1));
   });
 
   test(

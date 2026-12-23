@@ -530,10 +530,12 @@ extension BackgroundChunkState {
   var wire: [String: Any] {
     var map: [String: Any] = [
       "session": session, "id": chunk.id, "itemKey": chunk.itemKey, "file": chunk.file,
-      "offset": chunk.offset, "length": chunk.length, "attempt": chunk.attempt, "running": running,
+      "url": chunk.url.absoluteString, "offset": chunk.offset, "length": chunk.length,
+      "attempt": chunk.attempt, "running": running,
     ]
     if let result {
       map["result"] = result.outcome.wire
+      map["finishedAt"] = Int64(result.finishedAt.timeIntervalSince1970 * 1000)
     }
     return map
   }

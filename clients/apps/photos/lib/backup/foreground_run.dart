@@ -434,6 +434,9 @@ final class _Session {
   // The items this run's pass staged and the uploads have not finished with: what holds the
   // pass back. Leftover rows of an earlier run do not, so a new photo is staged at once.
   final _held = <_Item>{};
+
+  // The system's background session holds as much as it takes: the run stages no more.
+  var _systemFull = false;
   final _active = <Future<void>>{};
   var _producerDone = false;
   String? _reason;
@@ -813,10 +816,10 @@ final class _Session {
   // Staging stays a few items ahead of the uploads, so the directory holds those, not the
   // library.
   Future<void> _room() async {
-    while (!_halted && _held.length >= run.stagedAhead) {
+    while (!_halted && !_systemFull && _held.length >= run.stagedAhead) {
       await _wake.next;
     }
-    if (_halted) throw const _Stopped();
+    if (_halted || _systemFull) throw const _Stopped();
   }
 
   Future<void> _dispatch() async {
@@ -1239,9 +1242,14 @@ final class _Session {
           _stopWith(reason);
         case ItemFailed():
           _failed++;
-        case ItemRestage() || ItemStale() || ItemNotReady() || ItemHandedOver():
-          // Not this run's work any more (replaced, released, not there, or with the system).
+        case ItemRestage() || ItemStale() || ItemNotReady():
+          // Not this run's work any more (replaced, released, not there).
           _unplan(item);
+        case ItemHandedOver(:final full, :final stop):
+          // With the system now. When it takes no more, nothing further is staged or started.
+          _unplan(item);
+          if (full) _systemFull = true;
+          if (stop != null) _stopWith(stop);
         case ItemCancelled():
           break;
       }

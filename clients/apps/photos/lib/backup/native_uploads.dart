@@ -144,11 +144,13 @@ final class NativeChunk {
     required this.id,
     required this.itemKey,
     required this.file,
+    required this.url,
     required this.offset,
     required this.length,
     required this.attempt,
     required this.running,
     required this.result,
+    this.finishedAt,
   });
 
   /// The platform's map; null when it is not a chunk.
@@ -158,12 +160,14 @@ final class NativeChunk {
     final id = wire['id'];
     final itemKey = wire['itemKey'];
     final file = wire['file'];
+    final url = wire['url'];
     final offset = wire['offset'];
     final length = wire['length'];
     if (session is! String ||
         id is! String ||
         itemKey is! String ||
         file is! String ||
+        url is! String ||
         offset is! num ||
         length is! num) {
       return null;
@@ -173,11 +177,19 @@ final class NativeChunk {
       id: id,
       itemKey: itemKey,
       file: file,
+      url: url,
       offset: offset.toInt(),
       length: length.toInt(),
       attempt: (wire['attempt'] as num?)?.toInt() ?? 0,
       running: wire['running'] == true,
       result: NativeChunkResult.fromWire(wire['result']),
+      finishedAt: switch (wire['finishedAt']) {
+        final num ms => DateTime.fromMillisecondsSinceEpoch(
+          ms.toInt(),
+          isUtc: true,
+        ),
+        _ => null,
+      },
     );
   }
 
@@ -193,6 +205,9 @@ final class NativeChunk {
   /// The chunk's file in the session's chunk folder.
   final String file;
 
+  /// The address the chunk is sent to: the upload it belongs to.
+  final String url;
+
   /// The upload offset of the chunk's first byte.
   final int offset;
 
@@ -207,6 +222,9 @@ final class NativeChunk {
 
   /// How the last send ended, or null while it runs or when the app never heard.
   final NativeChunkResult? result;
+
+  /// When that send ended, with [result].
+  final DateTime? finishedAt;
 }
 
 /// The account is at its limit of chunks or bytes in the system's hands; ask again after some were

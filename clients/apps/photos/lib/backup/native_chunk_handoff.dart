@@ -23,32 +23,51 @@ int nativeChunkBytesFor(DeviceConditions conditions) =>
     ? scheduledWifiChunkBytes
     : smallChunkBytes;
 
+/// After this many sends of one chunk without the server's offset moving, the item is counted as a
+/// failed attempt (`upload-stalled`) instead of being sent again: 32 MiB each time would go on for
+/// ever against a hotel's login page that answers 200.
+const maxChunkAttempts = 6;
+
 /// Takes over the append of an upload for the system's background session (the [ChunkHandoff] of a
 /// scheduled run). The uploader still creates the upload and asks `HEAD` where it stands; this
-/// decides, from the system's journal, what the next bytes are and who sends them:
+/// decides, from the system's journal, what the next bytes are and who sends them. A chunk counts
+/// only for the upload it was cut for (its address) and the offset `HEAD` reports now:
 ///
-/// * a chunk of the item that still runs: nothing to do, the upload is under way;
-/// * a chunk that ended without moving the server's offset to where `HEAD` says it is now (a
-///   `401`, a lost connection, a cancel, a transient error): the same chunk is sent again, with a
-///   fresh token, because `HEAD` reports the chunk's own first byte; after a second network failure
-///   of a chunk longer than [smallChunkBytes] it is cut again at that size instead;
-/// * a chunk the server took, whose end is where `HEAD` stands now: it is acknowledged and the next
-///   one is cut;
-/// * a chunk the server refused for good: it is acknowledged and the item pauses.
+/// * a chunk of another upload (the old one was gone, or the item's content changed) is stopped and
+///   dropped, and never counts as under way;
+/// * a chunk that still runs: nothing to do;
+/// * a chunk that ended without the server's offset moving past it (a `401`, a lost connection, a
+///   cancel, a transient error) is sent again with a fresh token, unless the server asked to wait
+///   ([UploadServerFailure.retryAfter]); from its second failed send a chunk longer than
+///   [smallChunkBytes] is cut again at that size, as is one the server refused as too large (`413`,
+///   a proxy's body limit), and the run remembers the smaller size for every later chunk;
+/// * a chunk sent [maxChunkAttempts] times without moving the offset is dropped and the item
+///   counts a failed attempt;
+/// * a chunk the server took, or refused as out of step (`409`, `412`, `416`), is dropped and the
+///   next one is cut from the offset `HEAD` reported;
+/// * a `507` is the full store the open-app run knows, and any other refusal ends the item.
+///
+/// The decision is the system's journal and the offset the server reports; nothing is stored in the
+/// ledger. When the system holds as much as it takes ([NativeBusy]) the run is told to stage and start
+/// no more ([UploadFailed.handoffFull]); an error of the channel or of the phone's storage ends the
+/// run's work with a fixed code, never as a wait and never as a fault of the photo.
 ///
 /// Nothing here is logged: neither the item, the account nor a file name leaves this class.
 final class NativeChunkHandoff {
   /// A handoff for the account [accountKey] on the server [server]. [accessToken] is the account's
   /// current token (null: signed out) and is asked for right before a chunk goes out. [policy] is
-  /// the person's backup policy, which says which networks a chunk may use.
+  /// the person's backup policy, which says which networks a chunk may use. One handoff serves one
+  /// run: what it learns about the system's room and the right chunk size holds for that run only.
   NativeChunkHandoff({
     required this.uploads,
     required this.accountKey,
     required this.server,
     required this.accessToken,
     required this.policy,
+    DateTime Function()? clock,
     Random? random,
-  }) : _random = random ?? Random.secure();
+  }) : _clock = clock ?? DateTime.now,
+       _random = random ?? Random.secure();
 
   /// The system's sessions.
   final NativeUploads uploads;
@@ -65,49 +84,156 @@ final class NativeChunkHandoff {
   /// The person's policy.
   final BackupPolicy policy;
 
+  final DateTime Function() _clock;
   final Random _random;
+
+  var _cap = 1 << 62;
+  var _full = false;
+
+  /// Whether the system took as much as it would: nothing more is worth staging or creating.
+  bool get full => _full;
+
+  static const _fullAnswer = UploadFailed(
+    UploadFailureKind.handedOver,
+    handoffFull: true,
+  );
+  static const _taken = UploadFailed(UploadFailureKind.handedOver);
 
   /// The handoff of [ResumableUploader].
   Future<UploadFailure> call(ChunkHandoffRequest request) async {
+    if (_full) return _fullAnswer;
     final resource = ItemKeyCodec.decode(request.itemKey).resource;
     final transfer = NativeTransferPolicy.forResource(policy, resource);
-    var length = request.length;
-
-    final mine = [
-      for (final chunk in await uploads.list(accountKey))
-        if (chunk.itemKey == request.itemKey) chunk,
-    ];
-    if (mine.any((chunk) => chunk.running)) {
-      return const UploadFailed(UploadFailureKind.handedOver);
-    }
-    for (final chunk in mine) {
-      if (chunk.offset != request.offset || chunk.result == null) {
-        // Behind the server's offset, or sent never: a chunk nobody can use as it is. One that
-        // starts where the server stands but has no answer (the app died between writing and
-        // sending) is sent as it is.
-        if (chunk.offset == request.offset && await _send(chunk)) {
-          return const UploadFailed(UploadFailureKind.handedOver);
-        }
+    final url = server.resolve(request.path).toString();
+    var length = min(request.length, _cap);
+    try {
+      var mine = await _chunksOf(request.itemKey);
+      final stale = [
+        for (final c in mine)
+          if (c.url != url) c,
+      ];
+      if (stale.any((c) => c.running)) {
+        // Another upload's task: stopped before anything is decided, or left alone.
+        if (!await uploads.quiesce(accountKey, request.itemKey)) return _taken;
+        mine = await _chunksOf(request.itemKey);
+      }
+      for (final chunk in mine.where((c) => c.url != url)) {
         await uploads.acknowledge(chunk);
-        continue;
       }
-      switch (chunk.result!) {
-        case NativeRefused(:final status):
-          await uploads.acknowledge(chunk);
-          return UploadFailed(_refusedAs(status));
-        case NativeNetwork()
-            when chunk.attempt >= 1 && chunk.length > smallChunkBytes:
-          await uploads.acknowledge(chunk);
-          length = min(length, smallChunkBytes);
-        case _:
-          if (await _send(chunk)) {
-            return const UploadFailed(UploadFailureKind.handedOver);
-          }
-          await uploads.acknowledge(chunk);
+      final current = [
+        for (final c in mine)
+          if (c.url == url) c,
+      ];
+      if (current.any((c) => c.running)) return _taken;
+      for (final chunk in current) {
+        final verdict = await _decide(chunk, request);
+        switch (verdict) {
+          case _Done(:final answer):
+            return answer;
+          case _CutAgain(:final bytes):
+            length = min(length, bytes);
+            _cap = min(_cap, bytes);
+          case _Next():
+            break;
+        }
+      }
+      return await _cut(request, transfer, url, length);
+    } on NativeBusy {
+      _full = true;
+      return _fullAnswer;
+    } on Object {
+      // The channel is not there or broke: nothing was sent, and no photo is at fault.
+      return const UploadFailed(
+        UploadFailureKind.handedOver,
+        handoffFull: true,
+        handoffStop: 'error',
+      );
+    }
+  }
+
+  Future<List<NativeChunk>> _chunksOf(String itemKey) async => [
+    for (final chunk in await uploads.list(accountKey))
+      if (chunk.itemKey == itemKey) chunk,
+  ];
+
+  /// What to do with one chunk of the upload the request is for.
+  Future<_Verdict> _decide(
+    NativeChunk chunk,
+    ChunkHandoffRequest request,
+  ) async {
+    if (chunk.offset != request.offset) {
+      // Behind (or ahead of) where the server stands: nobody can use it as it is.
+      await uploads.acknowledge(chunk);
+      return const _Next();
+    }
+    final result = chunk.result;
+    if (result is NativeRefused) {
+      await uploads.acknowledge(chunk);
+      return switch (result.status) {
+        413 when chunk.length > smallChunkBytes => const _CutAgain(
+          smallChunkBytes,
+        ),
+        409 || 412 || 416 => const _Next(),
+        final status => _Done(UploadFailed(_refusedAs(status))),
+      };
+    }
+    if (result is NativeRetryLater && result.status == 507) {
+      await uploads.acknowledge(chunk);
+      return _Done(
+        UploadServerFailure(status: 507, problemType: 'about:blank'),
+      );
+    }
+    if (result is NativeRetryLater) {
+      final wait = _waitLeft(chunk, result);
+      if (wait != null) {
+        return _Done(
+          UploadServerFailure(
+            status: result.status,
+            problemType: 'about:blank',
+            retryAfter: wait,
+          ),
+        );
       }
     }
-    return _cut(request, transfer, length);
+    if (result is! NativeCancelled &&
+        result is! NativeAuthStale &&
+        chunk.attempt >= maxChunkAttempts - 1) {
+      await uploads.acknowledge(chunk);
+      return const _Done(UploadFailed(UploadFailureKind.stalled));
+    }
+    if (chunk.attempt >= 1 &&
+        chunk.length > smallChunkBytes &&
+        (result is NativeNetwork ||
+            result is NativeAccepted ||
+            result is NativeRetryLater)) {
+      await uploads.acknowledge(chunk);
+      return const _CutAgain(smallChunkBytes);
+    }
+    final token = await accessToken();
+    if (token != null && await uploads.resubmit(chunk, 'Bearer $token')) {
+      return const _Done(_taken);
+    }
+    await uploads.acknowledge(chunk);
+    return const _Next();
   }
+
+  /// How much of the server's `Retry-After` is left for [chunk], or null when it has passed or was
+  /// never asked.
+  Duration? _waitLeft(NativeChunk chunk, NativeRetryLater result) {
+    final asked = result.retryAfter;
+    final at = chunk.finishedAt;
+    if (asked == null || asked <= 0 || at == null) return null;
+    final until = at.add(Duration(milliseconds: (asked * 1000).round()));
+    final left = until.difference(_clock());
+    return left > Duration.zero ? left : null;
+  }
+
+  UploadFailureKind _refusedAs(int status) => switch (status) {
+    403 => UploadFailureKind.forbidden,
+    413 => UploadFailureKind.payloadTooLarge,
+    404 || 410 => UploadFailureKind.uploadGone,
+    _ => UploadFailureKind.contractViolation,
+  };
 
   /// Drops what the system holds for [itemKey]: its upload is complete or the server holds the
   /// content, so a chunk that still runs is stopped and every chunk and its file goes. What cannot
@@ -129,64 +255,47 @@ final class NativeChunkHandoff {
 
   static const _releaseWait = Duration(seconds: 3);
 
-  Future<bool> _send(NativeChunk chunk) async {
-    final token = await accessToken();
-    if (token == null) return false;
-    return uploads.resubmit(chunk, 'Bearer $token');
-  }
-
-  UploadFailureKind _refusedAs(int status) => switch (status) {
-    403 => UploadFailureKind.forbidden,
-    413 => UploadFailureKind.payloadTooLarge,
-    404 || 410 => UploadFailureKind.uploadGone,
-    409 || 412 || 416 => UploadFailureKind.offsetMismatch,
-    _ => UploadFailureKind.contractViolation,
-  };
-
-  /// Writes the next [length] bytes of the request into a chunk file and hands it over.
+  /// Writes the next [length] bytes of the request into a chunk file and hands it over. A [NativeBusy]
+  /// and any other error of the channel go to the caller; the chunk file never stays behind.
   Future<UploadFailure> _cut(
     ChunkHandoffRequest request,
     NativeTransferPolicy transfer,
+    String url,
     int length,
   ) async {
     final last = request.last && length == request.length;
-    final String directory;
-    try {
-      directory = await uploads.directory(accountKey, transfer);
-    } on NativeBusy {
-      return const UploadFailed(UploadFailureKind.handedOver);
-    }
+    final directory = await uploads.directory(accountKey, transfer);
     final id = _newId();
     final name = 'chunk-$id';
     final file = File('$directory/$name');
+    var submitted = false;
     try {
-      final written = await _write(
-        file,
-        request.source,
-        request.offset,
-        length,
-      );
-      if (written != length) {
-        await _delete(file);
-        return const UploadFailed(UploadFailureKind.sourceChanged);
+      switch (await _write(file, request.source, request.offset, length)) {
+        case _Read.short:
+          return const UploadFailed(UploadFailureKind.sourceChanged);
+        case _Read.unreadable:
+          return const UploadFailed(UploadFailureKind.sourceUnreadable);
+        case _Read.noRoom:
+          // The phone cannot hold the copy: the item is untouched and the run stops handing over.
+          return const UploadFailed(
+            UploadFailureKind.handedOver,
+            handoffFull: true,
+            handoffStop: 'waiting-for-space',
+          );
+        case _Read.ok:
+          break;
       }
-    } on Object {
-      await _delete(file);
-      return const UploadFailed(UploadFailureKind.sourceUnreadable);
-    }
-    final token = await accessToken();
-    if (token == null) {
-      await _delete(file);
-      return const UploadFailed(UploadFailureKind.signInRequired);
-    }
-    try {
+      final token = await accessToken();
+      if (token == null) {
+        return const UploadFailed(UploadFailureKind.signInRequired);
+      }
       await uploads.submit(
         accountKey,
         transfer,
         id: id,
         itemKey: request.itemKey,
         file: name,
-        url: server.resolve(request.path).toString(),
+        url: url,
         offset: request.offset,
         length: length,
         headers: {
@@ -196,32 +305,50 @@ final class NativeChunkHandoff {
         },
         authorization: 'Bearer $token',
       );
-    } on NativeBusy {
-      // The platform deleted the file: the account has as much in the system's hands as it takes.
-      return const UploadFailed(UploadFailureKind.handedOver);
+      submitted = true;
+      return _taken;
+    } finally {
+      // After a submit that went through the platform owns the file; before it, or after a
+      // refusal or an error, nobody else ever would.
+      if (!submitted) await _delete(file);
     }
-    return const UploadFailed(UploadFailureKind.handedOver);
   }
 
-  Future<int> _write(
+  Future<_Read> _write(
     File file,
     UploadSource source,
     int offset,
     int length,
   ) async {
     var count = 0;
+    var sourceFailed = false;
+    final stream = source
+        .open(offset, length)
+        .transform(
+          StreamTransformer<List<int>, List<int>>.fromHandlers(
+            handleData: (bytes, sink) {
+              count += bytes.length;
+              sink.add(bytes);
+            },
+            handleError: (error, stack, sink) {
+              sourceFailed = true;
+              sink.addError(error, stack);
+            },
+          ),
+        );
     final sink = file.openWrite();
     try {
-      await sink.addStream(
-        source.open(offset, length).map((bytes) {
-          count += bytes.length;
-          return bytes;
-        }),
-      );
-    } finally {
+      await sink.addStream(stream);
       await sink.close();
+    } on Object {
+      try {
+        await sink.close();
+      } on Object {
+        // The same failure again.
+      }
+      return sourceFailed ? _Read.unreadable : _Read.noRoom;
     }
-    return count;
+    return count == length ? _Read.ok : _Read.short;
   }
 
   Future<void> _delete(File file) async {
@@ -261,6 +388,13 @@ final class NativeHandoffUploader implements ResumableUploader {
     PresenceChecked? presence,
     void Function(int bytes)? onProgress,
   }) async {
+    // The system takes no more: no upload is created and no copy is cut for nothing.
+    if (_handoff.full) {
+      return const UploadFailed(
+        UploadFailureKind.handedOver,
+        handoffFull: true,
+      );
+    }
     final result = await _inner.upload(
       itemKey: itemKey,
       blake3: blake3,
@@ -285,4 +419,29 @@ final class NativeHandoffUploader implements ResumableUploader {
     Iterable<String> blake3, {
     Future<void>? cancel,
   }) => _inner.checkPresence(blake3, cancel: cancel);
+}
+
+enum _Read { ok, short, unreadable, noRoom }
+
+sealed class _Verdict {
+  const _Verdict();
+}
+
+/// The chunk is dealt with; the next one is looked at, or cut.
+final class _Next extends _Verdict {
+  const _Next();
+}
+
+/// The call ends with [answer].
+final class _Done extends _Verdict {
+  const _Done(this.answer);
+
+  final UploadFailure answer;
+}
+
+/// The next chunk is cut at no more than [bytes].
+final class _CutAgain extends _Verdict {
+  const _CutAgain(this.bytes);
+
+  final int bytes;
 }

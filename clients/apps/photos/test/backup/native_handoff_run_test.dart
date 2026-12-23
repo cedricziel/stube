@@ -359,4 +359,94 @@ void main() {
     expect(native.resubmits, 0);
     expect(native.chunks, hasLength(1));
   });
+
+  test('a_library_of_200_with_room_for_40_stages_and_creates_only_a_few_more_and_ends_without_sleeping', () async {
+    library.assetList = [for (var n = 200; n >= 1; n--) photo(n)];
+
+    final first = await scheduledRun();
+
+    expect(first.stopReason, isNull);
+    expect(sleeps, isEmpty);
+    expect(native.chunks, hasLength(40));
+    // What is beyond the room: items in flight when the system said it was full, never the library.
+    expect(library.opened.length, lessThanOrEqualTo(40 + 8));
+    expect(server.uploadCount, lessThanOrEqualTo(40 + 4));
+    final copiesHeld = [
+      for (final row in await ledger.uploadQueue('dev-1'))
+        if (await copies.find(row) != null) row,
+    ];
+    expect(copiesHeld.length, lessThanOrEqualTo(40 + 8));
+    expect(
+      chunks.listSync().length,
+      40,
+      reason: 'no chunk file beyond the 40 is left',
+    );
+    final rows = await ledger.uploadQueue('dev-1');
+    expect(rows.length, lessThanOrEqualTo(40 + 8));
+
+    native.wipe();
+    final second = await scheduledRun();
+
+    expect(second.stopReason, isNull);
+    expect(sleeps, isEmpty);
+    expect(native.chunks, hasLength(40), reason: 'the next run goes on');
+    expect(library.opened.length, lessThanOrEqualTo(2 * (40 + 8)));
+  });
+
+  test('a_phone_without_room_for_the_chunks_ends_the_run_as_waiting_for_space_and_leaves_the_items', () async {
+    forty();
+    native.directoryOverride = '${dir.path}/missing/folder';
+
+    final ended = await scheduledRun();
+
+    expect(ended.stopReason, 'waiting-for-space');
+    expect(ended.failed, 0);
+    expect(sleeps, isEmpty);
+    final rows = await ledger.uploadQueue('dev-1');
+    expect(rows.map((r) => r.status).toSet(), {'uploading'});
+    expect(await ledger.asset(key(1)).then((r) => r!.attempts), 0);
+  });
+
+  test('an_error_of_the_channel_ends_the_run_without_a_wait_and_without_blaming_a_photo', () async {
+    forty();
+    native.failing['list'] = StateError('channel');
+
+    final ended = await scheduledRun();
+
+    expect(ended.stopReason, 'error');
+    expect(ended.failed, 0);
+    expect(sleeps, isEmpty);
+    expect(chunks.listSync(), isEmpty);
+  });
+
+  test(
+    'a_chunk_that_never_moves_the_offset_ends_as_a_failed_attempt_of_that_item',
+    () async {
+      library.assetList = [photo(1)];
+      native.serverFor = null;
+      ItemFailedProbe? probe;
+      for (var round = 1; round <= 7 && probe == null; round++) {
+        final ended = await scheduledRun();
+        if (ended.failed > 0) {
+          probe = ItemFailedProbe(round, await ledger.asset(key(1)));
+          break;
+        }
+        for (final chunk in native.chunks) {
+          await native.finish(chunk, const NativeAccepted(null));
+        }
+      }
+
+      expect(probe, isNotNull, reason: 'the item stopped being sent again');
+      expect(probe!.round, lessThanOrEqualTo(maxChunkAttempts + 1));
+      expect(probe.row!.lastProblem, 'upload-stalled');
+      expect(native.chunks, isEmpty);
+    },
+  );
+}
+
+final class ItemFailedProbe {
+  ItemFailedProbe(this.round, this.row);
+
+  final int round;
+  final AssetRow? row;
 }
