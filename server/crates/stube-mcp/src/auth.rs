@@ -105,18 +105,22 @@ use stube_sdk::{AccountId, BoxFuture, CoreProblem, HouseholdId, PrincipalKind, P
 
 /// The membership rule the MCP endpoint enforces, as the gateway does per request.
 pub trait Membership: Send + Sync {
-    /// Whether `household` accepts `account`'s requests.
-    fn active(&self, household: HouseholdId, account: Option<AccountId>) -> BoxFuture<'_, bool>;
+    /// Whether `household` accepts `account`'s requests, or the problem that kept it from
+    /// being told.
+    fn active(
+        &self,
+        household: HouseholdId,
+        account: Option<AccountId>,
+    ) -> BoxFuture<'_, Result<bool, Problem>>;
 }
 
 impl Membership for HouseholdBinding {
-    fn active(&self, household: HouseholdId, account: Option<AccountId>) -> BoxFuture<'_, bool> {
-        Box::pin(async move {
-            HouseholdBinding::active(self, household, account).await.unwrap_or_else(|error| {
-                tracing::warn!(status = %error.status(), "could not read a household's status for /mcp");
-                false
-            })
-        })
+    fn active(
+        &self,
+        household: HouseholdId,
+        account: Option<AccountId>,
+    ) -> BoxFuture<'_, Result<bool, Problem>> {
+        Box::pin(HouseholdBinding::active(self, household, account))
     }
 }
 
@@ -186,8 +190,11 @@ async fn require_bearer(
     let Some(token) = bearer(request.headers()) else {
         return challenge(&state, None);
     };
-    let Ok(principal) = state.verifier.verify(&token).await else {
-        return challenge(&state, Some("invalid_token"));
+    let principal = match state.verifier.verify(&token).await {
+        Ok(principal) => principal,
+        // An outage says nothing about the token: the client must not drop it.
+        Err(problem) if problem.status().is_server_error() => return outage(&problem),
+        Err(_) => return challenge(&state, Some("invalid_token")),
     };
     if principal.kind() != PrincipalKind::Agent {
         return challenge(&state, Some("invalid_token"));
@@ -203,8 +210,10 @@ async fn require_bearer(
     ) else {
         return challenge(&state, Some("invalid_token"));
     };
-    if !state.membership.active(household, Some(account)).await {
-        return challenge(&state, Some("invalid_token"));
+    match state.membership.active(household, Some(account)).await {
+        Ok(true) => {}
+        Ok(false) => return challenge(&state, Some("invalid_token")),
+        Err(problem) => return outage(&problem),
     }
     // The client's own bucket, before the body is read.
     if !state
@@ -220,14 +229,19 @@ async fn require_bearer(
     {
         Ok(Some(approval)) => approval,
         Ok(None) => return challenge(&state, Some("invalid_token")),
-        // A lookup that failed is an outage, not a bad token.
-        Err(_) => return Problem::core(CoreProblem::Internal).into_response(),
+        Err(problem) => return outage(&problem),
     };
     request
         .extensions_mut()
         .insert(Approved(Arc::new(approval)));
     request.extensions_mut().insert(principal);
     next.run(request).await
+}
+
+/// `500 internal` for a check that failed on the server's side, without its detail.
+fn outage(problem: &Problem) -> Response {
+    tracing::warn!(status = %problem.status(), "could not check a credential for /mcp");
+    Problem::core(CoreProblem::Internal).into_response()
 }
 
 /// The approval this request runs under.
@@ -336,8 +350,12 @@ mod auth_tests {
     struct Anyone;
 
     impl Membership for Anyone {
-        fn active(&self, _: HouseholdId, _: Option<AccountId>) -> BoxFuture<'_, bool> {
-            Box::pin(async { true })
+        fn active(
+            &self,
+            _: HouseholdId,
+            _: Option<AccountId>,
+        ) -> BoxFuture<'_, Result<bool, Problem>> {
+            Box::pin(async { Ok(true) })
         }
     }
 
@@ -345,8 +363,12 @@ mod auth_tests {
     struct Nobody;
 
     impl Membership for Nobody {
-        fn active(&self, _: HouseholdId, _: Option<AccountId>) -> BoxFuture<'_, bool> {
-            Box::pin(async { false })
+        fn active(
+            &self,
+            _: HouseholdId,
+            _: Option<AccountId>,
+        ) -> BoxFuture<'_, Result<bool, Problem>> {
+            Box::pin(async { Ok(false) })
         }
     }
 
@@ -556,6 +578,53 @@ mod auth_tests {
         let (status, _) = send(app(agent(), Arc::new(Nobody)), Some("good"), "{}").await;
 
         assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+
+    /// A verifier, membership and approval store whose database is down.
+    struct Down;
+
+    impl TokenVerifier for Down {
+        fn verify<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<Principal, Problem>> {
+            Box::pin(async { Err(Problem::core(CoreProblem::Internal)) })
+        }
+    }
+
+    impl Membership for Down {
+        fn active(
+            &self,
+            _: HouseholdId,
+            _: Option<AccountId>,
+        ) -> BoxFuture<'_, Result<bool, Problem>> {
+            Box::pin(async { Err(Problem::core(CoreProblem::Internal)) })
+        }
+    }
+
+    /// A 401 would make the client drop its token, and count against its address.
+    #[tokio::test]
+    async fn an_outage_is_500_and_not_a_bad_token() {
+        let good = || {
+            Arc::new(Fixed {
+                token: "good",
+                principal: agent(),
+            })
+        };
+        let cases: [(Arc<dyn TokenVerifier>, Arc<dyn Membership>); 2] =
+            [(Arc::new(Down), Arc::new(Anyone)), (good(), Arc::new(Down))];
+        for (verifier, membership) in cases {
+            let state = AuthState::new(
+                verifier,
+                membership,
+                &["core:read".to_owned()],
+                "https://home.example.org",
+                Arc::new(crate::limits::KeyedLimit::new(600, 120)),
+                approvals(),
+            );
+            let routes = Router::new().route("/", axum::routing::post(|_: String| async { "ok" }));
+            let (status, headers) = send(with_auth(routes, state), Some("good"), "{}").await;
+
+            assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+            assert!(!headers.contains_key(WWW_AUTHENTICATE));
+        }
     }
 
     #[tokio::test]

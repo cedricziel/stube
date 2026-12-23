@@ -1020,7 +1020,8 @@ pub fn routes(handle: &crate::http::ApiHandle) -> Vec<RouteSpec> {
         .with_meta(
             RouteMeta::rest(&Method::POST)
                 .with_scope(ScopeLevel::ExtraOnly)
-                .with_idempotency(stube_sdk::IdempotencyMode::None),
+                .with_idempotency(stube_sdk::IdempotencyMode::None)
+                .counted_per_address(),
         )
         .with_components(components.clone()),
         RouteSpec::new(
@@ -1128,6 +1129,20 @@ mod tests {
     use crate::shares::ShareObjects;
     use crate::test_support::{Fixture, context, test_schema};
     use stube_sdk::{IssuedToken, LinkLookup, LinkTokenIssuer};
+
+    /// A valid token attached to a redemption must not lift its per-address limit: each
+    /// one may cost a password hash.
+    #[test]
+    fn only_redemptions_are_counted_per_address() {
+        for route in super::routes(&ApiHandle::default()) {
+            assert_eq!(
+                route.meta.counted_per_address,
+                route.path == "/share-links/redeem",
+                "{}",
+                route.path
+            );
+        }
+    }
 
     fn folder() -> ObjectRef {
         ObjectRef::new("files/folder", Uuid::now_v7())

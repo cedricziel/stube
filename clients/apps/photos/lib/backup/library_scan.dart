@@ -145,3 +145,48 @@ Future<ScanOutcome> scanLibrary(
     );
   }
 }
+
+/// How many items of [source] the ledger does not hold as they are now: what a run would take
+/// up and no run has, because the app may read more since, the item is new or changed, or the
+/// last run ended early. An item with a resource that is not backed up yet is on the ledger's
+/// own list and is not counted again. It reads no content and writes nothing.
+///
+/// Rows are looked up a batch at a time, so a large library never holds up the caller's
+/// isolate. [cancelled] is asked after each item; once it answers true the reading stops and
+/// there is no count.
+Future<int?> countNotRecorded(
+  LibrarySource source,
+  BackupLedger ledger,
+  String deviceId, {
+  required bool includeVideos,
+  bool Function()? cancelled,
+}) async {
+  var count = 0;
+  final batch = <LibraryAsset>[];
+
+  Future<void> judge() async {
+    if (batch.isEmpty) return;
+    final recorded = await ledger.recorded(deviceId, [
+      for (final asset in batch) asset.localId,
+    ]);
+    for (final asset in batch) {
+      final rows = recorded[asset.localId] ?? const {};
+      if (rows.values.any((row) => !row.done)) continue;
+      final modified = asset.modifiedAt.toUtc().millisecondsSinceEpoch;
+      if (resourcesOf(asset)
+          .any((r) => rows[r.resource]?.modifiedAt != modified)) {
+        count++;
+      }
+    }
+    batch.clear();
+  }
+
+  await for (final asset in source.assets()) {
+    if (cancelled?.call() ?? false) return null;
+    if (!includeVideos && asset.kind == LibraryKind.video) continue;
+    batch.add(asset);
+    if (batch.length >= _batchSize) await judge();
+  }
+  await judge();
+  return count;
+}

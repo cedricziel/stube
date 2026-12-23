@@ -28,6 +28,7 @@ class PhotosBackupStatusScreen extends StatelessWidget {
     this.bottom,
     this.start = const BackupStartsAllTime(),
     this.selection,
+    this.notRecorded = 0,
     this.now = DateTime.now,
     super.key,
   });
@@ -53,6 +54,10 @@ class PhotosBackupStatusScreen extends StatelessWidget {
   /// The selection the app is limited to; null when it may read the whole library.
   final PhotosBackupSelection? selection;
 
+  /// Items on the phone the backup record does not hold as they are now; null while they are
+  /// not counted or cannot be.
+  final int? notRecorded;
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Backup')),
@@ -69,6 +74,7 @@ class PhotosBackupStatusScreen extends StatelessWidget {
                 now: now,
                 start: start,
                 selection: selection,
+                notRecorded: notRecorded,
               ),
       ),
     ),
@@ -83,6 +89,7 @@ class _Body extends StatelessWidget {
     required this.now,
     required this.start,
     required this.selection,
+    required this.notRecorded,
   });
 
   final PhotosBackupStatus status;
@@ -94,6 +101,10 @@ class _Body extends StatelessWidget {
 
   /// The selection the app is limited to; null when it may read the whole library.
   final PhotosBackupSelection? selection;
+
+  /// Items on the phone the backup record does not hold as they are now; null while they are
+  /// not counted or cannot be.
+  final int? notRecorded;
 
   @override
   Widget build(BuildContext context) {
@@ -122,6 +133,7 @@ class _Body extends StatelessWidget {
                     now: now,
                     start: start,
                     selection: selection,
+                    notRecorded: notRecorded,
                   ),
                   if (status.phase == PhotosBackupPhase.unreadable &&
                       onReload != null)
@@ -255,6 +267,7 @@ class _Headline extends StatelessWidget {
     required this.now,
     required this.start,
     required this.selection,
+    required this.notRecorded,
   });
 
   final PhotosBackupStatus status;
@@ -263,6 +276,10 @@ class _Headline extends StatelessWidget {
 
   /// The selection the app is limited to; null when it may read the whole library.
   final PhotosBackupSelection? selection;
+
+  /// Items on the phone the backup record does not hold as they are now; null while they are
+  /// not counted or cannot be.
+  final int? notRecorded;
 
   @override
   Widget build(BuildContext context) {
@@ -285,6 +302,10 @@ class _Headline extends StatelessWidget {
             ? _idleHeadline(status)
             : selection != null && !selection!.known
             ? 'Nothing waiting to back up'
+            : (notRecorded ?? 0) > 0
+            ? _notRecorded(notRecorded!)
+            : notRecorded == null && start is! BackupStartUnknown
+            ? 'Everything was backed up at the last backup'
             : selection != null && start is! BackupStartUnknown
             ? _selectionHeadline(selection!, start)
             : switch (start) {
@@ -319,6 +340,15 @@ class _Headline extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           lead,
+          // Below a headline about something else, else it is the headline above.
+          if ((notRecorded ?? 0) > 0 &&
+              status.phase != PhotosBackupPhase.backingUp &&
+              !(status.phase == PhotosBackupPhase.idle &&
+                  status.isClean &&
+                  (selection?.known ?? true))) ...<Widget>[
+            SizedBox(height: tokens.space1),
+            Text(_notRecorded(notRecorded!), style: style.bodyMedium),
+          ],
           if (selection?.known ?? false) ...<Widget>[
             SizedBox(height: tokens.space1),
             Text(
@@ -467,6 +497,10 @@ String _backingUp(PhotosBackupProgress progress) {
       ? 'Looking through your photos'
       : 'Backing up, ${progress.doneItems} done so far';
 }
+
+String _notRecorded(int n) =>
+    '${_items(n)} ${n == 1 ? 'is' : 'are'} not backed up yet. '
+    'Press “Back up now”.';
 
 String _items(int n) => n == 1 ? '1 item' : '$n items';
 

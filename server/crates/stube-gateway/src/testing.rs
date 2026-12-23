@@ -14,7 +14,7 @@ use stube_sdk::household_modules::HouseholdModules;
 use stube_sdk::sealer::{DerivedKey, KeyOps, SealError, Sealer};
 use stube_sdk::{
     BoxFuture, Contributions, HouseholdId, Manifest, Module, ModuleCtx, ModuleError, ModulesConfig,
-    Problem, Registry, Validators,
+    Problem, Registry, SignatureCheck, Validators,
 };
 use tower::ServiceExt;
 
@@ -142,6 +142,7 @@ pub(crate) fn rate_limits() -> crate::RateLimits {
     let lots = std::num::NonZeroU32::new(1_000_000).unwrap();
     let mut config = crate::RateLimitConfig::default();
     config.ip = crate::Quota::new(lots, lots);
+    config.ip_unauthenticated = config.ip;
     config.client = config.ip;
     config.account = config.ip;
     limits_with(config)
@@ -257,10 +258,23 @@ fn rejected() -> Problem {
 #[derive(Default)]
 pub(crate) struct FakeVerifier {
     answers: std::collections::BTreeMap<String, Result<stube_sdk::Principal, Problem>>,
+    revoked: Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
+    slow: Option<std::time::Duration>,
     calls: Option<Arc<std::sync::atomic::AtomicUsize>>,
 }
 
 impl FakeVerifier {
+    /// Takes `delay` for each answer.
+    pub(crate) fn slow(mut self, delay: std::time::Duration) -> Self {
+        self.slow = Some(delay);
+        self
+    }
+
+    /// The tokens it rejects from now on, whatever [`accept`](Self::accept) said.
+    pub(crate) fn revoked(&self) -> Arc<std::sync::Mutex<std::collections::BTreeSet<String>>> {
+        Arc::clone(&self.revoked)
+    }
+
     /// Accepts `token` as `principal`.
     pub(crate) fn accept(mut self, token: &str, principal: stube_sdk::Principal) -> Self {
         self.answers.insert(token.to_owned(), Ok(principal));
@@ -294,12 +308,38 @@ impl stube_sdk::TokenVerifier for FakeVerifier {
         if let Some(calls) = &self.calls {
             calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }
+        let revoked = self.revoked.lock().unwrap().contains(bearer);
         let answer = self
             .answers
             .get(bearer)
+            .filter(|_| !revoked)
             .cloned()
             .unwrap_or_else(|| Err(rejected()));
-        Box::pin(async move { answer })
+        Box::pin(async move {
+            if let Some(delay) = self.slow {
+                tokio::time::sleep(delay).await;
+            }
+            answer
+        })
+    }
+
+    /// A `pat-…` bearer is unsigned, `expired` has expired, `aging-…` has once it is
+    /// revoked, and any other one the map does not name is forged.
+    fn check_signature<'a>(
+        &'a self,
+        bearer: &'a str,
+    ) -> BoxFuture<'a, Result<SignatureCheck, Problem>> {
+        let aged = bearer.starts_with("aging-") && self.revoked.lock().unwrap().contains(bearer);
+        let check = if bearer.starts_with("pat-") {
+            SignatureCheck::Unsigned
+        } else if bearer == "expired" || aged {
+            SignatureCheck::Expired
+        } else if self.answers.contains_key(bearer) {
+            SignatureCheck::Signed
+        } else {
+            SignatureCheck::Forged
+        };
+        Box::pin(std::future::ready(Ok(check)))
     }
 }
 

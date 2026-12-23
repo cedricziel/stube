@@ -527,6 +527,15 @@ fn unknown_server_cors_key_fails_startup() {
 }
 
 #[test]
+fn trusted_proxies_are_a_json_array_in_the_environment() {
+    for (value, proxies) in [("[]", 0), (r#"["172.18.0.0/16", "10.0.0.0/8"]"#, 2)] {
+        let fx = fixture().env("STUBE_SERVER__TRUSTED_PROXIES", value);
+        let trusted = fx.core().unwrap().server.trusted_proxies;
+        assert_eq!(trusted.len(), proxies, "{value}");
+    }
+}
+
+#[test]
 fn server_rate_limit_section_is_read() {
     let fx = fixture().file("[server.rate_limit.ip]\nper_minute = 30\nburst = 5\n");
     let mut sections = ConfigSections::default();

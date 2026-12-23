@@ -64,6 +64,15 @@ final class WorldLibrary implements LibrarySource {
 
   /// Reading the access fails.
   bool accessFails = false;
+
+  /// Reading through the library fails.
+  bool enumerationFails = false;
+
+  /// Holds the next read through the library, only that one, until it completes.
+  Completer<void>? enumerationGate;
+
+  /// How many items the held read was handed after it was let go.
+  var handedAfterGate = 0;
   var enumerations = 0;
   var active = 0;
   var mostActive = 0;
@@ -91,7 +100,18 @@ final class WorldLibrary implements LibrarySource {
     active++;
     if (active > mostActive) mostActive = active;
     try {
-      yield* Stream.fromIterable(items);
+      if (enumerationFails) throw const LibraryPlatformFailed('StateError');
+      final held = enumerationGate;
+      if (held == null) {
+        yield* Stream.fromIterable(items);
+      } else {
+        enumerationGate = null;
+        await held.future;
+        for (final item in [...items]) {
+          handedAfterGate++;
+          yield item;
+        }
+      }
     } finally {
       active--;
     }

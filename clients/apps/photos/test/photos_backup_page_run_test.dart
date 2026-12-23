@@ -158,6 +158,142 @@ void main() {
     });
   });
 
+  group('what the last run did not see', () {
+    LibraryAsset newPhoto(String id) => LibraryAsset(
+      localId: id,
+      kind: LibraryKind.photo,
+      originalName: '$id.jpg',
+      modifiedAt: DateTime(2027, 2, 1),
+      takenAt: DateTime(2027, 2, 1),
+    );
+
+    /// A finished backup, the page left, [change], and the page opened again.
+    Future<void> backUpThen(
+      WidgetTester tester,
+      String backedUp,
+      void Function() change,
+    ) async {
+      final backup = w.makeBackup();
+      await tester.runAsync(() => w.register(backup));
+      await show(tester, backup);
+      await untilShown(tester, _backUpNow, 'the status');
+      await tester.tap(_backUpNow);
+      await untilShown(tester, find.text(backedUp), 'the finished run');
+      await tester.pumpWidget(const SizedBox());
+      change();
+      await show(tester, backup);
+      await untilShown(tester, _backUpNow, 'the status again');
+    }
+
+    pageTest('new photos are counted, not called up to date', (tester) async {
+      await backUpThen(tester, 'Backup is up to date', () {
+        w.source.items = [...w.source.items, newPhoto('c'), newPhoto('d')];
+      });
+
+      await untilShown(
+        tester,
+        find.text('2 items are not backed up yet. Press “Back up now”.'),
+        'the count of new items',
+      );
+      expect(find.text('Backup is up to date'), findsNothing);
+    });
+
+    pageTest('access widened from a selection is counted', (tester) async {
+      final all = w.source.items;
+      w.source
+        ..level = LibraryAccess.limited
+        ..items = all.sublist(0, 1);
+      await backUpThen(tester, 'The item you selected is backed up', () {
+        w.source
+          ..level = LibraryAccess.full
+          ..items = all;
+      });
+
+      await untilShown(
+        tester,
+        find.text('1 item is not backed up yet. Press “Back up now”.'),
+        'the count of what can now be read',
+      );
+    });
+
+    /// A finished backup, then the screen opened again with its count held.
+    Future<Completer<void>> reopenWhileCounting(
+      WidgetTester tester,
+      PhotosBackup backup,
+    ) async {
+      await tester.runAsync(() => w.register(backup));
+      await show(tester, backup);
+      await untilShown(tester, _backUpNow, 'the status');
+      await tester.tap(_backUpNow);
+      await untilShown(
+        tester,
+        find.text('Backup is up to date'),
+        'the finished run',
+      );
+      await tester.pumpWidget(const SizedBox());
+      w.source.items = [...w.source.items, newPhoto('c')];
+      final gate = w.source.enumerationGate = Completer<void>();
+      await show(tester, backup);
+      await untilShown(
+        tester,
+        find.text('Everything was backed up at the last backup'),
+        'the words that stand while counting',
+      );
+      await until(
+        tester,
+        () => w.source.enumerationGate == null,
+        'the count to read the library',
+      );
+      return gate;
+    }
+
+    pageTest('leaving the screen ends the count', (tester) async {
+      final gate = await reopenWhileCounting(tester, w.makeBackup());
+
+      await tester.pumpWidget(const SizedBox());
+      gate.complete();
+      await until(tester, () => w.source.active == 0, 'the count to end');
+
+      expect(w.source.handedAfterGate, 1);
+    });
+
+    pageTest('a run that starts ends the count', (tester) async {
+      final gate = await reopenWhileCounting(tester, w.makeBackup());
+
+      final backup = tester
+          .widget<PhotosBackupPage>(find.byType(PhotosBackupPage))
+          .backup!;
+      await tester.tap(_backUpNow);
+      gate.complete();
+      // This server does not file a photo it was not given at the start, so it fails.
+      await untilShown(
+        tester,
+        find.text('1 item failed to back up'),
+        'the run that took the new photo',
+      );
+      await until(tester, () => !backup.busy, 'the run to end');
+
+      // It is listed once, not a second time as never looked at.
+      expect(find.textContaining('not backed up yet'), findsNothing);
+
+      expect(w.source.handedAfterGate, 1);
+    });
+
+    pageTest('a phone that cannot be read through vouches for nothing new', (
+      tester,
+    ) async {
+      await backUpThen(tester, 'Backup is up to date', () {
+        w.source.enumerationFails = true;
+      });
+
+      await untilShown(
+        tester,
+        find.text('Everything was backed up at the last backup'),
+        'the careful words',
+      );
+    });
+  });
+
   group('access that cannot be told or is gone', () {
     for (final (name, lose) in <(String, void Function(BackupWorld))>[
       ('a failed read', (w) => w.source.accessFails = true),
@@ -497,6 +633,13 @@ void main() {
             find.byType(PhotosBackupStatusScreen),
           )
           .onRetryFailed;
+      // Opening the screen reads the library once, to count what no run has seen.
+      await until(
+        tester,
+        () => w.source.enumerations > 0 && w.source.active == 0,
+        'the count',
+      );
+      final reads = w.source.enumerations;
       await tester.pumpWidget(const SizedBox());
       retry();
       for (var i = 0; i < 20; i++) {
@@ -506,7 +649,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
       }
 
-      expect(w.source.enumerations, 0);
+      expect(w.source.enumerations, reads);
       expect(backup.busy, isFalse);
       expect(tester.takeException(), isNull);
     });

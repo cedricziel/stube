@@ -95,6 +95,14 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 - **THEN** the headline names those items with their number, never "Backup is up to date", and says below that the other photos are not backed up
 - **AND** when what may be read cannot be told, or access is off, the screen claims no completeness either
 
+#### Scenario: Items no run has looked at are never called backed up
+
+- **GIVEN** a clean backup record, and items on the phone that the record does not hold in their current version, because the app may now read more (a wider selection, everything, an earlier start day or videos), because they are new or changed, or because the last run stopped early
+- **WHEN** the Backup screen is opened or returned to
+- **THEN** it says how many items are not backed up yet and to press "Back up now", never "up to date"
+- **AND** an item already listed as waiting or failed is not counted again, the count never holds up the screen, and leaving the screen or starting a run ends it
+- **AND** while the phone has not been counted, or when it cannot be, it says only that everything was backed up at the last backup
+
 #### Scenario: A waiting item says why
 
 - **WHEN** an item waits because Android would hand it out without its location, or because the phone or iCloud did not hand out its bytes
