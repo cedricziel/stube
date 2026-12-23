@@ -132,9 +132,11 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 - **GIVEN** a run started with "Back up now" or by setup
 - **WHEN** the server gives no answer, although the phone has a network
 - **THEN** the screen says it is waiting for the home server, nothing is counted against an item, and the run goes on by itself when the server answers
+- **AND** the number of items waiting is what is left, without those already backed up
 - **AND** after 10 minutes without an answer the run ends, and the screen says to press "Back up now" to carry on
 - **AND** an item whose transfer fails while the server answers counts that failure as its own
-- **AND** a server that answers with an error or asks to sign in again is handled as before
+- **AND** a `502`, a `504`, or a `503` with neither a `Retry-After` nor a problem type counts as no answer, because a proxy sends those for a server that is stopped or restarting
+- **AND** any other error answer, and a request to sign in again, are handled as before
 
 #### Scenario: Back up now waits for a home server that cannot be reached
 

@@ -504,11 +504,16 @@ final class UploadPipeline {
     }
   }
 
-  static bool _unanswered(UploadFailure failure) => switch (failure.kind) {
-    UploadFailureKind.network ||
-    UploadFailureKind.timedOut ||
-    UploadFailureKind.sessionUnavailable => true,
-    _ => false,
+  static bool _unanswered(UploadFailure failure) => switch (failure) {
+    UploadServerFailure() => isServerAway(
+      status: failure.status,
+      problemType: failure.problemType,
+      retryAfter: failure.retryAfter,
+    ),
+    _ =>
+      failure.kind == UploadFailureKind.network ||
+          failure.kind == UploadFailureKind.timedOut ||
+          failure.kind == UploadFailureKind.sessionUnavailable,
   };
 
   /// Whether the row is no longer the generation this turn works on.

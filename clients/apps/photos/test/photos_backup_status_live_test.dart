@@ -649,6 +649,35 @@ void main() {
       },
     );
 
+    test('a_run_that_waits_counts_what_is_really_left', () async {
+      await scanned(['A', 'B', 'C']);
+      await controller.refresh();
+      expect(now().waitingCount, 3);
+      const key = AssetKey(deviceId: 'dev-1', localId: 'A', resource: 'photo');
+      await ledger.markHashing(key);
+      await ledger.recordHash(key, blake3: 'a' * 64, size: 10);
+      await ledger.markUploading(key);
+      await ledger.markLinking(key);
+      await ledger.markDone(key, fileId: 'stube:files:file:1', fileName: 'A');
+
+      final waiting = _p(
+        found: 3,
+        total: 3,
+        done: 1,
+        holding: 'server-unreachable',
+      );
+      controller.runObserver(waiting);
+      await pumpEventQueue();
+
+      expect(now().phase, PhotosBackupPhase.waiting);
+      expect(now().waitingCount, 2);
+      expect(now().waiting, hasLength(2));
+      final read = reads.reads;
+      controller.runObserver(waiting);
+      await pumpEventQueue();
+      expect(reads.reads, read, reason: 'read once as the wait begins');
+    });
+
     test('after_a_run_nothing_is_said_to_wait_for_its_turn', () async {
       await scanned(['A']);
       await completedRun(stopReason: 'server-unreachable');
