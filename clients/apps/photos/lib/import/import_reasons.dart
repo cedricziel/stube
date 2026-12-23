@@ -81,7 +81,7 @@ abstract final class ImportReasons {
     ),
     'auth_retry': ImportReason('Checking your sign-in again.', byItself: true),
     'insufficient_storage': ImportReason(
-      'Not enough space on the server. Free some and resume.',
+      'Not enough space on the server. Free some, then retry.',
       byItself: false,
     ),
     // Needs the person.
@@ -92,7 +92,7 @@ abstract final class ImportReasons {
       byItself: false,
     ),
     'unconfirmed': ImportReason(
-      'The server did not confirm the result. Check it in Imports.',
+      'The server did not confirm the result.',
       byItself: false,
     ),
     'unreadable': ImportReason('A file could not be read.', byItself: false),
@@ -105,7 +105,7 @@ abstract final class ImportReasons {
       byItself: false,
     ),
     'folder_shared': ImportReason(
-      'The folder for shares is shared with others. Choose what to do in Imports.',
+      'The folder for shares is shared with others.',
       byItself: false,
     ),
     'folder_unverified': ImportReason(

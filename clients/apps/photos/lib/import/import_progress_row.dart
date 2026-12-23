@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'foreground_import.dart';
+import 'import_item_list.dart';
+import 'import_item_words.dart';
 import 'import_reasons.dart';
 
 /// What the progress row needs of the foreground import (photos-share-import
@@ -42,7 +44,7 @@ abstract interface class ImportRowSource {
   Future<void> retryCleanup(String batchId);
 }
 
-final class _EngineSource implements ImportRowSource {
+final class _EngineSource implements ImportRowSource, ImportItemSource {
   _EngineSource(this._engine);
 
   final ForegroundImport _engine;
@@ -64,6 +66,9 @@ final class _EngineSource implements ImportRowSource {
   @override
   Future<void> retryCleanup(String batchId) =>
       _engine.retryCleanup(batchId: batchId);
+  @override
+  Future<List<ImportItemLine>> items(String batchId) =>
+      readImportItemLines(_engine.queue, batchId, _engine.itemBytes(batchId));
 
   // One engine is one source: a parent that rebuilds with a new wrapper of the
   // same engine does not reset a row that is in the middle of a cancel.
@@ -124,6 +129,7 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
   bool _cancelling = false;
   bool _cancelFailed = false;
   bool _busy = false;
+  bool _showFiles = false;
 
   /// Counts the batches this state has shown: an answer to a call made for an
   /// earlier one is dropped, so nothing of it (an error, a busy flag) is kept.
@@ -145,7 +151,7 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
 
   void _attach() {
     _shown++;
-    _busy = _cancelling = _cancelFailed = false;
+    _busy = _cancelling = _cancelFailed = _showFiles = false;
     unawaited(_sub?.cancel());
     final batch = widget.batchId;
     // Listen first, then read: a change between the two is never missed.
@@ -229,6 +235,10 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
     final over =
         p.phase == ImportPhase.done || p.phase == ImportPhase.cancelled;
     final (status, detail) = _words(p);
+    final ImportItemSource? items = switch (widget.source) {
+      final ImportItemSource readable => readable,
+      _ => null,
+    };
     return Padding(
       padding: EdgeInsets.symmetric(vertical: tokens?.space2 ?? 0),
       child: Column(
@@ -265,6 +275,13 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
           Wrap(
             alignment: WrapAlignment.end,
             children: <Widget>[
+              if (items != null && p.total > 0)
+                TextButton(
+                  key: const ValueKey('import-files'),
+                  style: touchTarget(),
+                  onPressed: () => setState(() => _showFiles = !_showFiles),
+                  child: Text(_showFiles ? 'Hide files' : 'Show files'),
+                ),
               if (owed)
                 TextButton(
                   key: const ValueKey('import-retry'),
@@ -295,6 +312,12 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
                 ),
             ],
           ),
+          if (items != null && _showFiles)
+            ImportItemList(
+              items: items,
+              changes: widget.source.progress,
+              batchId: widget.batchId,
+            ),
         ],
       ),
     );

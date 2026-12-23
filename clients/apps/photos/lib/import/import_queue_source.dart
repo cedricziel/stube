@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'foreground_import.dart';
 import 'import_composition.dart' show ImportSessionStamp;
+import 'import_item_words.dart';
 import 'import_progress_row.dart';
 import 'import_queue.dart';
 import 'import_queue_screen.dart';
@@ -282,7 +283,7 @@ final class QueueImportSource implements ImportQueueSource {
   }
 }
 
-final class _Rows implements ImportRowSource {
+final class _Rows implements ImportRowSource, ImportItemSource {
   _Rows(this._source);
 
   final QueueImportSource _source;
@@ -337,6 +338,23 @@ final class _Rows implements ImportRowSource {
     }
     if (!_source._listed.contains(batchId)) throw const ImportUnknownBatch();
     return engine;
+  }
+
+  // Reading only: the lines of a listed batch of the live binding, from the queue's own rows.
+  @override
+  Future<List<ImportItemLine>> items(String batchId) async {
+    if (!_source._bound) throw const ImportAccountClosing();
+    if (!_source._listed.contains(batchId)) throw const ImportUnknownBatch();
+    final lines = await readImportItemLines(
+      _source.queue,
+      batchId,
+      _engine?.itemBytes(batchId) ?? const {},
+    );
+    // A binding that ended while the rows were read hands out nothing of them.
+    if (!_source._bound || !_source._listed.contains(batchId)) {
+      throw const ImportAccountClosing();
+    }
+    return lines;
   }
 
   @override

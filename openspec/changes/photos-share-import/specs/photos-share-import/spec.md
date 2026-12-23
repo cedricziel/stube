@@ -327,6 +327,11 @@ After confirmation the batch SHALL be written to a durable per-account queue bef
 - **WHEN** the person opens the queue
 - **THEN** every item shows its state and reason, a held or failed item offers retry and discard, and a finished item can be checked against the library by hash
 
+#### Scenario: Each file has its own line
+
+- **WHEN** the person opens "Show files" on a share in the Imports screen
+- **THEN** every file of the share is listed in the order it was added with its name (or "Photo N of M" when it has none) and one status word with one sentence: waiting, checking, uploading with its percentage, adding, added, left out, too large, cancelled, or "Needs you" with the reason; a file in the library but not in the album says so, and one note says the share continues by itself while the app is open when something waits (`import_item_words_test`, `import_item_list_test`)
+
 #### Scenario: A large file moves the bar while it uploads
 
 - **WHEN** one large file of a share is uploading
