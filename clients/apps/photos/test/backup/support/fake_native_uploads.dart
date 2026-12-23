@@ -28,6 +28,13 @@ final class FakeNativeUploads implements NativeUploads {
   var swept = 0;
   var quiesced = <String>[];
   var quiet = true;
+  final purged = <String>[];
+  final stopped = <(String, bool)>[];
+  final retained = <List<String>>[];
+  var moves = 0;
+
+  /// [move] answers false: the chunk's file is gone.
+  var moveRefuses = false;
 
   /// An error the channel throws from the named method, or null.
   final failing = <String, Object>{};
@@ -136,6 +143,7 @@ final class FakeNativeUploads implements NativeUploads {
       throw const NativeBusy();
     }
     final entry = _Entry(
+      policy: policy,
       id: id,
       itemKey: itemKey,
       file: file,
@@ -202,10 +210,58 @@ final class FakeNativeUploads implements NativeUploads {
 
   @override
   Future<void> sweep() async => swept++;
+
+  @override
+  Future<void> purge(String accountKey) async {
+    _maybeFail('purge');
+    purged.add(accountKey);
+    wipe();
+  }
+
+  @override
+  Future<void> stopAll(String accountKey, {required bool drop}) async {
+    _maybeFail('stopAll');
+    stopped.add((accountKey, drop));
+    for (final e in _chunks.where((e) => e.running)) {
+      e
+        ..running = false
+        ..result = const NativeCancelled();
+    }
+    if (drop) wipe();
+  }
+
+  @override
+  Future<bool> move(
+    NativeChunk chunk,
+    String accountKey,
+    NativeTransferPolicy policy,
+  ) async {
+    _maybeFail('move');
+    final entry = _chunks.where((e) => e.id == chunk.id).firstOrNull;
+    if (moveRefuses ||
+        entry == null ||
+        entry.running ||
+        entry.policy == policy) {
+      return false;
+    }
+    entry
+      ..policy = policy
+      ..result = null
+      ..finishedAt = null;
+    moves++;
+    return true;
+  }
+
+  @override
+  Future<void> retain(Iterable<String> accountKeys) async {
+    _maybeFail('retain');
+    retained.add([...accountKeys]);
+  }
 }
 
 final class _Entry {
   _Entry({
+    required this.policy,
     required this.id,
     required this.itemKey,
     required this.file,
@@ -216,6 +272,7 @@ final class _Entry {
     required this.token,
   });
 
+  NativeTransferPolicy policy;
   final String id;
   final String itemKey;
   final String file;
@@ -230,7 +287,7 @@ final class _Entry {
   DateTime? finishedAt;
 
   NativeChunk get view => NativeChunk(
-    session: 'dev.stube.photos.upload.fake.w',
+    session: 'dev.stube.photos.upload.fake.${policy.code}',
     id: id,
     itemKey: itemKey,
     file: file,

@@ -45,6 +45,36 @@ final class NativeTransferPolicy {
   /// Low Data Mode networks may be used.
   final bool constrained;
 
+  /// The policy of the session named [identifier] (`dev.stube.photos.upload.<account>.<code>`), or
+  /// null for a name that is not one.
+  static NativeTransferPolicy? ofSession(String identifier) {
+    final code = identifier.substring(identifier.lastIndexOf('.') + 1);
+    if (code == 'w') return wifiOnly;
+    if (code.isEmpty ||
+        code.split('').any((l) => !'cek'.contains(l)) ||
+        code.split('').toSet().length != code.length) {
+      return null;
+    }
+    return NativeTransferPolicy(
+      cellular: code.contains('c'),
+      expensive: code.contains('e'),
+      constrained: code.contains('k'),
+    );
+  }
+
+  /// Whether this policy allows a network that [other] does not.
+  bool exceeds(NativeTransferPolicy other) =>
+      (cellular && !other.cellular) ||
+      (expensive && !other.expensive) ||
+      (constrained && !other.constrained);
+
+  /// The letters the platform names a session's policy by: `w` for Wi-Fi only, else `c`, `e`, `k`.
+  String get code {
+    final letters =
+        '${cellular ? 'c' : ''}${expensive ? 'e' : ''}${constrained ? 'k' : ''}';
+    return letters.isEmpty ? 'w' : letters;
+  }
+
   /// The map the platform reads.
   Map<String, Object?> toWire() => {
     'cellular': cellular,
@@ -276,6 +306,26 @@ abstract interface class NativeUploads {
 
   /// Deletes the chunk files nobody owns any more.
   Future<void> sweep();
+
+  /// Ends the account's sessions and deletes their journals and chunk files: the account is gone
+  /// (signed out, replaced or its server removed), and no copy of a photo may stay or go up.
+  Future<void> purge(String accountKey);
+
+  /// Stops everything of the account that waits or runs; with [drop] the chunks, their results and
+  /// files go as well.
+  Future<void> stopAll(String accountKey, {required bool drop});
+
+  /// Moves a chunk that is not running into the session of [accountKey] under [policy]; false when
+  /// it runs, is unknown or its file is gone. It has no task there: the next resend decides.
+  Future<bool> move(
+    NativeChunk chunk,
+    String accountKey,
+    NativeTransferPolicy policy,
+  );
+
+  /// Purges every account whose key is not in [accountKeys]: the app may have been killed during a
+  /// sign-out. Call it only with a list that was really read.
+  Future<void> retain(Iterable<String> accountKeys);
 }
 
 /// [NativeUploads] over `dev.stube.photos/background_upload`.
@@ -371,4 +421,30 @@ final class MethodChannelNativeUploads implements NativeUploads {
 
   @override
   Future<void> sweep() => _call<void>('sweep', {});
+
+  @override
+  Future<void> purge(String accountKey) =>
+      _call<void>('purge', {'accountKey': accountKey});
+
+  @override
+  Future<void> stopAll(String accountKey, {required bool drop}) =>
+      _call<void>('stopAll', {'accountKey': accountKey, 'drop': drop});
+
+  @override
+  Future<bool> move(
+    NativeChunk chunk,
+    String accountKey,
+    NativeTransferPolicy policy,
+  ) async =>
+      await _call<bool>('move', {
+        ..._session(accountKey, policy),
+        'session': chunk.session,
+        'id': chunk.id,
+      }) ??
+      false;
+
+  @override
+  Future<void> retain(Iterable<String> accountKeys) => _call<void>('retain', {
+    'accountKeys': [...accountKeys],
+  });
 }

@@ -128,7 +128,7 @@ final class NativeChunkHandoff {
       ];
       if (current.any((c) => c.running)) return _taken;
       for (final chunk in current) {
-        final verdict = await _decide(chunk, request);
+        final verdict = await _decide(chunk, request, transfer);
         switch (verdict) {
           case _Done(:final answer):
             return answer;
@@ -167,6 +167,7 @@ final class NativeChunkHandoff {
   Future<_Verdict> _decide(
     NativeChunk chunk,
     ChunkHandoffRequest request,
+    NativeTransferPolicy transfer,
   ) async {
     if (chunk.offset != request.offset) {
       // Behind (or ahead of) where the server stands: nobody can use it as it is.
@@ -217,11 +218,29 @@ final class NativeChunkHandoff {
       return const _CutAgain(smallChunkBytes);
     }
     final token = await accessToken();
-    if (token != null && await uploads.resubmit(chunk, 'Bearer $token')) {
+    final home = await _homeFor(chunk, transfer);
+    if (token != null &&
+        home != null &&
+        await uploads.resubmit(home, 'Bearer $token')) {
       return const _Done(_taken);
     }
-    await uploads.acknowledge(chunk);
+    await uploads.acknowledge(home ?? chunk);
     return const _Next();
+  }
+
+  /// The chunk where it may be sent again: in a session that allows no network the item's policy
+  /// does not (a chunk made while mobile data was allowed is never resent over it after the person
+  /// chose Wi-Fi only). Null when it cannot be moved there.
+  Future<NativeChunk?> _homeFor(
+    NativeChunk chunk,
+    NativeTransferPolicy transfer,
+  ) async {
+    final now = NativeTransferPolicy.ofSession(chunk.session);
+    if (now == null || !now.exceeds(transfer)) return chunk;
+    if (!await uploads.move(chunk, accountKey, transfer)) return null;
+    return (await uploads.list(accountKey))
+        .where((c) => c.id == chunk.id)
+        .firstOrNull;
   }
 
   /// How much of the server's `Retry-After` is left for [chunk], or null when it has passed or was
