@@ -120,6 +120,11 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 - **AND** an item whose transfer fails while the server answers counts that failure as its own
 - **AND** a server that answers with an error or asks to sign in again is handled as before
 
+#### Scenario: A run that cannot start because another one goes says so
+
+- **WHEN** the person presses "Back up now" while another backup holds the phone's lock
+- **THEN** the screen says another backup is already running, and nothing is read or sent
+
 #### Scenario: With no run going nothing is said to wait for its turn
 
 - **WHEN** items are not backed up and no run is going

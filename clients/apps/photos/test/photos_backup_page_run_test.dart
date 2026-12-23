@@ -12,6 +12,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/backup_access.dart';
 import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/backup/backup_registration.dart';
+import 'package:photos/backup/backup_run.dart';
+import 'package:photos/backup/foreground_backup.dart';
 import 'package:photos/backup/ledger_file.dart';
 import 'package:photos/backup/library_source.dart';
 import 'package:photos/backup/screen_awake.dart';
@@ -115,6 +117,32 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       await closeWorld(tester);
     }
+  });
+
+  group('while another backup holds the lock', () {
+    pageTest('a press says so instead of doing nothing', (tester) async {
+      final backup = w.makeBackup();
+      await tester.runAsync(() => w.register(backup));
+      await show(tester, backup);
+      await untilShown(tester, _backUpNow, 'the status');
+      final other = await tester.runAsync(
+        () => BackupRun.tryStart(
+          backupLockFile(
+            w.directories.durableFor(backupWorldOrigin, backupWorldAccount),
+          ),
+        ),
+      );
+
+      await tester.tap(_backUpNow);
+      await untilShown(
+        tester,
+        find.textContaining('Another backup is already running'),
+        'the reason',
+      );
+
+      expect(w.source.opened, isEmpty);
+      await tester.runAsync(other!.finish);
+    });
   });
 
   group('a backup from a day on', () {
