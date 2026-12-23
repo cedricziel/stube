@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show QueryExecutor;
-import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart'
     show ValueListenable, ValueNotifier, visibleForTesting;
 import 'package:http/http.dart' as http;
@@ -341,7 +340,7 @@ final class ImportSession {
         return null;
       }
       queue = await _openWriter(
-        NativeDatabase(importQueueFileFor(durable)),
+        openImportWriterDatabase(importQueueFileFor(durable)),
         scope,
         conditions: cache.call,
       );

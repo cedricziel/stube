@@ -332,6 +332,11 @@ After confirmation the batch SHALL be written to a durable per-account queue bef
 - **WHEN** one large file of a share is uploading
 - **THEN** the bar and its percentage follow the bytes the server has confirmed (`the_bar_follows_the_bytes_of_the_upload_that_runs`), so a single 200 MiB file does not sit at 0% until it is done; the line under the bar still counts files ("0 of 1 added"), no byte count or file name is shown, and the bar never goes back during a run, also when an upload resumes from the server's offset
 
+#### Scenario: A write meets a reader
+
+- **WHEN** the import writes its queue while another connection is reading the same file (the queue screen, a sign-out pass)
+- **THEN** the write waits a moment for the reader instead of failing as "database is locked", so the step of the import that made it does not fail (`a_write_waits_for_a_reader_instead_of_failing`)
+
 ### Requirement: A manual share follows the network policy
 
 A share SHALL upload only on a network the person's policy allows, which by default is Wi-Fi only, with a metered Wi-Fi network counted as cellular and roaming never uploading. On a network that is not allowed the sheet SHALL show the batch's total size and offer a per-share opt-in to mobile data. A global opt-in SHALL set the default and the per-share choice SHALL override it.

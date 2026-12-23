@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:drift/drift.dart' show QueryExecutor;
 import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:sqlite3/sqlite3.dart';
@@ -21,6 +22,24 @@ const importStagingFolderName = 'staging';
 /// `<durable>/import/queue.sqlite`, the one place the app and its tests look for it.
 File importQueueFileFor(Directory durable) =>
     File('${durable.path}/$importQueueFolderName/$importQueueFileName');
+
+/// How long a statement of the writing import connection waits for another connection's lock.
+/// The file is in rollback-journal mode, so a commit has to wait for a reader (the queue screen,
+/// a sign-out pass) to finish its read. SQLite waits on the calling thread, and the writer lives
+/// on the app's isolate, so the wait stays short: a read takes milliseconds.
+const importWriterBusyTimeoutMs = 500;
+
+/// The writing connection of the import queue at [file], the one place it is made. Without a
+/// wait, a commit that meets a reader fails at once as "database is locked", and the step of the
+/// import that wrote it fails with it. [busyTimeoutMs] is how long a statement waits for a lock;
+/// only a test that must not depend on the clock gives another than the default.
+QueryExecutor openImportWriterDatabase(
+  File file, {
+  int busyTimeoutMs = importWriterBusyTimeoutMs,
+}) => NativeDatabase(
+  file,
+  setup: (raw) => raw.execute('PRAGMA busy_timeout = $busyTimeoutMs'),
+);
 
 /// Opens the queue at [file] for [scope] to look at it, or null when there is no such file.
 typedef OpenImportQueue = Future<ImportQueue?> Function(
