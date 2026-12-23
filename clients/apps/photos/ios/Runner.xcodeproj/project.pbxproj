@@ -42,6 +42,14 @@
 		D82185A7E85AC693426D2BFA /* StagedManifest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B6BF03DDA4E3F56B14042E9 /* StagedManifest.swift */; };
 		E08D7CAF874A6C5FB97E0B18 /* ShareStager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6195A21EFA8AB00B14B36CEA /* ShareStager.swift */; };
 		F5285F20CB7A7824C98C0FC5 /* ChunkedCopier.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B1FBC1F11BA74CA7DF0FE48 /* ChunkedCopier.swift */; };
+		35F1C14DB169DDA512567E59 /* ShareStrings.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8A51C05242F1F966F9FA496 /* ShareStrings.swift */; };
+		466828A030A4ACBA9F115F91 /* ShareStrings.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8A51C05242F1F966F9FA496 /* ShareStrings.swift */; };
+		5AE3D5374C53FCA2B8BF4804 /* ShareSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59619C390363ED3A2C6D587A /* ShareSheetView.swift */; };
+		64AD883BE611CCED2E3BF2E8 /* ShareSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59619C390363ED3A2C6D587A /* ShareSheetView.swift */; };
+		6B65848AD878CA8E8704E4A0 /* ShareSheetModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91B601364A4BBDD8F926006A /* ShareSheetModelTests.swift */; };
+		8E5F0DDC11806DC68290D4DF /* ShareSheetRenderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42AEC05D5FB3E3C46831B2DD /* ShareSheetRenderTests.swift */; };
+		EE973FC95AC27CDC9AE9087F /* ShareSheetModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC32DBCA752826502FC4DC5D /* ShareSheetModel.swift */; };
+		FAD9F36C34CFD4D1AE257599 /* ShareSheetModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC32DBCA752826502FC4DC5D /* ShareSheetModel.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -108,6 +116,11 @@
 		85B50E35E26A4ACAA6B3178C /* SharedProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SharedProvider.swift; sourceTree = "<group>"; };
 		8B1FBC1F11BA74CA7DF0FE48 /* ChunkedCopier.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ChunkedCopier.swift; sourceTree = "<group>"; };
 		E0525E17DE0E65315B1CD7B6 /* SnapshotGate.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SnapshotGate.swift; sourceTree = "<group>"; };
+		42AEC05D5FB3E3C46831B2DD /* ShareSheetRenderTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ShareSheetRenderTests.swift; sourceTree = "<group>"; };
+		59619C390363ED3A2C6D587A /* ShareSheetView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ShareSheetView.swift; sourceTree = "<group>"; };
+		91B601364A4BBDD8F926006A /* ShareSheetModelTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ShareSheetModelTests.swift; sourceTree = "<group>"; };
+		CC32DBCA752826502FC4DC5D /* ShareSheetModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ShareSheetModel.swift; sourceTree = "<group>"; };
+		F8A51C05242F1F966F9FA496 /* ShareStrings.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ShareStrings.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -217,6 +230,9 @@
 				85B50E35E26A4ACAA6B3178C /* SharedProvider.swift */,
 				6195A21EFA8AB00B14B36CEA /* ShareStager.swift */,
 				4EC1EA4ED5C3B9F4EEAEEBC9 /* ShareIntake.swift */,
+				F8A51C05242F1F966F9FA496 /* ShareStrings.swift */,
+				CC32DBCA752826502FC4DC5D /* ShareSheetModel.swift */,
+				59619C390363ED3A2C6D587A /* ShareSheetView.swift */,
 			);
 			name = ShareExtension;
 			path = ShareExtension;
@@ -245,6 +261,8 @@
 				1CCC00DC9F080C9C4F3BE166 /* ShareStagerTests.swift */,
 				071A10F6C4D28E8B44181732 /* SnapshotGateTests.swift */,
 				1C98A98300E282335C87991D /* confirmed-manifest.json */,
+				91B601364A4BBDD8F926006A /* ShareSheetModelTests.swift */,
+				42AEC05D5FB3E3C46831B2DD /* ShareSheetRenderTests.swift */,
 			);
 			name = ShareExtensionTests;
 			path = ShareExtensionTests;
@@ -497,6 +515,9 @@
 				35A1A493018B75186888BF8E /* SharedProvider.swift in Sources */,
 				7118DDDA19C7EF5822781A96 /* ShareStager.swift in Sources */,
 				3CC2B11775619BC1DA017F65 /* ShareIntake.swift in Sources */,
+				35F1C14DB169DDA512567E59 /* ShareStrings.swift in Sources */,
+				EE973FC95AC27CDC9AE9087F /* ShareSheetModel.swift in Sources */,
+				5AE3D5374C53FCA2B8BF4804 /* ShareSheetView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -514,6 +535,11 @@
 				2139BC84B2507929FC9C9C1E /* SharedProvider.swift in Sources */,
 				E08D7CAF874A6C5FB97E0B18 /* ShareStager.swift in Sources */,
 				82EB86CD21C81E80DE38DE16 /* ShareIntake.swift in Sources */,
+				466828A030A4ACBA9F115F91 /* ShareStrings.swift in Sources */,
+				FAD9F36C34CFD4D1AE257599 /* ShareSheetModel.swift in Sources */,
+				64AD883BE611CCED2E3BF2E8 /* ShareSheetView.swift in Sources */,
+				6B65848AD878CA8E8704E4A0 /* ShareSheetModelTests.swift in Sources */,
+				8E5F0DDC11806DC68290D4DF /* ShareSheetRenderTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

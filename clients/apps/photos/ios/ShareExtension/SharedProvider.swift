@@ -138,10 +138,13 @@ struct SystemProvider: SharedProvider {
 
 /// What the extension will copy of one provider.
 struct PlannedItem {
+  enum Kind { case photo, video }
+
   let provider: SharedProvider
   let typeIdentifier: String
   let displayName: String
   let mediaType: String
+  let kind: Kind
 }
 
 /// Chooses what to copy from the providers' type identifiers alone.
@@ -179,7 +182,8 @@ enum ItemPlanner {
       plan.items.append(
         PlannedItem(
           provider: provider, typeIdentifier: identifier, displayName: display,
-          mediaType: type?.preferredMIMEType ?? ""))
+          mediaType: type?.preferredMIMEType ?? "",
+          kind: type?.conforms(to: .movie) == true ? .video : .photo))
     }
     return plan
   }
