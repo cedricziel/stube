@@ -2466,6 +2466,11 @@ void main() {
         return answer();
       });
 
+      // The first token request is made after the Library shows, not before: wait for it instead of
+      // reading the count after a fixed number of frames, which a loaded runner does not reach.
+      Future<void> firstAsk(WidgetTester tester, List<int> asked) =>
+          until(tester, () => asked.isNotEmpty, 'the first token request');
+
       Future<void> passFakeTime(WidgetTester tester, Duration time) async {
         for (var left = time; left > Duration.zero;) {
           const step = Duration(milliseconds: 250);
@@ -2491,6 +2496,7 @@ void main() {
           bindingGone = true;
           hold();
           await start(tester, armed: setup());
+          await firstAsk(tester, asked);
           expect(asked, hasLength(1));
 
           await passFakeTime(tester, const Duration(seconds: 6));
@@ -2595,7 +2601,7 @@ void main() {
           bindingGone = true;
           hold();
           await start(tester, armed: setup());
-          expect(asked, isNotEmpty);
+          await firstAsk(tester, asked);
 
           tester.binding.handleAppLifecycleStateChanged(
             AppLifecycleState.paused,
@@ -2647,6 +2653,7 @@ void main() {
           bindingGone = true;
           hold();
           await start(tester, armed: setup());
+          await firstAsk(tester, asked);
           final first = asked.length;
 
           // The retry is pending (200 ms); the return asks at once and succeeds.
