@@ -75,20 +75,20 @@ void main() {
       }
     }
 
-    test(
-      'a listing that says there is a next page is shared, never empty',
-      () async {
-        final id = await t.recordedFolder();
-        t.wire.answer = (r, _) =>
-            r.path == '/api/v1/shares' && r.query['object'] == id
-            ? FilesWire.json(200, {'items': <Object>[], 'next_cursor': 'more'})
-            : null;
+    test('a listing that says there is a next page is never empty, and is not '
+        'acknowledged', () async {
+      final id = await t.recordedFolder();
+      t.wire.answer = (r, _) =>
+          r.path == '/api/v1/shares' && r.query['object'] == id
+          ? FilesWire.json(200, {'items': <Object>[], 'next_cursor': 'more'})
+          : null;
 
-        final outcome = await t.landing().prepare('b1');
+      final outcome = await t.landing().prepare('b1');
 
-        expect(outcome.reason, 'folder_shared');
-      },
-    );
+      // The listing says there is more but never gives the rest: not readable in full.
+      expect(outcome.reason, 'folder_unknown');
+      expect(outcome.importAnywayOffered, isFalse);
+    });
 
     test('a share found late in the walk still counts', () async {
       final id = await t.recordedFolder();

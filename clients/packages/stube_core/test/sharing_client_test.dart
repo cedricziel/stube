@@ -185,4 +185,132 @@ void main() {
       });
     }
   });
+
+  group('entries', () {
+    test('lists_every_share_and_link_of_the_object_itself', () async {
+      answers['/api/v1/shares'] = (
+        200,
+        page(
+          items: [
+            {
+              'id': 's1',
+              'subject': 'stube:identity:account:a',
+              'role': 'viewer',
+              'expires_at': null,
+            },
+          ],
+        ),
+      );
+      answers['/api/v1/share-links'] = (
+        200,
+        page(
+          items: [
+            {
+              'id': 'l1',
+              'role': 'viewer',
+              'has_password': false,
+              'expires_at': '2027-01-01T00:00:00Z',
+            },
+          ],
+        ),
+      );
+
+      final entries = await client().entries(_folder);
+
+      expect(entries, hasLength(2));
+      expect(entries.first, startsWith('share|s1|'));
+      expect(entries.last, startsWith('link|l1|'));
+      for (final request in seen) {
+        expect(request.url.queryParameters['object'], _folder);
+      }
+    });
+
+    test('a_change_in_who_or_what_it_allows_changes_the_line', () async {
+      Future<String> line(String role, bool password) async {
+        answers['/api/v1/share-links'] = (
+          200,
+          page(
+            items: [
+              {
+                'id': 'l1',
+                'role': role,
+                'has_password': password,
+                'expires_at': 'x',
+              },
+            ],
+          ),
+        );
+        return (await client().entries(_folder)).single;
+      }
+
+      final base = await line('viewer', true);
+
+      expect(await line('editor', true), isNot(base));
+      expect(await line('viewer', false), isNot(base));
+    });
+
+    test('follows_the_cursor_to_the_last_page', () async {
+      var calls = 0;
+      final sharing = SharingClient(
+        StubeClient(
+          baseUrl: Uri.parse('https://home.example.org'),
+          bearerToken: () => 'tok',
+          httpClient: MockClient((request) async {
+            final more = request.url.queryParameters['cursor'] == null;
+            if (request.url.path == '/api/v1/shares') calls++;
+            return http.Response(
+              jsonEncode(
+                request.url.path == '/api/v1/shares'
+                    ? page(
+                        items: [
+                          {
+                            'id': more ? 's1' : 's2',
+                            'subject': 'x',
+                            'role': 'viewer',
+                          },
+                        ],
+                        next: more ? 'c2' : null,
+                      )
+                    : page(),
+              ),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }),
+        ),
+      );
+
+      final entries = await sharing.entries(_folder);
+
+      expect(entries, hasLength(2));
+      expect(calls, 2);
+    });
+
+    test('a_cursor_that_repeats_is_not_a_complete_answer', () async {
+      answers['/api/v1/shares'] = (
+        200,
+        page(
+          items: [
+            {'id': 's1', 'subject': 'x', 'role': 'viewer'},
+          ],
+          next: 'same',
+        ),
+      );
+
+      expect(client().entries(_folder), throwsA(isA<SharingAnswerMalformed>()));
+    });
+
+    test('an_item_without_an_id_is_malformed', () async {
+      answers['/api/v1/shares'] = (
+        200,
+        page(
+          items: [
+            {'subject': 'x'},
+          ],
+        ),
+      );
+
+      expect(client().entries(_folder), throwsA(isA<SharingAnswerMalformed>()));
+    });
+  });
 }
