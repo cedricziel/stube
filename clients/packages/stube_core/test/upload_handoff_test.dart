@@ -122,11 +122,50 @@ void main() {
     expect((result as UploadFailed).kind, UploadFailureKind.forbidden);
   });
 
+  test('a_handoff_that_took_the_append_ends_the_call_as_handed_over', () async {
+    answer = const UploadFailed(UploadFailureKind.handedOver);
+
+    final result = await run(uploader());
+
+    expect((result as UploadFailed).kind, UploadFailureKind.handedOver);
+    expect(result.retryable, isTrue);
+    expect(server.requests('PATCH'), isEmpty);
+    expect(await store.load('item'), isNotNull, reason: 'nothing is cleared');
+  });
+
+  test(
+    'an_upload_that_holds_every_byte_is_completed_by_dart_not_handed_over',
+    () async {
+      server.seed(
+        uploadId(1),
+        key: 'key-1',
+        blake3: _hash,
+        length: 10,
+        stored: _bytes,
+      );
+      await store.save(
+        'item',
+        UploadState(
+          blake3: _hash,
+          size: 10,
+          idempotencyKey: 'key-1',
+          uploadPath: '/api/v1/uploads/${uploadId(1)}',
+        ),
+      );
+
+      final result = await run(uploader());
+
+      expect(handed, isEmpty);
+      expect(result, isA<UploadCompleted>());
+    },
+  );
+
   for (final kind in [
     UploadFailureKind.network,
     UploadFailureKind.timedOut,
     UploadFailureKind.offsetMismatch,
     UploadFailureKind.busy,
+    UploadFailureKind.handedOver,
   ]) {
     test('a_handoff_answer_of_${kind.name}_is_final_for_the_call', () async {
       answer = UploadFailed(kind);

@@ -133,6 +133,22 @@ final class ItemWaiting extends ItemOutcome {
   final bool askedByServer;
 }
 
+/// The next append of the upload is with the system's background session now. Nothing is
+/// written: the row stays `uploading` with its copy and stored upload, nothing waits and nothing
+/// counts against the item. It is not backed up until a later turn sees the server complete the
+/// upload and links it.
+final class ItemHandedOver extends ItemOutcome {
+  /// A chunk that went to the system; [full] says the system takes no more for now, so the run
+  /// stages and starts nothing further, and [stop] is a fixed code that ends the run's work.
+  const ItemHandedOver({this.full = false, this.stop});
+
+  /// Whether the system holds as much as it takes.
+  final bool full;
+
+  /// Why the run ends now, if it does.
+  final String? stop;
+}
+
 /// The server's storage is full (a 507): the whole backup pauses and looks again after
 /// [recheckAfter]. The row and its copy are kept.
 final class ItemStorageFull extends ItemOutcome {
@@ -613,6 +629,11 @@ final class UploadPipeline {
     if (failure.kind == UploadFailureKind.cancelled || signal.cancelled) {
       return const ItemCancelled();
     }
+    if (failure.kind == UploadFailureKind.handedOver) {
+      return failure is UploadFailed
+          ? ItemHandedOver(full: failure.handoffFull, stop: failure.handoffStop)
+          : const ItemHandedOver();
+    }
     try {
       switch (classifyUploadFailure(
         failure,
@@ -642,6 +663,8 @@ final class UploadPipeline {
           return await _countedFailure(key, generation, 'source-changed');
         case UploadFailureKind.sourceUnreadable:
           return await _countedFailure(key, generation, 'read-failed');
+        case UploadFailureKind.stalled:
+          return await _countedFailure(key, generation, 'upload-stalled');
         case UploadFailureKind.signInRequired:
           return const ItemSignInRequired();
         case UploadFailureKind.forbidden:

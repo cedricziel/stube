@@ -60,8 +60,9 @@ final class ChunkHandoffRequest {
 /// the failure it returns. Presence, creation, `HEAD`, the saved state and the token stay the
 /// uploader's own; only the PATCH is somebody else's.
 ///
-/// Return [UploadFailureKind.busy] for "another writer has this upload now, ask again later":
-/// the caller treats that as waiting, never as a failure, and nothing is cleared. Any other
+/// Return [UploadFailureKind.handedOver] when the transport took the append: the call ends
+/// without a result for it and nothing is cleared. Return [UploadFailureKind.busy] for "another
+/// writer has this upload now, ask again later": the caller treats that as waiting. Any other
 /// failure is reported as it is. A handoff is never retried inside the call, and a throw of
 /// it ends the call as `busy`: nothing it did is believed to have been sent.
 typedef ChunkHandoff = Future<UploadFailure> Function(
@@ -463,7 +464,9 @@ class ResumableUploader {
       final length = min(_chunk(call.limits), size - offset);
       final last = offset + length == size;
       final handoff = _handoff;
-      if (handoff != null) {
+      // An upload that holds every byte only needs its completion replayed: a request with no
+      // body, which the transport that outlives the call has no use for.
+      if (handoff != null && length > 0) {
         throw UploadStop(
           await _handedOff(handoff, call, path, offset, length, last),
           fromHandoff: true,
