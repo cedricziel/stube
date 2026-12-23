@@ -176,6 +176,7 @@ final class ForegroundImport {
     this.watchEvery = const Duration(seconds: 1),
     this.refreshConditions,
     this.networkRetryEvery = const Duration(seconds: 5),
+    this.libraryLooks = defaultLibraryLooks,
     DateTime Function()? now,
     this.pace,
     @visibleForTesting this.beforeCheck,
@@ -224,6 +225,21 @@ final class ForegroundImport {
 
   /// How often a batch that paused for the network is looked at again.
   final Duration networkRetryEvery;
+
+  /// How long to wait before each look, after a share is done, for the library's assets of the
+  /// files it added (Photos makes an asset from the file's event a moment after the link, design
+  /// D6). One look per entry and no more: the look has an end.
+  final List<Duration> libraryLooks;
+
+  /// The waits of [libraryLooks] by default: the album step's own backoff, up to a minute.
+  static const defaultLibraryLooks = [
+    Duration(seconds: 1),
+    Duration(seconds: 2),
+    Duration(seconds: 4),
+    Duration(seconds: 8),
+    Duration(seconds: 16),
+    Duration(seconds: 32),
+  ];
 
   /// What the server has said about its pace. When it refuses (`429`), the first refusal ends the
   /// pass over the items and the whole import waits once, then goes on by itself: the limit is on
@@ -279,6 +295,11 @@ final class ForegroundImport {
 
   /// Every change of a batch's progress, in order.
   Stream<ImportProgress> get progress => _events.stream;
+
+  /// The id of a batch whose files the library now holds assets of (or some of them): what the
+  /// Library shows has changed, so it looks again. At most once per look of [libraryLooks].
+  Stream<String> get libraryChanged => _libraryEvents.stream;
+  final StreamController<String> _libraryEvents = StreamController.broadcast();
 
   /// The progress of [batchId] now, or null for a batch this engine did not take.
   ImportProgress? current(String batchId) {
@@ -411,6 +432,8 @@ final class ForegroundImport {
           watched = true;
         } else if (reason == null && await _goesOn(run)) {
           watched = true;
+        } else {
+          await _notWatched(run, reason);
         }
       }
       // A run that paused while this look was awaiting the queue was not asked about: the watch
@@ -420,9 +443,36 @@ final class ForegroundImport {
       // The queue cannot be read (closed with its store): nothing left to watch. The person's
       // Resume and the next pause start the watch again.
       _stopNetworkWatch();
+      for (final run in _runs.values) {
+        if (run.phase == ImportPhase.paused) _stopSaying(run, run.pausedFor);
+      }
     } finally {
       _watching = false;
     }
+  }
+
+  // The watch looked at the paused [run] and found nothing it goes on for: what it said it waited
+  // for (the network) is over or was never the whole reason, so the reading says what it waits for
+  // now, [block] or the reason of an open item, and that the engine does not go on by itself.
+  Future<void> _notWatched(_Run run, String? block) async {
+    if (!run.goesOn) return;
+    var present = block;
+    if (present == null) {
+      for (final row in await queue.items(run.batchId)) {
+        if (!settledStates.contains(row.state) && row.reason != null) {
+          present = row.reason;
+          break;
+        }
+      }
+    }
+    _stopSaying(run, present);
+  }
+
+  void _stopSaying(_Run run, String? reason) {
+    if (!run.goesOn || run.phase != ImportPhase.paused) return;
+    run.goesOn = false;
+    run.pausedFor = reason ?? run.pausedFor;
+    _events.add(_reading(run));
   }
 
   // What a paused [run], which the queue lets send, waits for when the person is not needed: null
@@ -484,6 +534,65 @@ final class ForegroundImport {
   void stopWatching() {
     _disposed = true;
     _stopNetworkWatch();
+    for (final MapEntry(key: done, value: timer) in _looking.entries.toList()) {
+      timer.cancel();
+      if (!done.isCompleted) done.complete(false);
+    }
+    _looking.clear();
+  }
+
+  // The waits of the look for the library's assets that are running.
+  final Map<Completer<bool>, Timer> _looking = {};
+
+  // False when the import was stopped before [wait] was over.
+  Future<bool> _waitToLook(Duration wait) {
+    final done = Completer<bool>();
+    _looking[done] = Timer(wait, () {
+      _looking.remove(done);
+      if (!done.isCompleted) done.complete(!_disposed);
+    });
+    return done.future;
+  }
+
+  // A share that is done changed the Library once Photos holds the assets of what it added. The
+  // album step already learned the assets of an album share; for the rest the engine asks the
+  // library by hash after each wait of [libraryLooks] and stops at the last or when every asset
+  // is found. Never a look past that, and none for a share that added nothing.
+  Future<void> _watchLibrary(_Run run) async {
+    try {
+      final added = [
+        for (final r in await queue.items(run.batchId))
+          if (r.state == 'done' && r.fileId != null) r,
+      ];
+      if (added.isEmpty) return;
+      final waiting = {
+        for (final r in added)
+          if (r.assetId == null && r.blake3 != null) r.blake3!,
+      };
+      if (waiting.length < added.length) _tellLibrary(run.batchId);
+      for (final wait in libraryLooks) {
+        if (waiting.isEmpty || !await _waitToLook(wait)) return;
+        if (_signedOut || _disposed || !_bound) return;
+        try {
+          final found = await planner.library.lookup(waiting.toList());
+          if (found.isEmpty) continue;
+          waiting.removeAll(found.keys);
+          _tellLibrary(run.batchId);
+        } on Exception {
+          // This look found nothing out; the next one asks again.
+        }
+      }
+    } on Object {
+      // The queue closed under the look: the import is over.
+    }
+  }
+
+  /// Says the library changed, as if a look had found assets; for tests.
+  @visibleForTesting
+  void tellLibraryForTest(String batchId) => _tellLibrary(batchId);
+
+  void _tellLibrary(String batchId) {
+    if (!_disposed && !_libraryEvents.isClosed) _libraryEvents.add(batchId);
   }
 
   void _stopNetworkWatch() {
@@ -945,7 +1054,9 @@ final class ForegroundImport {
       } on Exception {
         _cleanupOwed.add(run.batchId);
       }
-      return _set(run, ImportPhase.done);
+      _set(run, ImportPhase.done);
+      unawaited(_watchLibrary(run));
+      return;
     }
     final reason =
         run.note ?? open.map((r) => r.reason).whereType<String>().firstOrNull;

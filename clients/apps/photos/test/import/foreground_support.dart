@@ -79,6 +79,9 @@ final class Harness {
   late final ImportUploader uploader;
   final List<ImportProgress> events = [];
 
+  /// The batches the engine said the library has new photos for.
+  final List<String> libraryChanges = [];
+
   /// Lets the held server answer go; set by a test that holds one.
   late void Function() release;
   int _batches = 0;
@@ -95,6 +98,7 @@ final class Harness {
     bool albumStep = false,
     Future<void> Function()? refreshConditions,
     Duration networkRetryEvery = const Duration(seconds: 5),
+    List<Duration>? libraryLooks,
   }) async {
     final h = Harness._(
       await Rig.open(
@@ -158,8 +162,10 @@ final class Harness {
       beforeRecover: beforeRecover,
       beforeJoin: beforeJoin,
       albumAdder: albumStep ? h.rig.adder : null,
+      libraryLooks: libraryLooks ?? const [],
     );
     h.engine.progress.listen(h.events.add);
+    h.engine.libraryChanged.listen(h.libraryChanges.add);
     return h;
   }
 
