@@ -337,7 +337,8 @@ pub enum SignatureCheck {
 
 /// Verifies an app password for protocol clients (R60); implemented by identity.
 pub trait AppPasswordVerifier: Send + Sync {
-    /// The principal for `username` and `password`, or `unauthenticated`.
+    /// The principal for `username` and `password`, or `unauthenticated`;
+    /// `rate-limited` instead only for wrong ones, never for a valid password.
     fn verify<'a>(
         &'a self,
         username: &'a str,

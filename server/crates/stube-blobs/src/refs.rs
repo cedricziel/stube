@@ -374,9 +374,14 @@ async fn settle(
          freed AS ( \
            SELECT g.account_id, sum(b.size)::bigint AS bytes FROM gone g \
              JOIN core.blobs b ON b.household_id = $1 AND b.hash = g.hash \
-            GROUP BY g.account_id) \
+            GROUP BY g.account_id), \
+         locked AS MATERIALIZED ( \
+           SELECT account_id FROM core.storage_usage \
+            WHERE household_id = $1 AND account_id IN (SELECT account_id FROM freed) \
+            ORDER BY account_id FOR NO KEY UPDATE) \
          UPDATE core.storage_usage u SET used_bytes = greatest(u.used_bytes - f.bytes, 0) \
-           FROM freed f WHERE u.household_id = $1 AND u.account_id = f.account_id",
+           FROM freed f JOIN locked l USING (account_id) \
+          WHERE u.household_id = $1 AND u.account_id = f.account_id",
     )
     .bind(household)
     .bind(&charged_hashes)

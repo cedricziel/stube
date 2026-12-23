@@ -8,7 +8,7 @@ use std::sync::Arc;
 use stube_sdk::authz::{
     Access, Authz, AuthzError, ListedObjects, ObjectRef, SubjectRef, TupleKey, TupleWrite,
 };
-use stube_sdk::{BoxFuture, HouseholdTx, Principal, TxScope};
+use stube_sdk::{AccountId, BoxFuture, HouseholdTx, Principal, TxScope};
 
 use crate::engine::Engine;
 
@@ -60,6 +60,29 @@ impl Authz for ModuleAuthz {
         objects: &'a [ObjectRef],
     ) -> BoxFuture<'a, Result<Vec<bool>, AuthzError>> {
         Box::pin(self.engine.check_batch(tx, p, permission, objects))
+    }
+
+    fn check_batch_as<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        account: AccountId,
+        permission: &'a str,
+        objects: &'a [ObjectRef],
+    ) -> BoxFuture<'a, Result<Vec<bool>, AuthzError>> {
+        Box::pin(self.engine.check_batch_as(tx, account, permission, objects))
+    }
+
+    fn check_removed_batch_as<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        account: AccountId,
+        permission: &'a str,
+        objects: &'a [ObjectRef],
+    ) -> BoxFuture<'a, Result<Vec<bool>, AuthzError>> {
+        Box::pin(
+            self.engine
+                .check_removed_batch_as(tx, account, permission, objects),
+        )
     }
 
     fn access<'a>(

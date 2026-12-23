@@ -4,6 +4,7 @@
 //! A document holds what finds a photo for its viewers: description, file name, camera and
 //! capture month. Nothing that names a place, a path, a person or a per-account choice.
 
+use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
 use crate::summaries::AssetSummaries;
@@ -109,6 +110,28 @@ async fn page_in(tx: &mut HouseholdTx, cursor: Option<&str>) -> Result<DocumentP
         .flatten();
     let documents = rows.iter().map(document).collect::<Result<_, _>>()?;
     Ok(DocumentPage::new(documents, next))
+}
+
+/// The title and body each eligible asset among `ids` is found by.
+pub(crate) async fn texts(
+    tx: &mut HouseholdTx,
+    ids: &[Uuid],
+) -> Result<HashMap<Uuid, (String, String)>, Problem> {
+    let rows = sqlx::query_as::<_, AssetRow>(sqlx::AssertSqlSafe(format!(
+        "SELECT {COLUMNS} FROM m_photos.assets \
+          WHERE household_id = core.current_household() AND id = ANY($1) AND {ELIGIBLE}"
+    )))
+    .bind(ids)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    Ok(rows
+        .iter()
+        .map(|row| {
+            let title = title_of(row.description.as_deref(), &row.file_name);
+            (row.id, (title, body_of(row)))
+        })
+        .collect())
 }
 
 /// The index could not take the document; the caller rolls its transaction back and retries.

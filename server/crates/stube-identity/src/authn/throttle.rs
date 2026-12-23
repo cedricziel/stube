@@ -1,6 +1,6 @@
 //! Fixed-window throttling (design.md §7): a counter per scope and key in
-//! `core.rate_limits`, checked before credentials are evaluated and raised
-//! by each counted attempt. A window starts with the first counted attempt
+//! `core.rate_limits`, checked before credentials are evaluated (app
+//! passwords: after) and raised by each counted attempt. A window starts with the first counted attempt
 //! and its counter restarts once the window has passed, so nothing locks an
 //! account permanently.
 
@@ -20,7 +20,7 @@ pub enum Bucket {
     /// Failed sign-ins of any kind per client IP: 30 per 15 minutes.
     LoginIp,
     /// Failed app-password sign-ins per submitted username: 5 per 15 minutes.
-    /// The `login:` buckets never block a valid app password.
+    /// Counted after the lookup, so no bucket blocks a valid app password.
     AppPasswordUsername,
     /// Passkey sign-in ceremonies started per client IP: 60 per 15 minutes.
     PasskeyStartIp,

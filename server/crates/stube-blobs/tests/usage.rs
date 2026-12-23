@@ -144,3 +144,48 @@ async fn reservation_failure_rolls_back_household_part() {
     assert_eq!(usage(db, h, None).await, (0, 0));
     assert_eq!(usage(db, h, Some(account)).await, (0, 0));
 }
+
+/// Many uploads of one account reserve and give back at once: `reserve` and `unreserve`
+/// must take the household and account rows in the same order.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_reserve_and_unreserve_of_one_account_do_not_deadlock() {
+    let test_db = migrated().await;
+    let db = test_db.db();
+    let h = household(db, "H").await;
+    let account = AccountId::new();
+    // The account's row first: a statement over both rows then tends to lock it first,
+    // as it can on a table that has seen updates.
+    let mut setup = tx(db, h).await;
+    sqlx::query(
+        "INSERT INTO core.storage_usage (household_id, account_id) VALUES ($1, $2), ($1, NULL)",
+    )
+    .bind(h.uuid())
+    .bind(account.uuid())
+    .execute(setup.conn())
+    .await
+    .unwrap();
+    setup.commit().await.unwrap();
+
+    let writers: Vec<_> = (0..16)
+        .map(|_| {
+            let db = db.clone();
+            tokio::spawn(async move {
+                for _ in 0..20 {
+                    let mut reserving = tx(&db, h).await;
+                    reserve(reserving.conn(), h, Some(account), 7, UNLIMITED).await?;
+                    reserving.commit().await.unwrap();
+                    let mut giving_back = tx(&db, h).await;
+                    unreserve(giving_back.conn(), h, Some(account), 7).await?;
+                    giving_back.commit().await.unwrap();
+                }
+                Ok::<_, BlobError>(())
+            })
+        })
+        .collect();
+    for writer in writers {
+        writer.await.unwrap().unwrap();
+    }
+
+    assert_eq!(usage(db, h, None).await, (0, 0));
+    assert_eq!(usage(db, h, Some(account)).await, (0, 0));
+}
