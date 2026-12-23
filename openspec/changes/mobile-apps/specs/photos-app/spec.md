@@ -74,6 +74,12 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 - **WHEN** a run backs up an iPhone's photo, video or Live Photo
 - **THEN** an unedited item arrives byte for byte as the library holds it, the Live Photo's video with it, and an edited item arrives as its current rendition named with the original stem and the rendition's extension; the untouched original of an item edited before its first backup is not saved, an edited Live Photo sends its rendered video, an item edited after its backup arrives once more under its dated edited name while the first file stays, and no temporary copy stays on the phone after the run or a cancelled read
 
+#### Scenario: A server that asks to slow down is waited for
+
+- **WHEN** the server answers a backup request with 429 or 503 and a `Retry-After`
+- **THEN** the run waits that long and goes on by itself, however often it is asked, the check of the backup folder at its start included, and leaving the app or cancelling still stops it
+- **AND** when the run has spent ten minutes waiting with nothing going through (time spent sending does not count), or one wait is too long to sit out, the run ends and the Backup screen says that the server is busy and to press "Back up now", not that the items wait for their turn
+
 #### Scenario: An item that cannot be read waits
 
 - **WHEN** an item's bytes cannot be fetched, such as an iCloud original that does not download, or the network rule no longer allows the run before its read starts

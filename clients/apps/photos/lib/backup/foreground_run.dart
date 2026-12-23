@@ -187,6 +187,7 @@ final class ForegroundRun {
     this.stagedAhead = 4,
     this.maxWaits = 3,
     this.maxInRunWait = const Duration(minutes: 2),
+    this.maxServerWait = const Duration(minutes: 10),
     this.presenceMaxAge = const Duration(minutes: 10),
     this.presenceBatchLimit = maxPresenceHashes,
     this.sweepOrphans = sweepStagingOrphans,
@@ -251,8 +252,13 @@ final class ForegroundRun {
   /// How many staged items may wait for the uploader.
   final int stagedAhead;
 
-  /// How many times an item may be asked to wait in one run.
+  /// How many times one item may fail to go and be tried again in one run. Waits the server
+  /// asks for (`Retry-After`) do not count: [maxServerWait] bounds those.
   final int maxWaits;
+
+  /// How long the server may keep asking the run to wait while nothing goes through, before
+  /// the run ends with `server-busy`.
+  final Duration maxServerWait;
 
   /// The longest wait this run sits out for one item. A longer one (a server's long
   /// `Retry-After`) leaves the item for a later run and is reported as
@@ -509,8 +515,11 @@ final class _Session {
     try {
       await producer;
       await Future.wait(_active.toList());
-      reason = _reason ?? _stageReason;
       retryNotBefore = await _earliestLeft();
+      reason =
+          _reason ??
+          _stageReason ??
+          (_serverBusy && retryNotBefore != null ? 'server-busy' : null);
       rowClosed = true;
       await run.ledger.endRun(
         id,
@@ -597,16 +606,27 @@ final class _Session {
     }
   }
 
+  // The folder check, asked again while the server asks to wait, within the same limits as an
+  // item's request.
   Future<void> _verify() async {
-    final folder = await run.verifyFolder();
-    if (_halted) return;
-    switch (folder) {
-      case DeviceFolderDone():
-        break;
-      case DeviceFolderBlocked(:final reason):
-        _stopWith(reason);
-      case DeviceFolderLater():
-        _stopWith('files-unreachable');
+    while (true) {
+      final folder = await run.verifyFolder();
+      if (_halted) return;
+      switch (folder) {
+        case DeviceFolderDone():
+          return;
+        case DeviceFolderBlocked(:final reason):
+          return _stopWith(reason);
+        case DeviceFolderLater(:var wait):
+          if (wait == null) return _stopWith('files-unreachable');
+          wait = _atLeastASecond(wait);
+          final now = run.clock();
+          if (wait > run.maxInRunWait || _overBudget(now, now.add(wait))) {
+            return _stopWith('server-busy');
+          }
+          await Future.any([run.sleep(wait), _halt.future]);
+          if (_halted) return;
+      }
     }
   }
 
@@ -659,6 +679,8 @@ final class _Session {
       if (deadline != null && deadline.isAfter(now)) {
         _setParked(item);
         if (deadline.difference(now) > run.maxInRunWait) {
+          // Only the server asks for a wait that long.
+          _serverBusy = true;
           _leave(item, deadline);
           continue;
         }
@@ -921,11 +943,20 @@ final class _Session {
             _stopWith('sign-in-required');
           case ItemAccessDenied():
             _stopWith('access-denied');
-          case ItemWaiting(:final wait):
+          case ItemWaiting(:final wait, :final askedByServer):
+            // The server only asked to wait: the next batch is asked as one again.
+            _batching = true;
+            final asked = run.clock();
             for (final item in ready) {
               final hash = item.row.generation?.blake3;
               if (hash != null && hashes.contains(hash)) {
-                await _park(item, wait);
+                await _park(
+                  item,
+                  wait,
+                  askedByServer: askedByServer,
+                  now: asked,
+                  transfers: 0,
+                );
               }
             }
             _emit();
@@ -995,25 +1026,73 @@ final class _Session {
     return first;
   }
 
+  // How long the server has had the run waiting with nothing going through, and until when
+  // the waits counted so far reach, so that waits that overlap count once.
+  var _waited = Duration.zero;
+  DateTime? _waitedUntil;
+  // Whether an item was left behind because the server was busy.
+  var _serverBusy = false;
+
+  static Duration _atLeastASecond(Duration wait) =>
+      wait < const Duration(seconds: 1) ? const Duration(seconds: 1) : wait;
+
+  // Counts a short wait the server asked for, from [now] until [at]: true when it would take
+  // the waiting past [ForegroundRun.maxServerWait], and then it is not counted.
+  bool _overBudget(DateTime now, DateTime at) {
+    final counted = _waitedUntil;
+    final from = counted != null && counted.isAfter(now) ? counted : now;
+    final added = at.isAfter(from) ? at.difference(from) : Duration.zero;
+    if (_waited + added > run.maxServerWait) return true;
+    _waited += added;
+    if (added > Duration.zero) _waitedUntil = at;
+    return false;
+  }
+
   // Parks [item] for [wait]: kept in the ledger first, so a run that ends or dies before the
   // wait is over leaves it for the next one. A row that was replaced or finished meanwhile
-  // takes no wait, and then the item is not waiting for anything: it is dropped. Past the
-  // limits of a run it is left for a later one.
-  Future<void> _park(_Item item, Duration wait) async {
+  // takes no wait, and then the item is not waiting for anything: it is dropped. A wait the
+  // server asked for is sat out again and again, up to [ForegroundRun.maxServerWait]; the
+  // app's own retries are counted against [ForegroundRun.maxWaits]. Past these limits the
+  // item is left for a later run.
+  // [now] is when the server asked, the same for all items of one answer. [transfers] is how
+  // many transfers may be under way and the run still end for a busy server: an item's own
+  // turn is one, a batch check is none.
+  Future<void> _park(
+    _Item item,
+    Duration wait, {
+    required bool askedByServer,
+    DateTime? now,
+    int transfers = 1,
+  }) async {
     _queue.remove(item);
-    final at = run.clock().add(wait);
+    now ??= run.clock();
+    // "Retry-After: 0" must not spin.
+    if (askedByServer) wait = _atLeastASecond(wait);
+    final at = now.add(wait);
     final generation = item.row.generation;
     final kept =
         generation != null &&
         await run.ledger.deferItem(item.key, at, ifGeneration: generation);
-    if (!kept) _unplan(item);
-    if (kept) _setParked(item);
-    if (kept && wait <= run.maxInRunWait && ++item.waits <= run.maxWaits) {
+    if (!kept) {
+      _unplan(item);
+      if (_held.remove(item)) _wake.wake();
+      return;
+    }
+    _setParked(item);
+    final short = wait <= run.maxInRunWait;
+    var tooBusy = false;
+    if (askedByServer) {
+      // A transfer still under way may be the one that shows the server is taking again.
+      tooBusy = short && _overBudget(now, at) && _active.length <= transfers;
+      if (!short || tooBusy) _serverBusy = true;
+    }
+    if (short && (askedByServer ? !tooBusy : ++item.waits <= run.maxWaits)) {
       item.notBefore = at;
       _queue.add(item);
       return;
     }
-    if (kept) _leave(item, at);
+    _leave(item, at);
+    if (tooBusy) _stopWith('server-busy');
     if (_held.remove(item)) _wake.wake();
   }
 
@@ -1121,6 +1200,8 @@ final class _Session {
       );
       switch (outcome) {
         case ItemBackedUp():
+          _waited = Duration.zero;
+          _waitedUntil = null;
           confirmed =
               hash != null && (given?.present.containsKey(hash) ?? false);
           _uploaded++;
@@ -1135,8 +1216,8 @@ final class _Session {
               }
             });
           }
-        case ItemWaiting(:final wait):
-          await _park(item, wait);
+        case ItemWaiting(:final wait, :final askedByServer):
+          await _park(item, wait, askedByServer: askedByServer);
         case ItemStorageFull(:final scope, :final recheckAfter):
           _storage ??= StorageFullStop(scope, recheckAfter);
           final recheckAt = run.clock().add(recheckAfter);
