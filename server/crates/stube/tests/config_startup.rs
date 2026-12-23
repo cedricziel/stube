@@ -1,5 +1,10 @@
 //! Startup with an invalid configuration.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "helpers outside #[test] functions fail the test by panicking"
+)]
+
 use std::net::TcpListener;
 use std::process::Command;
 
