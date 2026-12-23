@@ -2384,6 +2384,11 @@ final class ImportQueue {
     ItemGuard? onlyFor,
     String? audienceSeen,
   }) => _tx(() async {
+    // Only the holds the check itself puts on a batch: any other reason would be one that no
+    // check may read past.
+    if (!landingFolderHolds.contains(reason)) {
+      throw StateError('not a landing folder hold: $reason');
+    }
     final batch =
         await this.batch(batchId) ?? (throw const ImportUnknownBatch());
     final recorded = await landingFolder(batch.householdId);

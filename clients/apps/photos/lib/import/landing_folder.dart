@@ -80,6 +80,7 @@ final class LandingOutcome {
     required this.importAnywayOffered,
     this.seen,
     this.acknowledge,
+    this.notApplied = false,
   });
 
   const LandingOutcome._ready(String folderId)
@@ -109,7 +110,20 @@ final class LandingOutcome {
   /// A check that was not applied: the batch is held for a reason of its own,
   /// or the folder it checked is no longer the recorded one.
   const LandingOutcome._notApplied(String reason)
-    : this._(folderId: null, reason: reason, importAnywayOffered: false);
+    : this._(
+        folderId: null,
+        reason: reason,
+        importAnywayOffered: false,
+        notApplied: true,
+      );
+
+  /// The answer to "a new private folder" while the home root is shared: no folder is made. It
+  /// is an answer only, never a reason a batch is held for.
+  static const parentShared = 'parent_shared';
+
+  /// Set for an outcome that is only an answer: nothing of it is ever written to the queue, so a
+  /// reason that is not a hold (`parent_shared`, a send block) cannot become the batch's own.
+  final bool notApplied;
 
   /// The hash of what a `folder_shared` check found, recorded with the hold.
   final String? seen;
@@ -207,13 +221,17 @@ final class LandingFolders {
     return _createAndCheck(batch, root, checked, gate);
   }
 
-  /// The person chose "Import anyway" for the folder a `folder_shared` hold named. The folder is
-  /// checked again now, and what it finds shared is acknowledged only if it is exactly what the
-  /// hold recorded as seen; the acknowledgement is written in the transaction that lifts the hold.
-  /// Anything else (the folder is shared with more, a new link, the folder was replaced, a hold for
-  /// another reason, a check that cannot be completed) holds again and acknowledges nothing, and
-  /// the person is asked about what is there now.
-  Future<LandingOutcome> importAnyway(String batchId) async {
+  /// The person chose "Import anyway" for the folder a `folder_shared` hold named, having been
+  /// shown the audience whose hash is [shown]. The folder is checked again now, and what it finds
+  /// shared is acknowledged only if it is exactly [shown] and what the record last saw; the
+  /// acknowledgement is written in the transaction that lifts the hold. Anything else (another
+  /// share's check recorded another audience since, the folder is shared with more, a new link,
+  /// the folder was replaced, a hold for another reason, a check that cannot be completed) holds
+  /// again and acknowledges nothing, and the person is asked about what is there now.
+  Future<LandingOutcome> importAnyway(
+    String batchId, {
+    required String shown,
+  }) async {
     final batch =
         await queue.batch(batchId) ?? (throw const ImportUnknownBatch());
     if (batch.state != 'held' || batch.reason != 'folder_shared') {
@@ -222,9 +240,14 @@ final class LandingFolders {
       );
     }
     final seen = (await queue.landingFolder(batch.householdId))?.audienceSeen;
+    if (seen == null || seen != shown) {
+      // What the person was shown is not what the hold says now: nothing is read or written, and
+      // the row shows the hold as it is.
+      return const LandingOutcome._notApplied('folder_shared');
+    }
     return _guarded(
       batch,
-      (checked, gate) => _verify(batch, checked, gate, acknowledging: seen),
+      (checked, gate) => _verify(batch, checked, gate, acknowledging: shown),
     );
   }
 
@@ -235,7 +258,13 @@ final class LandingFolders {
         await queue.batch(batchId) ?? (throw const ImportUnknownBatch());
     return _guarded(batch, (checked, gate) async {
       await gate.pass();
-      return _createAndCheck(batch, await files.homeRoot(), checked, gate);
+      final root = await files.homeRoot();
+      // A folder made under a shared home root is shared with it: no folder is made then, so
+      // that each try does not leave an empty one behind that can never be private.
+      if (await _isShared(root, gate)) {
+        return const LandingOutcome._notApplied(LandingOutcome.parentShared);
+      }
+      return _createAndCheck(batch, root, checked, gate);
     });
   }
 
@@ -276,6 +305,7 @@ final class LandingFolders {
     }
     final late = await gate.reason();
     if (late != null) return LandingOutcome._notApplied(late);
+    if (outcome.notApplied) return outcome;
     // The queue rechecks both conditions inside the write, because either may
     // have changed while the check was reading.
     final applied = outcome.isReady
@@ -347,6 +377,15 @@ final class LandingFolders {
     return const LandingOutcome._held('folder_unknown');
   }
 
+  // Whether [node] carries a share or a link; a read that fails throws, as in the check.
+  Future<bool> _isShared(String node, _Gate gate) async {
+    for (final count in [files.shareCount, files.linkCount]) {
+      await gate.pass();
+      if (await count(node) > 0) return true;
+    }
+    return false;
+  }
+
   // Every node from the home root to [id] must answer both share routes with
   // nothing. Anything that cannot be answered counts as unknown, ahead of a
   // found share: a share can be acknowledged, an unknown cannot.
@@ -387,9 +426,9 @@ final class LandingFolders {
       found = await _fingerprint(sharedNodes, gate);
     } on RemoteFailure catch (failure) {
       if (failure.kind == RemoteFailureKind.rateLimited) rethrow;
-      // Shared, but not to the last page of it: the person is told so, and never offered to
-      // acknowledge an audience that could not be read in full.
-      return const LandingOutcome._held('folder_shared');
+      // Shared, but the whole of it could not be read: nothing can be acknowledged, so this is
+      // an unknown that tries again, never a `folder_shared` with a partial hash.
+      return const LandingOutcome._held('folder_unknown');
     }
     final recorded = await queue.landingFolder(batch.householdId);
     if (recorded?.folderId == id && recorded?.audienceAck == found) {
@@ -416,7 +455,11 @@ final class LandingFolders {
       }
     }
     lines.sort();
-    return sha256.convert(utf8.encode(lines.join('\n'))).toString();
+    // The version names the fields of a line: a later change of them asks again instead of
+    // matching by accident.
+    return sha256
+        .convert(utf8.encode('audience-v1\n${lines.join('\n')}'))
+        .toString();
   }
 }
 

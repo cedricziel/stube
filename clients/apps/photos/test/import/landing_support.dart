@@ -23,6 +23,9 @@ final class FakeFiles implements LandingFiles {
   final Set<String> sharesForbidden = {};
   final Set<String> linksFail = {};
 
+  /// The audience is answered in the opposite order.
+  bool reverse = false;
+
   /// Folder ids whose full audience read fails (the counts answered).
   final Set<String> audienceFails = {};
 
@@ -138,10 +141,11 @@ final class FakeFiles implements LandingFiles {
     reads.add(folderId);
     await afterCall?.call('audience');
     if (audienceFails.contains(folderId)) throw const RemoteFailure();
-    return [
+    final entries = [
       for (var i = 0; i < (shares[folderId] ?? 0); i++) 'share:$i',
       for (var i = 0; i < (links[folderId] ?? 0); i++) 'link:$i',
     ];
+    return reverse ? entries.reversed.toList() : entries;
   }
 
   @override
