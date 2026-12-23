@@ -1580,7 +1580,13 @@ final class ForegroundImport {
       rows.where((r) => settledStates.contains(r.state)).length,
     );
     run.leftOut = max(run.leftOut, rows.where(isLeftOut).length);
-    run.onlyFilesWait = _onlyFilesWait(rows);
+    // A share held for its landing folder has a check of its own to run again, whatever its
+    // files wait for: its Resume looks at the folder recorded now.
+    final owner = await queue.batch(run.batchId);
+    final heldForFolder =
+        owner?.state == 'held' &&
+        ImportQueue.landingFolderHolds.contains(owner?.reason);
+    run.onlyFilesWait = !heldForFolder && _onlyFilesWait(rows);
     run.bytesTotal = rows.fold(0, (a, r) => a + r.size);
     for (final r in rows.where(_isUp)) {
       _raise(run, r.id, r.size);
