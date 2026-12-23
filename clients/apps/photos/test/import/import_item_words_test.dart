@@ -6,13 +6,17 @@ ImportItemReading read(
   String state, {
   String? reason,
   bool hasFile = false,
+  bool hasAsset = false,
   bool albumAdded = false,
   int size = 1000,
   int sent = 0,
+  String? notRunning,
 }) => ImportItemWords.of(
   state: state,
   reason: reason,
   hasFile: hasFile,
+  hasAsset: hasAsset,
+  notRunning: notRunning,
   albumAdded: albumAdded,
   size: size,
   sent: sent,
@@ -37,7 +41,8 @@ void main() {
     test('uploading_shows_the_percentage_of_the_bytes_the_engine_holds', () {
       expect(read('uploading', sent: 250).detail, '25%');
       expect(read('uploading').detail, '0%');
-      expect(read('uploading', sent: 5000).detail, '99%');
+      expect(read('uploading', sent: 416).detail, '42%', reason: 'rounds');
+      expect(read('uploading', sent: 5000).detail, '100%');
       expect(read('uploading', size: 0).detail, isNull);
       expect(read('uploading', sent: 250).status, 'Uploading');
     });
@@ -91,12 +96,33 @@ void main() {
     });
 
     test('a_file_the_library_already_had_is_left_out', () {
-      final r = read('done', reason: 'in_library');
+      final r = read('done', reason: 'in_library', hasAsset: true);
       expect(r.status, 'Already in your library');
       expect(r.detail, 'Left out; nothing was uploaded.');
+    });
+
+    test('a_file_the_library_had_never_says_it_was_uploaded_or_added_new', () {
+      // The album step of a share with an album: the reason is `in_library`, then none, then
+      // `not_added_to_album`; the item never has a Files entry, only its asset.
+      final waiting = read(
+        'adding_to_album',
+        reason: 'in_library',
+        hasAsset: true,
+      );
+      expect(waiting.status, 'Already in your library');
+      expect(waiting.detail, 'It goes into the album when it is ready.');
+      expect(waiting.waits, isTrue);
+      final added = read('done', hasAsset: true, albumAdded: true);
+      expect(added.status, 'Already in your library');
       expect(
-        read('done', reason: 'in_library', albumAdded: true).detail,
+        added.detail,
         'Left out; nothing was uploaded. It is in the album.',
+      );
+      final left = read('done', reason: 'not_added_to_album', hasAsset: true);
+      expect(left.status, 'Already in your library');
+      expect(
+        left.detail,
+        'Left out; nothing was uploaded. Not added to the album.',
       );
     });
 
@@ -164,6 +190,85 @@ void main() {
       expect(
         read('held', reason: 'unconfirmed').detail,
         'The server did not confirm the result.',
+      );
+    });
+  });
+
+  group('a reason only the person can mend is not a wait', () {
+    const states = [
+      'staged',
+      'hashing',
+      'waiting_network',
+      'uploading',
+      'linking',
+      'waiting_asset',
+      'adding_to_album',
+    ];
+
+    test('the_table_says_which_reasons_go_on_by_themselves', () {
+      for (final reason in [
+        'sign_in_required',
+        'access',
+        'insufficient_storage',
+        'insufficient_storage:household',
+        'album_refused',
+      ]) {
+        for (final s in states) {
+          final r = read(s, reason: reason, hasAsset: true);
+          expect(r.status, 'Needs you', reason: '$s $reason');
+          expect(r.needsPerson, isTrue, reason: '$s $reason');
+          expect(r.waits, isFalse, reason: '$s $reason');
+          expect(r.detail, ImportReasons.of(reason)!.words);
+        }
+      }
+    });
+
+    test('a_wait_the_engine_ends_by_itself_stays_a_wait', () {
+      for (final reason in ['network', 'server_busy', 'timed_out']) {
+        final r = read('uploading', reason: reason);
+        expect(r.status, 'Waiting', reason: reason);
+        expect(r.waits, isTrue, reason: reason);
+      }
+    });
+  });
+
+  group('a share that does not run', () {
+    test(
+      'a_file_on_its_way_waits_with_the_share_s_words_and_no_percentage',
+      () {
+        for (final s in [
+          'staged',
+          'hashing',
+          'uploading',
+          'linking',
+          'waiting_asset',
+          'adding_to_album',
+        ]) {
+          final r = read(
+            s,
+            sent: 250,
+            hasFile: true,
+            notRunning: 'Not running right now.',
+          );
+          expect(r.status, 'Waiting', reason: s);
+          expect(r.detail, 'Not running right now.', reason: s);
+          expect(r.waits, isFalse, reason: '$s: nothing goes on by itself');
+          expect(r.needsPerson, isFalse, reason: s);
+        }
+      },
+    );
+
+    test('what is over is still over', () {
+      const why = 'Sign in again to continue.';
+      expect(read('done', hasFile: true, notRunning: why).status, 'Added');
+      expect(read('cancelled', notRunning: why).status, 'Cancelled');
+      expect(
+        read('held', reason: 'unreadable', notRunning: why).status,
+        'Needs you',
+      );
+      expect(
+        read('skipped', reason: 'duplicate', notRunning: why).status,
+        'Left out',
       );
     });
   });

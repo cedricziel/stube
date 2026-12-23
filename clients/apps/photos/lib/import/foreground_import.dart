@@ -56,6 +56,7 @@ final class ImportProgress {
     this.bytesTotal = 0,
     this.pausedFor,
     this.goesOnByItself = false,
+    this.createdAt,
   });
 
   /// The batch the row is for.
@@ -93,6 +94,9 @@ final class ImportProgress {
   /// answers. False when nothing waits for it but the person (a refusal, another account, a
   /// shared folder, no room), and always false unless [phase] is [ImportPhase.paused].
   final bool goesOnByItself;
+
+  /// When the share was made, from the batch's own row; null when a reading is made without it.
+  final DateTime? createdAt;
 }
 
 /// How [ForegroundImport.submit] ended.
@@ -122,9 +126,10 @@ final class SubmitResult {
 }
 
 class _Run {
-  _Run(this.batchId, this.total) : settled = 0, leftOut = 0;
+  _Run(this.batchId, this.total, this.createdAt) : settled = 0, leftOut = 0;
 
   final String batchId;
+  final DateTime? createdAt;
   final ImportCancel token = ImportCancel();
   ImportPhase phase = ImportPhase.queued;
   int total;
@@ -317,6 +322,11 @@ final class ForegroundImport {
     for (final r in _runs.values) _reading(r),
   ];
 
+  /// When [batch] was made, from its own row.
+  static DateTime? batchTime(ImportBatchRow? batch) => batch == null
+      ? null
+      : DateTime.fromMillisecondsSinceEpoch(batch.createdAt);
+
   ImportProgress _reading(_Run run) => ImportProgress(
     batchId: run.batchId,
     phase: run.phase,
@@ -327,6 +337,7 @@ final class ForegroundImport {
     bytesTotal: run.bytesTotal,
     pausedFor: run.phase == ImportPhase.paused ? run.pausedFor : null,
     goesOnByItself: run.phase == ImportPhase.paused && run.goesOn,
+    createdAt: run.createdAt,
   );
 
   void _set(
@@ -636,12 +647,13 @@ final class ForegroundImport {
     }
     if (_signedOut) return Submission.refused;
     final total = (await queue.items(batchId)).length;
+    final createdAt = batchTime(await queue.batch(batchId));
     await beforeJoin?.call(batchId);
     // Another call may have taken the batch while the items were read, and the
     // session may have ended: look at both now, with no await from here to the
     // run's entry in [_runs].
     if (!_bound) return Submission.refused;
-    if (!_runs.containsKey(batchId)) _enqueue(batchId, total);
+    if (!_runs.containsKey(batchId)) _enqueue(batchId, total, createdAt);
     return Submission.queued;
   }
 
@@ -710,7 +722,7 @@ final class ForegroundImport {
       }
       // No await from here to the run's entry in [_runs].
       final joined = _runs[batch.id];
-      if (joined == null) _enqueue(batch.id, items.length);
+      if (joined == null) _enqueue(batch.id, items.length, batchTime(batch));
       if (joined == null || _active(joined)) out[batch.id] = Submission.queued;
     }
     return out;
@@ -747,8 +759,8 @@ final class ForegroundImport {
     _start();
   }
 
-  void _enqueue(String batchId, int total) {
-    final run = _runs[batchId] = _Run(batchId, total);
+  void _enqueue(String batchId, int total, DateTime? createdAt) {
+    final run = _runs[batchId] = _Run(batchId, total, createdAt);
     _events.add(_reading(run));
     _waiting.add(run);
     _start();

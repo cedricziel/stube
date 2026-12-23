@@ -67,6 +67,7 @@ ImportProgress at(
   int bytesTotal = 0,
   String? pausedFor,
   String batch = 'b1',
+  DateTime? createdAt,
 }) => ImportProgress(
   batchId: batch,
   phase: phase,
@@ -76,6 +77,7 @@ ImportProgress at(
   bytesDone: bytesDone,
   bytesTotal: bytesTotal,
   pausedFor: pausedFor,
+  createdAt: createdAt,
 );
 
 final cancel = find.byKey(const ValueKey('import-cancel'));

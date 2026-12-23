@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import '../when_words.dart';
 import 'foreground_import.dart';
 import 'import_item_list.dart';
 import 'import_item_words.dart';
@@ -110,8 +111,12 @@ class ImportProgressRow extends StatefulWidget {
   const ImportProgressRow({
     required this.source,
     required this.batchId,
+    this.now = DateTime.now,
     super.key,
   });
+
+  /// The time now, for the time of the share; a test sets it.
+  final DateTime Function() now;
 
   /// The engine, as the row sees it.
   final ImportRowSource source;
@@ -254,6 +259,15 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
               detail: detail,
             ),
           ),
+          if (p.createdAt != null)
+            Padding(
+              padding: EdgeInsets.symmetric(horizontal: tokens?.space4 ?? 0),
+              child: Text(
+                'Shared ${whenWords(context, p.createdAt!, widget.now())}',
+                key: const ValueKey('import-time'),
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
           if (_cancelFailed && !over)
             Semantics(
               liveRegion: true,

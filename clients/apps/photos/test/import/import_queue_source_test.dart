@@ -877,6 +877,113 @@ void main() {
     }, timeout: _limit);
   });
 
+  group('the files of a share and the fence of the file', () {
+    test('a sign-out through another handle hands out no file name', () async {
+      final h = await boot(name: 'fence.db');
+      configure(h, [40]);
+      h.server.loseResponse = (r) => r.method == 'PATCH';
+      await h.engine.submit(await h.stage());
+      await h.engine.whenIdle();
+      final source = sourceOf(h);
+      final seen = listen(source);
+      await until(() => seen.lists.isNotEmpty);
+      final rows = source.rows as ImportItemSource;
+      final other = await ImportQueue.open(
+        NativeDatabase(File('${dir.path}/fence.db')),
+        h.rig.queue.scope,
+      );
+      addTearDown(() => other.database.close());
+      await other.database.customStatement(
+        'UPDATE import_scope SET signing_out = 1',
+      );
+
+      await expectLater(rows.items('b1'), throwsA(isA<ImportAccountClosing>()));
+      await until(() => seen.errors.isNotEmpty);
+      expect(seen.errors.whereType<ImportAccountClosing>(), hasLength(1));
+    }, timeout: _limit);
+
+    test(
+      'a sign-out while the files are read hands out none of them',
+      () async {
+        final spy = Spy();
+        final h = await boot(spy: spy, name: 'fence2.db');
+        configure(h, [40]);
+        h.server.loseResponse = (r) => r.method == 'PATCH';
+        await h.engine.submit(await h.stage());
+        await h.engine.whenIdle();
+        final source = sourceOf(h);
+        final seen = listen(source);
+        await until(() => seen.lists.isNotEmpty);
+        final rows = source.rows as ImportItemSource;
+        final other = await ImportQueue.open(
+          NativeDatabase(File('${dir.path}/fence2.db')),
+          h.rig.queue.scope,
+        );
+        addTearDown(() => other.database.close());
+        spy.armItems();
+
+        final read = rows.items('b1');
+        await spy.itemHit.future;
+        await other.database.customStatement(
+          'UPDATE import_scope SET signing_out = 1',
+        );
+        spy.releaseItems();
+
+        await expectLater(read, throwsA(isA<ImportAccountClosing>()));
+      },
+      timeout: _limit,
+    );
+
+    test(
+      'every reading carries the time of its share, from the batch row',
+      () async {
+        final a = await boot();
+        await adopt(a, [40]);
+        a.bridge.items = 1;
+        a.bridge.declared[0] = 41;
+        a.bridge.active = NativeShare(shareId: 2, itemCount: 1);
+        await a.engine.submit(await a.stage());
+        await a.engine.whenIdle();
+        final made = DateTime.fromMillisecondsSinceEpoch(
+          (await a.rig.queue.batch('b2'))!.createdAt,
+        );
+        expect(a.engine.current('b2')!.createdAt, made);
+        await a.crash();
+
+        final b = await boot(restartOf: a);
+        final source = sourceOf(b);
+        final seen = listen(source);
+        await until(() => seen.lists.isNotEmpty);
+
+        expect(source.rows.current('b1')!.createdAt, isNotNull);
+        expect(
+          source.rows.current('b2')!.createdAt,
+          made,
+          reason: 'the same time from the file alone',
+        );
+      },
+      timeout: _limit,
+    );
+
+    test('a share of an earlier process waits with its own words and no '
+        'percentage', () async {
+      final a = await boot();
+      await adopt(a, [40]);
+      await a.crash();
+      final b = await boot(restartOf: a);
+      final source = sourceOf(b);
+      final seen = listen(source);
+      await until(() => seen.lists.isNotEmpty);
+
+      final lines = await (source.rows as ImportItemSource).items('b1');
+
+      expect(lines, hasLength(1));
+      expect(lines.single.reading.status, 'Waiting');
+      expect(lines.single.reading.detail, 'Not running right now.');
+      expect(lines.single.reading.waits, isFalse);
+    }, timeout: _limit);
+  });
+
   group('what cannot be read is reported, not swallowed', () {
     test(
       'a failed first read is an error on the stream and a retry reads',
