@@ -25,7 +25,11 @@ import 'package:photos/import/import_session.dart';
 import 'package:photos/import/share_eligibility.dart'
     show EligibleAccount, Staged;
 import 'package:photos/import/share_flow.dart'
-    show copiesStayWords, shareFailureWords;
+    show
+        copiesStayWords,
+        openOrSignInWords,
+        shareFailureWords,
+        signInFirstWords;
 import 'package:photos/import/share_import_setup.dart';
 import 'package:photos/import/share_intake.dart';
 import 'package:photos/import/staging_area.dart' show StagingBounds;
@@ -57,14 +61,21 @@ final class _Net extends http.BaseClient {
 }
 
 class _Sessions extends AccountSessions {
-  _Sessions(Directory base, SecretStore secrets, this.sessions)
-    : super(
-        base: base,
-        secrets: secrets,
-        hooks: const AccountSignOutHooks.none(),
-      );
+  _Sessions(
+    Directory base,
+    SecretStore secrets,
+    this.sessions, [
+    this.signedOut = const [],
+  ]) : super(
+         base: base,
+         secrets: secrets,
+         hooks: const AccountSignOutHooks.none(),
+       );
 
   final List<AccountSession> sessions;
+
+  /// Accounts whose sign-in is over: the app shows their sign-in and offers [sessions] to open.
+  final List<AccountRecord> signedOut;
 
   /// While set, the restore of the accounts waits for it (a cold start that is still opening).
   Completer<void>? restoreGate;
@@ -72,7 +83,7 @@ class _Sessions extends AccountSessions {
   @override
   Future<RestoreResult> restore(List<Server> servers) async {
     await restoreGate?.future;
-    return RestoreResult(sessions: sessions);
+    return RestoreResult(sessions: sessions, signedOut: signedOut);
   }
 
   @override
@@ -106,6 +117,7 @@ void main() {
   var bindingGone = false;
   var stampThrowsOnce = false;
   var noAccounts = false;
+  var alexSignedOut = false;
   Completer<void>? restoreGate;
   Completer<void>? holdOpen;
   var opening = false;
@@ -178,9 +190,16 @@ void main() {
     httpClient: _Net(wire),
     openStorage: phone.open,
     secrets: phone.secrets,
-    createSessions: (base) =>
-        _Sessions(base, phone.secrets, noAccounts ? const [] : [alex, bea])
-          ..restoreGate = restoreGate,
+    createSessions: (base) => _Sessions(
+      base,
+      phone.secrets,
+      noAccounts
+          ? const []
+          : alexSignedOut
+          ? [bea]
+          : [alex, bea],
+      alexSignedOut ? [alex.record] : const [],
+    )..restoreGate = restoreGate,
     libraryContentBuilder: (s) => ListView(
       key: const ValueKey<String>('photos-library-scroll'),
       children: [Text('Library for ${s.record.name}')],
@@ -271,6 +290,7 @@ void main() {
     bindingGone = false;
     stampThrowsOnce = false;
     noAccounts = false;
+    alexSignedOut = false;
     restoreGate = null;
     holdOpen = null;
     opening = false;
@@ -1656,28 +1676,200 @@ void main() {
       },
     );
 
-    testWidgets('leaves the share held when the restore ends with no account', (
-      tester,
-    ) async {
+    const signInFirst = signInFirstWords;
+
+    testWidgets(
+      'a share made while a signed-in account can be opened says to open it or sign in, and the sheet comes when it opens',
+      (tester) async {
+        await arrange(tester);
+        alexSignedOut = true;
+        bridge
+          ..items = 2
+          ..active = const NativeShare(shareId: 1, itemCount: 2);
+        await mount(tester, armed: setup());
+        await until(
+          tester,
+          () => find.text(openOrSignInWords).evaluate().isNotEmpty,
+          'the words that say to open an account or sign in',
+        );
+        expect(find.text(signInFirst), findsNothing);
+        expect(find.textContaining('Open Bea'), findsOneWidget);
+        expect(confirm, findsNothing);
+
+        await tester.tap(find.textContaining('Open Bea'));
+        await until(
+          tester,
+          () => confirm.evaluate().isNotEmpty,
+          'the sheet once an account opens',
+        );
+
+        expect(
+          find.text(openOrSignInWords),
+          findsNothing,
+          reason: 'the notice goes when an account opens',
+        );
+        expect(queues.single.scope, scopeOf(bea));
+      },
+    );
+
+    testWidgets(
+      'a share made while signed out says to sign in first, once, and leaves it held',
+      (tester) async {
+        await arrange(tester);
+        noAccounts = true;
+        bridge
+          ..items = 2
+          ..active = const NativeShare(shareId: 1, itemCount: 2);
+        await mount(tester, armed: setup());
+        await until(
+          tester,
+          () => find.text(signInFirst).evaluate().isNotEmpty,
+          'the words that say to sign in first',
+        );
+        bridge.controller.add(ShareArrived(bridge.active!));
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await elapse(tester);
+        await elapse(tester);
+
+        expect(
+          find.text(signInFirst),
+          findsOneWidget,
+          reason: 'once per share',
+        );
+        expect(
+          bridge.log,
+          everyElement('activeShare'),
+          reason: 'only asked what is held',
+        );
+        expect(bridge.active, isNotNull, reason: 'held for the sign-in');
+        expect(wire.log, isEmpty);
+        expect(queueOf(alex).existsSync(), isFalse);
+        expect(queueOf(bea).existsSync(), isFalse);
+        expect(queues, isEmpty);
+      },
+    );
+
+    // A signed-out screen that offers Bea, a share held, and the sign-in notice shown for it.
+    Future<void> signedOutWithBea(WidgetTester tester) async {
       await arrange(tester);
-      noAccounts = true;
+      alexSignedOut = true;
       bridge
         ..items = 2
         ..active = const NativeShare(shareId: 1, itemCount: 2);
       await mount(tester, armed: setup());
-      await elapse(tester);
-      await elapse(tester);
-      bridge.controller.add(ShareArrived(bridge.active!));
-      await elapse(tester);
+      await until(
+        tester,
+        () => find.text(openOrSignInWords).evaluate().isNotEmpty,
+        'the words that say to open an account or sign in',
+      );
+    }
 
-      expect(asks(), 0);
-      expect(bridge.log, isEmpty);
-      expect(bridge.active, isNotNull);
-      expect(wire.log, isEmpty);
-      expect(queueOf(alex).existsSync(), isFalse);
-      expect(queueOf(bea).existsSync(), isFalse);
-      expect(queues, isEmpty);
-    });
+    ScaffoldMessengerState messenger(WidgetTester tester) =>
+        ScaffoldMessenger.of(tester.element(find.byType(Scaffold).first));
+
+    testWidgets(
+      'an account that opens after the notice timed out neither throws nor hides another notice',
+      (tester) async {
+        await signedOutWithBea(tester);
+        // The browser sign-in takes longer than the notice stays up, and something else is said.
+        await tester.pump(const Duration(seconds: 6));
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.text(openOrSignInWords), findsNothing);
+        messenger(tester).showSnackBar(
+          const SnackBar(
+            content: Text('Another notice'),
+            duration: Duration(minutes: 1),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.text('Another notice'), findsOneWidget);
+
+        await tester.tap(find.textContaining('Open Bea'));
+        await until(
+          tester,
+          () => confirm.evaluate().isNotEmpty,
+          'the sheet once the account opens',
+        );
+
+        expect(tester.takeException(), isNull);
+        expect(find.text('Another notice'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'a notice queued behind another one is dropped when an account opens, and the other stays',
+      (tester) async {
+        await arrange(tester);
+        alexSignedOut = true;
+        bridge
+          ..items = 2
+          ..active = null;
+        await mount(tester, armed: setup());
+        await until(
+          tester,
+          () => find.textContaining('Open Bea').evaluate().isNotEmpty,
+          'the page that offers Bea',
+        );
+        messenger(tester).showSnackBar(
+          const SnackBar(
+            content: Text('Another notice'),
+            duration: Duration(minutes: 1),
+          ),
+        );
+        await tester.pump();
+        // The share arrives while that notice is up: ours waits behind it.
+        bridge.active = const NativeShare(shareId: 1, itemCount: 2);
+        bridge.controller.add(ShareArrived(bridge.active!));
+        await elapse(tester);
+        expect(find.text('Another notice'), findsOneWidget);
+        expect(find.text(openOrSignInWords), findsNothing);
+
+        await tester.tap(find.textContaining('Open Bea'));
+        await until(
+          tester,
+          () => confirm.evaluate().isNotEmpty,
+          'the sheet once the account opens',
+        );
+        expect(
+          find.text('Another notice'),
+          findsOneWidget,
+          reason: 'not ours to close',
+        );
+        messenger(tester).hideCurrentSnackBar();
+        for (var i = 0; i < 20; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+
+        expect(tester.takeException(), isNull);
+        expect(
+          find.text(openOrSignInWords),
+          findsNothing,
+          reason: 'it never shows once an account has opened',
+        );
+      },
+    );
+
+    testWidgets(
+      'a share made while the accounts are still being restored says nothing',
+      (tester) async {
+        await arrange(tester);
+        restoreGate = Completer<void>();
+        bridge
+          ..items = 2
+          ..active = const NativeShare(shareId: 1, itemCount: 2);
+        await mount(tester, armed: setup());
+        bridge.controller.add(ShareArrived(bridge.active!));
+        await elapse(tester);
+        await elapse(tester);
+
+        expect(find.text(signInFirst), findsNothing);
+        expect(bridge.log, isEmpty);
+        restoreGate!.complete();
+      },
+    );
 
     testWidgets(
       'takes up what the person confirmed before the app stopped, once, with no new share',
