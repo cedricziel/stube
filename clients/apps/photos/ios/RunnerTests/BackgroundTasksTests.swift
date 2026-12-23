@@ -1,0 +1,304 @@
+import BackgroundTasks
+import Foundation
+import Testing
+
+@testable import Runner
+
+private final class FakeTask: BackgroundTaskHandle {
+  let identifier: String
+  var expirationHandler: (() -> Void)?
+  private(set) var completions: [Bool] = []
+  init(_ identifier: String) { self.identifier = identifier }
+  func setTaskCompleted(success: Bool) { completions.append(success) }
+}
+
+private final class FakeScheduler: BackgroundTaskScheduling {
+  private(set) var submitted: [BGTaskRequest] = []
+  private(set) var cancelled: [String] = []
+  var failure: Error?
+  func submit(_ request: BGTaskRequest) throws {
+    if let failure { throw failure }
+    submitted.append(request)
+  }
+  func cancel(identifier: String) { cancelled.append(identifier) }
+}
+
+private final class Calls {
+  var sent: [(String, [String: Any])] = []
+  var engines = 0
+  var idle = 0
+  private var deferred: [(delay: TimeInterval, work: () -> Void)] = []
+
+  func put(off delay: TimeInterval, _ work: @escaping () -> Void) { deferred.append((delay, work)) }
+
+  /// Runs what was put off to the next turn of the main queue (no delay) or past the grace (the rest).
+  func runNextTurn() { run { $0 == 0 } }
+  func runAfterGrace() { run { $0 > 0 } }
+
+  private func run(_ which: (TimeInterval) -> Bool) {
+    let due = deferred.filter { which($0.delay) }
+    deferred = deferred.filter { !which($0.delay) }
+    due.forEach { $0.work() }
+  }
+
+  func launches() -> [Int] {
+    sent.filter { $0.0 == "launch" }.compactMap { $0.1["launch"] as? Int }
+  }
+}
+
+struct BackgroundTasksTests {
+  private func center(
+    _ scheduler: FakeScheduler = FakeScheduler(), calls: Calls = Calls(), now: Date = Date(timeIntervalSince1970: 1000)
+  ) -> (BackgroundTaskCenter, Calls) {
+    let center = BackgroundTaskCenter(
+      scheduler: scheduler, graceSeconds: 5, now: { now },
+      after: { delay, work in calls.put(off: delay, work) },
+      onMain: { $0() })
+    center.needsEngine = { calls.engines += 1 }
+    center.onIdle = { calls.idle += 1 }
+    return (center, calls)
+  }
+
+  private func listen(_ center: BackgroundTaskCenter, _ calls: Calls) {
+    center.sink = { method, arguments in calls.sent.append((method, arguments)) }
+    center.dartIsReady()
+  }
+
+  // MARK: the Info.plist
+
+  @Test func infoPlistDeclaresOnlyFetchAndProcessing() {
+    let info = Bundle.main.infoDictionary ?? [:]
+    #expect(Set(info["UIBackgroundModes"] as? [String] ?? []) == ["fetch", "processing"])
+    #expect((info["UIBackgroundModes"] as? [String])?.count == 2)
+    #expect(
+      Set(info["BGTaskSchedulerPermittedIdentifiers"] as? [String] ?? [])
+        == ["dev.stube.photos.refresh", "dev.stube.photos.backup"])
+  }
+
+  // MARK: the requests
+
+  @Test func theRefreshWaitsAnHourAndTheBackupNeedsTheNetwork() {
+    let now = Date(timeIntervalSince1970: 5000)
+    let refresh = BackgroundTaskPlan.refresh(now: now)
+    #expect(refresh.identifier == "dev.stube.photos.refresh")
+    #expect(refresh.earliestBeginDate == now.addingTimeInterval(3600))
+
+    let onPower = BackgroundTaskPlan.backup(requiresExternalPower: true)
+    #expect(onPower.identifier == "dev.stube.photos.backup")
+    #expect(onPower.requiresNetworkConnectivity)
+    #expect(onPower.requiresExternalPower)
+    #expect(!BackgroundTaskPlan.backup(requiresExternalPower: false).requiresExternalPower)
+  }
+
+  @Test func schedulingReplacesTheTwoRequestsAndNeverThrows() {
+    let scheduler = FakeScheduler()
+    let (center, _) = center(scheduler, now: Date(timeIntervalSince1970: 1000))
+    center.schedule(requiresExternalPower: true)
+    #expect(scheduler.cancelled == BackgroundTaskIdentifiers.all)
+    #expect(scheduler.submitted.map(\.identifier) == BackgroundTaskIdentifiers.all)
+    #expect((scheduler.submitted[1] as? BGProcessingTaskRequest)?.requiresExternalPower == true)
+
+    scheduler.failure = NSError(domain: "BGTaskSchedulerErrorDomain", code: 3)  // refresh is off
+    center.schedule(requiresExternalPower: false)
+    center.cancelScheduled()
+    #expect(scheduler.cancelled.count == 6)
+  }
+
+  @Test func turningItOffCancelsExactlyOurTwoIdentifiersAndNoOtherTask() {
+    let scheduler = FakeScheduler()
+    let (center, _) = center(scheduler)
+    center.cancelScheduled()
+    #expect(
+      scheduler.cancelled == ["dev.stube.photos.refresh", "dev.stube.photos.backup"],
+      "slice D's own task is never in this list")
+  }
+
+  // MARK: a task and Dart
+
+  @Test func aTaskWaitsForDartAndIsDeliveredOnceItIsReady() {
+    let (center, calls) = center()
+    let task = FakeTask("dev.stube.photos.backup")
+    center.handle(task)
+    #expect(calls.engines == 1, "no Dart side yet: an engine is asked for")
+    #expect(calls.sent.isEmpty)
+
+    listen(center, calls)
+    #expect(calls.sent.count == 1)
+    #expect(calls.sent.first?.0 == "launch")
+    #expect(calls.sent.first?.1["identifier"] as? String == "dev.stube.photos.backup")
+    #expect(calls.sent.first?.1["launch"] as? Int != nil)
+
+    center.dartIsReady()
+    #expect(calls.sent.count == 1, "a task is delivered once")
+  }
+
+  @Test func aTaskThatComesWhileDartListensIsSentAtOnce() {
+    let (center, calls) = center()
+    listen(center, calls)
+    center.handle(FakeTask("dev.stube.photos.refresh"))
+    #expect(calls.engines == 0)
+    #expect(calls.sent.map(\.0) == ["launch"])
+  }
+
+  @Test func finishedCompletesTheTaskAndTheHostIsToldOnALaterTurn() {
+    let (center, calls) = center()
+    listen(center, calls)
+    let task = FakeTask("dev.stube.photos.backup")
+    center.handle(task)
+    let launch = calls.launches()[0]
+
+    center.finished(identifier: "dev.stube.photos.backup", launch: launch, success: true)
+    #expect(task.completions == [true])
+    #expect(calls.idle == 0, "not inside the call that finished the task")
+
+    calls.runNextTurn()
+    #expect(calls.idle == 1)
+
+    center.finished(identifier: "dev.stube.photos.backup", launch: launch, success: false)
+    calls.runNextTurn()
+    #expect(task.completions == [true], "a second answer does nothing")
+    #expect(calls.idle == 1)
+  }
+
+  @Test func theEngineIsKeptWhenAnotherTaskCameInBeforeTheLaterTurn() {
+    let (center, calls) = center()
+    listen(center, calls)
+    center.handle(FakeTask("dev.stube.photos.backup"))
+    center.finished(
+      identifier: "dev.stube.photos.backup", launch: calls.launches()[0], success: true)
+    center.handle(FakeTask("dev.stube.photos.refresh"))
+
+    calls.runNextTurn()
+    #expect(calls.idle == 0, "a task is still running")
+  }
+
+  @Test func theSystemsExpiryTellsDartAndCompletesTheTaskAsFailedAfterTheGrace() {
+    let (center, calls) = center()
+    listen(center, calls)
+    let task = FakeTask("dev.stube.photos.backup")
+    center.handle(task)
+
+    task.expirationHandler?()
+    #expect(calls.sent.map(\.0) == ["launch", "expire"])
+    #expect(
+      calls.sent[1].1["launch"] as? Int == calls.launches()[0], "the expiry names the run it is for")
+    #expect(task.completions.isEmpty, "Dart gets the grace to stop")
+
+    calls.runAfterGrace()
+    #expect(task.completions == [false])
+    calls.runNextTurn()
+    #expect(calls.idle == 1)
+  }
+
+  @Test func aTaskDartFinishedInTimeIsNotFailedByTheGraceAfterwards() {
+    let (center, calls) = center()
+    listen(center, calls)
+    let task = FakeTask("dev.stube.photos.backup")
+    center.handle(task)
+    task.expirationHandler?()
+    center.finished(
+      identifier: "dev.stube.photos.backup", launch: calls.launches()[0], success: false)
+
+    calls.runAfterGrace()
+    #expect(task.completions == [false], "completed once")
+  }
+
+  // MARK: a second start of the same identifier
+
+  @Test func aNewTaskOfTheSameIdentifierEndsTheOldRunAndTellsDartToStopIt() {
+    let (center, calls) = center()
+    listen(center, calls)
+    let first = FakeTask("dev.stube.photos.backup")
+    let second = FakeTask("dev.stube.photos.backup")
+    center.handle(first)
+    center.handle(second)
+
+    let launches = calls.launches()
+    #expect(launches.count == 2)
+    #expect(launches[0] != launches[1])
+    #expect(first.completions == [false])
+    #expect(
+      calls.sent.map(\.0) == ["launch", "expire", "launch"],
+      "the older run is expired before the newer one starts")
+    #expect(calls.sent[1].1["launch"] as? Int == launches[0])
+  }
+
+  @Test func aLateAnswerOfTheOlderRunDoesNotCompleteTheNewTask() {
+    let (center, calls) = center()
+    listen(center, calls)
+    let first = FakeTask("dev.stube.photos.backup")
+    let second = FakeTask("dev.stube.photos.backup")
+    center.handle(first)
+    center.handle(second)
+    let launches = calls.launches()
+
+    center.finished(identifier: "dev.stube.photos.backup", launch: launches[0], success: true)
+    #expect(second.completions.isEmpty, "that answer belongs to the first run")
+    #expect(first.completions == [false])
+
+    center.finished(identifier: "dev.stube.photos.backup", launch: launches[1], success: true)
+    #expect(second.completions == [true])
+  }
+
+  @Test func aRunThatWasStillWaitingForDartIsDroppedWhenANewerOneReplacesIt() {
+    let (center, calls) = center()
+    let first = FakeTask("dev.stube.photos.backup")
+    let second = FakeTask("dev.stube.photos.backup")
+    center.handle(first)
+    center.handle(second)
+    listen(center, calls)
+
+    #expect(calls.launches().count == 1, "Dart only hears about the newer run")
+    #expect(first.completions == [false])
+  }
+
+  @Test func theOlderTasksOwnExpiryDoesNothingOnceItWasReplaced() {
+    let (center, calls) = center()
+    listen(center, calls)
+    let first = FakeTask("dev.stube.photos.backup")
+    center.handle(first)
+    center.handle(FakeTask("dev.stube.photos.backup"))
+    let sentBefore = calls.sent.count
+
+    first.expirationHandler?()
+    #expect(calls.sent.count == sentBefore)
+  }
+
+  @Test func whenDartIsGoneTheNextTaskAsksForAnotherEngine() {
+    let (center, calls) = center()
+    listen(center, calls)
+    center.dartIsGone()
+    center.handle(FakeTask("dev.stube.photos.refresh"))
+    #expect(calls.engines == 1)
+    #expect(calls.sent.isEmpty)
+  }
+
+  @Test func whenNoEngineCanStartTheWaitingTasksAreHandedBackAsFailed() {
+    let (center, calls) = center()
+    let task = FakeTask("dev.stube.photos.backup")
+    center.handle(task)
+    center.engineFailed()
+
+    #expect(task.completions == [false])
+    calls.runNextTurn()
+    #expect(calls.idle == 1)
+    listen(center, calls)
+    #expect(calls.sent.isEmpty, "a task that was given up is not delivered later")
+  }
+
+  // MARK: threads
+
+  @Test func theSystemsExpiryHandlerIsMovedToTheMainThreadBeforeItTouchesTheCenter() async {
+    let center = BackgroundTaskCenter(scheduler: FakeScheduler(), graceSeconds: 600)
+    let task = FakeTask("dev.stube.photos.backup")
+    let onMainThread = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+      center.sink = { method, _ in
+        if method == "expire" { continuation.resume(returning: Thread.isMainThread) }
+      }
+      center.dartIsReady()
+      center.handle(task)
+      DispatchQueue.global().async { task.expirationHandler?() }
+    }
+    #expect(onMainThread)
+  }
+}
