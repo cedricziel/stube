@@ -277,7 +277,13 @@ void main() {
 
     tearDown(() => phone.dispose());
 
-    Future<void> launch(WidgetTester tester, _FakeSharedText source) async {
+    /// Starts the app. With [signedIn] the account is seeded and the test waits for the shell
+    /// and fails loudly if it never comes, so a slow machine cannot reach an assertion early.
+    Future<void> launch(
+      WidgetTester tester,
+      _FakeSharedText source, {
+      bool signedIn = false,
+    }) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -293,7 +299,15 @@ void main() {
           themeMode: ThemeMode.light,
         ),
       );
-      await settle(tester);
+      if (signedIn) {
+        await settleOrFail(
+          tester,
+          done: () => find.byType(NavigationBar).evaluate().isNotEmpty,
+          what: 'the signed-in shell',
+        );
+      } else {
+        await settle(tester);
+      }
     }
 
     final reviewed = find.textContaining("Files isn't available here");
@@ -304,7 +318,7 @@ void main() {
       platform(TargetPlatform.android);
       await real(tester, phone.seed);
 
-      await launch(tester, _FakeSharedText(_wrapped));
+      await launch(tester, _FakeSharedText(_wrapped), signedIn: true);
 
       expect(reviewed, findsOneWidget, reason: 'cold start reaches the review');
     });
@@ -315,7 +329,7 @@ void main() {
       platform(TargetPlatform.android);
       await real(tester, phone.seed);
       final source = _FakeSharedText();
-      await launch(tester, source);
+      await launch(tester, source, signedIn: true);
       expect(reviewed, findsNothing);
 
       source.deliver(_wrapped);
@@ -330,7 +344,7 @@ void main() {
       platform(TargetPlatform.android);
       await real(tester, phone.seed);
       final source = _FakeSharedText();
-      await launch(tester, source);
+      await launch(tester, source, signedIn: true);
 
       for (final bad in [
         'dev.stube.general://evil/open?url=${Uri.encodeComponent(_folder)}',
@@ -383,7 +397,7 @@ void main() {
       await real(tester, phone.seed);
       final source = _FakeSharedText(_folder);
 
-      await launch(tester, source);
+      await launch(tester, source, signedIn: true);
 
       expect(reviewed, findsOneWidget);
     });
