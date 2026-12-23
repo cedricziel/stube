@@ -74,7 +74,15 @@ final class LoopbackServer {
           var text = "HTTP/1.1 \(reply.status) X\r\nContent-Length: 0\r\nConnection: close\r\n"
           for (key, value) in reply.headers { text += "\(key): \(value)\r\n" }
           text += "\r\n"
-          connection.send(content: Data(text.utf8), completion: .contentProcessed { _ in connection.cancel() })
+          connection.send(
+            content: Data(text.utf8),
+            completion: .contentProcessed { _ in
+              // A server that closes with the rest of the body unread makes the system reset the
+              // connection, which can throw the answer away before the client has read it (the task
+              // then retries for as long as the system likes). Read and drop what is left, as a
+              // server does that closes properly, and close when the client has finished or gave up.
+              if self.early { self.drain(connection, until: Date().addingTimeInterval(5)) } else { connection.cancel() }
+            })
         } else if done || error != nil {
           connection.cancel()
         } else {
@@ -83,6 +91,16 @@ final class LoopbackServer {
       }
     }
     read()
+  }
+
+  private func drain(_ connection: NWConnection, until deadline: Date) {
+    connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { [weak self] _, _, done, error in
+      if done || error != nil || Date() >= deadline {
+        connection.cancel()
+      } else {
+        self?.drain(connection, until: deadline)
+      }
+    }
   }
 
   /// The request in [buffer] once its headers and the whole body are there.

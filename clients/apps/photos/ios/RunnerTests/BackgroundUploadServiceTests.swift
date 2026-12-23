@@ -444,6 +444,26 @@ struct BackgroundUploadServiceTests {
     #expect(!FileManager.default.fileExists(atPath: file.path))
   }
 
+  // MARK: what Dart reads
+
+  @Test func aChunkIsListedWithItsAddressAndWhenItsResultCame() throws {
+    let service = BackgroundUploadService(root: root())
+    let id = account()
+    defer { service.purge(account: id) }
+    let made = try recorded(service, name(id))
+    let finished = Date(timeIntervalSince1970: 1_700_000_000.5)
+    let state = BackgroundChunkState(
+      session: name(id).identifier, chunk: made, running: false,
+      result: BackgroundResult(
+        id: made.id, itemKey: made.itemKey, outcome: .retryLater(status: 503, retryAfter: 30),
+        finishedAt: finished))
+
+    let wire = state.wire
+
+    #expect(wire["url"] as? String == made.url.absoluteString)
+    #expect(wire["finishedAt"] as? Int64 == 1_700_000_000_500)
+  }
+
   // MARK: threads and the wake
 
   @Test func theChannelAnswersALaterResultOnTheMainThread() async throws {
@@ -469,6 +489,20 @@ struct BackgroundUploadServiceTests {
     await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
       target.backgroundCompletion = { continuation.resume() }
     }
+  }
+
+  @Test func eventsNobodyWaitedForDoNotCountForTheNextChunk() async throws {
+    let service = BackgroundUploadService(root: root())
+    let id = account()
+    defer { service.purge(account: id) }
+    let target = try service.uploader(name(id))
+    target.eventsDelivered()  // a delivery with no handler to take it
+    try service.submit(name(id), chunk: chunk(service, name(id)), authorization: "Bearer t")
+
+    var called = false
+    target.backgroundCompletion = { called = true }
+    try await Task.sleep(nanoseconds: 200_000_000)
+    #expect(!called, "the new chunk has not delivered its events yet")
   }
 
   @Test func aSessionIsNotMadeAgainBeforeTheOldOneHasSaidItIsInvalid() async throws {
