@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -36,6 +37,41 @@ void main() {
       await _refresh(tester, server, session);
 
       expect(_top(tester, before.id), closeTo(before.top, 1));
+    },
+  );
+
+  testWidgets(
+    'photos_library_refresh_keeps_the_photo_in_view_when_only_a_thin_strip_of_the_row_above_shows',
+    (tester) async {
+      final server = _Server();
+      final session = await librarySession(tester, locks);
+      await _open(tester, server, session);
+      final before = await _scrollToThinStrip(tester);
+
+      server.addRowInNewerDay();
+      await _refresh(tester, server, session);
+
+      expect(_top(tester, before.id), closeTo(before.top, 1));
+    },
+  );
+
+  testWidgets(
+    'photos_library_refresh_keeps_the_photo_in_view_when_only_a_thin_strip_of_a_row_in_the_same_day_shows',
+    (tester) async {
+      final server = _Server();
+      final session = await librarySession(tester, locks);
+      await _open(tester, server, session);
+      final first = await _scrollIntoOlderDay(tester);
+      final position = tester.state<ScrollableState>(_scrollable).position;
+      position.jumpTo(position.pixels + first.top - 40);
+      await tester.pump();
+      await tester.pump();
+      final before = _topOf(tester, first.id);
+
+      server.addRowInNewerDay();
+      await _refresh(tester, server, session);
+
+      expect(_top(tester, first.id), closeTo(before, 1));
     },
   );
 
@@ -182,6 +218,40 @@ Future<({String id, double top})> _scrollIntoOlderDay(
   final first = tiles.first.item.id;
   return (id: first, top: _topOf(tester, first));
 }
+
+/// Scrolls until only [strip] pixels of the newer day's last row still show at the top of the
+/// screen, and returns the first tile below it that is fully in view, with where it sits.
+Future<({String id, double top})> _scrollToThinStrip(
+  WidgetTester tester, {
+  double strip = 40,
+}) async {
+  final newer = {for (var i = 0; i < 6; i++) _id(1000 + i)};
+  final lastRowBottom = tester
+      .widgetList<StubeMediaTile>(find.byType(StubeMediaTile))
+      .where((tile) => newer.contains(tile.item.id))
+      .map((tile) => tester.getBottomLeft(_tile(tile.item.id)).dy)
+      .reduce(math.max);
+  final position = tester.state<ScrollableState>(_scrollable).position;
+  position.jumpTo(position.pixels + lastRowBottom - strip);
+  await tester.pump();
+  await tester.pump();
+  final below =
+      tester
+          .widgetList<StubeMediaTile>(find.byType(StubeMediaTile))
+          .where((tile) => !newer.contains(tile.item.id))
+          .where((tile) => _topOf(tester, tile.item.id) >= strip)
+          .toList()
+        ..sort(
+          (a, b) =>
+              _topOf(tester, a.item.id).compareTo(_topOf(tester, b.item.id)),
+        );
+  final first = below.first.item.id;
+  return (id: first, top: _topOf(tester, first));
+}
+
+Finder _tile(String id) => find.byWidgetPredicate(
+  (widget) => widget is StubeMediaTile && widget.item.id == id,
+);
 
 double _topOf(WidgetTester tester, String id) => tester
     .getTopLeft(

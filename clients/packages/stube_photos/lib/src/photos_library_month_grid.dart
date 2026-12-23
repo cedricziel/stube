@@ -406,9 +406,18 @@ class _PhotosLibraryVisibilityViewportState
       var first = offset < 0
           ? 0
           : layout.getMinChildIndexForScrollOffset(offset);
-      if (offset >=
-          layout.getGeometryForChildIndex(first).trailingScrollOffset) {
+      final row = layout.getGeometryForChildIndex(first);
+      if (offset >= row.trailingScrollOffset) {
         first += columns;
+      } else if (row.trailingScrollOffset - offset < row.mainAxisExtent / 2) {
+        // Only a strip of this row shows: anchor to the next row, or the
+        // next day's first, so what fills the screen stays where it is when
+        // this row moves.
+        if (positions.containsValue((day, first + columns))) {
+          first += columns;
+        } else if (day + 1 < grids.length) {
+          continue;
+        }
       }
       final previous = positions[_anchor];
       if (previous == null ||
