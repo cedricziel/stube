@@ -39,8 +39,17 @@ final class AlbumSource extends ScriptedSource implements ImportAlbumSource {
     return readHold?.call() ?? Future.value(albumState);
   }
 
+  /// Holds the answer of [ownAlbums] until it completes.
+  Completer<void>? offerGate;
+
+  /// Runs when a decision is made, before it answers: what the engine did meanwhile.
+  void Function()? beforeAnswer;
+
   @override
-  Future<DestinationOffer?> ownAlbums() async => offer;
+  Future<DestinationOffer?> ownAlbums() async {
+    await offerGate?.future;
+    return offer;
+  }
 
   /// What the three decisions answer; `fails` throws instead.
   bool answer = true;
@@ -51,6 +60,7 @@ final class AlbumSource extends ScriptedSource implements ImportAlbumSource {
   Future<bool> _decided(String call) async {
     calls.add(call);
     if (fails) throw StateError('no');
+    beforeAnswer?.call();
     return answer;
   }
 
@@ -253,6 +263,82 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(source.calls, ['skipAlbum']);
+  });
+
+  testWidgets('skip_the_album_says_what_stays_in_the_album', (tester) async {
+    final source = paused();
+    addTearDown(source.close);
+    await tester.pumpWidget(host(source));
+    await tester.pump();
+
+    await tester.tap(skip);
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining('already in the album stay there'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('what_a_refused_decision_says_stays_after_the_hold_is_gone', (
+    tester,
+  ) async {
+    final source = paused()..answer = false;
+    addTearDown(source.close);
+    source.beforeAnswer = () {
+      // The share went on while the person was asked: no hold is left, and it is not paused.
+      source.albumState = null;
+      source.reading = at(ImportPhase.sending);
+      source.changes.add(source.reading!);
+    };
+    await tester.pumpWidget(host(source));
+    await tester.pump();
+
+    await tester.tap(skip);
+    await tester.pumpAndSettle();
+    await tester.tap(inDialog('Skip the album'));
+    await tester.pumpAndSettle();
+
+    expect([addAnyway, choose, skip].map(tester.any), everyElement(isFalse));
+    expect(
+      find.text('This share is not waiting for a decision any more.'),
+      findsOneWidget,
+      reason: 'the buttons went, the words must not',
+    );
+  });
+
+  testWidgets('add_anyway_shows_it_is_working_and_cancel_waits', (
+    tester,
+  ) async {
+    final source = paused()..offerGate = Completer<void>();
+    addTearDown(source.close);
+    await tester.pumpWidget(host(source));
+    await tester.pump();
+
+    await tester.tap(addAnyway);
+    await tester.pump();
+
+    expect(find.byType(StubeLoading), findsOneWidget);
+    expect(
+      tester
+          .widget<TextButton>(find.byKey(const ValueKey('import-cancel')))
+          .onPressed,
+      isNull,
+      reason: 'a Cancel that is ignored must not look pressable',
+    );
+
+    source.offerGate!.complete();
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    await tester.tap(inDialog('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.byType(StubeLoading), findsNothing);
+    expect(
+      tester
+          .widget<TextButton>(find.byKey(const ValueKey('import-cancel')))
+          .onPressed,
+      isNotNull,
+    );
   });
 
   testWidgets('the_buttons_are_named_and_reachable_by_a_screen_reader', (

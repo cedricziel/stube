@@ -188,6 +188,9 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
   bool _cancelling = false;
   bool _cancelFailed = false;
   bool _busy = false;
+
+  /// Whether a call to the server is out for a decision (not while the person is asked).
+  bool _working = false;
   bool _showFiles = false;
 
   /// What may be decided at the album step, for a paused share whose source can decide it.
@@ -222,7 +225,7 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
 
   void _attach() {
     _shown++;
-    _busy = _cancelling = _cancelFailed = _showFiles = false;
+    _busy = _working = _cancelling = _cancelFailed = _showFiles = false;
     _hold = _folder = null;
     _note = null;
     _holdReads++;
@@ -265,7 +268,11 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
   /// goes to the framework's reporter, never to the screen.
   Future<bool> _run(Future<void> Function() act) async {
     final shown = _shown;
-    _busy = true;
+    if (mounted) {
+      setState(() => _busy = true);
+    } else {
+      _busy = true;
+    }
     var ok = true;
     try {
       await act();
@@ -279,8 +286,24 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
         ),
       );
     }
-    if (shown == _shown && mounted) setState(() => _busy = false);
+    if (shown == _shown && mounted) {
+      setState(() => _busy = _working = false);
+    }
     return ok;
+  }
+
+  void _setWorking(bool on) {
+    if (mounted) setState(() => _working = on);
+  }
+
+  // A call to the server for a decision, with the row saying it is working.
+  Future<T> _workWhile<T>(Future<T> Function() call) async {
+    _setWorking(true);
+    try {
+      return await call();
+    } finally {
+      _setWorking(false);
+    }
   }
 
   void _act(Future<void> Function() act) {
@@ -301,11 +324,8 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
     if (albums == null && folders == null) return;
     final read = ++_holdReads;
     if (_reading?.phase != ImportPhase.paused) {
-      if ((_hold != null || _folder != null || _note != null) && mounted) {
-        setState(() {
-          _hold = _folder = null;
-          _note = null;
-        });
+      if ((_hold != null || _folder != null) && mounted) {
+        setState(() => _hold = _folder = null);
       }
       return;
     }
@@ -469,7 +489,9 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
                 message: "Couldn't remove temporary copies.",
               ),
             ),
-          if (_note != null && p.phase == ImportPhase.paused)
+          // A decision asks the server before it answers: say so, or a tap looks ignored.
+          if (_working && !_cancelling) const StubeLoading(label: 'Working…'),
+          if (_note != null)
             Semantics(
               liveRegion: true,
               container: true,
@@ -511,9 +533,12 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
                               context,
                               source,
                               hold,
+                              working: _setWorking,
                             );
                             return shown == null ||
-                                await source.addAnyway(widget.batchId, shown);
+                                await _workWhile(
+                                  () => source.addAnyway(widget.batchId, shown),
+                                );
                           }, _albumChanged),
                     child: const Text('Add anyway'),
                   ),
@@ -529,7 +554,9 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
                             hold,
                           );
                           return album == null ||
-                              await source.chooseAlbum(widget.batchId, album);
+                              await _workWhile(
+                                () => source.chooseAlbum(widget.batchId, album),
+                              );
                         }, _notWaiting),
                   child: const Text('Choose another album'),
                 ),
@@ -540,7 +567,9 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
                       ? null
                       : () => _decideAlbum((source, hold) async {
                           return !await askSkipAlbum(context) ||
-                              await source.skipAlbum(widget.batchId);
+                              await _workWhile(
+                                () => source.skipAlbum(widget.batchId),
+                              );
                         }, _notWaiting),
                   child: const Text('Skip the album'),
                 ),
@@ -556,9 +585,11 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
                             if (!await askImportAnyway(context, hold.name)) {
                               return null;
                             }
-                            return source.importAnyway(
-                              widget.batchId,
-                              hold.seen ?? '',
+                            return _workWhile(
+                              () => source.importAnyway(
+                                widget.batchId,
+                                hold.seen ?? '',
+                              ),
                             );
                           }),
                     child: const Text('Import anyway'),
@@ -572,7 +603,9 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
                           if (!await askNewFolder(context, hold.name)) {
                             return null;
                           }
-                          return source.chooseNewFolder(widget.batchId);
+                          return _workWhile(
+                            () => source.chooseNewFolder(widget.batchId),
+                          );
                         }),
                   child: const Text('Choose a new private folder'),
                 ),
@@ -591,7 +624,7 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
                 TextButton(
                   key: const ValueKey('import-cancel'),
                   style: touchTarget(),
-                  onPressed: _cancelling ? null : _cancel,
+                  onPressed: _cancelling || _busy ? null : _cancel,
                   child: Text(_cancelFailed ? 'Cancel again' : 'Cancel'),
                 ),
             ],
