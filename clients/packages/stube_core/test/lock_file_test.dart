@@ -22,6 +22,19 @@ Future<Process> _holdInAnotherProcess(String path) async {
   return holder;
 }
 
+/// Starts a separate Dart process that has created the lock at [path] but has
+/// not written its owner yet.
+Future<Process> _interruptInAnotherProcess(String path) async {
+  final holder = await Process.start(Platform.resolvedExecutable, [
+    'test/support/lock_interrupted.dart',
+    path,
+  ]);
+  await holder.stdout
+      .transform(utf8.decoder)
+      .firstWhere((text) => text.contains('created'));
+  return holder;
+}
+
 /// Holds the lock in another isolate of this process until told to stop.
 Future<SendPort> _holdInAnotherIsolate(String path) async {
   final ready = ReceivePort();
@@ -203,9 +216,78 @@ void main() {
       skip: Platform.isLinux ? false : 'needs the open files under /proc',
     );
 
+    test(
+      'recover_clears_the_lock_of_a_process_killed_before_it_wrote_its_owner',
+      () async {
+        final holder = await _interruptInAnotherProcess(lock.path);
+        expect(lock.readAsStringSync(), isEmpty);
+        expect(await LockFile.recover(lock), LockRecovery.ownerAlive);
+        expect(lock.existsSync(), isTrue);
+
+        holder.kill(ProcessSignal.sigkill);
+        await holder.exitCode;
+
+        expect(await LockFile.recover(lock), LockRecovery.recovered);
+        expect(names(), isEmpty);
+        await (await LockFile.acquire(
+          lock,
+          timeout: const Duration(seconds: 1),
+        )).release();
+      },
+    );
+
+    test('recover_clears_an_empty_lock_an_older_version_left', () async {
+      for (final witness in ['a.lock.live-0123456789abcdef', null]) {
+        lock.writeAsStringSync('');
+        if (witness != null) File('${temp.path}/$witness').createSync();
+
+        expect(
+          await LockFile.recover(lock),
+          LockRecovery.recovered,
+          reason: '$witness',
+        );
+        expect(names(), isEmpty, reason: '$witness');
+      }
+    });
+
+    test('recover_keeps_an_empty_lock_this_process_is_still_writing', () async {
+      final write = Completer<void>();
+      final created = Completer<void>();
+      final acquiring = LockFile.acquire(
+        lock,
+        timeout: const Duration(seconds: 1),
+        writeContent: (file, content) async {
+          created.complete();
+          await write.future;
+          await file.writeAsString(content, flush: true);
+        },
+      );
+      await created.future;
+
+      expect(await LockFile.recover(lock), LockRecovery.unprovable);
+
+      write.complete();
+      final held = await acquiring;
+      expect(lock.readAsStringSync(), isNotEmpty);
+      await held.release();
+      expect(names(), isEmpty);
+    });
+
+    test('a_waiting_attempt_leaves_no_witness_behind', () async {
+      final held = await LockFile.acquire(
+        lock,
+        timeout: const Duration(seconds: 1),
+      );
+      await expectLater(
+        LockFile.acquire(lock, timeout: const Duration(milliseconds: 100)),
+        throwsA(isA<LockFileTimeout>()),
+      );
+      await held.release();
+      expect(names(), isEmpty);
+    });
+
     test('recover_leaves_a_lock_it_cannot_prove_dead', () async {
       final unprovable = <String, String>{
-        'empty': '',
         'garbage': 'dead-owner',
         'no witness': jsonEncode({'token': 't', 'pid': 1, 'witness': null}),
         'witness gone': jsonEncode({
