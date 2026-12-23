@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'backup/backup_start.dart';
+import 'byte_size.dart';
 import 'photos_backup_status.dart';
 import 'when_words.dart';
 
@@ -346,11 +347,11 @@ class _Progress extends StatelessWidget {
     final name = progress.currentName;
     final all = progress.totalBytes;
     final bytes = sent != null && total != null
-        ? '${_bytes(sent)} of ${_bytes(total)}'
+        ? '${byteSize(sent)} of ${byteSize(total)}'
         : all != null
-        ? '${_bytes(progress.doneBytes)} of ${_bytes(all)}'
+        ? '${byteSize(progress.doneBytes)} of ${byteSize(all)}'
         : progress.doneBytes > 0
-        ? '${_bytes(progress.doneBytes)} so far'
+        ? '${byteSize(progress.doneBytes)} so far'
         : null;
     final detail = [?name, ?bytes].join(' · ');
     return Padding(
@@ -418,18 +419,6 @@ String _backingUp(PhotosBackupProgress progress) {
 }
 
 String _items(int n) => n == 1 ? '1 item' : '$n items';
-
-String _bytes(int n) {
-  if (n < 1000) return '$n B';
-  const units = ['kB', 'MB', 'GB', 'TB'];
-  var value = n / 1000;
-  var unit = 0;
-  while (value >= 1000 && unit < units.length - 1) {
-    value /= 1000;
-    unit++;
-  }
-  return '${value >= 100 ? value.round() : value.toStringAsFixed(1)} ${units[unit]}';
-}
 
 /// A time in the future ("today at 14:05", "tomorrow at …" falls back to the date).
 String _at(BuildContext context, DateTime at, DateTime now) {
