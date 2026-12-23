@@ -283,14 +283,105 @@ The server SHALL apply a per-client-IP limit before authenticating, keying IPv4 
 - **WHEN** one IP sends more requests with garbage bearer tokens than its IP limit allows
 - **THEN** further requests get 429 with problem type `urn:stube:problem:rate-limited` and the token verifier is not called for them
 
+#### Scenario: Several people at one address
+
+- **WHEN** four signed-in people behind one address each request 1,000 thumbnails as fast as the network allows, with access tokens or web sessions
+- **THEN** none of those requests gets 429
+
 #### Scenario: Rotating addresses within one /64
 
 - **WHEN** a client sends requests from many addresses inside one IPv6 /64 beyond the IP limit
 - **THEN** the excess requests get 429 as if they came from one address
 
+#### Scenario: Backup beside scrolling at one address
+
+- **WHEN** two phones signed in to one account back up at once, each with 40 requests per second, while another person at the same address requests 1,000 thumbnails in five seconds
+- **THEN** none of those requests gets 429
+
+### Requirement: Requests without a valid credential have a stricter limit per IP
+
+The server SHALL count requests without a credential, or with one it refuses, against a second, lower per-client-IP limit on REST, protocol and MCP routes. A valid credential and an access token that only expired SHALL cost nothing there. At the limit, further counted requests SHALL receive 429, while the signature of an access token SHALL still be checked, before any database read.
+
+#### Scenario: Requests without a credential
+
+- **WHEN** one IP sends more requests without a credential than this limit allows
+- **THEN** further ones get 429 with problem type `urn:stube:problem:rate-limited` and `Retry-After`
+
+#### Scenario: Forged tokens do not lock out signed-in apps
+
+- **WHEN** one IP has used up its limit with forged access tokens and an app at that IP sends a valid access token
+- **THEN** the forged tokens get 429 and the app's request is served
+
+#### Scenario: Forged access token costs no database work
+
+- **WHEN** a bearer token that no published key signed is verified while the published keys are cached
+- **THEN** it is refused without a database read
+
+#### Scenario: App wakes up with an expired token
+
+- **WHEN** an app sends several requests with an access token that has expired
+- **THEN** each gets 401 with `error="invalid_token"`, also when the limit is reached, and none counts against the limit
+
+### Requirement: Refused credentials cannot lock out valid ones at the same address
+
+The server SHALL verify a credential, except a share-link token, that it accepted in the last 10 minutes at every request, however many credentials it refused from that IP, and SHALL end this exemption when it refuses the credential. For others it SHALL count a check before making it, give the count back when the credential is accepted, and after the limit allow 60 further checks per minute, and 60 more for signed access tokens. Beyond that it SHALL answer 429 without checking them.
+
+#### Scenario: Dead web session beside a valid one
+
+- **WHEN** a browser tab keeps sending requests with an ended web session, more than the limit allows, and another browser at that IP uses a valid web session that the server accepted in the last 10 minutes
+- **THEN** the ended session's requests get 401 and then 429, and the valid session's requests are served
+
+#### Scenario: Flood of bad web session cookies
+
+- **WHEN** an IP that is over the limit sends more than 60 unknown web session cookies in one minute
+- **THEN** further unknown cookies, personal access tokens and app passwords from that IP get 429 without a lookup, and valid access tokens are still served, also new ones
+
+#### Scenario: Flood with a revoked access token
+
+- **WHEN** an IP that is over the limit keeps sending an access token that is revoked but has not expired
+- **THEN** at most 60 of them a minute are looked up and get 401, the others get 429 without a database read, and credentials accepted lately are still served
+
+#### Scenario: Revoked while exempt
+
+- **WHEN** a personal access token that was just accepted is revoked and used again
+- **THEN** it gets 401 at once and its further uses count against the limit
+
+### Requirement: Few unknown credentials of one IP are checked at the same time
+
+The server SHALL look up at most eight personal access tokens, app passwords and web session cookies, and at most eight signed access tokens, that it did not accept lately at the same time per IP. Others SHALL wait up to one second for their turn and then get 429. A check that fails on the server's side or times out SHALL stay counted. A check SHALL run to its end when the client gives up, and count only if the credential is not valid.
+
+#### Scenario: Parallel bad credentials
+
+- **WHEN** one IP sends thousands of unknown app passwords at once
+- **THEN** no more of them are checked than the limit and its reserve allow
+
+#### Scenario: Client with a valid credential hangs up early
+
+- **WHEN** a client sends many requests with a valid credential and closes each before the credential is checked
+- **THEN** none of them counts against the limit, and other credentials at that IP are still served
+
+#### Scenario: Browser opens a page with a valid session
+
+- **WHEN** a browser sends several hundred requests at once with a valid web session the server has not seen lately, from an IP that is below the limit
+- **THEN** all of them are served
+
+### Requirement: Share-link redemption is limited per IP whatever credential it carries
+
+The server SHALL count every request to redeem a share link against the limit on requests without a valid credential, also when the request carries a valid one.
+
+#### Scenario: Redemption with a token attached
+
+- **WHEN** one IP sends more redemptions than this limit allows, each with a valid access token
+- **THEN** further ones get 429 with problem type `urn:stube:problem:rate-limited`
+
 ### Requirement: Requests are rate-limited per principal after authentication
 
-The server SHALL apply, after authentication, a per-(account or share link, client) limit and a per-account aggregate limit across all of that account's clients. Excess requests SHALL receive 429 with problem type `urn:stube:problem:rate-limited` and `Retry-After`.
+The server SHALL apply, right after authentication and before scope and household checks, a per-(account or share link, client) limit and a per-account aggregate limit across all of that account's clients. Excess requests SHALL receive 429 with problem type `urn:stube:problem:rate-limited` and `Retry-After`.
+
+#### Scenario: Token without the scope
+
+- **WHEN** a client keeps sending requests that its valid token has no scope for
+- **THEN** they get 403 until its limit is reached, then 429
 
 #### Scenario: Limits are independent per client
 

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/backup_start.dart';
@@ -42,6 +43,246 @@ void main() {
         hold: hold,
       ),
   ];
+
+  group('items no run has looked at', () {
+    Future<void> showClean(
+      WidgetTester tester,
+      int? notRecorded, {
+      PhotosBackupStatus? shown,
+      PhotosBackupSelection? selection,
+    }) async {
+      status.value = shown ?? PhotosBackupStatus(phase: PhotosBackupPhase.idle);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          home: PhotosBackupStatusScreen(
+            status: status,
+            onRetryFailed: () => retries++,
+            now: () => _now,
+            selection: selection,
+            notRecorded: notRecorded,
+          ),
+        ),
+      );
+    }
+
+    testWidgets('are named with their number, never up to date', (
+      tester,
+    ) async {
+      for (final (count, words) in [
+        (53, '53 items are not backed up yet. Press “Back up now”.'),
+        (1, '1 item is not backed up yet. Press “Back up now”.'),
+      ]) {
+        await showClean(tester, count);
+
+        expect(find.text(words), findsOneWidget);
+        expect(find.textContaining('up to date'), findsNothing);
+      }
+    });
+
+    testWidgets('are named beside a selection too', (tester) async {
+      await showClean(tester, 2, selection: const PhotosBackupSelection(5));
+
+      expect(
+        find.text('2 items are not backed up yet. Press “Back up now”.'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('you selected are backed up'), findsNothing);
+    });
+
+    testWidgets('are named below what else is not backed up', (tester) async {
+      await showClean(
+        tester,
+        3,
+        shown: PhotosBackupStatus(
+          phase: PhotosBackupPhase.idle,
+          waitingCount: 2,
+        ),
+      );
+
+      expect(
+        find.text('3 items are not backed up yet. Press “Back up now”.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('uncounted, only the last backup is vouched for', (
+      tester,
+    ) async {
+      await showClean(tester, null);
+
+      expect(
+        find.text('Everything was backed up at the last backup'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('up to date'), findsNothing);
+    });
+  });
+
+  group('only some photos may be read', () {
+    Future<void> showSelection(
+      WidgetTester tester,
+      int? selected, {
+      BackupStart start = const BackupStartsAllTime(),
+      PhotosBackupStatus? shown,
+    }) async {
+      status.value = shown ?? PhotosBackupStatus(phase: PhotosBackupPhase.idle);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          home: PhotosBackupStatusScreen(
+            status: status,
+            onRetryFailed: () {},
+            start: start,
+            selection: PhotosBackupSelection(selected),
+            now: () => _now,
+          ),
+        ),
+      );
+    }
+
+    testWidgets('never says the backup is up to date', (tester) async {
+      await showSelection(tester, 3);
+
+      expect(
+        find.text('The 3 items you selected are backed up'),
+        findsOneWidget,
+      );
+      expect(find.text('Your other photos are not backed up.'), findsOneWidget);
+      expect(find.text('Backup is up to date'), findsNothing);
+    });
+
+    testWidgets('one item and an unknown number are worded', (tester) async {
+      await showSelection(tester, 1);
+      expect(find.text('The item you selected is backed up'), findsOneWidget);
+
+      await showSelection(tester, null);
+      expect(find.text('The items you selected are backed up'), findsOneWidget);
+    });
+
+    testWidgets('access that cannot be told claims nothing', (tester) async {
+      status.value = PhotosBackupStatus(phase: PhotosBackupPhase.idle);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          home: PhotosBackupStatusScreen(
+            status: status,
+            onRetryFailed: () {},
+            selection: const PhotosBackupSelection.unknown(),
+            now: () => _now,
+          ),
+        ),
+      );
+
+      expect(find.text('Nothing waiting to back up'), findsOneWidget);
+      expect(find.text('Backup is up to date'), findsNothing);
+      expect(find.textContaining('other photos'), findsNothing);
+    });
+
+    testWidgets('a start day is named', (tester) async {
+      await showSelection(
+        tester,
+        3,
+        start: BackupStartsOn(DateTime(2026, 1, 2)),
+      );
+
+      expect(
+        find.text('The 3 items you selected from 2 Jan 2026 on are backed up'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('what is left is still said, with the line below', (
+      tester,
+    ) async {
+      await showSelection(
+        tester,
+        3,
+        shown: PhotosBackupStatus(
+          phase: PhotosBackupPhase.idle,
+          waitingCount: 1,
+          waiting: waiting(1, PhotosBackupHold.waitingForLocation),
+        ),
+      );
+
+      expect(find.text('1 item not backed up'), findsOneWidget);
+      expect(find.text('Your other photos are not backed up.'), findsOneWidget);
+    });
+  });
+
+  group('why an item was not read', () {
+    PhotosBackupStatus held(PhotosBackupHold hold) => PhotosBackupStatus(
+      phase: PhotosBackupPhase.idle,
+      waitingCount: 1,
+      waiting: waiting(1, hold),
+    );
+
+    testWidgets('the location it may not read', (tester) async {
+      await show(tester, held(PhotosBackupHold.waitingForLocation));
+
+      expect(
+        find.text('Waits until you allow access to its location'),
+        findsOneWidget,
+      );
+      expect(find.text('Backup is up to date'), findsNothing);
+    });
+
+    testWidgets(
+      'a phone or iCloud that did not hand it out',
+      (tester) async {
+        await show(tester, held(PhotosBackupHold.unreadableOriginal));
+
+        expect(
+          find.text(
+            defaultTargetPlatform == TargetPlatform.android
+                ? 'Could not be read from this phone'
+                : 'Could not be read from this phone or iCloud',
+          ),
+          findsOneWidget,
+        );
+      },
+      variant: const TargetPlatformVariant({
+        TargetPlatform.android,
+        TargetPlatform.iOS,
+      }),
+    );
+
+    testWidgets('a run that waits only for the location says what to do', (
+      tester,
+    ) async {
+      await show(
+        tester,
+        PhotosBackupStatus(
+          phase: PhotosBackupPhase.paused,
+          hold: PhotosBackupHold.fromCode('waiting-for-location'),
+        ),
+      );
+
+      expect(
+        find.text(
+          'Your photos wait until you allow access to their location in your '
+          "phone's settings. Then press “Back up now”.",
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('Android names no iCloud in the headline', (tester) async {
+      await show(
+        tester,
+        PhotosBackupStatus(
+          phase: PhotosBackupPhase.paused,
+          hold: PhotosBackupHold.waitingForOriginal,
+        ),
+      );
+
+      expect(find.textContaining('iCloud'), findsNothing);
+      expect(
+        find.textContaining('could not be read from this phone, so'),
+        findsOneWidget,
+      );
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  });
 
   group('state', () {
     testWidgets('loading says what is awaited and shows nothing else', (
@@ -628,7 +869,7 @@ void main() {
           find.byType(StubeMessageBlock),
         );
         expect(block.isError, isTrue, reason: '$hold');
-        expect(block.message, hold.message);
+        expect(block.message, hold.messageOn(defaultTargetPlatform));
       }
       expect(
         PhotosBackupHold.signInRequired.message,

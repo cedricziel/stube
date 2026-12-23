@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'backup/backup_ledger.dart';
 import 'backup/backup_problem.dart' show StorageScope;
 import 'backup/backup_status_reader.dart';
+import 'backup/media_store_content.dart' show OriginalWait;
 import 'backup/run_progress.dart';
 import 'photos_backup_status.dart';
 import 'photos_backup_status_screen.dart' show photosBackupListLimit;
@@ -174,7 +175,32 @@ class PhotosBackupStatusController {
       composed = _ended(run, base);
     }
     if (composed == null) return null;
+    if (run == null || run.isFinal) composed = _withoutPromises(composed);
     return composed.withRetryState(retrying: _retrying, error: _retryError);
+  }
+
+  // With no run going nothing asks the server again by itself, so no row may say it does or
+  // name a time for it.
+  PhotosBackupStatus _withoutPromises(PhotosBackupStatus status) {
+    if (status.waiting.every((i) => i.hold != PhotosBackupHold.serverBusy)) {
+      return status;
+    }
+    return status.withRun(
+      phase: status.phase,
+      hold: status.hold,
+      lastRunError: status.lastRunError,
+      waiting: [
+        for (final item in status.waiting)
+          if (item.hold == PhotosBackupHold.serverBusy)
+            PhotosBackupWaitingItem(
+              id: item.id,
+              name: item.name,
+              hold: PhotosBackupHold.stillWaiting,
+            )
+          else
+            item,
+      ],
+    );
   }
 
   PhotosBackupStatus _live(RunProgress run, PhotosBackupStatus base) {
@@ -210,7 +236,11 @@ class PhotosBackupStatusController {
 
   PhotosBackupStatus _ended(RunProgress run, PhotosBackupStatus base) {
     final reason = run.stopReason;
-    final hold = reason == null ? null : PhotosBackupHold.fromCode(reason);
+    final named = reason == null ? null : PhotosBackupHold.fromCode(reason);
+    // The same code as a wait that is still going; a run that ended waits for nobody.
+    final hold = named == PhotosBackupHold.serverBusy
+        ? PhotosBackupHold.serverStillBusy
+        : named;
     // A pause the ledger remembers (a full store, with its recheck time) says more than the code.
     if (base.phase == PhotosBackupPhase.paused) {
       return base.withRun(
@@ -225,6 +255,22 @@ class PhotosBackupStatusController {
             ? PhotosBackupPhase.paused
             : PhotosBackupPhase.waiting,
         hold: hold,
+        // What the server held back was not simply waiting for its turn. No time is given for
+        // a next try: nothing starts by itself.
+        waiting: hold == PhotosBackupHold.serverStillBusy
+            ? [
+                for (final item in base.waiting)
+                  if (item.hold == PhotosBackupHold.queued ||
+                      item.hold == PhotosBackupHold.serverBusy)
+                    PhotosBackupWaitingItem(
+                      id: item.id,
+                      name: item.name,
+                      hold: hold,
+                    )
+                  else
+                    item,
+              ]
+            : null,
       );
     }
     final error = reason == 'error';
@@ -304,6 +350,14 @@ PhotosBackupHold _holdOf(AssetRow row) {
     return row.lastProblem == PhotosBackupHold.tooLarge.code
         ? PhotosBackupHold.tooLarge
         : PhotosBackupHold.leftOut;
+  }
+  if (row.status == 'hashing' && row.blake3 == null) {
+    if (row.lastProblem == OriginalWait.location.problem) {
+      return PhotosBackupHold.waitingForLocation;
+    }
+    if (row.lastProblem == OriginalWait.unreadable.problem) {
+      return PhotosBackupHold.unreadableOriginal;
+    }
   }
   return row.status == 'pending' && row.lastProblem != null
       ? PhotosBackupHold.retrying

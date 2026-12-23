@@ -219,6 +219,7 @@ void main() {
         folder: ExistingDeviceFolder(id: annaFolder.id, name: 'Anna'),
         policy: const BackupPolicy(),
         since: null,
+        access: const BackupAccess(media: LibraryAccess.full, location: true),
       ),
     );
     requests.clear();

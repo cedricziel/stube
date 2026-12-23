@@ -164,6 +164,13 @@ void main() {
     await start(tester);
 
     await answerRead(tester, LibraryAccess.denied);
+    // Android: asked first, and the settings once that comes back denied.
+    await tester.tap(
+      find.byKey(const ValueKey('photos-backup-onboarding-allow')),
+    );
+    await tester.pump();
+    fake.requests.single.complete(access(LibraryAccess.denied));
+    await tester.pump();
 
     expect(settings, findsOneWidget);
     await tester.tap(settings);
@@ -171,6 +178,7 @@ void main() {
     expect(find.text('Library for Alex'), findsNothing);
     expect(fake.calls, [
       'read',
+      'request',
       'settings',
     ], reason: 'no count, register or scan');
 

@@ -392,6 +392,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   bool _wasInactive = false;
   var _destinationVisible = true;
   ValueNotifier<bool>? _destinationVisibility;
+  Listenable? _reselected;
   String? _olderAdvanceToken;
   var _olderAdvanceSerial = 0;
   DateTime? _retryNotBefore;
@@ -457,6 +458,11 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _destinationVisibility = PhotosLibraryVisibility.listenableOf(context);
+    final reselected = PhotosLibraryVisibility.reselectedOf(context);
+    if (!identical(_reselected, reselected)) {
+      _reselected?.removeListener(_backToTop);
+      _reselected = reselected?..addListener(_backToTop);
+    }
     final visible = _isDestinationVisible;
     if (_destinationVisible != visible) {
       _destinationVisible = visible;
@@ -519,6 +525,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   @override
   void dispose() {
     _disposedForPreview = true;
+    _reselected?.removeListener(_backToTop);
     _previewOwnership.invalidate();
     WidgetsBinding.instance.removeObserver(this);
     widget.offline?.removeListener(_publishRead);
@@ -580,7 +587,9 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   }
 
   void _replaceLoader() {
-    _tileReturn.place = null;
+    _tileReturn
+      ..place = null
+      ..shownMonth = null;
     ++_loadGeneration;
     _previewOwnership.invalidate();
     _retryTimer?.cancel();
@@ -1584,14 +1593,34 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     }
   }
 
+  /// Answers a tap on the Library destination while it is shown: to the top of
+  /// the month, and from there to the newest month.
+  void _backToTop() {
+    if (!mounted || ModalRoute.isCurrentOf(context) == false) return;
+    if (_tileReturn.backToTop?.call() ?? false) return;
+    final active = _loader.activeMonthKey;
+    if (active == null) return;
+    unawaited(
+      _loadNewerMonth(
+        _loader,
+        widget.session,
+        _loadGeneration,
+        active,
+        newest: true,
+      ),
+    );
+  }
+
   /// Opens the month after [sourceKey] at its end, where scrolling up from
-  /// [sourceKey] leads. The loader usually still holds that month.
+  /// [sourceKey] leads, or the [newest] month at its top. The loader usually
+  /// still holds the month after [sourceKey].
   Future<void> _loadNewerMonth(
     PhotosLibraryMonthLoader loader,
     AccountSession session,
     int generation,
-    String sourceKey,
-  ) async {
+    String sourceKey, {
+    bool newest = false,
+  }) async {
     if (!_isCurrentSession()) {
       _clearForSessionLoss();
       return;
@@ -1600,14 +1629,16 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     final keys = loader.monthKeys;
     final index = keys.indexOf(sourceKey);
     if (index <= 0) return;
-    final newer = keys[index - 1];
+    final newer = keys[newest ? 0 : index - 1];
     if (_retryIsBlocked && !loader.loadedMonths.containsKey(newer)) return;
     _abandonOlderMonth();
     _selectMonth(newer);
-    _tileReturn.place = PhotosLibraryPlace.end(
-      bucketKey: newer,
-      scrollIdentity: _monthScrollIdentity,
-    );
+    _tileReturn.place = newest
+        ? null
+        : PhotosLibraryPlace.end(
+            bucketKey: newer,
+            scrollIdentity: _monthScrollIdentity,
+          );
     await loader.activateMonth(newer);
   }
 

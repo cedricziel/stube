@@ -16,6 +16,8 @@ import 'backup/account_scope.dart' show AccountScope;
 import 'backup/backup_enrollment.dart';
 import 'backup/device_conditions.dart' show deviceConditionsFrom;
 import 'backup/ledger_file.dart' show openExistingBackupLedger;
+import 'backup/native_account_cleanup.dart';
+import 'backup/native_uploads.dart';
 import 'backup/staging_space.dart' show freeBytesOf;
 import 'import/album_guard.dart' show AlbumListing;
 import 'import/albums_adapter.dart' show SdkAlbums;
@@ -33,10 +35,12 @@ import 'import/import_sign_out.dart';
 import 'import/import_tray.dart';
 import 'import/imports_live_source.dart';
 import 'import/imports_offer.dart';
+import 'import/inbox_takeover.dart' show ShareInboxOf;
 import 'import/share_flow.dart';
 import 'import/share_import_setup.dart';
 import 'import/share_sheet.dart' show ShareAccount, ShareIdentity;
-import 'import/share_snapshot_feed.dart' show SnapshotAccountInput;
+import 'import/share_snapshot_feed.dart'
+    show SnapshotAccountInput, shareSignInId;
 import 'import/share_snapshot_setup.dart';
 import 'photos_backup_composition.dart';
 import 'photos_backup_onboarding.dart';
@@ -311,8 +315,14 @@ class AppRoot extends StatefulWidget {
     this.shareImport,
     this.shareSnapshot,
     this.backupOnboarding,
+    this.nativeUploads,
     super.key,
   });
+
+  /// The system's background uploads, whose sessions end with the account that owns them. None
+  /// means the platform's own where it has them (iPhone) and nothing elsewhere; a test passes a
+  /// fake.
+  final NativeUploads? nativeUploads;
 
   /// The client every server request goes through.
   final http.Client httpClient;
@@ -771,6 +781,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       onAuthenticationFailure: _authenticationFailure,
       ledger: services.selection,
       photosModuleOn: setup.photosModuleOn,
+      inbox: setup.inbox,
       openWriter: setup.openWriter,
       clock: setup.clock,
       bounds: setup.bounds,
@@ -893,14 +904,32 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   /// the front starts it again. Never two loops for one import, and none outlives its import.
   void _resumeConfirmedImport(ImportSession? import) {
     if (!mounted || import == null || import.isEnded) return;
-    if (identical(_resuming, import) || import.composition != null) return;
-    if (!importQueueFileFor(import.durable).existsSync()) return;
+    // An import that is already made takes up what the iPhone extension confirmed meanwhile.
+    if (import.composition != null) {
+      unawaited(
+        import.resumeInbox().whenComplete(
+          () => _refreshImports(import.session),
+        ),
+      );
+      return;
+    }
+    if (identical(_resuming, import)) return;
     _resuming = import;
     unawaited(
-      _resumeLoop(import).whenComplete(() {
+      _resumeIfWork(import).whenComplete(() {
         if (identical(_resuming, import)) _resuming = null;
       }),
     );
+  }
+
+  // Nothing is made for an account that never shared: it needs a queue file, or something the
+  // iPhone extension confirmed for it.
+  Future<void> _resumeIfWork(ImportSession import) async {
+    if (!importQueueFileFor(import.durable).existsSync() &&
+        !await _inboxHolds(widget.shareImport?.inbox, import.scope)) {
+      return;
+    }
+    await _resumeLoop(import);
   }
 
   ImportSession? _resuming;
@@ -914,7 +943,11 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       await _owedPassOf(import.session);
       for (var tried = 0; ; tried++) {
         // An import that ended (the session moved or ended, the app went) answers closed.
-        if (await import.tryOpen() is! ImportHeldElsewhere) return;
+        final opening = await import.tryOpen();
+        // The open took up what an earlier run or the iPhone extension left, and made the queue
+        // file the Imports entry looks for: look again now, not at the next start.
+        if (opening is ImportOpened) _refreshImports(import.session);
+        if (opening is! ImportHeldElsewhere) return;
         if (tried >= setup.resumeRetries) return;
         await Future.any<void>([
           Future<void>.delayed(setup.resumeEvery),
@@ -1377,6 +1410,29 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           );
   }
 
+  NativeAccountCleanup? get _nativeCleanup {
+    final uploads =
+        widget.nativeUploads ??
+        (defaultTargetPlatform == TargetPlatform.iOS
+            ? MethodChannelNativeUploads()
+            : null);
+    return uploads == null ? null : NativeAccountCleanup(uploads);
+  }
+
+  var _nativeRetained = false;
+
+  /// Once per start, from the first account list that was really read: the system's sessions of
+  /// accounts it does not name end (a sign-out may have been cut short by the app being killed). A
+  /// list that could not be read (a busy or unreadable file, an entry that could not be understood)
+  /// says nothing about who is gone, and a locked phone's unavailable accounts are still named.
+  void _retainNativeUploads(RestoreResult result) {
+    final kept = NativeAccountCleanup.keptBy(result);
+    final cleanup = _nativeCleanup;
+    if (_nativeRetained || kept == null || cleanup == null) return;
+    _nativeRetained = true;
+    unawaited(cleanup.retain(kept));
+  }
+
   /// The sign-out's cancelation of the account's scheduled work: its running import is stopped and
   /// its screens retired, then the account's queue file is fenced and what it staged deleted
   /// ([ImportSignOut]), whether or not this run ever opened the queue. It runs inside the
@@ -1386,6 +1442,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     AccountDirectories directories,
     AccountRecord account,
   ) async {
+    // Whatever the system still holds of this account's photos goes first: no copy may stay or go up.
+    await _nativeCleanup?.signedOut(account);
     // Bound to the very record the SDK hands the hook (the session being signed out), never to
     // the account key: a newer session or attempt of the same account is not this one.
     Future<void> stopImport() async {
@@ -1414,7 +1472,11 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     final services = _services;
     return services == null
         ? null
-        : SignOutImportHook(runs: _signOutRuns, selection: services.selection);
+        : SignOutImportHook(
+            runs: _signOutRuns,
+            selection: services.selection,
+            inbox: widget.shareImport?.inbox,
+          );
   }
 
   late final SignOutRuns _signOutRuns = widget.signOutRuns ?? SignOutRuns();
@@ -1458,31 +1520,64 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     // An account with nothing of an import on disk owes nothing to clean and is not looked at: the
     // gate that stands in front of every new import reads the ledger itself when work arrives. What
     // a removal left behind is something on disk too: the gate sweeps it.
-    if (!importFolderHasData(durable) && !discardedImportsExist(durable)) {
-      return Future<void>.value();
-    }
+    final inbox = widget.shareImport?.inbox;
+    final nothingOnDisk =
+        !importFolderHasData(durable) && !discardedImportsExist(durable);
+    if (nothingOnDisk && inbox == null) return Future<void>.value();
     _owedPassFor = session;
-    return _owedPass =
-        settleImportGate(
-          durable: durable,
-          scope: backupScopeFor(record.server, record.accountId),
-          accountKey: record.accountKey,
-          ledger: services.selection,
-        ).then<void>(
-          (gate) async {
-            // A gate that is not clean (the ledger could not be read, a sign-in is awaited) is asked
-            // again the next time, never remembered as settled; so is one whose sweep left a folder
-            // a removal made (it does not close the account, it only has to be swept).
-            if ((gate != ImportGate.clean || discardedImportsExist(durable)) &&
-                identical(_owedPassFor, session)) {
-              _owedPassFor = null;
-            }
-            await _offerRecovery(session, gate);
-          },
-          onError: (Object _) {
-            if (identical(_owedPassFor, session)) _owedPassFor = null;
-          },
-        );
+    return _owedPass = _settleOwed(
+      session,
+      services,
+      durable,
+      inbox: inbox,
+      nothingOnDisk: nothingOnDisk,
+    );
+  }
+
+  Future<void> _settleOwed(
+    AccountSession session,
+    _Services services,
+    Directory durable, {
+    required ShareInboxOf? inbox,
+    required bool nothingOnDisk,
+  }) async {
+    final record = session.record;
+    final scope = backupScopeFor(record.server, record.accountId);
+    try {
+      // What the iPhone extension left for the account is something on disk too.
+      if (nothingOnDisk && !await _inboxHolds(inbox, scope)) {
+        if (identical(_owedPassFor, session)) _owedPassFor = null;
+        return;
+      }
+      final gate = await settleImportGate(
+        durable: durable,
+        scope: scope,
+        accountKey: record.accountKey,
+        ledger: services.selection,
+        inbox: inbox,
+      );
+      // A gate that is not clean (the ledger could not be read, a sign-in is awaited) is asked
+      // again the next time, never remembered as settled; so is one whose sweep left a folder
+      // a removal made (it does not close the account, it only has to be swept).
+      if ((gate != ImportGate.clean || discardedImportsExist(durable)) &&
+          identical(_owedPassFor, session)) {
+        _owedPassFor = null;
+      }
+      await _offerRecovery(session, gate);
+    } on Object {
+      if (identical(_owedPassFor, session)) _owedPassFor = null;
+    }
+  }
+
+  // Whether the iPhone extension holds anything confirmed for [scope]'s account.
+  Future<bool> _inboxHolds(ShareInboxOf? find, AccountScope scope) async {
+    if (find == null) return false;
+    try {
+      final inbox = await find();
+      return inbox != null && inbox.accountDirectory(scope).existsSync();
+    } on Object {
+      return false;
+    }
   }
 
   // An account whose gate is ambiguous stays closed for good: the person is offered the one way out
@@ -1728,6 +1823,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       );
       return;
     }
+    _retainNativeUploads(result);
     final Selection selection;
     if (result.storage == RestoreStorage.ok) {
       try {
@@ -2509,6 +2605,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       if (!_isCurrent(turn)) return;
       final servers = _services!.registry.servers;
       final result = await _services!.sessions.restore(servers);
+      _retainNativeUploads(result);
       if (!_isCurrent(turn)) return;
       if (result.storage != RestoreStorage.ok) {
         _show(
@@ -3000,12 +3097,13 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   PhotosBackup? _backup;
   AccountSession? _backupSession;
 
-  /// Whether the Backup screen can set up and start a backup: on an iPhone, which is the only
-  /// platform whose foreground backup is wired (free-space reader, privacy manifest), or where a
-  /// test injects its own. Elsewhere the screen stays read-only.
+  /// Whether the Backup screen can set up and start a backup: on an iPhone and on Android,
+  /// whose foreground backup is wired, or where a test injects its own. Elsewhere the screen
+  /// stays read-only.
   bool get _backupAllowed =>
       widget.backupBuilder != null ||
-      defaultTargetPlatform == TargetPlatform.iOS;
+      defaultTargetPlatform == TargetPlatform.iOS ||
+      defaultTargetPlatform == TargetPlatform.android;
 
   /// The backup of [session]'s account on this phone: one per signed-in session, made when the
   /// Backup screen first asks and shared by every visit to it, so a run that goes while the screen
@@ -3048,6 +3146,48 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     _backup = null;
     _backupSession = null;
     if (old != null) unawaited(old.close());
+  }
+
+  /// The last step of a sign-out, once the account's run has really stopped (its ledger is closed, so
+  /// it can hand nothing more to the system): whatever the system still holds for the account goes.
+  /// The purge in the sign-out's own hook comes first and does not wait for any run; this one catches
+  /// what a run between two items made after it.
+  ///
+  /// It is never awaited by the sign-out: a run's own call can be what ended the session (a refused
+  /// token ends in a sign-out), and the run may wait for that call, so waiting for the run here
+  /// could wait for ever. The notice and the next start do not depend on it; a purge that never
+  /// comes is the next start's `retain`.
+  ///
+  /// It is skipped when the same account is open again by then: the new session's chunks are its
+  /// own, and what the old run left is what the reconcile finds.
+  void _endNativeUploadsOf(AccountSession session) {
+    final cleanup = _nativeCleanup;
+    final held = identical(_backupSession, session) ? _backup : null;
+    if (held != null) {
+      _backup = null;
+      _backupSession = null;
+    }
+    unawaited(() async {
+      if (held != null) {
+        try {
+          await held.close();
+        } on Object {
+          // Nothing more can be done for a run that did not close.
+        }
+      }
+      if (_isOpenAgain(session)) return;
+      await cleanup?.signedOut(session.record);
+    }());
+  }
+
+  /// Whether another session of [gone]'s account is signed in now (the person signed in again).
+  bool _isOpenAgain(AccountSession gone) {
+    final key = gone.record.accountKey;
+    bool again(AccountSession s) =>
+        !identical(s, gone) && s.record.accountKey == key;
+    final page = _shown;
+    return _restoredSessions.any(again) ||
+        (page is _SignedIn && again(page.session));
   }
 
   Route<void>? _importsRoute;
@@ -3395,6 +3535,12 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         cause: authenticationFailure
             ? SignOutCause.authFailure
             : SignOutCause.explicit,
+        // What the iPhone extension calls this sign-in: a share it confirmed under it is not
+        // taken for the account once the person ended it.
+        endedSignIn: switch (session.record.signInId) {
+          final id? => shareSignInId(id),
+          null => null,
+        },
       );
     } on Object {
       _show(
@@ -3551,6 +3697,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     if (recoveryStatus != null) {
       _unbindDiscovery(session);
       _forgetShareSnapshot(session);
+      _endNativeUploadsOf(session);
     }
     if (recoveryNotice != null && mounted && _isCurrent(turn)) {
       await _start(signOutNotice: recoveryNotice);

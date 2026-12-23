@@ -283,6 +283,33 @@ void main() {
       );
     });
 
+    test('a_row_promises_a_next_try_only_while_a_run_is_going', () async {
+      await scanned(['A']);
+      const key = AssetKey(deviceId: 'dev-1', localId: 'A', resource: 'photo');
+      await ledger.markHashing(key);
+      await ledger.recordHash(key, blake3: 'a' * 64, size: 1);
+      await ledger.markUploading(key);
+      final until = DateTime.now().add(const Duration(hours: 1));
+      await ledger.deferItem(
+        key,
+        until.toUtc(),
+        ifGeneration: (await ledger.asset(key))!.generation!,
+      );
+      await controller.refresh();
+
+      controller.runObserver(_p(found: 1, total: 1, waiting: 1));
+      expect(now().waiting.single.hold, PhotosBackupHold.serverBusy);
+      expect(now().waiting.single.retryAt, isNotNull);
+
+      controller.runObserver(
+        _p(found: 1, total: 1, phase: RunPhase.ended, stop: 'offline'),
+      );
+      await pumpEventQueue();
+
+      expect(now().waiting.single.hold, PhotosBackupHold.stillWaiting);
+      expect(now().waiting.single.retryAt, isNull);
+    });
+
     test('reports_read_no_ledger', () async {
       await controller.refresh();
       final before = (reads.reads, reads.selects);
@@ -561,6 +588,20 @@ void main() {
 
       expect(now().phase, PhotosBackupPhase.paused);
       expect(now().hold, PhotosBackupHold.signInRequired);
+    });
+
+    test('a_run_that_gave_up_on_a_busy_server_says_so', () async {
+      await scanned(['A']);
+      await completedRun(stopReason: 'server-busy');
+      await controller.refresh();
+
+      controller.runObserver(_end(1, stop: 'server-busy', total: 1));
+      await pumpEventQueue();
+
+      expect(now().phase, PhotosBackupPhase.paused);
+      expect(now().hold, PhotosBackupHold.serverStillBusy);
+      expect(now().hold!.message, contains('Back up now'));
+      expect(now().waiting.single.hold, PhotosBackupHold.serverStillBusy);
     });
 
     test('a_stop_without_words_says_nothing_it_does_not_know', () async {
@@ -963,7 +1004,7 @@ void main() {
         final ended = await tester.runAsync(start);
         await until(tester, (s) => s.progress == null && s.waitingCount == 1);
 
-        expect((ended! as RunEnded).stopReason, isNull);
+        expect((ended! as RunEnded).stopReason, 'server-busy');
         expect(
           seen.any(
             (s) =>
@@ -975,10 +1016,14 @@ void main() {
         );
         final end = controller.status.value!;
         expect(end.waitingCount, 1);
-        expect(end.waiting.single.hold, PhotosBackupHold.serverBusy);
-        expect(end.waiting.single.retryAt, isNotNull);
+        expect(end.waiting.single.hold, PhotosBackupHold.serverStillBusy);
+        expect(end.waiting.single.retryAt, isNull, reason: 'nothing retries');
+        expect(find.textContaining('next try'), findsNothing);
         expect(end.isClean, isFalse);
-        expect(find.text('1 item not backed up'), findsOneWidget);
+        expect(
+          find.text(PhotosBackupHold.serverStillBusy.message),
+          findsWidgets,
+        );
       },
     );
 

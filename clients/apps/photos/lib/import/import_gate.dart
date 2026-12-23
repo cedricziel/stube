@@ -8,6 +8,7 @@ import 'import_queue.dart' show AccountScope;
 import 'import_queue_file.dart';
 import 'import_sign_out.dart';
 import 'import_sign_out_intent.dart';
+import 'inbox_takeover.dart' show ShareInbox, ShareInboxOf;
 
 export '../sign_out_ledger.dart'
     show ImportGate, ImportGateLedger, ImportGateRead;
@@ -91,6 +92,7 @@ Future<ImportGate> settleImportGate({
   required AccountScope scope,
   required String accountKey,
   required ImportGateLedger ledger,
+  ShareInboxOf? inbox,
 }) => runOneAtATime(
   _gates,
   durable.path,
@@ -108,20 +110,36 @@ Future<ImportGate> settleImportGate({
             scope,
             accountKey,
             ledger,
+            await _inboxOf(inbox),
             unowned: owned.isNone,
           );
         },
       ),
 );
 
+// The iPhone inbox, when this platform has one; a failure to find it is no inbox.
+Future<ShareInbox?> _inboxOf(ShareInboxOf? find) async {
+  if (find == null) return null;
+  try {
+    return await find();
+  } on Object {
+    return null;
+  }
+}
+
 Future<ImportGate> _settle(
   Directory durable,
   AccountScope scope,
   String accountKey,
-  ImportGateLedger ledger, {
+  ImportGateLedger ledger,
+  ShareInbox? inbox, {
   required bool unowned,
 }) async {
-  final hasData = importFolderHasData(durable);
+  // What the extension left for the account is import data too: an explicit sign-out owes its
+  // deletion even when the app never made a queue for it.
+  final hasData =
+      importFolderHasData(durable) ||
+      (inbox?.accountDirectory(scope).existsSync() ?? false);
   final ImportGateRead read;
   try {
     read = await ledger.read(accountKey, hasData: hasData);
@@ -162,6 +180,9 @@ Future<ImportGate> _settle(
           result.state == ImportSignOutState.clean ||
           result.state == ImportSignOutState.absent;
       if (!cleaned) return ImportGate.owedExplicit;
+      if (inbox != null && !await inbox.deleteAccount(scope)) {
+        return ImportGate.owedExplicit;
+      }
       return await _acknowledged(ledger, accountKey, read)
           ? ImportGate.clean
           : ImportGate.owedExplicit;

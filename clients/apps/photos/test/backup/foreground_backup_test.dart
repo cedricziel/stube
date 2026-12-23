@@ -167,6 +167,7 @@ void main() {
     String deviceId = 'dev-1',
     AccountSession? as,
     StagingSpaceBridge? bridge,
+    int chunkReserveBytes = 0,
     Future<void> Function(Directory)? makeDirectory,
     DateTime? Function()? since,
   }) => ForegroundBackup(
@@ -187,6 +188,7 @@ void main() {
     httpClient: network,
     uploadClient: network,
     stagingSpace: bridge ?? space,
+    chunkReserveBytes: chunkReserveBytes,
     clock: () => DateTime.utc(2026, 4, 1),
     sleep: (_) async {},
     makeDirectory: makeDirectory ?? (d) => d.create(recursive: true),
@@ -379,6 +381,41 @@ void main() {
       expect(ended.stopReason, 'waiting-for-space');
       expect(library.opened, 0);
       expect(uploads.uploadCount, 0);
+    });
+
+    test(
+      'room_for_the_systems_chunks_is_kept_back_before_anything_is_staged',
+      () async {
+        library.assetList = [photo(1)];
+        claim([1]);
+        space.free = (1 << 30) + (100 << 20);
+
+        final ended =
+            await assemble(chunkReserveBytes: 256 << 20).run() as RunEnded;
+
+        expect(ended.stopReason, 'waiting-for-space');
+        expect(library.opened, 0);
+      },
+    );
+
+    test('the_same_room_is_enough_without_the_reserve', () async {
+      library.assetList = [photo(1)];
+      claim([1]);
+      space.free = (1 << 30) + (100 << 20);
+
+      final ended = await assemble().run() as RunEnded;
+
+      expect((ended.uploaded, ended.stopReason), (1, null));
+    });
+
+    test('a_reserve_that_fits_changes_nothing', () async {
+      library.assetList = [photo(1)];
+      claim([1]);
+
+      final ended =
+          await assemble(chunkReserveBytes: 256 << 20).run() as RunEnded;
+
+      expect((ended.uploaded, ended.stopReason), (1, null));
     });
 
     test('a_cancel_stops_the_run_and_the_next_one_finishes_the_rest', () async {

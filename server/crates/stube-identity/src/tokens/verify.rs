@@ -21,7 +21,8 @@ use serde_json::Value;
 use stube_db::{Db, DbError};
 use stube_sdk::principal::{ClientId, INSTANCE_ADMIN_SCOPE, Jti, PrincipalKind};
 use stube_sdk::{
-    AccountId, BoxFuture, CoreProblem, HouseholdId, Principal, Problem, SessionId, TokenVerifier,
+    AccountId, BoxFuture, CoreProblem, HouseholdId, Principal, Problem, SessionId, SignatureCheck,
+    TokenVerifier,
 };
 use stube_sdk::{GlobalId, IssuedToken, LinkLookup, LinkTokenIssuer, Scopes};
 use time::OffsetDateTime;
@@ -40,6 +41,12 @@ use crate::oauth::token::{Standing, standing};
 pub(crate) const SKEW: i64 = 30;
 /// How long the published `EdDSA` keys are cached.
 const KEYS_CACHED: time::Duration = time::Duration::seconds(60);
+/// How long they may still be used while newer ones cannot be read: a removed key stops
+/// verifying at most this long after its removal.
+const KEYS_USABLE: time::Duration = time::Duration::seconds(120);
+/// How long after a failed read the next one waits, and how long a read may take while the
+/// cached keys are still usable.
+const KEYS_RETRY: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// A resource identity issues access tokens for; its URL is the tokens'
 /// `aud`.
@@ -65,6 +72,8 @@ struct Inner {
     mcp: String,
     /// The published `EdDSA` keys and when they were read.
     keys_cache: std::sync::Mutex<Option<(OffsetDateTime, Arc<[Value]>)>>,
+    /// Held by the one request that reads them; when the last read failed.
+    keys_refresh: tokio::sync::Mutex<Option<std::time::Instant>>,
     /// The link lookup that authorizes link tokens; absent until the host wires it.
     links: std::sync::OnceLock<Arc<dyn LinkLookup>>,
 }
@@ -113,6 +122,7 @@ impl TokenVerifiers {
             mcp: format!("{issuer}/mcp"),
             issuer,
             keys_cache: std::sync::Mutex::new(None),
+            keys_refresh: tokio::sync::Mutex::new(None),
             links: std::sync::OnceLock::new(),
         }))
     }
@@ -290,6 +300,20 @@ impl TokenVerifiers {
         token: &str,
         resources: &[Resource],
     ) -> Result<Option<AccessClaims>, KeyError> {
+        let claims = self.signed(token, resources).await?;
+        Ok(claims.filter(|claims| !self.expired(claims)))
+    }
+
+    fn expired(&self, claims: &AccessClaims) -> bool {
+        claims.exp + SKEW <= self.0.clock.now().unix_timestamp()
+    }
+
+    /// [`TokenVerifiers::decode`] for a token that may have expired.
+    async fn signed(
+        &self,
+        token: &str,
+        resources: &[Resource],
+    ) -> Result<Option<AccessClaims>, KeyError> {
         let keys = self.access_keys().await?;
         let Ok(verified) = verify_signature(token, &keys) else {
             return Ok(None);
@@ -302,7 +326,6 @@ impl TokenVerifiers {
         let valid = verified.typ == ACCESS_TYP
             && claims.iss == self.0.issuer
             && resources.iter().any(|r| claims.aud == self.audience(*r))
-            && claims.exp + SKEW > now
             && claims.iat - SKEW <= now
             // `instance:admin` tokens never name a household.
             && !(claims.hh.is_some() && instance_admin);
@@ -365,14 +388,61 @@ impl TokenVerifiers {
     /// The published `EdDSA` keys (access tokens use no other algorithm, so
     /// no RSA work is spent on forged ones), read at most every
     /// [`KEYS_CACHED`].
+    ///
+    /// One request reads them at a time. Others get the old keys until
+    /// [`KEYS_USABLE`] while it does, and for as long when it fails; without
+    /// usable keys they wait for it.
     async fn access_keys(&self) -> Result<Arc<[Value]>, KeyError> {
-        let now = self.0.clock.now();
-        let cached = self.cache().clone();
-        if let Some((read_at, keys)) = cached
-            && (read_at..read_at + KEYS_CACHED).contains(&now)
-        {
+        if let Some(keys) = self.cached_keys(KEYS_CACHED) {
             return Ok(keys);
         }
+        let mut failed_at = match self.0.keys_refresh.try_lock() {
+            Ok(refresh) => refresh,
+            Err(_) => match self.cached_keys(KEYS_USABLE) {
+                Some(keys) => return Ok(keys),
+                None => self.0.keys_refresh.lock().await,
+            },
+        };
+        // The request before this one may have read them meanwhile.
+        if let Some(keys) = self.cached_keys(KEYS_CACHED) {
+            return Ok(keys);
+        }
+        let result = if failed_at.is_some_and(|at| at.elapsed() < KEYS_RETRY) {
+            Err(KeyError::Crypto(
+                "reading them failed a moment ago".to_owned(),
+            ))
+        } else {
+            let read = if self.cached_keys(KEYS_USABLE).is_some() {
+                // This request has something to fall back to.
+                tokio::time::timeout(KEYS_RETRY, self.read_keys())
+                    .await
+                    .unwrap_or_else(|_| Err(KeyError::Crypto("reading them took long".to_owned())))
+            } else {
+                self.read_keys().await
+            };
+            *failed_at = read.is_err().then(std::time::Instant::now);
+            read
+        };
+        match (result, self.cached_keys(KEYS_USABLE)) {
+            (Err(error), Some(keys)) => {
+                tracing::warn!(%error, "signing keys could not be read; using the cached ones");
+                Ok(keys)
+            }
+            (result, _) => result,
+        }
+    }
+
+    /// The cached keys if they were read less than `age` ago.
+    fn cached_keys(&self, age: time::Duration) -> Option<Arc<[Value]>> {
+        let now = self.0.clock.now();
+        let cached = self.cache().clone();
+        cached
+            .filter(|(read_at, _)| (*read_at..*read_at + age).contains(&now))
+            .map(|(_, keys)| keys)
+    }
+
+    async fn read_keys(&self) -> Result<Arc<[Value]>, KeyError> {
+        let now = self.0.clock.now();
         let mut tx = self.0.db.instance_tx().await?;
         let mut keys = self.0.keys.published(&mut tx).await?;
         tx.commit().await?;
@@ -441,6 +511,30 @@ impl TokenVerifier for ResourceVerifier {
                 Ok(None) => Err(unauthenticated()),
                 Err(error) => {
                     tracing::error!(%error, "could not verify a bearer token");
+                    Err(Problem::core(CoreProblem::Internal))
+                }
+            }
+        })
+    }
+
+    fn check_signature<'a>(
+        &'a self,
+        bearer: &'a str,
+    ) -> BoxFuture<'a, Result<SignatureCheck, Problem>> {
+        Box::pin(async move {
+            if OpaqueToken::parse(OpaqueKind::PersonalAccess, bearer).is_some() {
+                // `/mcp` refuses personal access tokens by their prefix.
+                return Ok(match self.resource {
+                    Resource::Api => SignatureCheck::Unsigned,
+                    Resource::Mcp => SignatureCheck::Forged,
+                });
+            }
+            match self.tokens.signed(bearer, &[self.resource]).await {
+                Ok(None) => Ok(SignatureCheck::Forged),
+                Ok(Some(claims)) if self.tokens.expired(&claims) => Ok(SignatureCheck::Expired),
+                Ok(Some(_)) => Ok(SignatureCheck::Signed),
+                Err(error) => {
+                    tracing::error!(%error, "could not check a bearer token's signature");
                     Err(Problem::core(CoreProblem::Internal))
                 }
             }

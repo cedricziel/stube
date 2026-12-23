@@ -9,10 +9,12 @@ import 'dart:io';
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:photos/backup/backup_access.dart';
 import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/backup/backup_registration.dart';
 import 'package:photos/backup/ledger_file.dart';
 import 'package:photos/backup/library_source.dart';
+import 'package:photos/backup/screen_awake.dart';
 import 'package:photos/photos_backup_composition.dart';
 import 'package:photos/photos_backup_page.dart';
 import 'package:photos/photos_backup_status_screen.dart';
@@ -24,12 +26,25 @@ import 'support/backup_world.dart';
 
 final _setUp = find.byKey(const ValueKey('photos-backup-set-up'));
 final _backUpNow = find.byKey(const ValueKey('photos-backup-back-up-now'));
+final _confirmContinue = find.byKey(
+  const ValueKey('photos-pending-continue-confirm'),
+);
 final _finishSetup = find.byKey(const ValueKey('photos-backup-finish-setup'));
 final _openSettings = find.byKey(const ValueKey('photos-backup-open-settings'));
 final _skip = find.byKey(const ValueKey('photos-existing-folder-skip'));
 final _asNew = find.byKey(const ValueKey('photos-existing-folder-new'));
 final _submit = find.byKey(const ValueKey('photos-backup-setup-submit'));
 final _note = find.byKey(const ValueKey('photos-backup-foreground-note'));
+
+final _staysOn = find.byKey(const ValueKey('photos-backup-screen-stays-on'));
+
+/// What was asked of the phone's screen.
+final class _Screen implements ScreenAwake {
+  final asked = <bool>[];
+
+  @override
+  Future<void> keepOn({required bool on}) async => asked.add(on);
+}
 
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
@@ -38,7 +53,7 @@ void main() {
   // The world's files are real, so it is made and closed outside the test's fake clock.
   setUp(() => w = BackupWorld());
 
-  Widget pageFor(PhotosBackup backup) => MaterialApp(
+  Widget pageFor(PhotosBackup backup, {ScreenAwake? screen}) => MaterialApp(
     theme: StubeTheme.light(),
     home: PhotosBackupPage(
       key: ValueKey(w.scope.account),
@@ -51,6 +66,7 @@ void main() {
         openLedger: openExistingBackupLedger,
       ),
       backup: backup,
+      screen: screen ?? _Screen(),
     ),
   );
 
@@ -80,6 +96,12 @@ void main() {
     await closing;
     await tester.runAsync(w.deleteFolder);
   }
+
+  /// The app died between saving the setup and binding the phone to its folder.
+  void interrupt() => File(
+    '${w.directories.durableFor(backupWorldOrigin, backupWorldAccount).path}'
+    '/$backupLedgerFileName',
+  ).deleteSync();
 
   void pageTest(
     String name,
@@ -112,6 +134,234 @@ void main() {
 
       expect(find.text('Backup is up to date'), findsNothing);
       expect(w.filed(), isEmpty);
+    });
+  });
+
+  group('only some photos may be read', () {
+    pageTest('says so after the run, on an iPhone and on Android', (
+      tester,
+    ) async {
+      w.source.level = LibraryAccess.limited;
+      final backup = w.makeBackup();
+      await tester.runAsync(() => w.register(backup));
+      await show(tester, backup);
+      await untilShown(tester, _backUpNow, 'the status');
+      await tester.tap(_backUpNow);
+      await untilShown(
+        tester,
+        find.text('The 2 items you selected are backed up'),
+        'the finished run with its count',
+      );
+
+      expect(find.text('Your other photos are not backed up.'), findsOneWidget);
+      expect(find.text('Backup is up to date'), findsNothing);
+    });
+  });
+
+  group('what the last run did not see', () {
+    LibraryAsset newPhoto(String id) => LibraryAsset(
+      localId: id,
+      kind: LibraryKind.photo,
+      originalName: '$id.jpg',
+      modifiedAt: DateTime(2027, 2, 1),
+      takenAt: DateTime(2027, 2, 1),
+    );
+
+    /// A finished backup, the page left, [change], and the page opened again.
+    Future<void> backUpThen(
+      WidgetTester tester,
+      String backedUp,
+      void Function() change,
+    ) async {
+      final backup = w.makeBackup();
+      await tester.runAsync(() => w.register(backup));
+      await show(tester, backup);
+      await untilShown(tester, _backUpNow, 'the status');
+      await tester.tap(_backUpNow);
+      await untilShown(tester, find.text(backedUp), 'the finished run');
+      await tester.pumpWidget(const SizedBox());
+      change();
+      await show(tester, backup);
+      await untilShown(tester, _backUpNow, 'the status again');
+    }
+
+    pageTest('new photos are counted, not called up to date', (tester) async {
+      await backUpThen(tester, 'Backup is up to date', () {
+        w.source.items = [...w.source.items, newPhoto('c'), newPhoto('d')];
+      });
+
+      await untilShown(
+        tester,
+        find.text('2 items are not backed up yet. Press “Back up now”.'),
+        'the count of new items',
+      );
+      expect(find.text('Backup is up to date'), findsNothing);
+    });
+
+    pageTest('access widened from a selection is counted', (tester) async {
+      final all = w.source.items;
+      w.source
+        ..level = LibraryAccess.limited
+        ..items = all.sublist(0, 1);
+      await backUpThen(tester, 'The item you selected is backed up', () {
+        w.source
+          ..level = LibraryAccess.full
+          ..items = all;
+      });
+
+      await untilShown(
+        tester,
+        find.text('1 item is not backed up yet. Press “Back up now”.'),
+        'the count of what can now be read',
+      );
+    });
+
+    /// A finished backup, then the screen opened again with its count held.
+    Future<Completer<void>> reopenWhileCounting(
+      WidgetTester tester,
+      PhotosBackup backup,
+    ) async {
+      await tester.runAsync(() => w.register(backup));
+      await show(tester, backup);
+      await untilShown(tester, _backUpNow, 'the status');
+      await tester.tap(_backUpNow);
+      await untilShown(
+        tester,
+        find.text('Backup is up to date'),
+        'the finished run',
+      );
+      await tester.pumpWidget(const SizedBox());
+      w.source.items = [...w.source.items, newPhoto('c')];
+      final gate = w.source.enumerationGate = Completer<void>();
+      await show(tester, backup);
+      await untilShown(
+        tester,
+        find.text('Everything was backed up at the last backup'),
+        'the words that stand while counting',
+      );
+      await until(
+        tester,
+        () => w.source.enumerationGate == null,
+        'the count to read the library',
+      );
+      return gate;
+    }
+
+    pageTest('leaving the screen ends the count', (tester) async {
+      final gate = await reopenWhileCounting(tester, w.makeBackup());
+
+      await tester.pumpWidget(const SizedBox());
+      gate.complete();
+      await until(tester, () => w.source.active == 0, 'the count to end');
+
+      expect(w.source.handedAfterGate, 1);
+    });
+
+    pageTest('a run that starts ends the count', (tester) async {
+      final gate = await reopenWhileCounting(tester, w.makeBackup());
+
+      final backup = tester
+          .widget<PhotosBackupPage>(find.byType(PhotosBackupPage))
+          .backup!;
+      await tester.tap(_backUpNow);
+      gate.complete();
+      // This server does not file a photo it was not given at the start, so it fails.
+      await untilShown(
+        tester,
+        find.text('1 item failed to back up'),
+        'the run that took the new photo',
+      );
+      await until(tester, () => !backup.busy, 'the run to end');
+
+      // It is listed once, not a second time as never looked at.
+      expect(find.textContaining('not backed up yet'), findsNothing);
+
+      expect(w.source.handedAfterGate, 1);
+    });
+
+    pageTest('a phone that cannot be read through vouches for nothing new', (
+      tester,
+    ) async {
+      await backUpThen(tester, 'Backup is up to date', () {
+        w.source.enumerationFails = true;
+      });
+
+      await untilShown(
+        tester,
+        find.text('Everything was backed up at the last backup'),
+        'the careful words',
+      );
+    });
+  });
+
+  group('access that cannot be told or is gone', () {
+    for (final (name, lose) in <(String, void Function(BackupWorld))>[
+      ('a failed read', (w) => w.source.accessFails = true),
+      ('revoked access', (w) => w.source.level = LibraryAccess.denied),
+    ]) {
+      pageTest('$name never reads as up to date', (tester) async {
+        final backup = w.makeBackup();
+        await tester.runAsync(() => w.register(backup));
+        await show(tester, backup);
+        await untilShown(tester, _backUpNow, 'the status');
+        await tester.tap(_backUpNow);
+        await untilShown(
+          tester,
+          find.text('Backup is up to date'),
+          'the finished run',
+        );
+        await tester.pumpWidget(const SizedBox());
+        lose(w);
+        await show(tester, backup);
+        await untilShown(tester, _backUpNow, 'the status again');
+
+        expect(find.text('Backup is up to date'), findsNothing);
+        expect(find.text('Nothing waiting to back up'), findsOneWidget);
+      });
+    }
+  });
+
+  group('the screen stays on', () {
+    pageTest('only while a run goes, on Android, and says so', (tester) async {
+      final screen = _Screen();
+      final backup = w.makeBackup();
+      await tester.runAsync(() => w.register(backup));
+      tester.view.physicalSize = const Size(800, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(pageFor(backup, screen: screen));
+      await untilShown(tester, _backUpNow, 'the status');
+      expect(screen.asked, isEmpty);
+      expect(_staysOn, findsNothing);
+      final read = w.source.hold = Completer<void>();
+
+      await tester.tap(_backUpNow);
+      await untilShown(tester, _staysOn, 'the run');
+      expect(screen.asked, [true]);
+
+      read.complete();
+      await until(tester, () => !backup.busy, 'the run to end');
+      await tester.pump();
+      await tester.pump();
+
+      expect(screen.asked, [true, false]);
+      expect(_staysOn, findsNothing);
+    });
+
+    pageTest('and is released when the page is left', (tester) async {
+      final screen = _Screen();
+      final backup = w.makeBackup();
+      await tester.runAsync(() => w.register(backup));
+      await tester.pumpWidget(pageFor(backup, screen: screen));
+      await untilShown(tester, _backUpNow, 'the status');
+      final read = w.source.hold = Completer<void>();
+      await tester.tap(_backUpNow);
+      await untilShown(tester, _staysOn, 'the run');
+
+      await tester.pumpWidget(const SizedBox());
+
+      expect(screen.asked, [true, false]);
+      read.complete();
     });
   });
 
@@ -168,6 +418,7 @@ void main() {
     pageTest('a saved setup that was not finished is finished, not '
         'replaced', (tester) async {
       await tester.runAsync(w.pendContinue);
+      interrupt();
       final backup = w.makeBackup();
       await show(tester, backup);
       await untilShown(tester, _finishSetup, 'Finish setup');
@@ -183,33 +434,86 @@ void main() {
 
       expect(w.filed(), isEmpty, reason: 'nothing starts before consent');
     });
-  });
 
-  group('a continued backup', () {
-    pageTest('offers Back up now once its run has ended, without reopening', (
-      tester,
-    ) async {
+    pageTest('an interrupted setup takes one confirmation and shows no '
+        'folder id', (tester) async {
       await tester.runAsync(w.pendContinue);
+      interrupt();
       final backup = w.makeBackup();
       await show(tester, backup);
       await untilShown(tester, _finishSetup, 'Finish setup');
       await tester.tap(_finishSetup);
-      for (final key in [
-        'photos-pending-continue-confirm',
-        'photos-pending-consent-start',
-      ]) {
-        final button = find.byKey(ValueKey(key));
-        await untilShown(tester, button, key);
-        await tester.tap(button);
-        await tester.pump();
-      }
-      await untilShown(tester, _backUpNow, 'Back up now');
+      await untilShown(tester, _confirmContinue, 'the saved setup');
+      expect(find.textContaining('stube:files'), findsNothing);
 
+      await tester.tap(_confirmContinue);
+      await until(tester, () => w.filed().length == 2, 'the backup');
+      await untilShown(tester, _backUpNow, 'the status');
+    });
+  });
+
+  group('a continued backup', () {
+    Future<void> runToItsEnd(WidgetTester tester, PhotosBackup backup) async {
+      await untilShown(tester, _backUpNow, 'Back up now');
       expect(_finishSetup, findsNothing);
+      await tester.tap(_backUpNow);
+      await tester.pump();
       await until(tester, () => !backup.busy, 'the run to end');
       await tester.pumpAndSettle();
+    }
+
+    pageTest('with an item that never reads says Back up now, also after a '
+        'restart, and files nothing twice', (tester) async {
+      await tester.runAsync(w.pendContinue);
+      w.source.items = [
+        for (final id in ['a', 'b', 'c']) backupWorldPhoto(id),
+      ];
+      w.source.unreadable.add('c');
+      final first = w.makeBackup();
+      await show(tester, first);
+      await runToItsEnd(tester, first);
+
+      expect(w.filed(), ['a.jpg', 'b.jpg']);
       expect(_backUpNow, findsOneWidget);
       expect(_finishSetup, findsNothing);
+
+      // The app was closed and opened again.
+      await tester.pumpWidget(const SizedBox());
+      var closed = false;
+      final closing = first.close().whenComplete(() => closed = true);
+      await until(tester, () => closed, 'the first backup to close');
+      await closing;
+      final again = w.makeBackup();
+      await show(tester, again);
+      await runToItsEnd(tester, again);
+
+      expect(find.byType(PhotosPendingContinue), findsNothing);
+      expect(w.filed(), ['a.jpg', 'b.jpg'], reason: 'nothing filed twice');
+      expect(_finishSetup, findsNothing);
+    });
+
+    pageTest('asks again when more of the library can be read than was '
+        'confirmed', (tester) async {
+      await tester.runAsync(
+        () => w.pendContinue(
+          access: const BackupAccess(
+            media: LibraryAccess.limited,
+            location: true,
+          ),
+        ),
+      );
+      final backup = w.makeBackup();
+      await show(tester, backup);
+      await untilShown(tester, _backUpNow, 'Back up now');
+
+      await tester.tap(_backUpNow);
+      await untilShown(
+        tester,
+        find.byType(PhotosPendingContinue),
+        'the saved setup',
+      );
+
+      expect(w.filed(), isEmpty);
     });
   });
 
@@ -329,6 +633,13 @@ void main() {
             find.byType(PhotosBackupStatusScreen),
           )
           .onRetryFailed;
+      // Opening the screen reads the library once, to count what no run has seen.
+      await until(
+        tester,
+        () => w.source.enumerations > 0 && w.source.active == 0,
+        'the count',
+      );
+      final reads = w.source.enumerations;
       await tester.pumpWidget(const SizedBox());
       retry();
       for (var i = 0; i < 20; i++) {
@@ -338,7 +649,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
       }
 
-      expect(w.source.enumerations, 0);
+      expect(w.source.enumerations, reads);
       expect(backup.busy, isFalse);
       expect(tester.takeException(), isNull);
     });

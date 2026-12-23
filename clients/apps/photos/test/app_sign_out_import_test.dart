@@ -25,6 +25,7 @@ import 'package:photos/import/import_sign_out.dart';
 import 'package:photos/import/import_sign_out_intent.dart';
 import 'package:photos/import/share_import_setup.dart';
 import 'package:photos/import/share_intake.dart';
+import 'package:photos/import/share_snapshot_feed.dart' show shareSignInId;
 import 'package:photos/import/staging_area.dart';
 import 'package:photos/main.dart';
 import 'package:photos/photos_library_navigation.dart';
@@ -755,6 +756,11 @@ void main() {
         final entries = await ledgerOf(tester, alex);
         expect(entries, hasLength(1));
         expect(entries.single['cause'], 'authFailure');
+        expect(
+          entries.single['endedSignIn'],
+          shareSignInId(alex.record.signInId!),
+          reason: 'the extension names the sign-in this attempt ended',
+        );
         expect(entries.single['outcome'], 'completed');
         expect(entries.single['acknowledged'], isNot(true));
         expect(importSignOutPending(durableOf(alex)), isFalse);

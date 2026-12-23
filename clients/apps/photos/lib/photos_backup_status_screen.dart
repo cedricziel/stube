@@ -1,8 +1,10 @@
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart'
+    show ValueListenable, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'backup/backup_start.dart';
+import 'byte_size.dart';
 import 'photos_backup_status.dart';
 import 'when_words.dart';
 
@@ -25,6 +27,8 @@ class PhotosBackupStatusScreen extends StatelessWidget {
     this.onReload,
     this.bottom,
     this.start = const BackupStartsAllTime(),
+    this.selection,
+    this.notRecorded = 0,
     this.now = DateTime.now,
     super.key,
   });
@@ -47,6 +51,13 @@ class PhotosBackupStatusScreen extends StatelessWidget {
   /// Where the backup starts.
   final BackupStart start;
 
+  /// The selection the app is limited to; null when it may read the whole library.
+  final PhotosBackupSelection? selection;
+
+  /// Items on the phone the backup record does not hold as they are now; null while they are
+  /// not counted or cannot be.
+  final int? notRecorded;
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Backup')),
@@ -62,6 +73,8 @@ class PhotosBackupStatusScreen extends StatelessWidget {
                 onReload: onReload,
                 now: now,
                 start: start,
+                selection: selection,
+                notRecorded: notRecorded,
               ),
       ),
     ),
@@ -75,6 +88,8 @@ class _Body extends StatelessWidget {
     required this.onReload,
     required this.now,
     required this.start,
+    required this.selection,
+    required this.notRecorded,
   });
 
   final PhotosBackupStatus status;
@@ -83,6 +98,13 @@ class _Body extends StatelessWidget {
   final DateTime Function() now;
 
   final BackupStart start;
+
+  /// The selection the app is limited to; null when it may read the whole library.
+  final PhotosBackupSelection? selection;
+
+  /// Items on the phone the backup record does not hold as they are now; null while they are
+  /// not counted or cannot be.
+  final int? notRecorded;
 
   @override
   Widget build(BuildContext context) {
@@ -106,7 +128,13 @@ class _Body extends StatelessWidget {
               padding: EdgeInsets.all(tokens.space4),
               sliver: SliverList.list(
                 children: <Widget>[
-                  _Headline(status: status, now: now, start: start),
+                  _Headline(
+                    status: status,
+                    now: now,
+                    start: start,
+                    selection: selection,
+                    notRecorded: notRecorded,
+                  ),
                   if (status.phase == PhotosBackupPhase.unreadable &&
                       onReload != null)
                     Align(
@@ -203,8 +231,9 @@ class _Body extends StatelessWidget {
                     title: Text(item.name),
                     subtitle: Text(
                       item.retryAt == null
-                          ? item.hold.itemLabel
-                          : '${item.hold.itemLabel} · next try '
+                          ? item.hold.itemLabelOn(defaultTargetPlatform)
+                          : '${item.hold.itemLabelOn(defaultTargetPlatform)}'
+                                ' · next try '
                                 '${_at(context, item.retryAt!, now())}',
                     ),
                   );
@@ -237,11 +266,20 @@ class _Headline extends StatelessWidget {
     required this.status,
     required this.now,
     required this.start,
+    required this.selection,
+    required this.notRecorded,
   });
 
   final PhotosBackupStatus status;
   final DateTime Function() now;
   final BackupStart start;
+
+  /// The selection the app is limited to; null when it may read the whole library.
+  final PhotosBackupSelection? selection;
+
+  /// Items on the phone the backup record does not hold as they are now; null while they are
+  /// not counted or cannot be.
+  final int? notRecorded;
 
   @override
   Widget build(BuildContext context) {
@@ -262,6 +300,14 @@ class _Headline extends StatelessWidget {
       PhotosBackupPhase.idle => Text(
         !status.isClean
             ? _idleHeadline(status)
+            : selection != null && !selection!.known
+            ? 'Nothing waiting to back up'
+            : (notRecorded ?? 0) > 0
+            ? _notRecorded(notRecorded!)
+            : notRecorded == null && start is! BackupStartUnknown
+            ? 'Everything was backed up at the last backup'
+            : selection != null && start is! BackupStartUnknown
+            ? _selectionHeadline(selection!, start)
             : switch (start) {
                 BackupStartsAllTime() => _idleHeadline(status),
                 BackupStartsOn(:final day) => 'Up to date from ${_day(day)}',
@@ -275,8 +321,13 @@ class _Headline extends StatelessWidget {
       ),
       PhotosBackupPhase.waiting || PhotosBackupPhase.paused =>
         hold!.needsPerson
-            ? StubeMessageBlock.error(message: hold.message)
-            : Text(hold.message, style: style.titleMedium),
+            ? StubeMessageBlock.error(
+                message: hold.messageOn(defaultTargetPlatform),
+              )
+            : Text(
+                hold.messageOn(defaultTargetPlatform),
+                style: style.titleMedium,
+              ),
     };
     final failed = status.lastRunError;
     final held =
@@ -289,6 +340,22 @@ class _Headline extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           lead,
+          // Below a headline about something else, else it is the headline above.
+          if ((notRecorded ?? 0) > 0 &&
+              status.phase != PhotosBackupPhase.backingUp &&
+              !(status.phase == PhotosBackupPhase.idle &&
+                  status.isClean &&
+                  (selection?.known ?? true))) ...<Widget>[
+            SizedBox(height: tokens.space1),
+            Text(_notRecorded(notRecorded!), style: style.bodyMedium),
+          ],
+          if (selection?.known ?? false) ...<Widget>[
+            SizedBox(height: tokens.space1),
+            Text(
+              'Your other photos are not backed up.',
+              style: style.bodyMedium,
+            ),
+          ],
           if (start is BackupStartsOn &&
               status.phase == PhotosBackupPhase.idle &&
               status.isClean) ...<Widget>[
@@ -346,11 +413,11 @@ class _Progress extends StatelessWidget {
     final name = progress.currentName;
     final all = progress.totalBytes;
     final bytes = sent != null && total != null
-        ? '${_bytes(sent)} of ${_bytes(total)}'
+        ? '${byteSize(sent)} of ${byteSize(total)}'
         : all != null
-        ? '${_bytes(progress.doneBytes)} of ${_bytes(all)}'
+        ? '${byteSize(progress.doneBytes)} of ${byteSize(all)}'
         : progress.doneBytes > 0
-        ? '${_bytes(progress.doneBytes)} so far'
+        ? '${byteSize(progress.doneBytes)} so far'
         : null;
     final detail = [?name, ?bytes].join(' · ');
     return Padding(
@@ -393,6 +460,20 @@ class _SectionHeader extends StatelessWidget {
   }
 }
 
+/// The words for a clean backup of a library the app may read only in part. The headline
+/// names the selection, never the phone: the rest of it is not backed up.
+String _selectionHeadline(PhotosBackupSelection selection, BackupStart start) {
+  final from = switch (start) {
+    BackupStartsOn(:final day) => ' from ${_day(day)} on',
+    _ => '',
+  };
+  return switch (selection.count) {
+    1 => 'The item you selected$from is backed up',
+    null => 'The items you selected$from are backed up',
+    final n => 'The $n items you selected$from are backed up',
+  };
+}
+
 /// The words for a run that is not going and not held. "Up to date" is only for a backup with
 /// nothing failed and nothing waiting; every other combination says what is left, so a failure
 /// is never reported as success.
@@ -417,19 +498,11 @@ String _backingUp(PhotosBackupProgress progress) {
       : 'Backing up, ${progress.doneItems} done so far';
 }
 
-String _items(int n) => n == 1 ? '1 item' : '$n items';
+String _notRecorded(int n) =>
+    '${_items(n)} ${n == 1 ? 'is' : 'are'} not backed up yet. '
+    'Press “Back up now”.';
 
-String _bytes(int n) {
-  if (n < 1000) return '$n B';
-  const units = ['kB', 'MB', 'GB', 'TB'];
-  var value = n / 1000;
-  var unit = 0;
-  while (value >= 1000 && unit < units.length - 1) {
-    value /= 1000;
-    unit++;
-  }
-  return '${value >= 100 ? value.round() : value.toStringAsFixed(1)} ${units[unit]}';
-}
+String _items(int n) => n == 1 ? '1 item' : '$n items';
 
 /// A time in the future ("today at 14:05", "tomorrow at …" falls back to the date).
 String _at(BuildContext context, DateTime at, DateTime now) {

@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show TargetPlatform;
+
 /// Why the backup is not sending, or why one item is not backed up yet.
 ///
 /// The words are the ones the person reads; the engine decides which hold applies, this file
@@ -30,6 +32,22 @@ enum PhotosBackupHold {
     'Waiting: the server is busy. The app asks again by itself.',
     needsPerson: false,
     shortMessage: 'Waiting for the server',
+  ),
+
+  /// A run ended because the server kept asking it to wait. Nothing asks again by itself.
+  serverStillBusy(
+    'server-still-busy',
+    'The server is busy, so some items are not backed up yet. '
+        'Press “Back up now” to try again later.',
+    needsPerson: true,
+    shortMessage: 'The server is busy',
+  ),
+
+  /// The server asked the app to wait and no run is going, so nothing asks again by itself.
+  stillWaiting(
+    'still-waiting',
+    'Still waiting. “Back up now” continues.',
+    needsPerson: true,
   ),
 
   /// The item has not had its turn yet. Not a reason to worry; it is what "not backed up"
@@ -93,6 +111,22 @@ enum PhotosBackupHold {
         'Press “Back up now” to try again.',
     needsPerson: true,
     shortMessage: 'Some items could not be read',
+  ),
+
+  /// Images are not read, because Android would hand them out without their location.
+  waitingForLocation(
+    'waiting-for-location',
+    'Your photos wait until you allow access to their location in your '
+        "phone's settings. Then press “Back up now”.",
+    needsPerson: true,
+    shortMessage: 'Waits until you allow access to its location',
+  ),
+
+  /// One item's bytes were not handed out.
+  unreadableOriginal(
+    'unreadable-original',
+    'Could not be read from this phone or iCloud',
+    needsPerson: true,
   ),
 
   /// The sign-in was rejected.
@@ -166,6 +200,17 @@ enum PhotosBackupHold {
   /// The short form for a row in the "Not backed up" list, where a long [message] repeated
   /// per item would bury the list. Most holds are short enough to be their own label.
   String get itemLabel => shortMessage ?? message;
+
+  /// [message] as [platform] reads it: only an iPhone has an iCloud.
+  String messageOn(TargetPlatform platform) => _on(platform, message);
+
+  /// [itemLabel] as [platform] reads it.
+  String itemLabelOn(TargetPlatform platform) => _on(platform, itemLabel);
+
+  static String _on(TargetPlatform platform, String words) =>
+      platform == TargetPlatform.android
+      ? words.replaceFirst(' or iCloud', '')
+      : words;
 
   /// Whether nothing changes until the person does something. A hold that passes by itself
   /// (the network, the battery, the charger, a busy server) is only mentioned.
@@ -400,6 +445,7 @@ final class PhotosBackupStatus {
     PhotosBackupProgress? progress,
     PhotosBackupHold? hold,
     int? waitingCount,
+    List<PhotosBackupWaitingItem>? waiting,
     bool lastRunError = false,
   }) => PhotosBackupStatus(
     phase: phase,
@@ -409,7 +455,7 @@ final class PhotosBackupStatus {
     retryNotBefore: phase == PhotosBackupPhase.paused ? retryNotBefore : null,
     waitingCount: waitingCount ?? this.waitingCount,
     failedCount: failedCount,
-    waiting: waiting,
+    waiting: waiting ?? this.waiting,
     failed: failed,
     serverProcessing: serverProcessing,
     retryingFailed: retryingFailed,
@@ -431,4 +477,20 @@ final class PhotosBackupStatus {
       failedCount == 0 &&
       waitingCount == 0 &&
       !lastRunError;
+}
+
+/// The app may not read the whole library, or cannot tell whether it may, so nothing may say
+/// the phone is backed up. A screen is given none of these only for full access.
+final class PhotosBackupSelection {
+  /// A selection of [count] items, or of a number that could not be counted.
+  const PhotosBackupSelection(this.count) : known = true;
+
+  /// What may be read cannot be told, or nothing may.
+  const PhotosBackupSelection.unknown() : count = null, known = false;
+
+  /// How many items may be read, when counted.
+  final int? count;
+
+  /// Whether the person is known to have selected the items.
+  final bool known;
 }

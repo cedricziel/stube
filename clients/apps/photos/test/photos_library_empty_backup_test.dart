@@ -2,7 +2,9 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:photos/photos_backup_onboarding.dart';
 import 'package:photos/photos_backup_page.dart';
+import 'package:stube_photos/stube_photos.dart';
 
 import 'support/app_fixture.dart';
 import 'support/library_capture_fixture.dart';
@@ -53,12 +55,47 @@ void main() {
     expect(reads(), before + 1, reason: 'a backup may have filled the Library');
   });
 
+  testWidgets('empty_timeline_offers_backup_setup_on_android', (tester) async {
+    ExclusionRunner()
+      ..install()
+      ..answer = true;
+    // After install, which switches to iOS.
+    platform(TargetPlatform.android);
+    await open(tester);
+
+    await tester.tap(backUp);
+    await settle(
+      tester,
+      done: () => find.text('Set up backup').evaluate().isNotEmpty,
+    );
+    final setUpBackup = find.byKey(const ValueKey('photos-backup-set-up'));
+    expect(setUpBackup, findsOneWidget);
+
+    await tester.tap(setUpBackup);
+    await settle(
+      tester,
+      done: () => find
+          .byKey(const ValueKey('photos-backup-onboarding-skip'))
+          .evaluate()
+          .isNotEmpty,
+    );
+    expect(find.byType(PhotosBackupOnboarding), findsOneWidget);
+  });
+
+  // The app itself opens on an iPhone and on Android only, which both back up, so a place
+  // without backup is shown to the empty state directly.
   testWidgets('empty_timeline_offers_no_backup_where_none_can_start', (
     tester,
   ) async {
-    platform(TargetPlatform.android);
-    await open(tester);
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: PhotosLibraryStatusView(status: PhotosLibraryEmpty()),
+        ),
+      ),
+    );
+
     expect(find.text('No photos yet'), findsOneWidget);
-    expect(backUp, findsNothing);
+    expect(find.byType(FilledButton), findsNothing);
   });
 }

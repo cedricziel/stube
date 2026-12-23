@@ -156,10 +156,25 @@ final class _FileIds extends UnmodifiableMapBase<String, String> {
 /// The files could not be read: not "the folder holds none", and never a partial map.
 final class DeviceFolderHashesUnknown extends DeviceFolderHashes {
   /// Unknown because of [problem].
-  const DeviceFolderHashesUnknown(this.problem);
+  const DeviceFolderHashesUnknown(this.problem, {this.wait});
 
   /// What went wrong.
   final DeviceFoldersProblem problem;
+
+  /// How long the server asked to wait before the files are read again, if it did.
+  final Duration? wait;
+}
+
+/// The wait a 429 or 503 behind [error] asks for. A 429 is always a wait; a 503 is one only
+/// if it says how long.
+Duration? serverAskedWait(Object error) {
+  if (error is! StubeProblem) return null;
+  final asked = error.retryAfter;
+  return switch (error.status) {
+    429 || 503 when asked != null && asked > Duration.zero => asked,
+    429 => const Duration(seconds: 5),
+    _ => null,
+  };
 }
 
 /// What [ExistingDeviceFolderFinder.confirm] could tell.
@@ -218,7 +233,8 @@ final class ExistingDeviceFolderFinder {
   final FolderPrivacy _privacy;
 
   /// Reads the folders now.
-  Future<ExistingDeviceFolders> find() => _run(_read, DeviceFoldersUnknown.new);
+  Future<ExistingDeviceFolders> find() =>
+      _run(_read, (problem, _) => DeviceFoldersUnknown(problem));
 
   /// Checks that [chosen] is still the folder that was offered, now, and that it is private:
   /// the check [readHashes] makes before it reads a file, without reading any. A folder is
@@ -258,19 +274,26 @@ final class ExistingDeviceFolderFinder {
   ///
   /// It does not bind, register, create or write anything. Binding is a later step that checks
   /// privacy again when it binds and when a run starts.
-  Future<DeviceFolderHashes> readHashes(ExistingDeviceFolder chosen) =>
-      _run(() => _readHashes(chosen), DeviceFolderHashesUnknown.new);
+  Future<DeviceFolderHashes> readHashes(ExistingDeviceFolder chosen) => _run(
+    () => _readHashes(chosen),
+    (problem, error) => DeviceFolderHashesUnknown(
+      problem,
+      wait: error == null ? null : serverAskedWait(error),
+    ),
+  );
 
   Future<T> _run<T>(
     Future<T> Function() read,
-    T Function(DeviceFoldersProblem problem) unknown,
+    T Function(DeviceFoldersProblem problem, Object? error) unknown,
   ) async {
-    if (!isCurrent()) return unknown(DeviceFoldersProblem.sessionChanged);
+    if (!isCurrent()) {
+      return unknown(DeviceFoldersProblem.sessionChanged, null);
+    }
     _privacy.forgetHome();
     try {
       return await read();
     } on Object catch (error) {
-      return unknown(_problemOf(error));
+      return unknown(_problemOf(error), error);
     }
   }
 
@@ -285,6 +308,7 @@ final class ExistingDeviceFolderFinder {
       SharingAnswerMalformed() ||
       _Unverified() => DeviceFoldersProblem.unverified,
       _Changed() => DeviceFoldersProblem.changed,
+      StubeProblem(status: 429) => DeviceFoldersProblem.unavailable,
       StubeProblem(:final status) when status >= 400 && status < 500 =>
         DeviceFoldersProblem.unverified,
       _ => DeviceFoldersProblem.unavailable,

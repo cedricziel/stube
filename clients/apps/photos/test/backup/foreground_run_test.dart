@@ -65,6 +65,9 @@ final class _Library implements LibrarySource {
   var enumerations = 0;
   Set<String> failOpen = {};
   Set<String> unavailable = {};
+
+  /// Images Android would hand out without their location.
+  var unlocated = <String>{};
   void Function(int opened)? onOpen;
 
   /// Assets whose content is another asset's: `p2` holding the bytes of `p1`.
@@ -86,6 +89,11 @@ final class _Library implements LibrarySource {
     opened.add('$localId/$resource');
     onOpen?.call(opened.length);
     if (failOpen.contains(localId)) return Stream.error(StateError('gone'));
+    if (unlocated.contains(localId)) {
+      return Stream.error(
+        const LibraryOriginalUnavailable(OriginalWait.location),
+      );
+    }
     if (unavailable.contains(localId)) {
       return Stream.error(const LibraryOriginalUnavailable());
     }
@@ -203,6 +211,7 @@ void main() {
     BackupLinker? linkWith,
     int stagedAhead = 4,
     int maxWaits = 3,
+    Duration maxServerWait = const Duration(minutes: 10),
     Duration presenceMaxAge = const Duration(minutes: 10),
     int presenceBatchLimit = maxPresenceHashes,
     Future<StagingSweep> Function(Directory, {required DateTime now})?
@@ -230,6 +239,7 @@ void main() {
     freeBytes: free ?? () async => 100 << 30,
     stagedAhead: stagedAhead,
     maxWaits: maxWaits,
+    maxServerWait: maxServerWait,
     presenceMaxAge: presenceMaxAge,
     presenceBatchLimit: presenceBatchLimit,
     sweepOrphans: sweepOrphans ?? sweepStagingOrphans,
@@ -789,6 +799,28 @@ void main() {
       expect(library.enumerations, 0);
     });
 
+    test(
+      'photos_waiting_only_for_their_location_end_the_run_saying_so',
+      () async {
+        library.assetList = [photo(2), photo(1)];
+        library.unlocated = {'p2'};
+
+        final ended = await runOnce();
+
+        expect((ended.uploaded, ended.stopReason), (1, 'waiting-for-location'));
+      },
+    );
+
+    test('a_location_and_another_wait_end_the_run_as_unreadable', () async {
+      library.assetList = [photo(3), photo(2), photo(1)];
+      library.unlocated = {'p2'};
+      library.unavailable = {'p3'};
+
+      final ended = await runOnce();
+
+      expect(ended.stopReason, 'waiting-for-original');
+    });
+
     test('an_item_that_cannot_be_read_waits_and_the_run_says_so', () async {
       library.assetList = [photo(2), photo(1)];
       library.unavailable = {'p2'};
@@ -1158,22 +1190,154 @@ void main() {
       expect(sleeps.first, lessThanOrEqualTo(const Duration(seconds: 30)));
     });
 
-    test('an_item_that_waits_too_often_is_left_for_the_next_run', () async {
+    test('an_item_that_keeps_failing_to_go_is_left_for_the_next_run', () async {
       library.assetList = [photo(1)];
-      linker.answers.addAll(
-        List.filled(10, const LinkLater(wait: Duration(seconds: 5))),
-      );
+      linker.answers.addAll(List.filled(10, const LinkLater()));
 
       final ended = await runOnce(with_: runner(maxWaits: 2));
 
       expect(linker.requests, hasLength(3));
       expect((ended.uploaded, ended.stopReason), (0, null));
       expect(await status('p1'), anyOf('uploading', 'linking'));
-      expect(
-        ended.retryNotBefore,
-        clock.add(const Duration(seconds: 5)),
-        reason: 'the last wait the server asked for, kept for whoever starts the next run',
+    });
+
+    test('a_server_that_keeps_asking_to_wait_is_waited_for', () async {
+      library.assetList = [photo(1)];
+      linker.answers.addAll(
+        List.filled(10, const LinkLater(wait: Duration(seconds: 5))),
       );
+
+      final ended = await runOnce();
+
+      expect((ended.uploaded, ended.stopReason), (1, null));
+      expect(sleeps, List.filled(10, const Duration(seconds: 5)));
+    });
+
+    test('a_server_busy_for_too_long_ends_the_run_saying_so', () async {
+      library.assetList = [photo(2), photo(1)];
+      for (final n in [1, 2]) {
+        linker.replies['IMG_$n.jpg'] = const LinkLater(
+          wait: Duration(seconds: 30),
+        );
+      }
+      final started = clock;
+
+      final ended = await runOnce();
+
+      expect((ended.uploaded, ended.stopReason), (0, 'server-busy'));
+      expect(
+        clock.difference(started),
+        lessThanOrEqualTo(const Duration(minutes: 10)),
+      );
+      expect(
+        clock.difference(started),
+        greaterThan(const Duration(minutes: 8)),
+      );
+      expect(ended.retryNotBefore, isNotNull);
+      expect(await ledger.uploadQueue('dev-1'), hasLength(2));
+    });
+
+    test('each_item_that_goes_starts_the_waiting_over', () async {
+      library.assetList = [for (var n = 4; n >= 1; n--) photo(n)];
+      for (var n = 0; n < 4; n++) {
+        linker.answers.add(const LinkLater(wait: Duration(minutes: 2)));
+        linker.answers.add(const LinkLater(wait: Duration(minutes: 2)));
+        linker.answers.add(
+          Linked(fileId: 'stube:files:file:$n', fileName: 'IMG.jpg'),
+        );
+      }
+
+      final ended = await runOnce(with_: runner(stagedAhead: 1));
+
+      expect((ended.uploaded, ended.stopReason), (4, null));
+    });
+
+    test('a_long_upload_between_waits_is_not_time_spent_waiting', () async {
+      library.assetList = [photo(1)];
+      linker.answers.addAll(
+        List.filled(2, const LinkLater(wait: Duration(seconds: 5))),
+      );
+      linker.onLink = (started) {
+        if (started == 2) clock = clock.add(const Duration(minutes: 11));
+      };
+
+      final ended = await runOnce();
+
+      expect((ended.uploaded, ended.stopReason), (1, null));
+    });
+
+    test('a_busy_folder_check_is_waited_for', () async {
+      library.assetList = [photo(1)];
+      var checks = 0;
+
+      final ended = await runOnce(
+        with_: runner(
+          verifyWith: () async => ++checks < 3
+              ? const DeviceFolderLater(wait: Duration(seconds: 5))
+              : const DeviceFolderDone(),
+        ),
+      );
+
+      expect((ended.uploaded, ended.stopReason), (1, null));
+      expect(sleeps, List.filled(2, const Duration(seconds: 5)));
+    });
+
+    test('a_folder_check_busy_for_too_long_says_so', () async {
+      library.assetList = [photo(1)];
+      final started = clock;
+
+      final ended = await runOnce(
+        with_: runner(
+          verifyWith: () async =>
+              const DeviceFolderLater(wait: Duration(seconds: 30)),
+        ),
+      );
+
+      expect(ended.stopReason, 'server-busy');
+      expect(clock.difference(started), const Duration(minutes: 10));
+      expect(library.opened, isEmpty);
+    });
+
+    test('a_long_wait_on_the_folder_check_is_not_slept_through', () async {
+      library.assetList = [photo(1)];
+
+      final ended = await runOnce(
+        with_: runner(
+          verifyWith: () async =>
+              const DeviceFolderLater(wait: Duration(hours: 1)),
+        ),
+      );
+
+      expect(ended.stopReason, 'server-busy');
+      expect(sleeps, isEmpty);
+    });
+
+    test('a_cancel_ends_the_wait_for_the_folder_check', () async {
+      library.assetList = [photo(1)];
+      final cancel = Completer<void>();
+      onSleep = cancel.complete;
+
+      final ended = await runOnce(
+        with_: runner(
+          verifyWith: () async =>
+              const DeviceFolderLater(wait: Duration(seconds: 30)),
+        ),
+        cancel: cancel.future,
+      );
+
+      expect(ended.stopReason, 'cancelled');
+    });
+
+    test('a_cancel_ends_the_wait_for_a_busy_server', () async {
+      library.assetList = [photo(1)];
+      linker.answers.add(const LinkLater(wait: Duration(seconds: 30)));
+      final cancel = Completer<void>();
+      onSleep = cancel.complete;
+
+      final ended = await runOnce(cancel: cancel.future);
+
+      expect((ended.uploaded, ended.stopReason), (0, 'cancelled'));
+      expect(linker.requests, hasLength(1));
     });
 
     test(
@@ -1888,6 +2052,76 @@ void main() {
       expect(creations(), isEmpty);
     });
 
+    test(
+      'a_refused_check_does_not_end_a_run_with_a_transfer_under_way',
+      () async {
+        library.assetList = [photo(2), photo(1)];
+        final gate = Completer<void>();
+        linker.hold = (request) =>
+            request.name == 'IMG_2.jpg' ? gate.future : null;
+        var asked = 0;
+        server.intercept = (r) {
+          if (!isCheck(r) || ++asked != 2) return null;
+          // The first item's transfer is still under way when this is refused.
+          Timer(const Duration(milliseconds: 100), gate.complete);
+          return problem(
+            429,
+            'urn:stube:problem:rate-limited',
+            headers: {'retry-after': '60'},
+          );
+        };
+
+        final ended = await runOnce(
+          with_: runner(
+            presenceBatchLimit: 1,
+            maxServerWait: const Duration(seconds: 30),
+          ),
+        );
+
+        expect((ended.uploaded, ended.stopReason), (2, null));
+      },
+    );
+
+    test('a_refused_batch_waits_until_one_time', () async {
+      library.assetList = [photo(3), photo(2), photo(1)];
+      clockOverride = () =>
+          clock = clock.add(const Duration(milliseconds: 100));
+      final cancel = Completer<void>();
+      onSleep = cancel.complete;
+      server.intercept = (r) => isCheck(r)
+          ? problem(
+              429,
+              'urn:stube:problem:rate-limited',
+              headers: {'retry-after': '30'},
+            )
+          : null;
+
+      await runOnce(with_: runner(stagedAhead: 3), cancel: cancel.future);
+
+      expect({
+        for (final id in ['p1', 'p2', 'p3']) await deadlineOf(id),
+      }, hasLength(1));
+    });
+
+    test('a_refused_check_leaves_later_checks_batched', () async {
+      library.assetList = [photo(3), photo(2), photo(1)];
+      var refused = false;
+      server.intercept = (r) {
+        if (!isCheck(r) || refused) return null;
+        refused = true;
+        return problem(
+          429,
+          'urn:stube:problem:rate-limited',
+          headers: {'retry-after': '2'},
+        );
+      };
+
+      final ended = await runOnce(with_: runner(stagedAhead: 3));
+
+      expect(ended.uploaded, 3);
+      expect([for (final r in checks()) asked(r).length], [3, 3]);
+    });
+
     test('a_retry_after_on_the_check_parks_every_item_of_the_batch_across_a_restart', () async {
       library.assetList = [photo(3), photo(2), photo(1)];
       server.intercept = (r) => isCheck(r)
@@ -1904,6 +2138,7 @@ void main() {
 
       expect(first.uploaded, 0);
       expect(first.retryNotBefore, deadline);
+      expect(first.stopReason, 'server-busy');
       expect(checks(), hasLength(1));
       expect(creations(), isEmpty);
       for (final id in ['p1', 'p2', 'p3']) {
@@ -3350,6 +3585,37 @@ void main() {
       expect(ended.stopReason, 'files-unreachable');
       expect(linker.requests, isEmpty, reason: 'nothing left was sent');
       expect(await status('p1'), 'uploading');
+    });
+
+    DeviceFolderHashes busy() => const DeviceFolderHashesUnknown(
+      DeviceFoldersProblem.unavailable,
+      wait: Duration(seconds: 30),
+    );
+
+    test('a_busy_folder_listing_is_waited_for', () async {
+      library.assetList = [photo(1)];
+
+      final ended = await runOnce(
+        with_: runner(
+          continuedFolder: reading(() => reads < 3 ? busy() : holding([1])),
+        ),
+      );
+
+      expect((ended.alreadyBackedUp, ended.stopReason), (1, null));
+      expect(sleeps, List.filled(2, const Duration(seconds: 30)));
+    });
+
+    test('a_folder_listing_busy_for_too_long_says_so', () async {
+      library.assetList = [photo(1)];
+      final started = clock;
+
+      final ended = await runOnce(
+        with_: runner(continuedFolder: reading(busy)),
+      );
+
+      expect(ended.stopReason, 'server-busy');
+      expect(clock.difference(started), const Duration(minutes: 10));
+      expect(library.opened, isEmpty);
     });
 
     test('every run reads the list again', () async {

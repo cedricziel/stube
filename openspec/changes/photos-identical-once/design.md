@@ -131,4 +131,4 @@ Collapsing is a read rule over rows that already exist, so it applies on upgrade
 
 No table, column or migration. No new event. Files and sidecars are unchanged, so data stays readable without Stube.
 
-`Authz::check_batch_as` and `check_removed_batch_as` are additive with a denying default: module contract 1.11.0, in `authz.wit` as `check-batch-as` and `check-removed-batch-as` over plain strings and records.
+`Authz::check_batch_as` and `check_removed_batch_as` are additive with a denying default: module contract 1.12.0, in `authz.wit` as `check-batch-as` and `check-removed-batch-as` over plain strings and records.

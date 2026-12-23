@@ -57,6 +57,7 @@ services:
       upgrade: { condition: service_completed_successfully }
     environment:
       STUBE_SERVER__PUBLIC_URL: ${STUBE_SERVER__PUBLIC_URL:?set STUBE_SERVER__PUBLIC_URL in .env (see .env.example)}
+      STUBE_SERVER__TRUSTED_PROXIES: ${STUBE_SERVER__TRUSTED_PROXIES:-[]}
       STUBE_DATABASE__URL_FILE: /keys/db/app.url
     volumes:
       - data:/data

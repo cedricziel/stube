@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:photos/photos_library_navigation.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -115,7 +116,7 @@ void main() {
     );
   }
 
-  Widget app(PhotosLibraryScreen screen) => MaterialApp(
+  Widget app(Widget screen) => MaterialApp(
     theme: StubeTheme.light(),
     home: Scaffold(body: screen),
   );
@@ -1076,10 +1077,11 @@ void main() {
       WidgetTester tester, {
       List<String> keys = const ['2026-07', '2026-06'],
       Future<PhotosTimelineBucketContents> Function(String key)? read,
+      Widget Function(Widget library)? frame,
     }) async {
       final activeSession = await session(tester);
       await tester.pumpWidget(
-        app(
+        (frame ?? app)(
           PhotosLibraryScreen(
             session: activeSession,
             createLoader: (_) => months = PhotosLibraryMonthLoader(
@@ -1089,6 +1091,9 @@ void main() {
               refreshGeneration: () => refreshes,
             ),
             onRefreshStarted: () => refreshes++,
+            // Offers Select; no test here opens a photo.
+            createPreviewClient: ({required session, required isCurrent}) =>
+                throw UnimplementedError(),
             isSessionActive: (_) => true,
             createThumbnailLoader: (active, onReauthenticationRequired) =>
                 thumbnailLoader(
@@ -1174,6 +1179,164 @@ void main() {
       await settle(tester);
       expect(refreshes, before + 1);
       expect(months.activeMonthKey, '2026-07');
+    });
+
+    Widget tabs(Widget library) => app(
+      PhotosLibraryNavigation(
+        library: library,
+        albums: const Text('Albums slot'),
+        accountName: 'Alex',
+        onAccount: () {},
+      ),
+    );
+    Future<void> tapLibrary(WidgetTester tester) async {
+      await tester.tap(find.widgetWithText(NavigationDestination, 'Library'));
+      await settle(tester);
+    }
+
+    void phone(WidgetTester tester) {
+      tester.view.physicalSize = const Size(390, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+    }
+
+    testWidgets('the_library_tab_goes_to_the_top_then_to_the_newest_month', (
+      tester,
+    ) async {
+      phone(tester);
+      await mount(tester, keys: ['2026-07', '2026-06', '2026-04'], frame: tabs);
+      await openOlder(tester);
+      await openOlder(tester);
+      expect(months.activeMonthKey, '2026-04');
+      final before = refreshes;
+      position(tester).jumpTo(position(tester).maxScrollExtent);
+      await tester.pump();
+
+      await tapLibrary(tester);
+      expect(months.activeMonthKey, '2026-04');
+      expect(position(tester).pixels, 0);
+
+      await tapLibrary(tester);
+      expect(months.activeMonthKey, '2026-07');
+      expect(position(tester).pixels, 0);
+
+      await tapLibrary(tester);
+      expect(months.activeMonthKey, '2026-07');
+      expect(refreshes, before);
+    });
+
+    testWidgets('the_library_tab_keeps_the_month_while_selecting', (
+      tester,
+    ) async {
+      phone(tester);
+      await mount(tester, frame: tabs);
+      await openOlder(tester);
+      await tester.tap(find.text('Select'));
+      await settle(tester);
+      expect(find.byKey(newer), findsNothing);
+      await tapLibrary(tester);
+      expect(months.activeMonthKey, '2026-06');
+    });
+
+    for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+      testWidgets('only_a_deliberate_pull_changes_the_month_$platform', (
+        tester,
+      ) async {
+        await mount(tester, keys: ['2026-07', '2026-06', '2026-04']);
+        // The finger moves in steps, as a real one does.
+        Future<void> pull(List<double> steps) async {
+          final finger = await tester.startGesture(tester.getCenter(grid()));
+          // Starts the drag; the list does not move with it yet.
+          await finger.moveBy(Offset(0, steps.first.sign * 20));
+          for (final step in steps) {
+            await finger.moveBy(Offset(0, step));
+            await tester.pump(const Duration(milliseconds: 16));
+          }
+          await finger.up();
+          await settle(tester);
+        }
+
+        Future<void> toEnd() async {
+          position(tester).jumpTo(position(tester).maxScrollExtent);
+          await settle(tester);
+        }
+
+        await toEnd();
+        await pull([-20, -20]);
+        expect(months.activeMonthKey, '2026-07');
+        await toEnd();
+        await pull([-20, -20]);
+        expect(months.activeMonthKey, '2026-07', reason: 'pulls do not add up');
+        await toEnd();
+        // Far past the distance, still one month.
+        await pull([for (var i = 0; i < 12; i++) -20]);
+        expect(months.activeMonthKey, '2026-06');
+
+        await pull([20, 20]);
+        expect(months.activeMonthKey, '2026-06');
+        expect(position(tester).pixels, 0);
+        await toEnd();
+        position(tester).jumpTo(100);
+        await tester.pump();
+        // The way to the top does not count; what goes on past it does.
+        await pull([50, 50, 20, 20]);
+        expect(months.activeMonthKey, '2026-06');
+        position(tester).jumpTo(100);
+        await tester.pump();
+        await pull([50, 50, 20, 20, 20, 20]);
+        expect(months.activeMonthKey, '2026-07');
+      }, variant: TargetPlatformVariant.only(platform));
+    }
+
+    testWidgets('the_bar_names_the_month_while_its_heading_is_out_of_view', (
+      tester,
+    ) async {
+      phone(tester);
+      await mount(tester, frame: tabs);
+      Finder inBar(String text) =>
+          find.descendant(of: find.byType(AppBar), matching: find.text(text));
+      expect(inBar('Library'), findsOneWidget);
+      expect(inBar('July 2026'), findsNothing);
+
+      position(tester).jumpTo(position(tester).maxScrollExtent);
+      await settle(tester);
+      expect(inBar('Library'), findsOneWidget);
+      expect(inBar('July 2026'), findsOneWidget);
+
+      await openOlder(tester);
+      expect(inBar('July 2026'), findsNothing);
+      expect(inBar('June 2026'), findsNothing);
+      expect(find.text('June 2026').hitTestable(), findsOneWidget);
+
+      // The newer month opens at its end, far from its heading.
+      await tester.tap(find.byKey(newer));
+      await settle(tester);
+      expect(inBar('July 2026'), findsOneWidget);
+      await tapLibrary(tester);
+      expect(inBar('July 2026'), findsNothing);
+      expect(tester.takeException(), isNull);
+
+      // Signing out takes the bar and the grid away together.
+      position(tester).jumpTo(position(tester).maxScrollExtent);
+      await settle(tester);
+      expect(inBar('July 2026'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a_change_of_month_is_announced_once', (tester) async {
+      await mount(tester);
+      expect(tester.takeAnnouncements(), isEmpty);
+      await openOlder(tester);
+      expect(tester.takeAnnouncements().map((a) => a.message), ['June 2026']);
+      await tester.tap(find.byKey(newer));
+      await settle(tester);
+      expect(tester.takeAnnouncements().map((a) => a.message), ['July 2026']);
+
+      await months.loadLatest();
+      await settle(tester);
+      expect(tester.takeAnnouncements(), isEmpty, reason: 'the same month');
     });
 
     testWidgets('it_leaves_a_failed_older_month_behind', (tester) async {
@@ -1370,14 +1533,19 @@ void main() {
       for (var i = 0; i < 30 && thumbnails.inFlight == 0; i++) {
         await tester.pump(const Duration(milliseconds: 20));
       }
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 100)),
-      );
+      // The token refresh takes real time, more of it on a busy machine.
+      final signInAgain = find.text('Sign in again to view your library.');
+      for (var i = 0; i < 500 && signInAgain.evaluate().isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump();
+      }
       await pumpUpdates(tester);
 
       expect(sdkReauthentications, 1);
       expect(tokenRefreshes, 1);
-      expect(find.text('Sign in again to view your library.'), findsOneWidget);
+      expect(signInAgain, findsOneWidget);
       expect(find.text('Sign out'), findsNothing);
       expect(active, isTrue);
       expect(monthLoader.loadedMonths, isEmpty);

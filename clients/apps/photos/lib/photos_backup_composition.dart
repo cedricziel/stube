@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:http/http.dart' as http;
 import 'package:stube_core/stube_core.dart';
 
-import 'backup/account_scope.dart';
+import 'backup/backup_access.dart';
 import 'backup/backup_access_request.dart';
 import 'backup/backup_enrollment.dart';
 import 'backup/backup_ledger.dart';
@@ -15,14 +15,18 @@ import 'backup/device_conditions.dart';
 import 'backup/first_run_launcher.dart';
 import 'backup/foreground_backup.dart' show deviceLibrarySource;
 import 'backup/ledger_file.dart';
+import 'backup/library_scan.dart';
 import 'backup/library_source.dart';
 import 'backup/pending_continue.dart';
 import 'backup/run_progress.dart';
+import 'backup/since_library_source.dart';
 import 'backup/staging_space.dart';
 import 'photos_backup_onboarding.dart';
 import 'photos_backup_onboarding_host.dart';
 import 'photos_backup_onboarding_library.dart';
-import 'photos_backup_setup_form.dart' show BackupSetupChoice;
+import 'photos_backup_setup_form.dart'
+    show BackupSetupChoice, BackupSetupCountRequest;
+import 'photos_backup_status.dart';
 
 /// The phone's side of a backup, which a build supplies and a test replaces. Every part defaults
 /// to the real one (the phone's library through `photo_manager`, its settings and prompts, its
@@ -118,7 +122,7 @@ base class PhotosBackup {
     Future<void> Function(Duration)? sleep,
   }) : scope = backupScopeFor(session.record.server, session.record.accountId),
        _isCurrent = isCurrent {
-    final source = device.source ?? deviceLibrarySource();
+    final source = _source = device.source ?? deviceLibrarySource();
     _library = PhotosBackupOnboardingLibrary(
       access: BackupAccessFlow(
         source: source,
@@ -173,6 +177,7 @@ base class PhotosBackup {
   late final PhotosBackupOnboardingHost host;
 
   late final PhotosBackupOnboardingLibrary _library;
+  late final LibrarySource _source;
   final bool Function() _isCurrent;
   final _ended = Completer<void>();
   var _closed = false;
@@ -265,6 +270,78 @@ base class PhotosBackup {
 
   void _relay(RunProgress progress) => _attached?.call(progress);
 
+  /// What keeps the app from the whole library now: null when it may read all of it, else
+  /// the selection, or that this cannot be told. It never prompts.
+  Future<PhotosBackupSelection?> selection() async {
+    final BackupAccess access;
+    try {
+      access = await _library.readAccess(scope);
+    } on Object {
+      return const PhotosBackupSelection.unknown();
+    }
+    return switch (access.media) {
+      LibraryAccess.full => null,
+      LibraryAccess.limited => PhotosBackupSelection(await _countSelected()),
+      _ => const PhotosBackupSelection.unknown(),
+    };
+  }
+
+  int? _selected;
+
+  // The items of the selection that this backup covers. Counted only once a backup is set up,
+  // and never beside a run, which reads the library itself.
+  Future<int?> _countSelected() async {
+    if (busy) return _selected;
+    try {
+      final setup = await readBackupSetup(
+        directories.durableFor(session.record.server, session.record.accountId),
+        scope,
+      );
+      if (setup == null) return _selected = null;
+      final count = await _library.countItems(
+        BackupSetupCountRequest(
+          scope: scope,
+          since: setup.since,
+          includeVideos: setup.policy.includeVideos,
+        ),
+      );
+      return _selected = count > 0 ? count : null;
+    } on Object {
+      return _selected = null;
+    }
+  }
+
+  /// How many items in this backup's range [ledger] does not hold as they are now, or null
+  /// when that cannot be counted: no setup, no access, or a run that is reading the library
+  /// itself. A run that starts, or [cancelled] answering true, ends the count. It never prompts.
+  Future<int?> notRecorded(
+    BackupLedger ledger,
+    String deviceId, {
+    bool Function()? cancelled,
+  }) async {
+    if (_closed || busy) return null;
+    try {
+      final setup = await readBackupSetup(
+        directories.durableFor(session.record.server, session.record.accountId),
+        scope,
+      );
+      if (setup == null) return null;
+      final access = await _source.access();
+      if (access != LibraryAccess.full && access != LibraryAccess.limited) {
+        return null;
+      }
+      return await countNotRecorded(
+        SinceLibrarySource(_source, setup.since),
+        ledger,
+        deviceId,
+        includeVideos: setup.policy.includeVideos,
+        cancelled: () => _closed || busy || (cancelled?.call() ?? false),
+      );
+    } on Object {
+      return null;
+    }
+  }
+
   /// Where this phone's backup starts; unknown when its setup cannot be read.
   Future<BackupStart> startDay() async {
     try {
@@ -342,11 +419,31 @@ base class PhotosBackup {
       throw const FirstRunRefused(FirstRunRefusal.sessionEnded);
     }
     final access = await _library.readAccess(scope);
+    // A Continue that no run has finished yet runs as confirmed, from its saved record.
+    final pending = await pendingContinue();
     // Nothing awaits between here and the launch, so one check covers a stop during either wait.
     refuseIfStopped();
     if (access.media != LibraryAccess.full &&
         access.media != LibraryAccess.limited) {
       throw PhotosBackupAccessOff(access.media);
+    }
+    if (pending case PendingContinueFound(:final setup)) {
+      if (setup.confirmedAccess case final confirmed?) {
+        await host.resumeContinue(
+          BackupContinueSubmission(
+            scope: scope,
+            folder: setup.continueFolder!,
+            choice: BackupSetupChoice(
+              deviceName: setup.deviceName,
+              policy: setup.policy,
+              since: setup.since,
+            ),
+            access: confirmed,
+          ),
+          household: setup.household,
+        );
+        return PhotosBackUpNow.started;
+      }
     }
     // The run reads its policy and start day from the saved setup; only the account and the
     // access are taken from here.

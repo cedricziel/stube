@@ -45,6 +45,7 @@ class SignOutAttempt {
     this.outcome = SignOutAttemptOutcome.begun,
     this.acknowledged = false,
     this.acknowledgedAccounts = const {},
+    this.endedSignIn,
   });
 
   /// The attempt's own identity.
@@ -68,6 +69,11 @@ class SignOutAttempt {
 
   /// For a damaged entry only: the accounts that acknowledged it.
   final Set<String> acknowledgedAccounts;
+
+  /// What the iPhone Share extension calls the sign-in this attempt ended (the published form of
+  /// `AccountRecord.signInId`); null when the attempt did not record one. Read only for an explicit
+  /// attempt: a share the extension confirmed under it is never taken for the account.
+  final String? endedSignIn;
 
   /// Whether nothing is owed for [forAccount] because of this attempt.
   bool resolvedFor(String forAccount) =>
@@ -93,6 +99,7 @@ class SignOutAttempt {
     outcome: outcome ?? this.outcome,
     acknowledged: acknowledged ?? this.acknowledged,
     acknowledgedAccounts: acknowledgedAccounts ?? this.acknowledgedAccounts,
+    endedSignIn: endedSignIn,
   );
 
   /// The JSON the file keeps. Unknown keys of a newer build are ignored on read.
@@ -105,6 +112,7 @@ class SignOutAttempt {
     if (acknowledged) 'acknowledged': true,
     if (acknowledgedAccounts.isNotEmpty)
       'acknowledgedAccounts': acknowledgedAccounts.toList()..sort(),
+    if (endedSignIn != null) 'endedSignIn': endedSignIn,
   };
 
   /// Reads one entry. An entry that cannot be read is not dropped (that would erase what it
@@ -156,6 +164,10 @@ class SignOutAttempt {
       outcome: outcome.first,
       acknowledged: raw['acknowledged'] == true,
       acknowledgedAccounts: acknowledgedAccounts,
+      endedSignIn: switch (raw['endedSignIn']) {
+        final String hash when hash.isNotEmpty => hash,
+        _ => null,
+      },
     );
   }
 
@@ -168,6 +180,7 @@ class SignOutAttempt {
       other.cause == cause &&
       other.outcome == outcome &&
       other.acknowledged == acknowledged &&
+      other.endedSignIn == endedSignIn &&
       setEquals(other.acknowledgedAccounts, acknowledgedAccounts);
 
   @override
@@ -178,6 +191,7 @@ class SignOutAttempt {
     cause,
     outcome,
     acknowledged,
+    endedSignIn,
     Object.hashAll(acknowledgedAccounts.toList()..sort()),
   );
 }
@@ -241,13 +255,21 @@ ImportGate evaluateImportGate(
 /// What the ledger says about one account's import, and the attempts that say it.
 final class ImportGateRead {
   /// A reading: [gate], from the open entries [attemptIds].
-  const ImportGateRead(this.gate, this.attemptIds);
+  const ImportGateRead(
+    this.gate,
+    this.attemptIds, {
+    this.endedSignIns = const {},
+  });
 
   /// What the import may do.
   final ImportGate gate;
 
   /// The entries that are not resolved for the account (what a cleanup acknowledges).
   final Set<String> attemptIds;
+
+  /// The sign-ins an explicit sign-out of the account ended, as the extension names them, for as
+  /// long as the ledger keeps those entries (resolved or not).
+  final Set<String> endedSignIns;
 }
 
 /// The sign-out ledger as the import sees it: one question, and the one acknowledgement.

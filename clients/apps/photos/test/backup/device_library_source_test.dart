@@ -1,4 +1,4 @@
-// The library source a real phone gets, over its method channel mocked at the
+// The library source a real phone gets, over its method channels mocked at the
 // binary messenger: what it lists, it must be able to read.
 
 import 'dart:io';
@@ -17,6 +17,7 @@ import 'package:photos/backup/media_store_content.dart';
 import 'package:photos/backup/photo_kit_content.dart';
 
 const _plugin = MethodChannel('com.fluttercandies/photo_manager');
+const _mediaStore = MethodChannel('dev.stube.photos/media_store');
 
 List<int> _bytes(String text) => text.codeUnits;
 
@@ -300,4 +301,45 @@ void main() {
       expect(names.last, matches(r'^IMG_1 \(edited \d{4}-\d{2}-\d{2}\)\.jpg$'));
     },
   );
+
+  test('on_android_every_listed_item_can_be_read', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    library = [_Item('7', 'IMG_7.JPG')];
+    var sent = false;
+    messenger.setMockMethodCallHandler(_mediaStore, (call) async {
+      switch (call.method) {
+        case 'volumes':
+          return [
+            {'name': 'external_primary', 'version': 'v1'},
+          ];
+        case 'page':
+          return {
+            'rows': [
+              {
+                'id': 7,
+                'video': false,
+                'name': 'IMG_7.JPG',
+                'size': 8,
+                'added': 1772323200,
+                'modified': 1772409600,
+                'taken': 1772323200000,
+              },
+            ],
+          };
+        case 'open':
+          return {'handle': 1};
+        case 'read':
+          final chunk = sent ? <int>[] : _bytes('original');
+          sent = true;
+          return {'bytes': Uint8List.fromList(chunk)};
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(_mediaStore, null));
+
+    final asset = (await listed()).single;
+
+    expect(asset.localId, 'a1:external_primary:v1:7');
+    expect(await read(asset.localId, 'photo'), 'original');
+  });
 }

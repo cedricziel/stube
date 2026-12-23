@@ -210,12 +210,34 @@ On Android the app SHALL schedule periodic backup with WorkManager under constra
 
 ### Requirement: Background backup on iOS
 
-On iOS the app SHALL transfer uploads through a background `URLSession` so they continue while the app is suspended or terminated, SHALL register `BGAppRefreshTask` and `BGProcessingTask` to scan and hash new items, SHALL run "Back up now" as a `BGContinuedProcessingTask` with system progress where available, and SHALL use no other background mode for backup.
+On iOS the app SHALL transfer uploads through a background `URLSession` it owns, so they continue while the app is suspended or terminated, SHALL register `BGAppRefreshTask` and `BGProcessingTask` to scan and hash new items, SHALL run "Back up now" as a `BGContinuedProcessingTask` with system progress where available, and SHALL use no other background mode for backup.
 
 #### Scenario: Upload continues after leaving the app
 
 - **WHEN** the person starts the first backup and switches to another app
 - **THEN** the uploads already handed to the background session continue and their results are recorded the next time the app is woken or opened
+
+#### Scenario: Automatic backup is a visible choice at setup
+
+- **WHEN** the person sets up backup on an iPhone
+- **THEN** "Keep backing up automatically" is shown, preselected, with the Wi-Fi only policy named beside it, and the button that starts the first backup confirms it
+- **AND** the words say "Your iPhone decides when; it can take hours" and promise nothing more
+
+#### Scenario: A backup that was set up before is asked once
+
+- **WHEN** the app opens with a backup that was set up before the choice existed
+- **THEN** it asks once whether to keep backing up automatically, and no background run starts until the person says yes
+- **AND** it can be turned off later on the Backup screen
+
+#### Scenario: A stale token in a background upload
+
+- **WHEN** a background upload reaches the server after its access token expired and the server answers `401`
+- **THEN** the app records the result, keeps the chunk file, refreshes the token, and sends the same chunk again from the offset the server reports, without asking the person and without losing the file
+
+#### Scenario: Sent is not backed up
+
+- **WHEN** the server accepted the bytes of a file but the app has not yet confirmed the offset and the Files link
+- **THEN** the file reads "Sent, confirming" and is not in the count of backed-up photos
 
 #### Scenario: iCloud-optimised library on cellular
 

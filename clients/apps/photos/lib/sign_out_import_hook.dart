@@ -8,6 +8,7 @@ import 'account_selection.dart';
 import 'import/import_queue.dart' show AccountScope;
 import 'import/import_sign_out.dart';
 import 'import/import_sign_out_intent.dart' show importSignOutPending;
+import 'import/inbox_takeover.dart' show ShareInboxOf;
 import 'sign_out_ledger.dart';
 
 /// The sign-out being carried out: the exact session, the attempt it runs under and what the
@@ -69,8 +70,13 @@ final class SignOutImportHook {
   SignOutImportHook({
     required this.runs,
     required this.selection,
+    this.inbox,
     @visibleForTesting this.probe,
   });
+
+  /// Where the iPhone Share extension keeps what the person confirmed for the account: an
+  /// explicit sign-out deletes the account's part of it with the import, and is owed until it did.
+  final ShareInboxOf? inbox;
 
   /// The runs in progress.
   final SignOutRuns runs;
@@ -114,7 +120,21 @@ final class SignOutImportHook {
         (result.state == ImportSignOutState.clean ||
             result.state == ImportSignOutState.absent) &&
         !importSignOutPending(durable) &&
-        await _current(run, account);
+        await _current(run, account) &&
+        await _inboxDeleted(scope);
+  }
+
+  // True when the extension holds nothing of the account any more (also where there is no
+  // extension); a failure keeps the cleanup owed, so the gate deletes it again.
+  Future<bool> _inboxDeleted(AccountScope scope) async {
+    final find = inbox;
+    if (find == null) return true;
+    try {
+      final found = await find();
+      return found == null || await found.deleteAccount(scope);
+    } on Object {
+      return false;
+    }
   }
 
   // Asked after every wait. The ledger is read from the file again, so the answer is the durable
