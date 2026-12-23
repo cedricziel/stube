@@ -313,8 +313,12 @@ base class PhotosBackup {
 
   /// How many items in this backup's range [ledger] does not hold as they are now, or null
   /// when that cannot be counted: no setup, no access, or a run that is reading the library
-  /// itself. It never prompts.
-  Future<int?> notRecorded(BackupLedger ledger, String deviceId) async {
+  /// itself. A run that starts, or [cancelled] answering true, ends the count. It never prompts.
+  Future<int?> notRecorded(
+    BackupLedger ledger,
+    String deviceId, {
+    bool Function()? cancelled,
+  }) async {
     if (_closed || busy) return null;
     try {
       final setup = await readBackupSetup(
@@ -331,6 +335,7 @@ base class PhotosBackup {
         ledger,
         deviceId,
         includeVideos: setup.policy.includeVideos,
+        cancelled: () => _closed || busy || (cancelled?.call() ?? false),
       );
     } on Object {
       return null;

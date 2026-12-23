@@ -96,6 +96,8 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) unawaited(_readSetup());
+    // Away from the app, a run of its own may read the library: the count gives way.
+    if (state == AppLifecycleState.paused) _countRead++;
   }
 
   void _runChanged(FirstRunState state) {
@@ -135,8 +137,13 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     final ledger = _ledger;
     final deviceId = _deviceId;
     if (ledger == null || deviceId == null) return;
-    final count = await widget.backup?.notRecorded(ledger, deviceId);
-    if (!mounted || read != _countRead) return;
+    bool over() => !mounted || read != _countRead;
+    final count = await widget.backup?.notRecorded(
+      ledger,
+      deviceId,
+      cancelled: over,
+    );
+    if (over()) return;
     setState(() => _notRecorded = count);
   }
 
