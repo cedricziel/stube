@@ -30,7 +30,8 @@ final class NativeReconciled {
 ///
 /// * chunk files nobody owns any more (the app was killed before it handed them over) are
 ///   deleted;
-/// * with automatic backup off, every task stops and everything is dropped;
+/// * with automatic backup off, every task stops and, once none runs, everything is dropped (a task
+///   that does not end is counted in [NativeReconciled.stillRunning] and left for the next try);
 /// * the chunk of an item that is no longer in the ledger is stopped and dropped (a second copy of a
 ///   photo nobody asks to back up);
 /// * a chunk in a session that allows more networks than its item's policy does now is stopped and
@@ -62,6 +63,16 @@ final class NativeReconcile {
       // a file that is just being written stays).
       await uploads.sweep();
       if (!automatic) {
+        // Stopped first, dropped only once nothing runs: a task that does not end in time is
+        // counted, so the person can be told, and the next apply tries again.
+        await uploads.stopAll(accountKey, drop: false);
+        final running = [
+          for (final c in await uploads.list(accountKey))
+            if (c.running) c,
+        ];
+        if (running.isNotEmpty) {
+          return NativeReconciled(stillRunning: running.length);
+        }
         await uploads.stopAll(accountKey, drop: true);
         return const NativeReconciled();
       }

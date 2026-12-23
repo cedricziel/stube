@@ -229,7 +229,7 @@ final class FakeNativeUploads implements NativeUploads {
   Future<void> stopAll(String accountKey, {required bool drop}) async {
     _maybeFail('stopAll');
     stopped.add((accountKey, drop));
-    for (final e in _chunks.where((e) => e.running)) {
+    for (final e in _chunks.where((e) => e.running && quiet)) {
       e
         ..running = false
         ..result = const NativeCancelled();

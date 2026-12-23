@@ -1,0 +1,121 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'account_scope.dart';
+import 'backup_policy.dart';
+import 'native_reconcile.dart';
+import 'native_uploads.dart';
+
+/// The file in the account's durable folder that holds the "Keep backing up automatically" choice.
+const automaticBackupFileName = 'automatic-backup.json';
+
+/// The person's choice to keep backing up automatically (amendment A34), kept in the account's own
+/// durable folder: `{"version":1,"automatic":true}`. Without the file, or when it cannot be read,
+/// the choice is off: nothing runs in the background that the person did not turn on.
+final class AutomaticBackupSwitch {
+  /// The switch of [scope] in [durable].
+  AutomaticBackupSwitch(this.durable, this.scope);
+
+  /// The account's durable folder.
+  final Directory durable;
+
+  /// The account and server the choice belongs to.
+  final AccountScope scope;
+
+  File get _file => File('${durable.path}/$automaticBackupFileName');
+
+  /// Whether automatic backup is on.
+  Future<bool> isOn() async {
+    try {
+      final json = jsonDecode(await _file.readAsString());
+      return json is Map &&
+          json['version'] == 1 &&
+          json['server'] == scope.server &&
+          json['account'] == scope.account &&
+          json['automatic'] == true;
+    } on Object {
+      return false;
+    }
+  }
+
+  /// Saves the choice, atomically.
+  Future<void> write({required bool on}) async {
+    await durable.create(recursive: true);
+    final temp = File('${_file.path}.tmp');
+    await temp.writeAsString(
+      jsonEncode({
+        'version': 1,
+        'server': scope.server,
+        'account': scope.account,
+        'automatic': on,
+      }),
+      flush: true,
+    );
+    await temp.rename(_file.path);
+  }
+}
+
+/// What applying a changed setting did to the system's background uploads.
+final class SettingApplied {
+  /// An outcome.
+  const SettingApplied({this.stillRunning = 0, this.failed = false});
+
+  /// How many of the system's tasks did not stop in time. They are not dropped: the person is told
+  /// they are still ending, and the next apply tries again.
+  final int stillRunning;
+
+  /// The system's channel failed; the setting is saved, and the next start applies it again.
+  final bool failed;
+
+  /// Whether everything the setting asks for is in effect.
+  bool get inEffect => stillRunning == 0 && !failed;
+}
+
+/// Saves a changed backup setting and makes it count at once, not at the next scheduled run (which
+/// may be hours away): the person who turns automatic backup off, or goes from mobile data to
+/// Wi-Fi only, expects what the system is sending to stop now. The screen that saves a setting calls
+/// this and, when [SettingApplied.inEffect] is false, says so.
+final class AutomaticBackupControl {
+  /// A control for the account [accountKey].
+  AutomaticBackupControl({
+    required this.switchFile,
+    required this.uploads,
+    required this.accountKey,
+    required this.policy,
+    required this.wanted,
+  });
+
+  /// Where the choice is kept.
+  final AutomaticBackupSwitch switchFile;
+
+  /// The system's sessions, or null where there are none (nothing to stop then).
+  final NativeUploads? uploads;
+
+  /// The account's key for the system's sessions.
+  final String accountKey;
+
+  /// The person's backup policy as saved now.
+  final Future<BackupPolicy> Function() policy;
+
+  /// Whether the ledger still uploads the item (see [NativeReconcile.run]).
+  final Future<bool> Function(String itemKey) wanted;
+
+  /// Turns automatic backup [on] or off and applies it.
+  Future<SettingApplied> setAutomatic({required bool on}) async {
+    await switchFile.write(on: on);
+    return apply();
+  }
+
+  /// Applies what is saved now: the switch and the policy.
+  Future<SettingApplied> apply() async {
+    final native = uploads;
+    if (native == null) return const SettingApplied();
+    final done = await NativeReconcile(uploads: native, accountKey: accountKey)
+        .run(
+          automatic: await switchFile.isOn(),
+          policy: await policy(),
+          wanted: wanted,
+        );
+    return SettingApplied(stillRunning: done.stillRunning, failed: done.failed);
+  }
+}

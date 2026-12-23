@@ -213,9 +213,26 @@ void main() {
 
     await reconcile(automatic: false);
 
-    expect(uploads.stopped, [(_account, true)]);
+    expect(uploads.stopped, [(_account, false), (_account, true)]);
     expect(uploads.chunks, isEmpty);
     expect(dir.listSync(), isEmpty);
+  });
+
+  test('a_task_that_does_not_stop_when_automatic_backup_goes_off_is_counted_and_not_dropped', () async {
+    await chunkOf(photo, NativeTransferPolicy.wifiOnly);
+    uploads.quiet = false;
+
+    final done = await reconcile(automatic: false);
+
+    expect(done.stillRunning, 1);
+    expect(uploads.chunks, hasLength(1), reason: 'the next try drops it');
+    expect(uploads.stopped, [(_account, false)]);
+
+    uploads.quiet = true;
+    final again = await reconcile(automatic: false);
+
+    expect(again.stillRunning, 0);
+    expect(uploads.chunks, isEmpty);
   });
 
   test('a_chunk_of_an_item_that_is_gone_from_the_ledger_is_dropped', () async {
