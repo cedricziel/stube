@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photos/backup/background_tasks.dart';
 import 'package:photos/main.dart' show backgroundBackupMain;
+import 'package:stube_core/stube_core.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -160,6 +162,55 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect((calls.last.arguments as Map)['success'], false);
     });
+
+    test(
+      'a_run_has_released_its_lock_before_the_task_is_handed_back',
+      () async {
+        // The host lets the headless engine go once the task is handed back: a lock still held then
+        // would stay behind with this process's pid, and a run in the app would be refused for good.
+        final dir = Directory.systemTemp.createTempSync('lock-order');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final lock = File('${dir.path}/backup.lock');
+        final lockWhenHandedBack = <bool>[];
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, (call) async {
+              calls.add(call);
+              if (call.method == 'finished') {
+                lockWhenHandedBack.add(lock.existsSync());
+              }
+              return null;
+            });
+        final tasks = BackgroundTasks();
+        final held = Completer<void>();
+        unawaited(
+          serveBackgroundTasks(
+            tasks: tasks,
+            run: (kind, {required cancel}) async {
+              final held0 = await LockFile.acquire(
+                lock,
+                timeout: Duration.zero,
+              );
+              held.complete();
+              try {
+                await cancel;
+                return false;
+              } finally {
+                await held0.release();
+              }
+            },
+          ),
+        );
+        await Future<void>.delayed(Duration.zero);
+        await fromPlatform('launch', 'dev.stube.photos.backup');
+        await held.future.timeout(const Duration(seconds: 1));
+        expect(lock.existsSync(), isTrue);
+        await fromPlatform('expire', 'dev.stube.photos.backup');
+        for (var i = 0; i < 100 && lockWhenHandedBack.isEmpty; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(lockWhenHandedBack, [false]);
+      },
+    );
 
     test('a_run_the_person_yielded_is_a_task_that_is_done', () async {
       final tasks = BackgroundTasks();

@@ -84,8 +84,9 @@ final class HeadlessBackupParts {
 /// nobody out and writes nothing the app's own start would not.
 ///
 /// True when the task is done as far as it can be: the run took everything it could, or stopped
-/// for a reason that is the person's or the network's to change (backup off, no account, a policy
-/// that waits for Wi-Fi or the charger, a server that asked to wait). False when it should be
+/// for a reason that is the person's or the network's to change (backup off, no account, a setup
+/// that is missing, unfinished or not for this account, a household the server could not be asked
+/// for, a policy that waits for Wi-Fi or the charger, a server that asked to wait). False when it should be
 /// tried again: the phone's storage or accounts could not be read, or the run failed. A task the
 /// system took back ([cancel]) is false; one the person yielded is made true by the caller.
 Future<bool> runScheduledBackup(
@@ -184,7 +185,9 @@ Future<bool> runScheduledBackupFor(
     final result = await start.run(origin: RunOrigin.scheduled, cancel: cancel);
     return scheduledRunDone(result);
   } on BackupRunRefused {
-    // The setup is not there, not finished or not for this account: the person's to do in the app.
+    // Whatever the refusal says (no setup, an unfinished or foreign one, a session that ended, a
+    // household the server could not be asked for or that changed, no device in the ledger), nothing
+    // more can be done without the person or the network, so the task is done and not retried.
     return true;
   }
 }
