@@ -74,6 +74,9 @@ VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-00
 INSERT INTO album_items (household_id, album_id, asset_id, added_by)
 VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000014',
         '00000000-0000-7000-8000-000000000011', '00000000-0000-7000-8000-000000000005');
+INSERT INTO album_grants (household_id, album_id, asset_id)
+VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000014',
+        '00000000-0000-7000-8000-000000000011');
 ";
 
 /// One row in every table of Music.

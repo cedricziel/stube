@@ -219,6 +219,7 @@ mod tests {
             .contributions
             .get::<RecurringJob>()
             .map(|(_, job)| (job.kind.as_str(), job.cron.as_str(), job.per_household))
+            .filter(|(kind, ..)| *kind == SWEEP_KIND)
             .collect();
         assert_eq!(schedules, [(SWEEP_KIND, "23 * * * *", true)]);
     }

@@ -12,6 +12,7 @@ import 'backup/backup_run_start.dart';
 import 'backup/first_run_launcher.dart';
 import 'backup/ledger_file.dart';
 import 'backup/library_source.dart';
+import 'backup/native_uploads.dart';
 import 'backup/pending_continue.dart';
 import 'backup/run_progress.dart';
 import 'backup/staging_space.dart';
@@ -88,6 +89,7 @@ final class PhotosBackupOnboardingHost {
     this._suggestedName,
     OpenBackupLedger openLedger = openExistingBackupLedger,
     StagingSpaceBridge stagingSpace = const MethodChannelStagingSpaceBridge(),
+    NativeUploads? nativeUploads,
     DateTime Function()? clock,
     Future<void> Function(Duration)? sleep,
   }) : scope = backupScopeFor(session.record.server, session.record.accountId) {
@@ -104,6 +106,7 @@ final class PhotosBackupOnboardingHost {
       currentHousehold: currentHousehold,
       openLedger: openLedger,
       stagingSpace: stagingSpace,
+      nativeUploads: nativeUploads,
       clock: clock,
       sleep: sleep,
     );

@@ -14,7 +14,8 @@ import 'state_store.dart';
 /// uploader sends no token. [onAuthenticationFailure] ends the account after the server confirmed
 /// it no longer accepts it. A refused token is told apart by what the token manager still holds
 /// (see [uploadSessionFrom]). Progress is kept in [store], by default in memory: an upload that
-/// must survive a restart passes the app's durable store. Run [httpClient] on
+/// must survive a restart passes the app's durable store. [chunkBytes] is the size of one append
+/// and [handoff] takes appends over for another sender (see [ChunkHandoff]). Run [httpClient] on
 /// [uploadHttpClient] so the connect phase is bounded.
 ResumableUploader accountUploader({
   required AccountSession session,
@@ -23,6 +24,8 @@ ResumableUploader accountUploader({
   required Future<void> Function(AccountSession session)
   onAuthenticationFailure,
   UploadStateStore? store,
+  int chunkBytes = defaultUploadChunkBytes,
+  ChunkHandoff? handoff,
 }) => ResumableUploader(
   client: StubeClient(
     baseUrl: session.server.origin,
@@ -34,6 +37,8 @@ ResumableUploader accountUploader({
     ),
   ),
   store: store ?? InMemoryUploadStateStore(),
+  chunkBytes: chunkBytes,
+  handoff: handoff,
   session: () async => uploadSessionFrom(
     await session.tokens.presence(),
     revoked: session.tokens.serverConfirmedRevocation,

@@ -15,7 +15,7 @@ One group, one PR. Land them in the order 1, 3, 4, 2, 5, 7, 6: sharing from the 
 
 ## 3. Photos: grants
 
-- [ ] 3.1 Write and remove `in_album` tuples by the pass-on rule, for the listed copy and the paired clip, with `photos.curation-check`; declare `curate` as `source->edit` only; prove with `curation::tests::view_only_photo_gets_no_grant`, `manager_with_view_only_gets_no_grant`, `revoked_right_withdraws_the_photo`, `expired_right_is_withdrawn_by_the_sweep` and `identical_copy_takes_over_a_deleted_one`.
+- [x] 3.1 Write and remove `in_album` tuples by the pass-on rule, for the listed copy and the paired clip, with `photos.curation-check`; declare `curate` as `source->edit` only; prove with `curation::tests::view_only_photo_gets_no_grant`, `manager_with_view_only_gets_no_grant`, `revoked_right_withdraws_the_photo`, `expired_right_is_withdrawn_by_the_sweep` and `identical_copy_takes_over_a_deleted_one`.
 
 ## 4. Photos: viewer reads
 

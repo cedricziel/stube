@@ -85,6 +85,10 @@ base class _SpyBackup extends PhotosBackup {
 
   var stops = 0;
   var closes = 0;
+  var held = false;
+
+  @override
+  bool get keptAlive => held;
 
   @override
   void stop() {
@@ -331,7 +335,10 @@ void main() {
         reason: 'an Android phone can set up a backup',
       );
       expect(find.text('Back up now'), findsNothing);
-      expect(find.textContaining('only while Photos is open'), findsOneWidget);
+      expect(
+        find.textContaining('goes on when you leave Photos'),
+        findsOneWidget,
+      );
       expect(find.textContaining('up to date'), findsNothing);
       expect(opens.files, isEmpty);
       expect(ledgerOf(alex).existsSync(), isFalse);
@@ -570,6 +577,23 @@ void main() {
       expect(made.single.closes, 0);
     });
 
+    testWidgets('going to the background leaves a run the phone holds', (
+      tester,
+    ) async {
+      await arrange(tester);
+      await start(tester, silentNetwork(), backupBuilder: build);
+      await openBackup(tester);
+      made.single.held = true;
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+
+      expect(made.single.stops, 0);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      await real_(tester, const Duration(milliseconds: 100));
+    });
+
     testWidgets(
       'another account ends the first one\'s backup and gets its own',
       (tester) async {
@@ -608,7 +632,7 @@ void main() {
     // the sign-out must not wait for it, and the purge comes once it has stopped.
     Future<(FakeNativeUploads, Completer<void>)> signOutWhileClosing(
       WidgetTester tester, {
-      AccountSession? signInAgain,
+      AccountSession Function()? signInAgain,
     }) async {
       await arrange(tester);
       final chunks = Directory.systemTemp.createTempSync('native-signout');
@@ -620,7 +644,7 @@ void main() {
         backupBuilder: build,
         nativeUploads: uploads,
       );
-      sessionsMade.reappears = signInAgain;
+      sessionsMade.reappears = signInAgain?.call();
       await openBackup(tester);
       await tester.pageBack();
       await tester.pumpAndSettle();
@@ -674,14 +698,13 @@ void main() {
     testWidgets(
       'signing_in_again_at_once_keeps_the_new_sessions_chunks_from_the_late_purge',
       (tester) async {
-        final again = AccountSession(
-          record: alex.record,
-          server: alex.server,
-          tokens: alex.tokens,
-        );
         final (uploads, gate) = await signOutWhileClosing(
           tester,
-          signInAgain: again,
+          signInAgain: () => AccountSession(
+            record: alex.record,
+            server: alex.server,
+            tokens: alex.tokens,
+          ),
         );
         await elapse(tester);
 

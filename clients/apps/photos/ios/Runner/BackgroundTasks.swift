@@ -108,12 +108,18 @@ final class BackgroundTaskCenter {
 
   private let scheduler: BackgroundTaskScheduling
   private let graceSeconds: TimeInterval
+  private let unwindSeconds: TimeInterval
   private let now: () -> Date
   private let after: (TimeInterval, @escaping () -> Void) -> Void
   private let onMain: (@escaping () -> Void) -> Void
 
   private var active: [String: Running] = [:]
   private var waiting: [Running] = []
+  /// Runs the system has taken back (expired, or replaced by a newer start) that Dart was told about and
+  /// has not answered yet, by launch number. Dart is still unwinding them: its run holds the backup lock
+  /// until it has ended, so the engine is kept until the answer (or [unwindSeconds]), never destroyed
+  /// under it. A lock left behind in a living process is held by our own pid and is never recovered.
+  private var unwinding: [Int: String] = [:]
   private var dartReady = false
   private var launches = 0
 
@@ -127,6 +133,7 @@ final class BackgroundTaskCenter {
 
   init(
     scheduler: BackgroundTaskScheduling = BGTaskScheduler.shared, graceSeconds: TimeInterval = 5,
+    unwindSeconds: TimeInterval = 25,
     now: @escaping () -> Date = Date.init,
     after: @escaping (TimeInterval, @escaping () -> Void) -> Void = { delay, work in
       DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
@@ -137,6 +144,7 @@ final class BackgroundTaskCenter {
   ) {
     self.scheduler = scheduler
     self.graceSeconds = graceSeconds
+    self.unwindSeconds = unwindSeconds
     self.now = now
     self.after = after
     self.onMain = onMain
@@ -157,8 +165,10 @@ final class BackgroundTaskCenter {
     let running = Running(task: task, launch: launches)
     // A run of the same identifier that is still here is over for the system, and Dart is told to stop it.
     if let older = active[Self.slot(task)] {
+      let wasSent = !waiting.contains { $0.launch == older.launch }
       waiting.removeAll { $0.launch == older.launch }
       sink?("expire", payload(older))
+      if wasSent && sink != nil { keepUntilAnswered(older) }
       older.task.setTaskCompleted(success: false)
     }
     active[Self.slot(task)] = running
@@ -233,10 +243,16 @@ final class BackgroundTaskCenter {
     sinkOwner = nil
     dartReady = false
     sink = nil
+    unwinding = [:]
   }
 
   /// Dart finished run [launch] of [identifier]. An answer for an older run does nothing.
   func finished(identifier: String, launch: Int, success: Bool) {
+    if unwinding[launch] == identifier {
+      unwinding.removeValue(forKey: launch)
+      idleSoon()
+      return
+    }
     guard let running = active.values.first(where: { $0.launch == launch }),
       running.task.identifier == identifier
     else { return }
@@ -286,7 +302,20 @@ final class BackgroundTaskCenter {
     after(graceSeconds) { [weak self] in
       guard let self, let now = self.active[slot], now.launch == launch else { return }
       self.active.removeValue(forKey: slot)
+      self.keepUntilAnswered(now)
       task.setTaskCompleted(success: false)
+      self.idleSoon()
+    }
+  }
+
+  /// Dart was told to stop [running] and has not said it did: the engine stays until it does, for at
+  /// most [unwindSeconds] (a run that never ends cannot keep an engine for ever).
+  private func keepUntilAnswered(_ running: Running) {
+    guard sink != nil else { return }
+    let launch = running.launch
+    unwinding[launch] = running.task.identifier
+    after(unwindSeconds) { [weak self] in
+      guard let self, self.unwinding.removeValue(forKey: launch) != nil else { return }
       self.idleSoon()
     }
   }
@@ -295,7 +324,7 @@ final class BackgroundTaskCenter {
   /// been answered before an engine is destroyed, and only if no task came in the meantime.
   private func idleSoon() {
     after(0) { [weak self] in
-      guard let self, self.active.isEmpty else { return }
+      guard let self, self.active.isEmpty, self.unwinding.isEmpty else { return }
       self.onIdle?()
     }
   }

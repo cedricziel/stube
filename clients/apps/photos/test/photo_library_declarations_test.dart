@@ -466,10 +466,14 @@ void main() {
         'ACCESS_MEDIA_LOCATION',
         'READ_EXTERNAL_STORAGE',
         'ACCESS_NETWORK_STATE',
+        'FOREGROUND_SERVICE',
+        'FOREGROUND_SERVICE_DATA_SYNC',
+        'WAKE_LOCK',
+        'POST_NOTIFICATIONS',
       ], reason: 'the network and backup permissions, none for sharing');
       expect(
         RegExp(r'<uses-permission').allMatches(xml),
-        hasLength(7),
+        hasLength(11),
         reason: 'every permission element is one of those',
       );
       expect(xml, isNot(contains('<uses-permission-sdk-23')));

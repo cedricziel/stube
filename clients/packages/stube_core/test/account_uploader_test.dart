@@ -71,6 +71,32 @@ void main() {
 
   tearDown(() => temp.delete(recursive: true));
 
+  test('the_chunk_size_and_the_handoff_reach_the_uploader', () async {
+    final asked = <ChunkHandoffRequest>[];
+    final uploader = accountUploader(
+      session: session,
+      httpClient: server.client,
+      isCurrent: () => true,
+      onAuthenticationFailure: (_) async {},
+      chunkBytes: 2,
+      handoff: (request) async {
+        asked.add(request);
+        return const UploadFailed(UploadFailureKind.handedOver);
+      },
+    );
+
+    final result = await uploader.upload(
+      itemKey: 'photo:a',
+      blake3: hash,
+      size: bytes.length,
+      source: BytesSource(bytes),
+    );
+
+    expect(uploader.chunkBytes, 2);
+    expect((result as UploadFailed).kind, UploadFailureKind.handedOver);
+    expect(asked.single.length, 2);
+  });
+
   Future<UploadResult> upload({required bool current}) =>
       accountUploader(
         session: session,

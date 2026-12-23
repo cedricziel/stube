@@ -164,7 +164,8 @@ Future<void> serveBackgroundTasks({
       } on Object {
         ok = false;
       }
-      await launch.finish(ok);
+      // The person asked for a run now: the task stops at a file boundary and counts as done.
+      await launch.finish(ok || launch.yielded);
     }());
   }, onDone: () => done.complete());
   await tasks.ready();
