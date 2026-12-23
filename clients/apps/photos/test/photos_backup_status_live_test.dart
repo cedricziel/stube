@@ -563,6 +563,20 @@ void main() {
       expect(now().hold, PhotosBackupHold.signInRequired);
     });
 
+    test('a_run_that_gave_up_on_a_busy_server_says_so', () async {
+      await scanned(['A']);
+      await completedRun(stopReason: 'server-busy');
+      await controller.refresh();
+
+      controller.runObserver(_end(1, stop: 'server-busy', total: 1));
+      await pumpEventQueue();
+
+      expect(now().phase, PhotosBackupPhase.paused);
+      expect(now().hold, PhotosBackupHold.serverStillBusy);
+      expect(now().hold!.message, contains('Back up now'));
+      expect(now().waiting.single.hold, PhotosBackupHold.serverStillBusy);
+    });
+
     test('a_stop_without_words_says_nothing_it_does_not_know', () async {
       await scanned(['A']);
       await completedRun(stopReason: 'files-unreachable');
@@ -963,7 +977,7 @@ void main() {
         final ended = await tester.runAsync(start);
         await until(tester, (s) => s.progress == null && s.waitingCount == 1);
 
-        expect((ended! as RunEnded).stopReason, isNull);
+        expect((ended! as RunEnded).stopReason, 'server-busy');
         expect(
           seen.any(
             (s) =>
@@ -975,10 +989,14 @@ void main() {
         );
         final end = controller.status.value!;
         expect(end.waitingCount, 1);
-        expect(end.waiting.single.hold, PhotosBackupHold.serverBusy);
-        expect(end.waiting.single.retryAt, isNotNull);
+        expect(end.waiting.single.hold, PhotosBackupHold.serverStillBusy);
+        expect(end.waiting.single.retryAt, isNull, reason: 'nothing retries');
+        expect(find.textContaining('next try'), findsNothing);
         expect(end.isClean, isFalse);
-        expect(find.text('1 item not backed up'), findsOneWidget);
+        expect(
+          find.text(PhotosBackupHold.serverStillBusy.message),
+          findsWidgets,
+        );
       },
     );
 

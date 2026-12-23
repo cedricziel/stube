@@ -210,7 +210,11 @@ class PhotosBackupStatusController {
 
   PhotosBackupStatus _ended(RunProgress run, PhotosBackupStatus base) {
     final reason = run.stopReason;
-    final hold = reason == null ? null : PhotosBackupHold.fromCode(reason);
+    final named = reason == null ? null : PhotosBackupHold.fromCode(reason);
+    // The same code as a wait that is still going; a run that ended waits for nobody.
+    final hold = named == PhotosBackupHold.serverBusy
+        ? PhotosBackupHold.serverStillBusy
+        : named;
     // A pause the ledger remembers (a full store, with its recheck time) says more than the code.
     if (base.phase == PhotosBackupPhase.paused) {
       return base.withRun(
@@ -225,6 +229,22 @@ class PhotosBackupStatusController {
             ? PhotosBackupPhase.paused
             : PhotosBackupPhase.waiting,
         hold: hold,
+        // What the server held back was not simply waiting for its turn. No time is given for
+        // a next try: nothing starts by itself.
+        waiting: hold == PhotosBackupHold.serverStillBusy
+            ? [
+                for (final item in base.waiting)
+                  if (item.hold == PhotosBackupHold.queued ||
+                      item.hold == PhotosBackupHold.serverBusy)
+                    PhotosBackupWaitingItem(
+                      id: item.id,
+                      name: item.name,
+                      hold: hold,
+                    )
+                  else
+                    item,
+              ]
+            : null,
       );
     }
     final error = reason == 'error';
