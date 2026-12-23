@@ -919,7 +919,7 @@ final class StagingArea {
   static final Map<String, Set<String>> _madeHere = {};
 
   /// Whether this isolate made batch [batchId] and has not deleted it: a copy of its own, or a
-  /// sheet it shows. The sweep with a short grace never takes such a batch.
+  /// sheet it shows. The sweep of the owner of the account never takes such a batch.
   bool madeHere(String batchId) =>
       _madeHere[accountDirectory.path]?.contains(batchId) ?? false;
 

@@ -734,15 +734,20 @@ final class ShareGate {
       final folder = durable;
       if (folder == null) return _confirmHeld(share, read, choices);
       final ImportOwnership? owner;
+      // Another engine that owns the account, or an owner that cannot be opened: nothing is
+      // decided here and nothing is deleted. A share that is no longer eligible (its session
+      // ended, which is how another engine got the account) is told why, so its sheet ends; one
+      // that still is can be added again.
+      ConfirmRefused notDecided() => ConfirmRefused(
+        _failure(read, share) ?? Ineligible.unavailable,
+        deleted: false,
+      );
       try {
         owner = ImportOwner.tryAcquire(folder);
       } on Object {
-        return const ConfirmRefused(Ineligible.unavailable, deleted: false);
+        return notDecided();
       }
-      // Another engine owns the account: nothing is decided here, the share stays as it is.
-      if (owner == null) {
-        return const ConfirmRefused(Ineligible.unavailable, deleted: false);
-      }
+      if (owner == null) return notDecided();
       try {
         return await _confirmHeld(share, read, choices);
       } finally {

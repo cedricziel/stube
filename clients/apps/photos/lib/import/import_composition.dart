@@ -106,7 +106,7 @@ final class ImportComposition {
     required AccountSession session,
     required ImportQueue queue,
     required StagingArea area,
-    Directory? durable,
+    required Directory durable,
     required EligibilityReader read,
     required ShareIntakeBridge bridge,
     required http.Client httpClient,
