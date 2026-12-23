@@ -322,10 +322,27 @@ class _PhotosLibraryVisibilityViewportState
   late final bool Function(String, {required bool jump}) _scrollToCallback =
       _scrollTo;
 
+  late final PhotosLibraryPlace? Function() _capturePlaceCallback =
+      _capturePlace;
+
+  /// Set once the person has scrolled this grid, so a place kept from the grid
+  /// before it never moves a list they are already reading.
+  bool _scrolledByPerson = false;
+
   @override
   void initState() {
     super.initState();
-    widget.tileReturn?.scrollTo = _scrollToCallback;
+    final tileReturn = widget.tileReturn;
+    tileReturn?.scrollTo = _scrollToCallback;
+    tileReturn?.capturePlace = _capturePlaceCallback;
+    final place = tileReturn?.place;
+    if (place != null) {
+      tileReturn!.place = null;
+      if (place.bucketKey == widget.bucketKey &&
+          place.scrollIdentity == widget.scrollIdentity) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _putBack(place));
+      }
+    }
   }
 
   @override
@@ -345,7 +362,14 @@ class _PhotosLibraryVisibilityViewportState
       if (identical(oldWidget.tileReturn?.scrollTo, _scrollToCallback)) {
         oldWidget.tileReturn?.scrollTo = null;
       }
+      if (identical(
+        oldWidget.tileReturn?.capturePlace,
+        _capturePlaceCallback,
+      )) {
+        oldWidget.tileReturn?.capturePlace = null;
+      }
       widget.tileReturn?.scrollTo = _scrollToCallback;
+      widget.tileReturn?.capturePlace = _capturePlaceCallback;
     }
   }
 
@@ -354,6 +378,20 @@ class _PhotosLibraryVisibilityViewportState
   String? _anchor;
 
   void _keepTopRow(_PhotosLibraryVisibilityViewport oldWidget) {
+    final top = _topPhoto(oldWidget.positions, oldWidget.columns);
+    if (top == null) return;
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _jumpBack(top.key, top.rowOffset),
+    );
+  }
+
+  /// The photo whose row is at the top of the screen in the layout now on
+  /// screen, and how far the screen's top edge is below the row's top. Null
+  /// while the month heading is still at the top.
+  ({String key, double rowOffset})? _topPhoto(
+    Map<String, (int, int)> positions,
+    int columns,
+  ) {
     final pixels = _controller.position.pixels;
     final grids = _dayGrids();
     for (var day = 0; day < grids.length; day++) {
@@ -363,42 +401,73 @@ class _PhotosLibraryVisibilityViewportState
       if (offset >= grid.geometry!.scrollExtent) continue;
       // Leave the month heading alone. Between days, measure from the
       // following day's first row so the visible heading stays above it.
-      if (day == 0 && offset < 0) return;
+      if (day == 0 && offset < 0) return null;
       final layout = grid.gridDelegate.getLayout(grid.constraints);
       var first = offset < 0
           ? 0
           : layout.getMinChildIndexForScrollOffset(offset);
       if (offset >=
           layout.getGeometryForChildIndex(first).trailingScrollOffset) {
-        first += oldWidget.columns;
+        first += columns;
       }
-      final previous = oldWidget.positions[_anchor];
+      final previous = positions[_anchor];
       if (previous == null ||
           previous.$1 != day ||
           previous.$2 < first ||
-          previous.$2 >= first + oldWidget.columns) {
-        _anchor = oldWidget.positions.entries
+          previous.$2 >= first + columns) {
+        _anchor = positions.entries
             .where((entry) => entry.value == (day, first))
             .firstOrNull
             ?.key;
       }
       final key = _anchor;
-      if (key == null) return;
-      final rowOffset =
-          offset - layout.getGeometryForChildIndex(first).scrollOffset;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || !_controller.hasClients) return;
-        final tile = _tileBounds(key);
-        if (tile == null || tile.height < 1) return;
-        final position = _controller.position;
-        final target = (tile.top + math.min(rowOffset, tile.height - 1)).clamp(
-          position.minScrollExtent,
-          position.maxScrollExtent,
-        );
-        if (target != position.pixels) _controller.jumpTo(target);
-      });
-      return;
+      if (key == null) return null;
+      return (
+        key: key,
+        rowOffset: offset - layout.getGeometryForChildIndex(first).scrollOffset,
+      );
     }
+    return null;
+  }
+
+  PhotosLibraryPlace? _capturePlace() {
+    if (!_controller.hasClients) return null;
+    final top = _topPhoto(widget.positions, widget.columns);
+    if (top == null) return null;
+    return PhotosLibraryPlace(
+      id: PhotosLibraryTileReturn.idOf(top.key),
+      rowOffset: top.rowOffset,
+      bucketKey: widget.bucketKey,
+      scrollIdentity: widget.scrollIdentity,
+    );
+  }
+
+  /// Puts a photo kept across a refresh back where it was, once this grid has
+  /// laid out. A grid the person has scrolled, or one under the viewer, whose
+  /// Back owns the position, stays as it is.
+  void _putBack(PhotosLibraryPlace place) {
+    if (!mounted || !_controller.hasClients || _scrolledByPerson) return;
+    if (ModalRoute.isCurrentOf(context) == false) return;
+    final key = widget.positions.keys
+        .where((key) => PhotosLibraryTileReturn.idOf(key) == place.id)
+        .firstOrNull;
+    if (key != null) _jumpBack(key, place.rowOffset);
+  }
+
+  /// Scrolls so the tile named by [key] is [rowOffset] above the screen's top
+  /// edge, unless it already is or a scroll is under way: a jump would end a
+  /// drag or fling, and someone moving the list does not need it put back.
+  void _jumpBack(String key, double rowOffset) {
+    if (!mounted || !_controller.hasClients) return;
+    final tile = _tileBounds(key);
+    if (tile == null || tile.height < 1) return;
+    final position = _controller.position;
+    if (position.isScrollingNotifier.value) return;
+    final target = (tile.top + math.min(rowOffset, tile.height - 1)).clamp(
+      position.minScrollExtent,
+      position.maxScrollExtent,
+    );
+    if ((target - position.pixels).abs() >= 0.01) _controller.jumpTo(target);
   }
 
   List<RenderSliverGrid> _dayGrids() {
@@ -455,6 +524,9 @@ class _PhotosLibraryVisibilityViewportState
     if (identical(widget.tileReturn?.scrollTo, _scrollToCallback)) {
       widget.tileReturn?.scrollTo = null;
     }
+    if (identical(widget.tileReturn?.capturePlace, _capturePlaceCallback)) {
+      widget.tileReturn?.capturePlace = null;
+    }
     _controller.dispose();
     _visibilityChanges.dispose();
     super.dispose();
@@ -462,6 +534,7 @@ class _PhotosLibraryVisibilityViewportState
 
   bool _onScroll(ScrollNotification notification) {
     _scheduleVisibilityRefresh();
+    if (notification is ScrollStartNotification) _scrolledByPerson = true;
     if (notification is ScrollStartNotification &&
         notification.dragDetails != null) {
       _beginUserDrag();

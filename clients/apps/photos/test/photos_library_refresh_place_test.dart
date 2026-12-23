@@ -1,0 +1,306 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:stube_core/stube_core.dart';
+import 'package:stube_photos/stube_photos.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+import 'support/library_session.dart';
+
+/// The real Library screen over a synthetic server. A refresh takes the grid
+/// out of the tree behind the "Loading your library" page, so the place the
+/// person was reading has to survive it.
+void main() {
+  late Directory locks;
+
+  setUp(() async {
+    locks = await Directory.systemTemp.createTemp('photos-library-place');
+  });
+
+  tearDown(() => locks.delete(recursive: true));
+
+  testWidgets(
+    'photos_library_refresh_keeps_the_photo_in_view_when_a_share_adds_a_row',
+    (tester) async {
+      final server = _Server();
+      final session = await librarySession(tester, locks);
+      await _open(tester, server, session);
+      final before = await _scrollIntoOlderDay(tester);
+
+      server.addRowInNewerDay();
+      await _refresh(tester, server, session);
+
+      expect(_top(tester, before.id), closeTo(before.top, 1));
+    },
+  );
+
+  testWidgets('photos_library_refresh_at_the_top_stays_at_the_top', (
+    tester,
+  ) async {
+    final server = _Server();
+    final session = await librarySession(tester, locks);
+    await _open(tester, server, session);
+
+    server.addRowInNewerDay();
+    await _refresh(tester, server, session);
+
+    expect(tester.state<ScrollableState>(_scrollable).position.pixels, 0);
+  });
+
+  testWidgets('photos_library_refresh_during_a_refresh_keeps_the_first_place', (
+    tester,
+  ) async {
+    final server = _Server();
+    final session = await librarySession(tester, locks);
+    await _open(tester, server, session);
+    final before = await _scrollIntoOlderDay(tester);
+
+    server.addRowInNewerDay();
+    await tester.pumpWidget(_library(server, session, refreshRequest: 91));
+    await tester.pumpWidget(_library(server, session, refreshRequest: 92));
+    await _settle(tester);
+
+    expect(_top(tester, before.id), closeTo(before.top, 1));
+  });
+
+  testWidgets('photos_library_account_change_does_not_restore_the_place', (
+    tester,
+  ) async {
+    final server = _Server();
+    final session = await librarySession(tester, locks);
+    await _open(tester, server, session);
+    final before = await _scrollIntoOlderDay(tester);
+
+    server.addRowInNewerDay();
+    final other = await librarySession(tester, locks, account: 'other-account');
+    await tester.pumpWidget(_library(server, other));
+    await _settle(tester);
+
+    expect(_topIfBuilt(tester, before.id), isNot(closeTo(before.top, 1)));
+  });
+
+  testWidgets('photos_library_refresh_that_fails_does_not_restore_later', (
+    tester,
+  ) async {
+    final server = _Server();
+    final session = await librarySession(tester, locks);
+    await _open(tester, server, session);
+    final before = await _scrollIntoOlderDay(tester);
+
+    server.failIndex = true;
+    server.addRowInNewerDay();
+    await _refresh(tester, server, session);
+    expect(find.byType(StubeMediaTile), findsNothing);
+
+    server.failIndex = false;
+    await _refresh(tester, server, session);
+
+    expect(_top(tester, before.id), isNot(closeTo(before.top, 1)));
+  });
+}
+
+final _scrollable = find.byType(Scrollable).first;
+
+class _Server {
+  /// Newest day first, as the server sends them.
+  var newer = 6;
+  final older = 40;
+  var failIndex = false;
+  final requests = <String>[];
+
+  void addRowInNewerDay() => newer += 3;
+
+  Future<http.StreamedResponse> serve(http.BaseRequest request) async {
+    final path = request.url.path;
+    requests.add(path);
+    if (path.contains('/thumbnail/')) return _png();
+    if (path == _index) {
+      if (failIndex) return _problem(500);
+      return _json({
+        'buckets': [
+          {'count': newer + older, 'etag': '$newer', 'key': '2026-07'},
+        ],
+      });
+    }
+    return _json({
+      'items': [
+        for (var i = 0; i < newer; i++) _wire(1000 + i, '2026-07-20'),
+        for (var i = 0; i < older; i++) _wire(i, '2026-07-03'),
+      ],
+    });
+  }
+}
+
+Future<void> _open(
+  WidgetTester tester,
+  _Server server,
+  AccountSession session,
+) async {
+  tester.view.physicalSize = const Size(390, 800);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(_library(server, session));
+  await _settle(tester);
+  expect(find.byType(StubeMediaTile), findsWidgets);
+}
+
+var _refreshes = 0;
+
+Future<void> _refresh(
+  WidgetTester tester,
+  _Server server,
+  AccountSession session,
+) async {
+  await tester.pumpWidget(
+    _library(server, session, refreshRequest: ++_refreshes),
+  );
+  await _settle(tester);
+}
+
+/// Scrolls until the top of the screen is in the older day and returns the
+/// first tile fully in view with where it sits on screen.
+Future<({String id, double top})> _scrollIntoOlderDay(
+  WidgetTester tester,
+) async {
+  tester.state<ScrollableState>(_scrollable).position.jumpTo(900);
+  await tester.pump();
+  await tester.pump();
+  final tiles =
+      tester
+          .widgetList<StubeMediaTile>(find.byType(StubeMediaTile))
+          .where((tile) => _topOf(tester, tile.item.id) >= 0)
+          .toList()
+        ..sort(
+          (a, b) =>
+              _topOf(tester, a.item.id).compareTo(_topOf(tester, b.item.id)),
+        );
+  final first = tiles.first.item.id;
+  return (id: first, top: _topOf(tester, first));
+}
+
+double _topOf(WidgetTester tester, String id) => tester
+    .getTopLeft(
+      find.byWidgetPredicate(
+        (widget) => widget is StubeMediaTile && widget.item.id == id,
+      ),
+    )
+    .dy;
+
+double _top(WidgetTester tester, String id) => _topOf(tester, id);
+
+/// Where the tile sits, or null when the grid has not built it.
+double? _topIfBuilt(WidgetTester tester, String id) =>
+    find
+        .byWidgetPredicate(
+          (widget) => widget is StubeMediaTile && widget.item.id == id,
+        )
+        .evaluate()
+        .isEmpty
+    ? null
+    : _topOf(tester, id);
+
+Widget _library(
+  _Server server,
+  AccountSession session, {
+  int refreshRequest = 0,
+}) {
+  final client = MockClient.streaming((request, _) => server.serve(request));
+  PhotosLibraryClient connect(AccountSession active) => PhotosLibraryClient(
+    session: active,
+    httpClient: client,
+    isCurrent: () => true,
+    refreshGeneration: () => 1,
+  );
+  return MaterialApp(
+    theme: StubeTheme.light(),
+    home: Scaffold(
+      body: PhotosLibraryScreen(
+        session: session,
+        refreshRequest: refreshRequest,
+        isSessionActive: (_) => true,
+        createLoader: (active) {
+          final library = connect(active);
+          return PhotosLibraryMonthLoader(
+            readBuckets: library.listTimelineBuckets,
+            readMonth: (key) => library.getTimelineBucket(key: key),
+            isSessionCurrent: () => true,
+            refreshGeneration: () => 1,
+          );
+        },
+        createThumbnailLoader: (active, _) {
+          final library = connect(active);
+          return PhotosLibraryThumbnailLoader(
+            accountKey: active.record.accountId,
+            fetch:
+                ({
+                  required assetId,
+                  required thumbV,
+                  required transfer,
+                  required canSendRequest,
+                }) => library.getAssetThumbnail(
+                  assetId: assetId,
+                  thumbV: thumbV,
+                  transfer: transfer,
+                  canSendRequest: canSendRequest,
+                ),
+          );
+        },
+      ),
+    ),
+  );
+}
+
+Future<void> _settle(WidgetTester tester) async {
+  for (var i = 0; i < 8; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+}
+
+const _pixel =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+const _index = '/api/photos/v1/timeline/buckets';
+
+http.StreamedResponse _bytes(List<int> body, int status, String type) =>
+    http.StreamedResponse(
+      Stream.value(body),
+      status,
+      headers: {'content-type': type},
+    );
+
+http.StreamedResponse _json(Object body) =>
+    _bytes(utf8.encode(jsonEncode(body)), 200, 'application/json');
+
+http.StreamedResponse _png() => _bytes(base64Decode(_pixel), 200, 'image/png');
+
+http.StreamedResponse _problem(int status) => _bytes(
+  utf8.encode(
+    jsonEncode({
+      'type': 'urn:stube:problem:internal',
+      'title': 'Synthetic failure',
+      'status': status,
+    }),
+  ),
+  status,
+  'application/problem+json',
+);
+
+Map<String, Object?> _wire(int index, String day) => {
+  'archived': false,
+  'favourite': false,
+  'has_motion': false,
+  'id': _id(index),
+  'kind': 'photo',
+  'taken_local': '${day}T12:${(index % 60).toString().padLeft(2, '0')}:00',
+  'thumb_v': 'v1',
+};
+
+String _id(int index) =>
+    'stube:photos:asset:00000000-0000-7000-8000-${(index + 1).toRadixString(16).padLeft(12, '0')}';
