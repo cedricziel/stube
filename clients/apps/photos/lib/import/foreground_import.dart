@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import 'album_adder.dart';
 import 'album_guard.dart' show AlbumListing;
+import 'destination_rules.dart' show DestinationOffer;
 import 'import_cancellation.dart';
 import 'import_linker.dart';
 import 'import_planner.dart';
@@ -865,6 +866,31 @@ final class ForegroundImport {
     return true;
   }
 
+  /// What the person may decide at the album step of the paused share [batchId], or null: the
+  /// share is not paused here, has no album, or no file is held for the album.
+  Future<AlbumHold?> albumHold(String batchId) async {
+    if (_askable(batchId) == null) return null;
+    final albumId = (await queue.batch(batchId))?.albumId;
+    if (albumId == null) return null;
+    final reasons = [
+      for (final r in await queue.items(batchId))
+        if (r.state == 'held' && ImportQueue.albumReasons.contains(r.reason))
+          r.reason,
+    ];
+    if (reasons.isEmpty) return null;
+    return AlbumHold(
+      albumId: albumId,
+      audience: reasons.any(ImportQueue.audienceReasons.contains),
+    );
+  }
+
+  /// The own albums the person may add to, as the list says now; null when this engine has no
+  /// album step.
+  Future<DestinationOffer?> ownAlbums() async {
+    final adder = albumAdder;
+    return adder == null ? null : DestinationOffer.read(adder.albums);
+  }
+
   /// The person chose "Add anyway" for the audience of the paused share [batchId]'s album, as the
   /// list showed it ([shown]: id, role and whether it is shared). It records that acknowledgement
   /// and nothing else, and the share runs again: the live check still reads the list before every
@@ -1381,4 +1407,17 @@ final class ForegroundImport {
     }
     return report;
   }
+}
+
+/// A share paused at the album step: the album it names and whether a file waits for the person's
+/// acknowledgement of its audience ("Add anyway" is offered only then).
+final class AlbumHold {
+  /// A hold on [albumId].
+  const AlbumHold({required this.albumId, required this.audience});
+
+  /// The album the share names.
+  final String albumId;
+
+  /// Whether a file waits for the audience acknowledgement.
+  final bool audience;
 }

@@ -1,6 +1,9 @@
 import 'dart:async';
 
+import 'album_guard.dart' show AlbumListing;
+import 'destination_rules.dart' show DestinationOffer;
 import 'foreground_import.dart';
+import 'import_album_decision.dart';
 import 'import_composition.dart' show ImportSessionStamp;
 import 'import_item_words.dart';
 import 'import_progress_row.dart';
@@ -284,7 +287,8 @@ final class QueueImportSource implements ImportQueueSource {
   }
 }
 
-final class _Rows implements ImportRowSource, ImportItemSource {
+final class _Rows
+    implements ImportRowSource, ImportItemSource, ImportAlbumSource {
   _Rows(this._source);
 
   final QueueImportSource _source;
@@ -374,6 +378,31 @@ final class _Rows implements ImportRowSource, ImportItemSource {
   @override
   Future<bool> discardItem(String batchId, String itemId) async =>
       (await _admit(batchId)).discardItem(batchId, itemId);
+
+  // The album decisions go through the same door: a listed batch of the live binding, the engine
+  // that holds it, and nothing for any other id.
+  @override
+  Future<AlbumHold?> albumHold(String batchId) async =>
+      (await _admit(batchId)).albumHold(batchId);
+
+  @override
+  Future<DestinationOffer?> ownAlbums() async {
+    final engine = _engine;
+    if (engine == null || !_source._bound) return null;
+    return engine.ownAlbums();
+  }
+
+  @override
+  Future<bool> addAnyway(String batchId, AlbumListing shown) async =>
+      (await _admit(batchId)).addAnyway(batchId, shown);
+
+  @override
+  Future<bool> chooseAlbum(String batchId, AlbumListing album) async =>
+      (await _admit(batchId)).chooseAlbum(batchId, album);
+
+  @override
+  Future<bool> skipAlbum(String batchId) async =>
+      (await _admit(batchId)).skipAlbum(batchId);
 
   @override
   Future<void> cancel(String batchId) async {
