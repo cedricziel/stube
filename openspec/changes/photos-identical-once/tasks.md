@@ -1,0 +1,30 @@
+# Tasks
+
+One PR per group, in order.
+
+## 1. The timeline stays fast with Live Photos (scope `photos`)
+
+Unblocks turning on `live_photos_pairing` for a real library.
+
+- [ ] 1.1 Reproduce the per-clip scan of the visible ids and replace it with a join over the visible set, in the bucket list and bucket contents, with unchanged results; prove with `timeline::tests::clip_withholding_reads_the_visible_set_once` (query plan) and the existing clip tests.
+
+## 2. The timeline shows each photo once (scope `photos`)
+
+- [ ] 2.1 Group the visible set by key and pick the shown copy; prove with `timeline::tests::identical_assets_count_once`, `identical_live_photos_collapse_as_a_pair`, `a_later_copy_keeps_the_shown_one`, `a_failed_copy_is_not_shown`, `another_members_copy_changes_nothing`, `an_unshared_copy_leaves_the_own_one`.
+- [ ] 2.2 List the group's flags and include them in the bucket etag; prove with `timeline::tests::any_copy_archived_archives_the_photo`.
+- [ ] 2.3 Cache the grouping with the bucket fingerprint and record the measured cost of the shipped queries at 100 000 assets in design "Cost".
+
+## 3. Changes apply to the photo (scope `photos`)
+
+- [ ] 3.1 Write state to every held copy; prove with `state::tests::unarchive_clears_every_copy`, `invisible_copies_are_not_written`, `retry_replays`, and the REST/MCP parity case.
+- [ ] 3.2 Lookup answers by group; prove with `lookup::tests::hidden_copy_hides_the_hash`.
+
+## 4. Albums show each photo once (scope `photos`)
+
+- [ ] 4.1 Collapse album listing, count and cover; prove with `album_listing::tests::identical_items_count_once`.
+- [ ] 4.2 Add and remove act on every held copy; prove with `album_items::tests::add_holds_every_copy`, `remove_drops_every_copy`, `non_owner_is_not_found`.
+
+## 5. Search shows each photo once (scope `photos`)
+
+- [ ] 5.1 Leave out a copy whose older held twin has the same searchable text; prove with `summaries::tests::a_twin_is_left_out`, `a_differently_named_copy_stays`, `another_members_copy_changes_nothing`.
+- [ ] 5.2 Run the `verify` skill; every applicable required CI check passes.

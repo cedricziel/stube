@@ -1,0 +1,98 @@
+# Design
+
+## Context
+
+`m_photos.assets` has one row per media file, with `content_blake3` for managed files. External files have none. A viewer's library is the set of asset ids on which authorization grants `library`, read live on every request. The timeline, albums and lookup all start from that set.
+
+## Decisions
+
+### 1. Identical means the same bytes
+
+The key of a photo or video is its `content_blake3`. A still with a paired clip that the viewer may see has the key (still hash, clip hash); any other asset has the key (own hash, none). Assets without a hash never collapse. So:
+
+- An edited or re-encoded version has another hash and stays its own item.
+- A still with a clip and the same still without one are two items. While the second device's clip is uploading or not yet paired, the photo shows twice.
+- While `live_photos_pairing` is off (the default), stills and clips are separate items and each collapses by its own hash.
+- A clip that its still withholds stays withheld, whether that still is the shown copy or not.
+
+### 2. Only the viewer's copies count
+
+Groups are computed per request over the viewer's visible set: live assets with `library` (in an album, the album's items the viewer may see). No query looks for copies outside that set, so no response, count, id, etag, error or query cost depends on whether someone else holds the same bytes. Nothing group-related is stored per household.
+
+### 3. The shown copy
+
+The shown copy is the one with the smallest id (UUIDv7, so the first one Photos saw) whose `state` is not `failed`; if all failed, the smallest id. A later backup has a larger id and never takes over. `pending` does not count against a copy, so re-extraction does not move it.
+
+It changes only when the shown file leaves the viewer's library (trashed, deleted, unshared), gets new content, or an older copy returns from the trash. Every copy stays readable by id, so links, bookmarks and album items that name a hidden copy keep working.
+
+Items show the shown copy's own date, place, description and dimensions. Without EXIF, two copies can carry different file times; the shown one decides the month.
+
+### 4. Delete
+
+Photos has no delete or trash today, in web or apps; only Files does. Deleting a file there affects that file alone, so the photo stays in Photos while another copy exists.
+
+When delete from Photos is built (`photos` task 22.1), it follows this rule:
+
+- The confirmation lists every identical copy the person holds, by folder, and which of them they may not delete. A photo with such a copy stays in the library, and the confirmation says so before anything happens.
+- Confirming trashes each deletable copy through Files (`DELETE /api/files/v1/nodes/{id}`), because Photos does not change files. A failure names the files that remain.
+- Undo restores the files that action trashed.
+- Restoring one file later in Files' trash brings the photo back. Restoring "all copies" from there is not proposed: Photos has no trash view, and Files restores files.
+
+This needs a read of the copies of one asset (id, file, folder, name, may delete). It is designed with task 22.1, not added now.
+
+### 5. State, albums and metadata
+
+One rule: **a change to a photo applies to every identical copy the caller holds; a photo has a flag, or is in an album, when any such copy does.**
+
+- `favourite`, `archived`, and `hidden` once it ships: written to the named asset and to every held copy; read as "any copy". A copy backed up after the change is covered by the read rule, so an archived or hidden photo does not come back.
+- A hidden photo stays hidden on every route that hides it today, for every copy (binding on `photos` task 11.2c).
+- Albums: add writes a row for every held copy (each already passes the `curate` rule), so deleting one file in Files leaves the photo in the album. Remove deletes all of them. Listing, count and cover count a group once and show the oldest listed member.
+- Description, date, place, rating: read from the shown copy. Copies can differ when only one folder has an XMP sidecar; each file keeps its own, and nothing is merged or overwritten. When editing ships (task 11.1), an edit applies to every held copy the caller may `edit`.
+- People and tags: none are stored yet. A filter over them matches a group when any copy matches, and returns the shown copy.
+
+Known limit: state written before a copy arrived is not copied onto it. If all the files that carry it are later deleted, the remaining copy shows without it.
+
+### 6. Where it applies
+
+| Surface                                    | Behaviour                                                  |
+| ------------------------------------------ | ---------------------------------------------------------- |
+| Timeline, favourites, archive, month counts | one item per group                                         |
+| Albums, covers, counts                     | one item per group                                         |
+| `POST /assets/lookup`                      | shown copy's id; nothing when any held copy is hidden      |
+| Search summaries                           | a copy is left out only if an older held copy has the same searchable text, so no hit is lost |
+| `GET /assets/{id}`, thumbnail, original, motion | unchanged for every copy                              |
+| Future `GET /assets`, map, people          | one item per group                                         |
+| Export, Files                              | every file                                                 |
+| MCP                                        | same services, same results                                |
+
+Apps and web need no change. They revalidate buckets by etag; a bucket whose members or effective flags change gets a new etag, so offline copies on the phone update on the next sync.
+
+### 7. Cost
+
+Each read resolves the viewer's groups once: hash every visible row's key, keep keys held more than once. The result (hidden id to shown id, with the group's flags) is cached like the bucket list, under the same fingerprint of visible ids, ACL epoch and revisions, so bucket contents reuse it.
+
+Measured on PostgreSQL 19 in a throwaway container on a shared 12-CPU host, on a copy of the schema with forced row security, single runs, milliseconds. It is not the server's own code path.
+
+| Asset rows | Duplicated | Fetch rows | Today's month aggregate | Grouping, `work_mem` 4 MB | 32 MB |
+| ---------: | ---------- | ---------: | ----------------------: | ------------------------: | ----: |
+|    100 000 | none       |        103 |                     280 |                       262 |   187 |
+|    100 000 | 50 000 pairs |      201 |                     460 |                       325 |   238 |
+|    200 000 | 100 000 pairs |     382 |                     613 |                       999 |   677 |
+
+The grouping column includes fetching the rows again. So at 100 000 rows an uncached bucket list costs about 0.2 to 0.3 s more; a cache hit costs nothing more. Task 2.3 measures the shipped query.
+
+**Found while measuring, present today:** the condition that withholds a paired clip is quadratic. PostgreSQL drives it from the array of visible ids once per clip. With 30 % of photos paired, the current aggregate took 1.3 s at 13 000 asset rows and 11.6 s at 52 000. Libraries without stored pairs (`live_photos_pairing` off) are not affected. A join over the materialized visible set took about 1 s at 130 000 rows including grouping. Group 1 fixes this and must land before pairing is turned on.
+
+### 8. Existing libraries
+
+Collapsing is a read rule over rows that already exist, so it applies on upgrade without re-upload or backfill. Rolling back the server version shows every copy again. The only new writes are ordinary state and album rows for the other copies.
+
+## Alternatives
+
+- **Store a group id at ingest.** Wrong for privacy: the group differs per viewer.
+- **Skip the duplicate upload in the app.** Changes what is backed up and leaves existing libraries doubled.
+- **Show the newest copy.** The shown item would change on every new backup.
+
+## Schema, events, portability
+
+No table, column or migration. No new event. Files and sidecars are unchanged, so data stays readable without Stube. No SDK surface change.
