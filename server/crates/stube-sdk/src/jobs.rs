@@ -706,12 +706,23 @@ impl ContributionValidator for RecurringJobValidator {
 mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
+    use axum::response::IntoResponse as _;
+
     use super::*;
+    use crate::problem::NotReplayable;
 
     #[test]
     fn a_job_refused_for_a_disabled_module_answers_like_the_disabled_module() {
         let refused = JobError::ModuleDisabled.into_problem();
         assert_eq!(refused.type_uri(), CoreProblem::NotFound.type_uri());
+        assert!(
+            refused
+                .into_response()
+                .extensions()
+                .get::<NotReplayable>()
+                .is_some(),
+            "a retry after the module is on again must run"
+        );
 
         let other = JobError::HouseholdDeleted.into_problem();
         assert_eq!(other.type_uri(), CoreProblem::Internal.type_uri());

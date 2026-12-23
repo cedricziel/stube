@@ -461,13 +461,22 @@ impl Search for TestSearch {
 
 /// The jobs a context enqueued, in order.
 #[derive(Debug, Default)]
-pub struct RecordedJobs(std::sync::Mutex<Vec<EnqueueRequest>>);
+pub struct RecordedJobs {
+    requests: std::sync::Mutex<Vec<EnqueueRequest>>,
+    module_off: std::sync::atomic::AtomicBool,
+}
 
 impl RecordedJobs {
+    /// Refuses every later enqueue, as for a household that turned the module off.
+    pub fn turn_module_off(&self) {
+        self.module_off
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// The requests enqueued so far.
     #[must_use]
     pub fn enqueued(&self) -> Vec<EnqueueRequest> {
-        self.0
+        self.requests
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
@@ -489,11 +498,16 @@ impl Jobs for RecordedJobs {
         _: &'a mut HouseholdTx,
         req: EnqueueRequest,
     ) -> BoxFuture<'a, Result<JobId, JobError>> {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push(req);
-        Box::pin(async { Ok(JobId::new()) })
+        let answer = if self.module_off.load(std::sync::atomic::Ordering::Relaxed) {
+            Err(JobError::ModuleDisabled)
+        } else {
+            self.requests
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(req);
+            Ok(JobId::new())
+        };
+        Box::pin(async { answer })
     }
 
     fn cancel<'a>(

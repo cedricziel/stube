@@ -520,6 +520,18 @@ async fn detach_deletes_rows_with_events_and_keeps_host_dir() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn detach_with_the_module_turned_off_is_not_found_and_changes_nothing() {
+    let world = World::new().await;
+    world.jobs.turn_module_off();
+
+    let (status, body) = world.detach().await;
+
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(body["type"], "urn:stube:problem:not-found");
+    assert_ne!(world.state().await, "detaching");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn detach_requires_an_idempotency_key() {
     let world = World::new().await;
     let (status, _, body) = call_with(
