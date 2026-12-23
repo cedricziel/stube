@@ -319,7 +319,11 @@ pub(crate) async fn set_state(
     .fetch_all(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    let written = crate::copies::with_copies(&mut tx, authz, principal, &changeable).await?;
+    let written: Vec<Uuid> = crate::copies::copies_of(&mut tx, authz, principal, &changeable)
+        .await?
+        .into_values()
+        .flatten()
+        .collect();
     write(&mut tx, account, &written, request).await?;
     tx.commit().await?;
     let changed: BTreeSet<Uuid> = changeable.into_iter().collect();
@@ -1210,6 +1214,43 @@ mod tests {
             written.push(row(db.db(), home, &alice, id).await.is_some());
         }
         assert_eq!(written, [true, true, false, false]);
+    }
+
+    /// A Live Photo the caller only sees, through a tuple on each half, is still a pair: a
+    /// change to it does not reach a plain photo with the same still.
+    #[tokio::test]
+    async fn a_shared_live_photo_is_not_a_plain_photo() {
+        let db = migrated().await;
+        let home = household(db.db(), "State shared pair").await;
+        let alice = member(db.db(), home, "owner").await;
+        let bob = member(db.db(), home, "member").await;
+        let (still, _, clip, _) = pair(db.db(), home, &alice).await;
+        content(db.db(), home, still, 1).await;
+        content(db.db(), home, clip, 2).await;
+        let plain = copy(db.db(), home, &bob, 1).await;
+        let mut tx = begin(db.db(), home).await;
+        let viewers = [still, clip].map(|id| {
+            TupleWrite::permanent(TupleKey::new(
+                ObjectRef::new("photos/asset", id),
+                "viewer",
+                account(&bob),
+            ))
+        });
+        engine()
+            .write(&mut tx, &alice, &viewers, &[])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let app = gateway_app(db.db(), bob.clone());
+
+        let (_, _, body) = post(
+            &app,
+            serde_json::json!({"assets": [global(still)], "favourite": true}),
+        )
+        .await;
+
+        assert_eq!(statuses(&body), [(global(still), "updated".to_owned())]);
+        assert_eq!(row(db.db(), home, &bob, plain).await, None);
     }
 
     struct Call {

@@ -23,6 +23,54 @@ pub(crate) struct Listed {
     pub favourite: Vec<bool>,
     pub archived: Vec<bool>,
     pub hidden: Vec<bool>,
+    /// Where each listed id stands in the vectors above.
+    index: HashMap<Uuid, usize>,
+    /// The listed id of each copy that is not listed itself.
+    others: HashMap<Uuid, Uuid>,
+}
+
+impl Listed {
+    fn push(&mut self, id: Uuid, flags: Flags) {
+        self.index.insert(id, self.ids.len());
+        self.ids.push(id);
+        self.favourite.push(flags.favourite);
+        self.archived.push(flags.archived);
+        self.hidden.push(flags.hidden);
+    }
+
+    /// The listed id that stands for `id`; `id` itself when it is listed or unknown.
+    pub(crate) fn shown_of(&self, id: Uuid) -> Uuid {
+        self.others.get(&id).copied().unwrap_or(id)
+    }
+
+    /// Of `members`, each with whether its processing failed, the ones an album lists: one
+    /// per photo, chosen as [`resolve`] chooses, with the flags of all the caller's copies.
+    /// Members the caller does not list, a photo they have hidden and a withheld clip are
+    /// left out.
+    pub(crate) fn among(&self, members: impl IntoIterator<Item = (Uuid, bool)>) -> Listed {
+        let mut chosen: HashMap<usize, (bool, Uuid)> = HashMap::new();
+        for (id, failed) in members {
+            let Some(&at) = self.index.get(&self.shown_of(id)) else {
+                continue;
+            };
+            if self.hidden[at] {
+                continue;
+            }
+            let rank = (failed, id);
+            let best = chosen.entry(at).or_insert(rank);
+            *best = (*best).min(rank);
+        }
+        let mut listed = Listed::default();
+        for (at, (_, id)) in chosen {
+            let flags = Flags {
+                favourite: self.favourite[at],
+                archived: self.archived[at],
+                hidden: false,
+            };
+            listed.push(id, flags);
+        }
+        listed
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -146,68 +194,103 @@ impl<'a> Pairs<'a> {
     }
 }
 
-/// `named` and every copy of each that the caller holds in their library, so that a change
-/// to a photo reaches all of it. The copies of a still are the stills, never their clips.
-pub(crate) async fn with_copies(
+/// Each of `named` with every copy of it that the caller holds in their library, so that a
+/// change to a photo reaches all of it. The copies of a still are stills, never their clips.
+pub(crate) async fn copies_of(
     tx: &mut HouseholdTx,
     authz: &dyn Authz,
     principal: &Principal,
     named: &[Uuid],
-) -> Result<Vec<Uuid>, Problem> {
+) -> Result<HashMap<Uuid, Vec<Uuid>>, Problem> {
     if named.is_empty() {
-        return Ok(Vec::new());
+        return Ok(HashMap::new());
     }
     // Everything with the content of a named asset, and the clips those could pair with.
-    let same: Vec<Uuid> = sqlx::query_scalar(
+    let same: Vec<(Uuid, bool)> = sqlx::query_as(
         "WITH same AS ( \
            SELECT id FROM m_photos.assets \
             WHERE household_id = $1 AND trashed_at IS NULL AND content_blake3 IN ( \
               SELECT content_blake3 FROM m_photos.assets \
                WHERE household_id = $1 AND id = ANY($2))) \
-         SELECT id FROM same \
-         UNION SELECT clip.id FROM m_photos.assets clip \
+         SELECT id, false FROM same WHERE id <> ALL($2) \
+         UNION ALL SELECT clip.id, clip.motion_of = ANY($2) FROM m_photos.assets clip \
             WHERE clip.household_id = $1 AND clip.trashed_at IS NULL \
-              AND clip.motion_of IN (SELECT id FROM same UNION SELECT unnest($2::uuid[]))",
+              AND (clip.motion_of = ANY($2) OR clip.motion_of IN (SELECT id FROM same))",
     )
     .bind(tx.household())
     .bind(named)
     .fetch_all(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    let mut held: BTreeSet<Uuid> = named.iter().copied().collect();
-    for chunk in same.chunks(MAX_BATCH) {
+    let others: Vec<Uuid> = same.iter().map(|(id, _)| *id).collect();
+    let held = checked(tx, authz, principal, "library", &others).await?;
+    // A named Live Photo the caller only sees, through an album or a share, is still a
+    // pair to them, so its clip counts where they may view it.
+    let own_clips: Vec<Uuid> = same
+        .iter()
+        .filter(|(id, of_named)| *of_named && !held.contains(id))
+        .map(|(id, _)| *id)
+        .collect();
+    let seen = checked(tx, authz, principal, "view", &own_clips).await?;
+    let ids: BTreeSet<Uuid> = named.iter().chain(&held).chain(&seen).copied().collect();
+    let rows = read(tx, &ids.into_iter().collect::<Vec<_>>()).await?;
+    let pairs = Pairs::among(&rows);
+    let mut by_key: HashMap<Key<'_>, Vec<Uuid>> = HashMap::new();
+    for row in &rows {
+        if !pairs.withheld.contains(&row.id)
+            && !seen.contains(&row.id)
+            && let Some(key) = pairs.key(row)
+        {
+            by_key.entry(key).or_default().push(row.id);
+        }
+    }
+    let by_id: HashMap<Uuid, &Row> = rows.iter().map(|row| (row.id, row)).collect();
+    Ok(named
+        .iter()
+        .map(|id| {
+            let same = by_id
+                .get(id)
+                .and_then(|row| pairs.key(row))
+                .and_then(|key| by_key.get(&key));
+            let copies = std::iter::once(*id)
+                .chain(
+                    same.into_iter()
+                        .flatten()
+                        .copied()
+                        .filter(|copy| copy != id),
+                )
+                .collect();
+            (*id, copies)
+        })
+        .collect())
+}
+
+/// The ids among `ids` that the caller has `permission` on.
+async fn checked(
+    tx: &mut HouseholdTx,
+    authz: &dyn Authz,
+    principal: &Principal,
+    permission: &str,
+    ids: &[Uuid],
+) -> Result<HashSet<Uuid>, Problem> {
+    let mut allowed = HashSet::new();
+    for chunk in ids.chunks(MAX_BATCH) {
         let objects: Vec<ObjectRef> = chunk
             .iter()
             .map(|id| ObjectRef::new("photos/asset", *id))
             .collect();
-        let library = authz
-            .check_batch(tx, principal, "library", &objects)
+        let answers = authz
+            .check_batch(tx, principal, permission, &objects)
             .await?;
-        held.extend(
+        allowed.extend(
             chunk
                 .iter()
-                .zip(library)
-                .filter(|(_, library)| *library)
+                .zip(answers)
+                .filter(|(_, allowed)| *allowed)
                 .map(|(id, _)| *id),
         );
     }
-    let rows = read(tx, &held.into_iter().collect::<Vec<_>>()).await?;
-    let pairs = Pairs::among(&rows);
-    let named: HashSet<Uuid> = named.iter().copied().collect();
-    let wanted: HashSet<Key<'_>> = rows
-        .iter()
-        .filter(|row| named.contains(&row.id))
-        .filter_map(|row| pairs.key(row))
-        .collect();
-    Ok(rows
-        .iter()
-        .filter(|row| {
-            named.contains(&row.id)
-                || (!pairs.withheld.contains(&row.id)
-                    && pairs.key(row).is_some_and(|key| wanted.contains(&key)))
-        })
-        .map(|row| row.id)
-        .collect())
+    Ok(allowed)
 }
 
 fn list(rows: &[Row], flags: &HashMap<Uuid, Flags>) -> Listed {
@@ -232,12 +315,17 @@ fn list(rows: &[Row], flags: &HashMap<Uuid, Flags>) -> Listed {
         all.hidden |= own.hidden;
     }
     let mut listed = Listed::default();
+    for row in rows {
+        if !pairs.withheld.contains(&row.id)
+            && let Some(((_, shown), _)) = pairs.key(row).and_then(|key| groups.get(&key))
+            && *shown != row.id
+        {
+            listed.others.insert(row.id, *shown);
+        }
+    }
     let shown = groups.into_values().map(|((_, id), flags)| (id, flags));
     for (id, flags) in alone.into_iter().chain(shown) {
-        listed.ids.push(id);
-        listed.favourite.push(flags.favourite);
-        listed.archived.push(flags.archived);
-        listed.hidden.push(flags.hidden);
+        listed.push(id, flags);
     }
     listed
 }
