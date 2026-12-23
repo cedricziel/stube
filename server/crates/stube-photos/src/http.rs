@@ -1452,7 +1452,7 @@ fn list_etag(list: &BucketList) -> Result<ETag, Problem> {
     ETag::new(opaque).ok_or_else(|| Problem::core(CoreProblem::Internal))
 }
 
-async fn bucket_items(
+pub(crate) async fn bucket_items(
     tx: &mut stube_sdk::scope::HouseholdTx,
     principal: &Principal,
     ids: &[Uuid],
