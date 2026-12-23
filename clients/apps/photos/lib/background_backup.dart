@@ -8,9 +8,11 @@ import 'package:stube_core/stube_core.dart';
 
 import 'account_selection.dart';
 import 'app_storage.dart';
+import 'backup/automatic_backup.dart';
 import 'backup/background_tasks.dart';
-import 'backup/backup_enrollment.dart' show OpenBackupLedger;
+import 'backup/backup_enrollment.dart' show OpenBackupLedger, backupScopeFor;
 import 'backup/backup_policy.dart' show DeviceConditions, RunOrigin;
+import 'backup/backup_registration.dart' show savedBackupPolicy;
 import 'backup/backup_run_start.dart';
 import 'backup/current_household.dart';
 import 'backup/device_conditions.dart';
@@ -34,6 +36,7 @@ final class HeadlessBackupParts {
     this.conditions,
     this.stagingSpace,
     this.nativeUploads,
+    this.tasks,
     this.openLedger = openExistingBackupLedger,
     this.currentHousehold,
     this.clock,
@@ -63,6 +66,9 @@ final class HeadlessBackupParts {
 
   /// The system's background uploads (the platform's own when null).
   final NativeUploads? nativeUploads;
+
+  /// The system's schedule, asked for the next run at the start of each one; the real channel when null.
+  final BackgroundTasks? tasks;
 
   /// Opens the account's existing ledger.
   final OpenBackupLedger openLedger;
@@ -114,6 +120,16 @@ Future<bool> runScheduledBackup(
     final restored = await sessions.restore(registry.servers);
     if (restored.storage != RestoreStorage.ok) return false;
     final session = await _selectedSession(base, restored);
+    // The system's requests are one-shot: this run asks for the next one before it starts (a wake of
+    // an upload session is not a scheduled task and asks for nothing). No account: nothing to keep.
+    final tasks = parts.tasks ?? BackgroundTasks();
+    if (kind != BackgroundTaskKind.uploadEvents) {
+      if (session == null) {
+        await _cancelSchedule(tasks);
+      } else {
+        await keepScheduledFor(session, base, tasks);
+      }
+    }
     if (session == null) return true;
     return await runScheduledBackupFor(session, base, client, cancel, parts);
   } on Object {
@@ -141,6 +157,24 @@ AccountSession? chooseSession(List<AccountSession> signedIn, String? selected) {
     return signedIn.where((s) => s.record.accountKey == selected).firstOrNull;
   }
   return signedIn.length == 1 ? signedIn.single : null;
+}
+
+/// Keeps the system's schedule as the account's saved choice and policy say (see [keepScheduled]).
+@visibleForTesting
+Future<bool> keepScheduledFor(
+  AccountSession session,
+  Directory base,
+  BackgroundTasks tasks,
+) {
+  final record = session.record;
+  final scope = backupScopeFor(record.server, record.accountId);
+  final durable = AccountDirectories(base)
+      .durableFor(record.server, record.accountId);
+  return keepScheduled(
+    switchFile: AutomaticBackupSwitch(durable, scope),
+    policy: () => savedBackupPolicy(durable, scope),
+    tasks: tasks,
+  );
 }
 
 /// The run itself, for the account [session] whose folders are under [base].
@@ -201,3 +235,11 @@ bool scheduledRunDone(ForegroundRunResult result) => switch (result) {
     _ => true,
   },
 };
+
+Future<void> _cancelSchedule(BackgroundTasks tasks) async {
+  try {
+    await tasks.cancel();
+  } on Object {
+    // The next start or run asks again; a run never fails over the schedule.
+  }
+}
