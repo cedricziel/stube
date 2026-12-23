@@ -23,9 +23,10 @@ pub fn types() -> [AuthzTypeDef; 2] {
             .permission("view", ["library", "in_album->view", "viewer"])
             .permission("edit", ["source->edit"])
             .permission("share", ["source->share"])
-            // A reshare-capable grant on the source file is what places an asset in
-            // front of a new audience.
-            .permission("curate", ["source->edit", "source->share"])
+            // Only an editor of the file places a photo in front of a new audience.
+            // `share` alone does not: household managers hold it on every file to manage
+            // files, which is no consent of the person who shared a photo with them.
+            .permission("curate", ["source->edit"])
             .visibility("view")
             .share_role("viewer", "view"),
         AuthzTypeDef::new("album")
@@ -314,9 +315,9 @@ mod tests {
         .await;
 
         // The fake Files type grants `share` through `household:manage`, which an
-        // administrator holds and a member does not.
+        // administrator holds and a member does not. It does not let them curate.
         assert!(can(&mut tx, &admin, "share", &asset(asset_id)).await);
-        assert!(can(&mut tx, &admin, "curate", &asset(asset_id)).await);
+        assert!(!can(&mut tx, &admin, "curate", &asset(asset_id)).await);
         assert!(!can(&mut tx, &alice, "share", &asset(asset_id)).await);
         assert!(!can(&mut tx, &alice, "curate", &asset(asset_id)).await);
     }

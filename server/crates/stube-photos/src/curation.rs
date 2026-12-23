@@ -1,0 +1,771 @@
+//! Which photos a shared album shows other people (change `photos-family-albums`, design 3).
+//!
+//! An `in_album` tuple is what lets an album's viewers see a photo. `photos.curation-check`
+//! writes it only while the album's owner may pass the photo on (`curate`) and removes it
+//! once they may not. `album_grants` mirrors the tuples, so a check changes only what differs.
+
+use std::collections::BTreeSet;
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use stube_sdk::authz::{Authz, MAX_BATCH, ObjectRef, SubjectRef, TupleKey, TupleWrite};
+use stube_sdk::db::sqlx;
+use stube_sdk::events::{DeliveryTx, EventEnvelope, EventHandler, EventSubscriber};
+use stube_sdk::jobs::{
+    EnqueueRequest, ErrorCode, JobCtx, JobError, JobHandler, JobKind, JobOutcome, JobPayload,
+    RecurringJob,
+};
+use stube_sdk::scope::{HouseholdTx, TxScope};
+use stube_sdk::time::OffsetDateTime;
+use stube_sdk::{AccountId, BoxFuture, Contributions, ModuleCtx, Principal, Problem};
+use uuid::Uuid;
+
+use crate::extract::{permanent, retry};
+
+const CHECK_KIND: &str = "photos.curation-check";
+
+/// How long a check waits, so that a burst of changes is checked once.
+const DEBOUNCE: Duration = Duration::from_secs(30);
+
+/// The most tuples one job writes or removes; the rest continues in another job.
+const BUDGET: usize = 2000;
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct CheckPayload {}
+
+impl JobPayload for CheckPayload {
+    const KIND: &'static str = CHECK_KIND;
+}
+
+pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLock<ModuleCtx>>) {
+    contributions.add(
+        JobKind::new(
+            CHECK_KIND,
+            Arc::new(CheckJob {
+                context: context.clone(),
+                budget: BUDGET,
+            }),
+        )
+        .queue("photos")
+        .lease(Duration::from_secs(300))
+        .max_attempts(5),
+    );
+    // For what publishes no event: an expiring share, a membership change.
+    contributions.add(RecurringJob::new(CHECK_KIND, CHECK_KIND, "41 * * * *").per_household());
+    contributions.add(EventSubscriber::new(
+        CHECK_KIND,
+        [
+            "dev.stube.core.share.created",
+            "dev.stube.core.share.updated",
+            "dev.stube.core.share.deleted",
+            "dev.stube.files.file.updated",
+            "dev.stube.files.file.moved",
+            "dev.stube.files.file.trashed",
+            "dev.stube.files.file.restored",
+            "dev.stube.files.file.deleted",
+            "dev.stube.files.folder.updated",
+            "dev.stube.files.folder.moved",
+            "dev.stube.files.folder.trashed",
+            "dev.stube.files.folder.restored",
+            "dev.stube.files.folder.deleted",
+        ],
+        Arc::new(Changes(context)),
+    ));
+}
+
+/// Enqueues one check for the household, unless one is already waiting.
+async fn enqueue_check(ctx: &ModuleCtx, tx: &mut HouseholdTx) -> Result<(), ErrorCode> {
+    let request = EnqueueRequest::typed(&CheckPayload::default())
+        .map_err(|_| ErrorCode::PAYLOAD_INVALID)?
+        .run_at(OffsetDateTime::now_utc() + DEBOUNCE)
+        .dedup_key("household");
+    let jobs = ctx.jobs().map_err(|_| code("jobs-unavailable"))?;
+    match jobs.enqueue(tx, request).await {
+        Ok(_) | Err(JobError::ModuleDisabled) => Ok(()),
+        Err(_) => Err(code("curation-enqueue")),
+    }
+}
+
+fn code(code: &'static str) -> ErrorCode {
+    ErrorCode::new(code).unwrap_or(ErrorCode::PANICKED)
+}
+
+#[derive(Debug)]
+struct Changes(Arc<OnceLock<ModuleCtx>>);
+
+impl EventHandler for Changes {
+    fn handle<'a>(
+        &'a self,
+        delivery: &'a mut DeliveryTx,
+        event: &'a EventEnvelope,
+    ) -> BoxFuture<'a, Result<(), ErrorCode>> {
+        Box::pin(async move {
+            let ctx = self.0.get().ok_or_else(|| code("not-ready"))?;
+            if !ctx
+                .household_modules()
+                .is_enabled(event.household, crate::MODULE_ID)
+                .await
+                .map_err(|_| code("module-state"))?
+            {
+                return Ok(());
+            }
+            let tx = delivery.household_tx().ok_or_else(|| code("wrong-scope"))?;
+            enqueue_check(ctx, tx).await
+        })
+    }
+}
+
+/// Whether anyone but `owner` can view `album`.
+async fn shared(
+    tx: &mut HouseholdTx,
+    authz: &dyn Authz,
+    album: Uuid,
+    owner: Uuid,
+) -> Result<bool, Problem> {
+    let object = ObjectRef::new("photos/album", album);
+    let viewers = authz.list_subjects(tx, &object, "view").await?;
+    let owner = SubjectRef::new("core/account", owner);
+    Ok(viewers.iter().any(|viewer| *viewer != owner))
+}
+
+/// Has a shared album's new photos checked.
+pub(crate) async fn after_add(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    album: Uuid,
+    owner: Uuid,
+) -> Result<(), Problem> {
+    if shared(tx, ctx.authz()?, album, owner).await? {
+        enqueue_check(ctx, tx)
+            .await
+            .map_err(|error| Problem::internal(&JobFailed(error)))?;
+    }
+    Ok(())
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("the curation check could not be queued: {0:?}")]
+struct JobFailed(ErrorCode);
+
+/// Ends what `removed` photos granted through `album`, in the transaction that removes them,
+/// so that viewers lose them at their next request.
+pub(crate) async fn after_remove(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    album: Uuid,
+    removed: &[Uuid],
+) -> Result<(), Problem> {
+    let granted: Vec<Uuid> = sqlx::query_scalar(
+        "DELETE FROM album_grants WHERE album_id = $1 AND asset_id = ANY($2) RETURNING asset_id",
+    )
+    .bind(album)
+    .bind(removed)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    if !granted.is_empty() {
+        let keys: Vec<TupleKey> = granted.iter().map(|id| grant(album, *id)).collect();
+        ctx.authz()?.write(tx, principal, &[], &keys).await?;
+    }
+    Ok(())
+}
+
+fn grant(album: Uuid, asset: Uuid) -> TupleKey {
+    TupleKey::new(
+        ObjectRef::new("photos/asset", asset),
+        "in_album",
+        SubjectRef::new("photos/album", album),
+    )
+}
+
+struct CheckJob {
+    context: Arc<OnceLock<ModuleCtx>>,
+    budget: usize,
+}
+
+impl JobHandler for CheckJob {
+    fn run(&self, job: JobCtx, _: String) -> BoxFuture<'static, JobOutcome> {
+        let context = self.context.clone();
+        let budget = self.budget;
+        Box::pin(async move {
+            let Some(ctx) = context.get() else {
+                return retry("not-ready");
+            };
+            let Some(scope) = job.scope() else {
+                return permanent("wrong-scope");
+            };
+            match check(ctx, &job, &scope, budget).await {
+                Ok(()) => JobOutcome::Done,
+                Err(problem) => {
+                    tracing::warn!(?problem, "photos.curation-check failed");
+                    retry("curation-check")
+                }
+            }
+        })
+    }
+}
+
+/// Checks every album that is shared or still grants something, one transaction each.
+async fn check(
+    ctx: &ModuleCtx,
+    job: &JobCtx,
+    scope: &TxScope,
+    budget: usize,
+) -> Result<(), Problem> {
+    let mut tx = ctx.begin(scope).await?;
+    let albums: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM m_photos.albums ORDER BY id")
+        .fetch_all(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    tx.commit().await?;
+    let mut left = budget;
+    for album in albums {
+        let mut tx = ctx.begin(scope).await?;
+        left -= check_album(ctx, &mut tx, scope, album, left).await?;
+        tx.commit().await?;
+        if left == 0 {
+            break;
+        }
+    }
+    let mut tx = ctx.begin(scope).await?;
+    if left == 0 {
+        let next = EnqueueRequest::typed(&CheckPayload::default())
+            .map_err(|error| Problem::internal(&error))?;
+        ctx.jobs()
+            .map_err(|error| Problem::internal(&error))?
+            .enqueue(&mut tx, next)
+            .await
+            .map_err(|error| Problem::internal(&error))?;
+    }
+    job.complete_in(&mut tx)
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Brings one album's grants up to date, changing at most `budget` of them, and says how many
+/// it changed.
+async fn check_album(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    scope: &TxScope,
+    album: Uuid,
+    budget: usize,
+) -> Result<usize, Problem> {
+    // Locked as adds and removals lock it, so neither slips in between reading and writing.
+    let owner: Option<Uuid> =
+        sqlx::query_scalar("SELECT owner_account FROM m_photos.albums WHERE id = $1 FOR UPDATE")
+            .bind(album)
+            .fetch_optional(tx.conn())
+            .await
+            .map_err(|error| Problem::internal(&error))?;
+    let Some(owner) = owner else {
+        return Ok(0);
+    };
+    let granted: BTreeSet<Uuid> =
+        sqlx::query_scalar("SELECT asset_id FROM m_photos.album_grants WHERE album_id = $1")
+            .bind(album)
+            .fetch_all(tx.conn())
+            .await
+            .map_err(|error| Problem::internal(&error))?
+            .into_iter()
+            .collect();
+    let authz = ctx.authz()?;
+    let wanted = if shared(tx, authz, album, owner).await? {
+        passed_on(tx, authz, album, owner).await?
+    } else {
+        BTreeSet::new()
+    };
+    let remove: Vec<Uuid> = granted.difference(&wanted).copied().take(budget).collect();
+    let add: Vec<Uuid> = wanted
+        .difference(&granted)
+        .copied()
+        .take(budget - remove.len())
+        .collect();
+    if remove.is_empty() && add.is_empty() {
+        return Ok(0);
+    }
+    sqlx::query("DELETE FROM m_photos.album_grants WHERE album_id = $1 AND asset_id = ANY($2)")
+        .bind(album)
+        .bind(&remove)
+        .execute(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    sqlx::query(
+        "INSERT INTO m_photos.album_grants (household_id, album_id, asset_id) \
+         SELECT core.current_household(), $1, unnest($2::uuid[])",
+    )
+    .bind(album)
+    .bind(&add)
+    .execute(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let writes: Vec<TupleWrite> = add
+        .iter()
+        .map(|id| TupleWrite::permanent(grant(album, *id)))
+        .collect();
+    let keys: Vec<TupleKey> = remove.iter().map(|id| grant(album, *id)).collect();
+    authz.write_scoped(tx, scope, &writes, &keys).await?;
+    Ok(remove.len() + add.len())
+}
+
+/// The photos of `album` that its owner may pass on: of identical copies the listed one only,
+/// with the paired clip of a Live Photo.
+async fn passed_on(
+    tx: &mut HouseholdTx,
+    authz: &dyn Authz,
+    album: Uuid,
+    owner: Uuid,
+) -> Result<BTreeSet<Uuid>, Problem> {
+    let members: Vec<(Uuid, bool)> = sqlx::query_as(
+        "SELECT a.id, true FROM m_photos.album_items i JOIN m_photos.assets a \
+           ON a.household_id = i.household_id AND a.id = i.asset_id \
+          WHERE i.album_id = $1 \
+         UNION SELECT clip.id, false FROM m_photos.album_items i JOIN m_photos.assets clip \
+           ON clip.household_id = i.household_id AND clip.motion_of = i.asset_id \
+          WHERE i.album_id = $1 \
+            AND clip.id NOT IN (SELECT asset_id FROM m_photos.album_items WHERE album_id = $1)",
+    )
+    .bind(album)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let ids: Vec<Uuid> = members.iter().map(|(id, _)| *id).collect();
+    let items: BTreeSet<Uuid> = members
+        .iter()
+        .filter(|(_, item)| *item)
+        .map(|(id, _)| *id)
+        .collect();
+    let account = AccountId::from_uuid(owner).map_err(|error| Problem::internal(&error))?;
+    let mut curated = Vec::new();
+    for chunk in ids.chunks(MAX_BATCH) {
+        let objects: Vec<ObjectRef> = chunk
+            .iter()
+            .map(|id| ObjectRef::new("photos/asset", *id))
+            .collect();
+        let answers = authz
+            .check_batch_as(tx, account, "curate", &objects)
+            .await?;
+        curated.extend(
+            chunk
+                .iter()
+                .zip(answers)
+                .filter(|(_, curate)| *curate)
+                .map(|(id, _)| *id),
+        );
+    }
+    let listed = crate::copies::resolve(tx, &curated, Some(owner)).await?;
+    let mut wanted: BTreeSet<Uuid> = listed
+        .ids
+        .iter()
+        .zip(&listed.hidden)
+        .filter(|(id, hidden)| !**hidden && items.contains(*id))
+        .map(|(id, _)| *id)
+        .collect();
+    let stills: Vec<Uuid> = wanted.iter().copied().collect();
+    let clips: Vec<Uuid> = sqlx::query_scalar(concat!(
+        "SELECT c.id FROM m_photos.assets c JOIN m_photos.assets s \
+           ON s.household_id = c.household_id AND s.id = c.motion_of \
+          WHERE s.id = ANY($1) AND c.id = ANY($2) AND c.trashed_at IS NULL AND ",
+        crate::timeline::pair_holds!("c", "s")
+    ))
+    .bind(&stills)
+    .bind(&curated)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    wanted.extend(clips);
+    Ok(wanted)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use serde_json::json;
+    use stube_sdk::authz::Authz;
+    use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
+    use stube_sdk::jobs::{JobId, Jobs};
+    use stube_sdk::{Capability, HouseholdId, Manifest};
+
+    use super::*;
+    use crate::extract::tests::{JobControl, JobsRecorder};
+    use crate::http::tests::{account, asset};
+    use crate::test_support::{begin, engine, household, member, migrated};
+
+    /// Alice's album, shared with Bob; Carol owns files of her own.
+    struct World {
+        db: stube_db::testing::TestDb,
+        home: HouseholdId,
+        alice: Principal,
+        bob: Principal,
+        carol: Principal,
+        album: Uuid,
+        context: Arc<OnceLock<ModuleCtx>>,
+        jobs: Arc<JobsRecorder>,
+    }
+
+    fn file(id: Uuid) -> ObjectRef {
+        ObjectRef::new("files/file", id)
+    }
+
+    impl World {
+        async fn new(alice_role: &str) -> Self {
+            let db = migrated().await;
+            let home = household(db.db(), "A").await;
+            let alice = member(db.db(), home, alice_role).await;
+            let bob = member(db.db(), home, "member").await;
+            let carol = member(db.db(), home, "member").await;
+            let jobs = Arc::new(JobsRecorder::default());
+            let manifest = Manifest::new("photos", "0.1.0").capabilities(&[
+                Capability::Db,
+                Capability::Jobs,
+                Capability::Authz,
+            ]);
+            let authz: Arc<dyn Authz> =
+                Arc::new(stube_authz::ModuleAuthz::new(Arc::new(engine()), "photos"));
+            let metrics = ModuleMetrics::new("photos", Arc::new(SharedMetrics::default()));
+            let jobs_service: Arc<dyn Jobs> = jobs.clone();
+            let ctx = ModuleCtxBuilder::new(&manifest, json!({}), metrics)
+                .tx_source(Arc::new(
+                    stube_db::ModuleTxSource::new(db.db().clone(), "photos").unwrap(),
+                ))
+                .service(Capability::Jobs, jobs_service)
+                .service(Capability::Authz, authz)
+                .sealer(Arc::new(stube_testkit::fakes::NoSealer))
+                .household_modules(Arc::new(stube_testkit::fakes::AllModulesOn))
+                .cursors(Arc::new(stube_testkit::fakes::NoCursors))
+                .build()
+                .unwrap();
+            let context = Arc::new(OnceLock::new());
+            context.set(ctx).unwrap();
+
+            let album = Uuid::now_v7();
+            let mut tx = begin(db.db(), home).await;
+            sqlx::query(
+                "INSERT INTO m_photos.albums (household_id, id, owner_account, title) \
+                 VALUES (core.current_household(), $1, $2, 'Trip')",
+            )
+            .bind(album)
+            .bind(alice.account_id().unwrap().uuid())
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            let object = ObjectRef::new("photos/album", album);
+            let tuples = [
+                TupleWrite::permanent(TupleKey::new(object.clone(), "owner", account(&alice))),
+                TupleWrite::permanent(TupleKey::new(object, "viewer", account(&bob))),
+            ];
+            engine().write(&mut tx, &alice, &tuples, &[]).await.unwrap();
+            tx.commit().await.unwrap();
+            Self {
+                db,
+                home,
+                alice,
+                bob,
+                carol,
+                album,
+                context,
+                jobs,
+            }
+        }
+
+        /// A photo of `owner`'s file, in Alice's album, with `content` for its bytes.
+        async fn photo(&self, owner: &Principal, content: u8) -> (Uuid, Uuid) {
+            let file_id = Uuid::now_v7();
+            let mut tx = begin(self.db.db(), self.home).await;
+            let id = asset(&mut tx, owner, file_id, "2026-07-12 10:00:00").await;
+            sqlx::query(
+                "UPDATE m_photos.assets SET content_blake3 = decode(repeat($2, 32), 'hex') \
+                 WHERE id = $1",
+            )
+            .bind(id)
+            .bind(format!("{content:02x}"))
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO m_photos.album_items (household_id, album_id, asset_id, added_by) \
+                 VALUES (core.current_household(), $1, $2, $3)",
+            )
+            .bind(self.album)
+            .bind(id)
+            .bind(self.alice.account_id().unwrap().uuid())
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            (id, file_id)
+        }
+
+        /// `maker` grants `friend` the `relation` on a file.
+        async fn grant_file(
+            &self,
+            maker: &Principal,
+            file_id: Uuid,
+            relation: &str,
+            friend: &Principal,
+        ) -> TupleKey {
+            let key = TupleKey::new(file(file_id), relation, account(friend));
+            let mut tx = begin(self.db.db(), self.home).await;
+            let write = [TupleWrite::permanent(key.clone())];
+            engine().write(&mut tx, maker, &write, &[]).await.unwrap();
+            tx.commit().await.unwrap();
+            key
+        }
+
+        /// Alice's own photo: one she may edit.
+        async fn mine(&self, content: u8) -> Uuid {
+            let (id, file_id) = self.photo(&self.alice, content).await;
+            self.grant_file(&self.alice, file_id, "editor", &self.alice)
+                .await;
+            id
+        }
+
+        async fn check_with(&self, budget: usize) {
+            let job = JobCtx::new(
+                JobId::new(),
+                CHECK_KIND,
+                Some(self.home),
+                1,
+                Arc::new(JobControl),
+            );
+            let outcome = CheckJob {
+                context: self.context.clone(),
+                budget,
+            }
+            .run(job, "{}".to_owned())
+            .await;
+            assert_eq!(outcome, JobOutcome::Done);
+        }
+
+        async fn check(&self) {
+            self.check_with(BUDGET).await;
+        }
+
+        async fn sql(&self, statement: &'static str, id: Uuid) {
+            let mut tx = begin(self.db.db(), self.home).await;
+            sqlx::query(statement)
+                .bind(id)
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        }
+
+        /// Whether Bob can view each of `ids`.
+        async fn bob_sees<const N: usize>(&self, ids: [Uuid; N]) -> [bool; N] {
+            let mut tx = begin(self.db.db(), self.home).await;
+            let mut seen = [false; N];
+            for (seen, id) in seen.iter_mut().zip(ids) {
+                let object = ObjectRef::new("photos/asset", id);
+                *seen = engine()
+                    .check(&mut tx, &self.bob, "view", &object)
+                    .await
+                    .unwrap();
+            }
+            tx.commit().await.unwrap();
+            seen
+        }
+    }
+
+    #[tokio::test]
+    async fn view_only_photo_gets_no_grant() {
+        let world = World::new("member").await;
+        let mine = world.mine(1).await;
+        let (theirs, file_id) = world.photo(&world.carol, 2).await;
+        world
+            .grant_file(&world.carol, file_id, "viewer", &world.alice)
+            .await;
+
+        world.check().await;
+
+        assert_eq!(world.bob_sees([mine, theirs]).await, [true, false]);
+    }
+
+    #[tokio::test]
+    async fn manager_with_view_only_gets_no_grant() {
+        // A household admin holds `share` on every file.
+        let world = World::new("admin").await;
+        let (theirs, file_id) = world.photo(&world.carol, 1).await;
+        world
+            .grant_file(&world.carol, file_id, "viewer", &world.alice)
+            .await;
+
+        world.check().await;
+
+        assert_eq!(world.bob_sees([theirs]).await, [false]);
+    }
+
+    #[tokio::test]
+    async fn revoked_right_withdraws_the_photo() {
+        let world = World::new("member").await;
+        let (theirs, file_id) = world.photo(&world.carol, 1).await;
+        let right = world
+            .grant_file(&world.carol, file_id, "editor", &world.alice)
+            .await;
+        world.check().await;
+        assert_eq!(world.bob_sees([theirs]).await, [true]);
+
+        let mut tx = begin(world.db.db(), world.home).await;
+        engine()
+            .write(&mut tx, &world.carol, &[], &[right])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        world.check().await;
+
+        assert_eq!(world.bob_sees([theirs]).await, [false]);
+    }
+
+    #[tokio::test]
+    async fn expired_right_is_withdrawn_by_the_sweep() {
+        let world = World::new("member").await;
+        let (theirs, file_id) = world.photo(&world.carol, 1).await;
+        let key = TupleKey::new(file(file_id), "editor", account(&world.alice));
+        let mut tx = begin(world.db.db(), world.home).await;
+        let mut write = TupleWrite::permanent(key);
+        write.expires_at = Some(OffsetDateTime::now_utc() + Duration::from_secs(2));
+        engine()
+            .write(&mut tx, &world.carol, &[write], &[])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        world.check().await;
+        assert_eq!(world.bob_sees([theirs]).await, [true]);
+
+        tokio::time::sleep(Duration::from_millis(2100)).await;
+        world.check().await;
+
+        assert_eq!(world.bob_sees([theirs]).await, [false]);
+    }
+
+    #[tokio::test]
+    async fn identical_copy_takes_over_a_deleted_one() {
+        let world = World::new("member").await;
+        let first = world.mine(7).await;
+        let second = world.mine(7).await;
+        world.check().await;
+        assert_eq!(world.bob_sees([first, second]).await, [true, false]);
+
+        world
+            .sql(
+                "UPDATE m_photos.assets SET trashed_at = now() WHERE id = $1",
+                first,
+            )
+            .await;
+        world.check().await;
+
+        assert_eq!(world.bob_sees([first, second]).await, [false, true]);
+    }
+
+    #[tokio::test]
+    async fn hidden_photo_is_not_passed_on() {
+        let world = World::new("member").await;
+        let photo = world.mine(1).await;
+        let mut tx = begin(world.db.db(), world.home).await;
+        sqlx::query(
+            "INSERT INTO m_photos.asset_account_state (household_id, asset_id, account_id, hidden) \
+             VALUES (core.current_household(), $1, $2, true)",
+        )
+        .bind(photo)
+        .bind(world.alice.account_id().unwrap().uuid())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        world.check().await;
+
+        assert_eq!(world.bob_sees([photo]).await, [false]);
+    }
+
+    #[tokio::test]
+    async fn unshared_album_grants_nothing_and_unsharing_withdraws() {
+        let world = World::new("member").await;
+        let photo = world.mine(1).await;
+        world.check().await;
+        let mut tx = begin(world.db.db(), world.home).await;
+        let key = TupleKey::new(
+            ObjectRef::new("photos/album", world.album),
+            "viewer",
+            account(&world.bob),
+        );
+        engine()
+            .write(&mut tx, &world.alice, &[], std::slice::from_ref(&key))
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        world.check().await;
+
+        let mut tx = begin(world.db.db(), world.home).await;
+        let left: (i64, i64) = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM core.authz_tuples WHERE relation = 'in_album'), \
+                    (SELECT count(*) FROM m_photos.album_grants WHERE asset_id = $1)",
+        )
+        .bind(photo)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert_eq!(left, (0, 0));
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_large_album_continues_in_another_job() {
+        let world = World::new("member").await;
+        let ids = [world.mine(1).await, world.mine(2).await];
+
+        world.check_with(1).await;
+
+        assert_eq!(world.jobs.0.lock().unwrap().len(), 1);
+        assert_eq!(
+            world
+                .bob_sees(ids)
+                .await
+                .iter()
+                .filter(|seen| **seen)
+                .count(),
+            1
+        );
+        world.check_with(1).await;
+        assert_eq!(world.bob_sees(ids).await, [true, true]);
+    }
+
+    #[tokio::test]
+    async fn removed_photo_loses_its_grant_at_once() {
+        let world = World::new("member").await;
+        let photo = world.mine(1).await;
+        world.check().await;
+        let ctx = world.context.get().unwrap();
+        let mut tx = begin(world.db.db(), world.home).await;
+
+        after_remove(ctx, &mut tx, &world.alice, world.album, &[photo])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        assert_eq!(world.bob_sees([photo]).await, [false]);
+    }
+
+    #[tokio::test]
+    async fn adding_to_a_shared_album_queues_one_debounced_check() {
+        let world = World::new("member").await;
+        let ctx = world.context.get().unwrap();
+        let owner = world.alice.account_id().unwrap().uuid();
+        let mut tx = begin(world.db.db(), world.home).await;
+
+        after_add(ctx, &mut tx, world.album, owner).await.unwrap();
+        tx.commit().await.unwrap();
+
+        let jobs = world.jobs.0.lock().unwrap();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].kind, CHECK_KIND);
+        assert_eq!(jobs[0].dedup_key.as_deref(), Some("household"));
+        assert!(jobs[0].run_at.unwrap() > OffsetDateTime::now_utc());
+    }
+}
