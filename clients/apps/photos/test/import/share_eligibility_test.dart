@@ -1500,5 +1500,45 @@ void main() {
       }
       expect(again, isA<Confirmed>());
     });
+
+    test('a_share_that_is_no_longer_eligible_is_told_why_when_another_engine_owns_the_account', () async {
+      final g = ShareGate(
+        read: reader.call,
+        area: rig.area,
+        queue: rig.queue,
+        durable: durable,
+      );
+      final staged = (await stage('b1', g) as Staged).share;
+      final dart = '${Platform.environment['FLUTTER_ROOT']}/bin/dart';
+      final other = await Process.start(dart, [
+        'run',
+        'test/import/support/hold_owner.dart',
+        durable.path,
+      ]);
+      addTearDown(() async {
+        other.kill(ProcessSignal.sigkill);
+        await other.exitCode;
+      });
+      expect(
+        await other.stdout
+            .transform(utf8.decoder)
+            .transform(const LineSplitter())
+            .first,
+        'held',
+      );
+      // This engine's session ended, which is how the other engine got the account.
+      reader.answer = _view(accounts: const [], signedOut: {ada});
+
+      final refused = await g.confirm(staged);
+
+      expect(refused, isA<ConfirmRefused>());
+      expect((refused as ConfirmRefused).reason, Ineligible.signedOut);
+      expect(refused.deleted, isFalse);
+      expect(
+        (await rig.area.batch('b1'))!.manifest.phase,
+        StagingPhase.unconfirmed,
+        reason: 'the owner of the account decides what becomes of it',
+      );
+    });
   });
 }

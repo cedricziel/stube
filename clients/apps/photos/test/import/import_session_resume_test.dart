@@ -376,6 +376,33 @@ void main() {
       StagingArea.forgetBatchesMadeHere();
     });
 
+    test('a batch the queue has a row for is kept, and one without a row is deleted', () async {
+      final file = importQueueFileFor(durable)
+        ..parent.createSync(recursive: true);
+      final seeded = await ImportQueue.open(NativeDatabase(file), scope);
+      final at = DateTime.utc(2026, 1, 1);
+      await seeded.createBatch(
+        id: 'owned',
+        owner: scope,
+        householdId: 'h1',
+        createdAt: at,
+      );
+      await seeded.close();
+      final leftovers = await area();
+      final owned = await leftovers.beginBatch('owned');
+      final orphan = await leftovers.beginBatch('orphan');
+      File('${owned.directory.path}/s0').writeAsStringSync('x' * 10);
+      File('${orphan.directory.path}/s0').writeAsStringSync('y' * 10);
+      await staleLease(owned, const Duration(minutes: 30));
+      await staleLease(orphan, const Duration(minutes: 30));
+      StagingArea.forgetBatchesMadeHere();
+
+      expect(await make().open(), isNotNull);
+
+      expect(await leftovers.batch('owned'), isNotNull);
+      expect(await leftovers.batch('orphan'), isNull);
+    });
+
     test('a batch the person confirmed is kept for the resume', () async {
       final leftovers = await area();
       final staged = await leftovers.stageShare('c1', [

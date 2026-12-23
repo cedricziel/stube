@@ -51,7 +51,6 @@ final class SweepReport {
     required this.pendingAdoption,
     required this.unreadable,
     this.failed = const [],
-    this.freedBytes = 0,
   });
 
   /// Batches whose directories were deleted.
@@ -66,9 +65,6 @@ final class SweepReport {
 
   /// Batches that should have been deleted and could not be; the next sweep finds them again.
   final List<String> failed;
-
-  /// The bytes of the files the sweep deleted.
-  final int freedBytes;
 }
 
 /// Adoption of confirmed batches and the expiry sweep (design D12).
@@ -212,7 +208,6 @@ extension StagingAdoption on StagingArea {
         pending = <String>[],
         unreadable = <String>[],
         failed = <String>[];
-    var freed = 0;
     for (final id in _batchIds()) {
       final StagingBatch staged;
       try {
@@ -232,21 +227,17 @@ extension StagingAdoption on StagingArea {
         try {
           // Alone on the batch, and read again inside: a confirm or a discard that ran since the
           // look above has decided it, and a lease that was renewed makes it a copy again.
-          final bytes = await exclusive(id, () async {
+          final decided = await exclusive<bool?>(id, () async {
             final again = await batch(id);
             if (again == null) return null;
             final p = again.manifest.phase;
             final still =
                 p == StagingPhase.staging || p == StagingPhase.unconfirmed;
             if (!still || !_expired(again, id, ownsAccount)) return null;
-            final size = _bytesOf(again.directory);
             await deleteBatch(id);
-            return size;
+            return true;
           });
-          if (bytes != null) {
-            deleted.add(id);
-            freed += bytes;
-          }
+          if (decided == true) deleted.add(id);
         } on Object {
           failed.add(id);
         }
@@ -259,7 +250,6 @@ extension StagingAdoption on StagingArea {
       pendingAdoption: pending,
       unreadable: unreadable,
       failed: failed,
-      freedBytes: freed,
     );
   }
 
@@ -276,20 +266,6 @@ extension StagingAdoption on StagingArea {
 
   bool _expired(StagingBatch staged, String id, bool ownsAccount) =>
       !_fresh(staged, id, ownsAccount);
-
-  int _bytesOf(Directory directory) {
-    var total = 0;
-    for (final entity in directory.listSync(
-      recursive: true,
-      followLinks: false,
-    )) {
-      if (entity is! File) continue;
-      final name = entity.uri.pathSegments.last;
-      if (name == 'manifest.json' || name == 'lease') continue;
-      total += entity.lengthSync();
-    }
-    return total;
-  }
 
   void _sweepTemporaryFiles(Directory directory) {
     for (final entity in directory.listSync(followLinks: false)) {

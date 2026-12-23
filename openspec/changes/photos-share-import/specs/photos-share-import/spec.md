@@ -433,7 +433,7 @@ Staged copies SHALL stay in app-private or App Group storage under an owner and 
 #### Scenario: Confirm while another engine starts
 
 - **WHEN** a person confirms a share while another engine of the app takes the account and starts its import
-- **THEN** the confirm holds the account's ownership while it decides, so the starting engine cannot sweep the batch between the confirm's look and its write (`the_account_is_owned_while_a_confirm_decides_and_given_up_after`), and a confirm that finds the account owned by another engine decides nothing and leaves the share staged (`another_engine_that_owns_the_account_decides_nothing_and_the_share_stays`)
+- **THEN** the confirm holds the account's ownership while it decides, so the starting engine cannot sweep the batch between the confirm's look and its write (`the_account_is_owned_while_a_confirm_decides_and_given_up_after`), and a confirm that finds the account owned by another engine decides nothing and deletes nothing: a share that is no longer eligible is told why and its sheet ends (`a_share_that_is_no_longer_eligible_is_told_why_when_another_engine_owns_the_account`), any other stays staged and Add may be tried again (`another_engine_that_owns_the_account_decides_nothing_and_the_share_stays`)
 
 #### Scenario: Confirmed manifest older than 24 hours without a batch row
 

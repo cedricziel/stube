@@ -185,23 +185,33 @@ void main() {
       );
     });
 
-    test('a batch is forgotten when staging fails', () async {
-      area.onStep = (step) async {
-        if (step == 'delete') throw const FileSystemException('busy');
-      };
+    test('a batch whose directory stays when staging fails is forgotten, and a sweep takes it', () async {
+      // The account directory cannot be written to while the copy fails, so the directory of
+      // the failed batch cannot be removed.
       final failing = IncomingItem(
         id: 'a',
         displayName: 'IMG_a.jpg',
         mediaType: 'image/jpeg',
         part: 'single',
         size: 10,
-        open: () => Stream.error(const FileSystemException('gone')),
+        open: () {
+          Process.runSync('chmod', ['555', area.accountDirectory.path]);
+          return Stream.error(const FileSystemException('gone'));
+        },
       );
+      addTearDown(
+        () => Process.runSync('chmod', ['755', area.accountDirectory.path]),
+      );
+
       await expectLater(
         area.stageShare('b1', [failing]),
         throwsA(isA<Object>()),
       );
+      Process.runSync('chmod', ['755', area.accountDirectory.path]);
+
+      expect(await exists('b1'), isTrue, reason: 'it could not be removed');
       expect(area.madeHere('b1'), isFalse);
+      expect((await area.sweep(ownsAccount: true)).deleted, ['b1']);
     });
 
     test(
