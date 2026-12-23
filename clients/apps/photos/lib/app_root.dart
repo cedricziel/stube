@@ -3062,12 +3062,13 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   PhotosBackup? _backup;
   AccountSession? _backupSession;
 
-  /// Whether the Backup screen can set up and start a backup: on an iPhone, which is the only
-  /// platform whose foreground backup is wired (free-space reader, privacy manifest), or where a
-  /// test injects its own. Elsewhere the screen stays read-only.
+  /// Whether the Backup screen can set up and start a backup: on an iPhone and on Android,
+  /// whose foreground backup is wired, or where a test injects its own. Elsewhere the screen
+  /// stays read-only.
   bool get _backupAllowed =>
       widget.backupBuilder != null ||
-      defaultTargetPlatform == TargetPlatform.iOS;
+      defaultTargetPlatform == TargetPlatform.iOS ||
+      defaultTargetPlatform == TargetPlatform.android;
 
   /// The backup of [session]'s account on this phone: one per signed-in session, made when the
   /// Backup screen first asks and shared by every visit to it, so a run that goes while the screen

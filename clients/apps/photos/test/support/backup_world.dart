@@ -61,6 +61,9 @@ final class WorldLibrary implements LibrarySource {
 
   List<LibraryAsset> items;
   LibraryAccess level = LibraryAccess.full;
+
+  /// Reading the access fails.
+  bool accessFails = false;
   var enumerations = 0;
   var active = 0;
   var mostActive = 0;
@@ -76,6 +79,7 @@ final class WorldLibrary implements LibrarySource {
 
   @override
   Future<LibraryAccess> access() async {
+    if (accessFails) throw StateError('no access answer');
     final gate = accessGate;
     if (gate != null) await gate.future;
     return level;

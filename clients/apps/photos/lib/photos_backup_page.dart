@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -10,8 +12,10 @@ import 'backup/backup_run_start.dart';
 import 'backup/backup_start.dart';
 import 'backup/first_run_launcher.dart';
 import 'backup/pending_continue.dart';
+import 'backup/screen_awake.dart';
 import 'photos_backup_composition.dart';
 import 'photos_backup_onboarding.dart';
+import 'photos_backup_status.dart';
 import 'photos_backup_status_controller.dart';
 import 'photos_backup_status_screen.dart';
 
@@ -39,6 +43,7 @@ class PhotosBackupPage extends StatefulWidget {
     this.backup,
     this.now = DateTime.now,
     super.key,
+    this.screen = const MethodChannelScreenAwake(),
   });
 
   /// Finds this installation's enrollment for the account; see [resolveBackupEnrollment].
@@ -48,6 +53,9 @@ class PhotosBackupPage extends StatefulWidget {
   /// caller owns it: the page never closes it.
   final PhotosBackup? backup;
 
+  /// Keeps the screen on for a run on Android.
+  final ScreenAwake screen;
+
   /// The current time.
   final DateTime Function() now;
 
@@ -55,9 +63,12 @@ class PhotosBackupPage extends StatefulWidget {
   State<PhotosBackupPage> createState() => _PhotosBackupPageState();
 }
 
-class _PhotosBackupPageState extends State<PhotosBackupPage> {
+class _PhotosBackupPageState extends State<PhotosBackupPage>
+    with WidgetsBindingObserver {
   BackupEnrollment? _found;
   BackupStart _start = const BackupStartUnknown();
+  PhotosBackupSelection? _selection;
+  var _keptOn = false;
   PhotosBackupStatusController? _controller;
   BackupLedger? _ledger;
   var _generation = 0;
@@ -74,7 +85,14 @@ class _PhotosBackupPageState extends State<PhotosBackupPage> {
   void initState() {
     super.initState();
     _runStates = widget.backup?.launcher.states.listen(_runChanged);
+    WidgetsBinding.instance.addObserver(this);
     unawaited(_look());
+  }
+
+  // The person may have changed in the settings what the app may read.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(_readSetup());
   }
 
   void _runChanged(FirstRunState state) {
@@ -97,10 +115,12 @@ class _PhotosBackupPageState extends State<PhotosBackupPage> {
     final generation = _generation;
     final pending = await _pendingSetup();
     final start = await widget.backup?.startDay() ?? const BackupStartUnknown();
+    final selection = await widget.backup?.selection();
     if (!mounted || read != _setupRead || generation != _generation) return;
     setState(() {
       _pending = pending;
       _start = start;
+      _selection = selection;
     });
   }
 
@@ -124,6 +144,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage> {
       return;
     }
     final start = await widget.backup?.startDay() ?? const BackupStartUnknown();
+    final selection = await widget.backup?.selection();
     if (!mounted || generation != _generation) {
       await _close(found is BackupEnrolled ? found.ledger : null);
       return;
@@ -144,6 +165,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage> {
       _found = found;
       _pending = pending;
       _start = start;
+      _selection = selection;
     });
     await _close(old);
   }
@@ -280,6 +302,8 @@ class _PhotosBackupPageState extends State<PhotosBackupPage> {
   @override
   void dispose() {
     _generation++;
+    _keepScreenOn(false);
+    WidgetsBinding.instance.removeObserver(this);
     unawaited(_runStates?.cancel());
     final route = _setupRoute;
     final navigator = _setupNavigator;
@@ -295,8 +319,22 @@ class _PhotosBackupPageState extends State<PhotosBackupPage> {
     super.dispose();
   }
 
+  /// Keeps the screen on while a run goes and this page is the one in front, on Android,
+  /// where nothing else keeps a run alive once the screen is off.
+  void _keepScreenOn(bool on) {
+    if (on == _keptOn) return;
+    _keptOn = on;
+    unawaited(widget.screen.keepOn(on: on));
+  }
+
   @override
   Widget build(BuildContext context) {
+    final android = defaultTargetPlatform == TargetPlatform.android;
+    final staysOn =
+        android &&
+        (widget.backup?.busy ?? false) &&
+        (ModalRoute.of(context)?.isCurrent ?? true);
+    _keepScreenOn(staysOn);
     final found = _found;
     final controller = _controller;
     final backup = widget.backup;
@@ -306,6 +344,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage> {
         onRetryFailed: backup == null ? controller.retryFailed : _retryFailed,
         onReload: controller.refresh,
         start: _start,
+        selection: _selection,
         bottom: backup == null
             ? null
             : _BackupBar(
@@ -316,6 +355,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage> {
                 onBackUpNow: _backUpNow,
                 onFinishSetup: _openSetup,
                 onOpenSettings: _goToSettings,
+                screenStaysOn: staysOn,
               ),
         now: widget.now,
       );
@@ -469,6 +509,7 @@ class _BackupBar extends StatelessWidget {
     required this.onBackUpNow,
     required this.onFinishSetup,
     required this.onOpenSettings,
+    required this.screenStaysOn,
   });
 
   final bool pending;
@@ -477,6 +518,7 @@ class _BackupBar extends StatelessWidget {
   final VoidCallback onBackUpNow;
   final VoidCallback onFinishSetup;
   final VoidCallback onOpenSettings;
+  final bool screenStaysOn;
 
   @override
   Widget build(BuildContext context) {
@@ -503,6 +545,16 @@ class _BackupBar extends StatelessWidget {
                     style: Theme.of(context).textTheme.bodyMedium
                         ?.copyWith(color: scheme.onSurfaceVariant),
                   ),
+                  if (screenStaysOn) ...<Widget>[
+                    SizedBox(height: tokens.space2),
+                    Text(
+                      'The screen stays on while this page is open and the '
+                      'backup runs.',
+                      key: const ValueKey('photos-backup-screen-stays-on'),
+                      style: Theme.of(context).textTheme.bodyMedium
+                          ?.copyWith(color: scheme.onSurfaceVariant),
+                    ),
+                  ],
                   if (note != null) ...<Widget>[
                     SizedBox(height: tokens.space3),
                     StubeMessageBlock.error(message: note.message),

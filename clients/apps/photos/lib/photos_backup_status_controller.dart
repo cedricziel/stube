@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'backup/backup_ledger.dart';
 import 'backup/backup_problem.dart' show StorageScope;
 import 'backup/backup_status_reader.dart';
+import 'backup/media_store_content.dart' show OriginalWait;
 import 'backup/run_progress.dart';
 import 'photos_backup_status.dart';
 import 'photos_backup_status_screen.dart' show photosBackupListLimit;
@@ -349,6 +350,14 @@ PhotosBackupHold _holdOf(AssetRow row) {
     return row.lastProblem == PhotosBackupHold.tooLarge.code
         ? PhotosBackupHold.tooLarge
         : PhotosBackupHold.leftOut;
+  }
+  if (row.status == 'hashing' && row.blake3 == null) {
+    if (row.lastProblem == OriginalWait.location.problem) {
+      return PhotosBackupHold.waitingForLocation;
+    }
+    if (row.lastProblem == OriginalWait.unreadable.problem) {
+      return PhotosBackupHold.unreadableOriginal;
+    }
   }
   return row.status == 'pending' && row.lastProblem != null
       ? PhotosBackupHold.retrying

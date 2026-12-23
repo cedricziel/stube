@@ -151,9 +151,9 @@ The Library asks the server again when you open it, when you come back to it fro
 
 ## Empty is not the same as broken
 
-An empty Library says **No photos yet**. On an iPhone it also offers **Back up your photos**, which opens the Backup screen. The Library asks the server again when you come back. On other phones, where backup isn’t available yet, it offers no action:
+An empty Library says **No photos yet**. On an iPhone or an Android phone it also offers **Back up your photos**, which opens the Backup screen. The Library asks the server again when you come back:
 
-![The empty Library with the message No photos yet and no action](images/photos-online-library/library-empty.png)
+![The empty Library with the message No photos yet and a Back up your photos button](images/photos-online-library/library-empty.png)
 
 A problem the app can recover from says what went wrong and offers **Retry**:
 

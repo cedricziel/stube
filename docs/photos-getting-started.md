@@ -44,11 +44,15 @@ If the list says **No albums yet**, the account has no albums that it owns. This
 
 ![Signed-in screen with no owned albums](images/photos-getting-started/albums-empty.png)
 
-On an iPhone, choose **Account**, then **Backup**, to reach the Backup screen. Backup never starts by itself: on a phone with no backup the screen offers **Set up backup**, which explains and asks for photo access, lets you choose the device name, the network and power rules and the start day, and only then starts the first backup. The start is **All photos and videos** (**All photos** when videos are left out) unless you choose **From today**. Afterwards **Back up now** starts a run whenever you press it.
+On an iPhone or an Android phone, choose **Account**, then **Backup**, to reach the Backup screen. Backup never starts by itself: on a phone with no backup the screen offers **Set up backup**, which explains and asks for photo access, lets you choose the device name, the network and power rules and the start day, and only then starts the first backup. The start is **All photos and videos** (**All photos** when videos are left out) unless you choose **From today**. Afterwards **Back up now** starts a run whenever you press it.
 
 If you start the backup from a day, older photos and videos on the phone are not backed up, and the Backup screen says from which day it is up to date. Each phone needs its own folder name; if a name is taken, the form suggests the next free one.
 
 An iPhone sends each photo and video as the library holds it. For an item you edited, it sends the edited version you see in Photos; the unedited original is not saved. An item that cannot be read, for example one that is only in iCloud and does not download, is not counted as backed up, and the next run tries it again. A download from iCloud that already started can finish on mobile data if the phone leaves Wi-Fi meanwhile. Backup on an iPhone has not yet been checked on a real device.
+
+On Android, allow access to your photos, and also to where they were taken if Android asks: without that, only videos are backed up and photos wait. While a backup runs and the Backup screen is in front, the screen stays on. Backup on Android has not yet been checked on a real device.
+
+If you let Photos read only some items, the Backup screen never says that the backup is up to date. It says that the items you selected are backed up and that your other photos are not.
 
 Backup works only while Photos is open. If you leave the app, the run stops and nothing restarts until you open Backup and press **Back up now** again; items that were already sent are not sent twice. Leaving the Backup screen, with Photos still open, does not stop a run. On other platforms the Backup screen only shows the status. If the phone has too little free space to copy the next item, the screen says so and backup waits.
 

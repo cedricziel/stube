@@ -21,6 +21,7 @@ const _syntheticText = {
   'A',
   'No photos yet',
   'Photos in your household library will show up here.',
+  'Back up your photos',
   'Photos is unavailable',
   'Try again in a moment.',
   'Retry',
@@ -231,7 +232,12 @@ void main() {
     expect(find.text('No photos yet'), findsOneWidget);
     expect(find.byType(StubeMediaTile), findsNothing);
     expect(find.text('Retry'), findsNothing);
-    expect(find.byType(FilledButton), findsNothing);
+    // The one action of an empty Library on a phone that can back up.
+    expect(find.byType(FilledButton), findsOneWidget);
+    expect(
+      find.widgetWithText(FilledButton, 'Back up your photos'),
+      findsOneWidget,
+    );
     expect(find.byType(TextButton), findsNothing);
     expect(find.byType(OutlinedButton), findsNothing);
     expectNavigationReachable(tester);

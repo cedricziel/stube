@@ -118,7 +118,7 @@ class MediaStoreBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     /**
      * Opens one item through its own volume's content URI. An image is opened
      * with `setRequireOriginal` so its location metadata is not redacted; that
-     * needs ACCESS_MEDIA_LOCATION, which the manifest does not declare yet, so
+     * needs ACCESS_MEDIA_LOCATION, so
      * without it an image is refused (`original: false`) instead of being
      * read as a redacted copy. Videos carry no such redaction.
      */

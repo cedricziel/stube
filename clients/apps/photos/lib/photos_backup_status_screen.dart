@@ -1,4 +1,5 @@
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart'
+    show ValueListenable, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -26,6 +27,7 @@ class PhotosBackupStatusScreen extends StatelessWidget {
     this.onReload,
     this.bottom,
     this.start = const BackupStartsAllTime(),
+    this.selection,
     this.now = DateTime.now,
     super.key,
   });
@@ -48,6 +50,9 @@ class PhotosBackupStatusScreen extends StatelessWidget {
   /// Where the backup starts.
   final BackupStart start;
 
+  /// The selection the app is limited to; null when it may read the whole library.
+  final PhotosBackupSelection? selection;
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Backup')),
@@ -63,6 +68,7 @@ class PhotosBackupStatusScreen extends StatelessWidget {
                 onReload: onReload,
                 now: now,
                 start: start,
+                selection: selection,
               ),
       ),
     ),
@@ -76,6 +82,7 @@ class _Body extends StatelessWidget {
     required this.onReload,
     required this.now,
     required this.start,
+    required this.selection,
   });
 
   final PhotosBackupStatus status;
@@ -84,6 +91,9 @@ class _Body extends StatelessWidget {
   final DateTime Function() now;
 
   final BackupStart start;
+
+  /// The selection the app is limited to; null when it may read the whole library.
+  final PhotosBackupSelection? selection;
 
   @override
   Widget build(BuildContext context) {
@@ -107,7 +117,12 @@ class _Body extends StatelessWidget {
               padding: EdgeInsets.all(tokens.space4),
               sliver: SliverList.list(
                 children: <Widget>[
-                  _Headline(status: status, now: now, start: start),
+                  _Headline(
+                    status: status,
+                    now: now,
+                    start: start,
+                    selection: selection,
+                  ),
                   if (status.phase == PhotosBackupPhase.unreadable &&
                       onReload != null)
                     Align(
@@ -204,8 +219,9 @@ class _Body extends StatelessWidget {
                     title: Text(item.name),
                     subtitle: Text(
                       item.retryAt == null
-                          ? item.hold.itemLabel
-                          : '${item.hold.itemLabel} · next try '
+                          ? item.hold.itemLabelOn(defaultTargetPlatform)
+                          : '${item.hold.itemLabelOn(defaultTargetPlatform)}'
+                                ' · next try '
                                 '${_at(context, item.retryAt!, now())}',
                     ),
                   );
@@ -238,11 +254,15 @@ class _Headline extends StatelessWidget {
     required this.status,
     required this.now,
     required this.start,
+    required this.selection,
   });
 
   final PhotosBackupStatus status;
   final DateTime Function() now;
   final BackupStart start;
+
+  /// The selection the app is limited to; null when it may read the whole library.
+  final PhotosBackupSelection? selection;
 
   @override
   Widget build(BuildContext context) {
@@ -263,6 +283,10 @@ class _Headline extends StatelessWidget {
       PhotosBackupPhase.idle => Text(
         !status.isClean
             ? _idleHeadline(status)
+            : selection != null && !selection!.known
+            ? 'Nothing waiting to back up'
+            : selection != null && start is! BackupStartUnknown
+            ? _selectionHeadline(selection!, start)
             : switch (start) {
                 BackupStartsAllTime() => _idleHeadline(status),
                 BackupStartsOn(:final day) => 'Up to date from ${_day(day)}',
@@ -276,8 +300,13 @@ class _Headline extends StatelessWidget {
       ),
       PhotosBackupPhase.waiting || PhotosBackupPhase.paused =>
         hold!.needsPerson
-            ? StubeMessageBlock.error(message: hold.message)
-            : Text(hold.message, style: style.titleMedium),
+            ? StubeMessageBlock.error(
+                message: hold.messageOn(defaultTargetPlatform),
+              )
+            : Text(
+                hold.messageOn(defaultTargetPlatform),
+                style: style.titleMedium,
+              ),
     };
     final failed = status.lastRunError;
     final held =
@@ -290,6 +319,13 @@ class _Headline extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           lead,
+          if (selection?.known ?? false) ...<Widget>[
+            SizedBox(height: tokens.space1),
+            Text(
+              'Your other photos are not backed up.',
+              style: style.bodyMedium,
+            ),
+          ],
           if (start is BackupStartsOn &&
               status.phase == PhotosBackupPhase.idle &&
               status.isClean) ...<Widget>[
@@ -392,6 +428,20 @@ class _SectionHeader extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The words for a clean backup of a library the app may read only in part. The headline
+/// names the selection, never the phone: the rest of it is not backed up.
+String _selectionHeadline(PhotosBackupSelection selection, BackupStart start) {
+  final from = switch (start) {
+    BackupStartsOn(:final day) => ' from ${_day(day)} on',
+    _ => '',
+  };
+  return switch (selection.count) {
+    1 => 'The item you selected$from is backed up',
+    null => 'The items you selected$from are backed up',
+    final n => 'The $n items you selected$from are backed up',
+  };
 }
 
 /// The words for a run that is not going and not held. "Up to date" is only for a backup with
