@@ -203,16 +203,25 @@ void main() {
     test('stale_snapshot_is_not_eligible', () async {
       await refused(
         readSnapshot(
-          () async => snap(age: const Duration(days: 7, seconds: 1)),
+          () async => snap(age: const Duration(days: 30, seconds: 1)),
           now,
         ),
         Ineligible.snapshotStale,
       );
       reader.answer = await readSnapshot(
-        () async => snap(age: const Duration(days: 7)),
+        () async => snap(age: const Duration(days: 30)),
         now,
       );
-      expect(await gate.check(), isA<Eligible>(), reason: '7 days is allowed');
+      expect(await gate.check(), isA<Eligible>(), reason: '30 days is allowed');
+      reader.answer = await readSnapshot(
+        () async => snap(age: const Duration(days: 8)),
+        now,
+      );
+      expect(
+        await gate.check(),
+        isA<Eligible>(),
+        reason: 'a week and a day is no reason to turn a share away',
+      );
     });
 
     test('newer_schema_snapshot_is_not_eligible', () async {

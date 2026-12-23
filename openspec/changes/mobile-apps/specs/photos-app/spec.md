@@ -62,6 +62,16 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 - **WHEN** the phone has too little free space for the next item, or cannot tell how much it has
 - **THEN** the run stops with "Paused: this phone has too little free space to copy the next item", no item is marked failed or sent, and the next run after space was freed carries on
 
+#### Scenario: What an iPhone sends
+
+- **WHEN** a run backs up an iPhone's photo, video or Live Photo
+- **THEN** an unedited item arrives byte for byte as the library holds it, the Live Photo's video with it, and an edited item arrives as its current rendition named with the original stem and the rendition's extension; the untouched original of an item edited before its first backup is not saved, an edited Live Photo sends its rendered video, an item edited after its backup arrives once more under its dated edited name while the first file stays, and no temporary copy stays on the phone after the run or a cancelled read
+
+#### Scenario: An item that cannot be read waits
+
+- **WHEN** an item's bytes cannot be fetched, such as an iCloud original that does not download, or the network rule no longer allows the run before its read starts
+- **THEN** nothing is sent for it, it is not counted as backed up, the Backup screen says that some items could not be read, and a later run reads it again
+
 ### Requirement: Timeline
 
 The timeline SHALL list the household's visible photos and videos newest first, grouped by month of capture, from the photos module's timeline buckets revalidated by ETag, in a virtualised grid with 3, 5 or 7 columns chosen by pinching, and SHALL load thumbnails lazily with caching.

@@ -19,6 +19,7 @@ import 'existing_device_folders.dart'
 import 'files_target.dart';
 import 'library_scan.dart' show LibraryScanFailed;
 import 'library_source.dart';
+import 'media_store_content.dart';
 import 'run_progress.dart';
 import 'since_library_source.dart';
 import 'staged_copies.dart';
@@ -691,6 +692,11 @@ final class _Session {
     BackupDecision.offline => 'offline',
   };
 
+  // An iPhone may fetch an original from iCloud to read it, so the network rule holds here too.
+  Future<bool> _mayRead(String resource) async =>
+      run.policy.decide(resource, await run.conditions(), origin: origin) ==
+      BackupDecision.proceed;
+
   // Videos that cannot go now (left out, or mobile data for photos only) are not staged: they
   // would fill the lookahead and hold the photos behind them back. A later run takes them.
   var _withVideos = true;
@@ -707,7 +713,10 @@ final class _Session {
           ? run.source
           : SinceLibrarySource(run.source, run.since);
       final outcome = await stageBackup(
-        source: _withVideos ? ranged : _WithoutVideos(ranged),
+        source: _CheckedBeforeOpen(
+          _withVideos ? ranged : _WithoutVideos(ranged),
+          _mayRead,
+        ),
         ledger: run.ledger,
         deviceId: run.deviceId,
         directory: run.copies.directory,
@@ -747,6 +756,9 @@ final class _Session {
         case StageFinished(:final counts):
           _already += counts.alreadyBackedUp + counts.adopted;
           _discovered = true;
+          if (counts.waitingForOriginal > 0) {
+            _stageReason ??= 'waiting-for-original';
+          }
           _emit();
         case StageStopped(:final reason, :final counts):
           _already += counts.alreadyBackedUp + counts.adopted;
@@ -1160,6 +1172,26 @@ final class _Session {
     // the same content, ask the server again.
     if (hash != null && !confirmed) _known.remove(hash);
     if (!_queue.contains(item)) _held.remove(item);
+  }
+}
+
+/// The library, asked for each item's bytes only while the network rule still allows it.
+final class _CheckedBeforeOpen implements LibrarySource {
+  _CheckedBeforeOpen(this._source, this._mayRead);
+
+  final LibrarySource _source;
+  final Future<bool> Function(String resource) _mayRead;
+
+  @override
+  Future<LibraryAccess> access() => _source.access();
+
+  @override
+  Stream<LibraryAsset> assets() => _source.assets();
+
+  @override
+  Stream<List<int>> open(String localId, String resource) async* {
+    if (!await _mayRead(resource)) throw const LibraryOriginalUnavailable();
+    yield* _source.open(localId, resource);
   }
 }
 

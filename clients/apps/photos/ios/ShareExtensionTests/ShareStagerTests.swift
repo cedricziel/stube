@@ -452,7 +452,7 @@ final class ShareStagerTests: XCTestCase {
   func test_what_already_waits_in_the_inbox_counts_against_the_total() async throws {
     var s = stager()
     s.totalCap = 10_000
-    s.inboxBytes = { _ in 9_000 }
+    s.inboxBytes = { _, _ in 9_000 }
     let batch = try await s.stage(plan([StubProvider(name: "a", bytes: 2_000)]))
     XCTAssertEqual(batch.files.count, 0)
     XCTAssertEqual(batch.leftOut.overTotal, ["a.jpeg"])
@@ -462,7 +462,7 @@ final class ShareStagerTests: XCTestCase {
   func test_the_total_holds_across_the_items_of_one_share() async throws {
     var s = stager()
     s.totalCap = 5_000
-    s.inboxBytes = { _ in 0 }
+    s.inboxBytes = { _, _ in 0 }
     let batch = try await s.stage(
       plan([StubProvider(name: "a", bytes: 3_000), StubProvider(name: "b", bytes: 3_000)]))
     XCTAssertEqual(batch.files.map(\.displayName), ["a.jpeg"])
@@ -476,7 +476,7 @@ final class ShareStagerTests: XCTestCase {
     let b = group.appendingPathComponent("share-inbox/k1/k2/batch")
     try FileManager.default.createDirectory(at: b, withIntermediateDirectories: true)
     try Data(count: 500).write(to: b.appendingPathComponent("i0"))
-    XCTAssertEqual(ShareStager.systemInboxBytes(group.appendingPathComponent("share-inbox")), 1_500)
+    XCTAssertEqual(ShareStager.systemInboxBytes(group.appendingPathComponent("share-inbox"), excluding: nil), 1_500)
   }
 
   // MARK: a killed extension
@@ -533,6 +533,153 @@ final class ShareStagerTests: XCTestCase {
     held.release()
     _ = try await task.value
   }
+
+  // MARK: review of the staging core
+
+  func test_a_second_commit_for_the_same_batch_leaves_the_confirmed_batch_intact() async throws {
+    let s = stager()
+    let batch = try await s.stage(plan([StubProvider(), StubProvider(name: "two")]))
+    let first = try s.commit(
+      batch, account: account(), generation: 4, choices: ConfirmedChoices(albumId: nil),
+      reread: { usable() })
+    let before = try confirmedManifests(in: group)
+    XCTAssertEqual(before.count, 1)
+    let filesBefore = try regularFiles(in: group).map(\.path).sorted()
+
+    XCTAssertThrowsError(
+      try s.commit(
+        batch, account: account(), generation: 4, choices: ConfirmedChoices(albumId: nil),
+        reread: { usable() })
+    ) { XCTAssertEqual($0 as? CommitFailure, .alreadyEnded) }
+
+    XCTAssertEqual(try confirmedManifests(in: group).count, 1)
+    XCTAssertEqual(try regularFiles(in: group).map(\.path).sorted(), filesBefore)
+    XCTAssertEqual(first.phase, .confirmed)
+  }
+
+  func test_a_commit_after_a_discard_touches_nothing() async throws {
+    let s = stager()
+    let batch = try await s.stage(plan([StubProvider()]))
+    s.discard(batch)
+    XCTAssertThrowsError(
+      try s.commit(
+        batch, account: account(), generation: 4, choices: ConfirmedChoices(albumId: nil),
+        reread: { usable() })
+    ) { XCTAssertEqual($0 as? CommitFailure, .alreadyEnded) }
+    XCTAssertEqual(try confirmedManifests(in: group).count, 0)
+  }
+
+  func test_a_cancel_during_the_copy_stops_it_at_the_next_piece() async throws {
+    final class Box { var task: Task<PendingBatch, Error>? }
+    let box = Box()
+    var calls = 0
+    let big = StubProvider(types: ["public.mpeg-4"], name: "clip", bytes: 16 << 20)
+    let s = stager()
+    box.task = Task {
+      try await s.stage(self.plan([big])) { _, _ in
+        calls += 1
+        if calls == 1 { box.task?.cancel() }
+        return true
+      }
+    }
+    do { _ = try await box.task!.value; XCTFail("a cancelled copy must throw") } catch {
+      XCTAssertEqual(error as? ChunkedCopier.Failure, .cancelled)
+    }
+    XCTAssertEqual(calls, 1, "no piece after the cancel reported progress")
+    let pending = try? FileManager.default.contentsOfDirectory(
+      atPath: group.appendingPathComponent("share-inbox/pending").path)
+    XCTAssertEqual(pending ?? [], [])
+  }
+
+  func test_a_cancel_during_the_body_does_not_return_before_the_body_ended() async throws {
+    let started = DispatchSemaphore(value: 0)
+    let release = DispatchSemaphore(value: 0)
+    let bodyEnded = CancelFlag()
+    let returned = CancelFlag()
+    let endedWhenReturned = CancelFlag()
+    let provider = SystemProvider(typeIdentifiers: ["public.jpeg"], suggestedName: "x") { _, done in
+      DispatchQueue.global().async { done(URL(fileURLWithPath: "/dev/null"), nil) }
+      return Progress(totalUnitCount: 1)
+    }
+    let task = Task {
+      do {
+        try await provider.withFile(of: "public.jpeg") { _ in
+          started.signal()
+          release.wait()
+          bodyEnded.set()
+        }
+      } catch {}
+      if bodyEnded.isSet { endedWhenReturned.set() }
+      returned.set()
+    }
+    await withCheckedContinuation { continuation in
+      DispatchQueue.global().async {
+        started.wait()
+        continuation.resume()
+      }
+    }
+    task.cancel()
+    try await Task.sleep(nanoseconds: 150_000_000)
+    XCTAssertFalse(returned.isSet, "the caller must wait for a body that is running")
+    release.signal()
+    await task.value
+    XCTAssertTrue(endedWhenReturned.isSet)
+  }
+
+  func test_the_inbox_is_read_again_before_every_item() async throws {
+    var s = stager()
+    s.totalCap = 10_000
+    var reads = 0
+    // Another process fills the inbox while this share copies its first item.
+    s.inboxBytes = { _, _ in
+      reads += 1
+      return reads == 1 ? 0 : 9_000
+    }
+    let batch = try await s.stage(
+      plan([StubProvider(name: "a", bytes: 500), StubProvider(name: "b", bytes: 2_000)]))
+    XCTAssertEqual(batch.files.map(\.displayName), ["a.jpeg"])
+    XCTAssertEqual(batch.leftOut.overTotal, ["b.jpeg"])
+    XCTAssertEqual(reads, 2)
+  }
+
+  func test_the_inbox_size_leaves_out_this_shares_own_copies() throws {
+    let own = group.appendingPathComponent("share-inbox/pending/mine")
+    try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
+    try Data(count: 700).write(to: own.appendingPathComponent("i0"))
+    let other = group.appendingPathComponent("share-inbox/pending/theirs")
+    try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+    try Data(count: 300).write(to: other.appendingPathComponent("i0"))
+    XCTAssertEqual(
+      ShareStager.systemInboxBytes(group.appendingPathComponent("share-inbox"), excluding: own), 300)
+  }
+
+  func test_a_source_that_opens_and_then_fails_to_read_is_unreadable_not_unwritable() throws {
+    // A directory opens for reading and fails at the first read (EISDIR).
+    let source = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: source) }
+    let target = group.appendingPathComponent("out")
+    XCTAssertThrowsError(try ChunkedCopier().copy(from: source, to: target)) {
+      XCTAssertEqual($0 as? ChunkedCopier.Failure, .cannotRead)
+    }
+    XCTAssertFalse(FileManager.default.fileExists(atPath: target.path), "no partial file")
+  }
+
+  func test_a_destination_that_cannot_be_created_is_unwritable_and_leaves_nothing() throws {
+    let source = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try Data(count: 10).write(to: source)
+    defer { try? FileManager.default.removeItem(at: source) }
+    let target = group.appendingPathComponent("missing/dir/out")
+    XCTAssertThrowsError(try ChunkedCopier().copy(from: source, to: target)) {
+      XCTAssertEqual($0 as? ChunkedCopier.Failure, .cannotWrite)
+    }
+  }
+
+  func test_a_full_disk_at_creation_is_named_as_no_space() {
+    XCTAssertEqual(
+      ChunkedCopier.classify(NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))), .noSpace)
+  }
+
 }
 
 /// Holds the lease timer of a stager until a test lets it tick.

@@ -12,9 +12,10 @@ struct LeftOut: Equatable {
   var couldNotStore: [String] = []
 }
 
-/// A batch of copies the person has not confirmed. Nothing in it is of any use to the app: its
-/// manifest does not exist yet, and a killed extension leaves a directory that only the lease
-/// protects, and that the app's start sweep removes once the lease is old.
+/// A batch of copies the person has not confirmed. Nothing in it is of any use to the app: it has no
+/// manifest while it is copied, at most an `unconfirmed` one in the moment of a confirmation, and a
+/// killed extension leaves a directory that only the lease protects, and that the app's start sweep
+/// removes once the lease (or, with none, the folder's own time) is old.
 final class PendingBatch {
   let id: String
   let directory: URL
@@ -38,6 +39,9 @@ enum CommitFailure: Error, Equatable {
   case nothingStaged
   /// The manifest or the move could not be written; the copies are deleted.
   case cannotWrite
+  /// This batch was confirmed (or already ended) by an earlier call: nothing is touched, least of all
+  /// what that call confirmed.
+  case alreadyEnded
 }
 
 /// Copies a share into the App Group folder and hands it to the app (design D8, D12, D14).
@@ -64,8 +68,8 @@ struct ShareStager {
   var copier = ChunkedCopier()
   /// Marks a folder as not to be backed up.
   var excludeFromBackup: (URL) throws -> Void = ShareStager.systemExclude
-  /// The bytes held under a folder.
-  var inboxBytes: (URL) -> Int64 = ShareStager.systemInboxBytes
+  /// The bytes held under a folder, leaving out what is under the second URL (this share's own copies).
+  var inboxBytes: (URL, URL?) -> Int64 = ShareStager.systemInboxBytes
   var renamer: (URL, URL) throws -> Void = ShareStager.systemRename
   /// Waits between two renewals of a lease that nothing else renews.
   var leaseSleep: (TimeInterval) async -> Void = ShareStager.systemSleep
@@ -89,7 +93,6 @@ struct ShareStager {
       try? FileManager.default.removeItem(at: directory)
       throw ChunkedCopier.Failure.cannotWrite
     }
-    let waiting = inboxBytes(inbox)
     let batch = PendingBatch(
       id: id, directory: directory, createdAt: now(),
       leftOut: LeftOut(notMedia: plan.notMedia, overCap: plan.overCap))
@@ -104,37 +107,49 @@ struct ShareStager {
     defer { ticker.cancel() }
     var total: Int64 = 0
     var lastLease = now()
+    // Set by this task's own cancellation, which reaches the copy on the provider's thread.
+    let cancelled = CancelFlag()
     do {
       for (index, item) in plan.items.enumerated() {
+        if Task.isCancelled { throw ChunkedCopier.Failure.cancelled }
+        // What the other shares of the inbox hold, read again for every item: another extension
+        // process may be copying too, and no lock spans processes, so the cap can still be passed by
+        // what two copies write between two reads (the free-space floor keeps the phone safe).
+        let waiting = inboxBytes(inbox, directory)
         let fileId = "i\(index)"
         let target = directory.appendingPathComponent(fileId)
         var size: Int64 = 0
         var skipped = false
         var overTotal = false
         do {
-          try await item.provider.withFile(of: item.typeIdentifier) { source in
-            let known = (try? source.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init)
-            if let known, let free = self.freeSpace(self.group), free - known < self.freeSpaceFloor {
-              batch.leftOut.noSpace.append(item.displayName)
-              skipped = true
-              return
-            }
-            if let known, waiting + total + known > self.totalCap {
-              batch.leftOut.overTotal.append(item.displayName)
-              skipped = true
-              return
-            }
-            size = try self.copier.copy(from: source, to: target) { written in
-              if waiting + total + written > self.totalCap {
-                overTotal = true
-                return false
+          try await withTaskCancellationHandler {
+            try await item.provider.withFile(of: item.typeIdentifier) { source in
+              let known = (try? source.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init)
+              if let known, let free = self.freeSpace(self.group), free - known < self.freeSpaceFloor {
+                batch.leftOut.noSpace.append(item.displayName)
+                skipped = true
+                return
               }
-              if self.now().timeIntervalSince(lastLease) >= Self.leaseEvery {
-                self.renewLease(of: batch)
-                lastLease = self.now()
+              if let known, waiting + total + known > self.totalCap {
+                batch.leftOut.overTotal.append(item.displayName)
+                skipped = true
+                return
               }
-              return progress(index, total + written)
+              size = try self.copier.copy(from: source, to: target) { written in
+                if cancelled.isSet { return false }
+                if waiting + total + written > self.totalCap {
+                  overTotal = true
+                  return false
+                }
+                if self.now().timeIntervalSince(lastLease) >= Self.leaseEvery {
+                  self.renewLease(of: batch)
+                  lastLease = self.now()
+                }
+                return progress(index, total + written)
+              }
             }
+          } onCancel: {
+            cancelled.set()
           }
         } catch ChunkedCopier.Failure.cancelled where overTotal {
           batch.leftOut.overTotal.append(item.displayName)
@@ -173,6 +188,11 @@ struct ShareStager {
     _ batch: PendingBatch, account: SnapshotAccount, generation: Int, choices: ConfirmedChoices,
     reread: () -> SnapshotReading
   ) throws -> StagedManifest {
+    // A second call for a batch that already moved or ended finds nothing here and touches nothing:
+    // what the first call confirmed stays.
+    guard FileManager.default.fileExists(atPath: batch.directory.path) else {
+      throw CommitFailure.alreadyEnded
+    }
     guard !batch.files.isEmpty else {
       discard(batch)
       throw CommitFailure.nothingStaged
@@ -196,8 +216,8 @@ struct ShareStager {
       try FileManager.default.createDirectory(at: accountDirectory, withIntermediateDirectories: true)
       try renamer(batch.directory, destination)
     } catch {
+      // Nothing of this call is at [destination]: a rename that failed made nothing there.
       discard(batch)
-      try? FileManager.default.removeItem(at: destination)
       throw CommitFailure.cannotWrite
     }
     var confirmed = unconfirmed.withPhase(.confirmed)
@@ -278,12 +298,14 @@ struct ShareStager {
     guard check.isExcludedFromBackup == true else { throw ChunkedCopier.Failure.cannotWrite }
   }
 
-  /// The size of every file under [folder].
-  static func systemInboxBytes(_ folder: URL) -> Int64 {
+  /// The size of every file under [folder], but those under [own].
+  static func systemInboxBytes(_ folder: URL, excluding own: URL?) -> Int64 {
     let walker = FileManager.default.enumerator(
       at: folder, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey])
+    let ownPath = own?.standardizedFileURL.path
     var total: Int64 = 0
     for case let url as URL in walker ?? FileManager.DirectoryEnumerator() {
+      if let ownPath, url.standardizedFileURL.path.hasPrefix(ownPath + "/") { continue }
       let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
       if values?.isRegularFile == true { total += Int64(values?.fileSize ?? 0) }
     }
@@ -299,5 +321,24 @@ struct ShareStager {
   static func systemFreeSpace(_ url: URL) -> Int64? {
     let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
     return values?.volumeAvailableCapacityForImportantUsage
+  }
+}
+
+/// A flag one thread sets and another reads: the stager's copy runs on the provider's thread and
+/// the task that is cancelled does not.
+final class CancelFlag: @unchecked Sendable {
+  private let lock = NSLock()
+  private var value = false
+
+  func set() {
+    lock.lock()
+    value = true
+    lock.unlock()
+  }
+
+  var isSet: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return value
   }
 }

@@ -12,13 +12,18 @@ protocol SharedProvider {
   func withFile(of typeIdentifier: String, _ body: @escaping (URL) throws -> Void) async throws
 }
 
-/// Lets a load be cancelled from outside while it runs: the system's `Progress` is cancelled, and the
-/// waiting caller is resumed at once, once, with `cancelled`.
+/// Lets a load be cancelled from outside while it runs: the system's `Progress` is cancelled and, when
+/// the body has not started, the waiting caller is resumed at once, once, with `cancelled`.
+///
+/// A body that has started is never walked away from: the caller is resumed only after the body
+/// returned or threw, so nobody cleans up the staging folder while a copy still writes into it. The
+/// body stops by itself (the stager's copy checks its own cancel flag at every piece).
 private final class LoadState {
   private let lock = NSLock()
   private var progress: Progress?
   private var continuation: CheckedContinuation<Void, Error>?
   private var cancelRequested = false
+  private var bodyRunning = false
   private var finished = false
 
   func attach(_ continuation: CheckedContinuation<Void, Error>) {
@@ -37,6 +42,15 @@ private final class LoadState {
     if cancelled { progress?.cancel() }
   }
 
+  /// Marks the body as started, unless the load was cancelled first (then it must not start).
+  func beginBody() -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    if cancelRequested { return false }
+    bodyRunning = true
+    return true
+  }
+
   var isCancelled: Bool {
     lock.lock()
     defer { lock.unlock() }
@@ -47,9 +61,11 @@ private final class LoadState {
     lock.lock()
     cancelRequested = true
     let progress = self.progress
+    let running = bodyRunning
     lock.unlock()
     progress?.cancel()
-    finish(.failure(ChunkedCopier.Failure.cancelled))
+    // A running body ends the wait itself, when it returns.
+    if !running { finish(.failure(ChunkedCopier.Failure.cancelled)) }
   }
 
   /// Resumes the waiting caller the first time it is called; later calls do nothing.
@@ -97,7 +113,7 @@ struct SystemProvider: SharedProvider {
       try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
         state.attach(continuation)
         let progress = load(typeIdentifier) { url, error in
-          if state.isCancelled {
+          guard state.beginBody() else {
             state.finish(.failure(ChunkedCopier.Failure.cancelled))
             return
           }

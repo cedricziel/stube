@@ -255,6 +255,11 @@ class _PhotosLibraryMonthThumbnailsState
             ownerGeneration: ownerGeneration,
           ),
           onThumbnailDemand: demand,
+          onThumbnailRelease: (item) => loader.release(
+            item,
+            scope: acceptedMonth,
+            ownerGeneration: ownerGeneration,
+          ),
           onLoadOlder: widget.onLoadOlder,
           onSelect: widget.onSelect,
           selectedIds: widget.selectedIds,

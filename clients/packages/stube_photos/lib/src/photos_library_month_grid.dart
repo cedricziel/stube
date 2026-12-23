@@ -31,6 +31,7 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
     required this.items,
     this.imageForAsset,
     this.onThumbnailDemand,
+    this.onThumbnailRelease,
     this.retryForAsset,
     this.onSelect,
     this.selectedIds,
@@ -58,6 +59,12 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
   /// This can be called again after a tile is rebuilt or remounted; the caller
   /// owns request deduplication and all cache state.
   final ValueChanged<PhotosTimelineBucketItem>? onThumbnailDemand;
+
+  /// Says that a tile which asked for its thumbnail left the screen.
+  ///
+  /// It can be called while the tree is being torn down, so it must not
+  /// rebuild anything.
+  final ValueChanged<PhotosTimelineBucketItem>? onThumbnailRelease;
 
   /// Returns the retry affordance for a tile whose thumbnail is unavailable.
   final PhotosLibraryTileRetry? Function(PhotosTimelineBucketItem item)?
@@ -184,6 +191,7 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
                       item: group.items[index],
                       thumb: imageForAsset?.call(group.items[index]),
                       onThumbnailDemand: onThumbnailDemand,
+                      onThumbnailRelease: onThumbnailRelease,
                       retry: retryForAsset?.call(group.items[index]),
                       selected: selectedIds?.contains(group.items[index].id),
                       onOpen: onOpen,
@@ -729,6 +737,7 @@ class _PhotosLibraryTile extends StatefulWidget {
     required this.dayLabel,
     this.thumb,
     this.onThumbnailDemand,
+    this.onThumbnailRelease,
     this.retry,
     this.onOpen,
     this.onOpenVideo,
@@ -744,6 +753,7 @@ class _PhotosLibraryTile extends StatefulWidget {
   final String dayLabel;
   final ImageProvider? thumb;
   final ValueChanged<PhotosTimelineBucketItem>? onThumbnailDemand;
+  final ValueChanged<PhotosTimelineBucketItem>? onThumbnailRelease;
   final ValueChanged<PhotosTimelineBucketItem>? onOpen;
 
   /// Plays a video; without it a video tile is not a button.
@@ -756,13 +766,17 @@ class _PhotosLibraryTile extends StatefulWidget {
 class _PhotosLibraryTileState extends State<_PhotosLibraryTile> {
   ValueNotifier<int>? _visibilityChanges;
   bool _demanded = false;
+
+  /// Whether this tile asked for its thumbnail since it was last on screen.
+  /// Unlike [_demanded], it survives a new callback.
+  bool _waiting = false;
   final _focus = FocusNode(debugLabel: 'photos library tile');
 
   @override
   void initState() {
     super.initState();
     _register();
-    _requestVisibleThumbnail();
+    _updateThumbnailDemand();
   }
 
   @override
@@ -770,10 +784,10 @@ class _PhotosLibraryTileState extends State<_PhotosLibraryTile> {
     super.didChangeDependencies();
     final changes = _PhotosLibraryVisibilitySignal.maybeOf(context);
     if (changes == _visibilityChanges) return;
-    _visibilityChanges?.removeListener(_requestVisibleThumbnail);
+    _visibilityChanges?.removeListener(_updateThumbnailDemand);
     _visibilityChanges = changes;
-    _visibilityChanges?.addListener(_requestVisibleThumbnail);
-    _requestVisibleThumbnail();
+    _visibilityChanges?.addListener(_updateThumbnailDemand);
+    _updateThumbnailDemand();
   }
 
   @override
@@ -781,17 +795,21 @@ class _PhotosLibraryTileState extends State<_PhotosLibraryTile> {
     super.didUpdateWidget(oldWidget);
     _unregister(oldWidget);
     _register();
-    if (oldWidget.item.id != widget.item.id ||
-        oldWidget.item.thumbV != widget.item.thumbV ||
+    final itemChanged =
+        oldWidget.item.id != widget.item.id ||
+        oldWidget.item.thumbV != widget.item.thumbV;
+    if (itemChanged) _release(oldWidget);
+    if (itemChanged ||
         oldWidget.onThumbnailDemand != widget.onThumbnailDemand) {
       _demanded = false;
-      _requestVisibleThumbnail();
+      _updateThumbnailDemand();
     }
   }
 
   @override
   void dispose() {
-    _visibilityChanges?.removeListener(_requestVisibleThumbnail);
+    _visibilityChanges?.removeListener(_updateThumbnailDemand);
+    _release(widget);
     _unregister(widget);
     _focus.dispose();
     super.dispose();
@@ -808,13 +826,24 @@ class _PhotosLibraryTileState extends State<_PhotosLibraryTile> {
     if (identical(nodes?[key], _focus)) nodes!.remove(key);
   }
 
-  void _requestVisibleThumbnail() {
-    if (!mounted || _demanded || widget.onThumbnailDemand == null) return;
+  void _updateThumbnailDemand() {
+    if (!mounted || widget.onThumbnailDemand == null) return;
+    if (_demanded && (!_waiting || widget.thumb != null)) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _demanded || !_intersectsViewport()) return;
-      _demanded = true;
-      widget.onThumbnailDemand?.call(widget.item);
+      if (!mounted) return;
+      if (!_intersectsViewport()) {
+        _release(widget);
+      } else if (!_demanded) {
+        _demanded = _waiting = true;
+        widget.onThumbnailDemand?.call(widget.item);
+      }
     });
+  }
+
+  void _release(_PhotosLibraryTile from) {
+    if (!_waiting) return;
+    _demanded = _waiting = false;
+    from.onThumbnailRelease?.call(from.item);
   }
 
   bool _intersectsViewport() {
