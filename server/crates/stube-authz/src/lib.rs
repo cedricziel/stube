@@ -3,6 +3,7 @@
 //! store, the check engine, sharing and share links.
 
 mod access;
+mod batch;
 pub mod builtins;
 pub mod config;
 mod consistency;

@@ -338,7 +338,7 @@ pub async fn check(
         }
     }
     let evaluated = match subject {
-        Some(account) => subject_principal(&mut tx, household, account).await?,
+        Some(account) => account_principal(&mut tx, household, account).await?,
         None => principal.clone(),
     };
     let response = if request.explain {
@@ -567,9 +567,9 @@ fn parse_account(text: &str) -> Result<AccountId, Problem> {
     })
 }
 
-/// The principal an explanation evaluates as: the subject account with its membership
-/// role in the household (design D5).
-async fn subject_principal(
+/// The principal an account evaluates as, without a request of its own (an explanation,
+/// a bulk check): the account with its membership role in the household (design D5).
+pub(crate) async fn account_principal(
     tx: &mut stube_sdk::HouseholdTx,
     household: stube_sdk::HouseholdId,
     account: AccountId,
