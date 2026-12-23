@@ -16,6 +16,7 @@ import 'backup/backup_enrollment.dart';
 import 'backup/device_conditions.dart' show deviceConditionsFrom;
 import 'backup/ledger_file.dart' show openExistingBackupLedger;
 import 'backup/staging_space.dart' show freeBytesOf;
+import 'import/foreground_import.dart' show ForegroundImport;
 import 'import/import_binding.dart';
 import 'import/import_composition.dart'
     show ImportComposition, ImportSessionStamp;
@@ -777,12 +778,45 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     void relay() {
       if (identical(_shareImport, made)) {
         _shareComposition.value = made.published.value;
+        _watchLibraryOf(made);
       }
     }
 
     _shareCompositionRelay = relay;
     made.published.addListener(relay);
   }
+
+  // The share import's engine says the library holds assets of a finished share: the Library looks
+  // again, by the path of a return to it (the same one that keeps its scroll position).
+  StreamSubscription<String>? _libraryChanges;
+  ImportComposition? _libraryWatched;
+
+  void _watchLibraryOf(ImportSession made) {
+    final composition = made.published.value;
+    if (composition == null || identical(composition, _libraryWatched)) return;
+    _libraryWatched = composition;
+    unawaited(_libraryChanges?.cancel());
+    _libraryChanges = composition.engine.libraryChanged.listen((_) {
+      final session = _shareImportSession;
+      if (mounted && identical(_shareImport, made) && session != null) {
+        _onLibraryReturned(session);
+      }
+    });
+  }
+
+  void _stopWatchingLibrary() {
+    unawaited(_libraryChanges?.cancel());
+    _libraryChanges = null;
+    _libraryWatched = null;
+  }
+
+  /// The engine of the share import, for tests.
+  @visibleForTesting
+  ForegroundImport? get shareEngine => _shareImport?.composition?.engine;
+
+  /// How many times the Library was asked to look again, for tests.
+  @visibleForTesting
+  int get libraryRefreshRequests => _libraryRefreshRequest;
 
   /// Ends the writable import and takes its screens away.
   void _endShareImport() => unawaited(_endShareImportNow());
@@ -798,6 +832,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     _retireShareProgress();
     final relay = _shareCompositionRelay;
     _shareCompositionRelay = null;
+    _stopWatchingLibrary();
     // The tray goes with the import, but not inside a build: this runs from one when another
     // session shows.
     scheduleMicrotask(() {
@@ -1097,6 +1132,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     _shareFlow?.dispose();
     _shareFlow = null;
     _endShareImport();
+    _stopWatchingLibrary();
     _shareComposition.dispose();
     final live = _importsLive;
     _retireImportsRoute();

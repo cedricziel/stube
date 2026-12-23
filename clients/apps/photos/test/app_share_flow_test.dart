@@ -13,7 +13,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart' show MockClient;
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/account_selection.dart';
-import 'package:photos/app_root.dart' show AppRoot;
+import 'package:photos/app_root.dart' show AppRoot, AppRootState;
 import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/import/import_composition.dart' show ImportSessionStamp;
@@ -3268,6 +3268,63 @@ void main() {
       await start(tester, armed: setup());
 
       expect(tray, findsNothing);
+    });
+  });
+
+  group('the Library looks again when a share has changed it (4.14)', () {
+    AppRootState root(WidgetTester tester) =>
+        tester.state<AppRootState>(find.byType(AppRoot));
+
+    testWidgets(
+      'what the engine says about the library makes the Library look again, once per telling',
+      (tester) async {
+        await arrange(tester);
+        await start(tester, armed: setup());
+        await openSheet(tester, items: 1);
+        wire.upload.holdForTheTest((s) => s.method == 'PATCH');
+        await addAndWait(tester);
+        final engine = root(tester).shareEngine;
+        expect(engine, isNotNull, reason: 'the share made the import');
+        final before = root(tester).libraryRefreshRequests;
+
+        engine!.tellLibraryForTest('b1');
+        await tester.pump();
+
+        expect(root(tester).libraryRefreshRequests, before + 1);
+        engine.tellLibraryForTest('b1');
+        await tester.pump();
+        expect(root(tester).libraryRefreshRequests, before + 2);
+      },
+    );
+
+    testWidgets('nothing looks again before a share was added', (tester) async {
+      await arrange(tester);
+      await start(tester, armed: setup());
+
+      expect(root(tester).shareEngine, isNull);
+      expect(root(tester).libraryRefreshRequests, 0);
+    });
+
+    testWidgets('after the import ended, a late telling changes nothing', (
+      tester,
+    ) async {
+      await arrange(tester);
+      await start(tester, armed: setup());
+      await openSheet(tester, items: 1);
+      wire.upload.holdForTheTest((s) => s.method == 'PATCH');
+      await addAndWait(tester);
+      final engine = root(tester).shareEngine!;
+      final before = root(tester).libraryRefreshRequests;
+
+      bindingGone = true;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      await elapse(tester);
+      engine.tellLibraryForTest('b1');
+      await tester.pump();
+
+      expect(root(tester).libraryRefreshRequests, before);
+      expect(tester.takeException(), isNull);
     });
   });
 }
