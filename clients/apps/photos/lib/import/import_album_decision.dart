@@ -33,13 +33,17 @@ abstract interface class ImportAlbumSource {
 Future<AlbumListing?> askAddAnyway(
   BuildContext context,
   ImportAlbumSource source,
-  AlbumHold hold,
-) async {
+  AlbumHold hold, {
+  void Function(bool working)? working,
+}) async {
   DestinationOffer? offer;
+  working?.call(true);
   try {
     offer = await source.ownAlbums();
   } on Object {
     offer = null;
+  } finally {
+    working?.call(false);
   }
   if (!context.mounted) return null;
   final chosen = offer?.choose(hold.albumId);
@@ -186,7 +190,8 @@ Future<bool> askSkipAlbum(BuildContext context) async {
     builder: (dialog) => AlertDialog(
       title: const Text('Skip the album?'),
       content: const Text(
-        'The photos stay in your library and are not added to an album.',
+        'The photos stay in your library. Photos of this share that are '
+        'already in the album stay there; the others are not added to an album.',
       ),
       actions: <Widget>[
         TextButton(

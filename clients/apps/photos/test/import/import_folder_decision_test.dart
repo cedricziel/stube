@@ -2,6 +2,8 @@
 // anyway (only when the whole audience was read) and a new private folder, each after a dialog
 // and each reaching the engine once.
 
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/import/foreground_import.dart';
@@ -25,6 +27,9 @@ final class FolderSource extends ScriptedSource implements ImportFolderSource {
   /// What the row gave as the audience it showed.
   String? shown;
 
+  /// Holds the engine's answer to a decision until it completes.
+  Completer<void>? gate;
+
   /// A decision that finds the folder unreadable turns the hold into another reason: no folder
   /// decision is offered after it.
   bool holdGoesAway = false;
@@ -32,6 +37,7 @@ final class FolderSource extends ScriptedSource implements ImportFolderSource {
   Future<FolderAnswer> _decided(String call) async {
     calls.add(call);
     if (fails) throw StateError('no');
+    await gate?.future;
     if (holdGoesAway) folder = null;
     return answer;
   }
@@ -322,4 +328,57 @@ void main() {
     expect(find.text("Couldn't do that. Try again."), findsOneWidget);
     expect(tester.widget<TextButton>(newFolder).onPressed, isNotNull);
   });
+
+  testWidgets('a_folder_decision_shows_it_is_working_and_cancel_waits', (
+    tester,
+  ) async {
+    final source = held()..gate = Completer<void>();
+    addTearDown(source.close);
+    await tester.pumpWidget(host(source));
+    await tester.pump();
+
+    await tester.tap(importAnyway);
+    await tester.pumpAndSettle();
+    await tester.tap(inDialog('Import anyway'));
+    await tester.pump();
+
+    expect(find.byType(StubeLoading), findsOneWidget);
+    expect(
+      tester
+          .widget<TextButton>(find.byKey(const ValueKey('import-cancel')))
+          .onPressed,
+      isNull,
+    );
+
+    source.gate!.complete();
+    await tester.pumpAndSettle();
+    expect(find.byType(StubeLoading), findsNothing);
+  });
+
+  testWidgets(
+    'what_a_refused_folder_decision_says_stays_when_the_share_went_on',
+    (tester) async {
+      final source = held()..answer = FolderAnswer.notNow;
+      addTearDown(source.close);
+      await tester.pumpWidget(host(source));
+      await tester.pump();
+
+      await tester.tap(newFolder);
+      await tester.pumpAndSettle();
+      // The share went on while the person was asked.
+      source
+        ..folder = null
+        ..reading = at(ImportPhase.sending);
+      source.changes.add(source.reading!);
+      await tester.pump();
+      await tester.tap(inDialog('Use a new folder'));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('import-folder-new')), findsNothing);
+      expect(
+        find.text('This share is not waiting for a decision any more.'),
+        findsOneWidget,
+      );
+    },
+  );
 }
