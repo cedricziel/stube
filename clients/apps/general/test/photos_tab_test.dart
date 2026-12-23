@@ -197,6 +197,49 @@ void main() {
     expect(find.text('Open in browser'), findsNothing);
   });
 
+  testWidgets('hub_names_the_month_while_its_heading_is_out_of_view', (
+    tester,
+  ) async {
+    server.libraryIds = [
+      for (var i = 0; i < 90; i++)
+        '${photosAsset.substring(0, photosAsset.length - 4)}'
+            '${i.toString().padLeft(4, '0')}',
+    ];
+    await open(tester);
+    tester.view.physicalSize = const Size(320, 700);
+    await openPhotos(tester);
+    final month = find.textContaining(RegExp(r'^\w+ \d{4}$'));
+    final heading = (tester.widget<Text>(month)).data!;
+    final albums = find.widgetWithText(TextButton, 'Albums');
+    final top = tester.getTopLeft(albums);
+
+    final position = tester
+        .state<ScrollableState>(
+          find
+              .descendant(
+                of: find.byType(PhotosLibraryMonthGrid),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        )
+        .position;
+    position.jumpTo(position.maxScrollExtent);
+    await idle(tester);
+    expect(
+      tester.getCenter(find.text(heading).hitTestable()).dy,
+      closeTo(tester.getCenter(albums).dy, 1),
+    );
+    expect(tester.getTopLeft(albums), top);
+
+    position.jumpTo(0);
+    await idle(tester);
+    expect(
+      tester.getTopLeft(find.text(heading)).dy,
+      greaterThan(tester.getBottomLeft(albums).dy),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('photos_tab_reads_with_the_signed_in_households_token', (
     tester,
   ) async {

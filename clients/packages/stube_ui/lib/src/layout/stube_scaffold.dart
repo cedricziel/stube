@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 
 import '../stube_icon.dart';
@@ -12,6 +13,7 @@ class StubeDestination {
     required this.icon,
     required this.page,
     this.title,
+    this.subtitle,
     this.keepAlive = false,
   });
 
@@ -22,6 +24,10 @@ class StubeDestination {
   ///
   /// The bar's own height does not change. Leave it unset where the label already names the page.
   final String? title;
+
+  /// What of the page is on screen now, such as a month, shown under [title] while it has a
+  /// value. It changes as the person scrolls, so it is not announced; the page does that.
+  final ValueListenable<String?>? subtitle;
 
   /// The icon name from the shared set.
   final String icon;
@@ -238,7 +244,9 @@ class _StubeScaffoldState extends State<StubeScaffold> {
     final page = _pages(destinations, selected, selectedIndex);
     final title = selected?.title;
     final bar = AppBar(
-      title: title == null ? null : Text(title),
+      title: title == null
+          ? null
+          : _BarTitle(title: title, subtitle: selected?.subtitle),
       titleSpacing: title == null ? null : tokens?.space5,
       actions: widget.actions,
     );
@@ -374,6 +382,38 @@ class _Slot extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => child;
+}
+
+/// A page title with the [subtitle] under it while there is one, in the bar's fixed height.
+class _BarTitle extends StatelessWidget {
+  const _BarTitle({required this.title, required this.subtitle});
+
+  final String title;
+  final ValueListenable<String?>? subtitle;
+
+  @override
+  Widget build(BuildContext context) {
+    final subtitle = this.subtitle;
+    if (subtitle == null) return Text(title);
+    final text = Theme.of(context).textTheme;
+    return ValueListenableBuilder(
+      valueListenable: subtitle,
+      builder: (context, value, _) => value == null
+          ? Text(title)
+          : FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: AlignmentDirectional.centerStart,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(title, style: text.titleMedium),
+                  Text(value, style: text.bodySmall),
+                ],
+              ),
+            ),
+    );
+  }
 }
 
 /// The sheet a phone uses instead of a dialog or a menu: a title and a column of content.

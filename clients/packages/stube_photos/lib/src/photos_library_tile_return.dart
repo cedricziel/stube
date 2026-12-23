@@ -21,6 +21,13 @@ class PhotosLibraryTileReturn {
   /// not on screen or its top is still the month heading.
   PhotosLibraryPlace? Function()? capturePlace;
 
+  /// The month the last grid showed, so the next one can tell that it changed.
+  String? shownMonth;
+
+  /// Scrolls the grid to its top. Returns false when it is there already and a
+  /// newer month can be opened from it.
+  bool Function()? backToTop;
+
   /// Where the grid was read before a refresh took it out of the tree. The next
   /// grid of the same month puts that photo back and clears it; the screen
   /// clears it when the person, the month or the outcome changes.

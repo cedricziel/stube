@@ -11,6 +11,7 @@ import 'photos_library_month_loader.dart';
 import 'photos_library_read_signal.dart';
 import 'photos_library_screen.dart';
 import 'photos_library_thumbnail_loader.dart';
+import 'photos_library_visibility.dart';
 import 'photos_linked_photo.dart';
 import 'photos_search_gate.dart';
 import 'photos_search_offer.dart';
@@ -231,6 +232,7 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
       onReauthenticate: _module.onSignInAgain,
     );
     final offer = _offer;
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
     return ListenableBuilder(
       listenable: offer ?? _read,
       child: library,
@@ -241,13 +243,24 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
           child: Column(
             children: [
               Row(
-                mainAxisAlignment: MainAxisAlignment.end,
                 children: [
-                  Flexible(
-                    child: TextButton(
-                      onPressed: _openAlbums,
-                      child: const Text('Albums'),
+                  Expanded(
+                    child: Padding(
+                      padding: EdgeInsetsDirectional.only(start: tokens.space5),
+                      child: ValueListenableBuilder(
+                        valueListenable: _monthTitle,
+                        builder: (context, month, _) => Text(
+                          month ?? '',
+                          style: Theme.of(context).textTheme.titleMedium,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
                     ),
+                  ),
+                  TextButton(
+                    onPressed: _openAlbums,
+                    child: const Text('Albums'),
                   ),
                   if (shown)
                     IconButton(
@@ -257,7 +270,12 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
                     ),
                 ],
               ),
-              Expanded(child: child!),
+              Expanded(
+                child: PhotosLibraryMonthTitle(
+                  title: _monthTitle,
+                  child: child!,
+                ),
+              ),
             ],
           ),
         );
@@ -266,6 +284,7 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
   }
 
   final _read = PhotosLibraryReadSignal();
+  final _monthTitle = PhotosLibraryMonthName();
   final _gate = PhotosSearchGate();
   final _started = StreamController<void>.broadcast(sync: true);
   final _confirmed = StreamController<void>.broadcast();
@@ -413,6 +432,7 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
     unawaited(_routes.cancel());
     _endLibraryRoutes();
     _read.dispose();
+    _monthTitle.dispose();
     _gate.dispose();
     unawaited(_started.close());
     unawaited(_confirmed.close());

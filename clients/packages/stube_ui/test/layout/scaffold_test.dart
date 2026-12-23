@@ -85,6 +85,62 @@ void main() {
     expect(find.byType(NavigationBar), findsOneWidget);
     expect(find.byType(NavigationRail), findsNothing);
   });
+  for (final scale in [1.0, 2.0]) {
+    testWidgets('scaffold_shows_the_subtitle_while_it_has_a_value_at_$scale', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(320, 700);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final subtitle = ValueNotifier<String?>(null);
+      addTearDown(subtitle.dispose);
+      await tester.pumpWidget(
+        MediaQuery(
+          data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+          child: MaterialApp(
+            theme: StubeTheme.light(),
+            home: StubeScaffold(
+              onSelected: (_) {},
+              current: 0,
+              destinations: <StubeDestination>[
+                StubeDestination(
+                  label: 'Library',
+                  title: 'Library',
+                  subtitle: subtitle,
+                  icon: 'photos',
+                  page: const Text('Page 0'),
+                ),
+                const StubeDestination(
+                  label: 'Albums',
+                  icon: 'folder',
+                  page: Text('Page 1'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      final bar = find.byType(AppBar);
+      Finder inBar(String text) =>
+          find.descendant(of: bar, matching: find.text(text));
+      final height = tester.getSize(bar).height;
+      expect(inBar('Library'), findsOneWidget);
+
+      subtitle.value = 'September 2026';
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(tester.getSize(bar).height, height);
+      expect(inBar('Library'), findsOneWidget);
+      final shown = tester.getRect(inBar('September 2026'));
+      expect(shown.top, greaterThan(tester.getRect(inBar('Library')).top));
+      expect(tester.getRect(bar).contains(shown.topLeft), isTrue);
+      expect(shown.bottom, lessThanOrEqualTo(tester.getRect(bar).bottom));
+
+      subtitle.value = null;
+      await tester.pump();
+      expect(inBar('September 2026'), findsNothing);
+    });
+  }
   for (final (name, theme) in <(String, ThemeData)>[
     ('day', StubeTheme.light()),
     ('evening', StubeTheme.dark()),

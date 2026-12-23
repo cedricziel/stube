@@ -478,6 +478,62 @@ final class ShareStagerTests: XCTestCase {
     try Data(count: 500).write(to: b.appendingPathComponent("i0"))
     XCTAssertEqual(ShareStager.systemInboxBytes(group.appendingPathComponent("share-inbox"), excluding: nil), 1_500)
   }
+
+  // MARK: a killed extension
+
+  func test_a_copy_that_was_killed_is_removed_once_its_lease_is_old() throws {
+    let stale = group.appendingPathComponent("share-inbox/pending/dead")
+    try FileManager.default.createDirectory(at: stale, withIntermediateDirectories: true)
+    try Data(String(Int64((noon.timeIntervalSince1970 - 120) * 1000)).utf8)
+      .write(to: stale.appendingPathComponent("lease"))
+    try Data([1]).write(to: stale.appendingPathComponent("i0"))
+    stager().sweepStalePending()
+    XCTAssertFalse(FileManager.default.fileExists(atPath: stale.path))
+  }
+
+  func test_a_copy_that_is_still_going_is_left_alone() throws {
+    let live = group.appendingPathComponent("share-inbox/pending/live")
+    try FileManager.default.createDirectory(at: live, withIntermediateDirectories: true)
+    try Data(String(Int64((noon.timeIntervalSince1970 - 5) * 1000)).utf8)
+      .write(to: live.appendingPathComponent("lease"))
+    stager().sweepStalePending()
+    XCTAssertTrue(FileManager.default.fileExists(atPath: live.path))
+  }
+
+  func test_a_killed_copy_never_leaves_a_confirmed_manifest() async throws {
+    let held = HeldProvider()
+    let s = stager()
+    let task = Task { try await s.stage(ItemPlanner.plan([held])) }
+    try await Task.sleep(nanoseconds: 60_000_000)
+    let walker = FileManager.default.enumerator(at: group.appendingPathComponent("share-inbox"), includingPropertiesForKeys: nil)
+    var names: [String] = []
+    while let url = walker?.nextObject() as? URL { names.append(url.lastPathComponent) }
+    XCTAssertFalse(names.contains("manifest.json"), "nothing a reader would take is there")
+    XCTAssertTrue(names.contains("lease"), "only the lease says it exists")
+    held.release()
+    _ = try await task.value
+  }
+
+  func test_an_item_that_is_still_coming_from_the_cloud_keeps_its_lease() async throws {
+    var clock = noon
+    let ticks = TickGate()
+    var s = stager(now: { clock })
+    s.leaseSleep = { _ in await ticks.wait() }
+    let held = HeldProvider()
+    let task = Task { try await s.stage(ItemPlanner.plan([held])) }
+    for _ in 0..<200 where !(await ticks.hasWaiter) { try await Task.sleep(nanoseconds: 5_000_000) }
+    clock = clock.addingTimeInterval(120)
+    await ticks.fire()
+    try await Task.sleep(nanoseconds: 50_000_000)
+    let batchDirectory = try XCTUnwrap(
+      try FileManager.default.contentsOfDirectory(atPath: group.appendingPathComponent("share-inbox/pending").path).first)
+    let lease = try String(
+      contentsOf: group.appendingPathComponent("share-inbox/pending/\(batchDirectory)/lease"), encoding: .utf8)
+    XCTAssertEqual(Double(lease), clock.timeIntervalSince1970 * 1000, "renewed with nothing copying")
+    held.release()
+    _ = try await task.value
+  }
+
   // MARK: review of the staging core
 
   func test_a_second_commit_for_the_same_batch_leaves_the_confirmed_batch_intact() async throws {
@@ -624,4 +680,16 @@ final class ShareStagerTests: XCTestCase {
       ChunkedCopier.classify(NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))), .noSpace)
   }
 
+}
+
+/// Holds the lease timer of a stager until a test lets it tick.
+actor TickGate {
+  private var waiters: [CheckedContinuation<Void, Never>] = []
+  var hasWaiter: Bool { !waiters.isEmpty }
+  func wait() async { await withCheckedContinuation { waiters.append($0) } }
+  func fire() {
+    let now = waiters
+    waiters = []
+    now.forEach { $0.resume() }
+  }
 }
