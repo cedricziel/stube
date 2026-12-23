@@ -16,8 +16,8 @@ Unblocks turning on `live_photos_pairing` for a real library.
 
 ## 3. Changes apply to the photo (scope `photos`)
 
-- [ ] 3.1 Write state to every held copy; prove with `state::tests::unarchive_clears_every_copy`, `invisible_copies_are_not_written`, `retry_replays`, and the REST/MCP parity case.
-- [ ] 3.2 Lookup answers by group; prove with `lookup::tests::hidden_copy_hides_the_hash`.
+- [x] 3.1 Write state to every held copy; prove with `state::tests::unarchive_clears_every_copy`, `invisible_copies_are_not_written`, `only_the_same_pair_is_written`, `the_tool_writes_every_copy_too`; `retried_state_replays` covers the retried request.
+- [x] 3.2 Lookup answers by group; prove with `lookup::tests::hidden_copy_hides_the_hash`, `lookup_answers_the_listed_copy`.
 
 ## 4. Albums show each photo once (scope `photos`)
 

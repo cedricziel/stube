@@ -221,7 +221,7 @@ fn lookup_operation() -> stube_sdk::openapi::openapi::path::Operation {
         .response(
             "200",
             json_response(
-                "The oldest asset in the caller's library for each hash that has one",
+                "The listed asset in the caller's library for each hash that has one",
                 "PhotosLookupResult",
             ),
         )
@@ -1636,7 +1636,7 @@ pub(crate) mod tests {
         context_with(db, false)
     }
 
-    fn context_with(db: &Db, offline: bool) -> ModuleCtx {
+    pub(crate) fn context_with(db: &Db, offline: bool) -> ModuleCtx {
         let manifest = Manifest::new("photos", env!("CARGO_PKG_VERSION")).capabilities(&[
             Capability::Db,
             Capability::Authz,

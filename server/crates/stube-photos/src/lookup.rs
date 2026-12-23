@@ -34,8 +34,9 @@ pub(crate) struct PhotosLookupRequest {
 /// The library assets that hold the asked-for content.
 #[derive(Debug, Serialize, ToSchema)]
 pub(crate) struct PhotosLookupResult {
-    /// The lowercase hash and the global id (`stube:photos:asset:<uuid>`) of the oldest asset
-    /// with that content in the caller's library; hashes without a match are absent.
+    /// The lowercase hash and the global id (`stube:photos:asset:<uuid>`) of the asset the
+    /// timeline lists for that content in the caller's library; hashes without a match, or
+    /// with a copy the caller has hidden, are absent.
     found: BTreeMap<String, String>,
 }
 
@@ -55,10 +56,10 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
     ToolSpec::builder(
         "lookup",
         "Look up assets by content hash",
-        "Maps BLAKE3 content hashes to the oldest matching asset in the caller's library, to \
-         tell which files a device already has backed up. Hashes without a match, or whose \
-         assets the caller cannot see in their library, are left out. Share-link callers are \
-         refused.",
+        "Maps BLAKE3 content hashes to the matching asset the caller's library lists, to tell \
+         which files a device already has backed up. Hashes without a match, whose assets the \
+         caller cannot see in their library, or with a copy the caller has hidden, are left \
+         out. Share-link callers are refused.",
     )
     .input_schema(serde_json::json!({
         "type": "object",
@@ -176,14 +177,17 @@ fn normalise(request: &PhotosLookupRequest) -> Result<Vec<Vec<u8>>, Problem> {
 struct Candidate {
     id: Uuid,
     hash: String,
+    hidden: bool,
     still: Option<Uuid>,
 }
 
-/// The oldest live asset of the caller's library for each hash in `request`.
+/// The listed asset of the caller's library for each hash in `request`: the oldest one whose
+/// processing did not fail, as the timeline picks it.
 ///
-/// Candidates are the live assets with the content that the caller has not hidden for
-/// themselves; each is kept only if the caller holds `library` on it, so album and share
-/// access never count and other households are out of sight through the row security.
+/// Candidates are the live assets with the content; each counts only if the caller holds
+/// `library` on it, so album and share access never count and other households are out of
+/// sight through the row security. A hash with a counting copy the caller has hidden is left
+/// out, since the photo is hidden.
 ///
 /// A Live Photo clip follows the asset read's rule: it is withheld only while its still is
 /// live and the caller may `view` that still, since the clip then belongs to the still. A
@@ -203,8 +207,8 @@ pub(crate) async fn lookup(
     }
     let authz = ctx.authz()?;
     let mut tx = ctx.begin(scope).await?;
-    let rows: Vec<(Uuid, String, Option<Uuid>)> = sqlx::query_as(concat!(
-        "SELECT a.id, encode(a.content_blake3, 'hex'), still.id \
+    let rows: Vec<(Uuid, String, bool, Option<Uuid>)> = sqlx::query_as(concat!(
+        "SELECT a.id, encode(a.content_blake3, 'hex'), COALESCE(s.hidden, false), still.id \
          FROM m_photos.assets a \
          LEFT JOIN m_photos.asset_account_state s \
            ON s.household_id = a.household_id AND s.asset_id = a.id AND s.account_id = $3 \
@@ -213,8 +217,8 @@ pub(crate) async fn lookup(
           AND still.trashed_at IS NULL AND ",
         crate::timeline::pair_holds!("a", "still"),
         " WHERE a.household_id = $1 AND a.content_blake3 = ANY($2) \
-           AND a.trashed_at IS NULL AND NOT COALESCE(s.hidden, false) \
-         ORDER BY a.content_blake3, a.id"
+           AND a.trashed_at IS NULL \
+         ORDER BY a.content_blake3, COALESCE(s.hidden, false) DESC, a.state = 'failed', a.id"
     ))
     .bind(tx.household())
     .bind(&hashes)
@@ -222,30 +226,42 @@ pub(crate) async fn lookup(
     .fetch_all(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    // Candidates come in (hash, id) order, so the first eligible one of a hash is the oldest.
+    // The first eligible candidate of a hash decides it: a hidden one, which sorts first,
+    // leaves the hash out, and otherwise it is the listed copy.
     let mut pending: Vec<Candidate> = Vec::new();
-    for (id, hash, still) in rows {
-        if found.contains_key(&hash) {
+    let mut decided: BTreeMap<String, Option<String>> = BTreeMap::new();
+    for (id, hash, hidden, still) in rows {
+        if decided.contains_key(&hash) {
             continue;
         }
-        pending.push(Candidate { id, hash, still });
+        pending.push(Candidate {
+            id,
+            hash,
+            hidden,
+            still,
+        });
         if pending.len() == MAX_BATCH {
-            keep_eligible(authz, &mut tx, principal, &mut pending, &mut found).await?;
+            keep_eligible(authz, &mut tx, principal, &mut pending, &mut decided).await?;
         }
     }
-    keep_eligible(authz, &mut tx, principal, &mut pending, &mut found).await?;
+    keep_eligible(authz, &mut tx, principal, &mut pending, &mut decided).await?;
     tx.rollback().await?;
+    found.extend(
+        decided
+            .into_iter()
+            .filter_map(|(hash, id)| Some((hash, id?))),
+    );
     Ok(PhotosLookupResult { found })
 }
 
-/// Moves the candidates the caller holds `library` on, and that no viewable still withholds,
-/// into `found`, oldest first.
+/// Decides the hash of each candidate the caller holds `library` on, and that no viewable
+/// still withholds, unless an earlier one has.
 async fn keep_eligible(
     authz: &dyn stube_sdk::authz::Authz,
     tx: &mut stube_sdk::scope::HouseholdTx,
     principal: &Principal,
     pending: &mut Vec<Candidate>,
-    found: &mut BTreeMap<String, String>,
+    decided: &mut BTreeMap<String, Option<String>>,
 ) -> Result<(), Problem> {
     if pending.is_empty() {
         return Ok(());
@@ -285,10 +301,11 @@ async fn keep_eligible(
         let withheld = candidate
             .still
             .is_some_and(|still| viewable.contains(&still));
-        if library && !withheld && !found.contains_key(&candidate.hash) {
+        if library && !withheld && !decided.contains_key(&candidate.hash) {
             let global = stube_sdk::GlobalId::from_parts("photos", "asset", candidate.id)
                 .map_err(|error| Problem::internal(&error))?;
-            found.insert(candidate.hash, global.to_string());
+            let listed = (!candidate.hidden).then(|| global.to_string());
+            decided.insert(candidate.hash, listed);
         }
     }
     Ok(())
@@ -426,6 +443,58 @@ mod tests {
         assert_eq!(
             body,
             serde_json::json!({ "found": { hash(0xa1): global(backed_up) } })
+        );
+    }
+
+    #[tokio::test]
+    async fn hidden_copy_hides_the_hash() {
+        let db = migrated().await;
+        let home = household(db.db(), "Lookup hidden copy").await;
+        let mine = member(db.db(), home, "member").await;
+        hashed(db.db(), home, &mine, &hash(0xa1)).await;
+        let hidden = hashed(db.db(), home, &mine, &hash(0xa1)).await;
+        let mut tx = begin(db.db(), home).await;
+        sqlx::query(
+            "INSERT INTO m_photos.asset_account_state (household_id, asset_id, account_id, hidden) \
+             VALUES (core.current_household(), $1, $2, true)",
+        )
+        .bind(hidden)
+        .bind(mine.account_id().unwrap().uuid())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let app = gateway_app(db.db(), mine);
+
+        let (status, body) = lookup(&app, &[hash(0xa1)]).await;
+
+        assert_eq!(status, http::StatusCode::OK, "{body}");
+        assert_eq!(body, serde_json::json!({ "found": {} }));
+    }
+
+    /// The answer is the copy the timeline lists.
+    #[tokio::test]
+    async fn lookup_answers_the_listed_copy() {
+        let db = migrated().await;
+        let home = household(db.db(), "Lookup listed copy").await;
+        let mine = member(db.db(), home, "member").await;
+        let failed = hashed(db.db(), home, &mine, &hash(0xa1)).await;
+        let listed = hashed(db.db(), home, &mine, &hash(0xa1)).await;
+        sql(
+            db.db(),
+            home,
+            failed,
+            "UPDATE m_photos.assets SET state = 'failed' WHERE id = $1",
+        )
+        .await;
+        let app = gateway_app(db.db(), mine);
+
+        let (status, body) = lookup(&app, &[hash(0xa1)]).await;
+
+        assert_eq!(status, http::StatusCode::OK, "{body}");
+        assert_eq!(
+            body,
+            serde_json::json!({ "found": { hash(0xa1): global(listed) } })
         );
     }
 

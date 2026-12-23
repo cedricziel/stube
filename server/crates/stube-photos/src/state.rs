@@ -2,8 +2,9 @@
 //! service `POST /assets/state` calls and that a later `photos_set_state` will call, so both
 //! surfaces share one authorization path.
 //!
-//! The state belongs to the caller's account alone: nobody else's row is read or written. An
-//! asset takes the change only if the caller could also see it in their own timeline, which
+//! The state belongs to the caller's account alone: nobody else's row is read or written. A
+//! change to an asset is written to every identical asset the caller holds too, since the
+//! library lists them as one. An asset takes the change only if the caller could also see it in their own timeline, which
 //! is when it is live, viewable, not a Live Photo clip its viewable still withholds, and not
 //! hidden by the caller. Every other id answers `not-found` without a reason.
 
@@ -82,7 +83,8 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
         "set_state",
         "Set favourite or archived",
         "Sets the caller's own favourite and archived flags on up to 500 assets, given by \
-         global id. A flag left out keeps its value. Each id answers `updated`, or \
+         global id. A flag left out keeps its value. A change reaches every identical copy the \
+         caller holds, since they are one photo. Each id answers `updated`, or \
          `not-found` when the asset is missing, not visible to the caller, a Live Photo clip \
          kept with its photo, or hidden by the caller. Share-link callers and callers \
          without an account are refused.",
@@ -317,7 +319,8 @@ pub(crate) async fn set_state(
     .fetch_all(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    write(&mut tx, account, &changeable, request).await?;
+    let written = crate::copies::with_copies(&mut tx, authz, principal, &changeable).await?;
+    write(&mut tx, account, &written, request).await?;
     tx.commit().await?;
     let changed: BTreeSet<Uuid> = changeable.into_iter().collect();
     let results = ids
@@ -399,7 +402,8 @@ mod tests {
     use uuid::Uuid;
 
     use crate::http::tests::{
-        account, asset, gateway_app, gateway_app_idempotent, get_with_auth, live_photo,
+        account, asset, context_with, gateway_app, gateway_app_idempotent, get_with_auth,
+        live_photo,
     };
     use crate::test_support::{begin, engine, household, member, migrated};
 
@@ -1091,6 +1095,169 @@ mod tests {
         .await;
         assert!(status.is_client_error(), "{body}");
         assert_eq!(row(db.db(), home, &owner, id).await, None);
+    }
+
+    /// An asset of `owner` whose content is `byte` repeated.
+    async fn copy(db: &stube_db::Db, home: HouseholdId, owner: &Principal, byte: u8) -> Uuid {
+        let id = mine(db, home, owner).await;
+        content(db, home, id, byte).await;
+        id
+    }
+
+    async fn content(db: &stube_db::Db, home: HouseholdId, id: Uuid, byte: u8) {
+        let mut tx = begin(db, home).await;
+        sqlx::query("UPDATE m_photos.assets SET content_blake3 = $2 WHERE id = $1")
+            .bind(id)
+            .bind(vec![byte; 32])
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn unarchive_clears_every_copy() {
+        let db = migrated().await;
+        let home = household(db.db(), "State copies").await;
+        let alice = member(db.db(), home, "owner").await;
+        let first = copy(db.db(), home, &alice, 1).await;
+        let second = copy(db.db(), home, &alice, 1).await;
+        let other = copy(db.db(), home, &alice, 2).await;
+        let app = gateway_app(db.db(), alice.clone());
+
+        let (status, _, body) = post(
+            &app,
+            serde_json::json!({"assets": [global(second)], "archived": true}),
+        )
+        .await;
+        assert_eq!(status, http::StatusCode::OK, "{body}");
+        assert_eq!(statuses(&body), [(global(second), "updated".to_owned())]);
+        for id in [first, second] {
+            assert_eq!(
+                row(db.db(), home, &alice, id).await.map(|r| r.1),
+                Some(true)
+            );
+        }
+        assert_eq!(row(db.db(), home, &alice, other).await, None);
+
+        post(
+            &app,
+            serde_json::json!({"assets": [global(first)], "archived": false}),
+        )
+        .await;
+
+        for id in [first, second] {
+            assert_eq!(
+                row(db.db(), home, &alice, id).await.map(|r| r.1),
+                Some(false)
+            );
+        }
+        assert_eq!(ids(&app, "archive").await, Vec::<String>::new());
+        assert!(ids(&app, "timeline").await.contains(&global(first)));
+    }
+
+    #[tokio::test]
+    async fn invisible_copies_are_not_written() {
+        let db = migrated().await;
+        let home = household(db.db(), "State invisible").await;
+        let alice = member(db.db(), home, "owner").await;
+        let bob = member(db.db(), home, "member").await;
+        let own = copy(db.db(), home, &alice, 1).await;
+        let bobs = copy(db.db(), home, &bob, 1).await;
+        let app = gateway_app(db.db(), alice.clone());
+
+        let (status, _, body) = post(
+            &app,
+            serde_json::json!({"assets": [global(own), global(bobs)], "favourite": true}),
+        )
+        .await;
+
+        assert_eq!(status, http::StatusCode::OK, "{body}");
+        assert_eq!(
+            statuses(&body),
+            [
+                (global(own), "updated".to_owned()),
+                (global(bobs), "not-found".to_owned())
+            ]
+        );
+        assert_eq!(row(db.db(), home, &alice, bobs).await, None);
+    }
+
+    /// Copies of a Live Photo are the stills whose clips also match.
+    #[tokio::test]
+    async fn only_the_same_pair_is_written() {
+        let db = migrated().await;
+        let home = household(db.db(), "State pairs").await;
+        let alice = member(db.db(), home, "owner").await;
+        let mut pairs = Vec::new();
+        for clip_byte in [2, 2, 3] {
+            let (still, _, clip, _) = pair(db.db(), home, &alice).await;
+            content(db.db(), home, still, 1).await;
+            content(db.db(), home, clip, clip_byte).await;
+            pairs.push(still);
+        }
+        let plain = copy(db.db(), home, &alice, 1).await;
+        let app = gateway_app(db.db(), alice.clone());
+
+        post(
+            &app,
+            serde_json::json!({"assets": [global(pairs[0])], "favourite": true}),
+        )
+        .await;
+
+        let mut written = Vec::new();
+        for id in [pairs[0], pairs[1], pairs[2], plain] {
+            written.push(row(db.db(), home, &alice, id).await.is_some());
+        }
+        assert_eq!(written, [true, true, false, false]);
+    }
+
+    struct Call {
+        principal: Principal,
+        scope: stube_sdk::scope::TxScope,
+    }
+
+    impl stube_sdk::mcp::ToolCallCtx for Call {
+        fn principal(&self) -> &Principal {
+            &self.principal
+        }
+
+        fn scope(&self) -> &stube_sdk::scope::TxScope {
+            &self.scope
+        }
+
+        fn progress(&self, _: f64, _: Option<f64>, _: Option<&str>) {}
+
+        fn is_cancelled(&self) -> bool {
+            false
+        }
+    }
+
+    #[tokio::test]
+    async fn the_tool_writes_every_copy_too() {
+        let db = migrated().await;
+        let home = household(db.db(), "State tool").await;
+        let alice = member(db.db(), home, "owner").await;
+        let first = copy(db.db(), home, &alice, 1).await;
+        let second = copy(db.db(), home, &alice, 1).await;
+        let call = Call {
+            principal: alice.clone(),
+            scope: stube_sdk::scope::TxScope::for_job(home, "test"),
+        };
+
+        let result = super::call_tool(
+            &context_with(db.db(), false),
+            &call,
+            serde_json::json!({"assets": [global(first)], "favourite": true}),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(statuses(&result), [(global(first), "updated".to_owned())]);
+        assert_eq!(
+            row(db.db(), home, &alice, second).await.map(|r| r.0),
+            Some(true)
+        );
     }
 
     #[tokio::test]
