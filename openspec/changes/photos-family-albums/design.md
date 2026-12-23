@@ -24,7 +24,9 @@ A photo is shown to others only while the album owner holds `edit` on its file. 
 
 `share` is left out because of household managers: they hold `share` on every Files node through `household:manage`, which is for managing files and is no consent of the person who shared a photo with them to look at. Nothing else gives `share` without `edit` (a home's owner and the folders above also give `edit`), so `edit` alone draws the line, with no engine change. A manager can still change who edits a shared space, which managers control by design; that gives them no right on another member's home.
 
-Photos writes one `in_album` tuple per passed-on photo, and one for the paired clip of a Live Photo when the owner holds `curate` on both. A photo the owner may not pass on stays in the owner's album and is counted for the share screen.
+Photos writes one `in_album` tuple per passed-on photo, and one for the paired clip of a Live Photo when the owner holds `curate` on both. A photo the owner may not pass on stays in the owner's album and is counted for the share screen. A photo the owner has hidden is not passed on either.
+
+`m_photos.album_grants` mirrors the tuples Photos wrote, so a check changes only what differs and removing a photo ends its grant in the same transaction.
 
 The `photos.curation-check` job of photos design D7 removes a tuple when the owner no longer holds `curate`, and adds it when the owner gains it. It runs on share changes, file moves and membership changes, debounced by 30 seconds, and hourly, because an expiring share publishes no event.
 
@@ -58,9 +60,7 @@ Today a derivative with a matching `v` is `private, max-age=31536000, immutable`
 
 A trashed photo leaves the album for everyone and returns on restore. A deleted photo is gone; an identical copy the owner may pass on takes its place (`photos-identical-once` hand-over). Deleting the album removes its shares and tuples and no photo.
 
-## Open decisions
-
-These are with the user. The values below are the recommendation the spec is written for.
+## Decisions of 2026-12-23
 
 1. **Originals.** Viewers can view and download originals, including the location they carry.
 2. **The owner leaves the household.** Only what was already shared stays visible, and nobody gains sight of anything. An unshared album is visible to nobody. A shared album is left behind with no new owner:
@@ -75,13 +75,13 @@ These are with the user. The values below are the recommendation the spec is wri
 
    *Rejected:* the album passes to the household owner, who views and tidies it but adds nothing. It needs a restricted owner role and a new core permission to remove shares, and it lets the household owner see an album shared with one person only.
 
-Until decision 2 is answered, `files` task 16.3 (home hand-over) and `photos` task 17.2 (album hand-over) are on hold: as written they give the household owners every private file, photo and album of the person who left.
+Decision 2 replaces `photos` task 17.2 (album hand-over). `files` task 16.3 (home hand-over) stays on hold: as written it gives the household owners every private file of the person who left, and this change does not decide what happens to a home.
 
 Today, leaving deletes nothing and purges every tuple that names the account, so the private files, photos and albums are visible to nobody. Rejoining does not restore them (issue #1447).
 
 ## Schema, events and portability
 
-- `m_photos`: a forward-only migration adds what decision 2 needs: who a left-behind album belonged to, and the account of a file's home. Nothing else; grants are authorization tuples. Rollback: the column is ignored by the previous version.
+- `m_photos`: a forward-only migration adds what decision 2 needs: who a left-behind album belonged to, and the account of a file's home. `album_grants` mirrors the grants, which are authorization tuples. Rollback: the column is ignored by the previous version.
 - Files events gain the account a home space belongs to (additive).
 - Events consumed: `dev.stube.core.share.created|updated|deleted`, `dev.stube.core.membership.updated|removed`, `dev.stube.files.file.*`.
 - Portability: unchanged. Sharing writes no file.

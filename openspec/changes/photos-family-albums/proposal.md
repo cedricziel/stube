@@ -37,4 +37,4 @@ None is archived yet. This change narrows the sharing requirements of the `photo
 - **MCP:** `photos_list_albums`, `photos_get_album` and `photos_list_album_assets` answer viewers with the same results as REST. No sharing tool, and none for left-behind albums.
 - **Standards:** RFC 9457 problems, CloudEvents, the existing share API.
 - **Clients:** Photos web and the Photos app. The web share panel of Files moves to `web/packages/ui` on its second use. The share import screen (`photos-share-import`) must name the audience of a shared album.
-- **Open decisions:** see design, "Open decisions". Nothing that depends on them is built before they are answered.
+- **Decided on 2026-12-23:** viewers get originals, location included, and a departed owner's shared album is left behind without an owner (design, "Decisions of 2026-12-23").

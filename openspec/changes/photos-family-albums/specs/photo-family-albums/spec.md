@@ -76,7 +76,7 @@ A viewer SHALL read the album, list its photos and read their thumbnails, previe
 
 ### Requirement: Only what the owner may pass on is shown
 
-The album SHALL show others a photo only while its owner holds `edit` on the photo's file. A right to share that comes from managing the household SHALL NOT count. The owner SHALL keep seeing every photo of the album, and the share screen SHALL say how many of them others do not see. When the owner loses or gains that right, what others see SHALL follow.
+The album SHALL show others a photo only while its owner holds `edit` on the photo's file. A right to share that comes from managing the household SHALL NOT count, and a photo the owner has hidden SHALL NOT be shown. The owner SHALL keep seeing every photo of the album, and the share screen SHALL say how many of them others do not see. When the owner loses or gains that right, what others see SHALL follow.
 
 #### Scenario: A view-only photo is not passed on
 
@@ -148,7 +148,7 @@ After a share is removed, a viewer leaves it, a photo is removed, trashed or del
 
 ### Requirement: A shared album is left behind without an owner
 
-Pending open decision 2. When the owner of a shared album leaves, the album SHALL keep its audience and have no owner. It SHALL keep only the photos whose files are in the leaver's home. Nobody SHALL add a person or a photo to it. An unshared album SHALL NOT become visible to anyone.
+When the owner of a shared album leaves, the album SHALL keep its audience and have no owner. It SHALL keep only the photos whose files are in the leaver's home. Nobody SHALL add a person or a photo to it. An unshared album SHALL NOT become visible to anyone.
 
 #### Scenario: The audience keeps looking
 
@@ -177,7 +177,7 @@ Pending open decision 2. When the owner of a shared album leaves, the album SHAL
 
 ### Requirement: A household owner can end a left-behind album
 
-Pending open decision 2. A household owner SHALL list left-behind albums with the title, who left and how many people see each, without any photo or cover, and SHALL delete one. No one else SHALL list or delete them.
+A household owner SHALL list left-behind albums with the title, who left and how many people see each, without any photo or cover, and SHALL delete one. No one else SHALL list or delete them.
 
 #### Scenario: The list
 
@@ -201,7 +201,7 @@ Pending open decision 2. A household owner SHALL list left-behind albums with th
 
 ### Requirement: A returning owner gets the album back
 
-Pending open decision 2. When the person who left joins the household again, their left-behind and unshared albums SHALL be theirs as before, and the pass-on rule SHALL apply to their photos again. When their account is deleted, the albums SHALL be deleted.
+When the person who left joins the household again, their left-behind and unshared albums SHALL be theirs as before, and the pass-on rule SHALL apply to their photos again. When their account is deleted, the albums SHALL be deleted.
 
 #### Scenario: Back again
 

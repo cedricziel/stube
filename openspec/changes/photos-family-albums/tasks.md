@@ -1,12 +1,12 @@
 # Tasks
 
-One group, one PR, in this order. Sharing is switched on only by group 5. Groups 2 and 4 wait for the open decisions in the design.
+One group, one PR. Land them in the order 1, 3, 4, 2, 5, 7, 6: sharing from the phone comes before the web. Sharing is switched on only by group 5, after an owner who leaves is handled (group 2).
 
 ## 1. Core: share events
 
-- [ ] 1.1 Publish `dev.stube.core.share.created|updated|deleted` in the service transaction and declare the event types (`authorization` task 13.1, share part); prove with `events::tests::share_created_event_commits_with_share`, `denied_share_emits_nothing` and `role_change_emits_share_updated`.
+- [x] 1.1 Publish `dev.stube.core.share.created|updated|deleted` in the service transaction and declare the event types (`authorization` task 13.1, share part); prove with `events::tests::share_created_event_commits_with_share`, `denied_share_emits_nothing` and `role_change_emits_share_updated`.
 
-## 2. Core and Photos: an owner who leaves (waits for the open decisions)
+## 2. Core and Photos: an owner who leaves
 
 - [ ] 2.1 Publish `dev.stube.core.membership.updated|removed` (`identity` task 27.1, membership part); prove with `tests/events.rs::account_deletion_emits_removed_per_household` and `rolled_back_removal_emits_nothing`.
 - [ ] 2.2 Show the rejoin bug (issue #1447) with `rejoined_member_gets_home_and_albums_back`, and fix it.
@@ -17,7 +17,7 @@ One group, one PR, in this order. Sharing is switched on only by group 5. Groups
 
 - [ ] 3.1 Write and remove `in_album` tuples by the pass-on rule, for the listed copy and the paired clip, with `photos.curation-check`; declare `curate` as `source->edit` only; prove with `curation::tests::view_only_photo_gets_no_grant`, `manager_with_view_only_gets_no_grant`, `revoked_right_withdraws_the_photo`, `expired_right_is_withdrawn_by_the_sweep` and `identical_copy_takes_over_a_deleted_one`.
 
-## 4. Photos: viewer reads (waits for the open decisions)
+## 4. Photos: viewer reads
 
 - [ ] 4.1 `filter=shared`, album read and item list for viewers over REST and MCP; prove with `albums::tests::viewer_sees_passed_on_photos_only`, `member_without_share_gets_not_found`, `rest_and_mcp_agree` and `own_copy_changes_nothing`.
 - [ ] 4.2 The owner's count of photos not shown to others; prove with `albums::tests::owner_learns_how_many_others_do_not_see`.
