@@ -73,6 +73,10 @@ class BackupRunService : Service() {
 
         // Only allowed while the app is in front; false when Android refuses.
         fun start(context: Context): Boolean {
+            val before = foreground
+            // A service still up from the last run says nothing about this start: stop() may
+            // not stop the service until this start's own onStartCommand has run.
+            foreground = false
             wanted = true
             done = 0
             total = null
@@ -81,6 +85,7 @@ class BackupRunService : Service() {
                 true
             } catch (refused: RuntimeException) {
                 wanted = false
+                if (before) context.stopService(Intent(context, BackupRunService::class.java))
                 false
             }
         }
@@ -117,7 +122,7 @@ class BackupRunService : Service() {
             return Notification.Builder(context, CHANNEL)
                 .setSmallIcon(android.R.drawable.stat_sys_upload)
                 .setContentTitle("Backing up your photos")
-                .setContentText(count?.let { "$done of $it" })
+                .setContentText(count?.let { "$done of $it" } ?: "$done done so far")
                 .setProgress(count ?: 0, done, count == null)
                 .setContentIntent(open)
                 .setOngoing(true)

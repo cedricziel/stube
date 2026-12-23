@@ -14,6 +14,7 @@ import 'support/backup_world.dart';
 
 final class _Keeper implements RunKeeper {
   var answer = true;
+  Completer<bool>? later;
   var holds = 0;
   var releases = 0;
   final shown = <(int, int?)>[];
@@ -22,7 +23,7 @@ final class _Keeper implements RunKeeper {
   @override
   Future<bool> hold() async {
     holds++;
-    return answer;
+    return later?.future ?? answer;
   }
 
   @override
@@ -94,6 +95,27 @@ void main() {
     final (backup, read) = await running(tester);
 
     expect(backup.keptAlive, isFalse);
+    await finish(tester, read);
+  });
+
+  testWidgets('a hold refused only after the app was left ends the run', (
+    tester,
+  ) async {
+    keeper.later = Completer<bool>();
+    final (backup, read) = await running(tester);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    keeper.later!.complete(false);
+    await tester.pump();
+    read.complete();
+    await settleOrFail(
+      tester,
+      done: () => !backup.busy,
+      what: 'the run to end',
+    );
+
+    expect(backup.stopCount, 1);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await finish(tester, read);
   });
 

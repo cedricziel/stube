@@ -206,7 +206,8 @@ base class PhotosBackup {
     _shown = null;
     unawaited(
       _keeper.hold().then((held) {
-        if (!held) _kept = false;
+        // The person may have left while the phone was asked.
+        if (!held && _holding) _lost();
       }),
     );
   }

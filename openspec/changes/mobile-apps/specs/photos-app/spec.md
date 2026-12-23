@@ -73,6 +73,13 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 - **AND** when the phone takes its hold back while Photos is out of sight, the run stops and is not restarted by itself
 - **AND** before a run, the Backup screen says that leaving Photos does not stop it
 
+#### Scenario: A run that was swiped away does not block the next one
+
+- **GIVEN** a run that ended because Photos was swiped away, while the phone kept the app's process
+- **WHEN** the person opens Photos again and presses "Back up now"
+- **THEN** the run starts, and a lock that a live part of the app may still hold is never removed
+
+
 #### Scenario: Not enough room on the phone
 
 - **WHEN** the phone has too little free space for the next item, or cannot tell how much it has
