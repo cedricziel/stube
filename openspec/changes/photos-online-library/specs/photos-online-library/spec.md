@@ -113,8 +113,19 @@ The Library SHALL distinguish a disabled Photos module, denied access, an empty 
 
 #### Scenario: Retry a transient failure
 
-- **WHEN** a bucket or thumbnail request returns `429 urn:stube:problem:rate-limited` or `503 urn:stube:problem:unavailable`, or fails with a transient transport error
+- **WHEN** a bucket request returns `429 urn:stube:problem:rate-limited`, a bucket or thumbnail request returns `503 urn:stube:problem:unavailable`, or either fails with a transient transport error
 - **THEN** the Library shows a retry action, respects `Retry-After` when supplied, and retries only the failed request without duplicating already visible items
+
+#### Scenario: Rate-limited thumbnails reload themselves
+
+- **WHEN** a thumbnail request returns `429 urn:stube:problem:rate-limited` with a `Retry-After` of one minute or less
+- **THEN** the tile keeps its placeholder, the Library sends no thumbnail request until the latest `Retry-After` has passed, and it then requests the thumbnails still on screen without the person doing anything
+- **AND** a thumbnail refused five times in a row, or refused without `Retry-After` or with a longer one, offers retry instead
+
+#### Scenario: Scrolled-past thumbnails are not requested
+
+- **WHEN** a tile leaves the screen before its thumbnail request was sent, including while requests wait for `Retry-After`
+- **THEN** the Library drops that request and asks again only if the tile returns to the screen
 
 #### Scenario: Thumbnail derivative is unavailable
 
@@ -133,7 +144,7 @@ The Library SHALL distinguish a disabled Photos module, denied access, an empty 
 
 #### Scenario: A transient server error can be retried
 
-- **WHEN** a request returns `429 urn:stube:problem:rate-limited` or `503 urn:stube:problem:unavailable`
+- **WHEN** a bucket request returns `429 urn:stube:problem:rate-limited`, or a bucket or thumbnail request returns `503 urn:stube:problem:unavailable`
 - **THEN** the app shows retry for the failed request and respects `Retry-After` when supplied
 
 ### Requirement: Library revalidates online with session generations
