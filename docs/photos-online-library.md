@@ -14,7 +14,7 @@ All sample content in this guide is synthetic. The pictures are generated colour
 
 ## Browse by month and day
 
-Library is the first tab when you open Photos. The bar at the top says **Library** and keeps your Account avatar at the trailing edge. The newest month is at the top, with its name and, under it, how many photos and videos the month shows, for example **7 items** (**1 item** for a single one). The number counts the photos and videos in that month's grid, including the ones you have not scrolled to yet. If the server refuses a photo's thumbnail, that tile is dropped when it loads and the number goes down, so it can drop as you scroll. It also drops when a photo is removed from the grid. On a short screen the count sits on the same line as the month name instead of under it. Photos sit under short day headings written for your device's language, such as **Sun, Jul 5**. A screen reader reads the full date, such as Sunday, July 5, 2026, once for each day.
+Library is the first tab when you open Photos. The bar at the top says **Library** and keeps your Account avatar at the trailing edge. The newest month is at the top, with its name and, under it, how many photos and videos the month shows, for example **7 items** (**1 item** for a single one). The number counts the photos and videos in that month's grid, including the ones you have not scrolled to yet. If the server refuses a photo's thumbnail, that tile is dropped when it loads and the number goes down, so it can drop as you scroll. It also drops when a photo is removed from the grid. On a short screen the count sits on the same line as the month name instead of under it. Once the month name has scrolled out of view, the bar at the top shows it, under **Library** in the Photos app and beside **Albums** in Hub. A screen reader says the month's name when another month opens. Photos sit under short day headings written for your device's language, such as **Sun, Jul 5**. A screen reader reads the full date, such as Sunday, July 5, 2026, once for each day.
 
 A tile can carry small marks on a contrasting background, so they read on any picture:
 
@@ -39,7 +39,7 @@ On a 320 dp wide, short screen the grid has two columns. Scroll to bring the las
 
 ![The Library on a 320 dp wide, short screen, with Select beside the item count and two columns of synthetic photos above the navigation bar, with a heart and motion badge on the top right photo](images/photos-online-library/library-320-short.png)
 
-To see older photos, scroll past the end of the loaded month or tap **Older**. To go back, scroll up past the top of the month or tap **Newer**; the newer month opens at its end, so you continue where you came from. The Library keeps only the months nearest to you in memory, but every month stays reachable.
+To see older photos, pull a little further once you reach the end of the loaded month, or tap **Older**. To go back, pull down at the top of the month or tap **Newer**. A light nudge at either end does nothing, and one pull opens one month; the newer month opens at its end, so you continue where you came from. In the Photos app, tap the **Library** tab to jump to the top of the month, and tap it again to open the newest month. The Library keeps only the months nearest to you in memory, but every month stays reachable.
 
 ## Open one photo
 
