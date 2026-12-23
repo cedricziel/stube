@@ -252,8 +252,8 @@ final class FilesTarget implements BackupLinker {
 
   DeviceFolderResult _folderAnswerTo(StubeProblem problem) {
     switch (_answerTo(problem)) {
-      case LinkLater(:final wait):
-        return DeviceFolderLater(wait: wait);
+      case LinkLater(:final wait, :final unreachable):
+        return DeviceFolderLater(wait: wait, unreachable: unreachable);
       case LinkPaused(:final reason):
         return DeviceFolderBlocked(reason);
       case _:
@@ -513,6 +513,13 @@ final class FilesTarget implements BackupLinker {
       return const LinkPaused('sign-in-required');
     }
     if (problem.status == 403) return const LinkPaused('files-access-denied');
+    if (isServerAway(
+      status: problem.status,
+      problemType: problem.type,
+      retryAfter: problem.retryAfter,
+    )) {
+      return const LinkLater(unreachable: true);
+    }
     final scope = problem.extensions['scope'];
     final outcome = classifyUploadFailure(
       UploadServerFailure(

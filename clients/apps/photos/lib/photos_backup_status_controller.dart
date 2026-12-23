@@ -83,7 +83,8 @@ class PhotosBackupStatusController {
   ///
   /// A report recomposes what is already held at once. The lists and counts of what is not backed
   /// up are the ledger's, so while items move it is read again, at most every [readEvery] however
-  /// many reports come, and the last report of a run reads it once more. A
+  /// many reports come; it is read once as a run begins to wait, and once more for the last
+  /// report of a run. A
   /// report from an older run than the newest one seen, one after the last report of its run,
   /// and anything after [dispose] is dropped.
   RunObserver get runObserver => _onReport;
@@ -103,6 +104,8 @@ class PhotosBackupStatusController {
             (report.runId == current.runId && current.isFinal))) {
       return;
     }
+    final beginsToWait =
+        _waits(report) && (current == null || !_waits(current));
     _run = report;
     if (!report.isFinal) {
       final moved = _movedBy(report);
@@ -119,7 +122,11 @@ class PhotosBackupStatusController {
       _firstReadAfterRun = _reads + 1;
     }
     _publish();
-    if (report.isFinal) unawaited(refresh());
+    if (report.isFinal) {
+      unawaited(refresh());
+    } else if (beginsToWait) {
+      unawaited(_read(keepOnFailure: true));
+    }
   }
 
   static (int, int, int, int, int) _movedBy(RunProgress report) => (
@@ -151,6 +158,18 @@ class PhotosBackupStatusController {
     // Something moved during the read: once more.
     _liveRead = _moved == before ? null : Timer(_readPause, _readLive);
   }
+
+  // Every item that is left waits for the server and the library is read: nothing is being
+  // done until a wait ends.
+  static bool _asleep(RunProgress run) =>
+      run.itemsTotal != null &&
+      run.itemsActive == 0 &&
+      run.itemsWaiting > 0 &&
+      run.itemsFound - run.itemsDone - run.itemsSkipped - run.itemsFailed ==
+          run.itemsWaiting;
+
+  static bool _waits(RunProgress run) =>
+      !run.isFinal && (run.holding != null || _asleep(run));
 
   /// Reads the ledger again. A read that ends after [dispose], after a newer read was shown, or
   /// that began before the last run ended, is dropped.
@@ -287,16 +306,12 @@ class PhotosBackupStatusController {
   }
 
   PhotosBackupStatus _live(RunProgress run, PhotosBackupStatus base) {
-    final left =
-        run.itemsFound - run.itemsDone - run.itemsSkipped - run.itemsFailed;
     final progress = PhotosBackupProgress(
       doneItems: run.itemsDone,
       totalItems: run.itemsTotal,
       doneBytes: run.bytesDone,
       totalBytes: run.bytesTotal,
     );
-    // Every item that is left waits for the server and the library is read: nothing is being
-    // done until a wait ends.
     final held = run.holding;
     if (held != null) {
       return base.withRun(
@@ -305,12 +320,7 @@ class PhotosBackupStatusController {
         hold: PhotosBackupHold.fromCode(held) ?? PhotosBackupHold.offline,
       );
     }
-    final sleeping =
-        run.itemsTotal != null &&
-        run.itemsActive == 0 &&
-        run.itemsWaiting > 0 &&
-        left == run.itemsWaiting;
-    if (sleeping) {
+    if (_asleep(run)) {
       return base.withRun(
         phase: PhotosBackupPhase.waiting,
         progress: progress,

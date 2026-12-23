@@ -1,4 +1,4 @@
-.PHONY: check fmt lint test rust-check machete dart-check check-dart-visuals deny architecture spec-check semver web web-browsers web-check tokens tokens-check tokens-import deploy-check postgres-compatibility-check openapi api-client api-check
+.PHONY: check fmt lint test rust-check machete dart-check dart-check-packages dart-check-general dart-check-photos check-dart-visuals deny architecture spec-check semver web web-browsers web-check tokens tokens-check tokens-import deploy-check postgres-compatibility-check openapi api-client api-check
 
 check: rust-check deny architecture dart-check check-dart-visuals spec-check semver web-check tokens-check deploy-check api-check
 
@@ -34,7 +34,9 @@ deny:
 
 # The client workspace holds Flutter members, so it resolves with `flutter pub get` and is
 # analysed by `flutter analyze`; pure-Dart packages keep `dart test`.
-dart-check:
+dart-check: dart-check-packages dart-check-general dart-check-photos
+
+dart-check-packages:
 	cd clients && flutter pub get
 	cd clients && dart format --set-exit-if-changed .
 	cd clients && flutter analyze --fatal-infos
@@ -45,8 +47,17 @@ dart-check:
 	cd clients/packages/stube_ui && flutter test
 	cd clients/packages/stube_module && flutter test
 	cd clients/packages/stube_photos && flutter test
-	cd clients/apps/photos && flutter test
+
+dart-check-general:
 	cd clients/apps/general && flutter test
+
+# CI runs the photos suite in parts: PART=1 PARTS=4 runs every fourth test file, starting with the
+# first. The default is all of them.
+PART ?= 1
+PARTS ?= 1
+dart-check-photos:
+	cd clients/apps/photos && files=$$(find test -name '*_test.dart' | LC_ALL=C sort \
+	  | awk 'NR % $(PARTS) == $(PART) % $(PARTS)') && test -n "$$files" && flutter test $$files
 
 # Colours, text sizes and insets come from the tokens (mobile-apps design D6).
 check-dart-visuals:
