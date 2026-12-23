@@ -1,0 +1,124 @@
+import 'dart:io';
+
+import 'package:photo_manager/photo_manager.dart';
+
+import 'library_identity.dart';
+import 'library_source.dart';
+import 'media_store_content.dart';
+
+/// The calls the backup makes of PhotoKit through `photo_manager`. The plugin refuses them on
+/// anything but an Apple device, so tests stand in here.
+class PhotoKit {
+  /// The plugin's own calls.
+  const PhotoKit();
+
+  /// Whether the asset has an edit.
+  Future<bool> isEdited(AssetEntity entity) =>
+      DarwinAsset(entity).hasAdjustments;
+
+  /// The untouched photo or video, written to a temporary file.
+  Future<File?> originalFile(AssetEntity entity) =>
+      DarwinAsset(entity).getBaseFile();
+
+  /// `originFile`: the rendered edit when there is one, else the resource itself; the Live
+  /// Photo's video when [pairedVideo].
+  Future<File?> currentFile(
+    AssetEntity entity, {
+    required bool pairedVideo,
+  }) async {
+    final path = await PhotoManagerPlugin().getFullFile(
+      entity.id,
+      isOrigin: true,
+      subtype: pairedVideo ? entity.subtype : 0,
+    );
+    return path == null ? null : File(path);
+  }
+
+  /// The file name of what [currentFile] stands for. It downloads nothing.
+  Future<String> currentName(AssetEntity entity, {required bool pairedVideo}) =>
+      PhotoManagerPlugin().getTitleAsync(
+        entity,
+        isOrigin: false,
+        subtype: pairedVideo ? entity.subtype : 0,
+      );
+
+  /// Deletes every temporary file the plugin wrote.
+  Future<void> clearExports() => PhotoManager.clearFileCache();
+}
+
+/// Reads a backup resource's bytes on an iPhone through `photo_manager`, which writes them to
+/// a temporary file of its own first. That file is deleted when the stream ends, however it
+/// ends; the library is never written.
+///
+/// * An unedited item is its original resource, byte for byte.
+/// * An edited item is its current rendition (mobile-apps D6, step 1). When the plugin cannot
+///   write that and hands out another file instead, the item waits.
+/// * The plugin always lets PhotoKit download an iCloud original and cannot cancel a download,
+///   so the caller checks the network rule before it opens.
+final class PhotoKitContent implements LibraryContent {
+  /// Content read through [kit].
+  PhotoKitContent({this.kit = const PhotoKit()});
+
+  /// The plugin's calls.
+  final PhotoKit kit;
+
+  var _swept = false;
+
+  @override
+  Stream<List<int>> open(String localId, String resource) async* {
+    final file = await _export(localId, resource);
+    try {
+      yield* file.openRead();
+    } finally {
+      await _discard(file);
+    }
+  }
+
+  Future<File> _export(String localId, String resource) async {
+    final paired = switch (resource) {
+      'photo' || 'video' => false,
+      'paired_video' => true,
+      _ => throw const LibraryOpenUnsupported(),
+    };
+    final entity = await AssetEntity.fromId(localId);
+    if (entity == null) {
+      throw const LibraryIdentityNotCurrent(IdentityCurrency.stale);
+    }
+    File? file;
+    try {
+      // What an export cut off by the end of the app left behind would be served as whole.
+      if (!_swept) {
+        await kit.clearExports();
+        _swept = true;
+      }
+      final edited = await kit.isEdited(entity);
+      file = paired || edited
+          ? await kit.currentFile(entity, pairedVideo: paired)
+          : await kit.originalFile(entity);
+      if (file != null &&
+          (!edited ||
+              file.path.endsWith(
+                '_${await kit.currentName(entity, pairedVideo: paired)}',
+              ))) {
+        return file;
+      }
+    } on Object {
+      // Whatever failed, the item is retried by a later run.
+    }
+    if (file != null) await _discard(file);
+    // A failed export can leave a partial file behind, under a path the plugin would reuse.
+    await kit.clearExports();
+    throw const LibraryOriginalUnavailable();
+  }
+
+  // Only ever a file in the app's own temporary folder.
+  Future<void> _discard(File file) async {
+    try {
+      final path = await file.resolveSymbolicLinks();
+      final temporary = await Directory.systemTemp.resolveSymbolicLinks();
+      if (path.startsWith('$temporary/')) await file.delete();
+    } on FileSystemException {
+      // Already gone; the plugin's folder is emptied again before the next run reads.
+    }
+  }
+}

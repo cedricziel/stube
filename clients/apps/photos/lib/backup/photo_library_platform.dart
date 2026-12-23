@@ -31,6 +31,7 @@ final class PlatformAsset {
     required this.modifiedAt,
     this.createdAt,
     this.isLivePhoto = false,
+    this.renditionName,
   });
 
   /// The platform's asset id (Android MediaStore `_id`, iOS
@@ -51,6 +52,9 @@ final class PlatformAsset {
 
   /// Whether the asset is a Live Photo (iOS only; Android is always false).
   final bool isLivePhoto;
+
+  /// The file name of the current rendition of an edited asset (iOS only).
+  final String? renditionName;
 }
 
 /// The two things the backup reads from the operating system's photo library.
