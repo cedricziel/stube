@@ -28,6 +28,8 @@ final class NativeReconciled {
 /// Brings the chunks the system holds in line with what the person wants now, before a scheduled
 /// run hands over any more:
 ///
+/// * chunk files nobody owns any more (the app was killed before it handed them over) are
+///   deleted;
 /// * with automatic backup off, every task stops and everything is dropped;
 /// * the chunk of an item that is no longer in the ledger is stopped and dropped (a second copy of a
 ///   photo nobody asks to back up);
@@ -56,6 +58,9 @@ final class NativeReconcile {
   }) async {
     var moved = 0, dropped = 0, stillRunning = 0;
     try {
+      // Chunk files a killed app wrote and never handed over are deleted first (only the old ones:
+      // a file that is just being written stays).
+      await uploads.sweep();
       if (!automatic) {
         await uploads.stopAll(accountKey, drop: true);
         return const NativeReconciled();

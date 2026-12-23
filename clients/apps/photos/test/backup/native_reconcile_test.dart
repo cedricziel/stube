@@ -231,6 +231,16 @@ void main() {
     ], reason: 'the one that ran was stopped first');
   });
 
+  test(
+    'orphaned_chunk_files_are_swept_first_whatever_the_switch_says',
+    () async {
+      await reconcile();
+      await reconcile(automatic: false);
+
+      expect(uploads.swept, 2);
+    },
+  );
+
   test('a_channel_that_fails_ends_the_reconcile_and_throws_nothing', () async {
     await chunkOf(photo, NativeTransferPolicy.mobileData);
     uploads.failing['list'] = StateError('no channel');

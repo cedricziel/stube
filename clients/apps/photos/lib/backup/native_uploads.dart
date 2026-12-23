@@ -1,6 +1,17 @@
 import 'package:flutter/services.dart';
 
+import 'account_scope.dart';
 import 'backup_policy.dart';
+
+/// The most bytes of chunk files an account has in the system's hands, across all its sessions
+/// (`BackgroundUploadService`'s limit): the room a scheduled run must keep free besides what it
+/// stages, because every chunk is a second copy written to the same volume.
+const nativeChunkReserveBytes = 256 << 20;
+
+/// The key the system's sessions know [scope] by: the server's origin and the account's id. The
+/// platform turns it into a file-safe name and never logs it.
+String nativeAccountKey(AccountScope scope) =>
+    '${scope.server}|${scope.account}';
 
 /// Which networks a chunk handed to the system may use (the flags of an `URLSessionConfiguration`).
 /// A policy is fixed when the system's session is made, so each distinct policy is a session of its

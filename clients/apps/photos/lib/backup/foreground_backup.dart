@@ -139,6 +139,7 @@ final class ForegroundBackup {
     required this.httpClient,
     required this.uploadClient,
     this.stagingSpace = const MethodChannelStagingSpaceBridge(),
+    this.chunkReserveBytes = 0,
     this.clock,
     this.sleep,
     this.makeDirectory = _createRecursively,
@@ -208,6 +209,11 @@ final class ForegroundBackup {
 
   /// The free space of the staging folder's volume.
   final StagingSpaceBridge stagingSpace;
+
+  /// Room kept back for the chunk copies the system's sessions are handed ([nativeChunkReserveBytes]
+  /// for a run that hands chunks over): one reserve for all of the account's sessions, because the
+  /// platform limits the account, not a session.
+  final int chunkReserveBytes;
 
   /// A clock for the run, for tests.
   final DateTime Function()? clock;
@@ -321,7 +327,11 @@ final class ForegroundBackup {
       since: since(),
       conditions: conditions,
       lockFile: backupLockFile(durable),
-      freeBytes: freeBytesOf(_staging, bridge: stagingSpace),
+      freeBytes: freeBytesOf(
+        _staging,
+        bridge: stagingSpace,
+        reserve: chunkReserveBytes,
+      ),
       observer: observer,
       lockSteps: lockSteps,
       clock: clock,

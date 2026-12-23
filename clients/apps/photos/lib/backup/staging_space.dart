@@ -47,9 +47,14 @@ final class MethodChannelStagingSpaceBridge implements StagingSpaceBridge {
 
 /// The `freeBytes` callback of `stageResource` and `stageBackup`, answering for the volume
 /// that holds [directory]. It asks again on every call, so the figure is never older than the
-/// probe that needs it.
+/// probe that needs it. [reserve] bytes are kept back from the answer (never below zero): room that
+/// another writer on the same volume will need, such as the copies the system's background sessions
+/// are handed.
 Future<int> Function() freeBytesOf(
   Directory directory, {
   StagingSpaceBridge bridge = const MethodChannelStagingSpaceBridge(),
-}) =>
-    () => bridge.freeBytes(directory.path);
+  int reserve = 0,
+}) => () async {
+  final free = await bridge.freeBytes(directory.path);
+  return free > reserve ? free - reserve : 0;
+};
