@@ -1243,10 +1243,7 @@ final class ForegroundImport {
       rows.where((r) => settledStates.contains(r.state)).length,
     );
     run.leftOut = max(run.leftOut, rows.where(isLeftOut).length);
-    final open = rows.where((r) => !settledStates.contains(r.state)).toList();
-    run.onlyFilesWait =
-        open.isNotEmpty &&
-        open.every((r) => ImportReasons.canDiscard(r.state, r.reason));
+    run.onlyFilesWait = _onlyFilesWait(rows);
     run.bytesTotal = rows.fold(0, (a, r) => a + r.size);
     for (final r in rows.where(_isUp)) {
       _raise(run, r.id, r.size);
