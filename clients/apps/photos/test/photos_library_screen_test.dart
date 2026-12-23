@@ -1043,6 +1043,165 @@ void main() {
     },
   );
 
+  group('photos_library_screen_newer', () {
+    const older = ValueKey('photos-library-older-action');
+    const newer = ValueKey('photos-library-newer-action');
+    String assetId(int index) =>
+        'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-${index.toRadixString(16).padLeft(12, '0')}';
+    final bodies = {
+      '2026-07': List.generate(60, assetId),
+      '2026-06': List.generate(60, (index) => assetId(index + 100)),
+      '2026-04': List.generate(60, (index) => assetId(index + 300)),
+    };
+    late PhotosLibraryMonthLoader months;
+
+    Future<void> settle(WidgetTester tester) async {
+      for (var i = 0; i < 30; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    var refreshes = 0;
+
+    Finder grid() => find
+        .descendant(
+          of: find.byType(PhotosLibraryMonthGrid),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    ScrollPosition position(WidgetTester tester) =>
+        tester.state<ScrollableState>(grid()).position;
+
+    Future<void> mount(
+      WidgetTester tester, {
+      List<String> keys = const ['2026-07', '2026-06'],
+      Future<PhotosTimelineBucketContents> Function(String key)? read,
+    }) async {
+      final activeSession = await session(tester);
+      await tester.pumpWidget(
+        app(
+          PhotosLibraryScreen(
+            session: activeSession,
+            createLoader: (_) => months = PhotosLibraryMonthLoader(
+              readBuckets: () async => buckets(keys),
+              readMonth: read ?? (key) async => month(bodies[key]!, key),
+              isSessionCurrent: () => true,
+              refreshGeneration: () => refreshes,
+            ),
+            onRefreshStarted: () => refreshes++,
+            isSessionActive: (_) => true,
+            createThumbnailLoader: (active, onReauthenticationRequired) =>
+                thumbnailLoader(
+                  active,
+                  (_) async => http.Response.bytes(
+                    _pngWide(1),
+                    200,
+                    headers: {'content-type': 'image/png'},
+                  ),
+                  onReauthenticationRequired: onReauthenticationRequired,
+                ),
+          ),
+        ),
+      );
+      await settle(tester);
+    }
+
+    Future<void> openOlder(WidgetTester tester) async {
+      final at = position(tester);
+      at.jumpTo(at.maxScrollExtent);
+      await settle(tester);
+      await tester.ensureVisible(find.byKey(older));
+      await tester.tap(find.byKey(older));
+      await settle(tester);
+    }
+
+    void expectEndOf(WidgetTester tester, String key) {
+      expect(months.activeMonthKey, key);
+      expect(position(tester).extentAfter, 0);
+      final shown = tester
+          .widgetList<StubeMediaTile>(find.byType(StubeMediaTile))
+          .map((tile) => tile.item.id);
+      expect(shown, contains(bodies[key]!.last));
+      expect(shown, isNot(contains(bodies[key]!.first)));
+    }
+
+    testWidgets('scrolling_up_past_the_top_opens_it_at_its_end', (
+      tester,
+    ) async {
+      await mount(tester);
+      expect(find.byKey(newer), findsNothing);
+      await openOlder(tester);
+      expect(months.activeMonthKey, '2026-06');
+      expect(find.byKey(newer).hitTestable(), findsOneWidget);
+
+      await tester.drag(grid(), const Offset(0, 120));
+      await settle(tester);
+      expectEndOf(tester, '2026-07');
+
+      // From there, scrolling on goes up through the month and stays in it.
+      position(tester).jumpTo(200);
+      await tester.pump();
+      await tester.drag(grid(), const Offset(0, 400));
+      await settle(tester);
+      expect(months.activeMonthKey, '2026-07');
+      expect(position(tester).pixels, 0);
+      expect(find.byKey(newer), findsNothing);
+    });
+
+    testWidgets('its_button_opens_it_at_its_end_and_loads_it_when_needed', (
+      tester,
+    ) async {
+      await mount(tester);
+      await openOlder(tester);
+      // A refresh keeps only the open month.
+      await months.loadLatest();
+      await settle(tester);
+      await tester.tap(find.byKey(newer));
+      await settle(tester);
+      expectEndOf(tester, '2026-07');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a_pull_refreshes_only_in_the_newest_month', (tester) async {
+      await mount(tester);
+      final before = refreshes;
+      await tester.drag(grid(), const Offset(0, 300));
+      await settle(tester);
+      expect(refreshes, before + 1);
+
+      await openOlder(tester);
+      await tester.drag(grid(), const Offset(0, 300));
+      await settle(tester);
+      expect(refreshes, before + 1);
+      expect(months.activeMonthKey, '2026-07');
+    });
+
+    testWidgets('it_leaves_a_failed_older_month_behind', (tester) async {
+      await mount(
+        tester,
+        keys: ['2026-07', '2026-06', '2026-04'],
+        read: (key) async => key == '2026-04'
+            ? throw const StubeProblem(
+                type: 'urn:stube:problem:unavailable',
+                title: 'Unavailable',
+                status: 503,
+              )
+            : month(bodies[key]!, key),
+      );
+      await openOlder(tester);
+      await openOlder(tester);
+      expect(months.activeMonthKey, '2026-06');
+      expect(find.text('Retry'), findsOneWidget);
+
+      position(tester).jumpTo(0);
+      await tester.pump();
+      await tester.tap(find.byKey(newer));
+      await settle(tester);
+      expectEndOf(tester, '2026-07');
+      expect(find.text('Retry'), findsNothing);
+    });
+  });
+
   testWidgets(
     'photos_library_screen_denial_preserves_decoded_visible_neighbor_after_rebuild',
     (tester) async {

@@ -1584,6 +1584,52 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     }
   }
 
+  /// Opens the month after [sourceKey] at its end, where scrolling up from
+  /// [sourceKey] leads. The loader usually still holds that month.
+  Future<void> _loadNewerMonth(
+    PhotosLibraryMonthLoader loader,
+    AccountSession session,
+    int generation,
+    String sourceKey,
+  ) async {
+    if (!_isCurrentSession()) {
+      _clearForSessionLoss();
+      return;
+    }
+    if (!_ownsOlderCallback(loader, session, generation, sourceKey)) return;
+    final keys = loader.monthKeys;
+    final index = keys.indexOf(sourceKey);
+    if (index <= 0) return;
+    final newer = keys[index - 1];
+    if (_retryIsBlocked && !loader.loadedMonths.containsKey(newer)) return;
+    _abandonOlderMonth();
+    _selectMonth(newer);
+    _tileReturn.place = PhotosLibraryPlace.end(
+      bucketKey: newer,
+      scrollIdentity: _monthScrollIdentity,
+    );
+    await loader.activateMonth(newer);
+  }
+
+  /// Drops a pending or failed step to an older month, because the person went
+  /// the other way.
+  void _abandonOlderMonth() {
+    _olderAdvanceToken = null;
+    _emptyTraversal = null;
+    _pendingIndexContinuation = null;
+    _autoSkipEmptyMonthGeneration = null;
+    if (_retryMonth == null) return;
+    _clearDeferredRetryIntent();
+    setState(() {
+      _status = null;
+      _retryMonth = null;
+      _retryMonthSourceKey = null;
+      _handledError = null;
+      _handledRequest = null;
+      _handledMonth = null;
+    });
+  }
+
   bool _ownsOlderCallback(
     PhotosLibraryMonthLoader loader,
     AccountSession session,
@@ -2331,10 +2377,13 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     required bool olderAvailable,
     required bool serverWasEmpty,
     required VoidCallback? loadOlder,
+    required VoidCallback? loadNewer,
   }) => _scrollableStatus(
     Column(
       mainAxisSize: MainAxisSize.min,
       children: [
+        if (loadNewer != null)
+          TextButton(onPressed: loadNewer, child: const Text('Newer')),
         StubeEmptyState(
           title: serverWasEmpty
               ? 'No photos in this month'
@@ -2370,6 +2419,9 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     final loadOlder = active == null
         ? null
         : () => unawaited(_loadOlderMonth(loader, session, generation, active));
+    final loadNewer = active == null || activeIndex <= 0
+        ? null
+        : () => unawaited(_loadNewerMonth(loader, session, generation, active));
     // The scope wraps the month body only; the status, Retry and the
     // reauthentication notice stay outside it, so they can always take focus.
     _monthBodyShown = false;
@@ -2382,6 +2434,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
           active!,
           items!,
           loadOlder!,
+          loadNewer,
           loader,
           generation,
           accepted,
@@ -2411,6 +2464,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
                     olderAvailable: olderAvailable,
                     serverWasEmpty: loader.isServerEmptyMonth(active),
                     loadOlder: loadOlder,
+                    loadNewer: loadNewer,
                   )
                 : body(),
           ),
@@ -2450,6 +2504,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
                 olderAvailable: olderAvailable,
                 serverWasEmpty: loader.isServerEmptyMonth(active),
                 loadOlder: loadOlder,
+                loadNewer: loadNewer,
               )
             : body();
       } else {
@@ -2459,6 +2514,12 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       }
     }
     final library = RefreshIndicator(
+      // Pulling at the top of an older month opens the newer one instead.
+      notificationPredicate: (notification) =>
+          defaultScrollNotificationPredicate(notification) &&
+          (loadNewer == null ||
+              widget.renderMonth != null ||
+              notification.metrics.maxScrollExtent <= 0),
       onRefresh: () => _loadLatest(
         resetMissingMonthRetries: true,
         preserveDeferredRetryIntent: true,
@@ -2561,6 +2622,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     String key,
     List<PhotosTimelineBucketItem> items,
     VoidCallback loadOlder,
+    VoidCallback? loadNewer,
     PhotosLibraryMonthLoader owner,
     int generation,
     PhotosLibraryAcceptedMonth? accepted,
@@ -2594,6 +2656,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
               owner.monthKeys.indexOf(key) + 1 < owner.monthKeys.length
           ? loadOlder
           : null,
+      onLoadNewer: selected == null ? loadNewer : null,
       onOpen: widget.createPreviewClient == null
           ? null
           : toggle ??
