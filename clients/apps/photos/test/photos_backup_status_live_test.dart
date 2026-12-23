@@ -53,6 +53,7 @@ RunProgress _p({
   int bytes = 0,
   int? bytesTotal,
   String? stop,
+  String? holding,
 }) => RunProgress(
   runId: run,
   phase: phase,
@@ -67,6 +68,7 @@ RunProgress _p({
   bytesDone: bytes,
   bytesTotal: bytesTotal,
   stopReason: stop,
+  holding: holding,
 );
 
 RunProgress _end(int run, {String? stop, int done = 0, int total = 0}) => _p(
@@ -1039,8 +1041,27 @@ void main() {
       await until(tester, (s) => s.hold == PhotosBackupHold.waitingForWifi);
 
       expect((ended! as RunEnded).stopReason, 'waiting-for-wifi');
-      expect(find.text('Waiting for Wi-Fi'), findsOneWidget);
+      expect(
+        find.text('Waiting for Wi-Fi. Press “Back up now” to carry on.'),
+        findsOneWidget,
+      );
       expect(find.textContaining('up to date'), findsNothing);
+    });
+
+    testWidgets('a_run_sitting_out_a_lost_network_says_what_it_waits_for', (
+      tester,
+    ) async {
+      await tester.runAsync(controller.refresh);
+      await show(tester);
+
+      controller.runObserver(_p(found: 2, total: 2, holding: 'offline'));
+      await until(tester, (s) => s.hold == PhotosBackupHold.offline);
+      // The run goes on by itself, so nobody is asked to press anything.
+      expect(find.text('Waiting for a network connection'), findsOneWidget);
+
+      controller.runObserver(_p(found: 2, total: 2, done: 1, active: 1));
+      await until(tester, (s) => s.phase == PhotosBackupPhase.backingUp);
+      expect(find.text('Backing up 1 of 2'), findsOneWidget);
     });
 
     testWidgets('a_run_that_fails_ends_as_an_error_and_not_up_to_date', (

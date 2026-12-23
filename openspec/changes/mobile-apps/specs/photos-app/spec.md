@@ -103,6 +103,14 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 - **AND** an item already listed as waiting or failed is not counted again, the count never holds up the screen, and leaving the screen or starting a run ends it
 - **AND** while the phone has not been counted, or when it cannot be, it says only that everything was backed up at the last backup
 
+#### Scenario: A short network loss does not end a run the person started
+
+- **GIVEN** a run started with "Back up now" or by setup
+- **WHEN** the network is lost, or Wi-Fi where the policy needs it
+- **THEN** the screen says what the run waits for, nothing is read, sent or counted against an item, and the run goes on by itself when the network is back
+- **AND** after 10 minutes without it the run ends, and the screen says to press "Back up now" to carry on
+- **AND** a scheduled run ends at once, as before
+
 #### Scenario: A waiting item says why
 
 - **WHEN** an item waits because Android would hand it out without its location, or because the phone or iCloud did not hand out its bytes

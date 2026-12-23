@@ -325,7 +325,10 @@ class _Headline extends StatelessWidget {
                 message: hold.messageOn(defaultTargetPlatform),
               )
             : Text(
-                hold.messageOn(defaultTargetPlatform),
+                status.holdEnded
+                    ? '${hold.messageOn(defaultTargetPlatform)}. '
+                          'Press “Back up now” to carry on.'
+                    : hold.messageOn(defaultTargetPlatform),
                 style: style.titleMedium,
               ),
     };

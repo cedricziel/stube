@@ -50,6 +50,7 @@ final class RunProgress {
     required this.bytesDone,
     required this.bytesTotal,
     required this.stopReason,
+    this.holding,
   });
 
   /// The ledger's row of this run.
@@ -92,6 +93,9 @@ final class RunProgress {
   /// report, and `null` there when the run took everything.
   final String? stopReason;
 
+  /// What a run that is still going sits out before it goes on, as a stop reason would name it.
+  final String? holding;
+
   /// Whether the run is over; no report follows.
   bool get isFinal => phase == RunPhase.ended;
 
@@ -110,7 +114,8 @@ final class RunProgress {
       other.alreadyBackedUp == alreadyBackedUp &&
       other.bytesDone == bytesDone &&
       other.bytesTotal == bytesTotal &&
-      other.stopReason == stopReason;
+      other.stopReason == stopReason &&
+      other.holding == holding;
 
   @override
   int get hashCode => Object.hash(
@@ -127,6 +132,7 @@ final class RunProgress {
     bytesDone,
     bytesTotal,
     stopReason,
+    holding,
   );
 
   @override
