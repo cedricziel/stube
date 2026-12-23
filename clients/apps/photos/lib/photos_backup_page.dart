@@ -62,6 +62,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage> {
   var _generation = 0;
   StreamSubscription<FirstRunState>? _runStates;
   var _pending = false;
+  var _setupRead = 0;
   var _starting = false;
   _Notice? _notice;
   Route<void>? _setupRoute;
@@ -82,6 +83,22 @@ class _PhotosBackupPageState extends State<PhotosBackupPage> {
           'Backup stopped because of an error. Press “Back up now” to try again.',
         );
       }
+    });
+    // A run can complete a setup, a continued one only at its end, so read it again.
+    unawaited(_readSetup());
+  }
+
+  /// Reads again what the saved setup says: whether it waits to be finished, and where the
+  /// backup starts.
+  Future<void> _readSetup() async {
+    final read = ++_setupRead;
+    final generation = _generation;
+    final pending = await _pendingSetup();
+    final start = await widget.backup?.startDay() ?? const BackupStartUnknown();
+    if (!mounted || read != _setupRead || generation != _generation) return;
+    setState(() {
+      _pending = pending;
+      _start = start;
     });
   }
 

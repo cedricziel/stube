@@ -185,6 +185,34 @@ void main() {
     });
   });
 
+  group('a continued backup', () {
+    pageTest('offers Back up now once its run has ended, without reopening', (
+      tester,
+    ) async {
+      await tester.runAsync(w.pendContinue);
+      final backup = w.makeBackup();
+      await show(tester, backup);
+      await untilShown(tester, _finishSetup, 'Finish setup');
+      await tester.tap(_finishSetup);
+      for (final key in [
+        'photos-pending-continue-confirm',
+        'photos-pending-consent-start',
+      ]) {
+        final button = find.byKey(ValueKey(key));
+        await untilShown(tester, button, key);
+        await tester.tap(button);
+        await tester.pump();
+      }
+      await untilShown(tester, _backUpNow, 'Back up now');
+
+      expect(_finishSetup, findsNothing);
+      await until(tester, () => !backup.busy, 'the run to end');
+      await tester.pumpAndSettle();
+      expect(_backUpNow, findsOneWidget);
+      expect(_finishSetup, findsNothing);
+    });
+  });
+
   group('set up', () {
     Future<PhotosBackup> enrolled(WidgetTester tester) async {
       final backup = w.makeBackup();

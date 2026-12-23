@@ -4,6 +4,7 @@
 // and the app. Nothing here touches a platform, a prompt, a device or a real photo.
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -131,6 +132,28 @@ final class BackupWorld {
     directories = AccountDirectories(Directory('${dir.path}/app'));
     network = MockClient.streaming((request, body) async {
       final path = request.url.path;
+      // A continued backup is completed only after the household is asked for again.
+      if (path == '/api/v1/me/households') {
+        return http.StreamedResponse(
+          Stream.value(
+            utf8.encode(
+              jsonEncode({
+                'items': [
+                  {
+                    'id': backupWorldHousehold,
+                    'name': 'Home',
+                    'role': 'member',
+                    'current': true,
+                  },
+                ],
+                'next_cursor': null,
+              }),
+            ),
+          ),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
       final target =
           path.startsWith('/api/files/') ||
               path == '/api/v1/shares' ||
