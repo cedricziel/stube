@@ -156,12 +156,12 @@ final class BackgroundTaskCenter {
     launches += 1
     let running = Running(task: task, launch: launches)
     // A run of the same identifier that is still here is over for the system, and Dart is told to stop it.
-    if let older = active[task.identifier] {
+    if let older = active[Self.slot(task)] {
       waiting.removeAll { $0.launch == older.launch }
       sink?("expire", payload(older))
       older.task.setTaskCompleted(success: false)
     }
-    active[task.identifier] = running
+    active[Self.slot(task)] = running
     // Apple does not say on which queue the expiry handler is called, so it hops to main itself.
     task.expirationHandler = { [weak self, weak task] in
       guard let self, let task else { return }
@@ -181,16 +181,27 @@ final class BackgroundTaskCenter {
     }
   }
 
-  /// The person asked for a run now ("Back up now"): the scheduled backup run, if one is going, is told
-  /// to stop at a file boundary and end with success. True when there was one. Its task is not
-  /// failed by a grace timer; the system's own expiry still applies.
+  /// The person asked for a run now ("Back up now"): every run that is going is told to stop at a file
+  /// boundary and end with success, whatever its kind: a refresh or an upload wake can hold the run
+  /// lock as well as the backup task. One that still waits for an engine is handed back at once
+  /// (success, nothing done), so it cannot start in the middle of the person's run. True when there
+  /// was any. A run that is told is not failed by a grace timer; the system's own expiry still applies.
   @discardableResult
-  func yieldBackup() -> Bool {
-    guard let running = active[BackgroundTaskIdentifiers.backup], sink != nil else { return false }
-    var payload = payload(running)
-    payload["reason"] = "yield"
-    sink?("expire", payload)
-    return true
+  func yieldRuns() -> Bool {
+    let runs = Array(active.values)
+    for running in runs {
+      if waiting.contains(where: { $0.launch == running.launch }) {
+        waiting.removeAll { $0.launch == running.launch }
+        active.removeValue(forKey: Self.slot(running.task))
+        running.task.setTaskCompleted(success: true)
+      } else if sink != nil {
+        var payload = payload(running)
+        payload["reason"] = "yield"
+        sink?("expire", payload)
+      }
+    }
+    if !runs.isEmpty { idleSoon() }
+    return !runs.isEmpty
   }
 
   /// Dart, on the engine [owner], is listening: [sender] reaches it. Every task that came before is
@@ -209,7 +220,7 @@ final class BackgroundTaskCenter {
     let pending = waiting
     waiting = []
     for running in pending where isCurrent(running) {
-      active.removeValue(forKey: running.task.identifier)
+      active.removeValue(forKey: Self.slot(running.task))
       running.task.setTaskCompleted(success: false)
     }
     idleSoon()
@@ -226,8 +237,10 @@ final class BackgroundTaskCenter {
 
   /// Dart finished run [launch] of [identifier]. An answer for an older run does nothing.
   func finished(identifier: String, launch: Int, success: Bool) {
-    guard let running = active[identifier], running.launch == launch else { return }
-    active.removeValue(forKey: identifier)
+    guard let running = active.values.first(where: { $0.launch == launch }),
+      running.task.identifier == identifier
+    else { return }
+    active.removeValue(forKey: Self.slot(running.task))
     waiting.removeAll { $0.launch == launch }
     running.task.setTaskCompleted(success: success)
     idleSoon()
@@ -247,8 +260,14 @@ final class BackgroundTaskCenter {
     for identifier in BackgroundTaskIdentifiers.all { scheduler.cancel(identifier: identifier) }
   }
 
+  /// Two runs are the same run slot when they have the same identifier and, for an upload wake, the same
+  /// session: wakes of two sessions go on side by side.
+  private static func slot(_ task: BackgroundTaskHandle) -> String {
+    task.identifier + "|" + (task.details["session"] as? String ?? "")
+  }
+
   private func isCurrent(_ running: Running) -> Bool {
-    active[running.task.identifier]?.launch == running.launch
+    active[Self.slot(running.task)]?.launch == running.launch
   }
 
   private func payload(_ running: Running) -> [String: Any] {
@@ -261,12 +280,12 @@ final class BackgroundTaskCenter {
   private func send(_ running: Running) { sink?("launch", payload(running)) }
 
   private func expire(_ task: BackgroundTaskHandle, launch: Int) {
-    let identifier = task.identifier
-    guard let running = active[identifier], running.launch == launch else { return }
+    let slot = Self.slot(task)
+    guard let running = active[slot], running.launch == launch else { return }
     sink?("expire", payload(running))
     after(graceSeconds) { [weak self] in
-      guard let self, let now = self.active[identifier], now.launch == launch else { return }
-      self.active.removeValue(forKey: identifier)
+      guard let self, let now = self.active[slot], now.launch == launch else { return }
+      self.active.removeValue(forKey: slot)
       task.setTaskCompleted(success: false)
       self.idleSoon()
     }
@@ -320,7 +339,7 @@ enum BackgroundTasksChannel {
         center.cancelScheduled()
         result(nil)
       case "yield":
-        result(center.yieldBackup())
+        result(center.yieldRuns())
       default:
         result(FlutterMethodNotImplemented)
       }

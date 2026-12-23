@@ -365,26 +365,69 @@ struct BackgroundTasksTests {
 
   // MARK: "Back up now" during a scheduled run
 
-  @Test func yieldingTellsTheScheduledBackupRunToStopWithoutFailingItsTask() {
+  @Test func yieldingTellsEveryRunThatIsGoingToStopWithoutFailingItsTask() {
     let (center, calls) = center()
     listen(center, calls)
-    let task = FakeTask("dev.stube.photos.backup")
-    center.handle(task)
+    let backup = FakeTask("dev.stube.photos.backup")
+    let refresh = FakeTask("dev.stube.photos.refresh")
+    let wake = UploadEventsWake(session: "dev.stube.photos.upload.wifi") {}
+    center.handle(backup)
+    center.handle(refresh)
+    center.handle(wake)
 
-    #expect(center.yieldBackup())
-    #expect(calls.sent.map(\.0) == ["launch", "expire"])
-    #expect(calls.sent[1].1["reason"] as? String == "yield")
-    #expect(calls.sent[1].1["launch"] as? Int == calls.launches()[0])
+    #expect(center.yieldRuns())
+    let expired = calls.sent.filter { $0.0 == "expire" }
+    #expect(expired.count == 3, "a refresh and a wake may hold the run lock too")
+    #expect(expired.allSatisfy { $0.1["reason"] as? String == "yield" })
+    #expect(Set(expired.compactMap { $0.1["identifier"] as? String }).count == 3)
     calls.runAfterGrace()
-    #expect(task.completions.isEmpty, "no grace timer: Dart finishes the task itself")
+    #expect(backup.completions.isEmpty && refresh.completions.isEmpty, "Dart finishes them itself")
   }
 
-  @Test func yieldingWithoutAScheduledRunDoesNothing() {
+  @Test func yieldingHandsBackATaskThatStillWaitsForAnEngineAsDone() {
+    let (center, calls) = center()
+    let waiting = FakeTask("dev.stube.photos.backup")
+    center.handle(waiting)  // no Dart yet
+
+    #expect(center.yieldRuns())
+    #expect(waiting.completions == [true], "nothing done, nothing wrong")
+    calls.runNextTurn()
+    #expect(calls.idle == 1)
+    listen(center, calls)
+    #expect(calls.sent.isEmpty, "it does not start in the middle of the person's run")
+  }
+
+  @Test func yieldingWithNothingGoingOnAnswersFalse() {
     let (center, calls) = center()
     listen(center, calls)
-    center.handle(FakeTask("dev.stube.photos.refresh"))
-    #expect(!center.yieldBackup(), "a refresh is not a backup run")
-    #expect(calls.sent.map(\.0) == ["launch"])
+    #expect(!center.yieldRuns())
+    #expect(calls.sent.isEmpty)
+  }
+
+  // MARK: two sessions at once
+
+  @Test func wakesOfTwoSessionsGoOnSideBySideAndOnlyTheSameSessionReplaces() {
+    let (center, calls) = center()
+    listen(center, calls)
+    var done: [String] = []
+    let wifi = UploadEventsWake(session: "dev.stube.photos.upload.wifi") { done.append("wifi") }
+    let both = UploadEventsWake(session: "dev.stube.photos.upload.any") { done.append("any") }
+    center.handle(wifi)
+    center.handle(both)
+    #expect(calls.sent.map(\.0) == ["launch", "launch"], "the second wake does not expire the first")
+
+    center.finished(
+      identifier: "dev.stube.photos.upload-events", launch: calls.launches()[0], success: true)
+    #expect(done == ["wifi"])
+    center.finished(
+      identifier: "dev.stube.photos.upload-events", launch: calls.launches()[1], success: true)
+    #expect(done == ["wifi", "any"])
+
+    let again = UploadEventsWake(session: "dev.stube.photos.upload.wifi") { done.append("again") }
+    let newer = UploadEventsWake(session: "dev.stube.photos.upload.wifi") { done.append("newer") }
+    center.handle(again)
+    center.handle(newer)
+    #expect(done.contains("again"), "the same session's older wake is over")
   }
 
   // MARK: channels on both engines

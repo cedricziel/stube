@@ -86,9 +86,9 @@ final class BackgroundTasks {
         'requiresExternalPower': requiresExternalPower,
       });
 
-  /// The person asked for a run now: a scheduled backup run that is going is told to stop (its
-  /// launch's [BackgroundLaunch.yielded]). True when there was one; false means nothing to wait for.
-  Future<bool> yieldScheduledRun() async =>
+  /// The person asked for a run now: every run that is going, of whatever kind, is told to stop (its
+  /// launch's [BackgroundLaunch.yielded]). True when there was any; false means nothing to wait for.
+  Future<bool> yieldRuns() async =>
       await _channel.invokeMethod<bool>('yield') ?? false;
 
   /// Takes the requests back.

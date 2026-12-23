@@ -244,7 +244,7 @@ void main() {
             calls.add(call);
             return call.method == 'yield';
           });
-      expect(await BackgroundTasks().yieldScheduledRun(), isTrue);
+      expect(await BackgroundTasks().yieldRuns(), isTrue);
       expect(calls.single.method, 'yield');
     },
   );
