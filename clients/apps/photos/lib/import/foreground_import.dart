@@ -740,7 +740,20 @@ final class ForegroundImport {
       await beforeRecover?.call(listed.id);
       if (!await _scopeLive()) break;
       final batch = await queue.batch(listed.id);
-      if (batch == null || batch.state != 'staged') continue;
+      if (batch == null) continue;
+      if (batch.state == 'held' &&
+          ImportQueue.landingFolderHolds.contains(batch.reason)) {
+        // Held for its landing folder (its audience, or a folder that could not be checked):
+        // nothing to run, but the person's buttons (Import anyway, a new private folder) and the
+        // retry of a folder the server could not be asked about act through a paused run.
+        final open = (await queue.items(batch.id))
+            .any((i) => !settledStates.contains(i.state));
+        if (open && _runs[batch.id] == null && await _scopeLive()) {
+          await _adoptHeld(batch, await queue.items(batch.id));
+        }
+        continue;
+      }
+      if (batch.state != 'staged') continue;
       final items = await queue.items(batch.id);
       final wanted = items.any((i) => _wanted(i.state));
       // Nothing to run, but every open file waits for the person's Retry or Discard.
@@ -783,11 +796,13 @@ final class ForegroundImport {
       items.length,
       batchTime(batch),
     );
-    final reason = items
-        .where((r) => !settledStates.contains(r.state))
-        .map((r) => r.reason)
-        .whereType<String>()
-        .firstOrNull;
+    final reason = batch.state == 'held'
+        ? batch.reason
+        : items
+              .where((r) => !settledStates.contains(r.state))
+              .map((r) => r.reason)
+              .whereType<String>()
+              .firstOrNull;
     await _pause(run, reason);
   }
 
@@ -864,6 +879,71 @@ final class ForegroundImport {
     await _count(run);
     await resume(batchId);
     return true;
+  }
+
+  /// What the person may decide for the paused share [batchId] whose landing folder is shared, or
+  /// null: no such share here, or it is not held for its folder's audience.
+  Future<FolderHold?> folderHold(String batchId) async {
+    if (_askable(batchId) == null) return null;
+    final batch = await queue.batch(batchId);
+    if (batch == null ||
+        batch.state != 'held' ||
+        batch.reason != 'folder_shared') {
+      return null;
+    }
+    final folder = await queue.landingFolder(batch.householdId);
+    return FolderHold(
+      importAnyway: folder?.audienceSeen != null,
+      seen: folder?.audienceSeen,
+      name: folder?.name,
+    );
+  }
+
+  /// The person chose "Import anyway" for the shared landing folder of the paused share [batchId],
+  /// having been shown the audience [shown] ([FolderHold.seen]). The folder is checked again and
+  /// what it finds is acknowledged only if it is exactly what the person was shown and what the
+  /// hold says now ([LandingFolders.importAnyway]); then the share goes on. Anything else is said
+  /// in the answer, and the share stays paused with the reason the check found.
+  Future<FolderAnswer> importAnyway(String batchId, String shown) async {
+    final run = _askable(batchId);
+    if (run == null) return FolderAnswer.notNow;
+    return _answered(run, await landing.importAnyway(batchId, shown: shown));
+  }
+
+  /// The person chose a new private folder for the paused share [batchId] held for its shared
+  /// folder: the next free name is created, recorded and checked like any other, and the share
+  /// goes on into it, unless a folder above is shared too (then none is made).
+  Future<FolderAnswer> chooseNewFolder(String batchId) async {
+    final run = _askable(batchId);
+    if (run == null) return FolderAnswer.notNow;
+    final batch = await queue.batch(batchId);
+    if (batch == null ||
+        batch.state != 'held' ||
+        batch.reason != 'folder_shared') {
+      return FolderAnswer.notNow;
+    }
+    return _answered(run, await landing.chooseNewFolder(batchId));
+  }
+
+  // What the check of a folder decision means for the paused [run]: the share goes on, or it stays
+  // paused with what the check found now, so the row says the truth and a folder the server could
+  // not be asked about is tried again by the engine's own retry.
+  Future<FolderAnswer> _answered(_Run run, LandingOutcome out) async {
+    if (out.isReady) {
+      await resume(run.batchId);
+      return FolderAnswer.done;
+    }
+    switch (out.reason) {
+      case 'folder_shared':
+        return FolderAnswer.changed;
+      case 'folder_unknown' || 'access':
+        await _pause(run, out.reason);
+        return FolderAnswer.couldNotCheck;
+      case LandingOutcome.parentShared:
+        return FolderAnswer.parentShared;
+      default:
+        return FolderAnswer.notNow;
+    }
   }
 
   /// What the person may decide at the album step of the paused share [batchId], or null: the
@@ -1420,4 +1500,39 @@ final class AlbumHold {
 
   /// Whether a file waits for the audience acknowledgement.
   final bool audience;
+}
+
+/// A share paused because its landing folder is shared: whether "Import anyway" may be offered
+/// (the check read the whole audience, so there is something the person can acknowledge).
+final class FolderHold {
+  /// A folder hold.
+  const FolderHold({required this.importAnyway, this.seen, this.name});
+
+  /// Whether the whole audience was read.
+  final bool importAnyway;
+
+  /// A hash of the audience this hold found: what "Import anyway" must be given back to
+  /// acknowledge exactly that. Held in memory only, never shown or logged.
+  final String? seen;
+
+  /// The recorded folder's name, to say which folder it is; drawn, never logged.
+  final String? name;
+}
+
+/// What a folder decision of the person came to.
+enum FolderAnswer {
+  /// The share goes on.
+  done,
+
+  /// Who can see the folder is not what the person was shown: asked again.
+  changed,
+
+  /// The folder could not be checked now (the server could not be asked, or may not be read).
+  couldNotCheck,
+
+  /// A new private folder cannot be had, because a folder above it is shared.
+  parentShared,
+
+  /// The share is not waiting for this decision.
+  notNow,
 }
