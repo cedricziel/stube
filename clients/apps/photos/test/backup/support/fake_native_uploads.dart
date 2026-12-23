@@ -28,9 +28,23 @@ final class FakeNativeUploads implements NativeUploads {
   var swept = 0;
   var quiesced = <String>[];
   var quiet = true;
+  final purged = <String>[];
+  final stopped = <(String, bool)>[];
+  final retained = <List<String>>[];
+  var moves = 0;
+
+  /// The sessions the platform has made (policy codes) and not ended: [directory] and [submit]
+  /// make one, a purge ends them all.
+  final sessions = <String>{};
+
+  /// [move] answers false: the chunk's file is gone.
+  var moveRefuses = false;
 
   /// An error the channel throws from the named method, or null.
   final failing = <String, Object>{};
+
+  /// Like [failing], only for calls about this item.
+  final failingFor = <String, String>{};
 
   /// The folder [directory] answers when it is not [root].
   String? directoryOverride;
@@ -110,6 +124,7 @@ final class FakeNativeUploads implements NativeUploads {
   ) async {
     _maybeFail('directory');
     directoryPolicies.add(policy);
+    sessions.add(policy.code);
     return directoryOverride ?? root.path;
   }
 
@@ -128,6 +143,7 @@ final class FakeNativeUploads implements NativeUploads {
   }) async {
     await beforeSubmit?.call();
     _maybeFail('submit');
+    sessions.add(policy.code);
     final held = _chunks.fold<int>(0, (sum, e) => sum + e.length);
     if ((_chunks.length >= maxChunks ||
             (maxBytes != null && held + length > maxBytes!)) &&
@@ -136,6 +152,7 @@ final class FakeNativeUploads implements NativeUploads {
       throw const NativeBusy();
     }
     final entry = _Entry(
+      policy: policy,
       id: id,
       itemKey: itemKey,
       file: file,
@@ -191,6 +208,7 @@ final class FakeNativeUploads implements NativeUploads {
     Duration timeout = const Duration(seconds: 10),
   }) async {
     quiesced.add(itemKey);
+    if (failingFor['quiesce'] == itemKey) throw StateError('no channel');
     if (!quiet) return false;
     for (final e in _chunks.where((e) => e.itemKey == itemKey && e.running)) {
       e
@@ -201,11 +219,63 @@ final class FakeNativeUploads implements NativeUploads {
   }
 
   @override
-  Future<void> sweep() async => swept++;
+  Future<void> sweep() async {
+    _maybeFail('sweep');
+    swept++;
+  }
+
+  @override
+  Future<void> purge(String accountKey) async {
+    _maybeFail('purge');
+    purged.add(accountKey);
+    sessions.clear();
+    wipe();
+  }
+
+  @override
+  Future<void> stopAll(String accountKey, {required bool drop}) async {
+    _maybeFail('stopAll');
+    stopped.add((accountKey, drop));
+    for (final e in _chunks.where((e) => e.running)) {
+      e
+        ..running = false
+        ..result = const NativeCancelled();
+    }
+    if (drop) wipe();
+  }
+
+  @override
+  Future<bool> move(
+    NativeChunk chunk,
+    String accountKey,
+    NativeTransferPolicy policy,
+  ) async {
+    _maybeFail('move');
+    final entry = _chunks.where((e) => e.id == chunk.id).firstOrNull;
+    if (moveRefuses ||
+        entry == null ||
+        entry.running ||
+        entry.policy == policy) {
+      return false;
+    }
+    entry
+      ..policy = policy
+      ..result = null
+      ..finishedAt = null;
+    moves++;
+    return true;
+  }
+
+  @override
+  Future<void> retain(Iterable<String> accountKeys) async {
+    _maybeFail('retain');
+    retained.add([...accountKeys]);
+  }
 }
 
 final class _Entry {
   _Entry({
+    required this.policy,
     required this.id,
     required this.itemKey,
     required this.file,
@@ -216,6 +286,7 @@ final class _Entry {
     required this.token,
   });
 
+  NativeTransferPolicy policy;
   final String id;
   final String itemKey;
   final String file;
@@ -230,7 +301,7 @@ final class _Entry {
   DateTime? finishedAt;
 
   NativeChunk get view => NativeChunk(
-    session: 'dev.stube.photos.upload.fake.w',
+    session: 'dev.stube.photos.upload.fake.${policy.code}',
     id: id,
     itemKey: itemKey,
     file: file,

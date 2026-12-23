@@ -43,6 +43,11 @@ void main() {
     },
   );
 
+  test('a_reserve_is_kept_back_and_never_below_zero', () async {
+    expect(await freeBytesOf(directory, reserve: 2 * _gib)(), 3 * _gib);
+    expect(await freeBytesOf(directory, reserve: 9 * _gib)(), 0);
+  });
+
   test('zero_is_a_real_answer', () async {
     answer = (_) async => 0;
 

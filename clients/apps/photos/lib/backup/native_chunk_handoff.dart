@@ -98,6 +98,7 @@ final class NativeChunkHandoff {
     handoffFull: true,
   );
   static const _taken = UploadFailed(UploadFailureKind.handedOver);
+  static const _signedOut = UploadFailed(UploadFailureKind.signInRequired);
 
   /// The handoff of [ResumableUploader].
   Future<UploadFailure> call(ChunkHandoffRequest request) async {
@@ -128,7 +129,7 @@ final class NativeChunkHandoff {
       ];
       if (current.any((c) => c.running)) return _taken;
       for (final chunk in current) {
-        final verdict = await _decide(chunk, request);
+        final verdict = await _decide(chunk, request, transfer);
         switch (verdict) {
           case _Done(:final answer):
             return answer;
@@ -167,6 +168,7 @@ final class NativeChunkHandoff {
   Future<_Verdict> _decide(
     NativeChunk chunk,
     ChunkHandoffRequest request,
+    NativeTransferPolicy transfer,
   ) async {
     if (chunk.offset != request.offset) {
       // Behind (or ahead of) where the server stands: nobody can use it as it is.
@@ -217,11 +219,29 @@ final class NativeChunkHandoff {
       return const _CutAgain(smallChunkBytes);
     }
     final token = await accessToken();
-    if (token != null && await uploads.resubmit(chunk, 'Bearer $token')) {
+    final home = await _homeFor(chunk, transfer);
+    if (token != null &&
+        home != null &&
+        await uploads.resubmit(home, 'Bearer $token')) {
       return const _Done(_taken);
     }
-    await uploads.acknowledge(chunk);
+    await uploads.acknowledge(home ?? chunk);
     return const _Next();
+  }
+
+  /// The chunk where it may be sent again: in a session that allows no network the item's policy
+  /// does not (a chunk made while mobile data was allowed is never resent over it after the person
+  /// chose Wi-Fi only). Null when it cannot be moved there.
+  Future<NativeChunk?> _homeFor(
+    NativeChunk chunk,
+    NativeTransferPolicy transfer,
+  ) async {
+    final now = NativeTransferPolicy.ofSession(chunk.session);
+    if (now == null || !now.exceeds(transfer)) return chunk;
+    if (!await uploads.move(chunk, accountKey, transfer)) return null;
+    return (await uploads.list(accountKey))
+        .where((c) => c.id == chunk.id)
+        .firstOrNull;
   }
 
   /// How much of the server's `Retry-After` is left for [chunk], or null when it has passed or was
@@ -271,6 +291,8 @@ final class NativeChunkHandoff {
     int length,
   ) async {
     final last = request.last && length == request.length;
+    // A signed-out account makes no folder, no session and no file: the token is asked first.
+    if (await accessToken() == null) return _signedOut;
     final directory = await uploads.directory(accountKey, transfer);
     final id = _newId();
     final name = 'chunk-$id';
@@ -292,10 +314,9 @@ final class NativeChunkHandoff {
         case _Read.ok:
           break;
       }
+      // The last look before the hand-over: a sign-out since the first one must not get a chunk up.
       final token = await accessToken();
-      if (token == null) {
-        return const UploadFailed(UploadFailureKind.signInRequired);
-      }
+      if (token == null) return _signedOut;
       await uploads.submit(
         accountKey,
         transfer,
@@ -313,6 +334,16 @@ final class NativeChunkHandoff {
         authorization: 'Bearer $token',
       );
       submitted = true;
+      if (await accessToken() == null) {
+        // The account was signed out while the chunk went in, possibly after its purge: whatever was
+        // made for it since goes too, and the run does not wait for a task that will never be sent.
+        try {
+          await uploads.purge(accountKey);
+        } on Object {
+          // The sign-out's own purge and the next start's retain are still to come.
+        }
+        return _signedOut;
+      }
       return _taken;
     } finally {
       // After a submit that went through the platform owns the file; before it, or after a
