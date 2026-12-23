@@ -22,6 +22,52 @@ const _interopVersion = '11';
 /// The chunk size when the caller does not choose one: 8 MiB.
 const defaultUploadChunkBytes = 8 * 1024 * 1024;
 
+/// One append the uploader is about to send, offered to a [ChunkHandoff] instead.
+final class ChunkHandoffRequest {
+  /// Describes the append of [length] bytes at [offset] of the upload at [path] for [itemKey];
+  /// [last] is true when it ends the content, and [source] holds the bytes.
+  const ChunkHandoffRequest({
+    required this.itemKey,
+    required this.path,
+    required this.offset,
+    required this.length,
+    required this.last,
+    required this.source,
+  });
+
+  /// The item the upload belongs to.
+  final String itemKey;
+
+  /// The server path of the upload (the one saved in the store).
+  final String path;
+
+  /// The upload offset of the first byte: what the server reported (`HEAD`, or the answer to
+  /// the creation).
+  final int offset;
+
+  /// The number of bytes of this append.
+  final int length;
+
+  /// Whether it is the last append (`Upload-Complete: ?1`).
+  final bool last;
+
+  /// The bytes of the whole content; this append is `source.open(offset, length)`.
+  final UploadSource source;
+}
+
+/// Takes over the sending of an append, for a transport that outlives the call (the phone's
+/// background session): it receives the append the uploader would send and the call ends with
+/// the failure it returns. Presence, creation, `HEAD`, the saved state and the token stay the
+/// uploader's own; only the PATCH is somebody else's.
+///
+/// Return [UploadFailureKind.busy] for "another writer has this upload now, ask again later":
+/// the caller treats that as waiting, never as a failure, and nothing is cleared. Any other
+/// failure is reported as it is. A handoff is never retried inside the call, and a throw of
+/// it ends the call as `busy`: nothing it did is believed to have been sent.
+typedef ChunkHandoff = Future<UploadFailure> Function(
+  ChunkHandoffRequest chunk,
+);
+
 /// An upload over [StubeClient.send]: check first, create, append in chunks.
 ///
 /// [upload] checks first and sends nothing when the server holds the content. Otherwise it
@@ -97,6 +143,7 @@ class ResumableUploader {
     int chunkBytes = defaultUploadChunkBytes,
     String Function()? newIdempotencyKey,
     this._session,
+    this._handoff,
     UploadTimeouts? timeouts,
     this._timers = Timer.new,
   }) : chunkBytes = _positive(chunkBytes),
@@ -113,6 +160,7 @@ class ResumableUploader {
   final Future<UploadSession> Function()? _session;
   final UploadTimeouts _timeouts;
   final UploadTimerFactory _timers;
+  final ChunkHandoff? _handoff;
 
   /// Uploads [size] bytes from [source] whose BLAKE3 is [blake3] (64 lowercase hex
   /// digits), remembering its progress under [itemKey].
@@ -302,6 +350,8 @@ class ResumableUploader {
       try {
         return await _attempt(call);
       } on UploadStop catch (stop) {
+        // The handoff's answer is final for this call: its caller decides what comes next.
+        if (stop.fromHandoff) rethrow;
         final failure = stop.failure;
         final kind = failure.kind;
         if (kind == UploadFailureKind.uploadGone &&
@@ -412,6 +462,13 @@ class ResumableUploader {
     while (true) {
       final length = min(_chunk(call.limits), size - offset);
       final last = offset + length == size;
+      final handoff = _handoff;
+      if (handoff != null) {
+        throw UploadStop(
+          await _handedOff(handoff, call, path, offset, length, last),
+          fromHandoff: true,
+        );
+      }
       call.progress.sent(offset + length);
       final response = await _append(
         cancel,
@@ -439,6 +496,52 @@ class ResumableUploader {
       call.progress.seen(offset);
       call.report(offset);
     }
+  }
+
+  /// What the handoff says of the append it took, as the failure that ends the call. An error
+  /// of it is `busy`: the append was not sent by this call, and nothing is cleared. A cancel
+  /// before the offer sends nothing; a cancel while the handoff works ends the call as
+  /// `cancelled` without waiting for it, and the chunk it was cutting may still reach the
+  /// transport, so the next call finds it there instead of sending the bytes again.
+  Future<UploadFailure> _handedOff(
+    ChunkHandoff handoff,
+    _Call call,
+    String path,
+    int offset,
+    int length,
+    bool last,
+  ) {
+    if (call.cancel.fired) {
+      return Future.value(const UploadFailed(UploadFailureKind.cancelled));
+    }
+    final answer = Completer<UploadFailure>();
+    final unlisten = call.cancel.listen(() {
+      if (!answer.isCompleted) {
+        answer.complete(const UploadFailed(UploadFailureKind.cancelled));
+      }
+    });
+    Future.sync(
+      () => handoff(
+        ChunkHandoffRequest(
+          itemKey: call.itemKey,
+          path: path,
+          offset: offset,
+          length: length,
+          last: last,
+          source: call.source,
+        ),
+      ),
+    ).then(
+      (failure) {
+        if (!answer.isCompleted) answer.complete(failure);
+      },
+      onError: (Object _) {
+        if (!answer.isCompleted) {
+          answer.complete(const UploadFailed(UploadFailureKind.busy));
+        }
+      },
+    );
+    return answer.future.whenComplete(unlisten);
   }
 
   /// The saved state, or a stop when the store cannot say: it errs, does not answer within
