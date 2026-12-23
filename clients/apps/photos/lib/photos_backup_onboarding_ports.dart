@@ -169,6 +169,7 @@ PhotosBackupOnboardingPorts composeBackupOnboardingPorts({
                     folder: confirmed.folder,
                     policy: live.choice.policy,
                     since: live.choice.since,
+                    albums: live.choice.albums,
                     access: live.access,
                   ),
                 );

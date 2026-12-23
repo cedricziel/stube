@@ -581,6 +581,7 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
         deviceName: folder.name,
         policy: choice.policy,
         since: choice.since,
+        albums: choice.albums,
       ),
       access: access,
     );

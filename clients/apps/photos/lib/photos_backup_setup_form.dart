@@ -35,6 +35,7 @@ final class BackupSetupChoice {
     required this.deviceName,
     required this.policy,
     required this.since,
+    this.albums,
   });
 
   /// The device folder name, trimmed: the backup goes to `Photos/<deviceName>`.
@@ -45,6 +46,9 @@ final class BackupSetupChoice {
 
   /// Back up from this local day on, or null for all time.
   final DateTime? since;
+
+  /// The ids of the picked albums, or null for all photos.
+  final Set<String>? albums;
 }
 
 /// How many items a backup would cover, asked of the caller; a failure is "could not be counted".

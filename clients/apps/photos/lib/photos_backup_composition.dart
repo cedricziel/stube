@@ -512,6 +512,7 @@ base class PhotosBackup {
               deviceName: setup.deviceName,
               policy: setup.policy,
               since: setup.since,
+              albums: setup.albums,
             ),
             access: confirmed,
           ),
