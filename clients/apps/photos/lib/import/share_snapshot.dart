@@ -185,6 +185,27 @@ abstract interface class SnapshotStore {
   /// Keeps [snapshot]; false when nothing was written (no place to write to,
   /// or the file could not be kept out of backups).
   Future<bool> write(ShareSnapshot snapshot);
+
+  /// Removes the snapshot and any half-written one. True when none is left
+  /// (also when there never was one), false when a file stays.
+  Future<bool> delete();
+}
+
+/// What [SnapshotPublisher.forget] did.
+enum SnapshotForgotten {
+  /// The snapshot did not list the account: nothing to remove.
+  notListed,
+
+  /// The account is out of the file.
+  removed,
+
+  /// The file could not be rewritten and was deleted instead: the extension
+  /// finds none and asks the person to open the app.
+  fileDeleted,
+
+  /// The file could not be rewritten or deleted: the account's label and album
+  /// names are still in it, and the caller must ask again.
+  stillThere,
 }
 
 /// The snapshot as a file in the App Group folder.
@@ -263,6 +284,24 @@ final class FileSnapshotStore implements SnapshotStore {
     }
   }
 
+  @override
+  Future<bool> delete() async {
+    final folder = await _folder();
+    if (folder == null) return true;
+    var gone = true;
+    for (final name in [shareSnapshotFileName, '$shareSnapshotFileName.tmp']) {
+      final path = '$folder/$name';
+      try {
+        if (FileSystemEntity.typeSync(path) != FileSystemEntityType.notFound) {
+          await File(path).delete();
+        }
+      } on Object {
+        gone = false;
+      }
+    }
+    return gone;
+  }
+
   static Future<void> _drop(File file) async {
     try {
       if (file.existsSync()) await file.delete();
@@ -304,32 +343,56 @@ final class SnapshotPublisher {
 
   /// Takes [scope] out of the snapshot (a sign-out), with its albums. Writes
   /// nothing when the snapshot does not list it. A file that cannot be read is
-  /// replaced by an empty one, so what it held is gone either way.
-  Future<bool> forget(AccountScope scope) => _queued(() async {
-    final previous = await _previous();
-    if (previous is _Unreadable) {
-      return _write(previous, const [], null, true);
-    }
-    if (previous is! _Found) return false;
-    final left = previous.snapshot.accounts
-        .where((a) => a.scope != scope)
-        .toList();
-    if (left.length == previous.snapshot.accounts.length) return false;
-    return _write(
-      previous,
-      [
-        for (final a in left)
-          SnapshotEntry(
-            scope: a.scope,
-            household: a.household,
-            label: a.label,
-            albums: a.albums,
-          ),
-      ],
-      previous.snapshot.active == scope ? null : previous.snapshot.active,
-      previous.snapshot.photosModuleOn,
-    );
-  });
+  /// replaced by an empty one. When the rewrite fails the file is deleted, so
+  /// what the account left in it is gone either way; [SnapshotForgotten.stillThere]
+  /// says it is not, and the sign-out must try again.
+  Future<SnapshotForgotten> forget(AccountScope scope) => _queuedForget(
+    () async {
+      final previous = await _previous();
+      final List<SnapshotEntry> left;
+      AccountScope? active;
+      var on = true;
+      if (previous is _Unreadable) {
+        left = const [];
+      } else if (previous is _Found) {
+        final snapshot = previous.snapshot;
+        final rest = snapshot.accounts.where((a) => a.scope != scope).toList();
+        if (rest.length == snapshot.accounts.length) {
+          return SnapshotForgotten.notListed;
+        }
+        left = [
+          for (final a in rest)
+            SnapshotEntry(
+              scope: a.scope,
+              household: a.household,
+              label: a.label,
+              albums: a.albums,
+            ),
+        ];
+        active = snapshot.active == scope ? null : snapshot.active;
+        on = snapshot.photosModuleOn;
+      } else {
+        return SnapshotForgotten.notListed;
+      }
+      if (await _write(previous, left, active, on)) {
+        return SnapshotForgotten.removed;
+      }
+      try {
+        if (await _store.delete()) return SnapshotForgotten.fileDeleted;
+      } on Object {
+        // The file is still there; the answer below says so.
+      }
+      return SnapshotForgotten.stillThere;
+    },
+  );
+
+  Future<SnapshotForgotten> _queuedForget(
+    Future<SnapshotForgotten> Function() job,
+  ) {
+    final done = _tail.then((_) => job());
+    _tail = done.then<void>((_) {}, onError: (Object _) {});
+    return done.catchError((Object _) => SnapshotForgotten.stillThere);
+  }
 
   Future<bool> _queued(Future<bool> Function() job) {
     final done = _tail.then((_) => job()).catchError((Object _) => false);

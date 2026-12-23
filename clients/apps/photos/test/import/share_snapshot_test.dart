@@ -31,6 +31,8 @@ final class MemoryStore implements SnapshotStore {
   ShareSnapshot? kept;
   Object? readError;
   var writes = 0;
+  bool failWrites = false;
+  bool failDelete = false;
 
   @override
   Future<ShareSnapshot?> read() async {
@@ -39,8 +41,17 @@ final class MemoryStore implements SnapshotStore {
   }
 
   @override
+  Future<bool> delete() async {
+    if (failDelete) return false;
+    kept = null;
+    readError = null;
+    return true;
+  }
+
+  @override
   Future<bool> write(ShareSnapshot snapshot) async {
     writes++;
+    if (failWrites) return false;
     kept = snapshot;
     return true;
   }
@@ -154,7 +165,7 @@ void main() {
         ],
         active: ada,
       );
-      await publisher.forget(ada);
+      expect(await publisher.forget(ada), SnapshotForgotten.removed);
       final left = written()['accounts']! as List<Object?>;
       expect(
         [for (final a in left) (a! as Map<String, Object?>)['account']],
@@ -182,8 +193,72 @@ void main() {
     test('forget_of_an_account_that_is_not_listed_writes_nothing', () async {
       await publisher.publish(accounts: [entry(ada)], active: ada);
       final before = store.writes;
-      await publisher.forget(bob);
+      expect(await publisher.forget(bob), SnapshotForgotten.notListed);
       expect(store.writes, before);
+    });
+
+    test('forget_with_no_snapshot_has_nothing_to_remove', () async {
+      expect(await publisher.forget(ada), SnapshotForgotten.notListed);
+    });
+
+    test('forget_deletes_the_file_when_the_rewrite_fails', () async {
+      await publisher.publish(
+        accounts: [
+          entry(
+            ada,
+            albums: [
+              SnapshotAlbum(
+                id: 'stube:photos:album:1',
+                name: 'Trip',
+                seenAt: seen,
+              ),
+            ],
+          ),
+          entry(bob, label: 'Bob'),
+        ],
+        active: ada,
+      );
+      store.failWrites = true;
+      expect(await publisher.forget(ada), SnapshotForgotten.fileDeleted);
+      expect(store.kept, isNull);
+    });
+
+    test('forget_says_so_when_the_file_is_still_there', () async {
+      await publisher.publish(accounts: [entry(ada)], active: ada);
+      store
+        ..failWrites = true
+        ..failDelete = true;
+      expect(await publisher.forget(ada), SnapshotForgotten.stillThere);
+      expect(store.kept, isNotNull);
+    });
+
+    test(
+      'forget_of_an_unreadable_file_that_cannot_be_replaced_deletes_it',
+      () async {
+        store.readError = const FormatException('broken');
+        store.kept = ShareSnapshot(
+          schema: 1,
+          writtenAt: noon,
+          generation: 1,
+          accounts: const [SnapshotAccount(scope: ada, household: 'h1')],
+        );
+        store.failWrites = true;
+        expect(await publisher.forget(ada), SnapshotForgotten.fileDeleted);
+        expect(store.kept, isNull);
+      },
+    );
+
+    test('a_forget_that_is_still_there_can_be_asked_again', () async {
+      await publisher.publish(accounts: [entry(ada)], active: ada);
+      store
+        ..failWrites = true
+        ..failDelete = true;
+      await publisher.forget(ada);
+      store
+        ..failWrites = false
+        ..failDelete = false;
+      expect(await publisher.forget(ada), SnapshotForgotten.removed);
+      expect(store.kept!.accounts, isEmpty);
     });
 
     test('snapshot_shows_no_live_counts_or_privacy_claims', () async {
@@ -640,6 +715,31 @@ void main() {
       expect(await none.write(sample()), isFalse);
     });
 
+    test('delete_removes_the_file_and_a_temporary_one', () async {
+      await files.write(sample());
+      File('${group.path}/$shareSnapshotFileName.tmp').writeAsStringSync('x');
+      expect(await files.delete(), isTrue);
+      expect(group.listSync(), isEmpty);
+    });
+
+    test('delete_with_nothing_there_is_done', () async {
+      expect(await files.delete(), isTrue);
+    });
+
+    test('delete_without_a_group_folder_is_done', () async {
+      final none = FileSnapshotStore(
+        groupDirectory: () async => null,
+        excludeFromBackup: (_) async => true,
+      );
+      expect(await none.delete(), isTrue);
+    });
+
+    test('delete_says_so_when_the_file_stays', () async {
+      Directory('${group.path}/$shareSnapshotFileName/inner')
+          .createSync(recursive: true);
+      expect(await files.delete(), isFalse);
+    });
+
     test('a_file_that_is_not_json_cannot_be_read', () async {
       File('${group.path}/$shareSnapshotFileName').writeAsStringSync('{');
       expect(files.read(), throwsFormatException);
@@ -653,6 +753,9 @@ final class _FailingStore implements SnapshotStore {
 
   @override
   Future<ShareSnapshot?> read() async => kept;
+
+  @override
+  Future<bool> delete() async => true;
 
   @override
   Future<bool> write(ShareSnapshot snapshot) async {
