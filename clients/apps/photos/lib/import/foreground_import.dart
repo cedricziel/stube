@@ -9,12 +9,14 @@ import 'import_cancellation.dart';
 import 'import_linker.dart';
 import 'import_planner.dart';
 import 'import_queue.dart';
+import 'import_reasons.dart';
 import 'import_uploader.dart';
 import 'landing_folder.dart';
 import 'remote_access.dart';
 import 'server_pace.dart';
 import 'share_eligibility.dart';
 import 'share_intake.dart';
+import 'staged_files.dart';
 import 'staging_area.dart';
 
 /// Where a batch is in the foreground import.
@@ -137,6 +139,10 @@ class _Run {
   int leftOut;
   String? pausedFor;
   bool goesOn = false;
+
+  // Every file still open waits for the person, who has the buttons of the file for it: a Resume
+  // of the share would find nothing to run.
+  bool onlyFilesWait = false;
 
   // What of each item's bytes is up, by item id: whole once it is uploaded or settled, the
   // server's confirmed offset while its upload runs. Only ever raised.
@@ -363,6 +369,13 @@ final class ForegroundImport {
   // name.
   Future<void> _pause(_Run run, String? reason) async {
     final name = reason ?? 'waiting';
+    try {
+      // What the files wait for now: a pause before the plan (a landing folder that refuses) is
+      // read from the rows too, or it keeps what an earlier pause found.
+      await _tally(run);
+    } on Object {
+      // The queue cannot be read (closed with its store): the pause goes on with what it had.
+    }
     _set(
       run,
       ImportPhase.paused,
@@ -674,11 +687,25 @@ final class ForegroundImport {
   /// for a deadline or repeats by itself; the owner calls again.
   Future<Map<String, Submission>> resumePending() async {
     if (_signedOut) return const {};
+    await _signedInAgain();
     final adopted = await intake.resume(queue);
     final taken = {
       for (final e in adopted.entries) e.key: await _taken(e.key, e.value),
     };
     return {...taken, ...await _recover(except: taken.keys.toSet())};
+  }
+
+  // A step that waited for a sign-in waits until the queue is told one happened, and nothing else
+  // tells it. This engine is bound to a live session of the account, so it is told when the work
+  // is taken up (a session that opens, the person's Resume): a token the server still refuses
+  // parks the step again.
+  Future<void> _signedInAgain() async {
+    if (!_bound) return;
+    try {
+      await queue.resumeAfterSignIn();
+    } on ImportQueueException {
+      // The generation moved on (a sign-out, a new session): the caller's own checks say so.
+    }
   }
 
   // The states in which an item still has work this engine drives.
@@ -737,10 +764,75 @@ final class ForegroundImport {
     ImportPhase.paused || ImportPhase.done || ImportPhase.cancelled => false,
   };
 
+  /// The person retries [itemId] of the paused share [batchId]: the item goes on from its own step
+  /// ([ImportQueue.retryPart]) and the share runs again. False when nothing was moved: no such
+  /// share here, a share that does not wait for the person, another share's item, an item that
+  /// does not wait for the person or is already linked.
+  Future<bool> retryItem(String batchId, String itemId) async {
+    final run = _askable(batchId);
+    if (run == null) return false;
+    final item = await queue.item(itemId);
+    if (item == null || item.batchId != batchId) return false;
+    if (!ImportReasons.canRetry(item.state, item.reason)) return false;
+    if (!await queue.retryPart(itemId)) return false;
+    await resume(batchId);
+    return true;
+  }
+
+  /// The person retries every file of the paused share [batchId] that waits for them: each goes on
+  /// from its own step and the share runs once. Returns how many were moved.
+  Future<int> retryAll(String batchId) async {
+    final run = _askable(batchId);
+    if (run == null) return 0;
+    var moved = 0;
+    for (final item in await queue.items(batchId)) {
+      if (ImportReasons.canRetry(item.state, item.reason) &&
+          await queue.retryPart(item.id)) {
+        moved++;
+      }
+    }
+    if (moved > 0) await resume(batchId);
+    return moved;
+  }
+
+  /// The person discards [itemId] of the paused share [batchId]: that file is left out
+  /// ([ImportQueue.discardItem]), its staged copy is deleted and nothing else of the share is
+  /// touched; the share runs again so it can end when this was the last open file. The original
+  /// the person shared stays where it is. False when nothing was discarded.
+  Future<bool> discardItem(String batchId, String itemId) async {
+    final run = _askable(batchId);
+    if (run == null) return false;
+    final row = await queue.discardItem(batchId, itemId);
+    if (row == null) return false;
+    try {
+      await StagedFiles(area).delete(row);
+    } on Object {
+      // The copy goes with the share's staging when it ends.
+    }
+    await _count(run);
+    await resume(batchId);
+    return true;
+  }
+
+  // The run of [batchId] when the person may act on its files: this session's, not over and paused.
+  _Run? _askable(String batchId) {
+    final run = _runs[batchId];
+    if (run == null || _signedOut || !_bound) return null;
+    return run.phase == ImportPhase.paused ? run : null;
+  }
+
+  /// Whether a Resume of the paused share [batchId] would run something: not when it has no run
+  /// here, is not paused, or every file still open waits for the person's Retry or Discard.
+  bool canResume(String batchId) {
+    final run = _runs[batchId];
+    return run != null && run.phase == ImportPhase.paused && !run.onlyFilesWait;
+  }
+
   /// Runs a paused batch again: its waits are due or the person fixed what held it.
   Future<void> resume(String batchId) async {
     final run = _runs[batchId];
     if (run == null) return;
+    await _signedInAgain();
     // The person asked: the watch counts its own tries afresh.
     run.softTries = 0;
     run.softAt = Duration.zero;
@@ -1101,6 +1193,10 @@ final class ForegroundImport {
       rows.where((r) => settledStates.contains(r.state)).length,
     );
     run.leftOut = max(run.leftOut, rows.where(isLeftOut).length);
+    final open = rows.where((r) => !settledStates.contains(r.state)).toList();
+    run.onlyFilesWait =
+        open.isNotEmpty &&
+        open.every((r) => ImportReasons.canDiscard(r.state, r.reason));
     run.bytesTotal = rows.fold(0, (a, r) => a + r.size);
     for (final r in rows.where(_isUp)) {
       _raise(run, r.id, r.size);

@@ -63,4 +63,42 @@ void main() {
       'Tue, Dec 1 at 09:05',
     );
   });
+
+  testWidgets('a_date_of_another_year_says_the_year', (tester) async {
+    expect(
+      await say(tester, DateTime(2025, 12, 1, 9, 5)),
+      'Mon, Dec 1, 2025 at 9:05 AM',
+    );
+  });
+
+  test('days_are_counted_on_the_calendar_not_in_hours', () {
+    // A local day of 23 hours (the spring clock change) is still one day: only the calendar date
+    // counts. The function reads the dates alone, so these hold in any time zone.
+    expect(
+      calendarDaysBetween(
+        DateTime(2026, 3, 30, 14, 5),
+        DateTime(2026, 3, 29, 14, 5),
+      ),
+      1,
+    );
+    expect(
+      calendarDaysBetween(
+        DateTime(2026, 3, 30, 0, 5),
+        DateTime(2026, 3, 29, 23, 55),
+      ),
+      1,
+    );
+    expect(calendarDaysBetween(DateTime(2026, 3, 1), DateTime(2026, 2, 28)), 1);
+    expect(
+      calendarDaysBetween(
+        DateTime(2026, 12, 23, 23, 59),
+        DateTime(2026, 12, 23, 0, 1),
+      ),
+      0,
+    );
+    expect(
+      calendarDaysBetween(DateTime(2026, 1, 1), DateTime(2025, 12, 1)),
+      31,
+    );
+  });
 }

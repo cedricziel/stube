@@ -320,8 +320,7 @@ final class _Rows implements ImportRowSource, ImportItemSource {
 
   // Only a batch the engine itself holds can be run again.
   @override
-  bool canResume(String batchId) =>
-      _live(batchId)?.current(batchId)?.phase == ImportPhase.paused;
+  bool canResume(String batchId) => _live(batchId)?.canResume(batchId) ?? false;
 
   // The binding is live and lists [batchId], and the file's fence is clear: one look, made
   // before an action or a read and again after a read. A fence or epoch that moved ends the
@@ -357,10 +356,23 @@ final class _Rows implements ImportRowSource, ImportItemSource {
       batchId,
       _engine?.itemBytes(batchId) ?? const {},
       ImportItemWords.whyNotRunning(current(batchId)),
+      _engine?.current(batchId)?.phase == ImportPhase.paused,
     );
     await _check(batchId);
     return lines;
   }
+
+  @override
+  Future<bool> retryItem(String batchId, String itemId) async =>
+      (await _admit(batchId)).retryItem(batchId, itemId);
+
+  @override
+  Future<int> retryAll(String batchId) async =>
+      (await _admit(batchId)).retryAll(batchId);
+
+  @override
+  Future<bool> discardItem(String batchId, String itemId) async =>
+      (await _admit(batchId)).discardItem(batchId, itemId);
 
   @override
   Future<void> cancel(String batchId) async {

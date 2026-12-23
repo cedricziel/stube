@@ -6,6 +6,7 @@ import 'package:drift/drift.dart';
 import '../backup/account_scope.dart';
 import 'import_database.dart';
 import 'import_errors.dart';
+import 'import_reasons.dart';
 import 'send_gate.dart';
 
 export '../backup/account_scope.dart';
@@ -52,7 +53,15 @@ enum CreateKeyReplacement {
 
   /// The landing folder changed after a create was claimed for the old one,
   /// and the old folder was read back first: nothing of the item was there.
-  parentChanged('parent_changed');
+  parentChanged('parent_changed'),
+
+  /// The server answered the create 404 (no claim on the blob): nothing was
+  /// created, and the server replays that answer for the same key.
+  notFound('not_found'),
+
+  /// The server refused the create for the caller's rights (403): nothing was
+  /// created, and the server replays that answer for the same key.
+  refused('refused');
 
   const CreateKeyReplacement(this.code);
 
@@ -1038,7 +1047,8 @@ final class ImportQueue {
   });
 
   /// The person asked to retry [itemId]: an item that is `held` or `failed`
-  /// goes on from its own step. One the app could not confirm at the link
+  /// goes on from its own step; one that waits on its step for storage
+  /// (`insufficient_storage`) has the wait ended and is due at once. One the app could not confirm at the link
   /// (`unconfirmed`) takes a new create key once ([retryUnconfirmed]); any other
   /// goes back to `uploading` when it has its hash (the upload step finds out
   /// whether the server already holds the bytes), else to `staged`. An item
@@ -1050,26 +1060,79 @@ final class ImportQueue {
     if (_ended(await batch(row.batchId))) return false;
     // A file or an asset it already has is never made again: the item is
     // past the upload and the link, and an album hold is not a retry of them.
-    if (!const ['held', 'failed'].contains(row.state) ||
+    if (!ImportReasons.canDiscard(row.state, row.reason) ||
         row.fileId != null ||
         row.assetId != null) {
       return false;
     }
-    if (row.state == 'held' && _retryableByKey.contains(row.reason)) {
+    if (ImportReasons.waitsForStorage(row.state, row.reason)) {
+      // The step stays where it is, its upload kept: only the wait ends, and the step is due now.
+      await _update(
+        itemId,
+        const ImportItemsCompanion(
+          reason: Value(null),
+          attempts: Value(0),
+          nextAttemptAt: Value(null),
+        ),
+      );
+      return true;
+    }
+    // A create was sent for the body in play only when a folder was claimed for it: an item the
+    // upload could not confirm has none, and nothing of it is in Files to be doubled.
+    if (row.state == 'held' &&
+        _retryableByKey.contains(row.reason) &&
+        row.createParent != null) {
       await retryUnconfirmed(itemId);
       return true;
     }
     await _update(
       itemId,
       ImportItemsCompanion(
-        state: Value(row.blake3 == null ? 'staged' : 'uploading'),
+        // A refused library lookup (`access`) held the item before it was planned: it is planned
+        // again (its hash is kept), so a photo the library already has is not made twice.
+        state: Value(
+          row.blake3 == null || row.reason == 'access' ? 'staged' : 'uploading',
+        ),
         reason: const Value(null),
         attempts: const Value(0),
+        blobMisses: const Value(0),
         nextAttemptAt: const Value(null),
       ),
     );
     return true;
   });
+
+  /// The person discards [itemId] of [batchId]: an item that is `held` or `failed`, has neither its
+  /// Files entry nor an asset and belongs to a batch that has not ended becomes `skipped` with the
+  /// reason `discarded` (settled and left out, so the share can end), its upload key, path and waits
+  /// forgotten. Nothing else of the batch is touched. Returns the row as it was, to delete its
+  /// staged copy, or null when nothing was discarded (another batch's item, not waiting for the
+  /// person, already linked, an ended batch).
+  Future<ImportItemRow?> discardItem(String batchId, String itemId) =>
+      _tx(() async {
+        final row = await _itemOrNull(itemId);
+        if (row == null || row.batchId != batchId) return null;
+        if (_ended(await batch(batchId))) return null;
+        if (!ImportReasons.canDiscard(row.state, row.reason) ||
+            row.fileId != null ||
+            row.assetId != null) {
+          return null;
+        }
+        await _update(
+          itemId,
+          const ImportItemsCompanion(
+            state: Value('skipped'),
+            reason: Value('discarded'),
+            uploadKey: Value(null),
+            uploadPath: Value(null),
+            nextAttemptAt: Value(null),
+          ),
+        );
+        // Another file that is the same bytes was left out for this one: it is the share's copy now.
+        final hash = row.blake3;
+        if (hash != null) await _reopenTwins(batchId, hash, except: itemId);
+        return row;
+      });
 
   /// The items of [batchId], in the order they were added.
   Future<List<ImportItemRow>> items(String batchId) => _read(
@@ -1768,9 +1831,15 @@ final class ImportQueue {
   /// The server holds no claim on the bytes: [itemId] goes back to `uploading`
   /// and the miss is counted. The [maxBlobMisses]th further miss holds the item
   /// (`blob_missing`) instead, so a blob the server keeps losing cannot loop.
+  ///
+  /// The 404 is a definite answer, nothing was created, and the server replays
+  /// the answer it gave to a key: the key of the [body] that got it is replaced,
+  /// so the create after the next upload is a new request, and the folder it
+  /// was claimed for is let go.
   Future<UploadSend> sendToUpload(
     String itemId, {
     required StepIdentity identity,
+    required CreateBody body,
   }) => _tx(() async {
     final row = await _itemOrNull(itemId);
     if (row == null) return UploadSend.stale;
@@ -1781,6 +1850,8 @@ final class ImportQueue {
       return UploadSend.stale;
     }
     final held = row.blobMisses >= maxBlobMisses;
+    final key = await _freshKey(const {});
+    final rename = body == CreateBody.rename;
     await _update(
       itemId,
       ImportItemsCompanion(
@@ -1788,6 +1859,13 @@ final class ImportQueue {
         reason: const Value('blob_missing'),
         blobMisses: Value(row.blobMisses + 1),
         nextAttemptAt: const Value(null),
+        createKey: rename ? const Value.absent() : Value(key),
+        createKeyRename: rename ? Value(key) : const Value.absent(),
+        createParent: const Value(null),
+        keyReplaced: Value(
+          '${rename ? 'create_key_rename' : 'create_key'}:'
+          '${CreateKeyReplacement.notFound.code}',
+        ),
       ),
     );
     return held ? UploadSend.held : UploadSend.sent;
@@ -1795,21 +1873,43 @@ final class ImportQueue {
 
   /// Holds the [step] (`linking` or `uploading`) of [itemId] for the person's
   /// decision, naming the [reason]; only while the item is still in that step.
+  ///
+  /// With [replacing], the key of that create body is replaced in the same write: the server
+  /// replays what it answered to a key, so a refusal held for the person must not be asked again
+  /// under it.
   Future<PlanWrite> holdStep(
     String itemId, {
     required StepIdentity identity,
     required String step,
     required String reason,
-  }) => _step(
-    itemId,
-    identity: identity,
-    from: [step],
-    change: (row, batch) => ImportItemsCompanion(
-      state: const Value('held'),
-      reason: Value(reason),
-      nextAttemptAt: const Value(null),
-    ),
-  );
+    CreateBody? replacing,
+  }) async {
+    final fresh = replacing == null ? null : await _freshKey(const {});
+    final rename = replacing == CreateBody.rename;
+    return _step(
+      itemId,
+      identity: identity,
+      from: [step],
+      change: (row, batch) => ImportItemsCompanion(
+        state: const Value('held'),
+        reason: Value(reason),
+        nextAttemptAt: const Value(null),
+        createKey: fresh == null || rename
+            ? const Value.absent()
+            : Value(fresh),
+        createKeyRename: fresh == null || !rename
+            ? const Value.absent()
+            : Value(fresh),
+        createParent: fresh == null ? const Value.absent() : const Value(null),
+        keyReplaced: fresh == null
+            ? const Value.absent()
+            : Value(
+                '${rename ? 'create_key_rename' : 'create_key'}:'
+                '${CreateKeyReplacement.refused.code}',
+              ),
+      ),
+    );
+  }
 
   /// Leaves [itemId] out for [reason] (a file the server will not take); only
   /// while the item is still in [step].

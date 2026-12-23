@@ -332,6 +332,11 @@ After confirmation the batch SHALL be written to a durable per-account queue bef
 - **WHEN** the person opens "Show files" on a share in the Imports screen
 - **THEN** every file of the share is listed in the order it was added with its name (or "Photo N of M" when it has none) and one status word with one sentence: waiting, checking, uploading with its percentage, adding, added, left out, too large, cancelled, or "Needs you" with the reason; a file in the library but not in the album says so, and one note says the share continues by itself while the app is open when something waits (`import_item_words_test`, `import_item_list_test`)
 
+#### Scenario: Retry or discard one file
+
+- **WHEN** a file of a paused share waits for the person and the person taps Retry, Retry all or Discard
+- **THEN** Retry moves only that file (or every file a retry can mend) and the share runs again; Discard first asks, then leaves that one file out, deletes only its staged copy (the original stays where it is) and counts it as left out so the share can end; a file already linked, a share of an earlier process and a share that runs offer neither (`item_actions_test`, `import_item_list_test`); a file that waits for storage has both, and Retry ends the wait at once; Retry after a lost blob or an upload the app could not confirm goes through the upload again under a new create key and creates the file once (`item_retry_engine_test`)
+
 #### Scenario: A large file moves the bar while it uploads
 
 - **WHEN** one large file of a share is uploading

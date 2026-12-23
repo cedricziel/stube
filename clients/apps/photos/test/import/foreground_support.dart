@@ -82,6 +82,10 @@ final class Harness {
   /// The batches the engine said the library has new photos for.
   final List<String> libraryChanges = [];
 
+  /// The server stores the bytes of an upload but the household holds no claim on them (the blob
+  /// was lost after the upload said it was there): a create then answers 404.
+  bool loseClaims = false;
+
   /// Lets the held server answer go; set by a test that holds one.
   late void Function() release;
   int _batches = 0;
@@ -139,7 +143,9 @@ final class Harness {
             chunkBytes: 8,
           ),
         ),
-        h.rig.files.claims.add,
+        (blake3) {
+          if (!h.loseClaims) h.rig.files.claims.add(blake3);
+        },
       ),
       sources: h.files,
       now: () => h.rig.clock,

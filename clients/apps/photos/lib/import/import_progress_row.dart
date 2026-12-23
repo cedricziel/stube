@@ -59,7 +59,7 @@ final class _EngineSource implements ImportRowSource, ImportItemSource {
   @override
   bool canCancel(String batchId) => true;
   @override
-  bool canResume(String batchId) => true;
+  bool canResume(String batchId) => _engine.canResume(batchId);
   @override
   Future<void> cancel(String batchId) => _engine.cancel(batchId);
   @override
@@ -68,8 +68,21 @@ final class _EngineSource implements ImportRowSource, ImportItemSource {
   Future<void> retryCleanup(String batchId) =>
       _engine.retryCleanup(batchId: batchId);
   @override
-  Future<List<ImportItemLine>> items(String batchId) =>
-      readImportItemLines(_engine.queue, batchId, _engine.itemBytes(batchId));
+  Future<List<ImportItemLine>> items(String batchId) => readImportItemLines(
+    _engine.queue,
+    batchId,
+    _engine.itemBytes(batchId),
+    ImportItemWords.whyNotRunning(_engine.current(batchId)),
+    _engine.current(batchId)?.phase == ImportPhase.paused,
+  );
+  @override
+  Future<bool> retryItem(String batchId, String itemId) =>
+      _engine.retryItem(batchId, itemId);
+  @override
+  Future<int> retryAll(String batchId) => _engine.retryAll(batchId);
+  @override
+  Future<bool> discardItem(String batchId, String itemId) =>
+      _engine.discardItem(batchId, itemId);
 
   // One engine is one source: a parent that rebuilds with a new wrapper of the
   // same engine does not reset a row that is in the middle of a cancel.

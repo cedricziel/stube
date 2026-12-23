@@ -12,11 +12,20 @@ String whenWords(BuildContext context, DateTime at, DateTime now) {
     TimeOfDay.fromDateTime(at),
     alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
   );
-  final today = DateTime(now.year, now.month, now.day);
-  final day = DateTime(at.year, at.month, at.day);
-  return switch (today.difference(day).inDays) {
+  final date = at.year == now.year
+      ? l10n.formatMediumDate(at)
+      : '${l10n.formatMediumDate(at)}, ${at.year}';
+  return switch (calendarDaysBetween(now, at)) {
     0 => 'today at $time',
     1 => 'yesterday at $time',
-    _ => '${l10n.formatMediumDate(at)} at $time',
+    _ => '$date at $time',
   };
 }
+
+/// How many calendar days [later] is after [earlier], from their dates alone: a local day of 23 or
+/// 25 hours (a clock change) is still one day.
+int calendarDaysBetween(DateTime later, DateTime earlier) => DateTime.utc(
+  later.year,
+  later.month,
+  later.day,
+).difference(DateTime.utc(earlier.year, earlier.month, earlier.day)).inDays;

@@ -80,7 +80,9 @@ abstract final class ImportItemWords {
     }
     // On its way. A reason the person has to act on is never a wait, whatever the state.
     final known = ImportReasons.of(reason);
-    if (known != null && !known.byItself) return _needsYou(reason);
+    // A lost blob is sent again by the engine until it is held; only then does it need the person.
+    final resent = reason == 'blob_missing';
+    if (known != null && !known.byItself && !resent) return _needsYou(reason);
     if (notRunning != null) {
       return ImportItemReading('Waiting', detail: notRunning);
     }
@@ -100,11 +102,12 @@ abstract final class ImportItemWords {
     if (reason != null || state == 'waiting_network') {
       return ImportItemReading(
         'Waiting',
-        detail:
-            known?.words ??
-            (reason == null
-                ? 'Waiting for a connection.'
-                : 'Waiting to try again.'),
+        detail: resent
+            ? 'The server lost an upload. Sending it again.'
+            : known?.words ??
+                  (reason == null
+                      ? 'Waiting for a connection.'
+                      : 'Waiting to try again.'),
         waits: true,
       );
     }
@@ -191,6 +194,9 @@ final class ImportItemLine {
     required this.position,
     required this.total,
     required this.reading,
+    this.canRetry = false,
+    this.canDiscard = false,
+    this.mayBeInFiles = false,
   });
 
   /// The item's id.
@@ -211,6 +217,16 @@ final class ImportItemLine {
   /// What it says about itself.
   final ImportItemReading reading;
 
+  /// Whether the person can retry it now: the share waits for them and a retry can mend it.
+  final bool canRetry;
+
+  /// Whether the person can discard it now: the share waits for them and the file is not linked.
+  final bool canDiscard;
+
+  /// Whether the file may already be in Files although the app could not confirm it
+  /// (`unconfirmed`): a discard of it deletes only the app's copy.
+  final bool mayBeInFiles;
+
   /// What the line is called: the name, or "Photo 2 of 5" when there is none.
   String get label {
     final trimmed = name.trim();
@@ -224,6 +240,16 @@ final class ImportItemLine {
 abstract interface class ImportItemSource {
   /// The lines of [batchId], in the order the files were added, or a throw when they cannot be read.
   Future<List<ImportItemLine>> items(String batchId);
+
+  /// Retries one file of the paused share [batchId]; false when nothing was moved.
+  Future<bool> retryItem(String batchId, String itemId);
+
+  /// Retries every file of the paused share [batchId] that can be retried; how many were moved.
+  Future<int> retryAll(String batchId);
+
+  /// Discards one file of the paused share [batchId] and deletes its staged copy; false when
+  /// nothing was discarded.
+  Future<bool> discardItem(String batchId, String itemId);
 }
 
 /// The lines of [batchId] read from [queue] (a select, nothing written), with the bytes [sent] the
@@ -233,6 +259,7 @@ Future<List<ImportItemLine>> readImportItemLines(
   String batchId, [
   Map<String, int> sent = const {},
   String? notRunning,
+  bool canAct = false,
 ]) async {
   final rows = await queue.items(batchId);
   return [
@@ -243,6 +270,12 @@ Future<List<ImportItemLine>> readImportItemLines(
         mediaType: rows[i].mediaType,
         position: i + 1,
         total: rows.length,
+        canDiscard: canAct && _discardable(rows[i]),
+        mayBeInFiles: rows[i].reason == 'unconfirmed',
+        canRetry:
+            canAct &&
+            _discardable(rows[i]) &&
+            ImportReasons.canRetry(rows[i].state, rows[i].reason),
         reading: ImportItemWords.of(
           state: rows[i].state,
           reason: rows[i].reason,
@@ -256,3 +289,10 @@ Future<List<ImportItemLine>> readImportItemLines(
       ),
   ];
 }
+
+// A file that waits for the person and has neither its Files entry nor an asset: its staged copy
+// is all there is to discard.
+bool _discardable(ImportItemRow r) =>
+    ImportReasons.canDiscard(r.state, r.reason) &&
+    r.fileId == null &&
+    r.assetId == null;
