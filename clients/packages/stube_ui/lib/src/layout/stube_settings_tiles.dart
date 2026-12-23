@@ -11,17 +11,22 @@ class StubeSwitchTile extends StatelessWidget {
     required this.value,
     required this.onChanged,
     this.subtitle,
+    this.flush = false,
     super.key,
   });
 
   /// What the setting is called.
   final String title;
 
-  /// What it does, in one line.
+  /// What it does, in the secondary style (like [StubeValueTile]'s value).
   final String? subtitle;
 
   /// Whether it is on.
   final bool value;
+
+  /// Without the row's own side padding, for a row that sits inside a container that already
+  /// pads its content (a bar, a card), so it lines up with the text around it.
+  final bool flush;
 
   /// Called with the new value, or null while the setting cannot change.
   final ValueChanged<bool>? onChanged;
@@ -29,13 +34,24 @@ class StubeSwitchTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>();
+    final scheme = Theme.of(context).colorScheme;
+    final style = Theme.of(context).textTheme;
     return MergeSemantics(
       child: SwitchListTile(
         title: Text(title),
-        subtitle: subtitle == null ? null : Text(subtitle!),
+        subtitle: subtitle == null
+            ? null
+            : Text(
+                subtitle!,
+                style: style.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
         value: value,
         onChanged: onChanged,
-        contentPadding: EdgeInsets.symmetric(horizontal: tokens?.space4 ?? 0),
+        contentPadding: flush
+            ? EdgeInsets.zero
+            : EdgeInsets.symmetric(horizontal: tokens?.space4 ?? 0),
       ),
     );
   }

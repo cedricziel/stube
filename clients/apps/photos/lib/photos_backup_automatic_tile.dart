@@ -116,6 +116,7 @@ class _AutomaticBackupSwitchTileState extends State<AutomaticBackupSwitchTile> {
       children: <Widget>[
         StubeSwitchTile(
           key: const ValueKey('photos-backup-automatic'),
+          flush: true,
           title: 'Keep backing up automatically',
           subtitle:
               'Your ${widget.phone} decides when; it can take hours. '
