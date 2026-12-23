@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'album_guard.dart';
+import 'album_picker.dart';
 import 'destination_rules.dart';
 import 'import_queue.dart';
 
@@ -593,47 +594,14 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
           selected: destination is PrivateDestination,
           onTap: () => _choose(const PrivateDestination()),
         ),
-        if (offer == null && !_broken)
-          const StubeLoading(label: 'Reading your albums'),
-        if (_broken || offer?.listState == AlbumListState.unavailable)
-          Padding(
-            padding: EdgeInsets.all(tokens.space4),
-            child: const StubeMessageBlock.error(
-              message: "Albums can't be listed right now.",
-            ),
-          ),
-        if (offer?.listState == AlbumListState.denied)
-          Padding(
-            padding: EdgeInsets.all(tokens.space4),
-            child: const StubeMessageBlock.info(
-              message: "Albums can't be listed for this account.",
-            ),
-          ),
-        for (final listing in offer?.albums ?? const <AlbumListing>[])
-          ListTile(
-            key: ValueKey('share-album-${listing.id}'),
-            title: Text(listing.name ?? 'Album'),
-            selected: destination.albumId == listing.id,
-            onTap: () => _choose(offer!.choose(listing.id)!),
-          ),
-        if (destination is AlbumDestination)
-          Padding(
-            padding: EdgeInsets.symmetric(horizontal: tokens.space4),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                StubeMessageBlock.info(message: destination.warning.text),
-                CheckboxListTile(
-                  key: const ValueKey('share-ack'),
-                  contentPadding: EdgeInsets.zero,
-                  controlAffinity: ListTileControlAffinity.leading,
-                  title: const Text('I understand'),
-                  value: _acknowledged,
-                  onChanged: (v) => setState(() => _acknowledged = v ?? false),
-                ),
-              ],
-            ),
-          ),
+        AlbumPicker(
+          offer: offer,
+          broken: _broken,
+          destination: destination,
+          acknowledged: _acknowledged,
+          onChoose: _choose,
+          onAcknowledged: (v) => setState(() => _acknowledged = v),
+        ),
       ],
     );
   }
