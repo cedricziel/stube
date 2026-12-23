@@ -58,7 +58,7 @@ extension BackgroundTaskHandle {
 extension BGTask: BackgroundTaskHandle {}
 
 /// The wake for a background upload session as a task: it is over when Dart has recorded what the
-/// session delivered, or after [deadline], and then iOS's completion handler is called, once.
+/// session delivered, or after [deadline]. [onDone] says how, once: true when Dart finished it.
 final class UploadEventsWake: BackgroundTaskHandle {
   /// iOS gives an app about 30 s; Dart is told to stop well before.
   static let deadlineSeconds: TimeInterval = 20
@@ -67,17 +67,17 @@ final class UploadEventsWake: BackgroundTaskHandle {
   var expirationHandler: (() -> Void)?
   let details: [String: Any]
   let deadline: TimeInterval? = UploadEventsWake.deadlineSeconds
-  private var completion: (() -> Void)?
+  private var onDone: ((Bool) -> Void)?
 
-  init(session: String, completion: @escaping () -> Void) {
+  init(session: String, onDone: @escaping (Bool) -> Void) {
     details = ["session": session]
-    self.completion = completion
+    self.onDone = onDone
   }
 
   func setTaskCompleted(success: Bool) {
-    let done = completion
-    completion = nil
-    done?()
+    let done = onDone
+    onDone = nil
+    done?(success)
   }
 }
 

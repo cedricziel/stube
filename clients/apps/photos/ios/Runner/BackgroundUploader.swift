@@ -79,7 +79,7 @@ struct BackgroundResult: Codable, Equatable {
 
 /// What the person's policy lets the session do (D8): the three flags of the session
 /// configuration mirror the network policy.
-struct BackgroundTransferPolicy: Equatable {
+struct BackgroundTransferPolicy: Equatable, Hashable {
   var allowsCellular: Bool
   var allowsExpensive: Bool
   var allowsConstrained: Bool
@@ -193,6 +193,14 @@ final class BackgroundJournal {
     try? manager.removeItem(at: resultURL(id))
   }
 
+  /// Forgets a chunk and its result but keeps the chunk file: it is being moved to another journal.
+  func forget(_ id: String) {
+    lock.lock()
+    defer { lock.unlock() }
+    try? manager.removeItem(at: chunkURL(id))
+    try? manager.removeItem(at: resultURL(id))
+  }
+
   /// Forgets a chunk and its result and deletes the chunk file: the app has read the result.
   func acknowledge(_ id: String) {
     lock.lock()
@@ -228,14 +236,40 @@ final class BackgroundUploader: NSObject, URLSessionTaskDelegate {
     return configuration
   }
 
-  private let journal: BackgroundJournal
+  let journal: BackgroundJournal
   private let onResult: ((BackgroundResult) -> Void)?
   private var session: URLSession!
   private let queue: OperationQueue
 
   /// The handler iOS gave to `application(_:handleEventsForBackgroundURLSession:completionHandler:)`;
   /// it is called once the session has delivered everything that happened while the app was away.
-  var backgroundCompletion: (() -> Void)?
+  var backgroundCompletion: (() -> Void)? {
+    get {
+      handlerLock.lock()
+      defer { handlerLock.unlock() }
+      return handler
+    }
+    set {
+      handlerLock.lock()
+      // The events may have come before anyone asked for them: they are not lost.
+      if eventsCame, let newValue {
+        eventsCame = false
+        handler = nil
+        handlerLock.unlock()
+        DispatchQueue.main.async(execute: newValue)
+        return
+      }
+      handler = newValue
+      handlerLock.unlock()
+    }
+  }
+  private let handlerLock = NSLock()
+  private var handler: (() -> Void)?
+  private var eventsCame = false
+
+  /// Called once the session has reported that it is invalid (after [invalidate]): only then may another
+  /// session be made with the same identifier.
+  var onInvalidated: (() -> Void)?
 
   /// [onResult] is told of each result after it is in the journal.
   init(
@@ -292,6 +326,27 @@ final class BackgroundUploader: NSObject, URLSessionTaskDelegate {
         && !running.contains(Self.description(id: $0.id, attempt: $0.attempt))
     }
   }
+
+  /// The descriptions (`id#attempt`) of the tasks the session still has, a cancelled one until its
+  /// result is written.
+  func runningDescriptions() async -> Set<String> {
+    Set(await session.allTasks.compactMap(\.taskDescription))
+  }
+
+  /// Cancels the tasks of every chunk of [itemKey]; each ends as `cancelled` and is recorded.
+  func cancelItem(_ itemKey: String) {
+    for chunk in journal.chunks() where chunk.itemKey == itemKey {
+      cancelTasks(description: Self.description(id: chunk.id, attempt: chunk.attempt))
+    }
+  }
+
+  /// Cancels every task of the session.
+  func cancelEverything() {
+    session.getAllTasks { $0.forEach { $0.cancel() } }
+  }
+
+  /// Ends the session: its tasks are cancelled and no further call may use it.
+  func invalidate() { session.invalidateAndCancel() }
 
   /// The app has read [id]'s result: the journal and the chunk file go.
   func acknowledge(_ id: String) { journal.acknowledge(id) }
@@ -356,9 +411,20 @@ final class BackgroundUploader: NSObject, URLSessionTaskDelegate {
     finish(description: description, status: http?.statusCode, headers: headers, error: error as? URLError)
   }
 
-  func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
-    let completion = backgroundCompletion
-    backgroundCompletion = nil
-    DispatchQueue.main.async { completion?() }
+  func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) { eventsDelivered() }
+
+  /// The session has delivered what happened while the app was away: iOS's handler is called, now or as
+  /// soon as there is one.
+  func eventsDelivered() {
+    handlerLock.lock()
+    let completion = handler
+    handler = nil
+    if completion == nil { eventsCame = true }
+    handlerLock.unlock()
+    if let completion { DispatchQueue.main.async(execute: completion) }
+  }
+
+  func urlSession(_ session: URLSession, didBecomeInvalidWithError error: Error?) {
+    DispatchQueue.main.async { [weak self] in self?.onInvalidated?() }
   }
 }
