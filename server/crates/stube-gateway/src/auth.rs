@@ -25,9 +25,7 @@ use base64::engine::general_purpose::STANDARD;
 use http::header::{AUTHORIZATION, WWW_AUTHENTICATE};
 use http::request::Parts;
 use http::{HeaderMap, HeaderValue, Method};
-use stube_sdk::{
-    AppPasswordVerifier, AuthMethods, BoxFuture, CoreProblem, Principal, Problem, TokenVerifier,
-};
+use stube_sdk::{AppPasswordVerifier, AuthMethods, CoreProblem, Principal, Problem, TokenVerifier};
 
 use crate::cors::is_origin;
 use crate::csrf;
@@ -242,17 +240,13 @@ pub(crate) fn template(request: &Request) -> Option<String> {
         .map(|matched| matched.as_str().to_owned())
 }
 
-/// `verifying`, or `500 internal` once [`VERIFY_TIMEOUT`] passes.
-async fn within_limit<T>(
-    verifying: BoxFuture<'_, Result<T, Problem>>,
-    route: Option<&str>,
-) -> Result<T, Problem> {
-    tokio::time::timeout(VERIFY_TIMEOUT, verifying)
-        .await
-        .unwrap_or_else(|_| {
-            tracing::error!(?route, "credential verification timed out");
-            Err(Problem::core(CoreProblem::Internal))
-        })
+/// What `verifying` answers, or `None` once [`VERIFY_TIMEOUT`] passes.
+async fn within_limit<T>(verifying: impl Future<Output = T>, route: Option<&str>) -> Option<T> {
+    let verified = tokio::time::timeout(VERIFY_TIMEOUT, verifying).await.ok();
+    if verified.is_none() {
+        tracing::error!(?route, "credential verification timed out");
+    }
+    verified
 }
 
 async fn authenticate(verifiers: &Verifiers, request: Request, next: Next) -> Response {
@@ -277,6 +271,11 @@ async fn authenticate(verifiers: &Verifiers, request: Request, next: Next) -> Re
     {
         Ok(None) => {}
         Ok(Some(principal)) => {
+            if entry.meta.counted_per_address
+                && let Err(limited) = unauthenticated.take()
+            {
+                return limited;
+            }
             parts.extensions.insert::<Principal>(principal);
         }
         Err(refused) => return refused,
@@ -296,7 +295,7 @@ async fn principal(
 ) -> Result<Option<Principal>, Response> {
     let app_passwords = methods == AuthMethods::BearerOrAppPassword;
     let refuse = |error: &str| Err(challenge(app_passwords, Some(error)));
-    let (verified, budget) = match credentials(&parts.headers) {
+    let (verified, lookup) = match credentials(&parts.headers) {
         Credentials::None => {
             let cookie = (methods == AuthMethods::BearerOrWebSession)
                 .then(|| session_cookie(&parts.method, &parts.headers))
@@ -309,30 +308,31 @@ async fn principal(
                     Ok(None)
                 };
             };
-            let budget = unauthenticated.lookup()?;
+            let lookup = unauthenticated.lookup("cookie", cookie).await?;
             let request = (&parts.method, parts.uri.path(), &parts.headers);
             let verified = by_web_session(verifiers, request, cookie, route).await?;
-            (verified, Some(budget))
+            (verified, Some(lookup))
         }
         Credentials::Bearer(token) if verifiers.token.checks_signature_first(&token) => {
             let verified = within_limit(verifiers.token.verify(&token), route).await;
-            let refused = verified
-                .as_ref()
-                .is_err_and(|problem| !problem.status().is_server_error());
+            let refused =
+                matches!(&verified, Some(Err(problem)) if !problem.status().is_server_error());
             if refused && verifiers.token.is_expired(&token).await {
                 return refuse("invalid_token");
             }
             (verified, None)
         }
         Credentials::Bearer(token) => {
-            let budget = unauthenticated.lookup()?;
+            let lookup = unauthenticated.lookup("bearer", &token).await?;
             let verified = within_limit(verifiers.token.verify(&token), route).await;
-            (verified, Some(budget))
+            (verified, Some(lookup))
         }
         Credentials::Basic(user, password) if app_passwords => {
-            let budget = unauthenticated.lookup()?;
+            // A user name has no colon, so the pair is unambiguous.
+            let pair = format!("{user}:{password}");
+            let lookup = unauthenticated.lookup("basic", &pair).await?;
             let verifying = verifiers.app_password.verify(&user, &password);
-            (within_limit(verifying, route).await, Some(budget))
+            (within_limit(verifying, route).await, Some(lookup))
         }
         Credentials::Basic(..) => {
             unauthenticated.take()?;
@@ -344,17 +344,28 @@ async fn principal(
         }
     };
     match verified {
-        Ok(principal) => Ok(Some(principal)),
+        Some(Ok(principal)) => {
+            if let Some(lookup) = lookup {
+                lookup.accepted();
+            }
+            Ok(Some(principal))
+        }
         // A failure of the verifier itself (its store is down) passes as it is; every
         // other answer is a rejection of the credential.
-        Err(problem) if problem.status().is_server_error() => Err(rejection(problem)),
-        Err(_) => {
-            match budget {
-                Some(budget) => unauthenticated.refused(budget),
+        Some(Err(problem)) if problem.status().is_server_error() => {
+            if let Some(lookup) = lookup {
+                lookup.failed();
+            }
+            Err(rejection(problem))
+        }
+        Some(Err(_)) => {
+            match lookup {
+                Some(lookup) => lookup.refused(),
                 None => unauthenticated.take()?,
             }
             refuse("invalid_token")
         }
+        None => Err(rejection(Problem::core(CoreProblem::Internal))),
     }
 }
 
@@ -367,9 +378,9 @@ async fn by_web_session(
     (method, path, headers): (&Method, &str, &HeaderMap),
     cookie: &str,
     route: Option<&str>,
-) -> Result<Result<Principal, Problem>, Response> {
+) -> Result<Option<Result<Principal, Problem>>, Response> {
     let Some(sessions) = &verifiers.web_sessions else {
-        return Ok(Err(Problem::core(CoreProblem::Unauthenticated)));
+        return Ok(Some(Err(Problem::core(CoreProblem::Unauthenticated))));
     };
     if !csrf::from_this_origin(method, headers, &sessions.origin) {
         return Err(rejection(csrf::csrf_failed()));
@@ -388,12 +399,7 @@ async fn by_web_session(
         }
         Ok(verifiers.token.verify(credential.bearer()).await)
     };
-    tokio::time::timeout(VERIFY_TIMEOUT, verifying)
-        .await
-        .unwrap_or_else(|_| {
-            tracing::error!(?route, "web session verification timed out");
-            Ok(Err(Problem::core(CoreProblem::Internal)))
-        })
+    within_limit(verifying, route).await.transpose()
 }
 
 /// `401 unauthenticated` with the route's challenges: `Bearer` (with `error`, if any)

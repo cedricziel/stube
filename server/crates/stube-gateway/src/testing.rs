@@ -258,10 +258,23 @@ fn rejected() -> Problem {
 #[derive(Default)]
 pub(crate) struct FakeVerifier {
     answers: std::collections::BTreeMap<String, Result<stube_sdk::Principal, Problem>>,
+    revoked: Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
+    slow: Option<std::time::Duration>,
     calls: Option<Arc<std::sync::atomic::AtomicUsize>>,
 }
 
 impl FakeVerifier {
+    /// Takes `delay` for each answer.
+    pub(crate) fn slow(mut self, delay: std::time::Duration) -> Self {
+        self.slow = Some(delay);
+        self
+    }
+
+    /// The tokens it rejects from now on, whatever [`accept`](Self::accept) said.
+    pub(crate) fn revoked(&self) -> Arc<std::sync::Mutex<std::collections::BTreeSet<String>>> {
+        Arc::clone(&self.revoked)
+    }
+
     /// Accepts `token` as `principal`.
     pub(crate) fn accept(mut self, token: &str, principal: stube_sdk::Principal) -> Self {
         self.answers.insert(token.to_owned(), Ok(principal));
@@ -295,12 +308,19 @@ impl stube_sdk::TokenVerifier for FakeVerifier {
         if let Some(calls) = &self.calls {
             calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }
+        let revoked = self.revoked.lock().unwrap().contains(bearer);
         let answer = self
             .answers
             .get(bearer)
+            .filter(|_| !revoked)
             .cloned()
             .unwrap_or_else(|| Err(rejected()));
-        Box::pin(async move { answer })
+        Box::pin(async move {
+            if let Some(delay) = self.slow {
+                tokio::time::sleep(delay).await;
+            }
+            answer
+        })
     }
 
     /// Only a `pat-…` bearer costs a lookup.

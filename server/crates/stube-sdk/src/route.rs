@@ -208,6 +208,9 @@ pub struct RouteMeta {
     pub idempotency: IdempotencyMode,
     /// The accepted credentials.
     pub auth: AuthMethods,
+    /// Requests count against the limit on requests without a credential, whatever
+    /// credential they carry: for a route that accepts a secret in its body.
+    pub counted_per_address: bool,
     /// How errors are rendered.
     pub error_format: ErrorFormat,
     /// Set when the route is deprecated.
@@ -243,6 +246,7 @@ impl RouteMeta {
             timeout: DEFAULT_TIMEOUT,
             idempotency,
             auth: AuthMethods::BearerOrWebSession,
+            counted_per_address: false,
             error_format: ErrorFormat::Problem,
             deprecation: None,
         }
@@ -309,6 +313,14 @@ impl RouteMeta {
     #[must_use]
     pub fn with_auth(mut self, auth: AuthMethods) -> Self {
         self.auth = auth;
+        self
+    }
+
+    /// Counts every request against the per-address limit on requests without a
+    /// credential, so that a caller cannot leave that limit by attaching a valid one.
+    #[must_use]
+    pub fn counted_per_address(mut self) -> Self {
+        self.counted_per_address = true;
         self
     }
 
