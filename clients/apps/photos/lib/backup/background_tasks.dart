@@ -1,0 +1,148 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+
+/// The two tasks of the backup (mobile-apps D8, task 16.1), by the identifier the system knows them by.
+enum BackgroundTaskKind {
+  /// `dev.stube.photos.refresh`: a short look for new photos.
+  refresh('dev.stube.photos.refresh'),
+
+  /// `dev.stube.photos.backup`: longer work while the phone is idle.
+  backup('dev.stube.photos.backup');
+
+  const BackgroundTaskKind(this.identifier);
+
+  /// The system's identifier.
+  final String identifier;
+
+  /// The kind named [identifier], or null.
+  static BackgroundTaskKind? of(String? identifier) {
+    for (final kind in values) {
+      if (kind.identifier == identifier) return kind;
+    }
+    return null;
+  }
+}
+
+/// One task the system started and handed to Dart. [expired] completes when the system wants the
+/// task back: stop at once and [finish]. [finish] says how it went, once; a later call does nothing.
+final class BackgroundLaunch {
+  BackgroundLaunch._(this.kind, this._finish);
+
+  /// Which task it is.
+  final BackgroundTaskKind kind;
+
+  /// Completes when the system's time for the task is over.
+  Future<void> get expired => _expired.future;
+
+  final _expired = Completer<void>();
+  final Future<void> Function(bool success) _finish;
+  var _finished = false;
+
+  /// Hands the task back to the system as [success] or failed.
+  Future<void> finish(bool success) {
+    if (_finished) return Future.value();
+    _finished = true;
+    return _finish(success);
+  }
+}
+
+/// Dart's side of `dev.stube.photos/background_tasks` (`BackgroundTasks.swift`): asks the system
+/// for the next runs and receives the tasks it starts.
+final class BackgroundTasks {
+  /// The tasks on [channel], which tests replace.
+  BackgroundTasks({MethodChannel? channel})
+    : _channel = channel ?? const MethodChannel(channelName);
+
+  /// The channel's name.
+  static const channelName = 'dev.stube.photos/background_tasks';
+
+  final MethodChannel _channel;
+  final _launches = StreamController<BackgroundLaunch>.broadcast();
+  final _running = <BackgroundTaskKind, BackgroundLaunch>{};
+  var _listening = false;
+
+  /// Asks the system for the next refresh and backup runs, in place of the ones asked for before.
+  /// [requiresExternalPower] is the policy's "only while charging".
+  Future<void> schedule({required bool requiresExternalPower}) =>
+      _channel.invokeMethod<void>('schedule', {
+        'requiresExternalPower': requiresExternalPower,
+      });
+
+  /// Takes the requests back.
+  Future<void> cancel() => _channel.invokeMethod<void>('cancel');
+
+  /// The tasks the system starts. Listening tells the platform that Dart is ready, which delivers
+  /// the task that woke the engine; a task that came earlier is not lost.
+  Stream<BackgroundLaunch> get launches {
+    if (!_listening) {
+      _listening = true;
+      _channel.setMethodCallHandler(_handle);
+    }
+    return _launches.stream;
+  }
+
+  /// Says the listener is attached: the platform delivers what it kept.
+  Future<void> ready() => _channel.invokeMethod<void>('ready');
+
+  Future<Object?> _handle(MethodCall call) async {
+    final arguments = call.arguments;
+    final kind = arguments is Map
+        ? BackgroundTaskKind.of(arguments['identifier'] as String?)
+        : null;
+    if (kind == null) return null;
+    switch (call.method) {
+      case 'launch':
+        final launch = BackgroundLaunch._(
+          kind,
+          (success) => _channel.invokeMethod<void>('finished', {
+            'identifier': kind.identifier,
+            'success': success,
+          }),
+        );
+        _running[kind] = launch;
+        _launches.add(launch);
+      case 'expire':
+        final launch = _running[kind];
+        if (launch != null && !launch._expired.isCompleted) {
+          launch._expired.complete();
+        }
+    }
+    return null;
+  }
+}
+
+/// What a task does: runs the backup for [kind] and ends when [cancel] completes or the work is over.
+/// True when it ran as far as it should, false when it could not.
+typedef ScheduledBackupRun = Future<bool> Function(
+  BackgroundTaskKind kind, {
+  required Future<void> cancel,
+});
+
+/// Runs every task the system starts through [run], one at a time per task, and hands each back with
+/// the answer. A run that throws is a failed task, never a crash of the engine.
+///
+/// It returns when [tasks]' launch stream ends; the headless engine never ends it, the system
+/// destroys the engine instead.
+Future<void> serveBackgroundTasks({
+  required BackgroundTasks tasks,
+  required ScheduledBackupRun run,
+}) async {
+  final done = Completer<void>();
+  final pending = <Future<void>>[];
+  final subscription = tasks.launches.listen((launch) {
+    pending.add(() async {
+      var ok = false;
+      try {
+        ok = await run(launch.kind, cancel: launch.expired);
+      } on Object {
+        ok = false;
+      }
+      await launch.finish(ok);
+    }());
+  }, onDone: () => done.complete());
+  await tasks.ready();
+  await done.future;
+  await subscription.cancel();
+  await Future.wait(pending);
+}
