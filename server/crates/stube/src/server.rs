@@ -350,6 +350,18 @@ pub enum LoadError {
     Search(#[from] stube_search::SpacesError),
 }
 
+/// The queues only the server runs, never `stube worker`, and what their jobs need.
+pub(crate) const SERVER_ONLY_QUEUES: [(&str, &str); 2] = [
+    (
+        stube_jobs::backfill::QUEUE,
+        "snapshot backfill needs server module contexts and must run in the server",
+    ),
+    (
+        stube_blobs::expiry::QUEUE,
+        "upload expiry needs the locks of running uploads and must run in the server",
+    ),
+];
+
 /// Loads the configuration from `sources` for the core and `modules`, runs every enabled
 /// module's `validate_config`, reports unknown keys, then resolves the startup order and
 /// validates every contribution. Nothing is bound.
@@ -456,17 +468,16 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         key: error.key,
         reason: error.reason.to_owned(),
     })?;
-    if has_backfill
-        && jobs.queue(stube_jobs::backfill::QUEUE).run_in != stube_jobs::config::RunIn::Serve
-    {
-        let key = format!("jobs.queues.{}.run_in", stube_jobs::backfill::QUEUE);
-        return Err(ConfigError::Invalid {
-            origin: config.origin(&key, None),
-            key,
-            reason: "snapshot backfill needs server module contexts and must run in the server"
-                .into(),
+    for (queue, reason) in SERVER_ONLY_QUEUES {
+        if jobs.queue(queue).run_in != stube_jobs::config::RunIn::Serve {
+            let key = format!("jobs.queues.{queue}.run_in");
+            return Err(ConfigError::Invalid {
+                origin: config.origin(&key, None),
+                key,
+                reason: reason.into(),
+            }
+            .into());
         }
-        .into());
     }
     // The table's own checks across kinds: a well-known claim needs a protocol route.
     let table = stube_gateway::RouteTable::build(&collected.contributions)
