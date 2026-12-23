@@ -13,6 +13,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photos/backup/backup_ledger.dart';
 import 'package:photos/backup/backup_policy.dart';
+import 'package:photos/backup/backup_status_reader.dart';
 import 'package:photos/backup/files_target.dart';
 import 'package:photos/backup/foreground_run.dart';
 import 'package:photos/backup/library_source.dart';
@@ -365,7 +366,7 @@ void main() {
 
     final first = await scheduledRun();
 
-    expect(first.stopReason, isNull);
+    expect(first.stopReason, 'system-full');
     expect(sleeps, isEmpty);
     expect(native.chunks, hasLength(40));
     // What is beyond the room: items in flight when the system said it was full, never the library.
@@ -387,7 +388,7 @@ void main() {
     native.wipe();
     final second = await scheduledRun();
 
-    expect(second.stopReason, isNull);
+    expect(second.stopReason, 'system-full');
     expect(sleeps, isEmpty);
     expect(native.chunks, hasLength(40), reason: 'the next run goes on');
     expect(library.opened.length, lessThanOrEqualTo(2 * (40 + 8)));
@@ -442,6 +443,84 @@ void main() {
       expect(native.chunks, isEmpty);
     },
   );
+
+  test('a_run_that_stopped_because_the_system_is_full_is_not_a_complete_run_and_judges_nothing', () async {
+    library.assetList = [for (var n = 200; n >= 1; n--) photo(n)];
+
+    final ended = await scheduledRun();
+
+    expect(ended.stopReason, 'system-full');
+    expect((await ledger.run(ended.runId))!.stopReason, 'system-full');
+    final status = await ledger.readStatus('dev-1', listLimit: 500);
+    expect(
+      status.lastRunCompleted,
+      isFalse,
+      reason: 'no "up to date" on the strength of it',
+    );
+    expect(
+      status.lastCompletedRun,
+      isNull,
+      reason: 'and no "last backup" time',
+    );
+    expect(
+      reports.last.itemsTotal,
+      isNull,
+      reason: 'the library was not read to its end',
+    );
+    final rows = await ledger.uploadQueue('dev-1');
+    expect(rows.map((r) => r.status).toSet(), {
+      'uploading',
+    }, reason: 'nothing was skipped, failed or dropped');
+    expect(status.failed + status.leftOut, 0);
+  });
+
+  test('items_with_a_chunk_in_the_journal_go_on_before_new_photos_are_taken_up_when_the_system_is_full', () async {
+    library.assetList = [for (var n = 40; n >= 1; n--) photo(n)];
+    await scheduledRun();
+    for (final chunk in native.chunks) {
+      await native.finish(chunk, const NativeAccepted(null));
+    }
+    expect(
+      native.chunks,
+      hasLength(40),
+      reason: '40 finished chunks fill the system',
+    );
+    // Ten photos that are newer than all of them.
+    library.assetList = [
+      for (var n = 50; n >= 41; n--) photo(n),
+      for (var n = 40; n >= 1; n--) photo(n),
+    ];
+
+    final second = await scheduledRun();
+
+    expect(second.stopReason, 'system-full');
+    expect(sleeps, isEmpty);
+    expect(
+      native.chunks.where((c) => c.offset == 4).length,
+      40,
+      reason:
+          'every old item went on with its next chunk, none was turned away',
+    );
+    expect(
+      native.chunks.any(
+        (c) =>
+            c.itemKey.contains('p4') &&
+            c.offset == 0 &&
+            c.itemKey.contains('p41'),
+      ),
+      isFalse,
+    );
+
+    // The rest follows in later runs: everything ends done.
+    for (var round = 0; round < 14; round++) {
+      for (final chunk in native.chunks.where((c) => c.running)) {
+        await native.finish(chunk, const NativeAccepted(null));
+      }
+      await scheduledRun();
+    }
+    expect(await statuses(50), everyElement('done'));
+    expect(native.chunks, isEmpty);
+  });
 }
 
 final class ItemFailedProbe {

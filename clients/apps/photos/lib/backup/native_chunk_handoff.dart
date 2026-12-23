@@ -101,13 +101,15 @@ final class NativeChunkHandoff {
 
   /// The handoff of [ResumableUploader].
   Future<UploadFailure> call(ChunkHandoffRequest request) async {
-    if (_full) return _fullAnswer;
     final resource = ItemKeyCodec.decode(request.itemKey).resource;
     final transfer = NativeTransferPolicy.forResource(policy, resource);
     final url = server.resolve(request.path).toString();
     var length = min(request.length, _cap);
     try {
       var mine = await _chunksOf(request.itemKey);
+      // Being full only stops items that hold nothing yet: one with a chunk in the journal is
+      // what frees the room (a finished chunk is dropped, linked or followed by the next).
+      if (_full && mine.isEmpty) return _fullAnswer;
       final stale = [
         for (final c in mine)
           if (c.url != url) c,
@@ -150,6 +152,11 @@ final class NativeChunkHandoff {
       );
     }
   }
+
+  /// Whether the system holds a chunk of [itemKey]: such an item is always worked first and never
+  /// turned away for the system being full.
+  Future<bool> holdsChunk(String itemKey) async =>
+      (await _chunksOf(itemKey)).isNotEmpty;
 
   Future<List<NativeChunk>> _chunksOf(String itemKey) async => [
     for (final chunk in await uploads.list(accountKey))
@@ -388,8 +395,8 @@ final class NativeHandoffUploader implements ResumableUploader {
     PresenceChecked? presence,
     void Function(int bytes)? onProgress,
   }) async {
-    // The system takes no more: no upload is created and no copy is cut for nothing.
-    if (_handoff.full) {
+    // The system takes no more: no new upload is created and no copy is cut for nothing.
+    if (_handoff.full && !await _handoff.holdsChunk(itemKey)) {
       return const UploadFailed(
         UploadFailureKind.handedOver,
         handoffFull: true,

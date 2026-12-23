@@ -522,6 +522,8 @@ final class _Session {
       reason =
           _reason ??
           _stageReason ??
+          // The pass ended because the system takes no more: not everything was looked at.
+          (_systemFull ? 'system-full' : null) ??
           (_serverBusy && retryNotBefore != null ? 'server-busy' : null);
       rowClosed = true;
       await run.ledger.endRun(

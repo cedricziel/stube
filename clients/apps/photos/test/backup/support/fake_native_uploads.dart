@@ -8,13 +8,16 @@ import 'package:photos/backup/native_uploads.dart';
 /// chunk's bytes to the server the way the system would, so the next run finds them there.
 final class FakeNativeUploads implements NativeUploads {
   /// An empty set of sessions whose chunk files live in [root].
-  FakeNativeUploads(this.root, {this.maxChunks = 40});
+  FakeNativeUploads(this.root, {this.maxChunks = 40, this.maxBytes});
 
   /// The chunk folder.
   final Directory root;
 
   /// How many chunks the account may have in the system's hands.
   final int maxChunks;
+
+  /// How many bytes of chunk files the account may have in the system's hands, if limited.
+  final int? maxBytes;
 
   final _chunks = <_Entry>[];
   final directoryPolicies = <NativeTransferPolicy>[];
@@ -125,7 +128,10 @@ final class FakeNativeUploads implements NativeUploads {
   }) async {
     await beforeSubmit?.call();
     _maybeFail('submit');
-    if (_chunks.length >= maxChunks && !_chunks.any((e) => e.id == id)) {
+    final held = _chunks.fold<int>(0, (sum, e) => sum + e.length);
+    if ((_chunks.length >= maxChunks ||
+            (maxBytes != null && held + length > maxBytes!)) &&
+        !_chunks.any((e) => e.id == id)) {
       _delete(file);
       throw const NativeBusy();
     }

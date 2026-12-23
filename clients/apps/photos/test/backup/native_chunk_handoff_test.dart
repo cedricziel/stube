@@ -532,6 +532,55 @@ void main() {
     },
   );
 
+  test('a_long_video_goes_on_chunk_by_chunk_when_the_byte_limit_is_reached_by_newer_photos', () async {
+    final limited = FakeNativeUploads(dir, maxChunks: 40, maxBytes: 250);
+    final h = NativeChunkHandoff(
+      uploads: limited,
+      accountKey: 'k',
+      server: Uri.parse('https://home.example.org'),
+      accessToken: () async => 'tok',
+      policy: policy,
+    );
+    // The video has a finished chunk waiting in the journal.
+    await h.call(request(item: video, offset: 0));
+    await limited.finish(limited.chunks.single, const NativeAccepted(null));
+    // Newer photos take the rest of the room, and the system says it is full.
+    final photoB = ItemKeyCodec.encode('b', 'photo');
+    final photoC = ItemKeyCodec.encode('c', 'photo');
+    final photoD = ItemKeyCodec.encode('d', 'photo');
+    expect(
+      (await h.call(request(item: photoB))).kind,
+      UploadFailureKind.handedOver,
+    );
+    expect(
+      ((await h.call(request(item: photoC))) as UploadFailed).handoffFull,
+      isTrue,
+    );
+    expect(h.full, isTrue);
+    expect(
+      ((await h.call(request(item: photoD))) as UploadFailed).handoffFull,
+      isTrue,
+    );
+    expect(
+      limited.chunks.map((c) => c.itemKey),
+      unorderedEquals([video, photoB]),
+    );
+
+    // The video's next requests are never turned away, offset by offset.
+    for (var offset = 100; offset <= 300; offset += 100) {
+      final answer = await h.call(request(item: video, offset: offset));
+      expect(
+        (answer as UploadFailed).handoffFull,
+        isFalse,
+        reason: 'offset $offset',
+      );
+      final chunk = limited.chunks.firstWhere((c) => c.itemKey == video);
+      expect(chunk.offset, offset);
+      await limited.finish(chunk, const NativeAccepted(null));
+    }
+    expect(limited.chunks.where((c) => c.itemKey == video), hasLength(1));
+  });
+
   test('a_signed_out_account_hands_nothing_over_and_leaves_no_file', () async {
     token = '';
 
