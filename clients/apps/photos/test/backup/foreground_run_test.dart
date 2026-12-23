@@ -893,6 +893,33 @@ void main() {
         expect(seen.last, isNull);
       });
 
+      test('also_behind_a_proxy_that_answers_502_and_goes_on', () async {
+        library.assetList = [for (var n = 8; n > 0; n--) photo(n)];
+        linker.onLink = (n) {
+          if (n != 2) return;
+          final back = clock.add(const Duration(seconds: 40));
+          server.intercept = (_) => clock.isBefore(back)
+              ? http.StreamedResponse(
+                  Stream.value(utf8.encode('<html></html>')),
+                  502,
+                  headers: {'content-type': 'text/html'},
+                )
+              : null;
+        };
+        final seen = <String?>[];
+
+        final ended = await runOnce(
+          with_: runner(
+            networkWait: patience,
+            maxWaits: 1,
+            observer: (p) => seen.add(p.holding),
+          ),
+        );
+
+        expect((ended.uploaded, ended.failed, ended.stopReason), (8, 0, null));
+        expect(seen, contains('server-unreachable'));
+      });
+
       test('and_ends_saying_so_when_it_stays_gone', () async {
         library.assetList = [photo(3), photo(2), photo(1)];
         silent();
