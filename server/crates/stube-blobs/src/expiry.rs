@@ -24,10 +24,15 @@ use crate::usage::{self, backend};
 /// The job kind, and the name of its schedule.
 pub const EXPIRE_UPLOADS_JOB: &str = "core.blobs.expire-uploads";
 
+/// The job's queue, which only the server may run: the job needs the locks its requests
+/// hold in memory and the staging directory they write to.
+pub const QUEUE: &str = "core-uploads";
+
 /// Adds the job and its schedule, every 15 minutes.
 pub(crate) fn contribute(handle: &BlobsApiHandle, contributions: &mut Contributions) {
     contributions.add(
         JobKind::new(EXPIRE_UPLOADS_JOB, Arc::new(ExpireUploads(handle.clone())))
+            .queue(QUEUE)
             .lease(Duration::from_secs(300)),
     );
     contributions.add(RecurringJob::new(

@@ -43,6 +43,14 @@ pub enum WorkerError {
     /// claim nothing forever.
     #[error("no compiled-in module runs a job kind on `{0}`")]
     UnknownQueue(String),
+    /// `--queues` names a queue whose jobs need the server process.
+    #[error("a worker cannot run the queue `{queue}`: {reason}")]
+    ServerOnlyQueue {
+        /// The queue.
+        queue: &'static str,
+        /// What its jobs need.
+        reason: &'static str,
+    },
 }
 
 /// What `stube worker` was started with.
@@ -235,12 +243,18 @@ pub async fn serve(
     Ok(())
 }
 
-/// Fails when a requested queue has no registered kind.
+/// Fails when a requested queue has no registered kind or belongs to the server.
 ///
 /// # Errors
 ///
+/// [`WorkerError::ServerOnlyQueue`] for a queue only the server may run and
 /// [`WorkerError::UnknownQueue`] naming the queues a kind is not registered on.
 pub fn check_queues(worker: &Worker, kinds: &KindRegistry) -> Result<(), WorkerError> {
+    for (queue, reason) in server::SERVER_ONLY_QUEUES {
+        if worker.queues.iter().any(|requested| requested == queue) {
+            return Err(WorkerError::ServerOnlyQueue { queue, reason });
+        }
+    }
     let known: BTreeSet<&str> = kinds.queues().collect();
     let unknown: Vec<&str> = worker
         .queues
