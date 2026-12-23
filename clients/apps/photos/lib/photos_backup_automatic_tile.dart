@@ -35,6 +35,7 @@ class _AutomaticBackupSwitchTileState extends State<AutomaticBackupSwitchTile> {
   bool? _on;
   var _saving = false;
   SettingApplied? _applied;
+  var _notSaved = false;
   var _read = 0;
 
   @override
@@ -49,6 +50,7 @@ class _AutomaticBackupSwitchTileState extends State<AutomaticBackupSwitchTile> {
     if (!identical(old.control, widget.control)) {
       _on = null;
       _applied = null;
+      _notSaved = false;
       unawaited(_load());
     }
   }
@@ -67,6 +69,7 @@ class _AutomaticBackupSwitchTileState extends State<AutomaticBackupSwitchTile> {
       _saving = true;
       _on = on;
       _applied = null;
+      _notSaved = false;
     });
     SettingApplied applied;
     try {
@@ -79,7 +82,7 @@ class _AutomaticBackupSwitchTileState extends State<AutomaticBackupSwitchTile> {
       setState(() {
         _on = saved;
         _saving = false;
-        _applied = const SettingApplied(failed: true);
+        _notSaved = true;
       });
       return;
     }
@@ -95,7 +98,9 @@ class _AutomaticBackupSwitchTileState extends State<AutomaticBackupSwitchTile> {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final on = _on;
     final applied = _applied;
-    final note = applied == null || applied.inEffect
+    final note = _notSaved
+        ? "Couldn't save this. Try again."
+        : applied == null || applied.inEffect
         ? null
         : applied.failed
         ? 'Saved, but the ${widget.phone} could not be reached just now. '
@@ -121,10 +126,15 @@ class _AutomaticBackupSwitchTileState extends State<AutomaticBackupSwitchTile> {
         if (note != null)
           Padding(
             padding: EdgeInsets.symmetric(horizontal: tokens.space4),
-            child: StubeMessageBlock.info(
-              key: const ValueKey('photos-backup-automatic-note'),
-              message: note,
-            ),
+            child: _notSaved
+                ? StubeMessageBlock.error(
+                    key: const ValueKey('photos-backup-automatic-note'),
+                    message: note,
+                  )
+                : StubeMessageBlock.info(
+                    key: const ValueKey('photos-backup-automatic-note'),
+                    message: note,
+                  ),
           ),
       ],
     );

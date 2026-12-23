@@ -208,6 +208,21 @@ void main() {
     },
   );
 
+  testWidgets('a_choice_that_could_not_be_saved_says_so_and_goes_back', (
+    tester,
+  ) async {
+    // Where the choice is written there is a file, so nothing can be saved.
+    File('${dir.path}/durable').writeAsStringSync('');
+    await show(tester);
+
+    await flip(tester);
+
+    expect(shownOn(tester), isFalse);
+    expect(find.text("Couldn't save this. Try again."), findsOneWidget);
+    expect(find.textContaining('Saved, but'), findsNothing);
+    expect(asked, isEmpty, reason: 'nothing was asked of the system');
+  });
+
   testWidgets(
     'the_switch_waits_for_the_answer_before_it_can_be_flipped_again',
     (tester) async {
