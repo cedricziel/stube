@@ -873,6 +873,13 @@ final class StagingArea {
   static String _key(String value) =>
       sha256.convert(utf8.encode(value)).toString().substring(0, 32);
 
+  /// The directory name a server or an account has under the staging root and in the share inbox:
+  /// the first 32 hex characters of the SHA-256 of its text.
+  static String keyOf(String value) => _key(value);
+
+  /// The owner marker a batch of this area's account and epoch carries in its manifest.
+  String get ownerMarker => _owner;
+
   static final RegExp _safe = RegExp(r'^[A-Za-z0-9_-]{1,64}$');
   static const Set<String> _reserved = {'lease', 'manifest.json'};
 
