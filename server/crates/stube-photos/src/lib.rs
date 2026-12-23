@@ -13,6 +13,7 @@ mod assets;
 pub mod authz;
 pub mod config;
 mod copies;
+mod curation;
 mod derive;
 mod extract;
 mod handover;
@@ -79,6 +80,7 @@ impl Module for Photos {
         contributions.add(state::tool().map_err(|error| ModuleError(error.to_string()))?);
         pairing_job::contribute(contributions, self.0.clone());
         pairing_sweep::contribute(contributions, self.0.clone());
+        curation::contribute(contributions, self.0.clone());
         search::contribute(contributions, self.0.clone());
         contributions.add(surface::surface());
         contributions.add(stube_web_embed::bundle!("web/dist"));

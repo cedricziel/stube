@@ -52,17 +52,33 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 (On an iPhone and on Android; on other platforms the Backup screen stays a read-only status.)
 
 - **WHEN** a person signed in to an account that has no backup on this phone opens Backup
-- **THEN** the screen says that backup works only while Photos is open and offers "Set up backup" (or "Finish setup" when a Continue was saved and not finished); nothing is read, asked, written or sent until they use it, and the sign-in itself never starts the setup
+- **THEN** the screen says what leaving Photos does to a backup and offers "Set up backup" (or "Finish setup" when a Continue was saved and not finished); nothing is read, asked, written or sent until they use it, and the sign-in itself never starts the setup
 
 #### Scenario: Foreground backup runs while Photos is open
 
 - **WHEN** a set-up phone's person presses "Back up now" with photo access that can be read
 - **THEN** one run starts for that account's device with the policy and start day they confirmed, the screen shows its progress and keeps "Back up now" disabled while it goes, and leaving the Backup screen leaves the run going, with reopening finding the same run and starting no second; access that is off, an unfinished setup, a household that changed or an ended sign-in are said in words and start nothing
 
-#### Scenario: Leaving the app ends the run, and nothing resumes by itself
+#### Scenario: Leaving the app on an iPhone ends the run, and nothing resumes by itself
 
-- **WHEN** Photos goes to the background, or the account is signed out, switched or its server changes, while a run goes
+- **WHEN** Photos goes to the background on an iPhone, or on an Android phone that will not hold the run, or the account is signed out, switched or its server changes, while a run goes
 - **THEN** the run stops, its ledger is closed and nothing restarts when the app returns; a press, registration or Continue that had not started its run yet is refused instead of starting late (a saved setup stays saved and can be finished), and pressing "Back up now" again, or retrying the first backup, is the person's deliberate start: it waits for the stopped run to end, never overlaps it and sends no item that was already sent
+
+#### Scenario: On Android a run goes on after the person leaves the app
+
+- **GIVEN** a run started on an Android phone while Photos was open
+- **WHEN** the person switches to another app or the screen turns off
+- **THEN** the run goes on, a notification says that photos are being backed up and how far it is, and it is gone when the run ends
+- **AND** closing Photos from the recent apps ends the run
+- **AND** when the phone takes its hold back while Photos is out of sight, the run stops and is not restarted by itself
+- **AND** before a run, the Backup screen says that leaving Photos does not stop it
+
+#### Scenario: A run that was swiped away does not block the next one
+
+- **GIVEN** a run that ended because Photos was swiped away, while the phone kept the app's process
+- **WHEN** the person opens Photos again and presses "Back up now"
+- **THEN** the run starts, and a lock that a live part of the app may still hold is never removed
+
 
 #### Scenario: Not enough room on the phone
 

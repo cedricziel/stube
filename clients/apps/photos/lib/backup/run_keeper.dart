@@ -1,0 +1,57 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+
+/// Keeps the app working for a run after the person leaves it.
+abstract interface class RunKeeper {
+  /// Asks the phone to; false when it will not, so leaving the app ends the run.
+  Future<bool> hold();
+
+  /// Says in the phone's notification how far the run is.
+  Future<void> show({required int done, required int? total});
+
+  /// Lets go: the run is over.
+  Future<void> release();
+
+  /// Called when the phone takes the hold back while the run goes.
+  set onLost(VoidCallback? callback);
+}
+
+/// The foreground service behind `MainActivity`, on Android. Elsewhere, and on a phone that
+/// refuses, nothing holds the run; nothing is thrown.
+final class MethodChannelRunKeeper implements RunKeeper {
+  /// The app's channel.
+  MethodChannelRunKeeper();
+
+  static const _channel = MethodChannel('dev.stube.photos/run');
+
+  bool get _android => defaultTargetPlatform == TargetPlatform.android;
+
+  VoidCallback? _lost;
+
+  @override
+  Future<bool> hold() async => await _call<bool>('hold') ?? false;
+
+  @override
+  Future<void> show({required int done, required int? total}) =>
+      _call<void>('show', {'done': done, 'total': total});
+
+  @override
+  Future<void> release() => _call<void>('release');
+
+  @override
+  set onLost(VoidCallback? callback) => _lost = callback;
+
+  Future<T?> _call<T>(String method, [Object? arguments]) async {
+    if (!_android) return null;
+    try {
+      // Listened from the first call on: there is an app, and so a channel, only then.
+      _channel.setMethodCallHandler((call) async {
+        if (call.method == 'lost') _lost?.call();
+      });
+      return await _channel.invokeMethod<T>(method, arguments);
+    } on Object {
+      // No activity, no app around the run, or a phone that refuses: nothing holds it.
+      return null;
+    }
+  }
+}
