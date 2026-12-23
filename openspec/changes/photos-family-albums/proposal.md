@@ -33,8 +33,8 @@ None is archived yet. This change narrows the sharing requirements of the `photo
 
 ## Impact
 
-- **REST:** `POST`, `GET` and `DELETE /api/v1/shares` accept `photos/album`. `GET /api/photos/v1/albums` answers `filter=shared`; the album read, item list and thumbnail routes answer viewers; the owner's album read gains the count of photos others do not see.
-- **MCP:** `photos_list_albums`, `photos_get_album` and `photos_list_album_assets` answer viewers with the same results as REST. No sharing tool.
+- **REST:** `POST`, `GET` and `DELETE /api/v1/shares` accept `photos/album`. `GET /api/photos/v1/albums` answers `filter=shared`; the album read, item list and thumbnail routes answer viewers; the owner's album read gains the count of photos others do not see. Household owners get a list of left-behind albums and can delete one (`GET` and `DELETE` under `/api/photos/v1/albums/left-behind`).
+- **MCP:** `photos_list_albums`, `photos_get_album` and `photos_list_album_assets` answer viewers with the same results as REST. No sharing tool, and none for left-behind albums.
 - **Standards:** RFC 9457 problems, CloudEvents, the existing share API.
 - **Clients:** Photos web and the Photos app. The web share panel of Files moves to `web/packages/ui` on its second use. The share import screen (`photos-share-import`) must name the audience of a shared album.
 - **Open decisions:** see design, "Open decisions". Nothing that depends on them is built before they are answered.

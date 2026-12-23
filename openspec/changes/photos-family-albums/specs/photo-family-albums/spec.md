@@ -136,16 +136,16 @@ After a share is removed, a viewer leaves it, a photo is removed, trashed or del
 - **WHEN** viewer B is removed from the household
 - **THEN** B's share of the album is gone and does not return if B rejoins
 
-### Requirement: A shared album outlives its owner's membership
+### Requirement: A shared album is left behind without an owner
 
-Pending open decision 2. When the owner of a shared album leaves, the album SHALL keep its audience and pass to the household's earliest owner. It SHALL keep only the photos whose files are in the leaver's home. An unshared album SHALL NOT become visible to anyone.
+Pending open decision 2. When the owner of a shared album leaves, the album SHALL keep its audience and have no owner. It SHALL keep only the photos whose files are in the leaver's home. Nobody SHALL add a person or a photo to it. An unshared album SHALL NOT become visible to anyone.
 
-#### Scenario: Shared album
+#### Scenario: The audience keeps looking
 
 - **WHEN** A, who shared an album of A's own photos with B, leaves
-- **THEN** B sees the same photos and the household owner sees the album
+- **THEN** B sees the same photos, and a household owner outside the audience gets 404 `urn:stube:problem:not-found` for the album and its photos
 
-#### Scenario: A third person's photo leaves at the hand-over
+#### Scenario: A third person's photo is withdrawn
 
 - **WHEN** A's shared album holds a photo of C's file that A could edit, and A leaves
 - **THEN** the photo is in nobody's view of the album, and C's own library is unchanged
@@ -153,33 +153,52 @@ Pending open decision 2. When the owner of a shared album leaves, the album SHAL
 #### Scenario: C revokes after A has left
 
 - **WHEN** C removes a share that had let A edit that file, after A has left
-- **THEN** neither B nor the new owner can read the photo through the album
+- **THEN** B cannot read the photo through the album
 
-#### Scenario: Everyone chosen by the leaver
+#### Scenario: Nothing is added
 
-- **WHEN** A had shared with everyone in the household, A leaves and D joins later
-- **THEN** D sees the album
+- **WHEN** a household owner or a viewer shares the left-behind album or adds a photo to it
+- **THEN** the request answers 403 `urn:stube:problem:forbidden`, or 404 `urn:stube:problem:not-found` for someone who cannot see the album, and nothing changes
 
 #### Scenario: Unshared album and private photos
 
 - **WHEN** A leaves
-- **THEN** the household owner sees none of A's unshared albums or private photos
+- **THEN** nobody, a household owner included, sees A's unshared albums or private photos
 
-### Requirement: A handed-over album only shrinks
+### Requirement: A household owner can end a left-behind album
 
-Pending open decision 2. The new owner of a handed-over album SHALL view it, remove people, remove photos and delete it. Nobody SHALL add a person or a photo to it.
+Pending open decision 2. A household owner SHALL list left-behind albums with the title, who left and how many people see each, without any photo or cover, and SHALL delete one. No one else SHALL list or delete them.
 
-#### Scenario: The new owner tries to add
+#### Scenario: The list
 
-- **WHEN** the new owner shares the album with another person or with everyone, or adds a photo
-- **THEN** the response is 403 `urn:stube:problem:forbidden` and nothing changes
+- **WHEN** a household owner reads the list
+- **THEN** each entry has the title, the person who left and the number of people who see it, or says "Everyone in the household", and no photo, cover or photo count
 
-#### Scenario: The new owner removes
+#### Scenario: Delete
 
-- **WHEN** the new owner removes B's share, or removes a photo
-- **THEN** B loses the album, or the photo, at the next request
+- **WHEN** a household owner deletes an entry
+- **THEN** its audience loses the album and no photo or file is deleted
 
-#### Scenario: Someone who is neither
+#### Scenario: Retried delete
 
-- **WHEN** a member outside the audience who is not the new owner reads the album or removes a share of it
-- **THEN** the response is 404 `urn:stube:problem:not-found`
+- **WHEN** the delete is repeated with the same `Idempotency-Key`
+- **THEN** the response replays
+
+#### Scenario: Not a household owner
+
+- **WHEN** another member reads the list or deletes a left-behind album
+- **THEN** the response is 403 `urn:stube:problem:forbidden` for the list and, for the delete, 403 for a viewer and 404 `urn:stube:problem:not-found` otherwise
+
+### Requirement: A returning owner gets the album back
+
+Pending open decision 2. When the person who left joins the household again, their left-behind and unshared albums SHALL be theirs as before, and the pass-on rule SHALL apply to their photos again. When their account is deleted, the albums SHALL be deleted.
+
+#### Scenario: Back again
+
+- **WHEN** A rejoins after leaving
+- **THEN** A owns the album again, B still sees it, and a withdrawn photo that A may pass on again returns
+
+#### Scenario: Account deleted
+
+- **WHEN** A's account is deleted
+- **THEN** A's albums are gone and no photo of anyone else is deleted

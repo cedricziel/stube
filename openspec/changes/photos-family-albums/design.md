@@ -63,15 +63,17 @@ A trashed photo leaves the album for everyone and returns on restore. A deleted 
 These are with the user. The values below are the recommendation the spec is written for.
 
 1. **Originals.** Viewers can view and download originals, including the location they carry.
-2. **The owner leaves the household.** Only what was already shared passes on. An unshared album is not handed over, stays visible to nobody, returns if the person rejoins and is deleted with the account. Private files and photos stay private. A shared album passes to the household's earliest owner, under these rules:
-   - **Only the leaver's own photos stay**: those whose file is in the leaver's home. Every other photo is withdrawn at the hand-over, photos from shared spaces included. Which of the leaver's grants let them pass such a photo on cannot be told once their tuples are purged, and the person who gave it must be able to take it back.
-   - The curation check skips the photos that stay, and no others, for that album.
-   - **The album only shrinks.** It keeps its audience, "Everyone in the household" included, so people who join later see it because the leaver chose that. The new owner views it, removes people, removes photos and deletes it. Nobody adds a person or a photo, ever. If the new owner leaves, the next earliest owner takes over under the same rules.
-   - The household owner sees a shared album they take over, also one shared with one person only.
+2. **The owner leaves the household.** Only what was already shared stays visible, and nobody gains sight of anything. An unshared album is visible to nobody. A shared album is left behind with no new owner:
+   - It keeps its audience, "Everyone in the household" included, so people who join later see it because the leaver chose that.
+   - **Only photos whose file is in the leaver's home stay.** Every other photo is withdrawn when the owner leaves, photos from shared spaces included: which grant let the leaver pass it on cannot be told once their tuples are purged, and the person who gave it must be able to take it back. The curation check skips the photos that stay, and no others.
+   - **Nothing and nobody is ever added.** Nobody holds `share` or `edit` on the album. A viewer can still leave their share.
+   - The household's owners can end it: a list of left-behind albums shows the title, who left and how many people see it ("Everyone in the household" for that audience), with no photo and no cover, and each entry can be deleted. They cannot open it unless they are in its audience.
+   - **If the person comes back**, the album is theirs again with the audience it has then, and the pass-on rule applies to all its photos again, so withdrawn ones return if they may still pass them on. This needs the rejoin fix (issue #1447).
+   - If the account is deleted, the album is deleted.
 
-   Cost: the new owner is not the `owner` relation but a new `custodian` relation on `photos/album`, which grants view, delete and removing, and no share or edit. The core revokes another subject's share only with `share`, so it needs a separate, additive permission for removing shares. Photos must also know whose home a file is in; Files events carry the space, not its owner, so Files adds that to their data.
+   Cost: a delete-only grant for the household's owners on a left-behind album, and the list. Photos must know whose home a file is in; Files events carry the space, not its owner, so Files adds that to their data.
 
-   **Simpler alternative:** the album stays for its audience with no new owner, and the household owner can only delete it, without opening it. It needs a delete-only relation and a list of left-behind albums by title; the core needs no new permission, but nobody can remove a single person or photo. Photos from other people's files are withdrawn there too, so both need to know whose home a file is in.
+   *Rejected:* the album passes to the household owner, who views and tidies it but adds nothing. It needs a restricted owner role and a new core permission to remove shares, and it lets the household owner see an album shared with one person only.
 
 Until decision 2 is answered, `files` task 16.3 (home hand-over) and `photos` task 17.2 (album hand-over) are on hold: as written they give the household owners every private file, photo and album of the person who left.
 
@@ -79,7 +81,7 @@ Today, leaving deletes nothing and purges every tuple that names the account, so
 
 ## Schema, events and portability
 
-- `m_photos`: a forward-only migration adds what decision 2 needs to mark a handed-over album. Nothing else; grants are authorization tuples. Rollback: the column is ignored by the previous version.
+- `m_photos`: a forward-only migration adds what decision 2 needs: who a left-behind album belonged to, and the account of a file's home. Nothing else; grants are authorization tuples. Rollback: the column is ignored by the previous version.
 - Files events gain the account a home space belongs to (additive).
 - Events consumed: `dev.stube.core.share.created|updated|deleted`, `dev.stube.core.membership.updated|removed`, `dev.stube.files.file.*`.
 - Portability: unchanged. Sharing writes no file.
