@@ -43,3 +43,46 @@ class PhotosLibraryVisibility extends InheritedWidget {
       !identical(visibility, oldWidget.visibility) ||
       !identical(reselected, oldWidget.reselected);
 }
+
+/// The open month's name for a host's bar. The Library may clear it after its
+/// host is gone, such as on sign-out; that does nothing.
+class PhotosLibraryMonthName extends ValueNotifier<String?> {
+  /// Starts without a month.
+  PhotosLibraryMonthName() : super(null);
+
+  bool _disposed = false;
+
+  @override
+  set value(String? newValue) {
+    if (!_disposed) super.value = newValue;
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+}
+
+/// Holds the open month's name while its heading is scrolled out of view, null
+/// otherwise. A host puts it around the Library and shows it above the grid.
+class PhotosLibraryMonthTitle extends InheritedWidget {
+  /// Offers [title] to the Library below.
+  const PhotosLibraryMonthTitle({
+    required this.title,
+    required super.child,
+    super.key,
+  });
+
+  /// Written by the grid on screen.
+  final PhotosLibraryMonthName title;
+
+  /// The nearest title, null for a host that shows none.
+  static PhotosLibraryMonthName? maybeOf(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<PhotosLibraryMonthTitle>()
+      ?.title;
+
+  @override
+  bool updateShouldNotify(PhotosLibraryMonthTitle oldWidget) =>
+      !identical(title, oldWidget.title);
+}

@@ -64,8 +64,23 @@ The Library SHALL order months newest first and load older months as the person 
 
 #### Scenario: Return to a newer month
 
-- **WHEN** the person scrolls up past the top of an older month, or activates **Newer** there
+- **WHEN** the person pulls at least 60 px down past the top of an older month, or activates **Newer** there
 - **THEN** the next newer month opens at its end, so scrolling up continues in reverse order; a pending or failed step to an older month is dropped, and the newest month offers no **Newer**
+
+#### Scenario: Nudge at the end of a month
+
+- **WHEN** the person drags less than 60 px past either end of a month
+- **THEN** the month stays open; a longer pull opens the neighbouring month, one month per drag, and separate drags do not add up
+
+#### Scenario: Month heading out of view
+
+- **WHEN** the open month's heading is scrolled out of view
+- **THEN** the bar above the grid shows the month's name until the heading is back
+
+#### Scenario: Another month opens
+
+- **WHEN** a month replaces another one in the Library
+- **THEN** a screen reader hears its name once; a refresh of the same month says nothing
 
 #### Scenario: Tap the Library tab while Library is shown
 

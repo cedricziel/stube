@@ -8,6 +8,7 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'photos_library_tile_return.dart';
+import 'photos_library_visibility.dart';
 
 /// A thumbnail that failed for a reason that may pass.
 ///
@@ -141,6 +142,7 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
           onLoadNewer: onLoadNewer,
           scrollIdentity: scrollIdentity,
           bucketKey: bucketKey,
+          monthLabel: monthLabel,
           tileReturn: tileReturn,
           positions: positions,
           columns: columns,
@@ -296,6 +298,7 @@ class _PhotosLibraryVisibilityViewport extends StatefulWidget {
   const _PhotosLibraryVisibilityViewport({
     required this.slivers,
     required this.bucketKey,
+    required this.monthLabel,
     required this.scrollIdentity,
     required this.positions,
     required this.columns,
@@ -314,6 +317,9 @@ class _PhotosLibraryVisibilityViewport extends StatefulWidget {
   final double paneWidth;
   final List<Widget> slivers;
   final String bucketKey;
+
+  /// The month as the heading names it.
+  final String monthLabel;
   final int scrollIdentity;
   final VoidCallback? onLoadOlder;
   final VoidCallback? onLoadNewer;
@@ -333,7 +339,12 @@ class _PhotosLibraryVisibilityViewportState
   VoidCallback? _gestureOlderCallback;
   VoidCallback? _gestureNewerCallback;
 
-  static const double _monthLoadThreshold = 1;
+  /// How far a drag must pull past an end of the list to open the next month:
+  /// more than a nudge.
+  static const double _monthPull = 60;
+
+  /// How far this drag has pulled past an end, below zero at the top.
+  double _pulled = 0;
 
   /// One closure for the state's life: a tear-off is new each time, so the
   /// slot could not otherwise be compared with [identical].
@@ -356,6 +367,11 @@ class _PhotosLibraryVisibilityViewportState
     tileReturn?.scrollTo = _scrollToCallback;
     tileReturn?.capturePlace = _capturePlaceCallback;
     tileReturn?.backToTop = _backToTopCallback;
+    final previous = tileReturn?.shownMonth;
+    tileReturn?.shownMonth = widget.bucketKey;
+    if (previous != null && previous != widget.bucketKey) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _announceMonth());
+    }
     final place = tileReturn?.place;
     if (place != null) {
       tileReturn!.place = null;
@@ -364,6 +380,67 @@ class _PhotosLibraryVisibilityViewportState
         WidgetsBinding.instance.addPostFrameCallback((_) => _putBack(place));
       }
     }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final title = PhotosLibraryMonthTitle.maybeOf(context);
+    if (!identical(_title, title)) {
+      _clearTitle();
+      _title = title;
+    }
+    _scheduleVisibilityRefresh();
+  }
+
+  /// Where the bar above shows the month once its heading is out of view.
+  PhotosLibraryMonthName? _title;
+
+  /// What this grid last wrote to [_title].
+  String? _published;
+
+  void _publishTitle() {
+    final title = _title;
+    if (title == null || !_controller.hasClients) return;
+    final shown = _controller.position.pixels >= _headingEnd()
+        ? widget.monthLabel
+        : null;
+    if (shown == _published && (shown == null || title.value == shown)) return;
+    _published = shown;
+    title.value = shown;
+  }
+
+  /// Takes this grid's month out of the bar, unless another grid wrote its own.
+  void _clearTitle() {
+    final title = _title;
+    final published = _published;
+    _published = null;
+    if (title == null || published == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (title.value == published) title.value = null;
+    });
+  }
+
+  /// The scroll offset at which the month heading has left the screen. It comes
+  /// after the Newer button, if there is one.
+  double _headingEnd() {
+    final headings = <RenderSliver>[];
+    void walk(RenderObject node) {
+      if (node is RenderSliverToBoxAdapter) {
+        headings.add(node);
+      } else if (node is! RenderSliverGrid) {
+        node.visitChildren(walk);
+      }
+    }
+
+    walk(context.findRenderObject()!);
+    final heading = headings.elementAtOrNull(
+      widget.onLoadNewer == null ? 0 : 1,
+    );
+    final extent = heading?.geometry?.scrollExtent;
+    return extent == null
+        ? double.infinity
+        : heading!.constraints.precedingScrollExtent + extent;
   }
 
   @override
@@ -396,6 +473,22 @@ class _PhotosLibraryVisibilityViewportState
       widget.tileReturn?.capturePlace = _capturePlaceCallback;
       widget.tileReturn?.backToTop = _backToTopCallback;
     }
+  }
+
+  /// Says which month is open now: it can open at its end, far from its heading.
+  void _announceMonth() {
+    if (!mounted ||
+        !PhotosLibraryVisibility.of(context) ||
+        ModalRoute.isCurrentOf(context) == false) {
+      return;
+    }
+    unawaited(
+      SemanticsService.sendAnnouncement(
+        View.of(context),
+        widget.monthLabel,
+        Directionality.of(context),
+      ),
+    );
   }
 
   // Keep the original photo through successive width changes. It may
@@ -593,6 +686,7 @@ class _PhotosLibraryVisibilityViewportState
     if (identical(widget.tileReturn?.backToTop, _backToTopCallback)) {
       widget.tileReturn?.backToTop = null;
     }
+    _clearTitle();
     _controller.dispose();
     _visibilityChanges.dispose();
     super.dispose();
@@ -607,14 +701,19 @@ class _PhotosLibraryVisibilityViewportState
     } else if (notification is ScrollUpdateNotification &&
         notification.dragDetails != null) {
       if (!_userDragActive) _beginUserDrag();
-      _requestMonthFromDrag(
+      _pullMonth(
         notification.metrics,
-        notification.scrollDelta ?? 0,
+        notification.dragDetails!,
+        moved: notification.scrollDelta ?? 0,
       );
     } else if (notification is OverscrollNotification &&
         notification.dragDetails != null) {
       if (!_userDragActive) _beginUserDrag();
-      _requestMonthFromDrag(notification.metrics, notification.overscroll);
+      _pullMonth(
+        notification.metrics,
+        notification.dragDetails!,
+        overscroll: notification.overscroll,
+      );
     } else if (notification is ScrollEndNotification) {
       _userDragActive = false;
       _gestureOlderCallback = null;
@@ -627,24 +726,57 @@ class _PhotosLibraryVisibilityViewportState
     _anchor = null;
     _userDragActive = true;
     _monthRequestedInDrag = false;
+    _pulled = 0;
     _gestureOlderCallback = widget.onLoadOlder;
     _gestureNewerCallback = widget.onLoadNewer;
   }
 
-  /// Opens the next month once per drag that moves by [delta] at an end of the
-  /// list: the older one below, the newer one above.
-  void _requestMonthFromDrag(ScrollMetrics metrics, double delta) {
-    if (_monthRequestedInDrag || delta == 0 || metrics.maxScrollExtent <= 0) {
+  /// Opens the next month once per drag that pulls [_monthPull] past an end of
+  /// the list: the older one below, the newer one above. Only the way past the
+  /// end counts, so the drag that reaches it may go on. [overscroll] is what a
+  /// list that stops at its end refused to move.
+  void _pullMonth(
+    ScrollMetrics metrics,
+    DragUpdateDetails drag, {
+    double moved = 0,
+    double? overscroll,
+  }) {
+    if (_monthRequestedInDrag || metrics.maxScrollExtent <= 0) return;
+    final before = metrics.pixels - moved;
+    final past =
+        overscroll ??
+        (metrics.pixels > metrics.maxScrollExtent
+            ? _wayPast(before - metrics.maxScrollExtent, metrics, drag)
+            : metrics.pixels < metrics.minScrollExtent
+            ? _wayPast(metrics.minScrollExtent - before, metrics, drag)
+            : null);
+    if (past == null) {
+      _pulled = 0;
       return;
     }
-    final down = delta > 0;
-    final left = down ? metrics.extentAfter : metrics.extentBefore;
-    if (left > _monthLoadThreshold) return;
+    _pulled += past;
+    if (_pulled.abs() < _monthPull) return;
     _monthRequestedInDrag = true;
+    final down = _pulled > 0;
     final callback = down ? _gestureOlderCallback : _gestureNewerCallback;
     final current = down ? widget.onLoadOlder : widget.onLoadNewer;
     if (callback != null && identical(callback, current)) callback();
   }
+
+  /// How far the finger moved past the end in this update. A list that bounces
+  /// moves less than the finger there, so the finger counts, except in the
+  /// update that crosses the end: [beyond] is how far past it was before.
+  double _wayPast(
+    double beyond,
+    ScrollMetrics metrics,
+    DragUpdateDetails drag,
+  ) => beyond >= 0
+      ? -(drag.primaryDelta ?? 0)
+      : metrics.pixels -
+            metrics.pixels.clamp(
+              metrics.minScrollExtent,
+              metrics.maxScrollExtent,
+            );
 
   void _invokeOlderAction(VoidCallback callback) {
     if (identical(callback, widget.onLoadOlder)) callback();
@@ -664,7 +796,9 @@ class _PhotosLibraryVisibilityViewportState
     _visibilityRefreshScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _visibilityRefreshScheduled = false;
-      if (mounted) _visibilityChanges.value++;
+      if (!mounted) return;
+      _visibilityChanges.value++;
+      _publishTitle();
     });
     return false;
   }

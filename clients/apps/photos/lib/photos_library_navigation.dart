@@ -75,6 +75,7 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
   final _albumsController = ScrollController();
   final _libraryVisibility = ValueNotifier(true);
   final _libraryReselected = ValueNotifier(0);
+  final _monthTitle = PhotosLibraryMonthName();
   int _current = 0;
 
   @override
@@ -124,6 +125,7 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
     widget.searchOffered?.removeListener(_offerChanged);
     _libraryVisibility.dispose();
     _libraryReselected.dispose();
+    _monthTitle.dispose();
     _libraryController.dispose();
     _albumsController.dispose();
     super.dispose();
@@ -141,7 +143,10 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
             visible: _current == 0,
             visibility: _libraryVisibility,
             reselected: _libraryReselected,
-            child: widget.library,
+            child: PhotosLibraryMonthTitle(
+              title: _monthTitle,
+              child: widget.library,
+            ),
           ),
         ),
       ),
@@ -169,6 +174,7 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
           StubeDestination(
             label: 'Library',
             title: 'Library',
+            subtitle: _monthTitle,
             icon: 'photos',
             page: retainedPages,
           ),
