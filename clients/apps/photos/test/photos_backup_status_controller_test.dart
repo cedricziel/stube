@@ -14,6 +14,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/backup_ledger.dart';
 import 'package:photos/backup/backup_problem.dart' show StorageScope;
 import 'package:photos/backup/backup_status_reader.dart';
+import 'package:photos/backup/media_store_content.dart';
 import 'package:photos/photos_backup_status.dart';
 import 'package:photos/photos_backup_status_controller.dart';
 import 'package:photos/photos_backup_status_screen.dart';
@@ -796,6 +797,26 @@ void main() {
         }
       },
     );
+
+    test('a row that could not be read says why', () async {
+      await scan(['A', 'B', 'C']);
+      for (final (id, problem) in [
+        ('A', OriginalWait.location.problem),
+        ('B', OriginalWait.unreadable.problem),
+        ('C', null),
+      ]) {
+        await ledger.markHashing(_key(id));
+        await ledger.noteWaiting(_key(id), problem);
+      }
+
+      final rows = (await readAt(at)).waiting;
+      PhotosBackupHold holdOf(String id) =>
+          rows.firstWhere((w) => w.id == '$id|photo').hold;
+
+      expect(holdOf('A'), PhotosBackupHold.waitingForLocation);
+      expect(holdOf('B'), PhotosBackupHold.unreadableOriginal);
+      expect(holdOf('C'), PhotosBackupHold.queued);
+    });
 
     test('Retry failed leaves the pause and every wait as they are', () async {
       await scan(['A', 'B']);

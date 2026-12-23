@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show TargetPlatform;
+
 /// Why the backup is not sending, or why one item is not backed up yet.
 ///
 /// The words are the ones the person reads; the engine decides which hold applies, this file
@@ -104,6 +106,20 @@ enum PhotosBackupHold {
     shortMessage: 'Some items could not be read',
   ),
 
+  /// One item's image is not read, because Android would hand it out without its location.
+  waitingForLocation(
+    'waiting-for-location',
+    'Waits until you allow access to its location',
+    needsPerson: true,
+  ),
+
+  /// One item's bytes were not handed out.
+  unreadableOriginal(
+    'unreadable-original',
+    'Could not be read from this phone or iCloud',
+    needsPerson: true,
+  ),
+
   /// The sign-in was rejected.
   signInRequired(
     'sign-in-required',
@@ -175,6 +191,17 @@ enum PhotosBackupHold {
   /// The short form for a row in the "Not backed up" list, where a long [message] repeated
   /// per item would bury the list. Most holds are short enough to be their own label.
   String get itemLabel => shortMessage ?? message;
+
+  /// [message] as [platform] reads it: only an iPhone has an iCloud.
+  String messageOn(TargetPlatform platform) => _on(platform, message);
+
+  /// [itemLabel] as [platform] reads it.
+  String itemLabelOn(TargetPlatform platform) => _on(platform, itemLabel);
+
+  static String _on(TargetPlatform platform, String words) =>
+      platform == TargetPlatform.android
+      ? words.replaceFirst(' or iCloud', '')
+      : words;
 
   /// Whether nothing changes until the person does something. A hold that passes by itself
   /// (the network, the battery, the charger, a busy server) is only mentioned.
@@ -441,4 +468,13 @@ final class PhotosBackupStatus {
       failedCount == 0 &&
       waitingCount == 0 &&
       !lastRunError;
+}
+
+/// The app may read only some of the library, so nothing may say the phone is backed up.
+final class PhotosBackupSelection {
+  /// A selection of [count] items, or of a number the phone did not give.
+  const PhotosBackupSelection(this.count);
+
+  /// How many items may be read, when known.
+  final int? count;
 }

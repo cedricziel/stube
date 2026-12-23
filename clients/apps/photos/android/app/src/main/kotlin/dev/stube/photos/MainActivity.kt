@@ -1,7 +1,9 @@
 package dev.stube.photos
 
+import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
 
 // A share does not arrive here: ShareReceiverActivity takes it (photos-share-import 4.2, design D8)
 // and only brings this activity's task to the front, as the launcher does. A share held by the
@@ -14,5 +16,16 @@ class MainActivity : FlutterActivity() {
         flutterEngine.plugins.add(StagingSpacePlugin())
         flutterEngine.plugins.add(DeviceConditionsPlugin())
         flutterEngine.plugins.add(ShareIntakePlugin())
+        // Dart asks for this only while a backup run goes and its screen is in front.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.stube.photos/screen")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "keepOn") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                if (call.arguments == true) window.addFlags(flag) else window.clearFlags(flag)
+                result.success(null)
+            }
     }
 }

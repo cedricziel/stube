@@ -67,6 +67,21 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 - **WHEN** a run backs up an iPhone's photo, video or Live Photo
 - **THEN** an unedited item arrives byte for byte as the library holds it, the Live Photo's video with it, and an edited item arrives as its current rendition named with the original stem and the rendition's extension; the untouched original of an item edited before its first backup is not saved, an edited Live Photo sends its rendered video, an item edited after its backup arrives once more under its dated edited name while the first file stays, and no temporary copy stays on the phone after the run or a cancelled read
 
+#### Scenario: Back up now on Android
+
+- **WHEN** an Android owner opens Account and Backup, sets the backup up and presses "Back up now"
+- **THEN** the same setup, run and status as on an iPhone apply, the explanation also says that without access to the location of photos only videos are backed up and photos wait, and while a run goes and the Backup screen is in front the screen stays on and the page says so; it may turn off again when the run ends or the person leaves the page
+
+#### Scenario: A selection is never called up to date
+
+- **WHEN** the app may read only the items the person selected and nothing is left to send
+- **THEN** the headline names those items, never "Backup is up to date", and says below that the other photos are not backed up
+
+#### Scenario: A waiting item says why
+
+- **WHEN** an item waits because Android would hand it out without its location, or because the phone or iCloud did not hand out its bytes
+- **THEN** its row says which, also after a restart, and Android names no iCloud
+
 #### Scenario: A server that asks to slow down is waited for
 
 - **WHEN** the server answers a backup request with 429 or 503 and a `Retry-After`

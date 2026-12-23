@@ -19,12 +19,32 @@ final class LibraryIdentityNotCurrent implements Exception {
   String toString() => 'LibraryIdentityNotCurrent';
 }
 
+/// Why an item's original could not be read, as the ledger keeps it for its row.
+enum OriginalWait {
+  /// Android would hand the image out without its location.
+  location('location-access'),
+
+  /// The phone, or its cloud, did not hand it out.
+  unreadable('original-unavailable'),
+
+  /// The app did not ask for it: the network rule no longer allows the read.
+  notAllowed(null);
+
+  const OriginalWait(this.problem);
+
+  /// The row's problem code, or null when the item has none of its own.
+  final String? problem;
+}
+
 /// The store would not give the item's original bytes, so backing it up would
 /// store something other than what the person took (an image without its
 /// location metadata). Nothing was read.
 final class LibraryOriginalUnavailable implements Exception {
   /// The fixed-code refusal.
-  const LibraryOriginalUnavailable();
+  const LibraryOriginalUnavailable([this.reason = OriginalWait.unreadable]);
+
+  /// Why it waits.
+  final OriginalWait reason;
 
   @override
   String toString() => 'LibraryOriginalUnavailable';
@@ -119,8 +139,9 @@ final class MediaStoreContent implements LibraryContent {
       MediaStoreOpenVolumeChanged() => throw const LibraryIdentityNotCurrent(
         IdentityCurrency.stale,
       ),
-      MediaStoreOriginalUnavailable() =>
-        throw const LibraryOriginalUnavailable(),
+      MediaStoreOriginalUnavailable() => throw const LibraryOriginalUnavailable(
+        OriginalWait.location,
+      ),
       MediaStoreOpened(handle: final h) => h,
     };
   }

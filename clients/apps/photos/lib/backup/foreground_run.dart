@@ -1271,7 +1271,9 @@ final class _CheckedBeforeOpen implements LibrarySource {
 
   @override
   Stream<List<int>> open(String localId, String resource) async* {
-    if (!await _mayRead(resource)) throw const LibraryOriginalUnavailable();
+    if (!await _mayRead(resource)) {
+      throw const LibraryOriginalUnavailable(OriginalWait.notAllowed);
+    }
     yield* _source.open(localId, resource);
   }
 }

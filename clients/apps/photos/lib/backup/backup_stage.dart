@@ -245,7 +245,8 @@ Future<StagePassOutcome> stageBackup({
         } on LibraryIdentityNotCurrent {
           counts = counts.copy(skippedStale: counts.skippedStale + 1);
           continue;
-        } on LibraryOriginalUnavailable {
+        } on LibraryOriginalUnavailable catch (waiting) {
+          await ledger.noteWaiting(key, waiting.reason.problem);
           counts = counts.copy(
             waitingForOriginal: counts.waitingForOriginal + 1,
           );

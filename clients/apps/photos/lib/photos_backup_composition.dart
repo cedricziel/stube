@@ -23,6 +23,7 @@ import 'photos_backup_onboarding.dart';
 import 'photos_backup_onboarding_host.dart';
 import 'photos_backup_onboarding_library.dart';
 import 'photos_backup_setup_form.dart' show BackupSetupChoice;
+import 'photos_backup_status.dart';
 
 /// The phone's side of a backup, which a build supplies and a test replaces. Every part defaults
 /// to the real one (the phone's library through `photo_manager`, its settings and prompts, its
@@ -264,6 +265,19 @@ base class PhotosBackup {
   void attach(RunObserver? observer) => _attached = observer;
 
   void _relay(RunProgress progress) => _attached?.call(progress);
+
+  /// The selection the app is limited to now, or null when it may read the whole library or
+  /// that cannot be told. It never prompts.
+  Future<PhotosBackupSelection?> selection() async {
+    try {
+      final access = await _library.readAccess(scope);
+      return access.selectedOnly
+          ? PhotosBackupSelection(access.selectedCount)
+          : null;
+    } on Object {
+      return null;
+    }
+  }
 
   /// Where this phone's backup starts; unknown when its setup cannot be read.
   Future<BackupStart> startDay() async {

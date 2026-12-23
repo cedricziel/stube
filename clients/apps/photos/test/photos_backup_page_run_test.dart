@@ -13,6 +13,7 @@ import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/backup/backup_registration.dart';
 import 'package:photos/backup/ledger_file.dart';
 import 'package:photos/backup/library_source.dart';
+import 'package:photos/backup/screen_awake.dart';
 import 'package:photos/photos_backup_composition.dart';
 import 'package:photos/photos_backup_page.dart';
 import 'package:photos/photos_backup_status_screen.dart';
@@ -31,6 +32,16 @@ final _asNew = find.byKey(const ValueKey('photos-existing-folder-new'));
 final _submit = find.byKey(const ValueKey('photos-backup-setup-submit'));
 final _note = find.byKey(const ValueKey('photos-backup-foreground-note'));
 
+final _staysOn = find.byKey(const ValueKey('photos-backup-screen-stays-on'));
+
+/// What was asked of the phone's screen.
+final class _Screen implements ScreenAwake {
+  final asked = <bool>[];
+
+  @override
+  Future<void> keepOn({required bool on}) async => asked.add(on);
+}
+
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
   late BackupWorld w;
@@ -38,7 +49,7 @@ void main() {
   // The world's files are real, so it is made and closed outside the test's fake clock.
   setUp(() => w = BackupWorld());
 
-  Widget pageFor(PhotosBackup backup) => MaterialApp(
+  Widget pageFor(PhotosBackup backup, {ScreenAwake? screen}) => MaterialApp(
     theme: StubeTheme.light(),
     home: PhotosBackupPage(
       key: ValueKey(w.scope.account),
@@ -51,6 +62,7 @@ void main() {
         openLedger: openExistingBackupLedger,
       ),
       backup: backup,
+      screen: screen ?? _Screen(),
     ),
   );
 
@@ -112,6 +124,71 @@ void main() {
 
       expect(find.text('Backup is up to date'), findsNothing);
       expect(w.filed(), isEmpty);
+    });
+  });
+
+  group('only some photos may be read', () {
+    pageTest('says so after the run, on an iPhone and on Android', (
+      tester,
+    ) async {
+      w.source.level = LibraryAccess.limited;
+      final backup = w.makeBackup();
+      await tester.runAsync(() => w.register(backup));
+      await show(tester, backup);
+      await untilShown(tester, _backUpNow, 'the status');
+      await tester.tap(_backUpNow);
+      await untilShown(
+        tester,
+        find.textContaining('you selected'),
+        'the finished run',
+      );
+
+      expect(find.text('Your other photos are not backed up.'), findsOneWidget);
+      expect(find.text('Backup is up to date'), findsNothing);
+    });
+  });
+
+  group('the screen stays on', () {
+    pageTest('only while a run goes, on Android, and says so', (tester) async {
+      final screen = _Screen();
+      final backup = w.makeBackup();
+      await tester.runAsync(() => w.register(backup));
+      tester.view.physicalSize = const Size(800, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(pageFor(backup, screen: screen));
+      await untilShown(tester, _backUpNow, 'the status');
+      expect(screen.asked, isEmpty);
+      expect(_staysOn, findsNothing);
+      final read = w.source.hold = Completer<void>();
+
+      await tester.tap(_backUpNow);
+      await untilShown(tester, _staysOn, 'the run');
+      expect(screen.asked, [true]);
+
+      read.complete();
+      await until(tester, () => !backup.busy, 'the run to end');
+      await tester.pump();
+      await tester.pump();
+
+      expect(screen.asked, [true, false]);
+      expect(_staysOn, findsNothing);
+    });
+
+    pageTest('and is released when the page is left', (tester) async {
+      final screen = _Screen();
+      final backup = w.makeBackup();
+      await tester.runAsync(() => w.register(backup));
+      await tester.pumpWidget(pageFor(backup, screen: screen));
+      await untilShown(tester, _backUpNow, 'the status');
+      final read = w.source.hold = Completer<void>();
+      await tester.tap(_backUpNow);
+      await untilShown(tester, _staysOn, 'the run');
+
+      await tester.pumpWidget(const SizedBox());
+
+      expect(screen.asked, [true, false]);
+      read.complete();
     });
   });
 

@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -1094,6 +1096,14 @@ class _Explanation extends StatelessWidget {
           'instead, and then only those are backed up. Stube never changes or '
           'deletes them.',
         ),
+        if (defaultTargetPlatform == TargetPlatform.android) ...<Widget>[
+          SizedBox(height: tokens.space2),
+          const Text(
+            'Android may also ask whether Stube may see where photos were '
+            'taken. Please allow it: without it, only your videos are backed '
+            'up and your photos wait.',
+          ),
+        ],
       ],
     );
   }

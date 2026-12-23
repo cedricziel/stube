@@ -1,6 +1,7 @@
 // The permission and setup flow around the setup form (mobile-apps 17.1). Every port is a fake:
 // no library is read, nothing is registered, uploaded or scanned.
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/account_scope.dart';
@@ -119,6 +120,24 @@ void main() {
   });
 
   group('asking for access', () {
+    testWidgets(
+      'Android says what refusing the location means',
+      (tester) async {
+        await open(tester, LibraryAccess.notDetermined);
+
+        expect(
+          find.textContaining('where photos were taken. Please allow it'),
+          defaultTargetPlatform == TargetPlatform.android
+              ? findsOneWidget
+              : findsNothing,
+        );
+      },
+      variant: const TargetPlatformVariant({
+        TargetPlatform.android,
+        TargetPlatform.iOS,
+      }),
+    );
+
     testWidgets('explains first and asks only when the person agrees, once', (
       tester,
     ) async {
