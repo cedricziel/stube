@@ -1,0 +1,200 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart' show kDebugMode, visibleForTesting;
+import 'package:http/http.dart' as http;
+import 'package:stube_core/flutter.dart';
+import 'package:stube_core/stube_core.dart';
+
+import 'account_selection.dart';
+import 'app_storage.dart';
+import 'backup/background_tasks.dart';
+import 'backup/backup_enrollment.dart' show OpenBackupLedger;
+import 'backup/backup_policy.dart' show DeviceConditions, RunOrigin;
+import 'backup/backup_run_start.dart';
+import 'backup/current_household.dart';
+import 'backup/device_conditions.dart';
+import 'backup/foreground_backup.dart' show deviceLibrarySource;
+import 'backup/foreground_run.dart';
+import 'backup/ledger_file.dart' show openExistingBackupLedger;
+import 'backup/library_source.dart';
+import 'backup/native_uploads.dart';
+import 'backup/staging_space.dart';
+
+/// The parts of the phone and the app that the headless run reaches for. Every one is the real
+/// one unless a test gives its own; nothing is opened until the run needs it.
+final class HeadlessBackupParts {
+  /// The real parts unless given.
+  const HeadlessBackupParts({
+    this.openStorage,
+    this.secrets,
+    this.httpClient,
+    this.debugServers,
+    this.source,
+    this.conditions,
+    this.stagingSpace,
+    this.nativeUploads,
+    this.openLedger = openExistingBackupLedger,
+    this.currentHousehold,
+    this.clock,
+    this.sleep,
+  });
+
+  /// Opens the app's private folder; [openPhotosStorage] when null.
+  final Future<AppStorage> Function()? openStorage;
+
+  /// Where refresh tokens are kept; the platform keystore when null.
+  final SecretStore? secrets;
+
+  /// The transport of every request; one of its own when null (closed when the run is over).
+  final http.Client? httpClient;
+
+  /// Whether plain-http servers on loopback are allowed; true in debug builds when null.
+  final bool? debugServers;
+
+  /// The phone's library.
+  final LibrarySource? source;
+
+  /// The network and battery now.
+  final Future<DeviceConditions> Function()? conditions;
+
+  /// The free space of the staging volume.
+  final StagingSpaceBridge? stagingSpace;
+
+  /// The system's background uploads (the platform's own when null).
+  final NativeUploads? nativeUploads;
+
+  /// Opens the account's existing ledger.
+  final OpenBackupLedger openLedger;
+
+  /// The household the account is bound to now; asked of the server when null.
+  final Future<String?> Function()? currentHousehold;
+
+  /// A clock for the run, for tests.
+  final DateTime Function()? clock;
+
+  /// A sleep for the run, for tests.
+  final Future<void> Function(Duration)? sleep;
+}
+
+/// What the headless engine does for a task the system started (mobile-apps 16.1, A34): the same
+/// scheduled run for a refresh, a backup and an upload wake. It opens the app's folder, restores
+/// the accounts and runs the backup of the account the person has selected (the only signed-in one
+/// when none is selected), handing chunks to the system's uploads; it asks for no prompt, signs
+/// nobody out and writes nothing the app's own start would not.
+///
+/// True when the task is done as far as it can be: the run took everything it could, or stopped
+/// for a reason that is the person's or the network's to change (backup off, no account, a policy
+/// that waits for Wi-Fi or the charger, a server that asked to wait). False when it should be
+/// tried again: the phone's storage or accounts could not be read, or the run failed. A task the
+/// system took back ([cancel]) is false; one the person yielded is made true by the caller.
+Future<bool> runScheduledBackup(
+  BackgroundTaskKind kind, {
+  required Future<void> cancel,
+  HeadlessBackupParts parts = const HeadlessBackupParts(),
+}) async {
+  final client = parts.httpClient ?? http.Client();
+  try {
+    final storage = await (parts.openStorage ?? openPhotosStorage)();
+    final folder = storage.accounts;
+    if (folder is! AccountFolderGranted) return false;
+    final base = folder.base;
+    final serversFile = FileServerStorage(storage.serversFile);
+    final registry = (parts.debugServers ?? kDebugMode)
+        ? ServerRegistry.debug(httpClient: client, storage: serversFile)
+        : ServerRegistry.release(httpClient: client, storage: serversFile);
+    await registry.load();
+    final sessions = AccountSessions(
+      base: base,
+      secrets: parts.secrets ?? FlutterSecretStore(),
+      hooks: const AccountSignOutHooks.none(),
+      httpClient: client,
+    );
+    final restored = await sessions.restore(registry.servers);
+    if (restored.storage != RestoreStorage.ok) return false;
+    final session = await _selectedSession(base, restored);
+    if (session == null) return true;
+    return await runScheduledBackupFor(session, base, client, cancel, parts);
+  } on Object {
+    return false;
+  } finally {
+    if (parts.httpClient == null) client.close();
+  }
+}
+
+Future<AccountSession?> _selectedSession(
+  Directory base,
+  RestoreResult restored,
+) async {
+  final store = AccountSelection(File('${base.path}/selection.json'));
+  final stored = await store.load();
+  if (!store.hasLoaded) throw const SelectionUnavailable();
+  return chooseSession(restored.sessions, stored.account);
+}
+
+/// The account a headless run is for: the selected one, or the only signed-in one when nothing is
+/// selected; null when there is none to choose.
+@visibleForTesting
+AccountSession? chooseSession(List<AccountSession> signedIn, String? selected) {
+  if (selected != null) {
+    return signedIn.where((s) => s.record.accountKey == selected).firstOrNull;
+  }
+  return signedIn.length == 1 ? signedIn.single : null;
+}
+
+/// The run itself, for the account [session] whose folders are under [base].
+@visibleForTesting
+Future<bool> runScheduledBackupFor(
+  AccountSession session,
+  Directory base,
+  http.Client client,
+  Future<void> cancel,
+  HeadlessBackupParts parts,
+) async {
+  var over = false;
+  unawaited(cancel.then((_) => over = true));
+  // No second account takes this one's place in an engine that serves one task.
+  final never = Completer<void>().future;
+  Future<void> ignoreFailure(AccountSession _) async {}
+  final start = BackupRunStart(
+    session: session,
+    directories: AccountDirectories(base),
+    source: parts.source ?? deviceLibrarySource(),
+    conditions: parts.conditions ?? deviceConditionsFrom(),
+    isCurrent: () => true,
+    sessionEnded: never,
+    onAuthenticationFailure: ignoreFailure,
+    httpClient: client,
+    uploadClient: client,
+    currentHousehold:
+        parts.currentHousehold ??
+        currentHouseholdReader(
+          session: session,
+          httpClient: client,
+          isCurrent: () => !over,
+          onAuthenticationFailure: ignoreFailure,
+        ),
+    openLedger: parts.openLedger,
+    stagingSpace: parts.stagingSpace ?? const MethodChannelStagingSpaceBridge(),
+    nativeUploads: parts.nativeUploads ?? MethodChannelNativeUploads(),
+    clock: parts.clock,
+    sleep: parts.sleep,
+  );
+  try {
+    final result = await start.run(origin: RunOrigin.scheduled, cancel: cancel);
+    return scheduledRunDone(result);
+  } on BackupRunRefused {
+    // The setup is not there, not finished or not for this account: the person's to do in the app.
+    return true;
+  }
+}
+
+/// Whether a scheduled run's result leaves the task done (see [runScheduledBackup]).
+bool scheduledRunDone(ForegroundRunResult result) => switch (result) {
+  // Backup is off, the journal could not be read, or another run holds the lock: nothing to retry.
+  RunNotStarted() => true,
+  RunEnded(:final stopReason) => switch (stopReason) {
+    'error' || 'files-unreachable' || 'cancelled' => false,
+    _ => true,
+  },
+};

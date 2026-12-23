@@ -398,7 +398,15 @@ final class ForegroundBackup {
         },
       ),
       verifyFolder: target.verifyDeviceFolder,
-      networkWait: const Duration(minutes: 10),
+      // A scheduled run has a few seconds or minutes of the system's time: it does not sit out a
+      // server's `Retry-After` or a lost network, it leaves the item (its retry time is kept in the
+      // ledger) and ends, and the next run goes on.
+      networkWait: origin == RunOrigin.scheduled
+          ? Duration.zero
+          : const Duration(minutes: 10),
+      maxInRunWait: origin == RunOrigin.scheduled
+          ? Duration.zero
+          : const Duration(minutes: 2),
       continuedFolder: chosen == null
           ? null
           : _continuedReader(

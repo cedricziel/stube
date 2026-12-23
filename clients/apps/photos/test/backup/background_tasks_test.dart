@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:photos/background_main.dart';
 import 'package:photos/backup/background_tasks.dart';
 import 'package:photos/main.dart' show backgroundBackupMain;
 
@@ -161,6 +160,29 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect((calls.last.arguments as Map)['success'], false);
     });
+
+    test('a_run_the_person_yielded_is_a_task_that_is_done', () async {
+      final tasks = BackgroundTasks();
+      final stopped = Completer<void>();
+      unawaited(
+        serveBackgroundTasks(
+          tasks: tasks,
+          run: (kind, {required cancel}) async {
+            await cancel;
+            stopped.complete();
+            return false;
+          },
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      await fromPlatform('launch', 'dev.stube.photos.backup');
+      await fromPlatform('expire', 'dev.stube.photos.backup', 1, {
+        'reason': 'yield',
+      });
+      await stopped.future.timeout(const Duration(seconds: 1));
+      await Future<void>.delayed(Duration.zero);
+      expect((calls.last.arguments as Map)['success'], true);
+    });
   });
 
   test('a_second_start_of_the_same_task_expires_only_the_older_run_and_each_answers_with_its_number', () async {
@@ -196,23 +218,23 @@ void main() {
     await sub.cancel();
   });
 
-  test(
-    'the_engines_entry_says_ready_and_hands_a_task_back_as_not_done',
-    () async {
-      unawaited(backgroundBackupMain());
-      await Future<void>.delayed(Duration.zero);
-      expect(calls.map((c) => c.method), ['ready']);
+  test('the_engines_entry_says_ready_and_hands_back_a_task_whose_folder_it_cannot_open', () async {
+    // No storage channel answers here: the run cannot start, and says so instead of throwing.
+    unawaited(backgroundBackupMain());
+    await Future<void>.delayed(Duration.zero);
+    expect(calls.map((c) => c.method), ['ready']);
 
-      await fromPlatform('launch', 'dev.stube.photos.backup', 3);
-      await Future<void>.delayed(Duration.zero);
-      expect(calls.last.method, 'finished');
-      expect(calls.last.arguments, {
-        'identifier': 'dev.stube.photos.backup',
-        'launch': 3,
-        'success': false,
-      });
-    },
-  );
+    await fromPlatform('launch', 'dev.stube.photos.backup', 3);
+    for (var i = 0; i < 100 && calls.last.method != 'finished'; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(calls.last.method, 'finished');
+    expect(calls.last.arguments, {
+      'identifier': 'dev.stube.photos.backup',
+      'launch': 3,
+      'success': false,
+    });
+  });
 
   test('an_upload_wake_carries_its_session_and_a_yield_is_told_apart_from_an_expiry', () async {
     final tasks = BackgroundTasks();
@@ -248,14 +270,4 @@ void main() {
       expect(calls.single.method, 'yield');
     },
   );
-
-  test('until_the_backup_is_wired_a_task_is_handed_back_as_not_done', () async {
-    expect(
-      await backgroundBackupNotWired(
-        BackgroundTaskKind.backup,
-        cancel: Completer<void>().future,
-      ),
-      isFalse,
-    );
-  });
 }

@@ -16,6 +16,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:photos/background_backup.dart';
 import 'package:photos/backup/automatic_backup.dart';
 import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/backup/backup_ledger.dart';
@@ -1125,6 +1126,158 @@ void main() {
         expect(sessionsOfChunks(), ['ce'], reason: 'only the first went in');
       },
     );
+  });
+
+  group('the headless scheduled run', () {
+    late FakeNativeUploads native;
+    late List<Duration> slept;
+
+    setUp(() async {
+      native = FakeNativeUploads(Directory('${dir.path}/chunks')..createSync());
+      slept = [];
+      await register();
+      library.assetList = [_photo(1), _photo(2)];
+      conditions = _wifi;
+    });
+
+    Future<bool> headless({Future<void>? cancel}) => runScheduledBackupFor(
+      session,
+      Directory('${dir.path}/app'),
+      network,
+      cancel ?? Completer<void>().future,
+      HeadlessBackupParts(
+        source: library,
+        conditions: () async => conditions,
+        stagingSpace: _Space(),
+        nativeUploads: native,
+        currentHousehold: () async => household,
+        clock: () => DateTime.utc(2026, 4, 1),
+        sleep: (d) async => slept.add(d),
+      ),
+    );
+
+    test(
+      'with_backup_off_nothing_is_read_or_handed_over_and_the_task_is_done',
+      () async {
+        // Off is what a person who never switched it on has.
+        expect(await headless(), isTrue);
+
+        expect(library.untouched, isTrue);
+        expect(native.submitted, isEmpty);
+        expect(
+          native.stopped,
+          isNotEmpty,
+          reason: 'the system was told to stop',
+        );
+      },
+    );
+
+    test('with_backup_on_the_chunks_go_to_the_system', () async {
+      await AutomaticBackupSwitch(durable, scope).write(on: true);
+
+      expect(await headless(), isTrue);
+
+      expect(native.submitted, hasLength(2));
+    });
+
+    test(
+      'a_busy_server_ends_the_run_quietly_and_leaves_the_item_for_next_time',
+      () async {
+        await AutomaticBackupSwitch(durable, scope).write(on: true);
+        uploads.intercept = (r) => http.StreamedResponse(
+          Stream.value(
+            utf8.encode(
+              jsonEncode({
+                'type': 'urn:stube:problem:rate-limited',
+                'title': 't',
+                'status': 429,
+              }),
+            ),
+          ),
+          429,
+          headers: {
+            'content-type': 'application/problem+json',
+            'retry-after': '60',
+          },
+        );
+
+        expect(await headless(), isTrue, reason: 'the next run goes on');
+
+        expect(slept, isEmpty, reason: 'it did not sit out the wait');
+        expect(native.submitted, isEmpty);
+      },
+    );
+
+    test('a_task_the_system_took_back_is_not_done', () async {
+      await AutomaticBackupSwitch(durable, scope).write(on: true);
+
+      expect(await headless(cancel: Future<void>.value()), isFalse);
+    });
+
+    test('a_device_set_up_for_nobody_here_is_for_the_person_to_do', () async {
+      final other = await sessionFor(account: 'stube:identity:account:bo');
+
+      final done = await runScheduledBackupFor(
+        other,
+        Directory('${dir.path}/app'),
+        network,
+        Completer<void>().future,
+        HeadlessBackupParts(
+          source: library,
+          conditions: () async => conditions,
+          stagingSpace: _Space(),
+          nativeUploads: native,
+          currentHousehold: () async => household,
+        ),
+      );
+
+      expect(done, isTrue);
+      expect(native.submitted, isEmpty);
+      expect(library.untouched, isTrue);
+    });
+  });
+
+  group('what a scheduled run leaves the task as', () {
+    RunEnded ended(String? reason) => RunEnded(
+      runId: 1,
+      uploaded: 0,
+      skipped: 0,
+      failed: 0,
+      alreadyBackedUp: 0,
+      bytes: 0,
+      stopReason: reason,
+    );
+
+    test('is_done_unless_the_run_failed_or_was_taken_back', () {
+      expect(scheduledRunDone(const RunNotStarted()), isTrue);
+      for (final reason in [
+        null,
+        'server-busy',
+        'waiting-for-wifi',
+        'waiting-for-charger',
+        'offline',
+        'storage-full',
+        'sign-in-required',
+        'no-library-access',
+      ]) {
+        expect(scheduledRunDone(ended(reason)), isTrue, reason: '$reason');
+      }
+      for (final reason in ['error', 'files-unreachable', 'cancelled']) {
+        expect(scheduledRunDone(ended(reason)), isFalse, reason: reason);
+      }
+    });
+  });
+
+  group('the account a headless run is for', () {
+    test('is_the_selected_one_or_the_only_one', () async {
+      final alex = await sessionFor();
+      final bo = await sessionFor(account: 'stube:identity:account:bo');
+
+      expect(chooseSession([alex, bo], bo.record.accountKey), same(bo));
+      expect(chooseSession([alex, bo], null), isNull);
+      expect(chooseSession([alex], null), same(alex));
+      expect(chooseSession([alex], 'someone-else'), isNull);
+    });
   });
 
   group('two accounts', () {
