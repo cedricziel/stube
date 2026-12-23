@@ -427,6 +427,8 @@ final class ForegroundImport {
           watched = true;
         } else if (reason == null && await _goesOn(run)) {
           watched = true;
+        } else {
+          await _notWatched(run, reason);
         }
       }
       // A run that paused while this look was awaiting the queue was not asked about: the watch
@@ -436,9 +438,36 @@ final class ForegroundImport {
       // The queue cannot be read (closed with its store): nothing left to watch. The person's
       // Resume and the next pause start the watch again.
       _stopNetworkWatch();
+      for (final run in _runs.values) {
+        if (run.phase == ImportPhase.paused) _stopSaying(run, run.pausedFor);
+      }
     } finally {
       _watching = false;
     }
+  }
+
+  // The watch looked at the paused [run] and found nothing it goes on for: what it said it waited
+  // for (the network) is over or was never the whole reason, so the reading says what it waits for
+  // now, [block] or the reason of an open item, and that the engine does not go on by itself.
+  Future<void> _notWatched(_Run run, String? block) async {
+    if (!run.goesOn) return;
+    var present = block;
+    if (present == null) {
+      for (final row in await queue.items(run.batchId)) {
+        if (!settledStates.contains(row.state) && row.reason != null) {
+          present = row.reason;
+          break;
+        }
+      }
+    }
+    _stopSaying(run, present);
+  }
+
+  void _stopSaying(_Run run, String? reason) {
+    if (!run.goesOn || run.phase != ImportPhase.paused) return;
+    run.goesOn = false;
+    run.pausedFor = reason ?? run.pausedFor;
+    _events.add(_reading(run));
   }
 
   // What a paused [run], which the queue lets send, waits for when the person is not needed: null

@@ -406,6 +406,67 @@ void main() {
       expect(h.events.last.goesOnByItself, isFalse);
     });
 
+    // The watch is what ends a wait, so when it stops looking at a paused run the reading says
+    // what the run waits for now and that it no longer goes on by itself.
+    test(
+      'a_run_the_watch_stops_looking_at_says_what_it_waits_for_now',
+      () async {
+        await open();
+        h.rig.now = at(NetworkLink.none);
+        await shareAndPause();
+        expect(h.events.last.pausedFor, 'offline');
+        expect(h.events.last.goesOnByItself, isTrue);
+
+        h.rig.now = SendConditions(
+          network: const NetworkState(link: NetworkLink.wifi),
+          session: ada,
+          household: 'h2',
+        );
+        await until(() => h.events.last.pausedFor != 'offline');
+
+        expect(h.events.last.pausedFor, 'household_mismatch');
+        expect(h.events.last.goesOnByItself, isFalse);
+      },
+    );
+
+    test(
+      'the_only_open_item_parked_for_storage_is_not_a_wait_for_the_network',
+      () async {
+        await open();
+        h.rig.now = at(NetworkLink.none);
+        await shareAndPause();
+        expect(h.events.last.goesOnByItself, isTrue);
+        await h.rig.queue.database.customStatement(
+          "UPDATE import_item SET reason = 'insufficient_storage', next_attempt_at = NULL",
+        );
+
+        h.rig.now = wifi();
+        await until(() => !h.events.last.goesOnByItself);
+
+        expect(h.events.last.phase, ImportPhase.paused);
+        expect(h.events.last.pausedFor, 'insufficient_storage');
+      },
+    );
+
+    test(
+      'a_watch_that_cannot_read_the_queue_stops_saying_it_goes_on',
+      () async {
+        await open();
+        h.rig.now = at(NetworkLink.none);
+        await shareAndPause();
+        expect(h.events.last.goesOnByItself, isTrue);
+
+        await h.rig.queue.database.close();
+        await until(() => !h.events.last.goesOnByItself);
+
+        expect(
+          h.events.last.pausedFor,
+          'offline',
+          reason: 'nothing newer is known',
+        );
+      },
+    );
+
     test('a_reading_that_is_not_paused_never_says_it', () async {
       await open();
       h.rig.now = wifi();
