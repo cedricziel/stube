@@ -10,9 +10,9 @@ Unblocks turning on `live_photos_pairing` for a real library.
 
 ## 2. The timeline shows each photo once (scope `photos`)
 
-- [ ] 2.1 Group the visible set by key and pick the shown copy; prove with `timeline::tests::identical_assets_count_once`, `identical_live_photos_collapse_as_a_pair`, `a_later_copy_keeps_the_shown_one`, `a_failed_copy_is_not_shown`, `another_members_copy_changes_nothing`, `an_unshared_copy_leaves_the_own_one`.
-- [ ] 2.2 List the group's flags and include them in the bucket etag; prove with `timeline::tests::any_copy_archived_archives_the_photo`.
-- [ ] 2.3 Cache the grouping with the bucket fingerprint and record the measured cost of the shipped queries at 100 000 assets in design "Cost".
+- [x] 2.1 Group the visible set by key and pick the shown copy; prove with `timeline::tests::identical_assets_count_once`, `identical_live_photos_collapse_as_a_pair`, `a_later_copy_keeps_the_shown_one`, `a_failed_copy_is_not_shown`, `another_members_copy_changes_nothing`, `an_unshared_copy_leaves_the_own_one`, `a_withheld_clip_hides_no_identical_video`, and `copies::tests::code_and_sql_agree_on_whether_a_pair_holds`.
+- [x] 2.2 List the group's flags and include them in the bucket etag; prove with `timeline::tests::any_copy_archived_archives_the_photo`.
+- [x] 2.3 Cache the grouping with the bucket fingerprint and record the measured cost of the shipped queries at 100 000 assets in design "Cost".
 
 ## 3. Changes apply to the photo (scope `photos`)
 

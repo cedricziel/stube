@@ -82,17 +82,17 @@ Apps and web need no change. They revalidate buckets by etag; a bucket whose mem
 
 ### 7. Cost
 
-Each read resolves the viewer's groups once: hash every visible row's key, keep keys held more than once. The result (hidden id to shown id, with the group's flags) is cached like the bucket list, under the same fingerprint of visible ids, ACL epoch and revisions, so bucket contents reuse it.
+Each read resolves the viewer's groups once, in code: it reads the visible rows and the caller's set flags in two plain queries, then pairs and groups them. A first version did the pairing with self-joins in SQL; those turned quadratic without table statistics, and the version in code has no plan to get wrong. The result (the listed ids with the group's flags) is cached like the bucket list, under the same fingerprint of visible ids, ACL epoch and revisions, so bucket contents reuse it. A test holds the pairing rule in code equal to the SQL one.
 
-Measured on PostgreSQL 19 in a throwaway container on a shared 12-CPU host, on a copy of the schema with forced row security, single runs, milliseconds. It is not the server's own code path.
+Measured on the shipped queries: release build, PostgreSQL 19 in a throwaway container on a shared 12-CPU host, forced row security, 100 000 asset rows over 48 months, 30 % paired, statistics current, three runs each, seconds.
 
-| Asset rows | Duplicated | Fetch rows | Today's month aggregate | Grouping, `work_mem` 4 MB | 32 MB |
-| ---------: | ---------- | ---------: | ----------------------: | ------------------------: | ----: |
-|    100 000 | none       |        103 |                     280 |                       262 |   187 |
-|    100 000 | 50 000 pairs |      201 |                     460 |                       325 |   238 |
-|    200 000 | 100 000 pairs |     382 |                     613 |                       999 |   677 |
+| Library          | Items listed | Resolution (new) | Month list  | Open a month |
+| ---------------- | -----------: | ---------------: | ----------: | -----------: |
+| Before this step |       77 000 |             none | 0.56 to 1.0 | 0.13 to 0.21 |
+| No duplicates    |       77 000 |     0.26 to 0.31 | 0.60 to 0.62 | 0.10 to 0.12 |
+| All twice        |       38 500 |     0.24 to 0.35 | 0.36 to 0.71 | 0.07 to 0.16 |
 
-The grouping column includes fetching the rows again. So at 100 000 rows an uncached bucket list costs about 0.2 to 0.3 s more; a cache hit costs nothing more. Task 2.3 measures the shipped query.
+So an uncached read at 100 000 rows costs about 0.25 to 0.35 s more, for the month list and for the first month opened. A cache hit costs nothing more. One resolution is cached per viewer and library state.
 
 **Found while measuring, fixed by group 1:** the condition that withholds a paired clip was quadratic. On the real queries at 50 000 asset rows (38 500 items over 48 months, 30 % paired), forced row security, PostgreSQL 19, single runs on a shared host:
 

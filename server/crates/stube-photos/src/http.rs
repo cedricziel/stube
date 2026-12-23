@@ -1362,7 +1362,9 @@ async fn bucket_contents_route(
             Err(IfNoneMatchFailed::NotModified(not_modified)) => not_modified.into_response(),
             Err(failure @ IfNoneMatchFailed::PreconditionFailed(_)) => failure.into_response(),
             Ok(()) => {
-                let items = bucket_items(&mut tx, &principal, &ids, &key, view, kind).await?;
+                let listed = crate::copies::listed(&mut tx, authz, &principal, &ids).await?;
+                let items =
+                    bucket_items(&mut tx, &principal, &ids, &listed, &key, view, kind).await?;
                 (tag, Json(PhotosTimelineBucketContents { items })).into_response()
             }
         }
@@ -1456,6 +1458,7 @@ pub(crate) async fn bucket_items(
     tx: &mut stube_sdk::scope::HouseholdTx,
     principal: &Principal,
     ids: &[Uuid],
+    listed: &crate::copies::Listed,
     key: &str,
     view: TimelineView,
     kind: Option<AssetKind>,
@@ -1463,7 +1466,6 @@ pub(crate) async fn bucket_items(
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    let account_id = principal.account_id().map(|id| id.uuid());
     let kind_name = kind.map(|kind| match kind {
         AssetKind::Photo => "photo",
         AssetKind::Video => "video",
@@ -1474,32 +1476,30 @@ pub(crate) async fn bucket_items(
         TimelineView::Archive => "archive",
         TimelineView::Hidden => "hidden",
     };
-    let rows = sqlx::query_as::<_, PhotosTimelineBucketItemRow>(concat!(
+    let rows = sqlx::query_as::<_, PhotosTimelineBucketItemRow>(
         "SELECT a.id, a.taken_local, \
            a.width, a.height, \
-           a.kind, a.duration_ms, COALESCE(s.favourite, false) AS favourite, \
-           COALESCE(s.archived, false) AS archived, a.thumbhash, \
+           a.kind, a.duration_ms, visible.favourite, visible.archived, a.thumbhash, \
             COALESCE((SELECT LEFT(d.blob_hash, 12) FROM m_photos.derivatives d \
                      WHERE d.household_id = a.household_id AND d.asset_id = a.id \
                        AND d.variant = 'thumb' ORDER BY d.format LIMIT 1), a.revision::text) AS thumb_v \
-         FROM unnest($1::uuid[]) AS visible(id) \
+         FROM unnest($1::uuid[], $2::bool[], $3::bool[], $4::bool[]) \
+           AS visible(id, favourite, archived, hidden) \
          JOIN m_photos.assets a ON a.id = visible.id \
-         LEFT JOIN m_photos.asset_account_state s \
-           ON s.household_id = a.household_id AND s.asset_id = a.id AND s.account_id = $2 \
-         WHERE a.trashed_at IS NULL AND ",
-        crate::timeline::not_a_withheld_clip!(),
-        " AND to_char(a.taken_local, 'YYYY-MM') = $3 \
-           AND ($4::text IS NULL OR a.kind = $4) \
-           AND CASE $5::text \
-             WHEN 'timeline' THEN NOT COALESCE(s.hidden, false) AND NOT COALESCE(s.archived, false) \
-             WHEN 'favourites' THEN COALESCE(s.favourite, false) AND NOT COALESCE(s.hidden, false) \
-             WHEN 'archive' THEN COALESCE(s.archived, false) AND NOT COALESCE(s.hidden, false) \
-             WHEN 'hidden' THEN COALESCE(s.hidden, false) \
+         WHERE a.trashed_at IS NULL AND to_char(a.taken_local, 'YYYY-MM') = $5 \
+           AND ($6::text IS NULL OR a.kind = $6) \
+           AND CASE $7::text \
+             WHEN 'timeline' THEN NOT visible.hidden AND NOT visible.archived \
+             WHEN 'favourites' THEN visible.favourite AND NOT visible.hidden \
+             WHEN 'archive' THEN visible.archived AND NOT visible.hidden \
+             WHEN 'hidden' THEN visible.hidden \
              ELSE false END \
-         ORDER BY a.taken_local DESC, a.id DESC"
-    ))
-    .bind(ids)
-    .bind(account_id)
+         ORDER BY a.taken_local DESC, a.id DESC",
+    )
+    .bind(&listed.ids)
+    .bind(&listed.favourite)
+    .bind(&listed.archived)
+    .bind(&listed.hidden)
     .bind(key)
     .bind(kind_name)
     .bind(view_name)

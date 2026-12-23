@@ -12,6 +12,7 @@ mod albums_rest;
 mod assets;
 pub mod authz;
 pub mod config;
+mod copies;
 mod derive;
 mod extract;
 pub mod http;
