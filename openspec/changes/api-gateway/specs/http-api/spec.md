@@ -283,10 +283,53 @@ The server SHALL apply a per-client-IP limit before authenticating, keying IPv4 
 - **WHEN** one IP sends more requests with garbage bearer tokens than its IP limit allows
 - **THEN** further requests get 429 with problem type `urn:stube:problem:rate-limited` and the token verifier is not called for them
 
+#### Scenario: Several people at one address
+
+- **WHEN** four signed-in people behind one address each request 1,000 thumbnails as fast as the network allows, with access tokens or web sessions
+- **THEN** none of those requests gets 429
+
 #### Scenario: Rotating addresses within one /64
 
 - **WHEN** a client sends requests from many addresses inside one IPv6 /64 beyond the IP limit
 - **THEN** the excess requests get 429 as if they came from one address
+
+### Requirement: Requests without a valid credential have a stricter limit per IP
+
+The server SHALL count requests without a credential, or with one it refuses, against a second, lower per-client-IP limit on REST, protocol and MCP routes. A valid credential, an access token that only expired and a check that failed on the server's side SHALL cost nothing there. At the limit, further counted requests SHALL receive 429, while access tokens SHALL still be verified, by signature before any database read.
+
+#### Scenario: Requests without a credential
+
+- **WHEN** one IP sends more requests without a credential than this limit allows
+- **THEN** further ones get 429 with problem type `urn:stube:problem:rate-limited` and `Retry-After`
+
+#### Scenario: Forged tokens do not lock out signed-in apps
+
+- **WHEN** one IP has used up its limit with forged access tokens and an app at that IP sends a valid access token
+- **THEN** the forged tokens get 429 and the app's request is served
+
+#### Scenario: Forged access token costs no database work
+
+- **WHEN** a bearer token that no published key signed is verified while the published keys are cached
+- **THEN** it is refused without a database read
+
+#### Scenario: App wakes up with an expired token
+
+- **WHEN** an app sends several requests with an access token that has expired
+- **THEN** each gets 401 with `error="invalid_token"`, also when the limit is reached, and none counts against the limit
+
+### Requirement: Credentials that cost a lookup keep a reserve at the limit
+
+At an IP that reached the limit on requests without a valid credential, the server SHALL still check personal access tokens, app passwords and web session cookies until it has refused 60 further ones in a minute. After that it SHALL answer such credentials with 429 without checking them, even valid ones.
+
+#### Scenario: Web sessions keep working at an address that is over the limit
+
+- **WHEN** an IP has used up its limit with requests without a credential and a browser there sends requests with a valid web session cookie
+- **THEN** those requests are served, however many they are
+
+#### Scenario: Flood of bad web session cookies
+
+- **WHEN** an IP that is over the limit sends more than 60 unknown web session cookies in one minute
+- **THEN** further cookies, personal access tokens and app passwords from that IP get 429 without a lookup, and valid access tokens are still served
 
 ### Requirement: Requests are rate-limited per principal after authentication
 

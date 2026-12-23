@@ -120,3 +120,12 @@ Requires: jobs-and-events group 13 ("Router and delivery lanes")
 
 - [ ] 20.1 `dev.stube.core.household.deleted` subscriber deleting the household's rows from `core.idempotency_keys`, `core.change_counters` and `core.change_log` in an `InstanceTx`; failing test `household_deleted_event_purges_gateway_rows`.
 - [ ] 20.2 Run `make check` and the project `verify` skill; both pass.
+
+## 21. Limit requests without a valid credential separately (scope `server`)
+
+Requires: api-gateway group 18 ("Membership check and identity verifiers (scope `server`)")
+
+Someone scrolling fast through a month of 1,000 photos hits the per-IP limit after 60 requests, because it counts valid and refused requests alike.
+
+- [x] 21.1 Add `checks_signature_first` and `is_expired` to `TokenVerifier` and implement them in identity; tests `forged_tokens_never_reach_the_database`, `only_an_expired_token_of_this_resource_is_expired`, `personal_access_tokens_cost_a_lookup_on_the_api_only`.
+- [x] 21.2 Add `ip_unauthenticated` with its lookup reserve, charged by the authentication layer and by `ip_limited` for MCP, and raise the other limits (§7); tests `forged_tokens_do_not_lock_out_valid_signed_ones`, `expired_tokens_and_verifier_outages_cost_nothing`, `anonymous_and_unreadable_requests_are_counted`, `looked_up_credentials_keep_a_reserve_that_valid_ones_never_spend`, `no_lookup_is_made_once_both_budgets_are_spent`, `self_authenticating_routes_share_the_unauthenticated_limit`, `four_people_scroll_a_thousand_photos_each_at_one_address`.

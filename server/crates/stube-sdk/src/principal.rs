@@ -305,6 +305,20 @@ impl Principal {
 pub trait TokenVerifier: Send + Sync {
     /// The principal for `bearer`, or `unauthenticated`.
     fn verify<'a>(&'a self, bearer: &'a str) -> BoxFuture<'a, Result<Principal, Problem>>;
+
+    /// Whether a forged `bearer` is refused from its signature alone, without a lookup
+    /// or a password hash. Rate limits let such a credential be checked when others
+    /// are not.
+    fn checks_signature_first(&self, _bearer: &str) -> bool {
+        false
+    }
+
+    /// Whether a `bearer` that [`verify`](Self::verify) refused was issued by this
+    /// server for this resource and has only expired. A client learns that it must
+    /// refresh from such a refusal, so rate limits do not count it as a bad credential.
+    fn is_expired<'a>(&'a self, _bearer: &'a str) -> BoxFuture<'a, bool> {
+        Box::pin(std::future::ready(false))
+    }
 }
 
 /// Verifies an app password for protocol clients (R60); implemented by identity.

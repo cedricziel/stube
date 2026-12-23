@@ -1463,8 +1463,9 @@ async fn start_identity_and_modules<'a>(
                 .filter(|module| **module != stube_sdk::CORE_ID)
                 .map(|module| format!("{module}:read")),
         );
+        let verifier = identity.token_verifier(stube_identity::tokens::verify::Resource::Mcp);
         let state = stube_mcp::auth::AuthState::new(
-            identity.token_verifier(stube_identity::tokens::verify::Resource::Mcp),
+            Arc::clone(&verifier),
             Arc::new(binding),
             &scopes,
             &origin,
@@ -1482,7 +1483,7 @@ async fn start_identity_and_modules<'a>(
         ));
         // Throttled and scope-denied calls become rows once their minute closes.
         stube_mcp::audit::Audit::spawn_flusher(&audit);
-        // The gateway's per-IP bucket first: it must run before any credential work.
+        // The gateway's per-IP limits first: they must run before any credential work.
         late.set(stube_gateway::ip_limited(
             stube_mcp::auth::with_auth(
                 stube_mcp::endpoint::router(
@@ -1498,6 +1499,7 @@ async fn start_identity_and_modules<'a>(
                 state,
             ),
             limits.clone(),
+            verifier,
         ));
     }
     Ok(Some((identity, sweeper)))

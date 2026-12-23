@@ -1,5 +1,6 @@
-//! Rate limiting (design §7): a per-IP limit before any credential work (layer 7) and,
-//! after authentication, a per-(account or share link, client) limit with a
+//! Rate limiting (design §7): a per-IP flood limit before any credential work (layer 7),
+//! a stricter per-IP limit on requests without a valid credential ([`Unauthenticated`],
+//! charged by the authentication layer) and, after authentication, a per-(account or share link, client) limit with a
 //! per-account aggregate over all of an account's clients (layer 12).
 //!
 //! Each limit is a keyed GCRA bucket held in memory: a key's state is its theoretical
@@ -20,11 +21,12 @@ use axum::extract::{Request, State};
 use axum::middleware::{self, Next};
 use axum::response::Response;
 use http::header::RETRY_AFTER;
-use http::{HeaderMap, HeaderName, HeaderValue};
+use http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use serde::Deserialize;
-use stube_sdk::{AccountId, ClientId, CoreProblem, GlobalId, Principal, Problem};
+use stube_sdk::{AccountId, ClientId, CoreProblem, GlobalId, Principal, Problem, TokenVerifier};
 use tokio::time::Instant;
 
+use crate::auth::bearer;
 use crate::errors::rejection;
 
 const RATELIMIT: HeaderName = HeaderName::from_static("ratelimit");
@@ -77,8 +79,11 @@ const fn quota(per_minute: u32, burst: u32) -> Quota {
 #[serde(default)]
 #[non_exhaustive]
 pub struct RateLimitConfig {
-    /// Per client IP (IPv6 by /64), before authentication.
+    /// Per client IP (IPv6 by /64), before authentication: a flood guard for all of an
+    /// address's requests.
     pub ip: Quota,
+    /// Per client IP, for requests without a valid credential.
+    pub ip_unauthenticated: Quota,
     /// Per (account or share link, OAuth client).
     pub client: Quota,
     /// Per account, over all its clients.
@@ -95,12 +100,18 @@ impl RateLimitConfig {
 impl Default for RateLimitConfig {
     fn default() -> Self {
         Self {
-            ip: quota(300, 60),
-            client: quota(600, 120),
-            account: quota(1200, 240),
+            ip: quota(12_000, 5000),
+            ip_unauthenticated: quota(300, 60),
+            client: quota(3000, 1200),
+            account: quota(6000, 2400),
         }
     }
 }
+
+/// Refused credentials per IP that may still cost a lookup or a password hash once
+/// `ip_unauthenticated` is empty, so that anonymous requests and forged tokens cannot
+/// lock out an address's web sessions, personal access tokens and app passwords.
+const LOOKUP_RESERVE: Quota = quota(60, 60);
 
 /// What one limiter answers for one request.
 #[derive(Debug, Clone, Copy)]
@@ -247,6 +258,11 @@ impl<K: Hash + Eq + Clone> Limiter<K> {
         decision
     }
 
+    /// What [`acquire`](Self::acquire) would answer, without taking anything.
+    fn peek(&self, key: &K, now: Instant) -> Decision {
+        self.decide(self.lock(now).tat(key, now), now)
+    }
+
     /// This limit's `RateLimit-Policy` and `RateLimit` items for `decision`.
     fn items(&self, decision: &Decision) -> [(HeaderName, String); 2] {
         [
@@ -324,6 +340,8 @@ pub type ClientIp = Arc<dyn Fn(&http::Extensions, &HeaderMap) -> Option<IpAddr> 
 
 struct Limits {
     ip: Limiter<IpKey>,
+    ip_unauthenticated: Limiter<IpKey>,
+    lookup_reserve: Limiter<IpKey>,
     client: Limiter<(Holder, Option<ClientId>)>,
     account: Limiter<AccountId>,
     client_ip: ClientIp,
@@ -337,6 +355,7 @@ impl std::fmt::Debug for RateLimits {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RateLimits")
             .field("ip", &self.0.ip.quota)
+            .field("ip_unauthenticated", &self.0.ip_unauthenticated.quota)
             .field("client", &self.0.client.quota)
             .field("account", &self.0.account.quota)
             .finish_non_exhaustive()
@@ -348,10 +367,84 @@ impl RateLimits {
     pub fn new(config: &RateLimitConfig, client_ip: ClientIp) -> Self {
         Self(Arc::new(Limits {
             ip: Limiter::new("ip", config.ip, MAX_KEYS),
+            ip_unauthenticated: Limiter::new(
+                "ip_unauthenticated",
+                config.ip_unauthenticated,
+                MAX_KEYS,
+            ),
+            lookup_reserve: Limiter::new("lookup_reserve", LOOKUP_RESERVE, MAX_KEYS),
             client: Limiter::new("client", config.client, MAX_KEYS),
             account: Limiter::new("account", config.account, MAX_KEYS),
             client_ip,
         }))
+    }
+}
+
+/// Where a refused credential that cost a lookup is counted.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum LookupBudget {
+    Main,
+    Reserve,
+}
+
+/// The limit on one IP's requests without a valid credential. The per-IP layer puts it
+/// into the request; whoever authenticates the request charges it.
+///
+/// Budgets are checked before a credential and charged after its refusal, so a valid
+/// credential costs nothing. Credentials checked at the same moment can overshoot the
+/// budget; the `ip` limit bounds how many those are.
+#[derive(Clone)]
+pub(crate) struct Unauthenticated {
+    limits: RateLimits,
+    ip: IpKey,
+}
+
+impl Unauthenticated {
+    /// Counts one anonymous request or one refused signature.
+    ///
+    /// # Errors
+    ///
+    /// The `429` when the address has none left.
+    pub(crate) fn take(&self) -> Result<(), Response> {
+        let limiter = &self.limits.0.ip_unauthenticated;
+        let decision = limiter.acquire(&self.ip, Instant::now());
+        if decision.allowed {
+            Ok(())
+        } else {
+            Err(limited(decision.retry_after, limiter.items(&decision)))
+        }
+    }
+
+    /// Where to count a credential whose check costs a lookup or a password hash, if it
+    /// is refused.
+    ///
+    /// # Errors
+    ///
+    /// The `429` when it must not be checked now.
+    pub(crate) fn lookup(&self) -> Result<LookupBudget, Response> {
+        let limits = &self.limits.0;
+        let now = Instant::now();
+        let main = limits.ip_unauthenticated.peek(&self.ip, now);
+        if main.allowed {
+            return Ok(LookupBudget::Main);
+        }
+        let reserve = limits.lookup_reserve.peek(&self.ip, now);
+        if reserve.allowed {
+            return Ok(LookupBudget::Reserve);
+        }
+        Err(limited(
+            main.retry_after.min(reserve.retry_after),
+            limits.ip_unauthenticated.items(&main),
+        ))
+    }
+
+    /// Counts a refused credential against `budget`.
+    pub(crate) fn refused(&self, budget: LookupBudget) {
+        let limiter = match budget {
+            LookupBudget::Main => &self.limits.0.ip_unauthenticated,
+            LookupBudget::Reserve => &self.limits.0.lookup_reserve,
+        };
+        limiter.acquire(&self.ip, Instant::now());
     }
 }
 
@@ -360,12 +453,55 @@ pub(crate) fn with_ip_limit(routes: Router, limits: RateLimits) -> Router {
     routes.layer(middleware::from_fn_with_state(limits, limit_ip))
 }
 
-/// Puts only the per-IP limit around `routes`, before any credential work.
+/// Puts only the per-IP limits around `routes`, which authenticate bearer tokens with
+/// `verifier` themselves and answer `401` when they refuse one.
 ///
 /// The MCP endpoint mounts outside the route table (mcp-host design D2), so it asks for
-/// the same first gate the gateway applies to every other public request.
-pub fn ip_limited(routes: Router, limits: RateLimits) -> Router {
-    with_ip_limit(routes, limits)
+/// the same first gates the gateway applies to every other public request.
+pub fn ip_limited(routes: Router, limits: RateLimits, verifier: Arc<dyn TokenVerifier>) -> Router {
+    with_ip_limit(
+        routes.layer(middleware::from_fn_with_state(verifier, limit_refused)),
+        limits,
+    )
+}
+
+/// [`Unauthenticated`] for routes that authenticate their requests themselves.
+async fn limit_refused(
+    State(verifier): State<Arc<dyn TokenVerifier>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let Some(unauthenticated) = request.extensions().get::<Unauthenticated>().cloned() else {
+        return rejection(Problem::core(CoreProblem::Internal));
+    };
+    let Some(token) = bearer(request.headers()) else {
+        return match unauthenticated.take() {
+            Ok(()) => next.run(request).await,
+            Err(limited) => limited,
+        };
+    };
+    let budget = if verifier.checks_signature_first(&token) {
+        None
+    } else {
+        match unauthenticated.lookup() {
+            Ok(budget) => Some(budget),
+            Err(limited) => return limited,
+        }
+    };
+    let response = next.run(request).await;
+    if response.status() != StatusCode::UNAUTHORIZED {
+        return response;
+    }
+    match budget {
+        Some(budget) => unauthenticated.refused(budget),
+        None if verifier.is_expired(&token).await => {}
+        None => {
+            if let Err(limited) = unauthenticated.take() {
+                return limited;
+            }
+        }
+    }
+    response
 }
 
 /// Puts the per-principal limits around `routes`; the authentication layer must wrap
@@ -374,14 +510,19 @@ pub(crate) fn with_principal_limit(routes: Router, limits: RateLimits) -> Router
     routes.layer(middleware::from_fn_with_state(limits, limit_principal))
 }
 
-async fn limit_ip(State(limits): State<RateLimits>, request: Request, next: Next) -> Response {
+async fn limit_ip(State(limits): State<RateLimits>, mut request: Request, next: Next) -> Response {
     let Some(ip) = (limits.0.client_ip)(request.extensions(), request.headers()) else {
         return rejection(Problem::core(CoreProblem::Internal));
     };
-    let decision = limits.0.ip.acquire(&IpKey::from(ip), Instant::now());
+    let ip = IpKey::from(ip);
+    let decision = limits.0.ip.acquire(&ip, Instant::now());
     if !decision.allowed {
         return limited(decision.retry_after, limits.0.ip.items(&decision));
     }
+    request.extensions_mut().insert(Unauthenticated {
+        limits: limits.clone(),
+        ip,
+    });
     let mut response = next.run(request).await;
     annotate(response.headers_mut(), limits.0.ip.items(&decision));
     response
@@ -457,15 +598,15 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use axum::routing::get;
-    use http::{Method, StatusCode};
+    use http::Method;
     use stube_identity::authn::ip::{ClientIpConfig, ForwardedHeader};
     use stube_sdk::openapi::openapi::path::Operation;
-    use stube_sdk::{HouseholdId, Id, Jti, PrincipalKind, RouteSpec};
+    use stube_sdk::{HouseholdId, Id, Jti, PrincipalKind, ProtocolSpec, RouteMeta, RouteSpec};
 
     use super::*;
     use crate::testing::{
-        FakeAppPasswordVerifier, FakeVerifier, TestModule, contributions, ctx, limits_with,
-        send_from,
+        FakeAppPasswordVerifier, FakeVerifier, FakeWebSessions, TestModule, contributions, ctx,
+        limits_with, send_from,
     };
     use crate::{RouteTable, Verifiers};
 
@@ -508,6 +649,7 @@ mod tests {
         let burst = |n| Quota::new(one, NonZeroU32::new(n).unwrap());
         RateLimitConfig {
             ip: burst(ip),
+            ip_unauthenticated: burst(1000),
             client: burst(client),
             account: burst(account),
         }
@@ -744,6 +886,281 @@ mod tests {
             StatusCode::TOO_MANY_REQUESTS
         );
         assert_eq!(get_items(&app, PEER, "two").await.0, StatusCode::OK);
+    }
+
+    /// Limits where only `ip_unauthenticated`, with a burst of `burst`, can refuse.
+    fn unauthenticated(burst: u32) -> RateLimits {
+        limits_with(RateLimitConfig {
+            ip_unauthenticated: Quota::new(NonZeroU32::MIN, NonZeroU32::new(burst).unwrap()),
+            ..config(100_000, 100_000, 100_000)
+        })
+    }
+
+    /// `files` with a protocol route, behind a web session, an app password and
+    /// every kind of bearer token.
+    fn web_app(limits: &RateLimits, calls: &Arc<AtomicUsize>) -> Router {
+        let scopes = || ["files:read"].into_iter().collect();
+        let link = Principal::mint_link(
+            "stube:core:link:0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b10"
+                .parse()
+                .unwrap(),
+            HouseholdId::new(),
+            Jti::new("link"),
+            scopes(),
+        );
+        let who = || member(Id::new(), HouseholdId::new(), "app");
+        let sessions = FakeWebSessions::default().session("s1", "web", "csrf-1");
+        let verifiers = Verifiers::builder()
+            .token(Arc::new(
+                FakeVerifier::default()
+                    .accept("good", who())
+                    .accept("web", who())
+                    .accept("pat-good", who())
+                    .accept("link", link)
+                    .fail("down", Problem::core(CoreProblem::Internal))
+                    .counting(Arc::clone(calls)),
+            ))
+            .app_password(Arc::new(FakeAppPasswordVerifier::default().accept(
+                "alice",
+                "pw",
+                who(),
+            )))
+            .web_session(Arc::new(sessions), "https://home.example")
+            .build()
+            .unwrap();
+        let module = TestModule::new("files", |c| {
+            c.add(RouteSpec::new(
+                1,
+                Method::GET,
+                "/items",
+                get(|| async { "items" }),
+                Operation::new(),
+            ))
+            .add(
+                ProtocolSpec::new("/dav/files/{*path}", get(|| async { "dav" }))
+                    .with_meta(RouteMeta::protocol()),
+            );
+        });
+        crate::with_error_rendering(
+            RouteTable::build(&contributions(vec![module]).unwrap())
+                .unwrap()
+                .router(
+                    &ctx,
+                    &verifiers,
+                    &crate::testing::binding(),
+                    limits,
+                    &crate::testing::idempotency(),
+                ),
+        )
+    }
+
+    const REST: &str = "/api/files/v1/items";
+    const DAV: &str = "/dav/files/a";
+    const VALID_COOKIE: (&str, &str) = ("cookie", "__Host-stube_web=s1");
+    const BAD_COOKIE: (&str, &str) = ("cookie", "__Host-stube_web=gone");
+    /// `alice:pw` and `alice:no`.
+    const VALID_PASSWORD: (&str, &str) = ("authorization", "Basic YWxpY2U6cHc=");
+    const BAD_PASSWORD: (&str, &str) = ("authorization", "Basic YWxpY2U6bm8=");
+
+    async fn status(app: &Router, path: &str, header: Option<(&str, &str)>) -> StatusCode {
+        let headers: Vec<_> = header.into_iter().collect();
+        send_from(app.clone(), PEER, "GET", path, &headers).await.0
+    }
+
+    #[tokio::test]
+    async fn forged_tokens_do_not_lock_out_valid_signed_ones() {
+        let app = web_app(&unauthenticated(3), &Arc::default());
+        for _ in 0..3 {
+            let (status, _, _) = get_items(&app, PEER, "forged").await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED);
+        }
+        let (refused, headers, _) = get_items(&app, PEER, "forged").await;
+        assert_eq!(refused, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(
+            headers[RATELIMIT_POLICY],
+            "\"ip_unauthenticated\";q=3;w=180"
+        );
+        assert_eq!(headers[RETRY_AFTER], "60");
+        for token in ["good", "link"] {
+            assert_eq!(get_items(&app, PEER, token).await.0, StatusCode::OK);
+        }
+        // Another address has its own budget.
+        let (other, _, _) = get_items(&app, "198.51.100.8:1", "forged").await;
+        assert_eq!(other, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn expired_tokens_and_verifier_outages_cost_nothing() {
+        let app = web_app(&unauthenticated(1), &Arc::default());
+        for _ in 0..5 {
+            let (status, _, _) = get_items(&app, PEER, "expired").await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED);
+            let (status, _, _) = get_items(&app, PEER, "down").await;
+            assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        }
+        assert_eq!(status(&app, REST, None).await, StatusCode::OK);
+        // The budget is spent: an expired token still learns that it must refresh.
+        assert_eq!(
+            status(&app, REST, None).await,
+            StatusCode::TOO_MANY_REQUESTS
+        );
+        let (status, _, _) = get_items(&app, PEER, "expired").await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn anonymous_and_unreadable_requests_are_counted() {
+        for (path, header, first) in [
+            (REST, None, StatusCode::OK),
+            (DAV, None, StatusCode::UNAUTHORIZED),
+            (
+                REST,
+                Some(("authorization", "Digest x")),
+                StatusCode::UNAUTHORIZED,
+            ),
+            (REST, Some(VALID_PASSWORD), StatusCode::UNAUTHORIZED),
+        ] {
+            let app = web_app(&unauthenticated(1), &Arc::default());
+            assert_eq!(status(&app, path, header).await, first, "{path} {header:?}");
+            assert_eq!(
+                status(&app, path, header).await,
+                StatusCode::TOO_MANY_REQUESTS,
+                "{path} {header:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn looked_up_credentials_keep_a_reserve_that_valid_ones_never_spend() {
+        for (path, valid, bad) in [
+            (REST, VALID_COOKIE, BAD_COOKIE),
+            (
+                REST,
+                ("authorization", "Bearer pat-good"),
+                ("authorization", "Bearer pat-bad"),
+            ),
+            (DAV, VALID_PASSWORD, BAD_PASSWORD),
+        ] {
+            let app = web_app(&unauthenticated(1), &Arc::default());
+            // Valid ones cost nothing, with the budget full or empty.
+            for _ in 0..200 {
+                assert_eq!(status(&app, path, Some(valid)).await, StatusCode::OK);
+            }
+            assert_eq!(
+                status(&app, path, Some(bad)).await,
+                StatusCode::UNAUTHORIZED
+            );
+            assert_eq!(
+                status(&app, REST, None).await,
+                StatusCode::TOO_MANY_REQUESTS
+            );
+            for _ in 0..200 {
+                assert_eq!(status(&app, path, Some(valid)).await, StatusCode::OK);
+            }
+            for _ in 0..LOOKUP_RESERVE.burst.get() {
+                assert_eq!(
+                    status(&app, path, Some(bad)).await,
+                    StatusCode::UNAUTHORIZED
+                );
+            }
+            // Both spent: nothing that costs a lookup is checked any more.
+            for header in [bad, valid] {
+                assert_eq!(
+                    status(&app, path, Some(header)).await,
+                    StatusCode::TOO_MANY_REQUESTS
+                );
+            }
+            assert_eq!(get_items(&app, PEER, "good").await.0, StatusCode::OK);
+        }
+    }
+
+    #[tokio::test]
+    async fn no_lookup_is_made_once_both_budgets_are_spent() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let app = web_app(&unauthenticated(1), &calls);
+        for _ in 0..100 {
+            get_items(&app, PEER, "pat-bad").await;
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 61);
+    }
+
+    /// The defaults let four people behind one address each load 1,000 thumbnails as
+    /// fast as the network allows, by token or web session.
+    #[tokio::test(start_paused = true)]
+    async fn four_people_scroll_a_thousand_photos_each_at_one_address() {
+        let household = HouseholdId::new();
+        let mut tokens = FakeVerifier::default();
+        let mut sessions = FakeWebSessions::default();
+        for n in 0..4 {
+            let person = format!("person-{n}");
+            tokens = tokens.accept(&person, member(Id::new(), household, "stube-app"));
+            sessions = sessions.session(&person, &person, "csrf");
+        }
+        let verifiers = Verifiers::builder()
+            .token(Arc::new(tokens))
+            .app_password(Arc::new(FakeAppPasswordVerifier::default()))
+            .web_session(Arc::new(sessions), "https://home.example")
+            .build()
+            .unwrap();
+        for web in [false, true] {
+            let app = RouteTable::build(&contributions(vec![files()]).unwrap())
+                .unwrap()
+                .router(
+                    &ctx,
+                    &verifiers,
+                    &crate::testing::binding(),
+                    &limits_with(RateLimitConfig::default()),
+                    &crate::testing::idempotency(),
+                );
+            for photo in 0..1000 {
+                for n in 0..4 {
+                    let header = if web {
+                        ("cookie", format!("__Host-stube_web=person-{n}"))
+                    } else {
+                        ("authorization", format!("Bearer person-{n}"))
+                    };
+                    let header = Some((header.0, header.1.as_str()));
+                    let answer = status(&app, REST, header).await;
+                    assert_eq!(answer, StatusCode::OK, "photo {photo} of person {n}");
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn self_authenticating_routes_share_the_unauthenticated_limit() {
+        async fn guard(request: Request, next: Next) -> Response {
+            match bearer(request.headers()).as_deref() {
+                Some("good") => next.run(request).await,
+                _ => rejection(Problem::core(CoreProblem::Unauthenticated)),
+            }
+        }
+        let app = |limits| {
+            let routes = Router::new()
+                .route("/mcp", get(|| async { "mcp" }))
+                .layer(middleware::from_fn(guard));
+            ip_limited(routes, limits, Arc::new(FakeVerifier::default()))
+        };
+        let bearer = |token| Some(("authorization", token));
+        for refused in [None, bearer("Bearer forged")] {
+            let app = app(unauthenticated(1));
+            assert_eq!(
+                status(&app, "/mcp", bearer("Bearer expired")).await,
+                StatusCode::UNAUTHORIZED
+            );
+            assert_eq!(
+                status(&app, "/mcp", refused).await,
+                StatusCode::UNAUTHORIZED
+            );
+            assert_eq!(
+                status(&app, "/mcp", refused).await,
+                StatusCode::TOO_MANY_REQUESTS
+            );
+            assert_eq!(
+                status(&app, "/mcp", bearer("Bearer good")).await,
+                StatusCode::OK
+            );
+        }
     }
 
     #[test]

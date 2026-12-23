@@ -290,6 +290,20 @@ impl TokenVerifiers {
         token: &str,
         resources: &[Resource],
     ) -> Result<Option<AccessClaims>, KeyError> {
+        let claims = self.signed(token, resources).await?;
+        Ok(claims.filter(|claims| !self.expired(claims)))
+    }
+
+    fn expired(&self, claims: &AccessClaims) -> bool {
+        claims.exp + SKEW <= self.0.clock.now().unix_timestamp()
+    }
+
+    /// [`TokenVerifiers::decode`] for a token that may have expired.
+    async fn signed(
+        &self,
+        token: &str,
+        resources: &[Resource],
+    ) -> Result<Option<AccessClaims>, KeyError> {
         let keys = self.access_keys().await?;
         let Ok(verified) = verify_signature(token, &keys) else {
             return Ok(None);
@@ -302,7 +316,6 @@ impl TokenVerifiers {
         let valid = verified.typ == ACCESS_TYP
             && claims.iss == self.0.issuer
             && resources.iter().any(|r| claims.aud == self.audience(*r))
-            && claims.exp + SKEW > now
             && claims.iat - SKEW <= now
             // `instance:admin` tokens never name a household.
             && !(claims.hh.is_some() && instance_admin);
@@ -444,6 +457,23 @@ impl TokenVerifier for ResourceVerifier {
                     Err(Problem::core(CoreProblem::Internal))
                 }
             }
+        })
+    }
+
+    fn checks_signature_first(&self, bearer: &str) -> bool {
+        // `/mcp` refuses personal access tokens by their prefix, without a lookup.
+        self.resource != Resource::Api
+            || OpaqueToken::parse(OpaqueKind::PersonalAccess, bearer).is_none()
+    }
+
+    fn is_expired<'a>(&'a self, bearer: &'a str) -> BoxFuture<'a, bool> {
+        Box::pin(async move {
+            // Keys that cannot be read tell nothing about the token.
+            let claims = self.tokens.signed(bearer, &[self.resource]).await;
+            claims
+                .ok()
+                .flatten()
+                .is_some_and(|claims| self.tokens.expired(&claims))
         })
     }
 }

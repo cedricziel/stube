@@ -142,6 +142,7 @@ pub(crate) fn rate_limits() -> crate::RateLimits {
     let lots = std::num::NonZeroU32::new(1_000_000).unwrap();
     let mut config = crate::RateLimitConfig::default();
     config.ip = crate::Quota::new(lots, lots);
+    config.ip_unauthenticated = config.ip;
     config.client = config.ip;
     config.account = config.ip;
     limits_with(config)
@@ -300,6 +301,15 @@ impl stube_sdk::TokenVerifier for FakeVerifier {
             .cloned()
             .unwrap_or_else(|| Err(rejected()));
         Box::pin(async move { answer })
+    }
+
+    /// Only a `pat-…` bearer costs a lookup.
+    fn checks_signature_first(&self, bearer: &str) -> bool {
+        !bearer.starts_with("pat-")
+    }
+
+    fn is_expired<'a>(&'a self, bearer: &'a str) -> BoxFuture<'a, bool> {
+        Box::pin(async move { bearer == "expired" })
     }
 }
 

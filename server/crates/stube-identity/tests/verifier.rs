@@ -184,3 +184,52 @@ async fn expired_revoked_and_malformed_tokens_are_rejected() {
     s.fx.clock.advance(time::Duration::seconds(1));
     assert_unauthenticated(verify(&s.fx, Resource::Api, &fresh).await);
 }
+
+#[tokio::test]
+async fn forged_tokens_never_reach_the_database() {
+    let s = setup().await;
+    let verifier = s.fx.token_verifier(Resource::Api);
+    // Reads the published keys into the cache.
+    verifier.verify(&s.access_token).await.unwrap();
+    s.fx.db().pool().close().await;
+
+    let valid = verifier.verify(&s.access_token).await.unwrap_err();
+    assert_eq!(valid.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let (head, signature) = s.access_token.rsplit_once('.').unwrap();
+    let (header, _) = head.split_once('.').unwrap();
+    for forged in [
+        "not-a-token".to_owned(),
+        format!("{head}.AAAA"),
+        format!("{head}.{}", "A".repeat(signature.len())),
+        // Another payload under this token's signature.
+        format!("{header}.e30.{signature}"),
+    ] {
+        assert!(verifier.checks_signature_first(&forged));
+        assert_unauthenticated(verifier.verify(&forged).await);
+        assert!(!verifier.is_expired(&forged).await);
+    }
+}
+
+#[tokio::test]
+async fn only_an_expired_token_of_this_resource_is_expired() {
+    let s = setup().await;
+    let api = s.fx.token_verifier(Resource::Api);
+    let mcp = s.fx.token_verifier(Resource::Mcp);
+    assert!(!api.is_expired(&s.access_token).await);
+    // 600 s lifetime plus 30 s of skew.
+    s.fx.clock.advance(time::Duration::seconds(630));
+    assert!(api.is_expired(&s.access_token).await);
+    assert!(!mcp.is_expired(&s.access_token).await);
+}
+
+#[tokio::test]
+async fn personal_access_tokens_cost_a_lookup_on_the_api_only() {
+    let fx = Fixture::new().await;
+    let pat = stube_identity::crypto::OpaqueToken::generate(
+        stube_identity::crypto::OpaqueKind::PersonalAccess,
+    )
+    .unwrap();
+    let pat = pat.expose();
+    assert!(!fx.token_verifier(Resource::Api).checks_signature_first(pat));
+    assert!(fx.token_verifier(Resource::Mcp).checks_signature_first(pat));
+}

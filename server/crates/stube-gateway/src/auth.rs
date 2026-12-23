@@ -23,6 +23,7 @@ use axum::response::Response;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use http::header::{AUTHORIZATION, WWW_AUTHENTICATE};
+use http::request::Parts;
 use http::{HeaderMap, HeaderValue, Method};
 use stube_sdk::{
     AppPasswordVerifier, AuthMethods, BoxFuture, CoreProblem, Principal, Problem, TokenVerifier,
@@ -31,6 +32,7 @@ use stube_sdk::{
 use crate::cors::is_origin;
 use crate::csrf;
 use crate::errors::rejection;
+use crate::ratelimit::Unauthenticated;
 use crate::table::RouteEntry;
 use crate::web_session::{WebSessionAuthenticator, session_cookie};
 
@@ -194,8 +196,16 @@ enum Credentials {
     Malformed,
 }
 
-fn credentials(request: &Request) -> Credentials {
-    let Some(header) = request.headers().get(AUTHORIZATION) else {
+/// The bearer token of the `Authorization` header, if it carries one.
+pub(crate) fn bearer(headers: &HeaderMap) -> Option<String> {
+    match credentials(headers) {
+        Credentials::Bearer(token) => Some(token),
+        _ => None,
+    }
+}
+
+fn credentials(headers: &HeaderMap) -> Credentials {
+    let Some(header) = headers.get(AUTHORIZATION) else {
         return Credentials::None;
     };
     let Some((scheme, value)) = header.to_str().ok().and_then(|h| h.split_once(' ')) else {
@@ -245,58 +255,112 @@ async fn within_limit<T>(
         })
 }
 
-async fn authenticate(verifiers: &Verifiers, mut request: Request, next: Next) -> Response {
+async fn authenticate(verifiers: &Verifiers, request: Request, next: Next) -> Response {
     let Some(entry) = request.extensions().get::<Arc<RouteEntry>>().cloned() else {
         tracing::error!(route = ?template(&request), "no route entry to authenticate");
         return rejection(Problem::core(CoreProblem::Internal));
     };
-    let app_passwords = entry.meta.auth == AuthMethods::BearerOrAppPassword;
+    let Some(unauthenticated) = request.extensions().get::<Unauthenticated>().cloned() else {
+        tracing::error!(route = ?template(&request), "no rate limit to authenticate under");
+        return rejection(Problem::core(CoreProblem::Internal));
+    };
     let route = template(&request);
-    let verified = match credentials(&request) {
-        Credentials::None if app_passwords => return challenge(app_passwords, None),
-        Credentials::None if entry.meta.auth == AuthMethods::BearerOrWebSession => {
-            let parts = (request.method(), request.uri().path(), request.headers());
-            match session_cookie(parts.0, parts.2) {
-                None => None,
-                Some(cookie) => {
-                    match by_web_session(verifiers, parts, cookie, route.as_deref()).await {
-                        Ok(verified) => Some(verified),
-                        Err(refused) => return refused,
-                    }
-                }
+    let (mut parts, body) = request.into_parts();
+    match principal(
+        verifiers,
+        &parts,
+        entry.meta.auth,
+        &unauthenticated,
+        route.as_deref(),
+    )
+    .await
+    {
+        Ok(None) => {}
+        Ok(Some(principal)) => {
+            parts.extensions.insert::<Principal>(principal);
+        }
+        Err(refused) => return refused,
+    }
+    next.run(Request::from_parts(parts, body)).await
+}
+
+/// The principal of the request with `parts`, `None` for an anonymous one, or the
+/// answer that refuses it. A request without a valid credential counts against
+/// `unauthenticated`, except one whose token only expired.
+async fn principal(
+    verifiers: &Verifiers,
+    parts: &Parts,
+    methods: AuthMethods,
+    unauthenticated: &Unauthenticated,
+    route: Option<&str>,
+) -> Result<Option<Principal>, Response> {
+    let app_passwords = methods == AuthMethods::BearerOrAppPassword;
+    let refuse = |error: &str| Err(challenge(app_passwords, Some(error)));
+    let (verified, budget) = match credentials(&parts.headers) {
+        Credentials::None => {
+            let cookie = (methods == AuthMethods::BearerOrWebSession)
+                .then(|| session_cookie(&parts.method, &parts.headers))
+                .flatten();
+            let Some(cookie) = cookie else {
+                unauthenticated.take()?;
+                return if app_passwords {
+                    Err(challenge(app_passwords, None))
+                } else {
+                    Ok(None)
+                };
+            };
+            let budget = unauthenticated.lookup()?;
+            let request = (&parts.method, parts.uri.path(), &parts.headers);
+            let verified = by_web_session(verifiers, request, cookie, route).await?;
+            (verified, Some(budget))
+        }
+        Credentials::Bearer(token) if verifiers.token.checks_signature_first(&token) => {
+            let verified = within_limit(verifiers.token.verify(&token), route).await;
+            let refused = verified
+                .as_ref()
+                .is_err_and(|problem| !problem.status().is_server_error());
+            if refused && verifiers.token.is_expired(&token).await {
+                return refuse("invalid_token");
             }
+            (verified, None)
         }
-        Credentials::None => None,
         Credentials::Bearer(token) => {
-            Some(within_limit(verifiers.token.verify(&token), route.as_deref()).await)
+            let budget = unauthenticated.lookup()?;
+            let verified = within_limit(verifiers.token.verify(&token), route).await;
+            (verified, Some(budget))
         }
-        Credentials::Basic(user, password) if app_passwords => Some(
-            within_limit(
-                verifiers.app_password.verify(&user, &password),
-                route.as_deref(),
-            )
-            .await,
-        ),
-        Credentials::Basic(..) => return challenge(app_passwords, Some("invalid_token")),
-        Credentials::Malformed => return challenge(app_passwords, Some("invalid_request")),
+        Credentials::Basic(user, password) if app_passwords => {
+            let budget = unauthenticated.lookup()?;
+            let verifying = verifiers.app_password.verify(&user, &password);
+            (within_limit(verifying, route).await, Some(budget))
+        }
+        Credentials::Basic(..) => {
+            unauthenticated.take()?;
+            return refuse("invalid_token");
+        }
+        Credentials::Malformed => {
+            unauthenticated.take()?;
+            return refuse("invalid_request");
+        }
     };
     match verified {
-        None => {}
-        Some(Ok(principal)) => {
-            request.extensions_mut().insert::<Principal>(principal);
-        }
+        Ok(principal) => Ok(Some(principal)),
         // A failure of the verifier itself (its store is down) passes as it is; every
         // other answer is a rejection of the credential.
-        Some(Err(problem)) if problem.status().is_server_error() => return rejection(problem),
-        Some(Err(_)) => return challenge(app_passwords, Some("invalid_token")),
+        Err(problem) if problem.status().is_server_error() => Err(rejection(problem)),
+        Err(_) => {
+            match budget {
+                Some(budget) => unauthenticated.refused(budget),
+                None => unauthenticated.take()?,
+            }
+            refuse("invalid_token")
+        }
     }
-    next.run(request).await
 }
 
 /// The principal of the web session behind `cookie` on a `method` request to `path`
 /// with `headers`, or the verifier's refusal; a request that fails the CSRF check is
-/// answered at once. The parts of the request, not the request: its body is not
-/// `Sync`, so a borrow of it cannot be held across an await. Resolving the session
+/// answered at once. Resolving the session
 /// and verifying its token share one [`VERIFY_TIMEOUT`].
 async fn by_web_session(
     verifiers: &Verifiers,

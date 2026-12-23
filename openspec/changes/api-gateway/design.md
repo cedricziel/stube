@@ -130,13 +130,32 @@ FROM core.households h WHERE h.id = $1;
 
 ### 7. Rate limiting
 
-Keyed GCRA (a small in-crate implementation: a key's state is one arrival time), in memory, `[server.rate_limit]` (`ip`, `client`, `account`, each `{ per_minute, burst }`):
+Keyed GCRA (a small in-crate implementation: a key's state is one arrival time), in memory, `[server.rate_limit]` (`ip`, `ip_unauthenticated`, `client`, `account`, each `{ per_minute, burst }`):
 
-| Bucket             | Key                                | Default             |
-| ------------------ | ---------------------------------- | ------------------- |
-| ip (layer 7)       | IPv4 address; IPv6 /64             | 300/min, burst 60   |
-| client (layer 12)  | (account_id or link_id, client_id) | 600/min, burst 120  |
-| account (layer 12) | account_id                         | 1200/min, burst 240 |
+| Bucket                       | Key                                | Default                |
+| ---------------------------- | ---------------------------------- | ---------------------- |
+| ip (layer 7)                 | IPv4 address; IPv6 /64             | 12,000/min, burst 5000 |
+| ip_unauthenticated (layer 9) | IPv4 address; IPv6 /64             | 300/min, burst 60      |
+| client (layer 12)            | (account_id or link_id, client_id) | 3000/min, burst 1200   |
+| account (layer 12)           | account_id                         | 6000/min, burst 2400   |
+
+`ip` is only a flood guard. Its size follows from use, not from what an attacker may try: a month of 1,000 photos is 1,000 thumbnail requests, and four people behind one home address may scroll at once. Guessing is limited by `ip_unauthenticated`, which the authentication layer charges by outcome:
+
+| Request                                                                        | Charged to `ip_unauthenticated` | When that bucket is empty                                                          |
+| ------------------------------------------------------------------------------ | ------------------------------- | ---------------------------------------------------------------------------------- |
+| no credential, or an unreadable one                                            | yes, before it is served        | 429                                                                                |
+| access token, valid (share-link tokens included)                               | no                              | served                                                                             |
+| access token, signed by this server but expired                                | no                              | 401, so the client refreshes                                                       |
+| access token, forged, revoked or for another resource                          | yes                             | verified, then 429                                                                 |
+| personal access token, app password or web session cookie, valid               | no                              | served while the reserve lasts, else 429                                           |
+| personal access token, app password or web session cookie, refused             | yes                             | charged to a reserve of 60/min, burst 60; once that is empty, 429 without a lookup |
+| any credential whose check failed on the server's side (5xx)                   | no                              | as above for its kind                                                              |
+
+Access tokens may always be verified because a forged one is refused by its signature against keys cached for 60 s, without a database read. `TokenVerifier::checks_signature_first` tells the gateway which bearers have that property, and `TokenVerifier::is_expired` tells an expired token from a forged one. Both have defaults that treat a verifier's tokens as costly and never expired. The other credentials need a lookup or a password hash to be refused, so at an empty bucket only the reserve admits them. While someone behind the same address drains both, web sessions there get 429 as well; signed-in apps do not.
+
+A credential's budget is checked before the credential and charged after its refusal, because reserving it up front would let a browser's parallel valid requests refuse each other. Credentials being checked at the same moment can therefore exceed the budget, by at most the `ip` burst. The MCP endpoint, which authenticates by itself, gets the same two limits through `ip_limited`, which charges a request by its 401.
+
+Identity's sign-in throttles (identity §7) are separate and unchanged. Behind a reverse proxy missing from `[server] trusted_proxies`, every visitor has the proxy's address and shares both per-IP buckets: one visitor's failed requests can then refuse everybody's anonymous requests and, in the worst case, web sessions.
 
 Client IP: socket peer unless in `[server] trusted_proxies`, then the right-most untrusted hop of the forwarding header (`X-Forwarded-For`, or `Forwarded` per `identity.forwarded_header`); the server passes identity's `ClientIpConfig` so both count a client the same way. A principal with neither account nor link is not counted per principal. Responses carry `RateLimit-Policy` / `RateLimit` (draft-ietf-httpapi-ratelimit-headers); 429 adds `Retry-After`. Idle keys evicted every minute; the ip map is bounded at 100 000 keys (oldest evicted first).
 
