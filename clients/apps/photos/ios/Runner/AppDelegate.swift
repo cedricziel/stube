@@ -14,23 +14,42 @@ import UIKit
     let center = BackgroundTaskCenter.shared
     center.needsEngine = { [weak self] in
       guard let self else { return }
-      if !self.backgroundEngine.start(register: { GeneratedPluginRegistrant.register(with: $0) }) {
-        center.engineFailed()
+      let started = self.backgroundEngine.start { engine in
+        GeneratedPluginRegistrant.register(with: engine)
+        AppChannels.registerForBackup(messenger: engine.binaryMessenger)
       }
+      if !started { center.engineFailed() }
     }
     center.onIdle = { [weak self] in self?.backgroundEngine.stop() }
     center.registerHandlers()
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
+  /// The system woke the app because an upload session of ours has something to deliver. The wake is
+  /// served like a task by the headless engine; iOS's handler is called when Dart has recorded it, or
+  /// after a short deadline. A session that is not ours goes on to the plugins.
+  override func application(
+    _ application: UIApplication,
+    handleEventsForBackgroundURLSession identifier: String,
+    completionHandler: @escaping () -> Void
+  ) {
+    guard identifier.hasPrefix(BackgroundTaskIdentifiers.uploadSessionPrefix) else {
+      super.application(
+        application, handleEventsForBackgroundURLSession: identifier,
+        completionHandler: completionHandler)
+      return
+    }
+    BackgroundTaskCenter.shared.handle(UploadEventsWake(session: identifier, completion: completionHandler))
+  }
+
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
-    registerBackupExclusion(messenger: engineBridge.applicationRegistrar.messenger())
-    registerShareSnapshot(messenger: engineBridge.applicationRegistrar.messenger())
-    PhotoSaveChannel.register(messenger: engineBridge.applicationRegistrar.messenger())
-    DeviceConditionsChannel.register(messenger: engineBridge.applicationRegistrar.messenger())
-    StagingSpaceChannel.register(messenger: engineBridge.applicationRegistrar.messenger())
-    BackgroundTasksChannel.register(messenger: engineBridge.applicationRegistrar.messenger())
+    let messenger = engineBridge.applicationRegistrar.messenger()
+    AppChannels.registerForBackup(messenger: messenger)
+    registerShareSnapshot(messenger: messenger)
+    PhotoSaveChannel.register(messenger: messenger)
+    // The window schedules and cancels; the tasks themselves run on the headless engine.
+    BackgroundTasksChannel.register(messenger: messenger, serves: false)
     AuthenticationMethodHandler.shared.register(
       messenger: engineBridge.applicationRegistrar.messenger()
     )
@@ -50,33 +69,6 @@ import UIKit
       continue: userActivity,
       restorationHandler: restorationHandler
     )
-  }
-
-  /// Keeps the app's own folder (the server list and the accounts' records:
-  /// issuer, subject, household, session id; private, not secrets) out of iCloud
-  /// and device backups. Dart calls it at startup, before anything is written
-  /// there, and Dart grants account storage only on an explicit `true`; an error
-  /// reaches Dart as a failure, never as success (mobile-apps design D3).
-  private func registerBackupExclusion(messenger: FlutterBinaryMessenger) {
-    let channel = FlutterMethodChannel(name: "dev.stube.photos/storage", binaryMessenger: messenger)
-    channel.setMethodCallHandler { call, result in
-      guard call.method == "excludeFromBackup",
-        let arguments = call.arguments as? [String: Any],
-        let path = arguments["path"] as? String
-      else {
-        result(FlutterMethodNotImplemented)
-        return
-      }
-      var url = URL(fileURLWithPath: path, isDirectory: true)
-      var values = URLResourceValues()
-      values.isExcludedFromBackup = true
-      do {
-        try url.setResourceValues(values)
-        result(true)
-      } catch {
-        result(FlutterError(code: "exclude_failed", message: nil, details: nil))
-      }
-    }
   }
 
   /// Answers Dart's writer of the Share extension's snapshot: where the App Group's folder is,
@@ -113,6 +105,51 @@ import UIKit
         }
       default:
         result(FlutterMethodNotImplemented)
+      }
+    }
+  }
+}
+
+/// The channels a backup run needs, on every engine that may run one: the window's and the headless
+/// engine's. The conditions and staging-space channels answer "unknown" (nothing may upload) when they
+/// are missing, so a headless engine without them would never run; the storage channel is what Dart
+/// uses to keep the app's folder out of device backups before it writes there.
+enum AppChannels {
+  static let backupChannelNames = [
+    "dev.stube.photos/storage",
+    "dev.stube.photos/device_conditions",
+    "dev.stube.photos/staging_space",
+  ]
+
+  static func registerForBackup(messenger: FlutterBinaryMessenger) {
+    registerBackupExclusion(messenger: messenger)
+    DeviceConditionsChannel.register(messenger: messenger)
+    StagingSpaceChannel.register(messenger: messenger)
+  }
+
+  /// Keeps the app's own folder (the server list and the accounts' records:
+  /// issuer, subject, household, session id; private, not secrets) out of iCloud
+  /// and device backups. Dart calls it at startup, before anything is written
+  /// there, and Dart grants account storage only on an explicit `true`; an error
+  /// reaches Dart as a failure, never as success (mobile-apps design D3).
+  static func registerBackupExclusion(messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(name: "dev.stube.photos/storage", binaryMessenger: messenger)
+    channel.setMethodCallHandler { call, result in
+      guard call.method == "excludeFromBackup",
+        let arguments = call.arguments as? [String: Any],
+        let path = arguments["path"] as? String
+      else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      var url = URL(fileURLWithPath: path, isDirectory: true)
+      var values = URLResourceValues()
+      values.isExcludedFromBackup = true
+      do {
+        try url.setResourceValues(values)
+        result(true)
+      } catch {
+        result(FlutterError(code: "exclude_failed", message: nil, details: nil))
       }
     }
   }

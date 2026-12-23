@@ -9,6 +9,12 @@ enum BackgroundTaskIdentifiers {
   static let refresh = "dev.stube.photos.refresh"
   /// Longer work that the system runs while the phone is idle, on the charger or not as the policy says.
   static let backup = "dev.stube.photos.backup"
+  /// Not a BGTask: the wake the system gives the app when a background upload session has something to
+  /// deliver (`handleEventsForBackgroundURLSession`). It is served like a task, with a short deadline.
+  static let uploadEvents = "dev.stube.photos.upload-events"
+  /// The identifiers of the app's background upload sessions start with this.
+  static let uploadSessionPrefix = "dev.stube.photos.upload."
+  /// The two the system schedules; only these are ever requested or cancelled.
   static let all = [refresh, backup]
 }
 
@@ -37,9 +43,43 @@ protocol BackgroundTaskHandle: AnyObject {
   var identifier: String { get }
   var expirationHandler: (() -> Void)? { get set }
   func setTaskCompleted(success: Bool)
+  /// What Dart needs besides the identifier (the session of an upload wake).
+  var details: [String: Any] { get }
+  /// Seconds after which the center expires the task by itself, for a wake the system gives no
+  /// expiry handler for; nil for a `BGTask`, which the system expires.
+  var deadline: TimeInterval? { get }
+}
+
+extension BackgroundTaskHandle {
+  var details: [String: Any] { [:] }
+  var deadline: TimeInterval? { nil }
 }
 
 extension BGTask: BackgroundTaskHandle {}
+
+/// The wake for a background upload session as a task: it is over when Dart has recorded what the
+/// session delivered, or after [deadline], and then iOS's completion handler is called, once.
+final class UploadEventsWake: BackgroundTaskHandle {
+  /// iOS gives an app about 30 s; Dart is told to stop well before.
+  static let deadlineSeconds: TimeInterval = 20
+
+  let identifier = BackgroundTaskIdentifiers.uploadEvents
+  var expirationHandler: (() -> Void)?
+  let details: [String: Any]
+  let deadline: TimeInterval? = UploadEventsWake.deadlineSeconds
+  private var completion: (() -> Void)?
+
+  init(session: String, completion: @escaping () -> Void) {
+    details = ["session": session]
+    self.completion = completion
+  }
+
+  func setTaskCompleted(success: Bool) {
+    let done = completion
+    completion = nil
+    done?()
+  }
+}
 
 /// What the center needs of `BGTaskScheduler`.
 protocol BackgroundTaskScheduling {
@@ -77,8 +117,9 @@ final class BackgroundTaskCenter {
   private var dartReady = false
   private var launches = 0
 
+  private var sinkOwner: AnyObject?
   /// Sends a call to Dart: set while a Dart side is listening.
-  var sink: ((String, [String: Any]) -> Void)?
+  private(set) var sink: ((String, [String: Any]) -> Void)?
   /// Called when a task arrives and no Dart side is ready: the host starts one (a headless engine).
   var needsEngine: (() -> Void)?
   /// Called on a later turn of the main queue when no task is left: the host lets its headless engine go.
@@ -126,6 +167,12 @@ final class BackgroundTaskCenter {
       guard let self, let task else { return }
       self.onMain { self.expire(task, launch: running.launch) }
     }
+    if let deadline = task.deadline {
+      after(deadline) { [weak self, weak task] in
+        guard let self, let task else { return }
+        self.expire(task, launch: running.launch)
+      }
+    }
     if dartReady {
       send(running)
     } else {
@@ -134,8 +181,23 @@ final class BackgroundTaskCenter {
     }
   }
 
-  /// Dart is listening: every task that came before it is delivered, once.
-  func dartIsReady() {
+  /// The person asked for a run now ("Back up now"): the scheduled backup run, if one is going, is told
+  /// to stop at a file boundary and end with success. True when there was one. Its task is not
+  /// failed by a grace timer; the system's own expiry still applies.
+  @discardableResult
+  func yieldBackup() -> Bool {
+    guard let running = active[BackgroundTaskIdentifiers.backup], sink != nil else { return false }
+    var payload = payload(running)
+    payload["reason"] = "yield"
+    sink?("expire", payload)
+    return true
+  }
+
+  /// Dart, on the engine [owner], is listening: [sender] reaches it. Every task that came before is
+  /// delivered, once.
+  func dartIsReady(owner: AnyObject, via sender: @escaping (String, [String: Any]) -> Void) {
+    sinkOwner = owner
+    sink = sender
     dartReady = true
     let pending = waiting
     waiting = []
@@ -153,8 +215,11 @@ final class BackgroundTaskCenter {
     idleSoon()
   }
 
-  /// The Dart side is gone (its engine was destroyed): the next task starts another.
-  func dartIsGone() {
+  /// The Dart side of the engine [owner] is gone (the engine was destroyed): the next task starts
+  /// another. A call from an engine that is not the one listening changes nothing.
+  func dartIsGone(owner: AnyObject) {
+    guard sinkOwner === owner else { return }
+    sinkOwner = nil
     dartReady = false
     sink = nil
   }
@@ -187,7 +252,10 @@ final class BackgroundTaskCenter {
   }
 
   private func payload(_ running: Running) -> [String: Any] {
-    ["identifier": running.task.identifier, "launch": running.launch]
+    var payload = running.task.details
+    payload["identifier"] = running.task.identifier
+    payload["launch"] = running.launch
+    return payload
   }
 
   private func send(_ running: Running) { sink?("launch", payload(running)) }
@@ -214,18 +282,29 @@ final class BackgroundTaskCenter {
   }
 }
 
-/// The channel Dart reaches the center through, on any engine.
+/// The channel Dart reaches the center through, on any engine. Only the engine that [serves] tasks may
+/// say `ready`: the window's Dart schedules and cancels, and the headless engine runs what the system
+/// starts, so a window can never take the tasks away from it. The returned channel is the owner of
+/// the sink the engine sets.
 enum BackgroundTasksChannel {
   static let name = "dev.stube.photos/background_tasks"
 
-  static func register(messenger: FlutterBinaryMessenger, center: BackgroundTaskCenter = .shared) {
+  @discardableResult
+  static func register(
+    messenger: FlutterBinaryMessenger, serves: Bool, center: BackgroundTaskCenter = .shared
+  ) -> FlutterMethodChannel {
     let channel = FlutterMethodChannel(name: name, binaryMessenger: messenger)
-    channel.setMethodCallHandler { call, result in
+    channel.setMethodCallHandler { [weak channel] call, result in
       let arguments = call.arguments as? [String: Any]
       switch call.method {
       case "ready":
-        center.sink = { method, arguments in channel.invokeMethod(method, arguments: arguments) }
-        center.dartIsReady()
+        guard serves, let channel else {
+          result(FlutterError(code: "not_served", message: "this engine does not run tasks", details: nil))
+          return
+        }
+        center.dartIsReady(owner: channel, via: { method, arguments in
+          channel.invokeMethod(method, arguments: arguments)
+        })
         result(nil)
       case "finished":
         // Answer first: the engine that asked may be let go as a result.
@@ -240,10 +319,13 @@ enum BackgroundTasksChannel {
       case "cancel":
         center.cancelScheduled()
         result(nil)
+      case "yield":
+        result(center.yieldBackup())
       default:
         result(FlutterMethodNotImplemented)
       }
     }
+    return channel
   }
 }
 
@@ -251,6 +333,7 @@ enum BackgroundTasksChannel {
 /// Dart's `backgroundBackupMain` and is let go once no task is left.
 final class BackgroundEngineHost {
   private var engine: FlutterEngine?
+  private var channel: FlutterMethodChannel?
 
   /// Starts the engine if there is none. [register] puts the app's plugins on it. False when Dart could
   /// not start: the tasks waiting for it must then be handed back.
@@ -264,13 +347,14 @@ final class BackgroundEngineHost {
         withEntrypoint: "backgroundBackupMain", libraryURI: "package:photos/main.dart")
     else { return false }
     register(made)
-    BackgroundTasksChannel.register(messenger: made.binaryMessenger)
+    channel = BackgroundTasksChannel.register(messenger: made.binaryMessenger, serves: true)
     engine = made
     return true
   }
 
   func stop() {
-    BackgroundTaskCenter.shared.dartIsGone()
+    if let channel { BackgroundTaskCenter.shared.dartIsGone(owner: channel) }
+    channel = nil
     engine?.destroyContext()
     engine = nil
   }
