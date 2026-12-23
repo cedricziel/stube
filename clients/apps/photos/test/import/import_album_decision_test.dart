@@ -400,4 +400,23 @@ void main() {
 
     expect(choose, findsNothing, reason: 'the old answer is dropped');
   });
+
+  for (final (reason, words) in [
+    (
+      'album_changed',
+      "The album changed since you chose it, or can't be added to.",
+    ),
+    ('audience_unconfirmed', 'Confirm who can see the album.'),
+    ('audience_changed', 'Who can see the album may have changed.'),
+  ]) {
+    testWidgets('the_row_says_why_for_$reason', (tester) async {
+      final source = AlbumSource(at(ImportPhase.paused, pausedFor: reason));
+      addTearDown(source.close);
+      await tester.pumpWidget(host(source));
+      await tester.pump();
+
+      expect(find.textContaining(words), findsOneWidget);
+      expect(find.textContaining('Resume to try again'), findsNothing);
+    });
+  }
 }
