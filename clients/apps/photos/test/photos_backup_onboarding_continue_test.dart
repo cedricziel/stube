@@ -161,7 +161,11 @@ void main() {
       await tester.pump();
 
       expect(fake.prepares, isEmpty);
-      expect(fake.registrations.single.choice.deviceName, _anna.name);
+      expect(
+        fake.registrations.single.choice.deviceName,
+        '${_anna.name} 2',
+        reason: 'the name of an earlier folder is not suggested again',
+      );
     });
 
     testWidgets('skipping from the form after "new" registers nothing', (

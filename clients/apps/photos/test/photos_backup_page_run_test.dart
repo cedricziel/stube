@@ -95,6 +95,26 @@ void main() {
     }
   });
 
+  group('a backup from a day on', () {
+    pageTest('never claims that older items are backed up', (tester) async {
+      final backup = w.makeBackup();
+      await tester.runAsync(
+        () => w.register(backup, since: DateTime(2027, 1, 1)),
+      );
+      await show(tester, backup);
+      await untilShown(tester, _backUpNow, 'the status');
+      await tester.tap(_backUpNow);
+      await untilShown(
+        tester,
+        find.text('Up to date from 1 Jan 2027'),
+        'the finished run',
+      );
+
+      expect(find.text('Backup is up to date'), findsNothing);
+      expect(w.filed(), isEmpty);
+    });
+  });
+
   group('not set up', () {
     pageTest('offers the opt-in, says it only runs while Photos is open, '
         'and has read, asked and written nothing', (tester) async {

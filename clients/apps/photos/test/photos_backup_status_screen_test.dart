@@ -236,6 +236,30 @@ void main() {
       handle.dispose();
     });
 
+    testWidgets('a backup from a day on says from when it is up to date', (
+      tester,
+    ) async {
+      status.value = PhotosBackupStatus(phase: PhotosBackupPhase.idle);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          home: PhotosBackupStatusScreen(
+            status: status,
+            since: DateTime(2026, 4, 19),
+            onRetryFailed: () {},
+            now: () => _now,
+          ),
+        ),
+      );
+
+      expect(find.text('Up to date from 19 Apr 2026'), findsOneWidget);
+      expect(
+        find.text('Older photos and videos on this phone are not backed up.'),
+        findsOneWidget,
+      );
+      expect(find.text('Backup is up to date'), findsNothing);
+    });
+
     testWidgets('only a clean backup says up to date', (tester) async {
       await show(tester, PhotosBackupStatus(phase: PhotosBackupPhase.idle));
       expect(find.text('Backup is up to date'), findsOneWidget);

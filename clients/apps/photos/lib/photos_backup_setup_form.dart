@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'backup/account_scope.dart';
 import 'backup/backup_policy.dart';
+import 'backup/backup_registration.dart';
 import 'backup/device_folder_name.dart';
 
 /// What the setup form asks its caller to count (mobile-apps 17.1): the items a backup of
@@ -79,6 +82,7 @@ class PhotosBackupSetupForm extends StatefulWidget {
     this.fixedDeviceName,
     this.onBack,
     this.initialChoice,
+    this.takenNames = const [],
     super.key,
   });
 
@@ -86,6 +90,9 @@ class PhotosBackupSetupForm extends StatefulWidget {
   /// device name is ignored. It is for a form shown again for the same folder, so that what the
   /// person chose is not lost; a start day is kept exactly, even when it is no longer today.
   final BackupSetupChoice? initialChoice;
+
+  /// Names of backup folders already on the server: the suggestion is numbered past them.
+  final List<String> takenNames;
 
   /// The name of the folder being continued, or null for a new device whose name is edited.
   final String? fixedDeviceName;
@@ -159,6 +166,9 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
   var _submitting = false;
   var _submitted = false;
   var _submitFailed = false;
+  String? _nameOnServer;
+  final _nameField = GlobalKey();
+  final _failure = GlobalKey();
 
   @override
   void initState() {
@@ -189,7 +199,7 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
     // The person's day is the phone's local day, whatever zone the clock answers in.
     final now = widget.now().toLocal();
     _today = DateTime(now.year, now.month, now.day);
-    _name.text = widget.suggestedDeviceName;
+    _name.text = _freeName(widget.suggestedDeviceName);
     final kept = widget.initialChoice;
     final policy = kept?.policy ?? const BackupPolicy();
     _cellular = policy.cellular;
@@ -201,7 +211,21 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
     _submitting = false;
     _submitted = false;
     _submitFailed = false;
+    _nameOnServer = null;
     _startCount();
+  }
+
+  /// [suggested], or the first numbered form of it that no known folder is called.
+  String _freeName(String suggested) {
+    final taken = {for (final name in widget.takenNames) name.toLowerCase()};
+    if (suggested.isEmpty || !taken.contains(suggested.toLowerCase())) {
+      return suggested;
+    }
+    var n = 2;
+    while (taken.contains('$suggested $n'.toLowerCase())) {
+      n++;
+    }
+    return '$suggested $n';
   }
 
   DateTime? get _since => _from == _From.today ? (_keptDay ?? _today) : null;
@@ -245,7 +269,11 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
   String? get _nameProblem {
     if (widget.fixedDeviceName != null) return null;
     final name = _trimmedName;
-    return name == null ? null : deviceFolderNameProblem(name);
+    if (name == null) return null;
+    if (name == _nameOnServer) {
+      return 'A folder “$name” is already on your server. Choose another name.';
+    }
+    return deviceFolderNameProblem(name);
   }
 
   bool get _valid => _trimmedName != null && _nameProblem == null;
@@ -262,10 +290,12 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
       _submitFailed = false;
     });
     var ok = true;
+    String? taken;
+    final name = _trimmedName!;
     try {
       await widget.onSubmit(
         BackupSetupChoice(
-          deviceName: _trimmedName!,
+          deviceName: name,
           policy: BackupPolicy(
             cellular: _cellular,
             pauseOnBatterySaver: _pauseOnBatterySaver,
@@ -275,6 +305,12 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
           since: _since,
         ),
       );
+    } on BackupRegistrationFailure catch (failure) {
+      ok = false;
+      if (failure.problem == BackupRegistrationProblem.folderNameTaken &&
+          widget.fixedDeviceName == null) {
+        taken = name;
+      }
     } on Object {
       ok = false;
     }
@@ -282,7 +318,14 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
     setState(() {
       _submitting = false;
       _submitted = ok;
-      _submitFailed = !ok;
+      _nameOnServer = taken;
+      _submitFailed = !ok && taken == null;
+    });
+    // What went wrong may be off the screen, behind the button that was pressed.
+    if (ok) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final shown = (taken == null ? _failure : _nameField).currentContext;
+      if (shown != null) unawaited(Scrollable.ensureVisible(shown));
     });
   }
 
@@ -313,15 +356,18 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
             ),
             Text('Photos/$fixed', style: text.bodyMedium),
           ] else ...<Widget>[
-            TextField(
-              key: const ValueKey('photos-backup-setup-name'),
-              controller: _name,
-              enabled: !locked,
-              textInputAction: TextInputAction.done,
-              onChanged: (_) => setState(() {}),
-              decoration: InputDecoration(
-                labelText: 'Device name',
-                errorText: _nameProblem,
+            KeyedSubtree(
+              key: _nameField,
+              child: TextField(
+                key: const ValueKey('photos-backup-setup-name'),
+                controller: _name,
+                enabled: !locked,
+                textInputAction: TextInputAction.done,
+                onChanged: (_) => setState(() {}),
+                decoration: InputDecoration(
+                  labelText: 'Device name',
+                  errorText: _nameProblem,
+                ),
               ),
             ),
             if (_valid) ...<Widget>[
@@ -333,6 +379,46 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
               Text('Photos/${_trimmedName!}', style: text.bodyMedium),
             ],
           ],
+          RadioGroup<_From>(
+            groupValue: _from,
+            onChanged: (value) {
+              if (locked || value == null || value == _from) return;
+              setState(() {
+                _from = value;
+                _startCount();
+              });
+            },
+            child: StubeSettingsGroup(
+              title: 'Back up from',
+              children: <Widget>[
+                RadioListTile<_From>(
+                  key: const ValueKey('photos-backup-setup-from-today'),
+                  value: _From.today,
+                  enabled: !locked,
+                  title: Text(
+                    _keptDay == null || _keptDay == _today
+                        ? 'From today (${_day(_today)})'
+                        : 'From ${_day(_keptDay!)}',
+                  ),
+                ),
+                RadioListTile<_From>(
+                  key: const ValueKey('photos-backup-setup-from-all'),
+                  value: _From.allTime,
+                  enabled: !locked,
+                  title: const Text('All time'),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: tokens.space4),
+            child: _CountLine(
+              count: _count,
+              since: _since,
+              day: _day,
+              onAgain: locked ? null : _recount,
+            ),
+          ),
           RadioGroup<CellularUse>(
             groupValue: _cellular,
             onChanged: (value) {
@@ -386,49 +472,10 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
               ),
             ],
           ),
-          RadioGroup<_From>(
-            groupValue: _from,
-            onChanged: (value) {
-              if (locked || value == null || value == _from) return;
-              setState(() {
-                _from = value;
-                _startCount();
-              });
-            },
-            child: StubeSettingsGroup(
-              title: 'Back up from',
-              children: <Widget>[
-                RadioListTile<_From>(
-                  key: const ValueKey('photos-backup-setup-from-today'),
-                  value: _From.today,
-                  enabled: !locked,
-                  title: Text(
-                    _keptDay == null || _keptDay == _today
-                        ? 'From today (${_day(_today)})'
-                        : 'From ${_day(_keptDay!)}',
-                  ),
-                ),
-                RadioListTile<_From>(
-                  key: const ValueKey('photos-backup-setup-from-all'),
-                  value: _From.allTime,
-                  enabled: !locked,
-                  title: const Text('All time'),
-                ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: EdgeInsets.symmetric(horizontal: tokens.space4),
-            child: _CountLine(
-              count: _count,
-              since: _since,
-              day: _day,
-              onAgain: locked ? null : _recount,
-            ),
-          ),
           if (_submitFailed) ...<Widget>[
             SizedBox(height: tokens.space4),
-            const StubeMessageBlock.error(
+            StubeMessageBlock.error(
+              key: _failure,
               message: 'Backup could not be set up. Check the details and try again.',
             ),
           ],

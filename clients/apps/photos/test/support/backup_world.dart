@@ -268,6 +268,7 @@ final class BackupWorld {
   Future<void> register(
     PhotosBackup backup, {
     String name = 'Synthetic phone',
+    DateTime? since,
   }) async {
     final access = await backup.ports.readAccess(scope);
     await backup.ports.registerDevice(
@@ -276,7 +277,7 @@ final class BackupWorld {
         choice: BackupSetupChoice(
           deviceName: name,
           policy: const BackupPolicy(),
-          since: null,
+          since: since,
         ),
         access: access,
       ),

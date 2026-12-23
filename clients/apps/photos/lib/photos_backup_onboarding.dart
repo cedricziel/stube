@@ -516,7 +516,10 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
         _formGeneration++;
         _step = _Access(
           broadened.access,
-          picked: const SetUpAsNew(),
+          picked: switch (_step) {
+            _Access(picked: final SetUpAsNew kept) => kept,
+            _ => const SetUpAsNew(),
+          },
           notice:
               'What this app may read changed while you were setting up, so '
               'please check the settings again.',
@@ -1044,8 +1047,11 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
                           initialChoice: kept,
                           now: widget.now,
                         ),
-                      _ => PhotosBackupSetupForm(
+                      (_, final other) => PhotosBackupSetupForm(
                         key: ValueKey(_formGeneration),
+                        takenNames: other is SetUpAsNew
+                            ? other.takenNames
+                            : const [],
                         scope: widget.scope,
                         suggestedDeviceName: widget.ports.suggestedDeviceName(
                           widget.scope,

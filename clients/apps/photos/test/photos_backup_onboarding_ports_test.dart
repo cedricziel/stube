@@ -826,9 +826,21 @@ void main() {
       await tester.tap(asNew);
       await tester.pump();
       await waitFor(tester, _submit, 'the form');
+      final name = find.byKey(const ValueKey('photos-backup-setup-name'));
+      expect(
+        tester.widget<TextField>(name).controller!.text,
+        'Android device 2',
+      );
+      // Typed back to the taken name all the same.
+      await tester.enterText(name, 'Android device');
+      await tester.pump();
       await tester.tap(_submit);
       await tester.pump();
-      await waitFor(tester, _failedSetUp, 'the failed submit');
+      await waitFor(
+        tester,
+        find.textContaining('is already on your server'),
+        'the failed submit',
+      );
 
       expect(finished, isEmpty);
       expect(starts, isEmpty);

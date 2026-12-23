@@ -8,6 +8,7 @@ import 'backup/backup_access_request.dart';
 import 'backup/backup_enrollment.dart';
 import 'backup/backup_ledger.dart';
 import 'backup/backup_policy.dart';
+import 'backup/backup_registration.dart';
 import 'backup/current_household.dart';
 import 'backup/device_conditions.dart';
 import 'backup/first_run_launcher.dart';
@@ -262,6 +263,19 @@ base class PhotosBackup {
   void attach(RunObserver? observer) => _attached = observer;
 
   void _relay(RunProgress progress) => _attached?.call(progress);
+
+  /// The day this phone's backup starts from, or null for everything or when it cannot be told.
+  Future<DateTime?> startDay() async {
+    try {
+      final setup = await readBackupSetup(
+        directories.durableFor(session.record.server, session.record.accountId),
+        scope,
+      );
+      return setup?.since;
+    } on Object {
+      return null;
+    }
+  }
 
   /// The saved, pending Continue of this account, if any: what "Finish setup" resumes.
   Future<PendingContinueRead> pendingContinue() => readPendingContinue(

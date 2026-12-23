@@ -55,6 +55,7 @@ class PhotosBackupPage extends StatefulWidget {
 
 class _PhotosBackupPageState extends State<PhotosBackupPage> {
   BackupEnrollment? _found;
+  DateTime? _since;
   PhotosBackupStatusController? _controller;
   BackupLedger? _ledger;
   var _generation = 0;
@@ -102,6 +103,11 @@ class _PhotosBackupPageState extends State<PhotosBackupPage> {
       await _close(found is BackupEnrolled ? found.ledger : null);
       return;
     }
+    final since = await widget.backup?.startDay();
+    if (!mounted || generation != _generation) {
+      await _close(found is BackupEnrolled ? found.ledger : null);
+      return;
+    }
     final old = _release();
     PhotosBackupStatusController? controller;
     if (found is BackupEnrolled) {
@@ -117,6 +123,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage> {
     setState(() {
       _found = found;
       _pending = pending;
+      _since = since;
     });
     await _close(old);
   }
@@ -270,6 +277,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage> {
         status: controller.status,
         onRetryFailed: backup == null ? controller.retryFailed : _retryFailed,
         onReload: controller.refresh,
+        since: _since,
         bottom: backup == null
             ? null
             : _BackupBar(

@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/account_scope.dart';
 import 'package:photos/backup/backup_policy.dart';
+import 'package:photos/backup/backup_registration.dart';
 import 'package:photos/backup/device_folder_name.dart';
 import 'package:photos/backup/device_name.dart';
 import 'package:photos/photos_backup_setup_form.dart';
@@ -62,6 +63,7 @@ void main() {
     String? fixedDeviceName,
     VoidCallback? onBack,
     BackupSetupChoice? initialChoice,
+    List<String> takenNames = const [],
   }) => MaterialApp(
     theme: StubeTheme.light(),
     home: Scaffold(
@@ -76,6 +78,7 @@ void main() {
         fixedDeviceName: fixedDeviceName,
         onBack: onBack,
         initialChoice: initialChoice,
+        takenNames: takenNames,
       ),
     ),
   );
@@ -779,6 +782,87 @@ void main() {
       await tester.pump();
 
       expect(caller.submits.single.since, isNull);
+    });
+  });
+
+  group('what a phone shows first', () {
+    void phone(WidgetTester tester) {
+      tester.view.physicalSize = const Size(402, 874);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+    }
+
+    testWidgets('where_to_start_and_its_count_are_seen_without_scrolling', (
+      tester,
+    ) async {
+      phone(tester);
+      await tester.pumpWidget(form());
+      caller.countReplies.single.complete(8);
+      await tester.pumpAndSettle();
+
+      final count = find.textContaining('8 items from');
+      expect(
+        tester.getBottomLeft(count).dy,
+        lessThan(tester.getTopLeft(_submit).dy),
+      );
+      expect(
+        tester.getTopLeft(find.text('Back up from')).dy,
+        lessThan(tester.getTopLeft(find.text('Network')).dy),
+      );
+    });
+
+    testWidgets('a_name_the_server_already_has_is_suggested_with_a_number', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        form(takenNames: const ['pixel 8', 'Pixel 8 2', 'Tablet']),
+      );
+
+      expect(tester.widget<TextField>(_name).controller!.text, 'Pixel 8 3');
+    });
+
+    testWidgets('a_taken_name_is_said_at_the_name_which_is_scrolled_to', (
+      tester,
+    ) async {
+      phone(tester);
+      await tester.pumpWidget(form(counting: false));
+      await tester.drag(find.text('Network'), const Offset(0, -900));
+      await tester.pumpAndSettle();
+      await tester.tap(_submit);
+      await tester.pump();
+
+      caller.submitReplies.single.completeError(
+        const BackupRegistrationFailure(
+          BackupRegistrationProblem.folderNameTaken,
+          reason: 'folder-name-taken',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final said = find.text(
+        'A folder “Pixel 8” is already on your server. Choose another name.',
+      );
+      expect(said.hitTestable(), findsOneWidget);
+      expect(find.textContaining('could not be set up'), findsNothing);
+
+      await tester.enterText(_name, 'Pixel 9');
+      await tester.pump();
+      expect(said, findsNothing);
+    });
+
+    testWidgets('any_other_failure_is_scrolled_into_sight', (tester) async {
+      phone(tester);
+      await tester.pumpWidget(form(counting: false));
+      await tester.tap(_submit);
+      await tester.pump();
+
+      caller.submitReplies.single.completeError(StateError('boom'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining('could not be set up').hitTestable(),
+        findsOneWidget,
+      );
     });
   });
 }

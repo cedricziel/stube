@@ -72,6 +72,21 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 - **WHEN** an item's bytes cannot be fetched, such as an iCloud original that does not download, or the network rule no longer allows the run before its read starts
 - **THEN** nothing is sent for it, it is not counted as backed up, the Backup screen says that some items could not be read, and a later run reads it again
 
+#### Scenario: Where to start is seen at once
+
+- **WHEN** a person opens the setup form on a phone
+- **THEN** "Back up from" and its count line follow the folder name, before the network, power and video choices
+
+#### Scenario: A backup from a day on says so
+
+- **WHEN** a backup that starts from a day has nothing failed and nothing waiting
+- **THEN** the Backup screen says "Up to date from" that day and that older photos and videos on this phone are not backed up, never "Backup is up to date"
+
+#### Scenario: The folder name is already on the server
+
+- **WHEN** the suggested device name is the name of an earlier backup folder that was found
+- **THEN** the form suggests it with the next free number; and when a chosen name is taken all the same, the name field says so and is scrolled into view, and the folder of that name is neither used nor changed
+
 ### Requirement: Timeline
 
 The timeline SHALL list the household's visible photos and videos newest first, grouped by month of capture, from the photos module's timeline buckets revalidated by ETag, in a virtualised grid with 3, 5 or 7 columns chosen by pinching, and SHALL load thumbnails lazily with caching.
