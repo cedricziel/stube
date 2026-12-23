@@ -352,6 +352,11 @@ After confirmation the batch SHALL be written to a durable per-account queue bef
 - **WHEN** a share waits for something that ends by itself (no connection, Wi-Fi, the server, the album step)
 - **THEN** the row says "Paused" and why; and when a share needs the person (sign in again, the account it was shared for, a file that could not be read, temporary copies that could not be removed) it says "A share needs you", why, and "Tap to open Imports." (`a_pause_that_ends_by_itself_says_paused_and_why`, `a_pause_the_person_must_end_says_so_and_names_the_next_step`, `copies_that_could_not_be_removed_stay_in_the_row_after_the_share_is_over`)
 
+#### Scenario: A connection lost in the middle of a file is a wait, not a call for the person
+
+- **WHEN** the network is lost while a file uploads
+- **THEN** the engine's reading says it goes on by itself (`goesOnByItself`), the row says "Paused" with "Waiting for a connection.", both in the tray and in Imports, and no reason the engine retries by itself says "Resume to try again" (`an_upload_that_loses_the_network_mid_file_waits_by_itself`, `the_engines_word_decides_not_the_name_of_the_reason`, `import_reasons_test`)
+
 #### Scenario: The row goes when nothing is open
 
 - **WHEN** every share is done or cancelled and no staged copies are owed

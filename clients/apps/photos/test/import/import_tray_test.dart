@@ -19,6 +19,7 @@ ImportProgress _p(
   int bytesDone = 0,
   int bytesTotal = 0,
   String? pausedFor,
+  bool? byItself,
 }) => ImportProgress(
   batchId: id,
   phase: phase,
@@ -28,6 +29,7 @@ ImportProgress _p(
   bytesDone: bytesDone,
   bytesTotal: bytesTotal,
   pausedFor: pausedFor,
+  goesOnByItself: byItself ?? false,
 );
 
 ImportTrayReading? _read(
@@ -86,13 +88,39 @@ void main() {
         'unavailable',
         'waiting_asset',
         'adding_to_album',
+        'network',
+        'timed_out',
+        'server_busy',
+        'folder_unknown',
       ]) {
-        final r = _read([_p('a', ImportPhase.paused, pausedFor: reason)])!;
+        final r = _read([
+          _p('a', ImportPhase.paused, pausedFor: reason, byItself: true),
+        ])!;
         expect(r.kind, ImportTrayKind.waiting, reason: reason);
         expect(r.label, 'Paused');
         expect(r.detail, ImportRowWords.pause(reason));
         expect(r.detail, isNot(contains('Imports')), reason: 'nothing to do');
       }
+    });
+
+    test('the_engines_word_decides_not_the_name_of_the_reason', () {
+      final waits = _read([
+        _p(
+          'a',
+          ImportPhase.paused,
+          pausedFor: 'a_reason_nobody_listed',
+          byItself: true,
+        ),
+      ])!;
+      expect(waits.kind, ImportTrayKind.waiting);
+      expect(waits.detail, isNot(contains('Resume')));
+
+      final needs = _read([_p('a', ImportPhase.paused, pausedFor: 'offline')])!;
+      expect(
+        needs.kind,
+        ImportTrayKind.needsPerson,
+        reason: 'the engine did not say it goes on',
+      );
     });
 
     test('a_pause_the_person_must_end_says_so_and_names_the_next_step', () {
@@ -111,7 +139,7 @@ void main() {
       final r = _read([
         _p('a', ImportPhase.sending, settled: 1),
         _p('b', ImportPhase.paused, pausedFor: 'access'),
-        _p('c', ImportPhase.paused, pausedFor: 'offline'),
+        _p('c', ImportPhase.paused, pausedFor: 'offline', byItself: true),
         _p('d', ImportPhase.paused, pausedFor: 'unreadable'),
       ])!;
 
@@ -122,7 +150,7 @@ void main() {
 
     test('a_share_that_runs_comes_before_one_that_waits', () {
       final r = _read([
-        _p('a', ImportPhase.paused, pausedFor: 'offline'),
+        _p('a', ImportPhase.paused, pausedFor: 'offline', byItself: true),
         _p('b', ImportPhase.sending),
       ])!;
 
@@ -147,6 +175,7 @@ void main() {
           'b',
           ImportPhase.paused,
           pausedFor: 'offline',
+          byItself: true,
           bytesDone: 5,
           bytesTotal: 20,
         ),
@@ -209,7 +238,9 @@ void main() {
     });
 
     test('a_later_reading_of_a_share_replaces_the_earlier_one', () {
-      events.add(_p('a', ImportPhase.paused, pausedFor: 'offline'));
+      events.add(
+        _p('a', ImportPhase.paused, pausedFor: 'offline', byItself: true),
+      );
       expect(model.reading!.label, 'Paused');
       events.add(_p('a', ImportPhase.sending));
       expect(model.reading!.label, 'Uploading');
@@ -296,7 +327,9 @@ void main() {
     ) async {
       await show(tester, [_p('a', ImportPhase.sending)]);
 
-      events.add(_p('a', ImportPhase.paused, pausedFor: 'offline'));
+      events.add(
+        _p('a', ImportPhase.paused, pausedFor: 'offline', byItself: true),
+      );
       await tester.pump();
       expect(find.text('Paused'), findsOneWidget);
       expect(find.text('Waiting for a connection.'), findsOneWidget);

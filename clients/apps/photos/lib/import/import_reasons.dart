@@ -1,0 +1,185 @@
+/// One reason the import pauses or waits for, in the person's words.
+final class ImportReason {
+  /// A reason said as [words]; [byItself] is whether the engine retries it without the person.
+  const ImportReason(this.words, {required this.byItself});
+
+  /// What the person reads: no file name, path, id or error text.
+  final String words;
+
+  /// Whether the engine goes on by itself for this reason (a wait it parked the item with, the
+  /// network, a server it could not ask). It is what the engine does for the reason in the usual
+  /// case; the reading's own `goesOnByItself` is what it decided for this pause.
+  final bool byItself;
+}
+
+/// Every reason a share can pause or wait for, from the engine, the uploader, the linker, the
+/// album step and the queue's send gate, with its words. One place, so a reason that has no words
+/// is a failing test (`import_reasons_test`) and not a row that says "Resume to try again" while
+/// the engine retries by itself.
+abstract final class ImportReasons {
+  static const _waitingForConnection = ImportReason(
+    'Waiting for a connection.',
+    byItself: true,
+  );
+  static const _signIn = ImportReason(
+    'Sign in again to continue.',
+    byItself: false,
+  );
+  static const _albumStep = ImportReason(
+    'The files are uploaded; the album step is waiting.',
+    byItself: true,
+  );
+  static const _otherAccount = ImportReason(
+    'Waiting for the account this was shared for.',
+    byItself: false,
+  );
+  static const _busyServer = ImportReason(
+    'The server is busy. Trying again soon.',
+    byItself: true,
+  );
+
+  /// The reasons by name; `insufficient_storage:<scope>` is read as `insufficient_storage`.
+  static const table = <String, ImportReason>{
+    // The queue's send gate.
+    'offline': _waitingForConnection,
+    'waiting_for_wifi': ImportReason('Waiting for Wi-Fi.', byItself: true),
+    'roaming': ImportReason(
+      'Waiting for a connection that is allowed.',
+      byItself: true,
+    ),
+    'no_conditions': ImportReason(
+      'Waiting for a connection that is allowed.',
+      byItself: false,
+    ),
+    'conditions_unavailable': ImportReason(
+      'Waiting for a connection that is allowed.',
+      byItself: false,
+    ),
+    'account_mismatch': _otherAccount,
+    'household_mismatch': _otherAccount,
+    'cancelled': ImportReason('This share was cancelled.', byItself: false),
+    'batch_unknown': ImportReason(
+      'This share is not in the queue any more.',
+      byItself: false,
+    ),
+    // A wait an item was parked with after a failed request.
+    'network': _waitingForConnection,
+    'timed_out': ImportReason(
+      'The server took too long. Trying again soon.',
+      byItself: true,
+    ),
+    'server_busy': _busyServer,
+    'busy': _busyServer,
+    'rate_limited': _busyServer,
+    'resuming': ImportReason(
+      'Picking the upload up where it stopped.',
+      byItself: true,
+    ),
+    'unavailable': ImportReason(
+      'The server could not be reached.',
+      byItself: true,
+    ),
+    'auth_retry': ImportReason('Checking your sign-in again.', byItself: true),
+    'insufficient_storage': ImportReason(
+      'Not enough space on the server. Free some and resume.',
+      byItself: false,
+    ),
+    // Needs the person.
+    'sign_in_required': _signIn,
+    'access': _signIn,
+    'transport_security': ImportReason(
+      'The connection to the server is not secure.',
+      byItself: false,
+    ),
+    'unconfirmed': ImportReason(
+      'The server did not confirm the result. Check it in Imports.',
+      byItself: false,
+    ),
+    'unreadable': ImportReason('A file could not be read.', byItself: false),
+    'content_changed': ImportReason(
+      'A file changed while it was being added.',
+      byItself: false,
+    ),
+    'too_large': ImportReason(
+      'A file is larger than the server takes.',
+      byItself: false,
+    ),
+    'folder_shared': ImportReason(
+      'The folder for shares is shared with others. Choose what to do in Imports.',
+      byItself: false,
+    ),
+    'folder_unverified': ImportReason(
+      'The folder for shares could not be checked.',
+      byItself: false,
+    ),
+    'folder_unknown': ImportReason(
+      'The folder for shares could not be checked yet. Trying again.',
+      byItself: true,
+    ),
+    'landing_folder': ImportReason(
+      'The folder for shares changed.',
+      byItself: false,
+    ),
+    'name_conflict': ImportReason(
+      'A file with this name is already there.',
+      byItself: false,
+    ),
+    'existing_unreadable': ImportReason(
+      'A file that is already there could not be read.',
+      byItself: false,
+    ),
+    'blob_missing': ImportReason(
+      'The server lost an upload. Resume to send it again.',
+      byItself: false,
+    ),
+    'motion_first': ImportReason(
+      'The video part of a photo has to be added first.',
+      byItself: false,
+    ),
+    'superseded': ImportReason(
+      'A newer share took its place.',
+      byItself: false,
+    ),
+    // The album step.
+    'waiting_asset': _albumStep,
+    'not_added_to_album': _albumStep,
+    'adding_to_album': _albumStep,
+    'asset_parked': _albumStep,
+    'asset_unknown': ImportReason(
+      'The library does not know these files yet.',
+      byItself: false,
+    ),
+    'album_refused': ImportReason(
+      'The album did not take the files.',
+      byItself: false,
+    ),
+    'album_full': ImportReason('The album is full.', byItself: false),
+    // The engine's own.
+    'interrupted': ImportReason(
+      'It stopped before it was done.',
+      byItself: true,
+    ),
+    'waiting': ImportReason('Waiting to go on.', byItself: true),
+    'held': ImportReason('Waiting for your decision.', byItself: false),
+    'internal': ImportReason(
+      'Something went wrong in the app.',
+      byItself: false,
+    ),
+    'not_running': ImportReason('Not running right now.', byItself: false),
+  };
+
+  /// The reason named [reason], or null when it is not one the app knows.
+  static ImportReason? of(String? reason) {
+    if (reason == null) return null;
+    return table[reason] ??
+        (reason.startsWith('insufficient_storage:')
+            ? table['insufficient_storage']
+            : null);
+  }
+
+  /// The words of [reason]. A reason the app does not know is never guessed at: it says to
+  /// resume, unless the engine says it goes on by itself ([byItself]).
+  static String words(String? reason, {bool byItself = false}) =>
+      of(reason)?.words ??
+      (byItself ? 'Waiting to try again.' : 'Resume to try again.');
+}

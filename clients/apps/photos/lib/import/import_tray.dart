@@ -73,29 +73,19 @@ final class ImportTrayReading {
   /// The row's second line: what the person can read of it.
   String get detail => switch (kind) {
     ImportTrayKind.needsPerson =>
-      '${reason == _cleanup ? "Couldn't remove temporary copies." : ImportRowWords.pause(reason)} '
+      '${reason == _cleanup ? "Couldn't remove temporary copies." : ImportRowWords.pause(reason, byItself: kind == ImportTrayKind.waiting)} '
           'Tap to open Imports.',
     ImportTrayKind.running => [
       '$added of $total added',
       if (leftOut > 0) '$leftOut left out',
     ].join(' · '),
-    ImportTrayKind.waiting => ImportRowWords.pause(reason),
+    ImportTrayKind.waiting => ImportRowWords.pause(
+      reason,
+      byItself: kind == ImportTrayKind.waiting,
+    ),
   };
 
   static const _cleanup = 'cleanup';
-
-  /// What the engine pauses for that ends without the person.
-  static const _byItself = {
-    'offline',
-    'waiting_for_wifi',
-    'roaming',
-    'no_conditions',
-    'conditions_unavailable',
-    'unavailable',
-    'waiting_asset',
-    'not_added_to_album',
-    'adding_to_album',
-  };
 
   /// The tray's reading of [open] (every share that has not ended), or null for none.
   /// [cleanupOwed] says which ended shares still owe the removal of their staged copies.
@@ -117,7 +107,7 @@ final class ImportTrayReading {
         case ImportPhase.paused:
           open.add((
             p,
-            _byItself.contains(p.pausedFor)
+            p.goesOnByItself
                 ? ImportTrayKind.waiting
                 : ImportTrayKind.needsPerson,
             p.pausedFor,
