@@ -1,4 +1,5 @@
 import BackgroundTasks
+import Flutter
 import Foundation
 import Testing
 
@@ -25,6 +26,7 @@ private final class FakeScheduler: BackgroundTaskScheduling {
 
 private final class Calls {
   var sent: [(String, [String: Any])] = []
+  let owner = NSObject()
   var engines = 0
   var idle = 0
   private var deferred: [(delay: TimeInterval, work: () -> Void)] = []
@@ -60,8 +62,7 @@ struct BackgroundTasksTests {
   }
 
   private func listen(_ center: BackgroundTaskCenter, _ calls: Calls) {
-    center.sink = { method, arguments in calls.sent.append((method, arguments)) }
-    center.dartIsReady()
+    center.dartIsReady(owner: calls.owner, via: { method, arguments in calls.sent.append((method, arguments)) })
   }
 
   // MARK: the Info.plist
@@ -128,7 +129,7 @@ struct BackgroundTasksTests {
     #expect(calls.sent.first?.1["identifier"] as? String == "dev.stube.photos.backup")
     #expect(calls.sent.first?.1["launch"] as? Int != nil)
 
-    center.dartIsReady()
+    listen(center, calls)
     #expect(calls.sent.count == 1, "a task is delivered once")
   }
 
@@ -267,7 +268,7 @@ struct BackgroundTasksTests {
   @Test func whenDartIsGoneTheNextTaskAsksForAnotherEngine() {
     let (center, calls) = center()
     listen(center, calls)
-    center.dartIsGone()
+    center.dartIsGone(owner: calls.owner)
     center.handle(FakeTask("dev.stube.photos.refresh"))
     #expect(calls.engines == 1)
     #expect(calls.sent.isEmpty)
@@ -291,14 +292,174 @@ struct BackgroundTasksTests {
   @Test func theSystemsExpiryHandlerIsMovedToTheMainThreadBeforeItTouchesTheCenter() async {
     let center = BackgroundTaskCenter(scheduler: FakeScheduler(), graceSeconds: 600)
     let task = FakeTask("dev.stube.photos.backup")
+    let owner = NSObject()
     let onMainThread = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
-      center.sink = { method, _ in
+      center.dartIsReady(owner: owner, via: { method, _ in
         if method == "expire" { continuation.resume(returning: Thread.isMainThread) }
-      }
-      center.dartIsReady()
+      })
       center.handle(task)
       DispatchQueue.global().async { task.expirationHandler?() }
     }
     #expect(onMainThread)
+  }
+
+  // MARK: the window and the headless engine
+
+  @Test func anEngineThatIsNotTheListeningOneCannotClearTheSink() {
+    let (center, calls) = center()
+    listen(center, calls)
+    center.dartIsGone(owner: NSObject())  // another engine (the window's) went away
+    center.handle(FakeTask("dev.stube.photos.backup"))
+    #expect(calls.sent.map(\.0) == ["launch"], "the listener still gets tasks")
+    #expect(calls.engines == 0)
+  }
+
+  @Test func theWindowsChannelRefusesReadyAndTheHeadlessOneAccepts() {
+    let (center, calls) = center()
+    let window = FakeMessenger()
+    let headless = FakeMessenger()
+    // The host keeps the channel it registers (it is the sink's owner); so does the test.
+    let windowChannel = BackgroundTasksChannel.register(messenger: window, serves: false, center: center)
+    let headlessChannel = BackgroundTasksChannel.register(messenger: headless, serves: true, center: center)
+    withExtendedLifetime((windowChannel, headlessChannel)) {
+
+    #expect(window.call("ready") is FlutterError, "the window never takes the tasks")
+    center.handle(FakeTask("dev.stube.photos.backup"))
+    #expect(calls.engines == 1, "with only the window around, a task still asks for an engine")
+
+    #expect(headless.call("ready") == nil)
+    #expect(window.call("schedule", ["requiresExternalPower": false]) == nil, "the window schedules")
+    }
+  }
+
+  // MARK: a wake of the upload session
+
+  @Test func aWakeOfTheUploadSessionIsServedLikeATaskAndTheSystemsHandlerIsCalledOnce() {
+    let (center, calls) = center()
+    listen(center, calls)
+    var completed = 0
+    let wake = UploadEventsWake(session: "dev.stube.photos.upload.wifi") { completed += 1 }
+    center.handle(wake)
+
+    #expect(calls.sent.first?.1["identifier"] as? String == "dev.stube.photos.upload-events")
+    #expect(calls.sent.first?.1["session"] as? String == "dev.stube.photos.upload.wifi")
+    center.finished(
+      identifier: "dev.stube.photos.upload-events", launch: calls.launches()[0], success: true)
+    center.finished(
+      identifier: "dev.stube.photos.upload-events", launch: calls.launches()[0], success: true)
+    #expect(completed == 1)
+  }
+
+  @Test func aWakeThatDartDoesNotAnswerIsStoppedAtItsDeadlineAndThenGivenBack() {
+    let (center, calls) = center()
+    listen(center, calls)
+    var completed = 0
+    center.handle(UploadEventsWake(session: "dev.stube.photos.upload.wifi") { completed += 1 })
+
+    calls.runAfterGrace()  // the deadline: Dart is told to stop
+    #expect(calls.sent.map(\.0) == ["launch", "expire"])
+    #expect(completed == 0)
+    calls.runAfterGrace()  // the grace after it
+    #expect(completed == 1, "iOS's handler is called before the system loses patience")
+  }
+
+  // MARK: "Back up now" during a scheduled run
+
+  @Test func yieldingTellsEveryRunThatIsGoingToStopWithoutFailingItsTask() {
+    let (center, calls) = center()
+    listen(center, calls)
+    let backup = FakeTask("dev.stube.photos.backup")
+    let refresh = FakeTask("dev.stube.photos.refresh")
+    let wake = UploadEventsWake(session: "dev.stube.photos.upload.wifi") {}
+    center.handle(backup)
+    center.handle(refresh)
+    center.handle(wake)
+
+    #expect(center.yieldRuns())
+    let expired = calls.sent.filter { $0.0 == "expire" }
+    #expect(expired.count == 3, "a refresh and a wake may hold the run lock too")
+    #expect(expired.allSatisfy { $0.1["reason"] as? String == "yield" })
+    #expect(Set(expired.compactMap { $0.1["identifier"] as? String }).count == 3)
+    calls.runAfterGrace()
+    #expect(backup.completions.isEmpty && refresh.completions.isEmpty, "Dart finishes them itself")
+  }
+
+  @Test func yieldingHandsBackATaskThatStillWaitsForAnEngineAsDone() {
+    let (center, calls) = center()
+    let waiting = FakeTask("dev.stube.photos.backup")
+    center.handle(waiting)  // no Dart yet
+
+    #expect(center.yieldRuns())
+    #expect(waiting.completions == [true], "nothing done, nothing wrong")
+    calls.runNextTurn()
+    #expect(calls.idle == 1)
+    listen(center, calls)
+    #expect(calls.sent.isEmpty, "it does not start in the middle of the person's run")
+  }
+
+  @Test func yieldingWithNothingGoingOnAnswersFalse() {
+    let (center, calls) = center()
+    listen(center, calls)
+    #expect(!center.yieldRuns())
+    #expect(calls.sent.isEmpty)
+  }
+
+  // MARK: two sessions at once
+
+  @Test func wakesOfTwoSessionsGoOnSideBySideAndOnlyTheSameSessionReplaces() {
+    let (center, calls) = center()
+    listen(center, calls)
+    var done: [String] = []
+    let wifi = UploadEventsWake(session: "dev.stube.photos.upload.wifi") { done.append("wifi") }
+    let both = UploadEventsWake(session: "dev.stube.photos.upload.any") { done.append("any") }
+    center.handle(wifi)
+    center.handle(both)
+    #expect(calls.sent.map(\.0) == ["launch", "launch"], "the second wake does not expire the first")
+
+    center.finished(
+      identifier: "dev.stube.photos.upload-events", launch: calls.launches()[0], success: true)
+    #expect(done == ["wifi"])
+    center.finished(
+      identifier: "dev.stube.photos.upload-events", launch: calls.launches()[1], success: true)
+    #expect(done == ["wifi", "any"])
+
+    let again = UploadEventsWake(session: "dev.stube.photos.upload.wifi") { done.append("again") }
+    let newer = UploadEventsWake(session: "dev.stube.photos.upload.wifi") { done.append("newer") }
+    center.handle(again)
+    center.handle(newer)
+    #expect(done.contains("again"), "the same session's older wake is over")
+  }
+
+  // MARK: channels on both engines
+
+  @Test func theChannelsABackupRunNeedsAreRegisteredByOneFunction() {
+    let messenger = FakeMessenger()
+    AppChannels.registerForBackup(messenger: messenger)
+    #expect(Set(AppChannels.backupChannelNames).isSubset(of: Set(messenger.handlers.keys)))
+  }
+}
+
+private final class FakeMessenger: NSObject, FlutterBinaryMessenger {
+  var handlers: [String: FlutterBinaryMessageHandler] = [:]
+
+  func send(onChannel channel: String, message: Data?) {}
+  func send(onChannel channel: String, message: Data?, binaryReply callback: FlutterBinaryReply? = nil) {}
+  func setMessageHandlerOnChannel(
+    _ channel: String, binaryMessageHandler handler: FlutterBinaryMessageHandler? = nil
+  ) -> FlutterBinaryMessengerConnection {
+    handlers[channel] = handler
+    return FlutterBinaryMessengerConnection(handlers.count)
+  }
+  func cleanUpConnection(_ connection: FlutterBinaryMessengerConnection) {}
+
+  /// What Dart's `invokeMethod` gets back: the value, or a `FlutterError`.
+  func call(_ method: String, _ arguments: Any? = nil) -> Any? {
+    let codec = FlutterStandardMethodCodec.sharedInstance()
+    let message = codec.encode(FlutterMethodCall(methodName: method, arguments: arguments))
+    var answer: Any?
+    handlers[BackgroundTasksChannel.name]?(message) { data in
+      answer = data.flatMap { codec.decodeEnvelope($0) }
+    }
+    return answer is NSNull ? nil : answer
   }
 }

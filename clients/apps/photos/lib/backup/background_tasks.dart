@@ -2,13 +2,17 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 
-/// The two tasks of the backup (mobile-apps D8, task 16.1), by the identifier the system knows them by.
+/// The tasks of the backup (mobile-apps D8, task 16.1), by the identifier the system knows them by.
 enum BackgroundTaskKind {
   /// `dev.stube.photos.refresh`: a short look for new photos.
   refresh('dev.stube.photos.refresh'),
 
   /// `dev.stube.photos.backup`: longer work while the phone is idle.
-  backup('dev.stube.photos.backup');
+  backup('dev.stube.photos.backup'),
+
+  /// `dev.stube.photos.upload-events`: not a scheduled task but the wake the system gives when an
+  /// upload session has something to deliver. It lasts about twenty seconds.
+  uploadEvents('dev.stube.photos.upload-events');
 
   const BackgroundTaskKind(this.identifier);
 
@@ -29,13 +33,21 @@ enum BackgroundTaskKind {
 /// once; a later call does nothing, and an answer for a run the system already replaced is ignored
 /// by the platform.
 final class BackgroundLaunch {
-  BackgroundLaunch._(this.kind, this.number, this._finish);
+  BackgroundLaunch._(this.kind, this.number, this.session, this._finish);
 
   /// Which task it is.
   final BackgroundTaskKind kind;
 
   /// The number the platform gave this start; new for every start.
   final int number;
+
+  /// The upload session a [BackgroundTaskKind.uploadEvents] wake is for; null for a task.
+  final String? session;
+
+  /// True when [expired] came because the person asked for a run now, not because the system took
+  /// the task back: the run stops at a file boundary and finishes with success.
+  bool get yielded => _yielded;
+  var _yielded = false;
 
   /// Completes when the system's time for the task is over.
   Future<void> get expired => _expired.future;
@@ -74,6 +86,11 @@ final class BackgroundTasks {
         'requiresExternalPower': requiresExternalPower,
       });
 
+  /// The person asked for a run now: every run that is going, of whatever kind, is told to stop (its
+  /// launch's [BackgroundLaunch.yielded]). True when there was any; false means nothing to wait for.
+  Future<bool> yieldRuns() async =>
+      await _channel.invokeMethod<bool>('yield') ?? false;
+
   /// Takes the requests back.
   Future<void> cancel() => _channel.invokeMethod<void>('cancel');
 
@@ -101,6 +118,7 @@ final class BackgroundTasks {
         final launch = BackgroundLaunch._(
           kind,
           number,
+          arguments['session'] as String?,
           (success) => _channel.invokeMethod<void>('finished', {
             'identifier': kind.identifier,
             'launch': number,
@@ -112,6 +130,7 @@ final class BackgroundTasks {
       case 'expire':
         final launch = _running[number];
         if (launch != null && !launch._expired.isCompleted) {
+          launch._yielded = arguments['reason'] == 'yield';
           launch._expired.complete();
         }
     }

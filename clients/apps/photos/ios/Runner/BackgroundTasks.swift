@@ -9,6 +9,12 @@ enum BackgroundTaskIdentifiers {
   static let refresh = "dev.stube.photos.refresh"
   /// Longer work that the system runs while the phone is idle, on the charger or not as the policy says.
   static let backup = "dev.stube.photos.backup"
+  /// Not a BGTask: the wake the system gives the app when a background upload session has something to
+  /// deliver (`handleEventsForBackgroundURLSession`). It is served like a task, with a short deadline.
+  static let uploadEvents = "dev.stube.photos.upload-events"
+  /// The identifiers of the app's background upload sessions start with this.
+  static let uploadSessionPrefix = "dev.stube.photos.upload."
+  /// The two the system schedules; only these are ever requested or cancelled.
   static let all = [refresh, backup]
 }
 
@@ -37,9 +43,43 @@ protocol BackgroundTaskHandle: AnyObject {
   var identifier: String { get }
   var expirationHandler: (() -> Void)? { get set }
   func setTaskCompleted(success: Bool)
+  /// What Dart needs besides the identifier (the session of an upload wake).
+  var details: [String: Any] { get }
+  /// Seconds after which the center expires the task by itself, for a wake the system gives no
+  /// expiry handler for; nil for a `BGTask`, which the system expires.
+  var deadline: TimeInterval? { get }
+}
+
+extension BackgroundTaskHandle {
+  var details: [String: Any] { [:] }
+  var deadline: TimeInterval? { nil }
 }
 
 extension BGTask: BackgroundTaskHandle {}
+
+/// The wake for a background upload session as a task: it is over when Dart has recorded what the
+/// session delivered, or after [deadline], and then iOS's completion handler is called, once.
+final class UploadEventsWake: BackgroundTaskHandle {
+  /// iOS gives an app about 30 s; Dart is told to stop well before.
+  static let deadlineSeconds: TimeInterval = 20
+
+  let identifier = BackgroundTaskIdentifiers.uploadEvents
+  var expirationHandler: (() -> Void)?
+  let details: [String: Any]
+  let deadline: TimeInterval? = UploadEventsWake.deadlineSeconds
+  private var completion: (() -> Void)?
+
+  init(session: String, completion: @escaping () -> Void) {
+    details = ["session": session]
+    self.completion = completion
+  }
+
+  func setTaskCompleted(success: Bool) {
+    let done = completion
+    completion = nil
+    done?()
+  }
+}
 
 /// What the center needs of `BGTaskScheduler`.
 protocol BackgroundTaskScheduling {
@@ -77,8 +117,9 @@ final class BackgroundTaskCenter {
   private var dartReady = false
   private var launches = 0
 
+  private var sinkOwner: AnyObject?
   /// Sends a call to Dart: set while a Dart side is listening.
-  var sink: ((String, [String: Any]) -> Void)?
+  private(set) var sink: ((String, [String: Any]) -> Void)?
   /// Called when a task arrives and no Dart side is ready: the host starts one (a headless engine).
   var needsEngine: (() -> Void)?
   /// Called on a later turn of the main queue when no task is left: the host lets its headless engine go.
@@ -115,16 +156,22 @@ final class BackgroundTaskCenter {
     launches += 1
     let running = Running(task: task, launch: launches)
     // A run of the same identifier that is still here is over for the system, and Dart is told to stop it.
-    if let older = active[task.identifier] {
+    if let older = active[Self.slot(task)] {
       waiting.removeAll { $0.launch == older.launch }
       sink?("expire", payload(older))
       older.task.setTaskCompleted(success: false)
     }
-    active[task.identifier] = running
+    active[Self.slot(task)] = running
     // Apple does not say on which queue the expiry handler is called, so it hops to main itself.
     task.expirationHandler = { [weak self, weak task] in
       guard let self, let task else { return }
       self.onMain { self.expire(task, launch: running.launch) }
+    }
+    if let deadline = task.deadline {
+      after(deadline) { [weak self, weak task] in
+        guard let self, let task else { return }
+        self.expire(task, launch: running.launch)
+      }
     }
     if dartReady {
       send(running)
@@ -134,8 +181,34 @@ final class BackgroundTaskCenter {
     }
   }
 
-  /// Dart is listening: every task that came before it is delivered, once.
-  func dartIsReady() {
+  /// The person asked for a run now ("Back up now"): every run that is going is told to stop at a file
+  /// boundary and end with success, whatever its kind: a refresh or an upload wake can hold the run
+  /// lock as well as the backup task. One that still waits for an engine is handed back at once
+  /// (success, nothing done), so it cannot start in the middle of the person's run. True when there
+  /// was any. A run that is told is not failed by a grace timer; the system's own expiry still applies.
+  @discardableResult
+  func yieldRuns() -> Bool {
+    let runs = Array(active.values)
+    for running in runs {
+      if waiting.contains(where: { $0.launch == running.launch }) {
+        waiting.removeAll { $0.launch == running.launch }
+        active.removeValue(forKey: Self.slot(running.task))
+        running.task.setTaskCompleted(success: true)
+      } else if sink != nil {
+        var payload = payload(running)
+        payload["reason"] = "yield"
+        sink?("expire", payload)
+      }
+    }
+    if !runs.isEmpty { idleSoon() }
+    return !runs.isEmpty
+  }
+
+  /// Dart, on the engine [owner], is listening: [sender] reaches it. Every task that came before is
+  /// delivered, once.
+  func dartIsReady(owner: AnyObject, via sender: @escaping (String, [String: Any]) -> Void) {
+    sinkOwner = owner
+    sink = sender
     dartReady = true
     let pending = waiting
     waiting = []
@@ -147,22 +220,27 @@ final class BackgroundTaskCenter {
     let pending = waiting
     waiting = []
     for running in pending where isCurrent(running) {
-      active.removeValue(forKey: running.task.identifier)
+      active.removeValue(forKey: Self.slot(running.task))
       running.task.setTaskCompleted(success: false)
     }
     idleSoon()
   }
 
-  /// The Dart side is gone (its engine was destroyed): the next task starts another.
-  func dartIsGone() {
+  /// The Dart side of the engine [owner] is gone (the engine was destroyed): the next task starts
+  /// another. A call from an engine that is not the one listening changes nothing.
+  func dartIsGone(owner: AnyObject) {
+    guard sinkOwner === owner else { return }
+    sinkOwner = nil
     dartReady = false
     sink = nil
   }
 
   /// Dart finished run [launch] of [identifier]. An answer for an older run does nothing.
   func finished(identifier: String, launch: Int, success: Bool) {
-    guard let running = active[identifier], running.launch == launch else { return }
-    active.removeValue(forKey: identifier)
+    guard let running = active.values.first(where: { $0.launch == launch }),
+      running.task.identifier == identifier
+    else { return }
+    active.removeValue(forKey: Self.slot(running.task))
     waiting.removeAll { $0.launch == launch }
     running.task.setTaskCompleted(success: success)
     idleSoon()
@@ -182,23 +260,32 @@ final class BackgroundTaskCenter {
     for identifier in BackgroundTaskIdentifiers.all { scheduler.cancel(identifier: identifier) }
   }
 
+  /// Two runs are the same run slot when they have the same identifier and, for an upload wake, the same
+  /// session: wakes of two sessions go on side by side.
+  private static func slot(_ task: BackgroundTaskHandle) -> String {
+    task.identifier + "|" + (task.details["session"] as? String ?? "")
+  }
+
   private func isCurrent(_ running: Running) -> Bool {
-    active[running.task.identifier]?.launch == running.launch
+    active[Self.slot(running.task)]?.launch == running.launch
   }
 
   private func payload(_ running: Running) -> [String: Any] {
-    ["identifier": running.task.identifier, "launch": running.launch]
+    var payload = running.task.details
+    payload["identifier"] = running.task.identifier
+    payload["launch"] = running.launch
+    return payload
   }
 
   private func send(_ running: Running) { sink?("launch", payload(running)) }
 
   private func expire(_ task: BackgroundTaskHandle, launch: Int) {
-    let identifier = task.identifier
-    guard let running = active[identifier], running.launch == launch else { return }
+    let slot = Self.slot(task)
+    guard let running = active[slot], running.launch == launch else { return }
     sink?("expire", payload(running))
     after(graceSeconds) { [weak self] in
-      guard let self, let now = self.active[identifier], now.launch == launch else { return }
-      self.active.removeValue(forKey: identifier)
+      guard let self, let now = self.active[slot], now.launch == launch else { return }
+      self.active.removeValue(forKey: slot)
       task.setTaskCompleted(success: false)
       self.idleSoon()
     }
@@ -214,18 +301,29 @@ final class BackgroundTaskCenter {
   }
 }
 
-/// The channel Dart reaches the center through, on any engine.
+/// The channel Dart reaches the center through, on any engine. Only the engine that [serves] tasks may
+/// say `ready`: the window's Dart schedules and cancels, and the headless engine runs what the system
+/// starts, so a window can never take the tasks away from it. The returned channel is the owner of
+/// the sink the engine sets.
 enum BackgroundTasksChannel {
   static let name = "dev.stube.photos/background_tasks"
 
-  static func register(messenger: FlutterBinaryMessenger, center: BackgroundTaskCenter = .shared) {
+  @discardableResult
+  static func register(
+    messenger: FlutterBinaryMessenger, serves: Bool, center: BackgroundTaskCenter = .shared
+  ) -> FlutterMethodChannel {
     let channel = FlutterMethodChannel(name: name, binaryMessenger: messenger)
-    channel.setMethodCallHandler { call, result in
+    channel.setMethodCallHandler { [weak channel] call, result in
       let arguments = call.arguments as? [String: Any]
       switch call.method {
       case "ready":
-        center.sink = { method, arguments in channel.invokeMethod(method, arguments: arguments) }
-        center.dartIsReady()
+        guard serves, let channel else {
+          result(FlutterError(code: "not_served", message: "this engine does not run tasks", details: nil))
+          return
+        }
+        center.dartIsReady(owner: channel, via: { method, arguments in
+          channel.invokeMethod(method, arguments: arguments)
+        })
         result(nil)
       case "finished":
         // Answer first: the engine that asked may be let go as a result.
@@ -240,10 +338,13 @@ enum BackgroundTasksChannel {
       case "cancel":
         center.cancelScheduled()
         result(nil)
+      case "yield":
+        result(center.yieldRuns())
       default:
         result(FlutterMethodNotImplemented)
       }
     }
+    return channel
   }
 }
 
@@ -251,6 +352,7 @@ enum BackgroundTasksChannel {
 /// Dart's `backgroundBackupMain` and is let go once no task is left.
 final class BackgroundEngineHost {
   private var engine: FlutterEngine?
+  private var channel: FlutterMethodChannel?
 
   /// Starts the engine if there is none. [register] puts the app's plugins on it. False when Dart could
   /// not start: the tasks waiting for it must then be handed back.
@@ -264,13 +366,14 @@ final class BackgroundEngineHost {
         withEntrypoint: "backgroundBackupMain", libraryURI: "package:photos/main.dart")
     else { return false }
     register(made)
-    BackgroundTasksChannel.register(messenger: made.binaryMessenger)
+    channel = BackgroundTasksChannel.register(messenger: made.binaryMessenger, serves: true)
     engine = made
     return true
   }
 
   func stop() {
-    BackgroundTaskCenter.shared.dartIsGone()
+    if let channel { BackgroundTaskCenter.shared.dartIsGone(owner: channel) }
+    channel = nil
     engine?.destroyContext()
     engine = nil
   }
