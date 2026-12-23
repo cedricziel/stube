@@ -55,7 +55,7 @@ Use the shared Library Send copy panel for Original and Preview. Default to Orig
 
 On manual Back, keep the exact grid offset for the source tile unless the viewport resized. After a resize, use the same nearest-edge reveal as after navigation. Automatic dismissal still targets a safe control.
 
-Use `StubeMediaGridDensity` for pinch, keyboard sizing and the adjustable Photos per row control in both `StubeMediaGrid` and the Library’s day groups. Let the shared Library month grid choose its column count from the available pane width. Both Photos and Hub use the same grid, including when a navigation rail takes part of the window. Whenever the visible pane changes width, track the top row by photo identity and skip repositioning if the photo disappears. At a day heading or a gap, measure from the next visible row.
+Use `StubeMediaGridDensity` for pinch, keyboard sizing and the adjustable Photos per row control in both `StubeMediaGrid` and the Library’s day groups. Let the shared Library month grid choose its column count from the available pane width. Both Photos and Hub use the same grid, including when a navigation rail takes part of the window. Whenever the visible pane changes width, or photos are added or removed in the month (a refresh), track the top row by photo identity and skip repositioning if the photo disappears; at the top of the month nothing moves. At a day heading or a gap, measure from the next visible row.
 
 Store the Library still viewer’s zoom pivot relative to the image. Test the painted image against its clip after resizing so a stale pixel offset cannot move the photo out of view.
 

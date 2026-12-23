@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
@@ -331,8 +332,11 @@ class _PhotosLibraryVisibilityViewportState
   void didUpdateWidget(_PhotosLibraryVisibilityViewport oldWidget) {
     super.didUpdateWidget(oldWidget);
     // While the viewer covers the grid, Back owns the return position.
+    // The same photo stays where it was when the pane changes width, and when photos are added or
+    // removed above it (a refresh): the render objects still hold the old layout here.
     if ((widget.paneWidth != oldWidget.paneWidth ||
-            widget.columns != oldWidget.columns) &&
+            widget.columns != oldWidget.columns ||
+            !mapEquals(widget.positions, oldWidget.positions)) &&
         _controller.hasClients &&
         ModalRoute.isCurrentOf(context) != false) {
       _keepTopRow(oldWidget);

@@ -225,7 +225,6 @@ void main() {
       matching: find.byType(Scrollable),
     );
     ScrollPosition position() => tester.state<ScrollableState>(scroll).position;
-    final watched = items[30];
 
     // At the top, a new row stays out of the way: the person sees it.
     items = [for (var i = 0; i < 3; i++) _asset(1000 + i, _april10), ...items];
@@ -238,6 +237,13 @@ void main() {
     // photo being looked at.
     position().jumpTo(position().pixels + 600);
     await tester.pumpAndSettle();
+    final viewportTop = tester.getTopLeft(scroll).dy;
+    // The photo at the top of what is on the screen.
+    final watched = items.firstWhere(
+      (item) =>
+          tile(item).evaluate().isNotEmpty &&
+          tester.getTopLeft(tile(item)).dy >= viewportTop,
+    );
     final before = tester.getTopLeft(tile(watched)).dy;
     items = [for (var i = 0; i < 3; i++) _asset(1000 + i, _april10), ...items];
     await show();
