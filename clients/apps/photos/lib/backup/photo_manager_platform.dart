@@ -36,7 +36,8 @@ import 'photo_library_platform.dart';
 /// * Known gap: hidden iOS assets are not listed, because PhotoKit's default
 ///   fetch excludes them (`includeHiddenAssets` is the plugin's switch). Hidden
 ///   photos are therefore not backed up until a product decision is made.
-final class PhotoManagerPlatform implements ListingPhotoLibraryPlatform {
+final class PhotoManagerPlatform
+    implements ListingPhotoLibraryPlatform, AlbumPhotoLibraryPlatform {
   /// The system photo library.
   const PhotoManagerPlatform({this.titleLookup, this.kit = const PhotoKit()});
 
@@ -74,6 +75,79 @@ final class PhotoManagerPlatform implements ListingPhotoLibraryPlatform {
       updateTimeCond: anyDate,
       orders: const [OrderOption(type: OrderOptionType.createDate)],
     );
+  }
+
+  // iOS: the person's own albums and the system's albums of their own library. Named one by one,
+  // because `any` also means cloud-shared albums, the hidden album and the whole library.
+  static const _albumPaths = PMPathFilter(
+    darwin: PMDarwinPathFilter(
+      subType: [
+        PMDarwinAssetCollectionSubtype.albumRegular,
+        PMDarwinAssetCollectionSubtype.albumSyncedEvent,
+        PMDarwinAssetCollectionSubtype.albumSyncedFaces,
+        PMDarwinAssetCollectionSubtype.albumSyncedAlbum,
+        PMDarwinAssetCollectionSubtype.albumImported,
+        PMDarwinAssetCollectionSubtype.smartAlbumFavorites,
+        PMDarwinAssetCollectionSubtype.smartAlbumVideos,
+        PMDarwinAssetCollectionSubtype.smartAlbumScreenshots,
+        PMDarwinAssetCollectionSubtype.smartAlbumScreenRecordings,
+        PMDarwinAssetCollectionSubtype.smartAlbumSelfPortraits,
+        PMDarwinAssetCollectionSubtype.smartAlbumLivePhotos,
+        PMDarwinAssetCollectionSubtype.smartAlbumPanoramas,
+        PMDarwinAssetCollectionSubtype.smartAlbumBursts,
+        PMDarwinAssetCollectionSubtype.smartAlbumTimelapses,
+        PMDarwinAssetCollectionSubtype.smartAlbumSlomoVideos,
+        PMDarwinAssetCollectionSubtype.smartAlbumDepthEffect,
+        PMDarwinAssetCollectionSubtype.smartAlbumAnimated,
+        PMDarwinAssetCollectionSubtype.smartAlbumLongExposures,
+        PMDarwinAssetCollectionSubtype.smartAlbumRAW,
+        PMDarwinAssetCollectionSubtype.smartAlbumCinematic,
+      ],
+    ),
+  );
+
+  Future<List<AssetPathEntity>> _albumPathList() =>
+      PhotoManager.getAssetPathList(
+        hasAll: false,
+        type: RequestType.common,
+        filterOption: _filter(titles: false),
+        pathFilterOption: _albumPaths,
+      );
+
+  @override
+  Future<List<LibraryAlbum>> albums() async {
+    final albums = <LibraryAlbum>[];
+    for (final path in await _albumPathList()) {
+      final count = await path.assetCountAsync;
+      if (count == 0) continue;
+      final cover = await path.getAssetListRange(start: 0, end: 1);
+      albums.add(
+        LibraryAlbum(
+          id: path.id,
+          name: path.name,
+          count: count,
+          coverId: cover.firstOrNull?.id,
+        ),
+      );
+    }
+    return albums;
+  }
+
+  @override
+  Future<Set<String>> assetsInAlbums(
+    Set<String> albumIds, {
+    required int size,
+  }) async {
+    final ids = <String>{};
+    for (final path in await _albumPathList()) {
+      if (!albumIds.contains(path.id)) continue;
+      for (var page = 0; ; page++) {
+        final batch = await path.getAssetListPaged(page: page, size: size);
+        ids.addAll([for (final entity in batch) entity.id]);
+        if (batch.length < size) break;
+      }
+    }
+    return ids;
   }
 
   Future<String> _title(AssetEntity entity) async {

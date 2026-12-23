@@ -28,7 +28,7 @@ import 'photo_library_platform.dart';
 ///
 /// A library that changes between pages can repeat or skip an asset; both are
 /// harmless because a scan is idempotent and the next one catches up.
-final class PhotoManagerLibrarySource implements LibraryListingSource {
+final class PhotoManagerLibrarySource implements LibraryAlbumSource {
   /// A source over [platform] that reads [pageSize] assets at a time.
   PhotoManagerLibrarySource(this._platform, {this.pageSize = 200, this.content})
     : assert(pageSize > 0, 'pageSize must be positive');
@@ -56,6 +56,35 @@ final class PhotoManagerLibrarySource implements LibraryListingSource {
       PlatformPermission.restricted => LibraryAccess.restricted,
       PlatformPermission.notDetermined => LibraryAccess.notDetermined,
     };
+  }
+
+  @override
+  Future<List<LibraryAlbum>> albums() =>
+      _withAlbums((platform) => platform.albums(), const []);
+
+  @override
+  Future<Set<String>> assetsInAlbums(Set<String> albumIds) => _withAlbums(
+    (platform) => platform.assetsInAlbums(albumIds, size: pageSize),
+    const {},
+  );
+
+  Future<T> _withAlbums<T>(
+    Future<T> Function(AlbumPhotoLibraryPlatform platform) read,
+    T none,
+  ) async {
+    final platform = _platform;
+    if (platform is! AlbumPhotoLibraryPlatform) {
+      throw const LibraryAlbumsUnsupported();
+    }
+    final granted = await access();
+    if (granted != LibraryAccess.full && granted != LibraryAccess.limited) {
+      return none;
+    }
+    try {
+      return await read(platform);
+    } on Object catch (cause) {
+      throw LibraryPlatformFailed(cause.runtimeType.toString());
+    }
   }
 
   @override

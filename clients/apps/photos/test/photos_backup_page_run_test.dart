@@ -9,12 +9,14 @@ import 'dart:io';
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/backup_access.dart';
 import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/backup/backup_policy.dart' show NetworkLink;
 import 'package:photos/backup/backup_registration.dart';
 import 'package:photos/backup/backup_run.dart';
+import 'package:photos/backup/current_household.dart';
 import 'package:photos/backup/foreground_backup.dart';
 import 'package:photos/backup/ledger_file.dart';
 import 'package:photos/backup/library_source.dart';
@@ -195,6 +197,31 @@ void main() {
       );
       expect(w.filed(), ['a.jpg', 'b.jpg']);
       expect(backup.busy, isFalse);
+    });
+
+    pageTest('a press during a 502 of a proxy waits and then starts', (
+      tester,
+    ) async {
+      final read = currentHouseholdReader(
+        session: w.session,
+        httpClient: MockClient(
+          (_) async => http.Response('<html>502 Bad Gateway</html>', 502),
+        ),
+        isCurrent: () => true,
+        onAuthenticationFailure: (_) async {},
+      );
+      await press(tester, read);
+      await untilShown(tester, waiting, 'the wait');
+      expect(w.source.opened, isEmpty);
+
+      w.askHousehold = null;
+      letTimePass();
+      await untilShown(
+        tester,
+        find.text('Backup is up to date'),
+        'the run that started by itself',
+      );
+      expect(w.filed(), ['a.jpg', 'b.jpg']);
     });
 
     pageTest('a server that never answers is named before it times out', (

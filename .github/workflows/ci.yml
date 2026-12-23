@@ -179,10 +179,21 @@ jobs:
         with:
           arguments: --locked
 
+  # `make dart-check` in parts that run side by side.
   dart:
     needs: changes
     if: contains(fromJSON(needs.changes.outputs.jobs), 'dart')
+    name: dart (${{ matrix.part }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: packages and general, run: make dart-check-packages dart-check-general }
+          - { part: photos 1/4, run: make dart-check-photos PART=1 PARTS=4 }
+          - { part: photos 2/4, run: make dart-check-photos PART=2 PARTS=4 }
+          - { part: photos 3/4, run: make dart-check-photos PART=3 PARTS=4 }
+          - { part: photos 4/4, run: make dart-check-photos PART=4 PARTS=4 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The client workspace holds Flutter members (mobile-apps group 1); the pinned SDK is the
@@ -192,7 +203,7 @@ jobs:
           flutter-version: "3.50.1"
           channel: stable
           cache: true
-      - run: make dart-check
+      - run: ${{ matrix.run }}
 
   # Generated artifacts (api-gateway group 17): the document, the utoipa fixture and
   # stube_api's generated sources must match the code.

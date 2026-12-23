@@ -625,6 +625,10 @@ void main() {
           title: 'refused',
           status: 403,
         ),
+        () async => throw StubeProblem.fromResponse(
+          http.Response('', 503, headers: {'retry-after': '30'}),
+        ),
+        () async => throw StubeProblem.fromResponse(http.Response('', 500)),
       ]) {
         final refused = await refusalOf(
           () => starter(currentHousehold: read).run(),
@@ -640,6 +644,10 @@ void main() {
         () async => throw http.ClientException('down'),
         () async => throw TimeoutException('silent'),
         () async => throw sessionRefreshUnavailable,
+        for (final status in [502, 503, 504])
+          () async => throw StubeProblem.fromResponse(
+            http.Response('<html>Bad gateway</html>', status),
+          ),
       ]) {
         final refused = await refusalOf(
           () => starter(currentHousehold: read).run(),
