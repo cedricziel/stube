@@ -37,7 +37,7 @@ enum LockRecovery {
   /// There was no lock file.
   absent,
 
-  /// The owner process was proven dead and the lock was removed.
+  /// The owner was proven gone and the lock was removed.
   recovered,
 
   /// Another process still holds the lock; nothing was touched.
@@ -65,9 +65,13 @@ enum LockRecovery {
 /// an advisory lock when its process dies, so [recover] can prove another
 /// process dead: its pid differs from ours and the witness can be locked.
 /// Advisory locks cannot tell isolates of one process apart (POSIX locks are
-/// per process, and closing any file descriptor of the file drops them), so a
-/// lock whose pid is this process's own is never touched; neither is one with
-/// unreadable content or a missing witness. Those stay locked and report their
+/// per process, and closing any file descriptor of the file drops them). A
+/// lock whose pid is this process's own is therefore judged by the open files
+/// of the process (`/proc/self/fd`): a live owner keeps its witness open, and
+/// the files of a destroyed app engine are closed with its isolate. Where that
+/// cannot be read, or an isolate that shares its heap with others left the file
+/// open, the lock stays. So does one with unreadable content or a missing
+/// witness. Those stay locked and report their
 /// age through [LockFileTimeout]; a lock that stays unprovable after its
 /// process is long gone is removed by hand (delete the `*.lock` file under the
 /// app's support directory while the app is closed).
@@ -128,7 +132,6 @@ final class LockFile {
     final witnessName = owner?.witness;
     final base = file.uri.pathSegments.last;
     if (owner == null ||
-        owner.pid == pid ||
         witnessName == null ||
         !witnessName.startsWith('$base.live-') ||
         witnessName.contains('/')) {
@@ -137,6 +140,13 @@ final class LockFile {
     final witness = File('${file.parent.path}/$witnessName');
     if (!await witness.exists()) {
       return LockRecovery.unprovable;
+    }
+    if (owner.pid == pid) {
+      // The witness is never opened here: closing it would drop the advisory
+      // lock of a live holder.
+      return await _nobodyHasOpen(witnessName, seeing: file)
+          ? _remove(file, witness, owner)
+          : LockRecovery.unprovable;
     }
     final RandomAccessFile handle;
     try {
@@ -155,8 +165,50 @@ final class LockFile {
     } finally {
       await handle.close();
     }
-    // Lockable: no live process holds the witness. Make sure the lock file is
-    // still the one that was proven dead before removing it.
+    // Lockable: no live process holds the witness.
+    return _remove(file, witness, owner);
+  }
+
+  // Whether no file of this process is open under [name]. [seeing] is opened
+  // for the question and must show up, so that a listing that does not see the
+  // process's files proves nothing.
+  static Future<bool> _nobodyHasOpen(
+    String name, {
+    required File seeing,
+  }) async {
+    if (!Platform.isLinux && !Platform.isAndroid) return false;
+    RandomAccessFile? probe;
+    try {
+      probe = await seeing.open();
+      var sawProbe = false;
+      await for (final entry in Directory(
+        '/proc/self/fd',
+      ).list(followLinks: false)) {
+        if (entry is! Link) continue;
+        final String target;
+        try {
+          target = await entry.target();
+        } on PathNotFoundException {
+          continue; // Closed since it was listed, so not a holder's.
+        }
+        final opened = target.substring(target.lastIndexOf('/') + 1);
+        if (opened == name) return false;
+        if (opened == seeing.uri.pathSegments.last) sawProbe = true;
+      }
+      return sawProbe;
+    } on FileSystemException {
+      return false;
+    } finally {
+      await probe?.close();
+    }
+  }
+
+  // Removes the lock that was proven dead, if it is still that one.
+  static Future<LockRecovery> _remove(
+    File file,
+    File witness,
+    _Owner owner,
+  ) async {
     try {
       if (_Owner.parse(await file.readAsString())?.token != owner.token) {
         return LockRecovery.unprovable;

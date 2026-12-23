@@ -1,5 +1,8 @@
 package dev.stube.photos
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -29,5 +32,46 @@ class MainActivity : FlutterActivity() {
                 if (call.arguments == true) window.addFlags(flag) else window.clearFlags(flag)
                 result.success(null)
             }
+        // Dart holds this while a run goes, so it goes on when the app is left.
+        val run = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.stube.photos/run")
+        BackupRunService.onLost = { run.invokeMethod("lost", null) }
+        run.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "hold" -> {
+                    askForNotifications()
+                    result.success(BackupRunService.start(applicationContext))
+                }
+                "show" -> {
+                    BackupRunService.show(
+                        applicationContext,
+                        call.argument<Int>("done") ?: 0,
+                        call.argument<Int>("total"),
+                    )
+                    result.success(null)
+                }
+                "release" -> {
+                    BackupRunService.stop(applicationContext)
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    // The engine, and the run in it, go with this activity, so nothing is left to hold.
+    override fun onDestroy() {
+        BackupRunService.onLost = null
+        BackupRunService.stop(applicationContext)
+        super.onDestroy()
+    }
+
+    // The run goes on without the answer; Android then shows its notification only in the
+    // task manager.
+    private fun askForNotifications() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val permission = Manifest.permission.POST_NOTIFICATIONS
+        if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(permission), 4101)
+        }
     }
 }
