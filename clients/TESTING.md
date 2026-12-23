@@ -60,6 +60,21 @@ system then does needs a device. **Every item here is PENDING: nothing below is
 claimed to work until a person has run it.** Use a library with a few hundred
 items, including a Live Photo, a video and an edited photo.
 
+### iPhone backup reads (mobile-apps 12.1b)
+
+Back up to a throwaway server, then compare each file's size and hash with what
+the Photos app exports as the unmodified original (the current version for an
+edited item). Delete the test server afterwards.
+
+- [ ] A HEIC photo, a video and a Live Photo (both files) arrive byte for byte,
+  with location and capture date.
+- [ ] An edited photo, an edited video and an edited Live Photo arrive as they
+  look in Photos, with the right extension. Edit one after its backup: a second
+  file with "(edited date)" appears, once.
+- [ ] A real iPhone with "Optimise iPhone Storage": an item only in iCloud is
+  downloaded on Wi-Fi and arrives complete. With no connection it is reported as
+  not read, not as backed up. A simulator cannot show this.
+
 ### iOS limited-library validation target
 
 This test-only entry point calls `PhotoManagerLibrarySource` with the real

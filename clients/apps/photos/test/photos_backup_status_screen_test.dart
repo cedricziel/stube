@@ -373,6 +373,10 @@ void main() {
         PhotosBackupHold.storageFull,
       );
       expect(
+        PhotosBackupHold.fromCode('waiting-for-original'),
+        PhotosBackupHold.waitingForOriginal,
+      );
+      expect(
         PhotosBackupHold.fromCode('waiting-for-space'),
         PhotosBackupHold.waitingForSpace,
       );

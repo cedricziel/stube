@@ -36,7 +36,7 @@ final class PhotoManagerLibrarySource implements LibrarySource {
   final PhotoLibraryPlatform _platform;
 
   /// Reads content on Android; without it nothing can be opened.
-  final MediaStoreContent? content;
+  final LibraryContent? content;
 
   /// How many assets one platform call returns.
   final int pageSize;
@@ -81,6 +81,7 @@ final class PhotoManagerLibrarySource implements LibrarySource {
           originalName: asset.title,
           modifiedAt: asset.modifiedAt,
           takenAt: asset.createdAt,
+          renditionName: asset.renditionName,
           pairedVideoName: asset.kind == LibraryKind.photo && asset.isLivePhoto
               ? _videoName(asset.title)
               : null,

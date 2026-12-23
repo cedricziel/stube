@@ -21,6 +21,7 @@ import 'package:photos/backup/existing_device_folders.dart';
 import 'package:photos/backup/files_target.dart';
 import 'package:photos/backup/foreground_run.dart';
 import 'package:photos/backup/library_source.dart';
+import 'package:photos/backup/media_store_content.dart';
 import 'package:photos/backup/run_progress.dart';
 import 'package:photos/backup/staged_copies.dart';
 import 'package:photos/backup/staging_sweep.dart';
@@ -63,6 +64,7 @@ final class _Library implements LibrarySource {
   final opened = <String>[];
   var enumerations = 0;
   Set<String> failOpen = {};
+  Set<String> unavailable = {};
   void Function(int opened)? onOpen;
 
   /// Assets whose content is another asset's: `p2` holding the bytes of `p1`.
@@ -84,6 +86,9 @@ final class _Library implements LibrarySource {
     opened.add('$localId/$resource');
     onOpen?.call(opened.length);
     if (failOpen.contains(localId)) return Stream.error(StateError('gone'));
+    if (unavailable.contains(localId)) {
+      return Stream.error(const LibraryOriginalUnavailable());
+    }
     return Stream.value(
       _bytes(sameContentAs[localId] ?? int.parse(localId.substring(1))),
     );
@@ -782,6 +787,30 @@ void main() {
 
       expect(ended.stopReason, 'waiting-for-charger');
       expect(library.enumerations, 0);
+    });
+
+    test('an_item_that_cannot_be_read_waits_and_the_run_says_so', () async {
+      library.assetList = [photo(2), photo(1)];
+      library.unavailable = {'p2'};
+
+      final ended = await runOnce();
+
+      expect((ended.uploaded, ended.stopReason), (1, 'waiting-for-original'));
+      expect(await status('p2'), isNot('done'));
+
+      library.unavailable = {};
+      final again = await runOnce();
+      expect((again.uploaded, again.stopReason), (1, null));
+    });
+
+    test('nothing_is_opened_once_the_network_no_longer_allows_it', () async {
+      library.assetList = [photo(3), photo(2), photo(1)];
+      library.onOpen = (_) => now = _cellular;
+
+      final ended = await runOnce();
+
+      expect(library.opened, ['p3/photo']);
+      expect(ended.stopReason, 'waiting-for-wifi');
     });
 
     test('losing_the_network_mid_run_stops_after_the_item_under_way', () async {

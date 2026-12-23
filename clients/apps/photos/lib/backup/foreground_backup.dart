@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:http/http.dart' as http;
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_core/upload.dart';
@@ -15,6 +17,7 @@ import 'ledger_errors.dart';
 import 'library_source.dart';
 import 'media_store_bridge.dart';
 import 'media_store_content.dart';
+import 'photo_kit_content.dart';
 import 'photo_manager_library_source.dart';
 import 'photo_manager_platform.dart';
 import 'run_progress.dart';
@@ -46,10 +49,16 @@ Directory backupStagingDirectory(Directory durable, String deviceId) {
 /// The phone's own photo and video library, read through `photo_manager` (and, on Android, the
 /// media-store channel) as the Photos app reads it everywhere else. It asks for nothing when
 /// it is built; a run asks the platform for the permission it already holds and never prompts.
-LibrarySource deviceLibrarySource() => PhotoManagerLibrarySource(
-  const PhotoManagerPlatform(),
-  content: MediaStoreContent(const MethodChannelMediaStoreBridge()),
-);
+///
+/// How bytes are read is chosen here, per platform. [kit] is the plugin's own except in tests,
+/// which cannot pose as an iPhone to the plugin.
+LibrarySource deviceLibrarySource({PhotoKit kit = const PhotoKit()}) =>
+    PhotoManagerLibrarySource(
+      PhotoManagerPlatform(kit: kit),
+      content: defaultTargetPlatform == TargetPlatform.iOS
+          ? PhotoKitContent(kit: kit)
+          : MediaStoreContent(const MethodChannelMediaStoreBridge()),
+    );
 
 /// The existing device folder a person chose to continue, and the household that choice was
 /// made under (mobile-apps 17.2).
