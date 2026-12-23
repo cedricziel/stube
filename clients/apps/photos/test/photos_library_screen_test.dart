@@ -1533,14 +1533,19 @@ void main() {
       for (var i = 0; i < 30 && thumbnails.inFlight == 0; i++) {
         await tester.pump(const Duration(milliseconds: 20));
       }
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 100)),
-      );
+      // The token refresh takes real time, more of it on a busy machine.
+      final signInAgain = find.text('Sign in again to view your library.');
+      for (var i = 0; i < 500 && signInAgain.evaluate().isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump();
+      }
       await pumpUpdates(tester);
 
       expect(sdkReauthentications, 1);
       expect(tokenRefreshes, 1);
-      expect(find.text('Sign in again to view your library.'), findsOneWidget);
+      expect(signInAgain, findsOneWidget);
       expect(find.text('Sign out'), findsNothing);
       expect(active, isTrue);
       expect(monthLoader.loadedMonths, isEmpty);
