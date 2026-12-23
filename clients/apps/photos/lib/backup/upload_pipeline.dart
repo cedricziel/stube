@@ -67,7 +67,10 @@ final class Linked extends LinkResult {
 /// Not now (a lost connection, a busy server); nothing is wrong with the item.
 final class LinkLater extends LinkResult {
   /// Try again, after [wait] when the server said how long.
-  const LinkLater({this.wait});
+  const LinkLater({this.wait, this.unreachable = false});
+
+  /// Whether the server gave no answer at all.
+  final bool unreachable;
 
   /// How long, when known.
   final Duration? wait;
@@ -124,7 +127,14 @@ final class ItemBackedUp extends ItemOutcome {
 final class ItemWaiting extends ItemOutcome {
   /// Wait [wait]; [askedByServer] is true when it is the server's own `Retry-After`, which is
   /// never shortened, and false for the backoff.
-  const ItemWaiting(this.wait, {this.askedByServer = false});
+  const ItemWaiting(
+    this.wait, {
+    this.askedByServer = false,
+    this.unreachable = false,
+  });
+
+  /// Whether the server gave no answer at all.
+  final bool unreachable;
 
   /// How long.
   final Duration wait;
@@ -271,7 +281,10 @@ final class PresenceBlocked extends PresenceOutcome {
 /// error, an answer that did not fit): each item asks for itself, as without a batch.
 final class PresenceUnknown extends PresenceOutcome {
   /// Nothing known.
-  const PresenceUnknown();
+  const PresenceUnknown({this.unreachable = false});
+
+  /// Whether the server gave no answer at all.
+  final bool unreachable;
 }
 
 /// Builds the SDK uploader over [store], the pipeline's generation-bound state store.
@@ -487,9 +500,16 @@ final class UploadPipeline {
             ItemWaiting(problem.wait, askedByServer: true),
           );
         }
-        return const PresenceUnknown();
+        return PresenceUnknown(unreachable: _unanswered(failure));
     }
   }
+
+  static bool _unanswered(UploadFailure failure) => switch (failure.kind) {
+    UploadFailureKind.network ||
+    UploadFailureKind.timedOut ||
+    UploadFailureKind.sessionUnavailable => true,
+    _ => false,
+  };
 
   /// Whether the row is no longer the generation this turn works on.
   Future<bool> _replaced(AssetKey key, AssetGeneration generation) async =>
@@ -602,11 +622,12 @@ final class UploadPipeline {
         }
         await _dropCopy(key, generation);
         return ItemBackedUp(fileId);
-      case LinkLater(:final wait):
+      case LinkLater(:final wait, :final unreachable):
         if (await _replaced(key, generation)) return const ItemStale();
         return ItemWaiting(
           wait ?? backoff.delay(attempt, jitter: _jitter),
           askedByServer: wait != null,
+          unreachable: unreachable,
         );
       case LinkStorageFull(:final scope, :final recheckAfter):
         if (await _replaced(key, generation)) return const ItemStale();
@@ -652,7 +673,11 @@ final class UploadPipeline {
           await _dropCopy(key, generation);
           return ItemSkipped(limit: limit);
         case WaitFor(:final wait, :final askedByServer):
-          return ItemWaiting(wait, askedByServer: askedByServer);
+          return ItemWaiting(
+            wait,
+            askedByServer: askedByServer,
+            unreachable: _unanswered(failure),
+          );
         case null:
           break;
       }
@@ -671,7 +696,10 @@ final class UploadPipeline {
           return const ItemAccessDenied();
         default:
           return failure.retryable
-              ? ItemWaiting(backoff.delay(attempt, jitter: _jitter))
+              ? ItemWaiting(
+                  backoff.delay(attempt, jitter: _jitter),
+                  unreachable: _unanswered(failure),
+                )
               : const ItemPaused('upload-refused');
       }
     } on LedgerRowReplaced {

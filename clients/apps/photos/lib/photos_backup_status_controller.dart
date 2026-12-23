@@ -182,9 +182,12 @@ class PhotosBackupStatusController {
   // With no run going nothing asks the server again by itself, so no row may say it does or
   // name a time for it.
   PhotosBackupStatus _withoutPromises(PhotosBackupStatus status) {
-    if (status.waiting.every((i) => i.hold != PhotosBackupHold.serverBusy)) {
-      return status;
-    }
+    PhotosBackupHold? without(PhotosBackupHold hold) => switch (hold) {
+      PhotosBackupHold.serverBusy => PhotosBackupHold.stillWaiting,
+      PhotosBackupHold.queued => PhotosBackupHold.notStarted,
+      _ => null,
+    };
+    if (status.waiting.every((i) => without(i.hold) == null)) return status;
     return status.withRun(
       phase: status.phase,
       hold: status.hold,
@@ -192,12 +195,8 @@ class PhotosBackupStatusController {
       lastRunError: status.lastRunError,
       waiting: [
         for (final item in status.waiting)
-          if (item.hold == PhotosBackupHold.serverBusy)
-            PhotosBackupWaitingItem(
-              id: item.id,
-              name: item.name,
-              hold: PhotosBackupHold.stillWaiting,
-            )
+          if (without(item.hold) case final hold?)
+            PhotosBackupWaitingItem(id: item.id, name: item.name, hold: hold)
           else
             item,
       ],
@@ -272,6 +271,7 @@ class PhotosBackupStatusController {
             ? [
                 for (final item in base.waiting)
                   if (item.hold == PhotosBackupHold.queued ||
+                      item.hold == PhotosBackupHold.notStarted ||
                       item.hold == PhotosBackupHold.serverBusy)
                     PhotosBackupWaitingItem(
                       id: item.id,

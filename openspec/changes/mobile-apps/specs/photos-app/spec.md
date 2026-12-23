@@ -110,6 +110,20 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 - **WHEN** the network is lost, or Wi-Fi where the policy needs it
 - **THEN** the screen says what the run waits for, nothing is read, sent or counted against an item, and the run goes on by itself when the network is back
 - **AND** after 10 minutes without it the run ends, and the screen says to press "Back up now" to carry on
+
+#### Scenario: A home server that cannot be reached does not use up a photo's attempts
+
+- **GIVEN** a run started with "Back up now" or by setup
+- **WHEN** the server gives no answer, although the phone has a network
+- **THEN** the screen says it is waiting for the home server, nothing is counted against an item, and the run goes on by itself when the server answers
+- **AND** after 10 minutes without an answer the run ends, and the screen says to press "Back up now" to carry on
+- **AND** an item whose transfer fails while the server answers counts that failure as its own
+- **AND** a server that answers with an error or asks to sign in again is handled as before
+
+#### Scenario: With no run going nothing is said to wait for its turn
+
+- **WHEN** items are not backed up and no run is going
+- **THEN** their rows say to press "Back up now" to carry on, and none says it waits for its turn
 - **AND** a scheduled run ends at once, as before
 
 #### Scenario: A waiting item says why

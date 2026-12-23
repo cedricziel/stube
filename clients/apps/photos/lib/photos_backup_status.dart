@@ -43,6 +43,20 @@ enum PhotosBackupHold {
     shortMessage: 'The server is busy',
   ),
 
+  /// The server gives no answer. The run waits for it and goes on by itself.
+  serverUnreachable(
+    'server-unreachable',
+    'Waiting for your home server',
+    needsPerson: false,
+  ),
+
+  /// The item has not had its turn and no run is going, so it gets none by itself.
+  notStarted(
+    'not-started',
+    'Press “Back up now” to carry on',
+    needsPerson: false,
+  ),
+
   /// The server asked the app to wait and no run is going, so nothing asks again by itself.
   stillWaiting(
     'still-waiting',

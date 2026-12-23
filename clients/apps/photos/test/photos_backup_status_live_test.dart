@@ -606,6 +606,36 @@ void main() {
       expect(now().waiting.single.hold, PhotosBackupHold.serverStillBusy);
     });
 
+    test('a_run_that_waits_for_the_home_server_names_it', () async {
+      await scanned(['A']);
+      await controller.refresh();
+
+      controller.runObserver(
+        _p(found: 1, total: 1, holding: 'server-unreachable'),
+      );
+
+      expect(now().phase, PhotosBackupPhase.waiting);
+      expect(now().hold!.message, 'Waiting for your home server');
+      expect(now().holdEnded, isFalse);
+    });
+
+    test('after_a_run_nothing_is_said_to_wait_for_its_turn', () async {
+      await scanned(['A']);
+      await completedRun(stopReason: 'server-unreachable');
+      await controller.refresh();
+
+      controller.runObserver(_end(1, stop: 'server-unreachable', total: 1));
+      await pumpEventQueue();
+
+      expect(now().hold, PhotosBackupHold.serverUnreachable);
+      expect(now().holdEnded, isTrue);
+      expect(now().waiting.single.hold, PhotosBackupHold.notStarted);
+      expect(
+        now().waiting.single.hold.message,
+        'Press “Back up now” to carry on',
+      );
+    });
+
     test('a_stop_without_words_says_nothing_it_does_not_know', () async {
       await scanned(['A']);
       await completedRun(stopReason: 'files-unreachable');

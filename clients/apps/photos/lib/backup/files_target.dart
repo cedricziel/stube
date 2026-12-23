@@ -51,7 +51,10 @@ final class DeviceFolderBlocked extends DeviceFolderResult {
 /// Not now (a lost connection, a busy server); asking again later may work.
 final class DeviceFolderLater extends DeviceFolderResult {
   /// Try again, after [wait] when the server said how long.
-  const DeviceFolderLater({this.wait});
+  const DeviceFolderLater({this.wait, this.unreachable = false});
+
+  /// Whether the server gave no answer at all.
+  final bool unreachable;
 
   /// How long, when known.
   final Duration? wait;
@@ -144,7 +147,7 @@ final class FilesTarget implements BackupLinker {
     } on StubeProblem catch (problem) {
       return _answerTo(problem);
     } on http.ClientException {
-      return const LinkLater();
+      return const LinkLater(unreachable: true);
     }
   }
 
@@ -190,7 +193,7 @@ final class FilesTarget implements BackupLinker {
       }
       return _folderAnswerTo(problem);
     } on http.ClientException {
-      return const DeviceFolderLater();
+      return const DeviceFolderLater(unreachable: true);
     }
   }
 
@@ -243,7 +246,7 @@ final class FilesTarget implements BackupLinker {
       }
       return _folderAnswerTo(problem);
     } on http.ClientException {
-      return const DeviceFolderLater();
+      return const DeviceFolderLater(unreachable: true);
     }
   }
 
@@ -376,7 +379,7 @@ final class FilesTarget implements BackupLinker {
     } on StubeProblem catch (problem) {
       return _folderAnswerTo(problem);
     } on http.ClientException {
-      return const DeviceFolderLater();
+      return const DeviceFolderLater(unreachable: true);
     }
   }
 
@@ -403,7 +406,7 @@ final class FilesTarget implements BackupLinker {
     } on StubeProblem catch (problem) {
       return _folderAnswerTo(problem);
     } on http.ClientException {
-      return const DeviceFolderLater();
+      return const DeviceFolderLater(unreachable: true);
     }
   }
 
