@@ -242,6 +242,7 @@ final class QueueImportSource implements ImportQueueSource {
       settled: settled,
       leftOut: leftOut,
       pausedFor: phase == ImportPhase.paused ? 'not_running' : null,
+      createdAt: ForegroundImport.batchTime(b),
     );
   }
 
@@ -322,13 +323,11 @@ final class _Rows implements ImportRowSource, ImportItemSource {
   bool canResume(String batchId) =>
       _live(batchId)?.current(batchId)?.phase == ImportPhase.paused;
 
-  // The one door of every action: the batch is listed under the live binding,
-  // and the file's fence and epoch are looked at again, all before the engine is
-  // called. Refused with [ImportAccountClosing] when the binding is over and
-  // with [ImportUnknownBatch] for an id it did not list.
-  Future<ForegroundImport> _admit(String batchId) async {
-    final engine = _engine;
-    if (engine == null) throw StateError('No engine to act with.');
+  // The binding is live and lists [batchId], and the file's fence is clear: one look, made
+  // before an action or a read and again after a read. A fence or epoch that moved ends the
+  // source. Refused with [ImportAccountClosing] when the binding is over and with
+  // [ImportUnknownBatch] for an id it did not list.
+  Future<void> _check(String batchId) async {
     if (!_source._bound) throw const ImportAccountClosing();
     if (!_source._listed.contains(batchId)) throw const ImportUnknownBatch();
     final fenced = await _source.queue.isFenced();
@@ -337,23 +336,29 @@ final class _Rows implements ImportRowSource, ImportItemSource {
       throw const ImportAccountClosing();
     }
     if (!_source._listed.contains(batchId)) throw const ImportUnknownBatch();
+  }
+
+  // The one door of every action: [_check], all before the engine is called.
+  Future<ForegroundImport> _admit(String batchId) async {
+    final engine = _engine;
+    if (engine == null) throw StateError('No engine to act with.');
+    await _check(batchId);
     return engine;
   }
 
-  // Reading only: the lines of a listed batch of the live binding, from the queue's own rows.
+  // Reading only: the lines of a listed batch of the live binding, from the queue's own rows. The
+  // fence is looked at before and after the read, so a sign-out through another handle hands out
+  // no file name.
   @override
   Future<List<ImportItemLine>> items(String batchId) async {
-    if (!_source._bound) throw const ImportAccountClosing();
-    if (!_source._listed.contains(batchId)) throw const ImportUnknownBatch();
+    await _check(batchId);
     final lines = await readImportItemLines(
       _source.queue,
       batchId,
       _engine?.itemBytes(batchId) ?? const {},
+      ImportItemWords.whyNotRunning(current(batchId)),
     );
-    // A binding that ended while the rows were read hands out nothing of them.
-    if (!_source._bound || !_source._listed.contains(batchId)) {
-      throw const ImportAccountClosing();
-    }
+    await _check(batchId);
     return lines;
   }
 
