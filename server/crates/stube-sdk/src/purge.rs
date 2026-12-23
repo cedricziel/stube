@@ -253,6 +253,16 @@ mod tests {
     }
 
     #[test]
+    fn a_disabled_modules_hook_is_still_found() {
+        let mut registry = Registry::default();
+        registry.register(Box::new(TwoHooks)).unwrap();
+
+        assert!(registry.contributes::<Box<dyn PurgeHook>>("notes"));
+        assert!(!registry.contributes::<Box<dyn crate::Exporter>>("notes"));
+        assert!(!registry.contributes::<Box<dyn PurgeHook>>("files"));
+    }
+
+    #[test]
     fn second_purge_hook_of_a_module_is_refused() {
         let mut registry = Registry::default();
         registry.provide(Capability::Db);

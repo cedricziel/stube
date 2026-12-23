@@ -89,7 +89,7 @@ Each module MAY contribute a client surface: a navigation entry (name and icon f
 
 ### Requirement: Owners purge a module's household data
 
-`DELETE /api/v1/household/modules/{id}/data` SHALL, for an owner and a module that is off for the household, start a purge that runs the module's purge hook for that household, deletes that household's `core.settings` rows for the module (household and account scoped) in the same job transaction, and then emits `dev.stube.core.module.purged`. It SHALL answer `202` with the purge job and accept an `Idempotency-Key`.
+`DELETE /api/v1/household/modules/{id}/data` SHALL require the `core:admin` scope and, for an owner and a module that is off for the household, start a purge that runs the module's purge hook for that household, deletes that household's `core.settings` rows for the module (household and account scoped) in the same job transaction, and then emits `dev.stube.core.module.purged`. It SHALL answer `202` with the purge job and accept an `Idempotency-Key`.
 
 #### Scenario: Owner purges a disabled module
 
@@ -101,6 +101,11 @@ Each module MAY contribute a client surface: a navigation entry (name and icon f
 - **WHEN** the owner purges `notes` while it is on for A
 - **THEN** the response is `409` with problem type `urn:stube:problem:conflict` and nothing is deleted
 
+#### Scenario: Owner token without core:admin
+
+- **WHEN** the owner sends the purge request with a token that lacks `core:admin`
+- **THEN** the response is `403` with problem type `urn:stube:problem:forbidden` and nothing is deleted
+
 #### Scenario: Admin denied
 
 - **WHEN** an `admin` who is not an owner sends the purge request
@@ -111,10 +116,39 @@ Each module MAY contribute a client surface: a navigation entry (name and icon f
 - **WHEN** the owner retries the purge with the same `Idempotency-Key`
 - **THEN** the response is the same `202` with the same job reference and no second purge starts
 
+#### Scenario: Retrying a failed purge job
+
+- **WHEN** an `admin` of household A or an instance admin retries a dead or cancelled `core.module-purge` job
+- **THEN** the response is `409` with problem type `urn:stube:problem:conflict` and the job does not run; the owner purges again
+
+#### Scenario: Purge hook of an instance-disabled module
+
+- **WHEN** the owner purges a module that the instance disables and that contributes a purge hook
+- **THEN** the response is `409` with problem type `urn:stube:problem:conflict` and nothing is deleted
+
 #### Scenario: Rows survive the default purge
 
 - **WHEN** a module's delete triggers write rows of the household again faster than the default purge removes them
 - **THEN** the purge fails, deletes nothing and emits no `dev.stube.core.module.purged`
+
+### Requirement: A purge requires the household to have turned the module off
+
+For a purge, a module SHALL count as off only when the household's choice is off: its stored choice, else the manifest default. The instance setting SHALL NOT count, neither at the request nor in the job.
+
+#### Scenario: Module off only because the instance disables it
+
+- **WHEN** the owner of household A, which made no choice for `notes` (on by default), purges `notes` while the instance disables it
+- **THEN** the response is `409` with problem type `urn:stube:problem:conflict`, its detail says to turn the module off for this household first, and nothing is deleted
+- **AND** after `PUT {"enabled": false}` the purge is accepted with `202`
+
+### Requirement: A purge stops the module's jobs first
+
+The purge SHALL remove the module's jobs and schedules in the household before deleting data, and SHALL delete no data while a job of the module runs there.
+
+#### Scenario: A job of the module is running
+
+- **WHEN** the owner purges `notes` while a `notes` job runs for A
+- **THEN** the job is asked to stop, and `notes` data of A is deleted only after it has stopped
 
 ### Requirement: A module write does not outlive the module being turned off
 
@@ -152,22 +186,42 @@ A request's transaction that writes a module's rows SHALL commit only if the hou
 
 ### Requirement: A pending purge never deletes data created after re-enabling
 
-While a purge of a module is queued or running for a household, the server SHALL refuse to turn that module on for the household. The purge job SHALL re-check, under the same lock that enabling takes, that the module is still off for the household; if it is on, the job SHALL delete nothing and emit no `dev.stube.core.module.purged` event.
+While a purge of a module is queued or running for a household, the server SHALL refuse to turn that module on for the household. The purge job SHALL re-check, under the same lock that enabling takes, that the household's choice is still off; if it is on, the job SHALL delete nothing and emit no `dev.stube.core.module.purged` event.
 
 #### Scenario: Turning the module on while a purge is pending
 
 - **WHEN** an `admin` of household A sends `{"enabled": true}` for `notes` while a purge of `notes` for A is queued or running
 - **THEN** the response is `409` with problem type `urn:stube:problem:conflict`, `notes` stays off for A, and the purge proceeds
 
-#### Scenario: Module turned on by the instance before the job runs
+#### Scenario: Module turned on for the household before the job runs
 
-- **WHEN** a purge of `notes` for household A was accepted while `notes` was off only because the instance disabled it, the operator re-enables `notes` on the instance, members of A create notes, and then the purge job runs
-- **THEN** the job finishes without deleting any row of `m_notes`, emits no `dev.stube.core.module.purged` event, and the new notes remain
+- **WHEN** a purge of `notes` for household A was accepted, the household's choice for `notes` is on again when the job runs, and the instance disables `notes` in the process that runs it
+- **THEN** the job finishes without deleting any row of `m_notes`, emits no `dev.stube.core.module.purged` event, and the notes remain
 
 #### Scenario: Turning the module on after the purge finished
 
 - **WHEN** the purge of `notes` for A has finished and the admin sends `{"enabled": true}`
 - **THEN** the response is `200` with `enabled: true` and `m_notes` holds no rows of A from before the purge
+
+#### Scenario: Purging or turning off again while a purge runs
+
+- **WHEN** the owner sends the purge request again, or `{"enabled": false}`, while a purge of `notes` for A is running
+- **THEN** the server answers without waiting for it: the purge request with `202` and the running purge's job, the `PUT` with `200` and `enabled: false` when the household's choice is already stored as off
+
+#### Scenario: Purging again while the purge is being cancelled
+
+- **WHEN** an admin cancelled the running purge of `notes` for A and the owner sends the purge request before it stopped
+- **THEN** the response is `409` with problem type `urn:stube:problem:conflict` without waiting, and turning `notes` on is still refused
+
+#### Scenario: Turning off stores the choice while a purge is pending
+
+- **WHEN** an admin of A, which made no choice for a module that is off by default, sends `{"enabled": false}` while its purge is pending
+- **THEN** the choice is stored as off, so a later default of on does not turn the module on
+
+#### Scenario: Purging again after the hook went out of reach
+
+- **WHEN** the instance disables a module with a purge hook after its purge was accepted and the owner sends the purge request again
+- **THEN** the response is `409` with problem type `urn:stube:problem:conflict`
 
 #### Scenario: Member denied while a purge is pending
 

@@ -1854,6 +1854,17 @@ class ModuleItem {
   };
 }
 
+/// The response of an accepted purge.
+class ModulePurgeAccepted {
+  const ModulePurgeAccepted({required this.job});
+
+  factory ModulePurgeAccepted.fromJson(Map<String, dynamic> json) =>
+      ModulePurgeAccepted(job: json['job'] as String);
+
+  final String job;
+  Map<String, dynamic> toJson() => {'job': job};
+}
+
 /// The body of `GET /household/modules`, described for the published document.
 ///
 /// It carries the `items` of the SDK's `Page<ModuleItem>`; the list is not paginated, so

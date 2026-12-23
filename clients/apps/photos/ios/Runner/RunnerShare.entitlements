@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>com.apple.developer.associated-domains</key>
+	<array>
+		<!-- applinks delivers the claimed callback path; webcredentials is
+		     what ASWebAuthenticationSession requires to hand an https callback
+		     back to this app (mobile-apps design D2). -->
+		<string>applinks:$(APP_LINK_DOMAIN)</string>
+		<string>webcredentials:$(APP_LINK_DOMAIN)</string>
+	</array>
+	<!-- The group the Share extension hands its copies and reads the snapshot in
+	     (photos-share-import D14). Only the `share` flavor's configurations name this
+	     file; the default ones keep Runner.entitlements. -->
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.dev.stube.photos</string>
+	</array>
+</dict>
+</plist>
