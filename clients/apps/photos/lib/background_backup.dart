@@ -67,7 +67,9 @@ final class HeadlessBackupParts {
   /// The system's background uploads (the platform's own when null).
   final NativeUploads? nativeUploads;
 
-  /// The system's schedule, asked for the next run at the start of each one; the real channel when null.
+  /// The platform's one-shot schedule (iOS: `BGTaskScheduler`), asked for the next run at the start
+  /// of each one. Null where the platform keeps its own schedule (Android), so nothing here is
+  /// specific to a platform: the iOS entry passes it.
   final BackgroundTasks? tasks;
 
   /// Opens the account's existing ledger.
@@ -139,8 +141,8 @@ Future<bool> _runScheduledBackup(
     // The system's requests are one-shot: this run asks for the next one before it starts (a wake of
     // an upload session is not a scheduled task and asks for nothing). No account: nothing to keep.
     // An account that could not be read now keeps the schedule as it is: it may come back.
-    final tasks = parts.tasks ?? BackgroundTasks();
-    if (kind != BackgroundTaskKind.uploadEvents) {
+    final tasks = parts.tasks;
+    if (tasks != null && kind != BackgroundTaskKind.uploadEvents) {
       if (session != null) {
         await keepScheduledFor(session, base, tasks);
       } else if (!chosen.tryAgain) {
