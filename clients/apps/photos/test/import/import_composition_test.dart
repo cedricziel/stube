@@ -539,6 +539,10 @@ void main() {
       expect(await composeFor(), isA<ImportComposition>());
     });
 
+    test('the_engine_can_check_the_library', () async {
+      expect((await composeFor()).engine.library, isNotNull);
+    });
+
     test('no_screen_or_route_constructs_it_yet', () {
       final owners = <String>[];
       for (final f in Directory('lib').listSync(recursive: true)) {

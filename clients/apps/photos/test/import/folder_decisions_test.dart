@@ -306,4 +306,51 @@ void main() {
       expect(b.engine.current('b1')!.phase, ImportPhase.done);
     },
   );
+
+  group('a hold of the folder that is not true any more', () {
+    // The share's one file also waits for storage the person has to free, so every open file
+    // waits for the person and a Resume would find no file to run.
+    Future<void> storageWait(Harness x) => x.rig.queue.database.customStatement(
+      "UPDATE import_item SET state = 'uploading', "
+      "reason = 'insufficient_storage:household'",
+    );
+
+    test(
+      'can_be_checked_again_with_resume_when_the_folder_is_private',
+      () async {
+        await heldShare(h);
+        await storageWait(h);
+        await h.crash();
+        final b = await boot(restartOf: h);
+        addTearDown(b.rig.dispose);
+        await b.engine.resumePending();
+        await b.engine.whenIdle();
+        b.rig.landingFiles.shares.clear();
+
+        expect(b.engine.canResume('b1'), isTrue);
+        await b.engine.resume('b1');
+        await b.engine.whenIdle();
+
+        final batch = (await b.rig.queue.batch('b1'))!;
+        expect(batch.state, isNot('held'));
+        expect(await source(b).folderHold('b1'), isNull);
+      },
+    );
+
+    test('stays_held_when_the_folder_is_still_shared', () async {
+      await heldShare(h);
+      await storageWait(h);
+      await h.crash();
+      final b = await boot(restartOf: h);
+      addTearDown(b.rig.dispose);
+      await b.engine.resumePending();
+      await b.engine.whenIdle();
+
+      await b.engine.resume('b1');
+      await b.engine.whenIdle();
+
+      expect((await b.rig.queue.batch('b1'))!.state, 'held');
+      expect((await source(b).folderHold('b1'))?.importAnyway, isTrue);
+    });
+  });
 }

@@ -6,6 +6,8 @@ import 'package:photos/import/foreground_import.dart';
 import 'package:photos/import/import_planner.dart';
 import 'package:photos/import/import_upload_state_store.dart';
 import 'package:photos/import/import_uploader.dart';
+import 'package:photos/import/library_adapters.dart'
+    show importRequestHashLimit;
 import 'package:photos/import/share_eligibility.dart';
 import 'package:photos/import/share_intake.dart';
 import 'package:photos/import/staged_files.dart';
@@ -103,6 +105,7 @@ final class Harness {
     Future<void> Function()? refreshConditions,
     Duration networkRetryEvery = const Duration(seconds: 5),
     Duration staleEvery = const Duration(hours: 1),
+    int? libraryCheckLimit,
     List<Duration>? libraryLooks,
   }) async {
     final h = Harness._(
@@ -165,6 +168,8 @@ final class Harness {
       refreshConditions: refreshConditions,
       networkRetryEvery: networkRetryEvery,
       staleEvery: staleEvery,
+      library: h.rig.plannerServer,
+      libraryCheckLimit: libraryCheckLimit ?? importRequestHashLimit,
       now: () => h.rig.clock,
       beforeCheck: beforeCheck,
       beforeRecover: beforeRecover,

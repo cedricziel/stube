@@ -7,6 +7,7 @@ import 'import_album_decision.dart';
 import 'import_composition.dart' show ImportSessionStamp;
 import 'import_folder_decision.dart';
 import 'import_item_words.dart';
+import 'import_library_check.dart';
 import 'import_progress_row.dart';
 import 'import_queue.dart';
 import 'import_queue_screen.dart';
@@ -293,7 +294,8 @@ final class _Rows
         ImportRowSource,
         ImportItemSource,
         ImportAlbumSource,
-        ImportFolderSource {
+        ImportFolderSource,
+        ImportLibrarySource {
   _Rows(this._source);
 
   final QueueImportSource _source;
@@ -367,6 +369,7 @@ final class _Rows
       ImportItemWords.whyNotRunning(current(batchId)),
       _engine?.current(batchId)?.phase == ImportPhase.paused,
       ImportItemWords.whyWaiting(current(batchId)),
+      _engine?.libraryNotFound(batchId) ?? const {},
     );
     await _check(batchId);
     return lines;
@@ -383,6 +386,15 @@ final class _Rows
   @override
   Future<bool> discardItem(String batchId, String itemId) async =>
       (await _admit(batchId)).discardItem(batchId, itemId);
+
+  // The library check goes through the same door: a listed batch of the live binding, and the
+  // engine that holds it; with no engine there is no check.
+  @override
+  bool canCheckLibrary(String batchId) => _live(batchId)?.library != null;
+
+  @override
+  Future<LibraryCheck> checkLibrary(String batchId) async =>
+      (await _admit(batchId)).checkLibrary(batchId);
 
   // The album decisions go through the same door: a listed batch of the live binding, the engine
   // that holds it, and nothing for any other id.

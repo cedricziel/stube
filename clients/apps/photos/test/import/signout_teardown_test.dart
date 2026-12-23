@@ -161,9 +161,14 @@ void main() {
     });
 
     test('all_the_aborts_together_stay_within_the_budget', () async {
+      // The budget is read from a clock the test moves, never from real time, so a loaded machine
+      // cannot change which aborts are tried: each hung abort uses what the test says it used.
+      var elapsed = Duration.zero;
       await open(
-        timeout: const Duration(milliseconds: 60),
-        budget: const Duration(milliseconds: 100),
+        timeout: const Duration(milliseconds: 20),
+        budget: const Duration(milliseconds: 30),
+        clock: () =>
+            () => elapsed,
       );
       await r.shareBatch('b1');
       await r.openUpload('i1', 'b1');
@@ -173,14 +178,18 @@ void main() {
       await r.addItem('i3', 'b1', 'uploading', n: 3);
       r.uploads.script.add(const Killed());
       await r.uploader.upload('i3');
-      r.aborts.after = (_) => Completer<void>().future;
+      var n = 0;
+      r.aborts.after = (_) {
+        // The first takes its whole 20 ms, the second the 10 ms that are left.
+        elapsed = Duration(milliseconds: ++n == 1 ? 20 : 30);
+        return Completer<void>().future;
+      };
 
       final report = await r.cancellation.signOut().timeout(
         const Duration(seconds: 3),
       );
 
-      // 60 ms for the first, the 40 ms that are left for the second; the
-      // third is not even tried.
+      // The third is not even tried: nothing is left of the budget.
       expect(r.aborts.paths, hasLength(2));
       expect(report.uploadsNotAborted, 3);
       expect(report.batchesCleared, 1);

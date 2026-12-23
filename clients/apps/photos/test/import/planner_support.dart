@@ -31,6 +31,12 @@ final class FakeServer implements LibraryLookup, BlobPresence {
   /// The lookup fails as a server that cannot be reached does.
   bool lookupDown = false;
 
+  /// When set, the lookup throws it (a rate limit, say).
+  Object? lookupError;
+
+  /// Runs at every lookup, before it answers (it may throw).
+  void Function()? onLookup;
+
   /// Answers 403 to the blob check.
   bool checkForbidden = false;
 
@@ -48,8 +54,10 @@ final class FakeServer implements LibraryLookup, BlobPresence {
   @override
   Future<Map<String, String>> lookup(List<String> blake3) async {
     lookups.add(List.of(blake3));
+    onLookup?.call();
     await lookupGate?.future;
     if (lookupDown) throw const RemoteFailure();
+    if (lookupError case final error?) throw error;
     if (lookupForbidden) throw const RemoteAccessDenied();
     return {for (final h in blake3) h: ?library[h]};
   }

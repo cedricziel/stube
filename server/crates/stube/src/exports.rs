@@ -105,7 +105,7 @@ impl Contexts {
             .insert(ctx.module_id(), ctx.clone());
     }
 
-    fn get(&self, module: &str) -> Option<ModuleCtx> {
+    pub(crate) fn get(&self, module: &str) -> Option<ModuleCtx> {
         self.0
             .read()
             .unwrap_or_else(PoisonError::into_inner)

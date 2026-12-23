@@ -539,6 +539,7 @@ async fn admin_mutate(
         .await
         .map_err(|error| Problem::internal(&error))?;
     let target = lock_admin_job(&mut tx, id, mutation).await?;
+    refuse_purge_retry(mutation, &target.kind)?;
     if matches!(mutation, Mutation::Retry)
         && (target.state == "dead" || target.state == "cancelled")
         && admin_retry_conflicts(&mut tx, id, &target).await?
@@ -762,6 +763,17 @@ enum Mutation {
     Cancel,
 }
 
+/// A purge deletes data, so it starts only from the owner's `DELETE …/data` (design
+/// D14): a retry would let whoever manages jobs run it again, possibly after the module
+/// was used again.
+fn refuse_purge_retry(mutation: Mutation, kind: &str) -> Result<(), Problem> {
+    if matches!(mutation, Mutation::Retry) && kind == crate::module_purge::PURGE_JOB {
+        return Err(Problem::core(CoreProblem::Conflict)
+            .with_detail("the household owner starts a module data purge again"));
+    }
+    Ok(())
+}
+
 async fn lock_and_load_mutation_job(
     tx: &mut stube_sdk::scope::HouseholdTx,
     id: Uuid,
@@ -829,6 +841,7 @@ async fn mutate(
     let mut tx = household_tx(ctx, principal).await?;
     require_manage(ctx, principal, &mut tx, true).await?;
     let (state, kind, dedup_key) = lock_and_load_mutation_job(&mut tx, id, mutation).await?;
+    refuse_purge_retry(mutation, &kind)?;
     if matches!(mutation, Mutation::Retry)
         && (state == "dead" || state == "cancelled")
         && let Some(dedup_key) = dedup_key
@@ -1222,7 +1235,7 @@ fn described(description: &str, name: &str) -> Response {
     response
 }
 
-fn problem_response(description: &str) -> Response {
+pub(crate) fn problem_response(description: &str) -> Response {
     let mut response = Response::new(description);
     response.content.insert(
         "application/problem+json".to_owned(),

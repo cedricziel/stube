@@ -49,9 +49,11 @@ abstract final class ImportItemWords {
     int sent = 0,
     String? notRunning,
     String? waiting,
+    bool notInLibrary = false,
   }) {
     switch (state) {
       case 'done':
+        if (notInLibrary) return _notInLibrary;
         return _done(
           reason,
           libraryHadIt: reason == 'in_library' || (!hasFile && hasAsset),
@@ -149,6 +151,14 @@ abstract final class ImportItemWords {
     'Needs you',
     detail: ImportReasons.of(reason)?.words ?? 'This file could not be added.',
     needsPerson: true,
+  );
+
+  /// What the library check says of a file it did not find (design A28). The lookup leaves out
+  /// trashed and hidden photos and one the server has not made yet, so this is not a claim that it
+  /// is gone.
+  static const _notInLibrary = ImportItemReading(
+    'Not found',
+    detail: 'Not found in your library. It may still be processing, or be hidden or in the trash.',
   );
 
   static ImportItemReading _done(
@@ -269,6 +279,7 @@ abstract interface class ImportItemSource {
 
 /// The lines of [batchId] read from [queue] (a select, nothing written), with the bytes [sent] the
 /// engine holds for each item by id and, for a share that does not go on, why ([notRunning]).
+/// [notInLibrary] names the items the person's library check did not find.
 Future<List<ImportItemLine>> readImportItemLines(
   ImportQueue queue,
   String batchId, [
@@ -276,6 +287,7 @@ Future<List<ImportItemLine>> readImportItemLines(
   String? notRunning,
   bool canAct = false,
   String? waiting,
+  Set<String> notInLibrary = const {},
 ]) async {
   final rows = await queue.items(batchId);
   return [
@@ -302,6 +314,7 @@ Future<List<ImportItemLine>> readImportItemLines(
           sent: sent[rows[i].id] ?? 0,
           notRunning: notRunning,
           waiting: waiting,
+          notInLibrary: notInLibrary.contains(rows[i].id),
         ),
       ),
   ];
