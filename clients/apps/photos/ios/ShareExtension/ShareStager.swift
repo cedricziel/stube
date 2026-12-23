@@ -71,6 +71,8 @@ struct ShareStager {
   /// The bytes held under a folder, leaving out what is under the second URL (this share's own copies).
   var inboxBytes: (URL, URL?) -> Int64 = ShareStager.systemInboxBytes
   var renamer: (URL, URL) throws -> Void = ShareStager.systemRename
+  /// Waits between two renewals of a lease that nothing else renews.
+  var leaseSleep: (TimeInterval) async -> Void = ShareStager.systemSleep
 
   var inbox: URL { group.appendingPathComponent(Self.inboxName) }
 
@@ -95,6 +97,14 @@ struct ShareStager {
       id: id, directory: directory, createdAt: now(),
       leftOut: LeftOut(notMedia: plan.notMedia, overCap: plan.overCap))
     renewLease(of: batch)
+    // An item still coming from iCloud makes no progress to renew the lease from.
+    let ticker = Task {
+      while !Task.isCancelled {
+        await self.leaseSleep(Self.leaseEvery)
+        if !Task.isCancelled { self.renewLease(of: batch) }
+      }
+    }
+    defer { ticker.cancel() }
     var total: Int64 = 0
     var lastLease = now()
     // Set by this task's own cancellation, which reaches the copy on the provider's thread.
@@ -228,6 +238,31 @@ struct ShareStager {
     try? FileManager.default.removeItem(at: batch.directory)
   }
 
+  /// Deletes pending batches nobody is copying any more: a killed extension leaves one behind. A batch
+  /// whose lease was renewed within [age] seconds is still being copied and is left alone.
+  func sweepStalePending(olderThan age: TimeInterval = 60) {
+    let pending = inbox.appendingPathComponent(Self.pendingName)
+    let batches =
+      (try? FileManager.default.contentsOfDirectory(
+        at: pending, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+    for directory in batches {
+      let alive = leaseTime(of: directory).map { now().timeIntervalSince($0) < age } ?? false
+      if !alive { try? FileManager.default.removeItem(at: directory) }
+    }
+  }
+
+  /// When the batch's lease was last renewed; the folder's own change time stands in for a lease
+  /// that is not there yet or cannot be read.
+  private func leaseTime(of directory: URL) -> Date? {
+    if let text = try? String(contentsOf: directory.appendingPathComponent("lease"), encoding: .utf8),
+      let milliseconds = Double(text.trimmingCharacters(in: .whitespacesAndNewlines))
+    {
+      return Date(timeIntervalSince1970: milliseconds / 1000)
+    }
+    return (try? directory.resourceValues(forKeys: [.contentModificationDateKey]))?
+      .contentModificationDate
+  }
+
   func renewLease(of batch: PendingBatch) {
     let milliseconds = Int64((now().timeIntervalSince1970 * 1000).rounded())
     try? Data(String(milliseconds).utf8).write(
@@ -248,6 +283,10 @@ struct ShareStager {
     try handle.synchronize()
     try handle.close()
     try renamer(temporary, final)
+  }
+
+  static func systemSleep(_ seconds: TimeInterval) async {
+    try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
   }
 
   static func systemExclude(_ folder: URL) throws {

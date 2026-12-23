@@ -321,6 +321,16 @@ bundle exec fastlane ios photos_unsigned
 bundle exec fastlane ios general_unsigned
 ```
 
+`photos_unsigned` builds the `share` flavor, which embeds the Share extension, and fails unless `PlugIns/ShareExtension.appex` is in the built app; its last line lists what it found. `general_unsigned` has no extension. Both run on a Mac only: there is no macOS CI job for them.
+
+### The iPhone Share extension: portal and profile steps
+
+These are the Apple Developer account owner's, and no lane makes them. Until they are done the signed lanes (default scheme `Runner`, no extension) are unchanged and the unsigned lane above is the only build of the extension.
+
+1. Register App ID `dev.stube.photos.share` and App Group `group.dev.stube.photos`; enable the group on `dev.stube.photos.share` and on `dev.stube.photos`.
+2. Add only the missing `match` profile for `dev.stube.photos.share` and refresh the app's; never `match nuke` (rule from `ios-fastlane-builds`).
+3. The signed Photos lane takes two bundle ids and its entitlement check covers `PlugIns/*.appex` (task 6.1); it is the change that makes a signed build carry the extension.
+
 ## Keep this current
 
 When a change adds an endpoint, a module, a storage backend or the MCP endpoint, add a check for it here. Every backing service gets a throwaway instance (or a database and role created for this run) on a free port, with a temporary data directory; never point at an existing database. To investigate a failure, run the script with `set -x` and keep `$work/server.log` by removing `rm -rf "$work"` from `cleanup`.

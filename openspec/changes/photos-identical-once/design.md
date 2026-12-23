@@ -94,7 +94,15 @@ Measured on PostgreSQL 19 in a throwaway container on a shared 12-CPU host, on a
 
 The grouping column includes fetching the rows again. So at 100 000 rows an uncached bucket list costs about 0.2 to 0.3 s more; a cache hit costs nothing more. Task 2.3 measures the shipped query.
 
-**Found while measuring, present today:** the condition that withholds a paired clip is quadratic. PostgreSQL drives it from the array of visible ids once per clip. With 30 % of photos paired, the current aggregate took 1.3 s at 13 000 asset rows and 11.6 s at 52 000. Libraries without stored pairs (`live_photos_pairing` off) are not affected. A join over the materialized visible set took about 1 s at 130 000 rows including grouping. Group 1 fixes this and must land before pairing is turned on.
+**Found while measuring, fixed by group 1:** the condition that withholds a paired clip was quadratic. On the real queries at 50 000 asset rows (38 500 items over 48 months, 30 % paired), forced row security, PostgreSQL 19, single runs on a shared host:
+
+|                            | Month list, before | after  | Open a month, before | after  |
+| -------------------------- | -----------------: | -----: | -------------------: | -----: |
+| Statistics current         |               76 s | 0.43 s |                2.9 s | 0.09 s |
+
+After the fix, stale statistics gave 0.58 s and 0.15 s, and a forced generic plan up to 1.5 s and 0.19 s.
+
+PostgreSQL ran the still lookup once per clip and chose a different pass each time: every visible id as an index condition, or, with stale statistics, every file of the folder. The fix tests visibility on the clip's `motion_of` and compares the folders in a form no index serves, so the still is found by its id. No join over a materialized set and no new index was needed. Libraries without stored pairs were not affected.
 
 ### 8. Existing libraries
 
