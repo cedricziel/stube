@@ -131,6 +131,44 @@ Album listings, counts and covers SHALL count a group once. Adding SHALL add eve
 - **WHEN** a member lists an album with `photos_list_album_assets`
 - **THEN** the items equal the REST response
 
+### Requirement: A remaining copy keeps flags and albums
+
+When a copy's file is trashed, deleted or given new content, its flags and album places SHALL be added to every live asset of the same space with the same content hash. An album place SHALL be added only where the album owner may add that asset. Nothing SHALL be removed from the leaving copy, and no account SHALL gain access to anything.
+
+#### Scenario: Replaced phone
+
+- **WHEN** a member favourited, archived and filed photos, the same files are then backed up into a second folder, and the first folder is trashed
+- **THEN** the remaining copies are favourite, archived and in the same albums
+
+#### Scenario: Restore makes no doubles
+
+- **WHEN** the first folder is restored
+- **THEN** every photo and every album item is listed once
+
+#### Scenario: Purge
+
+- **WHEN** the trashed files are deleted permanently
+- **THEN** the remaining copies keep their flags and albums
+
+#### Scenario: Denied
+
+- **WHEN** the album owner does not hold the remaining copy
+- **THEN** no album row is added for it and the owner cannot read it
+
+#### Scenario: Another space
+
+- **WHEN** the only identical copy is in another space
+- **THEN** nothing is carried to it
+
+### Requirement: Album viewers learn nothing more
+
+Holding every copy in an album SHALL NOT let anyone but the holder read a copy, or learn its file name or folder.
+
+#### Scenario: Another member
+
+- **WHEN** an owner adds a photo with two copies to an album
+- **THEN** a member who could read neither copy before answers 404 `urn:stube:problem:not-found` for both
+
 ### Requirement: Lookup and search follow the collapsed library
 
 `POST /assets/lookup` and `photos_lookup` SHALL answer the shown copy's id, and nothing when the caller has hidden any held copy. A search hit SHALL be left out only when an older copy the caller holds has the same searchable text.

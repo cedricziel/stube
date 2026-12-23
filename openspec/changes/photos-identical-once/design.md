@@ -50,7 +50,20 @@ One rule: **a change to a photo applies to every identical copy the caller holds
 - Description, date, place, rating: read from the shown copy. Copies can differ when only one folder has an XMP sidecar; each file keeps its own, and nothing is merged or overwritten. When editing ships (task 11.1), an edit applies to every held copy the caller may `edit`.
 - People and tags: none are stored yet. A filter over them matches a group when any copy matches, and returns the shown copy.
 
-Known limit: state written before a copy arrived is not copied onto it. If all the files that carry it are later deleted, the remaining copy shows without it.
+**A copy that leaves hands its flags and albums on.** Writes reach the copies that exist then, so a later backup carries none of them. Without a hand-over, replacing a phone and deleting the old folder would lose every favourite and unarchive every archived photo.
+
+The moment is when a copy is about to be lost: its file is trashed (alone or with a folder), deleted, or given new content. In that transaction, for each live asset in the same space with the same content hash:
+
+- the leaving copy's `favourite`, `archived` and `hidden` rows are OR-ed into that asset's rows, per account;
+- each album row of the leaving copy is added for that asset, only if the album owner passes the check an add by them would (today: holds it in their library; with sharing: `curate`).
+
+Why then, and not when the new copy arrives: it also covers libraries that have copies already, changes made after the arrival, and a hash that arrives late. It needs no backfill and writes only when something would be lost. Nothing is taken from the leaving copy, so restoring it finds its own rows, and grouping shows one item. A flag cleared while it was in the trash comes back with it.
+
+It matches the own content hash, not the pair key, so the order in which a folder trash reaches a still and its clip does not matter. It does not cover a copy that arrives after the old one was deleted, or a copy in another space.
+
+### Album viewers must learn nothing more
+
+Albums are owner-only today: a row writes no authorization tuple, so added copies are readable by nobody new. When sharing brings the `in_album` tuples (`photos` task 13.2b), they are written for the listed copy only, so a viewer cannot read another copy's file name.
 
 ### 6. Where it applies
 

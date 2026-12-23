@@ -12,6 +12,7 @@ Two devices that hold the same library, such as an iPhone and an iPad with iClou
 - A Live Photo collapses only when both its still and its clip are identical.
 - Favourite, archive and hidden apply to the photo: a change is written to every copy the caller holds, and the shown photo has a flag when any copy has it.
 - Albums show a photo once; adding and removing act on every copy the caller may add.
+- A copy that is trashed or deleted hands its flags and albums to the identical copies that remain.
 - Search and hash lookup follow the same rule.
 - Delete from Photos is not shipped yet. This change fixes the rule it must follow: it trashes every identical copy the person may delete, and says so first.
 
