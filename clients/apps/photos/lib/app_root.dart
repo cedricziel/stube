@@ -3141,11 +3141,27 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     }
   }
 
-  void _retireBackup() {
+  void _retireBackup() => unawaited(_retireBackupNow());
+
+  Future<void> _retireBackupNow() async {
     final old = _backup;
     _backup = null;
     _backupSession = null;
-    if (old != null) unawaited(old.close());
+    if (old == null) return;
+    try {
+      await old.close();
+    } on Object {
+      // Nothing more can be done for a run that did not close.
+    }
+  }
+
+  /// The last step of a sign-out: the account's run has really stopped (its ledger is closed, so
+  /// it can hand nothing more to the system), then whatever the system still holds for it goes. The
+  /// purge in the sign-out's own hook comes first; this one catches what a run between two items
+  /// made after it.
+  Future<void> _endNativeUploadsOf(AccountSession session) async {
+    if (identical(_backupSession, session)) await _retireBackupNow();
+    await _nativeCleanup?.signedOut(session.record);
   }
 
   Route<void>? _importsRoute;
@@ -3655,6 +3671,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     if (recoveryStatus != null) {
       _unbindDiscovery(session);
       _forgetShareSnapshot(session);
+      await _endNativeUploadsOf(session);
     }
     if (recoveryNotice != null && mounted && _isCurrent(turn)) {
       await _start(signOutNotice: recoveryNotice);

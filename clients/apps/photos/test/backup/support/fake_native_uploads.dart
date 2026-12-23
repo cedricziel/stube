@@ -33,6 +33,10 @@ final class FakeNativeUploads implements NativeUploads {
   final retained = <List<String>>[];
   var moves = 0;
 
+  /// The sessions the platform has made (policy codes) and not ended: [directory] and [submit]
+  /// make one, a purge ends them all.
+  final sessions = <String>{};
+
   /// [move] answers false: the chunk's file is gone.
   var moveRefuses = false;
 
@@ -117,6 +121,7 @@ final class FakeNativeUploads implements NativeUploads {
   ) async {
     _maybeFail('directory');
     directoryPolicies.add(policy);
+    sessions.add(policy.code);
     return directoryOverride ?? root.path;
   }
 
@@ -135,6 +140,7 @@ final class FakeNativeUploads implements NativeUploads {
   }) async {
     await beforeSubmit?.call();
     _maybeFail('submit');
+    sessions.add(policy.code);
     final held = _chunks.fold<int>(0, (sum, e) => sum + e.length);
     if ((_chunks.length >= maxChunks ||
             (maxBytes != null && held + length > maxBytes!)) &&
@@ -215,6 +221,7 @@ final class FakeNativeUploads implements NativeUploads {
   Future<void> purge(String accountKey) async {
     _maybeFail('purge');
     purged.add(accountKey);
+    sessions.clear();
     wipe();
   }
 

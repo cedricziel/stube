@@ -15,14 +15,16 @@ import 'support/fake_native_uploads.dart';
 
 /// [size] bytes whose value is the offset modulo 251, and a record of what was opened.
 final class _Source implements UploadSource {
-  _Source(this.size, {this.short = 0, this.broken = false});
+  _Source(this.size, {this.short = 0, this.broken = false, this.onRead});
 
   final int size;
   final int short;
   final bool broken;
+  final void Function()? onRead;
 
   @override
   Stream<List<int>> open(int offset, int length) async* {
+    onRead?.call();
     if (broken) throw const FileSystemException('gone');
     final end = offset + length - short;
     for (var at = offset; at < end; at += 65536) {
@@ -589,6 +591,49 @@ void main() {
     expect(kind, UploadFailureKind.signInRequired);
     expect(uploads.submitted, isEmpty);
     expect(files(), isEmpty);
+    expect(
+      uploads.directoryPolicies,
+      isEmpty,
+      reason: 'not even the folder of a session is made',
+    );
+    expect(uploads.sessions, isEmpty);
+  });
+
+  test(
+    'signing_out_while_the_chunk_is_being_written_hands_nothing_over',
+    () async {
+      final kind = await run(
+        request(source: _Source(1 << 30, onRead: () => token = '')),
+      );
+
+      expect(kind, UploadFailureKind.signInRequired);
+      expect(uploads.submitted, isEmpty);
+      expect(files(), isEmpty);
+    },
+  );
+
+  test('signing_out_between_the_folder_and_the_submit_leaves_no_session_no_chunk_and_no_file', () async {
+    // The sign-out removes the secret and purges the account while the run is inside submit.
+    uploads.beforeSubmit = () async {
+      token = '';
+      await uploads.purge('https://home.example.org|acct');
+    };
+
+    final kind = await run(request());
+
+    expect(kind, UploadFailureKind.signInRequired);
+    expect(uploads.chunks, isEmpty);
+    expect(files(), isEmpty);
+    expect(
+      uploads.sessions,
+      isEmpty,
+      reason: 'the late submit made one; it is ended',
+    );
+    expect(
+      uploads.purged,
+      hasLength(2),
+      reason: 'the handoff purged what it made',
+    );
   });
 
   test('a_source_that_changed_or_cannot_be_read_leaves_no_file', () async {

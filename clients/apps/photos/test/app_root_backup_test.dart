@@ -15,6 +15,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/backup/backup_ledger.dart';
 import 'package:photos/backup/first_run_launcher.dart';
+import 'package:photos/backup/native_uploads.dart';
 import 'package:photos/main.dart';
 import 'package:photos/photos_backup_composition.dart';
 import 'package:photos/photos_backup_page.dart';
@@ -24,6 +25,7 @@ import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_photos/stube_photos.dart';
 
+import 'backup/support/fake_native_uploads.dart';
 import 'support/app_fixture.dart';
 import 'support/identity_fixture.dart';
 
@@ -84,9 +86,13 @@ base class _SpyBackup extends PhotosBackup {
     super.stop();
   }
 
+  /// A close that waits for this, when set.
+  Completer<void>? closeGate;
+
   @override
-  Future<void> close() {
+  Future<void> close() async {
     closes++;
+    await closeGate?.future;
     return super.close();
   }
 }
@@ -166,6 +172,7 @@ void main() {
     BrowserAuthenticator? browser,
     bool realLibrary = false,
     PhotosBackup Function(AccountSession, bool Function())? backupBuilder,
+    NativeUploads? nativeUploads,
   }) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -186,6 +193,7 @@ void main() {
         // Production passes none: the app then opens ledgers itself, for real.
         openBackupLedger: production ? null : opens.open,
         backupBuilder: backupBuilder,
+        nativeUploads: nativeUploads,
       ),
     );
     await settle(
@@ -584,6 +592,57 @@ void main() {
         expect(made.last.scope.account, bea.record.accountId);
         expect(made.last.closes, 0);
         expect(made.first.closes, 1, reason: 'closed once, not again');
+      },
+    );
+
+    testWidgets(
+      'a_sign_out_purges_the_systems_uploads_only_after_the_accounts_run_has_stopped',
+      (tester) async {
+        await arrange(tester);
+        final chunks = Directory.systemTemp.createTempSync('native-signout');
+        addTearDown(() => chunks.deleteSync(recursive: true));
+        final uploads = FakeNativeUploads(chunks);
+        await start(
+          tester,
+          silentNetwork(),
+          backupBuilder: build,
+          nativeUploads: uploads,
+        );
+        await openBackup(tester);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        final gate = made.single.closeGate = Completer<void>();
+
+        await tester.tap(find.byTooltip('Account'));
+        await tester.pumpAndSettle();
+        await settleOrFail(
+          tester,
+          done: () =>
+              find.widgetWithText(TextButton, 'Sign out').evaluate().isNotEmpty,
+          what: 'the Sign out entry of the account menu',
+        );
+        await tester.tap(find.widgetWithText(TextButton, 'Sign out'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
+        await tester.pump();
+        await settleOrFail(
+          tester,
+          done: () => made.single.closes > 0,
+          what: 'the run of the signed-out account to be ended',
+        );
+
+        expect(made.single.closes, 1, reason: 'the run is being ended');
+        expect(
+          uploads.purged,
+          isEmpty,
+          reason: 'a run that is still ending could hand over one more chunk',
+        );
+
+        gate.complete();
+        await elapse(tester);
+
+        expect(uploads.purged, hasLength(1));
+        expect(uploads.purged.single, endsWith('|${alex.record.accountId}'));
       },
     );
 
