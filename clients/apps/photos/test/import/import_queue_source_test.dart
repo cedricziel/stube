@@ -15,6 +15,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/import/foreground_import.dart';
 import 'package:photos/import/import_composition.dart' show ImportSessionStamp;
+import 'package:photos/import/import_item_words.dart';
 import 'package:photos/import/import_progress_row.dart';
 import 'package:photos/import/import_queue.dart';
 import 'package:photos/import/import_queue_screen.dart';
@@ -659,6 +660,37 @@ void main() {
       await expectLater(s.rows.retryCleanup(id), throwsA(error));
     }
 
+    test('the files of a listed batch are read without a write; an id nobody '
+        'listed and an ended binding give nothing', () async {
+      final spy = Spy();
+      final h = await boot(spy: spy, name: 'items.db');
+      configure(h, [40, 41]);
+      h.server.loseResponse = (r) => r.method == 'PATCH';
+      await h.engine.submit(await h.stage());
+      await h.engine.whenIdle();
+      final flag = _Moved();
+      final source = sourceOf(
+        h,
+        current: () => stampOf(h, generation: flag.moved ? 2 : 1),
+      );
+      final seen = listen(source);
+      await until(() => seen.lists.isNotEmpty);
+      final rows = source.rows as ImportItemSource;
+      spy.writes = 0;
+
+      final lines = await rows.items('b1');
+
+      expect([for (final l in lines) l.position], [1, 2]);
+      expect(lines.every((l) => l.total == 2 && l.label.isNotEmpty), isTrue);
+      expect(spy.writes, 0, reason: 'viewing the files wrote nothing');
+      await expectLater(
+        rows.items('nobody'),
+        throwsA(isA<ImportUnknownBatch>()),
+      );
+      flag.moved = true;
+      await expectLater(rows.items('b1'), throwsA(isA<ImportAccountClosing>()));
+    }, timeout: _limit);
+
     test('an engine that runs on another queue is refused', () async {
       final a = await boot(name: 'a.db');
       final c = await boot(name: 'c.db');
@@ -1077,6 +1109,38 @@ void main() {
       expect(find.text('Paused. Not running right now.'), findsOneWidget);
       expect(cancel, findsNothing);
       expect(resume, findsNothing);
+    }, timeout: _limit);
+
+    testWidgets('show files lists the files of a batch over the real queue, '
+        'and reading them writes nothing', (tester) async {
+      final spy = Spy();
+      final h = (await tester.runAsync(() async {
+        final h = await boot(spy: spy);
+        configure(h, [40, 41]);
+        h.server.loseResponse = (r) => r.method == 'PATCH';
+        await h.engine.submit(await h.stage());
+        await h.engine.whenIdle();
+        return h;
+      }))!;
+      await show(tester, sourceOf(h));
+      spy.writes = 0;
+
+      expect(find.byKey(const ValueKey('import-items')), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('import-files')));
+      await tester.pump();
+      await frames(tester);
+
+      expect(find.byKey(const ValueKey('import-items')), findsOneWidget);
+      expect(find.textContaining('Photo '), findsNothing);
+      expect(
+        find.byWidgetPredicate(
+          (w) =>
+              w.key is ValueKey<String> &&
+              (w.key! as ValueKey<String>).value.startsWith('import-item-'),
+        ),
+        findsNWidgets(2),
+      );
+      expect(spy.writes, 0);
     }, timeout: _limit);
 
     testWidgets('a batch this process runs keeps Resume and Cancel', (

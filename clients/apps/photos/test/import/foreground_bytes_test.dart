@@ -91,6 +91,10 @@ void main() {
       final readings = second.events.where((p) => p.bytesTotal > 0).toList();
       expect(readings, isNotEmpty, reason: state);
       expect(readings.first.bytesDone, 40, reason: '$state: up from the start');
+      expect(second.engine.itemBytes('b1').values, [
+        40,
+      ], reason: '$state: the engine says the bytes of each item');
+      expect(second.engine.itemBytes('nobody'), isEmpty);
     }
   });
 }
