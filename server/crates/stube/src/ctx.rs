@@ -8,7 +8,7 @@ use serde_json::Value;
 use stube_authz::engine::Engine;
 use stube_blobs::ContentService;
 use stube_db::ModuleTxSource;
-use stube_db::household_modules::{HouseholdModulesStore, ModuleAvailability};
+use stube_db::household_modules::HouseholdModulesStore;
 use stube_db::instance_settings::InstanceSettingsStore;
 use stube_db::settings::SettingsStore;
 use stube_gateway::{AuthzEpoch, PgChanges, SealedCursors};
@@ -125,15 +125,9 @@ pub(crate) fn shared_services(
     let cursors: Arc<dyn Cursors> = Arc::new(SealedCursors::new(Arc::clone(&sealer)));
     let authz = authz.with_cursors(Arc::clone(&cursors));
     authz.register_metrics(&metrics);
-    let availability = registry
-        .manifests()
-        .into_iter()
-        .filter(|manifest| manifest.id != stube_sdk::CORE_ID)
-        .map(|manifest| ModuleAvailability {
-            id: manifest.id.to_owned(),
-            default_enabled: manifest.default_enabled,
-            instance_enabled: modules_config.is_enabled(manifest.id),
-        });
+    let availability = crate::household_modules::availability(registry.manifests(), |id| {
+        modules_config.is_enabled(id)
+    });
     let store = Arc::new(HouseholdModulesStore::new(db.clone(), availability));
     let household_modules: Arc<dyn HouseholdModules> = store.clone();
     let settings = Arc::new(SettingsStore::new(schemas.settings));
@@ -428,6 +422,7 @@ mod tests {
                 &stube_blobs::api::BlobsApiHandle::default(),
                 &crate::household_modules::ApiHandle::default(),
                 &crate::household_jobs::InstanceApiHandle::default(),
+                &crate::module_purge::ApiHandle::default(),
                 &crate::settings::ApiHandle::default(),
                 &crate::exports::ApiHandle::default(),
                 &stube_authz::http::ApiHandle::default(),

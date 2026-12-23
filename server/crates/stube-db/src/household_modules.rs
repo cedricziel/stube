@@ -30,8 +30,17 @@ pub struct ModuleAvailability {
 
 impl ModuleAvailability {
     /// The effective value given the household's choice, if any.
-    fn effective(&self, choice: Option<bool>) -> bool {
-        self.instance_enabled && choice.unwrap_or(self.default_enabled)
+    #[must_use]
+    pub fn effective(&self, choice: Option<bool>) -> bool {
+        self.instance_enabled && self.household_choice(choice)
+    }
+
+    /// The household's own value: its stored choice, else the manifest default.
+    /// What deletes data for good asks this, because a module off only on the
+    /// instance comes back with its data.
+    #[must_use]
+    pub fn household_choice(&self, choice: Option<bool>) -> bool {
+        choice.unwrap_or(self.default_enabled)
     }
 }
 
@@ -63,6 +72,17 @@ impl HouseholdModulesStore {
             modules: modules.into_iter().map(|m| (m.id.clone(), m)).collect(),
             cache: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// How the instance configures `module`.
+    ///
+    /// # Errors
+    ///
+    /// `not-found` for a module that is not compiled in.
+    pub fn availability(&self, module: &str) -> Result<&ModuleAvailability, Problem> {
+        self.modules
+            .get(module)
+            .ok_or_else(|| Problem::core(CoreProblem::NotFound))
     }
 
     /// Locks the household's choice for `module` for the rest of `tx`, so
@@ -107,10 +127,7 @@ impl HouseholdModulesStore {
         enabled: bool,
         updated_by: Option<AccountId>,
     ) -> Result<bool, Problem> {
-        let availability = self
-            .modules
-            .get(module)
-            .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+        let availability = self.availability(module)?;
         let previous = self.lock(tx, module).await?;
         sqlx::query(
             "INSERT INTO core.household_modules \

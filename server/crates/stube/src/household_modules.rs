@@ -16,7 +16,7 @@ use axum::extract::{Path, State};
 use axum::http::Method;
 use axum::routing::{get, put};
 use serde::{Deserialize, Serialize};
-use stube_db::household_modules::HouseholdModulesStore;
+use stube_db::household_modules::{HouseholdModulesStore, ModuleAvailability};
 use stube_sdk::authz::ObjectRef;
 use stube_sdk::events::{EventError, Events, NewEvent};
 use stube_sdk::household_modules::HouseholdModules as _;
@@ -40,6 +40,22 @@ pub const MODULE_DISABLED: &str = "dev.stube.core.module.disabled";
 
 /// The path of the module list.
 const PATH: &str = "/household/modules";
+
+/// The modules a household decides about, from the compiled-in `manifests`: every one but
+/// the core, which can be neither turned off nor purged.
+pub fn availability(
+    manifests: Vec<Manifest>,
+    instance_enabled: impl Fn(&str) -> bool,
+) -> impl Iterator<Item = ModuleAvailability> {
+    manifests
+        .into_iter()
+        .filter(|manifest| manifest.id != stube_sdk::CORE_ID)
+        .map(move |manifest| ModuleAvailability {
+            id: manifest.id.to_owned(),
+            default_enabled: manifest.default_enabled,
+            instance_enabled: instance_enabled(manifest.id),
+        })
+}
 
 /// One compiled-in, instance-enabled module as the household list shows it.
 #[derive(Debug, Clone)]
