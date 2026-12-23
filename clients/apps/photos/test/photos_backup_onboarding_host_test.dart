@@ -396,6 +396,10 @@ void main() {
     holdLink = Completer<void>();
     linkReached = Completer<void>();
     await show(tester, until: _submit);
+    await tester.tap(
+      find.byKey(const ValueKey('photos-backup-setup-from-today')),
+    );
+    await tester.pump();
     await submit(tester);
     await finish(tester);
 

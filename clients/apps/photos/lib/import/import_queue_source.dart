@@ -8,6 +8,7 @@ import 'import_composition.dart' show ImportSessionStamp;
 import 'import_folder_decision.dart';
 import 'import_item_words.dart';
 import 'import_library_check.dart';
+import 'import_mobile_data.dart';
 import 'import_progress_row.dart';
 import 'import_queue.dart';
 import 'import_queue_screen.dart';
@@ -295,7 +296,8 @@ final class _Rows
         ImportItemSource,
         ImportAlbumSource,
         ImportFolderSource,
-        ImportLibrarySource {
+        ImportLibrarySource,
+        ImportMobileDataSource {
   _Rows(this._source);
 
   final QueueImportSource _source;
@@ -386,6 +388,17 @@ final class _Rows
   @override
   Future<bool> discardItem(String batchId, String itemId) async =>
       (await _admit(batchId)).discardItem(batchId, itemId);
+
+  // Mobile data for one share goes through the same door: a listed batch of the live binding and
+  // the engine that holds it.
+  @override
+  bool canUseMobileData(String batchId) =>
+      _live(batchId)?.canUseMobileData(batchId) ?? false;
+
+  @override
+  Future<void> useMobileData(String batchId) async {
+    await (await _admit(batchId)).useMobileData(batchId);
+  }
 
   // The library check goes through the same door: a listed batch of the live binding, and the
   // engine that holds it; with no engine there is no check.

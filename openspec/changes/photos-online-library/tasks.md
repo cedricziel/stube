@@ -32,3 +32,9 @@ Requires: photos-online-library group 2
 - [x] 4.1 Document the Library, what the Photos app saves for offline use and that Hub saves nothing, account/access states, navigation, and retry behavior in `docs/photos-online-library.md`; include the command to reproduce captures and label all sample content as synthetic. Prove with `photos_library_guide_names_what_is_saved_and_synthetic_data` in `clients/apps/photos/test/photos_library_docs_test.dart`.
 - [x] 4.2 Add reproducible synthetic captures at 390dp and 320dp/short-height for the Library and its empty/error states; verify the 3-column and 2-column layouts, reachable navigation, no inactive affordances, no real household data, and no device permission prompt. Prove with `photos_library_capture_390dp_synthetic`, `photos_library_capture_320dp_short_height_synthetic`, and `photos_library_capture_states_synthetic` in `clients/apps/photos/test/photos_library_capture_test.dart`.
 - [ ] 4.3 Run `make check` and the project `verify` skill after the implementation groups land; both pass, and the final task group is reviewed as one cohesive change.
+
+## 5. Photos app: return to newer months (scope `app-photos`)
+
+Requires: photos-online-library group 2
+
+- [x] 5.1 Open the next newer month at its end by scrolling up past the top or with **Newer**, and limit pull to refresh to months where that gesture has no newer month to open. Prove with the `photos_library_screen_newer` tests `scrolling_up_past_the_top_opens_it_at_its_end`, `its_button_opens_it_at_its_end_and_loads_it_when_needed`, `a_pull_refreshes_only_in_the_newest_month`, and `it_leaves_a_failed_older_month_behind` in `clients/apps/photos/test/photos_library_screen_test.dart`.

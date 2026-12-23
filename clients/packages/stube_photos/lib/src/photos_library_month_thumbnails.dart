@@ -28,6 +28,7 @@ class PhotosLibraryMonthThumbnails extends StatefulWidget {
     this.onRemoved,
     this.onReauthenticate,
     this.onLoadOlder,
+    this.onLoadNewer,
     this.onSelect,
     this.selectedIds,
     this.onOpen,
@@ -76,6 +77,9 @@ class PhotosLibraryMonthThumbnails extends StatefulWidget {
   /// session state; this binding forwards the stable callback through loader
   /// notifications without wrapping it.
   final VoidCallback? onLoadOlder;
+
+  /// Asks the screen to open the next newer month; null in the newest one.
+  final VoidCallback? onLoadNewer;
 
   /// Starts selection from the month heading.
   final VoidCallback? onSelect;
@@ -261,6 +265,7 @@ class _PhotosLibraryMonthThumbnailsState
             ownerGeneration: ownerGeneration,
           ),
           onLoadOlder: widget.onLoadOlder,
+          onLoadNewer: widget.onLoadNewer,
           onSelect: widget.onSelect,
           selectedIds: widget.selectedIds,
           onOpen: widget.onOpen,

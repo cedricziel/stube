@@ -96,8 +96,16 @@ class PhotosLibraryPlace {
     required this.scrollIdentity,
   });
 
-  /// The photo's id.
-  final String id;
+  /// Creates a place at the end of [bucketKey], where someone who scrolled up
+  /// into the month continues.
+  const PhotosLibraryPlace.end({
+    required this.bucketKey,
+    required this.scrollIdentity,
+  }) : id = null,
+       rowOffset = 0;
+
+  /// The photo's id, or null for the end of the month.
+  final String? id;
 
   /// How far the top edge of the screen is below the top of the photo's row.
   final double rowOffset;

@@ -292,6 +292,7 @@ The grid SHALL support selecting assets by click in selection mode, by `Shift`-c
 
 - **WHEN** a member deletes three selected photos they own and confirms
 - **THEN** the three source files go to Files' trash and the tiles disappear
+- **AND** every identical copy the member may delete goes with them (decision 4 of change `photos-identical-once`)
 
 #### Scenario: Not allowed to delete
 

@@ -26,8 +26,11 @@ final class ContinueExistingFolder extends ExistingFolderChoice {
 /// Set this phone up as new: a device folder the app makes itself. A name that is already taken
 /// is never adopted by this (`folder-name-taken`).
 final class SetUpAsNew extends ExistingFolderChoice {
-  /// A new backup.
-  const SetUpAsNew();
+  /// A new backup, beside the folders called [takenNames].
+  const SetUpAsNew([this.takenNames = const []]);
+
+  /// The names of the earlier folders that were found.
+  final List<String> takenNames;
 }
 
 /// The onboarding choice between continuing an earlier device folder and a new backup
@@ -156,7 +159,15 @@ class _PhotosExistingFolderChoiceState
     );
     Widget asNew({bool primary = true}) {
       const key = ValueKey('photos-existing-folder-new');
-      void press() => _choose(const SetUpAsNew(), look);
+      void press() => _choose(
+        SetUpAsNew(switch (_result) {
+          DeviceFoldersFound(:final folders) => [
+            for (final folder in folders) folder.name,
+          ],
+          _ => const [],
+        }),
+        look,
+      );
       const label = Text('Set up this phone as new');
       return primary
           ? FilledButton(key: key, onPressed: press, child: label)

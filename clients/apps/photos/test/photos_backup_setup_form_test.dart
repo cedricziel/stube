@@ -4,10 +4,12 @@
 
 import 'dart:async';
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/account_scope.dart';
 import 'package:photos/backup/backup_policy.dart';
+import 'package:photos/backup/backup_registration.dart';
 import 'package:photos/backup/device_folder_name.dart';
 import 'package:photos/backup/device_name.dart';
 import 'package:photos/photos_backup_setup_form.dart';
@@ -60,8 +62,9 @@ void main() {
     bool counting = true,
     DateTime Function()? clock,
     String? fixedDeviceName,
-    VoidCallback? onBack,
+    ValueChanged<BackupSetupChoice>? onBack,
     BackupSetupChoice? initialChoice,
+    List<String> takenNames = const [],
   }) => MaterialApp(
     theme: StubeTheme.light(),
     home: Scaffold(
@@ -76,6 +79,7 @@ void main() {
         fixedDeviceName: fixedDeviceName,
         onBack: onBack,
         initialChoice: initialChoice,
+        takenNames: takenNames,
       ),
     ),
   );
@@ -87,10 +91,26 @@ void main() {
     addTearDown(tester.view.reset);
   }
 
-  Future<void> show(WidgetTester tester, {bool counting = true}) async {
+  Future<void> show(
+    WidgetTester tester, {
+    bool counting = true,
+    BackupSetupChoice? initialChoice,
+  }) async {
     tall(tester);
-    await tester.pumpWidget(form(counting: counting));
+    await tester.pumpWidget(
+      form(counting: counting, initialChoice: initialChoice),
+    );
   }
+
+  /// A form the person had already set to start today, so it asks once.
+  Future<void> showFromToday(WidgetTester tester) => show(
+    tester,
+    initialChoice: BackupSetupChoice(
+      deviceName: 'x',
+      policy: const BackupPolicy(),
+      since: _today,
+    ),
+  );
 
   group('defaults', () {
     testWidgets('start as the design says and submit exactly that', (
@@ -109,7 +129,33 @@ void main() {
       expect(choice.policy.pauseOnBatterySaver, isTrue);
       expect(choice.policy.onlyWhileCharging, isFalse);
       expect(choice.policy.includeVideos, isTrue);
-      expect(choice.since, _today, reason: 'from the setup date');
+      expect(choice.since, isNull, reason: 'everything');
+    });
+
+    testWidgets('offers everything first, selected, and counts it', (
+      tester,
+    ) async {
+      await show(tester);
+
+      final everything = find.text('All photos and videos');
+      expect(
+        tester.getTopLeft(everything).dy,
+        lessThan(tester.getTopLeft(find.textContaining('From today')).dy),
+      );
+      expect(caller.counts.single.since, isNull);
+      caller.countReplies.single.complete(115);
+      await tester.pump();
+      expect(find.text('115 items, all time'), findsOneWidget);
+    });
+
+    testWidgets('promises no videos when they are left out', (tester) async {
+      await show(tester);
+
+      await tester.tap(find.text('Include videos'));
+      await tester.pump();
+
+      expect(find.text('All photos'), findsOneWidget);
+      expect(find.text('All photos and videos'), findsNothing);
     });
 
     testWidgets('every policy choice reaches the submit', (tester) async {
@@ -316,16 +362,18 @@ void main() {
         tall(tester);
         await tester.pumpWidget(form(clock: () => instant));
         final day = localDay(instant);
-        caller.countReplies.single.complete(5);
+        await tester.tap(_fromToday);
+        await tester.pump();
+        caller.countReplies.last.complete(5);
         await tester.pump();
 
-        expect(caller.counts.single.since, day);
+        expect(caller.counts.last.since, day);
         expect(find.text('5 items from ${label(day)}'), findsOneWidget);
         expect(find.text('From today (${label(day)})'), findsOneWidget);
         await tester.tap(_submit);
         await tester.pump();
         expect(caller.submits.single.since, day);
-        expect(caller.submits.single.since, caller.counts.single.since);
+        expect(caller.submits.single.since, caller.counts.last.since);
       });
     }
 
@@ -337,10 +385,11 @@ void main() {
         form(clock: () => DateTime(2026, 12, 19, 23, 59, 59)),
       );
 
+      await tester.tap(_fromToday);
       await tester.tap(_submit);
       await tester.pump();
 
-      expect(caller.counts.single.since, DateTime(2026, 12, 19));
+      expect(caller.counts.last.since, DateTime(2026, 12, 19));
       expect(caller.submits.single.since, DateTime(2026, 12, 19));
       expect(find.text('From today (19 Dec 2026)'), findsOneWidget);
     });
@@ -349,7 +398,7 @@ void main() {
   group('counts', () {
     testWidgets('are asked for the scope, the date and the videos setting, '
         'and shown only once answered', (tester) async {
-      await show(tester);
+      await showFromToday(tester);
 
       expect(caller.counts.single.scope, _alex);
       expect(caller.counts.single.since, _today);
@@ -367,7 +416,7 @@ void main() {
     testWidgets('zero says there is nothing yet, not a made-up number', (
       tester,
     ) async {
-      await show(tester);
+      await showFromToday(tester);
 
       caller.countReplies.single.complete(0);
       await tester.pump();
@@ -392,7 +441,7 @@ void main() {
     testWidgets('a failed count says so and can be asked again', (
       tester,
     ) async {
-      await show(tester);
+      await showFromToday(tester);
 
       caller.countReplies.single.completeError(StateError('no'));
       await tester.pump();
@@ -413,7 +462,7 @@ void main() {
     testWidgets(
       'a reply to an earlier date is ignored after the date changed',
       (tester) async {
-        await show(tester);
+        await showFromToday(tester);
         await tester.tap(_allTime);
         await tester.pump();
         expect(caller.counts.last.since, isNull);
@@ -440,7 +489,7 @@ void main() {
     testWidgets('a late reply never fills a count that was asked after it', (
       tester,
     ) async {
-      await show(tester);
+      await showFromToday(tester);
       await tester.tap(_allTime);
       await tester.pump();
       await tester.tap(_fromToday);
@@ -458,7 +507,7 @@ void main() {
     testWidgets('turning videos off asks again and drops the old number', (
       tester,
     ) async {
-      await show(tester);
+      await showFromToday(tester);
       caller.countReplies.single.complete(312);
       await tester.pump();
 
@@ -474,7 +523,7 @@ void main() {
 
     testWidgets('an account switch starts over: a new scope, a new question, '
         'and the other account’s answer is ignored', (tester) async {
-      await show(tester);
+      await showFromToday(tester);
       await tester.enterText(_name, 'Alex’s phone');
       await tester.tap(find.text('Only while charging'));
       await tester.tap(_allTime);
@@ -483,7 +532,7 @@ void main() {
       await tester.pumpWidget(form(scope: _bea, deviceName: 'Tablet'));
 
       expect(caller.counts.last.scope, _bea);
-      expect(caller.counts.last.since, _today, reason: 'defaults again');
+      expect(caller.counts.last.since, isNull, reason: 'defaults again');
       expect(tester.widget<TextField>(_name).controller!.text, 'Tablet');
       expect(find.text('Counting…'), findsOneWidget);
       caller.countReplies[0].complete(1); // Alex, stale
@@ -492,7 +541,7 @@ void main() {
       expect(find.textContaining(RegExp(r'\d+ items')), findsNothing);
       caller.countReplies.last.complete(9);
       await tester.pump();
-      expect(find.text('9 items from 19 Dec 2026'), findsOneWidget);
+      expect(find.text('9 items, all time'), findsOneWidget);
       await tester.tap(_submit);
       await tester.pump();
       expect(caller.submits.single.policy.onlyWhileCharging, isFalse);
@@ -646,7 +695,7 @@ void main() {
     Future<void> showFixed(
       WidgetTester tester, {
       String name = "Anna's iPhone",
-      VoidCallback? onBack,
+      ValueChanged<BackupSetupChoice>? onBack,
     }) async {
       tall(tester);
       await tester.pumpWidget(form(fixedDeviceName: name, onBack: onBack));
@@ -698,7 +747,7 @@ void main() {
       tester,
     ) async {
       var backs = 0;
-      await showFixed(tester, onBack: () => backs++);
+      await showFixed(tester, onBack: (_) => backs++);
       final back = find.byKey(const ValueKey('photos-backup-setup-back'));
       await tester.tap(back);
       await tester.pump();
@@ -719,7 +768,7 @@ void main() {
 
     testWidgets('another folder starts the form over', (tester) async {
       await showFixed(tester, name: 'Pixel 6');
-      await tester.tap(_allTime);
+      await tester.tap(_fromToday);
       await tester.pump();
       await tester.pumpWidget(form(fixedDeviceName: 'Pixel 7'));
 
@@ -727,7 +776,7 @@ void main() {
       await tester.tap(_submit);
       await tester.pump();
       expect(caller.submits.single.deviceName, 'Pixel 7');
-      expect(caller.submits.single.since, _today, reason: 'defaults again');
+      expect(caller.submits.single.since, isNull, reason: 'defaults again');
     });
 
     testWidgets('an initial choice shows the policy and the exact start day', (
@@ -779,6 +828,125 @@ void main() {
       await tester.pump();
 
       expect(caller.submits.single.since, isNull);
+    });
+  });
+
+  group('what a phone shows first', () {
+    void phone(WidgetTester tester) {
+      tester.view.physicalSize = const Size(402, 874);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+    }
+
+    testWidgets('where_to_start_and_its_count_are_seen_without_scrolling', (
+      tester,
+    ) async {
+      phone(tester);
+      await tester.pumpWidget(form());
+      caller.countReplies.single.complete(8);
+      await tester.pumpAndSettle();
+
+      final count = find.text('8 items, all time');
+      expect(
+        tester.getBottomLeft(count).dy,
+        lessThan(tester.getTopLeft(_submit).dy),
+      );
+      expect(
+        tester.getTopLeft(find.text('Back up from')).dy,
+        lessThan(tester.getTopLeft(find.text('Network')).dy),
+      );
+    });
+
+    testWidgets('a_name_the_server_already_has_is_suggested_with_a_number', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        form(takenNames: const ['pixel 8', 'Pixel 8 2', 'Tablet']),
+      );
+
+      expect(tester.widget<TextField>(_name).controller!.text, 'Pixel 8 3');
+    });
+
+    testWidgets('a_taken_name_is_said_at_the_name_which_is_scrolled_to', (
+      tester,
+    ) async {
+      phone(tester);
+      await tester.pumpWidget(form(counting: false));
+      await tester.drag(find.text('Network'), const Offset(0, -900));
+      await tester.pumpAndSettle();
+      await tester.tap(_submit);
+      await tester.pump();
+
+      caller.submitReplies.single.completeError(
+        const BackupRegistrationFailure(
+          BackupRegistrationProblem.folderNameTaken,
+          reason: 'folder-name-taken',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final said = find.text(
+        'A folder “Pixel 8” is already on your server. Choose another name.',
+      );
+      expect(said.hitTestable(), findsOneWidget);
+      expect(find.textContaining('could not be set up'), findsNothing);
+
+      await tester.enterText(_name, 'Pixel 9');
+      await tester.pump();
+      expect(said, findsNothing);
+    });
+
+    for (final scale in [1.0, 3.0]) {
+      testWidgets(
+        'what_to_do_about_a_name_is_not_cut_off_at_text_scale_$scale',
+        (tester) async {
+          phone(tester);
+          tester.platformDispatcher.textScaleFactorTestValue = scale;
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+          await tester.pumpWidget(form(counting: false));
+          for (final (name, said) in [
+            ('a/b', deviceFolderNameProblem('a/b')!),
+            ('iOS device', 'already on your server. Choose another name.'),
+          ]) {
+            await tester.ensureVisible(_name);
+            await tester.enterText(_name, name);
+            await tester.pump();
+            if (name == 'iOS device') {
+              await tester.ensureVisible(_submit);
+              await tester.tap(_submit);
+              await tester.pump();
+              caller.submitReplies.single.completeError(
+                const BackupRegistrationFailure(
+                  BackupRegistrationProblem.folderNameTaken,
+                ),
+              );
+              await tester.pumpAndSettle();
+            }
+            final laidOut = tester.renderObject<RenderParagraph>(
+              find.descendant(
+                of: find.textContaining(said),
+                matching: find.byType(RichText),
+              ),
+            );
+            expect(laidOut.didExceedMaxLines, isFalse, reason: name);
+          }
+        },
+      );
+    }
+
+    testWidgets('any_other_failure_is_scrolled_into_sight', (tester) async {
+      phone(tester);
+      await tester.pumpWidget(form(counting: false));
+      await tester.tap(_submit);
+      await tester.pump();
+
+      caller.submitReplies.single.completeError(StateError('boom'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining('could not be set up').hitTestable(),
+        findsOneWidget,
+      );
     });
   });
 }
