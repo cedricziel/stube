@@ -26,6 +26,14 @@
          no Wi-Fi details). Without it the app reads the network as unknown, which the
          policy takes as no network: nothing is sent. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <!-- Backup only (mobile-apps D7): a run the person started goes on after they leave
+         the app, in a foreground service of type dataSync with a notification, and keeps the
+         processor awake while it does. POST_NOTIFICATIONS (Android 13+) is asked when the
+         first run starts; a refusal stops nothing. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <!-- Nothing of this app is backed up: the refresh token lives in
          Keystore-backed storage whose key never leaves the device (design D3).
          allowBackup is off, which on Android 11 and older already disables both
@@ -68,6 +76,10 @@
                 android:name="flutter_deeplinking_enabled"
                 android:value="true"/>
         </activity>
+        <service
+            android:name=".BackupRunService"
+            android:foregroundServiceType="dataSync"
+            android:exported="false"/>
         <!-- The share target (photos-share-import design D8, tasks 4.1 and 4.2):
              pictures and videos only, one filter for each of SEND and
              SEND_MULTIPLE, DEFAULT only (never BROWSABLE) and no permission. The
