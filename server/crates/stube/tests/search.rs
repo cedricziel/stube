@@ -108,6 +108,66 @@ mod http {
 
         #[cfg(feature = "files")]
         #[tokio::test(flavor = "multi_thread")]
+        async fn a_share_and_its_revocation_reach_the_outbox() {
+            let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+            let token = f.token(
+                "user",
+                "core:read core:write files:read files:write",
+                "/api",
+                f.home,
+            );
+            let spaces = f.rest(&token, "GET", "/api/files/v1/spaces", None);
+            assert_eq!(spaces.status, 200, "{}", spaces.text);
+            let root = spaces.body["items"][0]["root"].as_str().unwrap().to_owned();
+            let share = serde_json::json!({
+                "object": root,
+                "subject": format!("stube:core:household:{}", f.home.uuid()),
+                "audience": "members",
+                "role": "viewer",
+            });
+
+            let made = f.rest_with_idempotency(
+                &token,
+                "POST",
+                "/api/v1/shares",
+                Some(share),
+                "share-outbox",
+            );
+            assert_eq!(made.status, 201, "{}", made.text);
+            let id = made.body["id"].as_str().unwrap().to_owned();
+            let revoked = f.rest_with_idempotency(
+                &token,
+                "DELETE",
+                &format!("/api/v1/shares/{id}"),
+                None,
+                "revoke-outbox",
+            );
+            assert_eq!(revoked.status, 204, "{}", revoked.text);
+
+            let mut tx = f.db().instance_tx().await.unwrap();
+            let events: Vec<(String, String, Value)> = sqlx::query_as(
+                "SELECT type, subject, envelope->'data' FROM core.events \
+                 WHERE type LIKE 'dev.stube.core.share.%' ORDER BY type",
+            )
+            .fetch_all(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            let types: Vec<&str> = events.iter().map(|event| event.0.as_str()).collect();
+            assert_eq!(
+                types,
+                [
+                    "dev.stube.core.share.created",
+                    "dev.stube.core.share.deleted"
+                ]
+            );
+            assert!(events.iter().all(|event| event.1 == id), "{events:?}");
+            assert_eq!(events[0].2["object"], root.as_str());
+            f.stop().await;
+        }
+
+        #[cfg(feature = "files")]
+        #[tokio::test(flavor = "multi_thread")]
         async fn invisible_file_never_appears_in_search() {
             let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
             let token = f.token(
