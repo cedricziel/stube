@@ -144,11 +144,23 @@ class Phone {
   File get accountsSelectionFile => File('${accounts.path}/selection.json');
 
   /// Files under the app folder with their contents, to see what an app start wrote.
-  Map<String, String> files() => {
-    if (root.existsSync())
-      for (final e in root.listSync(recursive: true))
-        if (e is File) e.path.substring(root.path.length): e.readAsStringSync(),
-  };
+  ///
+  /// The app may still be saving: a `.part` file listed here can be renamed before it is read.
+  /// The folder is then listed again, so the result never lacks the file it was renamed to.
+  Map<String, String> files() {
+    for (var triesLeft = 20; ; triesLeft--) {
+      try {
+        return {
+          if (root.existsSync())
+            for (final e in root.listSync(recursive: true))
+              if (e is File)
+                e.path.substring(root.path.length): e.readAsStringSync(),
+        };
+      } on PathNotFoundException {
+        if (triesLeft == 0) rethrow;
+      }
+    }
+  }
 
   Future<void> dispose() => support.delete(recursive: true);
 
