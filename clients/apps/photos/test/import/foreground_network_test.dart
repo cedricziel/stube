@@ -327,4 +327,94 @@ void main() {
       expect(h.events.last.phase, ImportPhase.paused);
     });
   });
+
+  // The reading says it, so a screen never has to guess from the reason's name which pauses end
+  // without the person (the tray and the row show "Paused", or that the person is needed).
+  group('the reading says whether the run goes on by itself', () {
+    SendConditions wifi() => at(NetworkLink.wifi);
+    bool creation(Seen r) => r.method == 'POST' && r.path == '/api/v1/uploads';
+
+    Future<void> shareAndPause() async {
+      await h.engine.submit(await h.stage());
+      await h.engine.whenIdle();
+      expect(h.events.last.phase, ImportPhase.paused);
+    }
+
+    test('an_upload_that_loses_the_network_mid_file_waits_by_itself', () async {
+      await open();
+      h.rig.now = wifi();
+      h.server.loseResponse = creation;
+
+      await shareAndPause();
+
+      expect(h.events.last.pausedFor, 'network');
+      expect(h.events.last.goesOnByItself, isTrue);
+    });
+
+    test('no_connection_waits_by_itself', () async {
+      await open();
+      h.rig.now = at(NetworkLink.none);
+
+      await shareAndPause();
+
+      expect(h.events.last.pausedFor, 'offline');
+      expect(h.events.last.goesOnByItself, isTrue);
+    });
+
+    test(
+      'a_folder_the_server_could_not_be_asked_about_waits_by_itself',
+      () async {
+        await open();
+        h.rig.now = wifi();
+        h.rig.landingFiles.linksFail.add('stube:files:folder:0');
+
+        await shareAndPause();
+
+        expect(h.events.last.pausedFor, 'folder_unknown');
+        expect(h.events.last.goesOnByItself, isTrue);
+      },
+    );
+
+    test('a_refusal_waits_for_the_person', () async {
+      await open();
+      h.rig.now = wifi();
+      h.server.failWith = (r) => creation(r) ? 403 : null;
+
+      await shareAndPause();
+
+      expect(h.events.last.pausedFor, 'access');
+      expect(h.events.last.goesOnByItself, isFalse);
+    });
+
+    test('another_household_and_a_shared_folder_wait_for_the_person', () async {
+      await open();
+      h.rig.now = SendConditions(
+        network: const NetworkState(link: NetworkLink.wifi),
+        session: ada,
+        household: 'h2',
+      );
+      await shareAndPause();
+      expect(h.events.last.pausedFor, 'household_mismatch');
+      expect(h.events.last.goesOnByItself, isFalse);
+      await h.dispose();
+
+      await open();
+      h.rig.now = wifi();
+      h.rig.landingFiles.shares['stube:files:folder:0'] = 1;
+      await shareAndPause();
+      expect(h.events.last.pausedFor, 'folder_shared');
+      expect(h.events.last.goesOnByItself, isFalse);
+    });
+
+    test('a_reading_that_is_not_paused_never_says_it', () async {
+      await open();
+      h.rig.now = wifi();
+
+      await h.engine.submit(await h.stage());
+      await h.engine.whenIdle();
+
+      expect(h.events.last.phase, ImportPhase.done);
+      expect(h.events.every((p) => !p.goesOnByItself), isTrue);
+    });
+  });
 }

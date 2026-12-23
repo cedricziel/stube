@@ -55,6 +55,7 @@ final class ImportProgress {
     this.bytesDone = 0,
     this.bytesTotal = 0,
     this.pausedFor,
+    this.goesOnByItself = false,
   });
 
   /// The batch the row is for.
@@ -86,6 +87,12 @@ final class ImportProgress {
   /// The engine's own reason when [phase] is [ImportPhase.paused] (an item's
   /// hold or wait reason, or a send block of the queue such as `offline`).
   final String? pausedFor;
+
+  /// Whether a paused run goes on without the person: the engine resumes it itself when the
+  /// network allows it, a wait it parked an item with is over, or a server it could not ask
+  /// answers. False when nothing waits for it but the person (a refusal, another account, a
+  /// shared folder, no room), and always false unless [phase] is [ImportPhase.paused].
+  final bool goesOnByItself;
 }
 
 /// How [ForegroundImport.submit] ended.
@@ -124,6 +131,7 @@ class _Run {
   int settled;
   int leftOut;
   String? pausedFor;
+  bool goesOn = false;
 
   // What of each item's bytes is up, by item id: whole once it is uploaded or settled, the
   // server's confirmed offset while its upload runs. Only ever raised.
@@ -278,6 +286,11 @@ final class ForegroundImport {
     return run == null ? null : _reading(run);
   }
 
+  /// The reading of every share this engine has taken, ended ones included.
+  List<ImportProgress> readings() => [
+    for (final r in _runs.values) _reading(r),
+  ];
+
   ImportProgress _reading(_Run run) => ImportProgress(
     batchId: run.batchId,
     phase: run.phase,
@@ -287,17 +300,49 @@ final class ForegroundImport {
     bytesDone: run.sent.values.fold(0, (a, b) => a + b),
     bytesTotal: run.bytesTotal,
     pausedFor: run.phase == ImportPhase.paused ? run.pausedFor : null,
+    goesOnByItself: run.phase == ImportPhase.paused && run.goesOn,
   );
 
-  void _set(_Run run, ImportPhase phase, {String? pausedFor}) {
+  void _set(
+    _Run run,
+    ImportPhase phase, {
+    String? pausedFor,
+    bool goesOn = false,
+  }) {
     // A stop is final: a step that finishes late does not bring the row back.
     if (run.phase == ImportPhase.cancelled) return;
     run.phase = phase;
     run.pausedFor = pausedFor;
+    run.goesOn = goesOn;
     _events.add(_reading(run));
     if (phase == ImportPhase.paused) _pauses++;
     if (phase == ImportPhase.paused && !_disposed) {
       _networkWatch ??= Timer.periodic(networkRetryEvery, (_) => _watchWaits());
+    }
+  }
+
+  // Pauses [run] for [reason], with what the engine itself will do about it: the same questions
+  // the watch asks later, asked once here so the reading never has to be guessed from the reason's
+  // name.
+  Future<void> _pause(_Run run, String? reason) async {
+    final name = reason ?? 'waiting';
+    _set(
+      run,
+      ImportPhase.paused,
+      pausedFor: name,
+      goesOn: await _pauseGoesOn(run, name),
+    );
+  }
+
+  Future<bool> _pauseGoesOn(_Run run, String reason) async {
+    if (run.failed || _signedOut || _disposed || queue.isClosing) return false;
+    try {
+      if (_networkReasons.contains(reason)) return true;
+      final block = await queue.sendBlockFor(run.batchId);
+      if (_networkReasons.contains(block)) return true;
+      return block == null && await _expectedRetry(run) != null;
+    } on Object {
+      return false;
     }
   }
 
@@ -375,16 +420,17 @@ final class ForegroundImport {
     }
   }
 
-  // Whether the paused [run], which the queue lets send, goes on without the person: it is
-  // resumed when its time has come, and true says it is still to be looked at.
-  Future<bool> _goesOn(_Run run) async {
+  // What a paused [run], which the queue lets send, waits for when the person is not needed: null
+  // when nothing but the person ends it, else the earliest time an item's wait is over, and
+  // whether some item has work no wait explains.
+  Future<({bool unexplained, DateTime? due})?> _expectedRetry(_Run run) async {
     // A batch held for the person (a shared landing folder, a folder it may not read) is not
     // looked at: the queue's send block does not report a hold, so it is read here. Only the
     // hold of a server that could not be asked (`folder_unknown`) is a wait that ends by itself.
     final owner = await queue.batch(run.batchId);
-    if (owner == null) return false;
+    if (owner == null) return null;
     final unreachable = owner.state == 'held';
-    if (unreachable && owner.reason != 'folder_unknown') return false;
+    if (unreachable && owner.reason != 'folder_unknown') return null;
     DateTime? due;
     var unexplained = unreachable;
     for (final item in await queue.items(run.batchId)) {
@@ -402,7 +448,16 @@ final class ForegroundImport {
         if (due == null || when.isBefore(due)) due = when;
       }
     }
-    if (!unexplained && due == null) return false;
+    if (!unexplained && due == null) return null;
+    return (unexplained: unexplained, due: due);
+  }
+
+  // Whether the paused [run], which the queue lets send, goes on without the person: it is
+  // resumed when its time has come, and true says it is still to be looked at.
+  Future<bool> _goesOn(_Run run) async {
+    final expected = await _expectedRetry(run);
+    if (expected == null) return false;
+    final (:unexplained, :due) = expected;
     // A wait that is not over yet is waited out; one that is over, or none at all, is the watch's
     // to act on, however often it was resumed: the time of an item stays in the past while the
     // run stops before it (a held folder, a lookup that fails), so every resume that gets
@@ -611,18 +666,18 @@ final class ForegroundImport {
         } on ImportBatchCancelled {
           _set(run, ImportPhase.cancelled);
         } on ImportQueueException {
-          _set(run, ImportPhase.paused, pausedFor: 'unavailable');
+          await _pause(run, 'unavailable');
         } on Exception catch (e) {
           // One share failing must not orphan the ones behind it. The reason is
           // the engine's own word for the class of failure, never the error's
           // text, which can name a path.
           run.failed = e is! RemoteFailure;
-          _set(run, ImportPhase.paused, pausedFor: _classified(e));
+          await _pause(run, _classified(e));
         } on Error catch (e, st) {
           // A defect: the batch pauses so the rest go on, and the error is
           // reported to the zone, not swallowed.
           run.failed = true;
-          _set(run, ImportPhase.paused, pausedFor: 'internal');
+          await _pause(run, 'internal');
           Zone.current.handleUncaughtError(e, st);
         }
         _running = null;
@@ -672,6 +727,7 @@ final class ForegroundImport {
     // Only the album step is left (a restart found the files linked): no
     // landing folder, plan, upload or link is made again.
     if (albumAdder != null && !await _hasFileWork(id)) {
+      await _tally(run);
       _set(run, ImportPhase.sending);
       if (await _albums(run)) return _settle(run);
       return _finish(run);
@@ -680,7 +736,7 @@ final class ForegroundImport {
     _set(run, ImportPhase.preparing);
     final folder = await landing.prepare(id);
     if (!folder.isReady) {
-      return _set(run, ImportPhase.paused, pausedFor: folder.reason);
+      return _pause(run, folder.reason);
     }
     if (!await _live(run)) return _settle(run);
 
@@ -689,7 +745,7 @@ final class ForegroundImport {
     await _count(run);
     if (plan.cancelled || !await _live(run)) return _settle(run);
     if (plan.pausedFor != null) {
-      return _set(run, ImportPhase.paused, pausedFor: plan.pausedFor);
+      return _pause(run, plan.pausedFor);
     }
 
     _set(run, ImportPhase.sending);
@@ -830,7 +886,7 @@ final class ForegroundImport {
   Future<void> _settle(_Run run) async {
     if (!await _live(run)) return _set(run, ImportPhase.cancelled);
     final block = await queue.sendBlockFor(run.batchId);
-    _set(run, ImportPhase.paused, pausedFor: block ?? 'interrupted');
+    await _pause(run, block ?? 'interrupted');
   }
 
   // An upload is a run of requests inside one call. While it runs, a watch
@@ -888,7 +944,7 @@ final class ForegroundImport {
     }
     final reason =
         run.note ?? open.map((r) => r.reason).whereType<String>().firstOrNull;
-    _set(run, ImportPhase.paused, pausedFor: reason ?? 'waiting');
+    await _pause(run, reason);
   }
 
   /// The item states in which an item is finished.
@@ -904,6 +960,12 @@ final class ForegroundImport {
       (r.state == 'done' && r.assetId != null && r.fileId == null);
 
   Future<void> _count(_Run run) async {
+    await _tally(run);
+    if (run.phase != ImportPhase.cancelled) _events.add(_reading(run));
+  }
+
+  // Reads the counts and bytes of the batch into [run], without telling anyone.
+  Future<void> _tally(_Run run) async {
     final rows = await queue.items(run.batchId);
     run.total = rows.length;
     run.settled = max(
@@ -912,11 +974,18 @@ final class ForegroundImport {
     );
     run.leftOut = max(run.leftOut, rows.where(isLeftOut).length);
     run.bytesTotal = rows.fold(0, (a, r) => a + r.size);
-    for (final r in rows.where((r) => settledStates.contains(r.state))) {
+    for (final r in rows.where(_isUp)) {
       _raise(run, r.id, r.size);
     }
-    if (run.phase != ImportPhase.cancelled) _events.add(_reading(run));
   }
+
+  /// The item's bytes are all up: it is settled, or past the upload (waiting to be linked, for its
+  /// asset or for the album), or it already has its Files entry or library asset, held or not.
+  static bool _isUp(ImportItemRow r) =>
+      settledStates.contains(r.state) ||
+      const {'linking', 'waiting_asset', 'adding_to_album'}.contains(r.state) ||
+      r.fileId != null ||
+      r.assetId != null;
 
   void _raise(_Run run, String itemId, int bytes) {
     if (bytes > (run.sent[itemId] ?? 0)) run.sent[itemId] = bytes;
@@ -959,6 +1028,8 @@ final class ForegroundImport {
       try {
         await cancellation.deleteStaging(id);
         _cleanupOwed.remove(id);
+        // Whoever draws the debt (the progress row, the tray) hears that it is gone.
+        if (_runs[id] case final run?) _events.add(_reading(run));
       } on Exception {
         // Still owed; the next call tries again.
       }

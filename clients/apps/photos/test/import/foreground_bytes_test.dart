@@ -1,5 +1,9 @@
+import 'dart:io';
+
+import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photos/import/foreground_import.dart';
+import 'package:photos/import/share_eligibility.dart' show Adoption;
 
 import 'foreground_support.dart';
 import 'planner_support.dart' show blake3Of;
@@ -51,5 +55,42 @@ void main() {
       h.events.where((p) => p.phase == ImportPhase.sending && p.settled == 1),
       isNotEmpty,
     );
+  });
+
+  test('a_file_that_is_already_up_counts_whole_when_a_run_starts', () async {
+    // A restart finds an item whose bytes are up and whose link is not done: its bytes are in
+    // the total and in what is done from the first reading, whatever state after the upload it is
+    // in.
+    for (final state in ['linking', 'waiting_asset', 'adding_to_album']) {
+      final dir = Directory.systemTemp.createTempSync('stube-bytes-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/queue.db');
+      final first = await Harness.open(
+        executor: NativeDatabase(file),
+        watchEvery: const Duration(hours: 1),
+        albumStep: true,
+      );
+      first.bridge.items = 1;
+      first.bridge.declared[0] = 40;
+      final decision = await first.intake.confirm(await first.stage());
+      expect(decision.adoption, Adoption.adopted);
+      await first.crash();
+      final second = await Harness.open(
+        executor: NativeDatabase(file),
+        restartOf: first,
+        albumStep: true,
+      );
+      addTearDown(second.dispose);
+      await second.rig.queue.database.customStatement(
+        "UPDATE import_item SET state = '$state', blake3 = '${'ab' * 32}'",
+      );
+
+      await second.engine.resumePending();
+      await second.engine.whenIdle();
+
+      final readings = second.events.where((p) => p.bytesTotal > 0).toList();
+      expect(readings, isNotEmpty, reason: state);
+      expect(readings.first.bytesDone, 40, reason: '$state: up from the start');
+    }
   });
 }

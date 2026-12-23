@@ -3185,4 +3185,89 @@ void main() {
       },
     );
   });
+
+  group('progress at the front (photos-share-import 4.13)', () {
+    final tray = find.byKey(const ValueKey('import-tray-row'));
+
+    Future<void> goBack(WidgetTester tester) async {
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await elapse(tester);
+    }
+
+    testWidgets(
+      'after the person leaves the progress screen one row still shows the running share, opens Imports, and goes when the share is cancelled',
+      (tester) async {
+        await arrange(tester);
+        await start(tester, armed: setup());
+        await openSheet(tester, items: 1);
+        final release = wire.upload.holdForTheTest((s) => s.method == 'PATCH');
+        await addAndWait(tester);
+        await until(
+          tester,
+          () => wire.upload.held?.isCompleted ?? false,
+          'the upload to reach the server',
+        );
+
+        await goBack(tester);
+
+        expect(find.byType(ImportQueueScreen), findsNothing);
+        expect(tray, findsOneWidget, reason: 'the share is still going up');
+        expect(find.text('Uploading'), findsOneWidget);
+        expect(find.text('0 of 1 added'), findsOneWidget);
+
+        await tester.tap(tray);
+        await tester.pumpAndSettle();
+        await elapse(tester);
+        expect(find.byType(ImportQueueScreen), findsOneWidget);
+
+        await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+        await until(
+          tester,
+          () => wire.deletes >= 1,
+          'the abort to reach the server',
+        );
+        release();
+        await elapse(tester);
+        await goBack(tester);
+
+        expect(tray, findsNothing, reason: 'nothing is open any more');
+        expect(find.text('Uploading'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'a share that waits for the network says so and keeps its row',
+      (tester) async {
+        await arrange(tester);
+        await start(tester, armed: setup());
+        await openSheet(tester);
+        conditions = const DeviceConditions(
+          network: NetworkState(link: NetworkLink.none),
+        );
+        await addAndWait(tester);
+        await until(
+          tester,
+          () => find
+              .textContaining('Waiting for a connection')
+              .evaluate()
+              .isNotEmpty,
+          'the engine to pause',
+        );
+        await goBack(tester);
+
+        expect(tray, findsOneWidget);
+        expect(find.text('Paused'), findsOneWidget);
+        expect(find.text('Waiting for a connection.'), findsOneWidget);
+      },
+    );
+
+    testWidgets('nothing shows before a share was added', (tester) async {
+      await arrange(tester);
+      await start(tester, armed: setup());
+
+      expect(tray, findsNothing);
+    });
+  });
 }
