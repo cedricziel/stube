@@ -12,7 +12,7 @@
 
 mod lookup;
 
-pub(crate) use lookup::Bearer;
+pub(crate) use lookup::{Bearer, Lookup};
 
 use std::collections::{HashMap, VecDeque};
 use std::hash::Hash;
@@ -32,6 +32,7 @@ use stube_sdk::{AccountId, ClientId, CoreProblem, GlobalId, Principal, Problem, 
 use tokio::time::Instant;
 
 use crate::auth::bearer;
+use crate::auth::settled_bearer;
 use crate::errors::rejection;
 
 const RATELIMIT: HeaderName = HeaderName::from_static("ratelimit");
@@ -454,8 +455,7 @@ async fn limit_refused(
         };
     };
     let lookup = match unauthenticated.bearer(&*verifier, &token).await {
-        // The answer may take as long as a tool call, which must not keep others waiting.
-        Ok(Bearer::Check(lookup)) => lookup.without_turn(),
+        Ok(Bearer::Check(lookup)) => lookup,
         Ok(Bearer::Expired) => return next.run(request).await,
         Ok(Bearer::Forged) => {
             return match unauthenticated.take() {
@@ -465,13 +465,22 @@ async fn limit_refused(
         }
         Err(refused) => return refused,
     };
+    if lookup.is_charged() {
+        // Checked by itself: the answer may take as long as a tool call, and its status
+        // does not tell whether the token or the tool failed.
+        return match settled_bearer(verifier, token, lookup).await {
+            Some(Ok(_)) => next.run(request).await,
+            // The routes word the refusal.
+            Some(Err(problem)) if problem.status() == StatusCode::UNAUTHORIZED => {
+                next.run(request).await
+            }
+            Some(Err(problem)) => rejection(problem),
+            None => rejection(Problem::core(CoreProblem::Internal)),
+        };
+    }
     let response = next.run(request).await;
     if response.status() == StatusCode::UNAUTHORIZED {
         lookup.refused_bearer(&*verifier, &token).await;
-    } else if response.status().is_server_error() {
-        lookup.failed();
-    } else {
-        lookup.accepted();
     }
     response
 }
@@ -966,13 +975,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn expired_tokens_and_verifier_outages_cost_nothing() {
+    async fn expired_tokens_cost_nothing() {
         let app = web_app(&unauthenticated(1), &Arc::default());
         for _ in 0..5 {
             let (status, _, _) = get_items(&app, PEER, "expired").await;
             assert_eq!(status, StatusCode::UNAUTHORIZED);
-            let (status, _, _) = get_items(&app, PEER, "down").await;
-            assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
         }
         assert_eq!(status(&app, REST, None).await, StatusCode::OK);
         // The budget is spent: an expired token still learns that it must refresh.
@@ -1006,7 +1013,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn refused_credentials_never_lock_out_a_valid_one_beside_them() {
         for (path, valid, bad) in [
             (REST, VALID_COOKIE, BAD_COOKIE),
@@ -1057,7 +1064,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn an_accepted_credential_is_verified_every_time_and_loses_its_exemption() {
         let calls = Arc::new(AtomicUsize::new(0));
         let tokens = FakeVerifier::default()
@@ -1079,7 +1086,7 @@ mod tests {
 
     /// Whoever holds a revoked token that has not expired gets no more lookups with it than
     /// with any other bad credential, and nobody else's tokens suffer.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn revoked_signed_tokens_are_looked_up_within_the_budget_only() {
         let calls = Arc::new(AtomicUsize::new(0));
         let who = || member(Id::new(), HouseholdId::new(), "app");
@@ -1113,7 +1120,7 @@ mod tests {
         assert_eq!(elsewhere, StatusCode::OK);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_token_that_expires_while_exempt_costs_nothing() {
         let tokens = FakeVerifier::default()
             .accept("aging-token", member(Id::new(), HouseholdId::new(), "app"));
@@ -1175,7 +1182,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn lookups_that_time_out_or_are_given_up_stay_charged() {
+    async fn lookups_that_time_out_stay_charged_and_given_up_ones_keep_their_turn() {
         let calls = Arc::new(AtomicUsize::new(0));
         let tokens = FakeVerifier::default()
             .slow(Duration::from_secs(3600))
@@ -1186,12 +1193,197 @@ mod tests {
             get_items(&app, PEER, "pat-bad").await.0,
             StatusCode::INTERNAL_SERVER_ERROR
         );
+        let forged = get_items(&app, PEER, "forged").await.0;
+        assert_eq!(forged, StatusCode::TOO_MANY_REQUESTS, "it cost the budget");
         for _ in 0..100 {
             let given_up = get_items(&app, PEER, "pat-bad");
             let _ = tokio::time::timeout(Duration::from_millis(1), given_up).await;
         }
-        assert_eq!(calls.load(Ordering::SeqCst), 61);
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1 + lookup::LOOKUPS_IN_FLIGHT,
+            "checks run on, so hanging up makes no room for more"
+        );
+        tokio::time::sleep(Duration::from_secs(11)).await;
         assert_eq!(limits.0.slots.addresses(), 0);
+    }
+
+    /// Whoever hangs up early must not use up what other people's new tokens need.
+    #[tokio::test(start_paused = true)]
+    async fn a_valid_credential_costs_nothing_when_its_request_is_given_up() {
+        for token in ["good", "pat-good", "link"] {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let link = Principal::mint_link(
+                "stube:core:link:0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b10"
+                    .parse()
+                    .unwrap(),
+                HouseholdId::new(),
+                Jti::new("link"),
+                ["files:read"].into_iter().collect(),
+            );
+            let who = || member(Id::new(), HouseholdId::new(), "app");
+            let tokens = FakeVerifier::default()
+                .accept("good", who())
+                .accept("pat-good", who())
+                .accept("link", link)
+                .slow(Duration::from_millis(5))
+                .counting(Arc::clone(&calls));
+            let limits = unauthenticated(1);
+            let app = app(tokens, &limits);
+            for _ in 0..200 {
+                let given_up = get_items(&app, PEER, token);
+                let _ = tokio::time::timeout(Duration::from_millis(1), given_up).await;
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert!(calls.load(Ordering::SeqCst) >= 200, "{token}");
+            let forged = get_items(&app, PEER, "forged").await.0;
+            assert_eq!(forged, StatusCode::UNAUTHORIZED, "{token}: budget is whole");
+            assert_eq!(get_items(&app, PEER, token).await.0, StatusCode::OK);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn repeated_outages_count_for_credentials_not_accepted_lately() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let tokens = FakeVerifier::default()
+            .fail("down", Problem::core(CoreProblem::Internal))
+            .counting(Arc::clone(&calls));
+        let app = app(tokens, &unauthenticated(1));
+        for n in 0..100 {
+            let expected = if n < 61 {
+                StatusCode::INTERNAL_SERVER_ERROR
+            } else {
+                StatusCode::TOO_MANY_REQUESTS
+            };
+            let answer = get_items(&app, PEER, "down").await.0;
+            assert_eq!(answer, expected, "request {n}");
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 61);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_token_revoked_during_parallel_use_loses_its_exemption() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let tokens = FakeVerifier::default()
+            .accept("good", member(Id::new(), HouseholdId::new(), "app"))
+            .slow(Duration::from_millis(5))
+            .counting(Arc::clone(&calls));
+        let revoked = tokens.revoked();
+        let limits = unauthenticated(1);
+        let app = app(tokens, &limits);
+        assert!(at_once(&app, "good", 50).await.contains(&StatusCode::OK));
+        let used = {
+            let app = app.clone();
+            tokio::spawn(async move { at_once(&app, "good", 50).await })
+        };
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        revoked.lock().unwrap().insert("good".to_owned());
+        let refused = at_once(&app, "good", 50).await;
+        assert!(refused.iter().all(|a| *a == StatusCode::UNAUTHORIZED));
+        // These were verified before the token was revoked.
+        assert!(used.await.unwrap().iter().all(|a| *a == StatusCode::OK));
+
+        assert_eq!(limits.0.accepted.held(), 0);
+        calls.store(0, Ordering::SeqCst);
+        for _ in 0..20 {
+            at_once(&app, "good", 50).await;
+        }
+        assert!(calls.load(Ordering::SeqCst) <= 61);
+    }
+
+    #[tokio::test]
+    async fn share_link_tokens_are_not_remembered() {
+        let limits = unauthenticated(1);
+        let app = web_app(&limits, &Arc::default());
+        for _ in 0..100 {
+            assert_eq!(get_items(&app, PEER, "link").await.0, StatusCode::OK);
+        }
+        assert_eq!(limits.0.accepted.held(), 0);
+        assert_eq!(get_items(&app, PEER, "good").await.0, StatusCode::OK);
+        assert_eq!(limits.0.accepted.held(), 1);
+    }
+
+    /// Identity's own throttle did not look at the password.
+    #[tokio::test]
+    async fn a_throttled_app_password_is_429_and_keeps_its_exemption() {
+        struct Throttled(Principal, std::sync::atomic::AtomicBool);
+        impl stube_sdk::AppPasswordVerifier for Throttled {
+            fn verify<'a>(
+                &'a self,
+                _: &'a str,
+                _: &'a str,
+            ) -> stube_sdk::BoxFuture<'a, Result<Principal, Problem>> {
+                let throttled = self.1.swap(true, Ordering::SeqCst);
+                let answer = if throttled {
+                    let wait = HeaderValue::from_static("900");
+                    Err(Problem::core(CoreProblem::RateLimited).with_header(RETRY_AFTER, wait))
+                } else {
+                    Ok(self.0.clone())
+                };
+                Box::pin(std::future::ready(answer))
+            }
+        }
+        let limits = unauthenticated(1);
+        let who = member(Id::new(), HouseholdId::new(), "app");
+        let verifiers = Verifiers::builder()
+            .token(Arc::new(FakeVerifier::default()))
+            .app_password(Arc::new(Throttled(who, false.into())))
+            .build()
+            .unwrap();
+        let module = TestModule::new("files", |c| {
+            c.add(
+                ProtocolSpec::new("/dav/files/{*path}", get(|| async { "dav" }))
+                    .with_meta(RouteMeta::protocol()),
+            );
+        });
+        let app = RouteTable::build(&contributions(vec![module]).unwrap())
+            .unwrap()
+            .router(
+                &ctx,
+                &verifiers,
+                &crate::testing::binding(),
+                &limits,
+                &crate::testing::idempotency(),
+            );
+        assert_eq!(
+            status(&app, DAV, Some(VALID_PASSWORD)).await,
+            StatusCode::OK
+        );
+        for _ in 0..3 {
+            let (status, headers, _) =
+                send_from(app.clone(), PEER, "GET", DAV, &[VALID_PASSWORD]).await;
+            assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+            assert_eq!(headers[RETRY_AFTER], "900");
+        }
+        assert_eq!(limits.0.accepted.held(), 1);
+    }
+
+    /// A tool call may take long; calls beside it must not wait for its turn.
+    #[tokio::test(start_paused = true)]
+    async fn long_answers_of_self_authenticating_routes_hold_no_turn() {
+        let slow = get(|| async {
+            tokio::time::sleep(Duration::from_secs(25)).await;
+            "mcp"
+        });
+        let mut tokens = FakeVerifier::default();
+        for n in 0..40 {
+            let token = format!("agent-{n}");
+            tokens = tokens.accept(&token, member(Id::new(), HouseholdId::new(), "agent"));
+        }
+        let routes = Router::new().route("/mcp", slow);
+        let app = ip_limited(routes, unauthenticated(60), Arc::new(tokens));
+        let calls: Vec<_> = (0..40)
+            .map(|n| {
+                let app = app.clone();
+                let bearer = format!("Bearer agent-{n}");
+                tokio::spawn(
+                    async move { status(&app, "/mcp", Some(("authorization", &bearer))).await },
+                )
+            })
+            .collect();
+        for call in calls {
+            assert_eq!(call.await.unwrap(), StatusCode::OK);
+        }
     }
 
     #[tokio::test]
@@ -1249,7 +1441,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn no_lookup_is_made_once_both_budgets_are_spent() {
         let calls = Arc::new(AtomicUsize::new(0));
         let app = web_app(&unauthenticated(1), &calls);
@@ -1352,7 +1544,7 @@ mod tests {
         assert_eq!(refused, (0, 0));
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn self_authenticating_routes_share_the_unauthenticated_limit() {
         async fn guard(request: Request, next: Next) -> Response {
             match bearer(request.headers()).as_deref() {

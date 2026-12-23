@@ -232,6 +232,49 @@ async fn a_signature_tells_expired_and_signed_tokens_of_this_resource() {
     assert_eq!(check(Resource::Mcp).await, SignatureCheck::Forged);
 }
 
+/// While the keys cannot be read again, the old ones serve for one more minute.
+#[tokio::test]
+async fn old_signing_keys_serve_for_a_bounded_time_during_an_outage() {
+    let s = setup().await;
+    let verifier = s.fx.token_verifier(Resource::Api);
+    verifier.verify(&s.access_token).await.unwrap();
+    s.fx.db().pool().close().await;
+    s.fx.clock.advance(time::Duration::seconds(119));
+    assert_eq!(
+        verifier.check_signature(&s.access_token).await.unwrap(),
+        SignatureCheck::Signed
+    );
+    s.fx.clock.advance(time::Duration::seconds(1));
+    let error = verifier.check_signature(&s.access_token).await.unwrap_err();
+    assert_eq!(error.status(), StatusCode::INTERNAL_SERVER_ERROR);
+}
+
+#[tokio::test]
+async fn one_request_reads_the_signing_keys_while_others_use_the_old_ones() {
+    let s = setup().await;
+    let verifier = s.fx.token_verifier(Resource::Api);
+    verifier.verify(&s.access_token).await.unwrap();
+    s.fx.clock.advance(time::Duration::seconds(61));
+
+    let mut lock = s.fx.db().pool().begin().await.unwrap();
+    sqlx::query("LOCK TABLE core.signing_keys IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    let checks: Vec<_> = (0..20)
+        .map(|_| {
+            let (verifier, token) = (verifier.clone(), s.access_token.clone());
+            tokio::spawn(async move { verifier.check_signature(&token).await.unwrap() })
+        })
+        .collect();
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let done = checks.iter().filter(|check| check.is_finished()).count();
+    assert_eq!(done, 19, "only the one that reads the keys waits");
+    for check in checks {
+        assert_eq!(check.await.unwrap(), SignatureCheck::Signed);
+    }
+}
+
 #[tokio::test]
 async fn personal_access_tokens_cost_a_lookup_on_the_api_only() {
     let fx = Fixture::new().await;

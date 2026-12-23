@@ -1,7 +1,8 @@
 //! Checking credentials that cost a lookup or a password hash to refuse.
 //!
 //! A check is charged before it runs and refunded when the credential is accepted, so
-//! neither parallel requests nor requests the client gives up on get a free one. A
+//! parallel requests get no free one. It runs to its end when the client gives up, so
+//! that a valid credential gets its refund all the same. A
 //! credential that was accepted a short while ago is not charged, so refused ones from
 //! the same address cannot lock it out; it is still verified every time.
 //!
@@ -14,7 +15,7 @@ use std::time::Duration;
 
 use axum::response::Response;
 use sha2::{Digest as _, Sha256};
-use stube_sdk::{CoreProblem, Problem, SignatureCheck, TokenVerifier};
+use stube_sdk::{CoreProblem, Principal, Problem, SignatureCheck, TokenVerifier};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::Instant;
 
@@ -71,6 +72,11 @@ impl Accepted {
 
     fn forget(&self, credential: &Digest) {
         self.with(|held| held.tats.remove(credential));
+    }
+
+    #[cfg(test)]
+    pub(super) fn held(&self) -> usize {
+        self.with(|held| held.tats.len())
     }
 
     fn with<T>(&self, run: impl FnOnce(&mut Buckets<Digest>) -> T) -> T {
@@ -166,13 +172,14 @@ enum Budget {
 }
 
 /// Leave to check one credential. Dropping it unsettled, because the check timed out or
-/// the client went away, keeps the charge.
+/// failed on the server's side, keeps the charge: a flood would otherwise be free
+/// whenever it overloads the database.
 pub(crate) struct Lookup {
     unauthenticated: Unauthenticated,
     credential: Digest,
     /// `None` for a credential accepted lately.
     charged: Option<Budget>,
-    slot: Option<Slot>,
+    _slot: Option<Slot>,
 }
 
 /// What becomes of a bearer token before its lookup.
@@ -202,38 +209,35 @@ impl Lookup {
         }
     }
 
-    /// The credential is valid: it cost nothing, and its next checks need no budget.
-    pub(crate) fn accepted(self) {
-        self.unauthenticated
-            .limits
-            .0
-            .accepted
-            .remember(&self.credential);
-        self.failed();
+    /// Whether the credential was not accepted lately, so that its check counts.
+    pub(crate) fn is_charged(&self) -> bool {
+        self.charged.is_some()
     }
 
-    /// The check failed on the server's side, which costs the client nothing.
-    pub(crate) fn failed(self) {
+    /// The credential is valid and stands for `principal`: it cost nothing, and its next
+    /// checks need no budget. A share-link token is not remembered: anybody can redeem a
+    /// public link again and again, and would push other people's credentials out.
+    pub(crate) fn accepted(self, principal: &Principal) {
+        if principal.link_id().is_none() {
+            let accepted = &self.unauthenticated.limits.0.accepted;
+            accepted.remember(&self.credential);
+        }
+        self.refund();
+    }
+
+    fn refund(&self) {
         if let Some(budget) = self.charged {
             self.limiter(budget).refund(&self.unauthenticated.ip);
         }
     }
 
-    /// Lets the next credential of this address have its turn already.
-    pub(crate) fn without_turn(mut self) -> Self {
-        self.slot = None;
-        self
-    }
-
     /// `token`, which this lookup was for, is not valid (any more). One that expired since
     /// it was last accepted costs nothing.
     pub(crate) async fn refused_bearer(self, verifier: &dyn TokenVerifier, token: &str) {
-        if matches!(
-            verifier.check_signature(token).await,
-            Ok(SignatureCheck::Expired)
-        ) {
+        let checked = tokio::time::timeout(VERIFY_TIMEOUT, verifier.check_signature(token)).await;
+        if matches!(checked, Ok(Ok(SignatureCheck::Expired))) {
             self.forget();
-            self.failed();
+            self.refund();
         } else {
             self.refused();
         }
@@ -299,7 +303,7 @@ impl Unauthenticated {
             unauthenticated: self.clone(),
             credential,
             charged,
-            slot,
+            _slot: slot,
         }
     }
 
@@ -331,5 +335,26 @@ impl Unauthenticated {
             main.retry_after.min(reserve.retry_after),
             limits.ip_unauthenticated.items(&main),
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_least_recently_used_exemption_goes_first_at_capacity() {
+        let accepted = Accepted::new();
+        let credential = |n: usize| digest("bearer", &n.to_string());
+        for n in 0..MAX_ACCEPTED {
+            accepted.remember(&credential(n));
+        }
+        accepted.remember(&credential(0));
+        accepted.remember(&credential(MAX_ACCEPTED));
+        assert_eq!(accepted.held(), MAX_ACCEPTED);
+        assert!(!accepted.contains(&credential(1)));
+        for n in [0, 2, MAX_ACCEPTED] {
+            assert!(accepted.contains(&credential(n)), "{n}");
+        }
     }
 }

@@ -24,13 +24,14 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use http::header::{AUTHORIZATION, WWW_AUTHENTICATE};
 use http::request::Parts;
-use http::{HeaderMap, HeaderValue, Method};
+use http::{HeaderMap, HeaderValue, Method, StatusCode};
 use stube_sdk::{AppPasswordVerifier, AuthMethods, CoreProblem, Principal, Problem, TokenVerifier};
+use tracing::Instrument as _;
 
 use crate::cors::is_origin;
 use crate::csrf;
 use crate::errors::rejection;
-use crate::ratelimit::{Bearer, Unauthenticated};
+use crate::ratelimit::{Bearer, Lookup, Unauthenticated};
 use crate::table::RouteEntry;
 use crate::web_session::{WebSessionAuthenticator, session_cookie};
 
@@ -295,7 +296,7 @@ async fn principal(
 ) -> Result<Option<Principal>, Response> {
     let app_passwords = methods == AuthMethods::BearerOrAppPassword;
     let refuse = |error: &str| Err(challenge(app_passwords, Some(error)));
-    let (verified, lookup) = match credentials(&parts.headers) {
+    let (check, lookup) = match credentials(&parts.headers) {
         Credentials::None => {
             let cookie = (methods == AuthMethods::BearerOrWebSession)
                 .then(|| session_cookie(&parts.method, &parts.headers))
@@ -309,33 +310,29 @@ async fn principal(
                 };
             };
             let lookup = unauthenticated.lookup("cookie", cookie).await?;
-            let request = (&parts.method, parts.uri.path(), &parts.headers);
-            let verified = by_web_session(verifiers, request, cookie, route).await?;
-            (verified, Some(lookup))
+            let check = Check::Cookie {
+                cookie: cookie.to_owned(),
+                method: parts.method.clone(),
+                path: parts.uri.path().to_owned(),
+                headers: parts.headers.clone(),
+            };
+            (check, lookup)
         }
         Credentials::Bearer(token) => {
-            let tokens = &*verifiers.token;
-            let lookup = match unauthenticated.bearer(tokens, &token).await? {
-                Bearer::Check(lookup) => lookup,
+            match unauthenticated.bearer(&*verifiers.token, &token).await? {
+                Bearer::Check(lookup) => (Check::Bearer(token), lookup),
                 Bearer::Expired => return refuse("invalid_token"),
                 Bearer::Forged => {
                     unauthenticated.take()?;
                     return refuse("invalid_token");
                 }
-            };
-            let verified = within_limit(tokens.verify(&token), route).await;
-            if matches!(&verified, Some(Err(problem)) if !problem.status().is_server_error()) {
-                lookup.refused_bearer(tokens, &token).await;
-                return refuse("invalid_token");
             }
-            (verified, Some(lookup))
         }
         Credentials::Basic(user, password) if app_passwords => {
             // A user name has no colon, so the pair is unambiguous.
             let pair = format!("{user}:{password}");
             let lookup = unauthenticated.lookup("basic", &pair).await?;
-            let verifying = verifiers.app_password.verify(&user, &password);
-            (within_limit(verifying, route).await, Some(lookup))
+            (Check::Basic(user, password), lookup)
         }
         Credentials::Basic(..) => {
             unauthenticated.take()?;
@@ -346,30 +343,119 @@ async fn principal(
             return refuse("invalid_request");
         }
     };
-    match verified {
-        Some(Ok(principal)) => {
-            if let Some(lookup) = lookup {
-                lookup.accepted();
-            }
-            Ok(Some(principal))
-        }
-        // A failure of the verifier itself (its store is down) passes as it is; every
-        // other answer is a rejection of the credential.
-        Some(Err(problem)) if problem.status().is_server_error() => {
-            if let Some(lookup) = lookup {
-                lookup.failed();
-            }
-            Err(rejection(problem))
-        }
-        Some(Err(_)) => {
-            match lookup {
-                Some(lookup) => lookup.refused(),
-                None => unauthenticated.take()?,
-            }
-            refuse("invalid_token")
-        }
+    match settled(verifiers.clone(), check, lookup, route.map(str::to_owned)).await? {
+        Some(Ok(principal)) => Ok(Some(principal)),
+        // A failure of the verifier itself (its store is down) and a throttle of its own
+        // pass as they are; every other answer is a rejection of the credential.
+        Some(Err(problem)) if !refuses(&problem) => Err(rejection(problem)),
+        Some(Err(_)) => refuse("invalid_token"),
         None => Err(rejection(Problem::core(CoreProblem::Internal))),
     }
+}
+
+/// Whether `problem` tells that the credential is bad, rather than that it was not
+/// checked.
+fn refuses(problem: &Problem) -> bool {
+    !problem.status().is_server_error() && problem.status() != StatusCode::TOO_MANY_REQUESTS
+}
+
+/// A credential to check, owning all it takes to outlive the request.
+enum Check {
+    Cookie {
+        cookie: String,
+        method: Method,
+        path: String,
+        headers: HeaderMap,
+    },
+    Bearer(String),
+    Basic(String, String),
+}
+
+/// What the verifier says of a credential: `None` when it took too long, or an answer
+/// of its own for a web session that fails the CSRF check.
+type Verified = Result<Option<Result<Principal, Problem>>, Response>;
+
+/// Checks `check` and settles `lookup` by the outcome. A check that counts runs to its
+/// end even if the client goes away: a valid credential would otherwise stay charged,
+/// and whoever hangs up early could use up the budget of others.
+async fn settled(
+    verifiers: Verifiers,
+    check: Check,
+    lookup: Lookup,
+    route: Option<String>,
+) -> Verified {
+    let counts = lookup.is_charged();
+    let checking = async move {
+        let verified = match &check {
+            Check::Cookie {
+                cookie,
+                method,
+                path,
+                headers,
+            } => {
+                let request = (method, path.as_str(), headers);
+                by_web_session(&verifiers, request, cookie, route.as_deref()).await?
+            }
+            Check::Bearer(token) => {
+                within_limit(verifiers.token.verify(token), route.as_deref()).await
+            }
+            Check::Basic(user, password) => {
+                let verifying = verifiers.app_password.verify(user, password);
+                within_limit(verifying, route.as_deref()).await
+            }
+        };
+        let bearer = match &check {
+            Check::Bearer(token) => Some((&*verifiers.token, token.as_str())),
+            _ => None,
+        };
+        settle(lookup, verified.as_ref(), bearer).await;
+        Ok(verified)
+    };
+    if !counts {
+        return checking.await;
+    }
+    tokio::spawn(checking.in_current_span())
+        .await
+        .unwrap_or_else(|error| {
+            tracing::error!(%error, "a credential check did not finish");
+            Err(rejection(Problem::core(CoreProblem::Internal)))
+        })
+}
+
+/// Settles `lookup` by what its credential's verifier said; `bearer` is the token it was,
+/// if it was one, with its verifier.
+async fn settle(
+    lookup: Lookup,
+    verified: Option<&Result<Principal, Problem>>,
+    bearer: Option<(&dyn TokenVerifier, &str)>,
+) {
+    match (verified, bearer) {
+        (Some(Ok(principal)), _) => lookup.accepted(principal),
+        (Some(Err(problem)), Some((tokens, token))) if refuses(problem) => {
+            lookup.refused_bearer(tokens, token).await;
+        }
+        (Some(Err(problem)), None) if refuses(problem) => lookup.refused(),
+        // It was not checked to the end.
+        _ => drop(lookup),
+    }
+}
+
+/// [`settled`] for the bearer `token` of a route that authenticates it once more itself;
+/// what the check says of the token, `None` when it took too long.
+pub(crate) async fn settled_bearer(
+    tokens: Arc<dyn TokenVerifier>,
+    token: String,
+    lookup: Lookup,
+) -> Option<Result<Principal, Problem>> {
+    let checking = async move {
+        let verified = within_limit(tokens.verify(&token), None).await;
+        settle(lookup, verified.as_ref(), Some((&*tokens, &token))).await;
+        verified
+    };
+    tokio::spawn(checking.in_current_span())
+        .await
+        .ok()
+        .flatten()
 }
 
 /// The principal of the web session behind `cookie` on a `method` request to `path`
