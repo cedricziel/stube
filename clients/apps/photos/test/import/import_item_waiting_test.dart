@@ -6,7 +6,6 @@ import 'package:photos/import/foreground_import.dart';
 import 'package:photos/import/import_item_words.dart';
 import 'package:photos/import/import_queue.dart';
 
-import 'planner_support.dart';
 import 'support.dart';
 
 void main() {
