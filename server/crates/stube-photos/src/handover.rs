@@ -6,19 +6,22 @@
 //! adds, to live assets of the same space with the same content, and writes no
 //! authorization tuple.
 
-use std::collections::hash_map::Entry;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use stube_sdk::authz::ObjectRef;
+use stube_sdk::authz::{MAX_BATCH, ObjectRef};
 use stube_sdk::db::sqlx;
 use stube_sdk::events::NewEvent;
-use stube_sdk::{ChangeKind, HouseholdTx, ModuleCtx, Problem};
+use stube_sdk::{AccountId, ChangeKind, HouseholdTx, ModuleCtx, Problem};
 use uuid::Uuid;
 
 use crate::album_items::ALBUM_UPDATED;
 use crate::albums::{COLLECTION, asset_id, global_id};
 
-/// Gives the flags and album places of each of `leaving` to its twins.
+/// The most assets one album event names; small under test so that splitting is exercised.
+const EVENT_ASSETS: usize = if cfg!(test) { 2 } else { 1000 };
+
+/// Gives the flags and album places of each of `leaving` to its twins, for those who still
+/// hold the leaving copy: a copy unshared from them earlier hands them nothing.
 pub(crate) async fn hand_over(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
@@ -26,12 +29,15 @@ pub(crate) async fn hand_over(
 ) -> Result<(), Problem> {
     // The lateral join with `OFFSET 0` keeps the lookup by content hash whatever the
     // planner believes about the table.
-    let twins: Vec<(Uuid, Uuid)> = sqlx::query_as(
-        "SELECT l.id, twin.id FROM m_photos.assets l CROSS JOIN LATERAL ( \
-           SELECT t.id FROM m_photos.assets t \
-            WHERE t.household_id = l.household_id AND t.content_blake3 = l.content_blake3 \
-              AND t.space_id = l.space_id AND t.trashed_at IS NULL AND t.id <> l.id OFFSET 0) twin \
-         WHERE l.household_id = $1 AND l.id = ANY($2) ORDER BY twin.id, l.id",
+    let twins: Vec<Twin> = sqlx::query_as(
+        "SELECT l.id AS leaving, l.file_id AS file, l.content_blake3 AS content, twin.id AS target, \
+                twin.state = 'failed' AS failed \
+           FROM m_photos.assets l CROSS JOIN LATERAL ( \
+             SELECT t.id, t.state FROM m_photos.assets t \
+              WHERE t.household_id = l.household_id AND t.content_blake3 = l.content_blake3 \
+                AND t.space_id = l.space_id AND t.trashed_at IS NULL AND t.id <> ALL($2) \
+             OFFSET 0) twin \
+          WHERE l.household_id = $1 AND l.id = ANY($2)",
     )
     .bind(tx.household())
     .bind(leaving)
@@ -41,24 +47,122 @@ pub(crate) async fn hand_over(
     if twins.is_empty() {
         return Ok(());
     }
-    let (from, to): (Vec<Uuid>, Vec<Uuid>) = twins.into_iter().unzip();
-    flags(tx, &from, &to).await?;
-    places(ctx, tx, &from, &to).await
+    flags(ctx, tx, &twins).await?;
+    places(ctx, tx, leaving, &twins).await
 }
 
-/// ORs each account's flags on `from[n]` into its flags on `to[n]`.
-async fn flags(tx: &mut HouseholdTx, from: &[Uuid], to: &[Uuid]) -> Result<(), Problem> {
+/// A copy that stays, `target`, of one that leaves.
+#[derive(sqlx::FromRow)]
+struct Twin {
+    leaving: Uuid,
+    /// The leaving copy's file.
+    file: Uuid,
+    content: Vec<u8>,
+    target: Uuid,
+    failed: bool,
+}
+
+/// Assets or files to ask about, per account.
+type Asked = BTreeMap<Uuid, BTreeSet<Uuid>>;
+
+/// What is asked about an account's hold on the ids of an [`Asked`].
+#[derive(Clone, Copy)]
+enum Held {
+    /// The asset of a copy that stays is in its library.
+    Asset,
+    /// It could view the file of a copy that leaves. That is what held it in the library,
+    /// and unlike the asset's tuple it can still be read once the file is gone.
+    File,
+}
+
+/// The `(account, id)` pairs of `asked` that hold.
+async fn holding(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    asked: Asked,
+    what: Held,
+) -> Result<HashSet<(Uuid, Uuid)>, Problem> {
+    let authz = ctx.authz()?;
+    let type_name = match what {
+        Held::Asset => "photos/asset",
+        Held::File => "files/file",
+    };
+    let mut held = HashSet::new();
+    for (account, ids) in asked {
+        let who = AccountId::from_uuid(account).map_err(|error| Problem::internal(&error))?;
+        let ids: Vec<Uuid> = ids.into_iter().collect();
+        for chunk in ids.chunks(MAX_BATCH) {
+            let objects: Vec<ObjectRef> = chunk
+                .iter()
+                .map(|id| ObjectRef::new(type_name, *id))
+                .collect();
+            let answers = match what {
+                Held::Asset => authz.check_batch_as(tx, who, "library", &objects).await?,
+                Held::File => {
+                    authz
+                        .check_removed_batch_as(tx, who, "view", &objects)
+                        .await?
+                }
+            };
+            held.extend(
+                chunk
+                    .iter()
+                    .zip(answers)
+                    .filter(|(_, holds)| *holds)
+                    .map(|(id, _)| (account, *id)),
+            );
+        }
+    }
+    Ok(held)
+}
+
+/// ORs each account's flags on a leaving copy into its flags on the twins, where the
+/// account holds both.
+async fn flags(ctx: &ModuleCtx, tx: &mut HouseholdTx, twins: &[Twin]) -> Result<(), Problem> {
+    let of: HashMap<Uuid, Vec<Uuid>> = twins.iter().fold(HashMap::new(), |mut of, twin| {
+        of.entry(twin.leaving).or_default().push(twin.target);
+        of
+    });
+    let file_of: HashMap<Uuid, Uuid> = twins.iter().map(|t| (t.leaving, t.file)).collect();
+    let flagged: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT account_id, asset_id FROM m_photos.asset_account_state \
+          WHERE household_id = $1 AND asset_id = ANY($2) AND (favourite OR archived OR hidden)",
+    )
+    .bind(tx.household())
+    .bind(of.keys().copied().collect::<Vec<_>>())
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let (mut old, mut new) = (Asked::new(), Asked::new());
+    for (account, asset) in &flagged {
+        old.entry(*account).or_default().insert(file_of[asset]);
+        new.entry(*account).or_default().extend(&of[asset]);
+    }
+    let old = holding(ctx, tx, old, Held::File).await?;
+    let new = holding(ctx, tx, new, Held::Asset).await?;
+    let (mut accounts, mut from, mut to) = (Vec::new(), Vec::new(), Vec::new());
+    for (account, asset) in flagged {
+        if !old.contains(&(account, file_of[&asset])) {
+            continue;
+        }
+        for target in &of[&asset] {
+            if new.contains(&(account, *target)) {
+                accounts.push(account);
+                from.push(asset);
+                to.push(*target);
+            }
+        }
+    }
     sqlx::query(
         "INSERT INTO m_photos.asset_account_state AS s \
            (household_id, asset_id, account_id, favourite, archived, hidden) \
-         SELECT $1, twins.target, l.account_id, bool_or(l.favourite), bool_or(l.archived), \
+         SELECT $1, m.target, l.account_id, bool_or(l.favourite), bool_or(l.archived), \
                 bool_or(l.hidden) \
-           FROM unnest($2::uuid[], $3::uuid[]) AS twins(leaving, target) \
+           FROM unnest($2::uuid[], $3::uuid[], $4::uuid[]) AS m(account, leaving, target) \
            JOIN m_photos.asset_account_state l \
-             ON l.household_id = $1 AND l.asset_id = twins.leaving \
-          WHERE l.favourite OR l.archived OR l.hidden \
-          GROUP BY twins.target, l.account_id \
-          ORDER BY twins.target, l.account_id \
+             ON l.household_id = $1 AND l.asset_id = m.leaving AND l.account_id = m.account \
+          GROUP BY m.target, l.account_id \
+          ORDER BY m.target, l.account_id \
          ON CONFLICT (household_id, asset_id, account_id) DO UPDATE \
          SET favourite = s.favourite OR EXCLUDED.favourite, \
              archived = s.archived OR EXCLUDED.archived, \
@@ -68,6 +172,7 @@ async fn flags(tx: &mut HouseholdTx, from: &[Uuid], to: &[Uuid]) -> Result<(), P
             OR (EXCLUDED.hidden AND NOT s.hidden)",
     )
     .bind(tx.household())
+    .bind(accounts)
     .bind(from)
     .bind(to)
     .execute(tx.conn())
@@ -76,109 +181,243 @@ async fn flags(tx: &mut HouseholdTx, from: &[Uuid], to: &[Uuid]) -> Result<(), P
     Ok(())
 }
 
-/// Puts `to[n]` where `from[n]` is in an album, if the album's owner could add it: they hold
-/// it in their library. The new item keeps the old one's time, so the album keeps its order,
-/// and a cover moves with its photo.
+/// One content in one album: what leaves it, and which copy may take the place.
+#[derive(Default)]
+struct Place {
+    owner: Uuid,
+    leaving: Vec<Uuid>,
+    /// Copies that stay and are in the album already, ranked as listings rank them.
+    present: BTreeSet<(bool, Uuid)>,
+    targets: BTreeSet<(bool, Uuid)>,
+}
+
+/// Moves each leaving copy's album place to one remaining copy, if the album's owner holds
+/// both: one already in the album, else the one a listing would show, which gets the time and
+/// author of the earliest item it replaces. A cover moves with its photo. Only one copy per
+/// album and content, so nobody can fill an album by adding copies; it may pass the album's
+/// limit, since it replaces an item.
 async fn places(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
-    from: &[Uuid],
-    to: &[Uuid],
+    leaving: &[Uuid],
+    twins: &[Twin],
 ) -> Result<(), Problem> {
-    let wanted: Vec<(Uuid, Uuid, Uuid, Uuid)> = sqlx::query_as(
-        "SELECT al.id, al.owner_account, twins.leaving, twins.target \
-           FROM unnest($1::uuid[], $2::uuid[]) AS twins(leaving, target) \
-           JOIN album_items i ON i.asset_id = twins.leaving \
-           JOIN albums al ON al.household_id = i.household_id AND al.id = i.album_id \
-          ORDER BY al.id, twins.target, twins.leaving",
+    let mut places = album_places(tx, leaving, twins).await?;
+    if places.is_empty() {
+        return Ok(());
+    }
+    let file_of: HashMap<Uuid, Uuid> = twins.iter().map(|t| (t.leaving, t.file)).collect();
+    let (mut old, mut staying) = (Asked::new(), Asked::new());
+    for place in places.values() {
+        old.entry(place.owner)
+            .or_default()
+            .extend(place.leaving.iter().map(|asset| file_of[asset]));
+        staying.entry(place.owner).or_default().extend(
+            place
+                .present
+                .iter()
+                .chain(&place.targets)
+                .map(|(_, asset)| *asset),
+        );
+    }
+    let old = holding(ctx, tx, old, Held::File).await?;
+    let staying = holding(ctx, tx, staying, Held::Asset).await?;
+    // `(album, leaving, successor)`, for every move and for the ones that need a new item.
+    let mut moves = Moves::default();
+    let mut inserts = Moves::default();
+    for ((album, _), place) in &mut places {
+        place
+            .leaving
+            .retain(|asset| old.contains(&(place.owner, file_of[asset])));
+        let held = |ranked: &BTreeSet<(bool, Uuid)>| {
+            ranked
+                .iter()
+                .map(|(_, asset)| *asset)
+                .find(|asset| staying.contains(&(place.owner, *asset)))
+        };
+        let (successor, new) = match (held(&place.present), held(&place.targets)) {
+            (Some(present), _) => (present, false),
+            (None, Some(target)) => (target, true),
+            (None, None) => continue,
+        };
+        for asset in &place.leaving {
+            moves.push(*album, *asset, successor);
+            if new {
+                inserts.push(*album, *asset, successor);
+            }
+        }
+    }
+    let added: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "WITH added AS ( \
+           INSERT INTO album_items (household_id, album_id, asset_id, added_by, added_at) \
+           SELECT DISTINCT ON (i.album_id, m.target) \
+                  i.household_id, i.album_id, m.target, i.added_by, i.added_at \
+             FROM unnest($1::uuid[], $2::uuid[], $3::uuid[]) AS m(album, leaving, target) \
+             JOIN album_items i ON i.household_id = $4 AND i.album_id = m.album \
+              AND i.asset_id = m.leaving \
+            ORDER BY i.album_id, m.target, i.added_at, i.added_by \
+           ON CONFLICT (household_id, album_id, asset_id) DO NOTHING \
+           RETURNING album_id, asset_id) \
+         SELECT album_id, asset_id FROM added ORDER BY album_id, asset_id",
     )
-    .bind(from)
-    .bind(to)
+    .bind(&inserts.albums)
+    .bind(&inserts.leaving)
+    .bind(&inserts.successors)
+    .bind(tx.household())
     .fetch_all(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    let mut holders: HashMap<Uuid, HashSet<Uuid>> = HashMap::new();
-    let mut added: BTreeMap<Uuid, Vec<Uuid>> = BTreeMap::new();
-    for (album, owner, leaving, target) in wanted {
-        if let Entry::Vacant(slot) = holders.entry(target) {
-            let object = ObjectRef::new("photos/asset", target);
-            let subjects = ctx.authz()?.list_subjects(tx, &object, "library").await?;
-            let accounts = subjects
-                .into_iter()
-                .map(|subject| subject.object())
-                .filter(|object| object.type_name == "core/account")
-                .map(|object| object.id)
-                .collect();
-            slot.insert(accounts);
-        }
-        if !holders[&target].contains(&owner) {
-            continue;
-        }
-        let inserted = sqlx::query(
-            "INSERT INTO album_items (household_id, album_id, asset_id, added_by, added_at) \
-             SELECT household_id, album_id, $3, added_by, added_at FROM album_items \
-              WHERE album_id = $1 AND asset_id = $2 \
-             ON CONFLICT (household_id, album_id, asset_id) DO NOTHING",
-        )
-        .bind(album)
-        .bind(leaving)
-        .bind(target)
-        .execute(tx.conn())
-        .await
-        .map_err(|error| Problem::internal(&error))?;
-        sqlx::query("UPDATE albums SET cover_asset_id = $3 WHERE id = $1 AND cover_asset_id = $2")
-            .bind(album)
-            .bind(leaving)
-            .bind(target)
-            .execute(tx.conn())
-            .await
-            .map_err(|error| Problem::internal(&error))?;
-        if inserted.rows_affected() > 0 {
-            added.entry(album).or_default().push(target);
-        }
-    }
-    for (album, assets) in added {
-        announce(ctx, tx, album, &assets).await?;
-    }
-    Ok(())
+    sqlx::query(
+        "UPDATE albums al SET cover_asset_id = m.successor \
+           FROM unnest($1::uuid[], $2::uuid[], $3::uuid[]) AS m(album, leaving, successor) \
+          WHERE al.household_id = $4 AND al.id = m.album AND al.cover_asset_id = m.leaving",
+    )
+    .bind(&moves.albums)
+    .bind(&moves.leaving)
+    .bind(&moves.successors)
+    .bind(tx.household())
+    .execute(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    announce(ctx, tx, &added).await
 }
 
-/// Moves the album's revision and tells the owner's clients to read it again. Nobody did
-/// anything to the album, so there is no activity and it keeps its place in the list.
+/// Parallel vectors, as `unnest` binds them.
+#[derive(Default)]
+struct Moves {
+    albums: Vec<Uuid>,
+    leaving: Vec<Uuid>,
+    successors: Vec<Uuid>,
+}
+
+impl Moves {
+    fn push(&mut self, album: Uuid, leaving: Uuid, successor: Uuid) {
+        self.albums.push(album);
+        self.leaving.push(leaving);
+        self.successors.push(successor);
+    }
+}
+
+/// `(album, owner, asset, failed, content)` of an album item.
+type Item = (Uuid, Uuid, Uuid, bool, Option<Vec<u8>>);
+
+/// The places the `leaving` copies with a twin hold, per album and content. The albums stay
+/// locked until commit, as an add locks them.
+async fn album_places(
+    tx: &mut HouseholdTx,
+    leaving: &[Uuid],
+    twins: &[Twin],
+) -> Result<BTreeMap<(Uuid, Vec<u8>), Place>, Problem> {
+    let mut of: HashMap<Uuid, Vec<&Twin>> = HashMap::new();
+    for twin in twins {
+        of.entry(twin.leaving).or_default().push(twin);
+    }
+    let albums: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM albums WHERE household_id = $1 AND id IN ( \
+           SELECT album_id FROM album_items WHERE household_id = $1 AND asset_id = ANY($2)) \
+         ORDER BY id FOR UPDATE",
+    )
+    .bind(tx.household())
+    .bind(of.keys().copied().collect::<Vec<_>>())
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let mut places = BTreeMap::<(Uuid, Vec<u8>), Place>::new();
+    if albums.is_empty() {
+        return Ok(places);
+    }
+    let contents: BTreeSet<&[u8]> = twins.iter().map(|twin| twin.content.as_slice()).collect();
+    // Items that stay count whatever their space: they show the same photo in the album.
+    let items: Vec<Item> = sqlx::query_as(
+        "SELECT al.id, al.owner_account, i.asset_id, a.state = 'failed', a.content_blake3 \
+           FROM albums al \
+           JOIN album_items i ON i.household_id = al.household_id AND i.album_id = al.id \
+           JOIN m_photos.assets a ON a.household_id = i.household_id AND a.id = i.asset_id \
+          WHERE al.household_id = $1 AND al.id = ANY($2) \
+            AND (a.id = ANY($3) OR (a.trashed_at IS NULL AND a.content_blake3 = ANY($4)))",
+    )
+    .bind(tx.household())
+    .bind(&albums)
+    .bind(of.keys().copied().collect::<Vec<_>>())
+    .bind(
+        contents
+            .iter()
+            .map(|hash| hash.to_vec())
+            .collect::<Vec<_>>(),
+    )
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let leaving: HashSet<Uuid> = leaving.iter().copied().collect();
+    let mut staying = Vec::new();
+    for (album, owner, asset, failed, content) in items {
+        if let Some(twins) = of.get(&asset) {
+            let place = places.entry((album, twins[0].content.clone())).or_default();
+            place.owner = owner;
+            place.leaving.push(asset);
+            place
+                .targets
+                .extend(twins.iter().map(|twin| (twin.failed, twin.target)));
+        } else if !leaving.contains(&asset) {
+            staying.push((album, asset, failed, content));
+        }
+    }
+    for (album, asset, failed, content) in staying {
+        if let Some(place) = content.and_then(|content| places.get_mut(&(album, content))) {
+            place.present.insert((failed, asset));
+        }
+    }
+    Ok(places)
+}
+
+/// Moves the revision of each album that gained `added` and tells the owner's clients to read
+/// it again. Nobody did anything to the album, so there is no activity and it keeps its place
+/// in the list. An event names at most [`EVENT_ASSETS`] assets.
 async fn announce(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
-    album: Uuid,
-    assets: &[Uuid],
+    added: &[(Uuid, Uuid)],
 ) -> Result<(), Problem> {
-    let revision: i64 = sqlx::query_scalar(
-        "UPDATE albums SET revision = revision + 1 WHERE id = $1 RETURNING revision",
+    let mut albums: BTreeMap<Uuid, Vec<String>> = BTreeMap::new();
+    for (album, asset) in added {
+        albums.entry(*album).or_default().push(asset_id(*asset)?);
+    }
+    if albums.is_empty() {
+        return Ok(());
+    }
+    let revisions: Vec<(Uuid, i64)> = sqlx::query_as(
+        "UPDATE albums SET revision = revision + 1 WHERE household_id = $1 AND id = ANY($2) \
+         RETURNING id, revision",
     )
-    .bind(album)
-    .fetch_one(tx.conn())
+    .bind(tx.household())
+    .bind(albums.keys().copied().collect::<Vec<_>>())
+    .fetch_all(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    let assets = assets
-        .iter()
-        .map(|asset| asset_id(*asset))
-        .collect::<Result<Vec<_>, _>>()?;
-    let data = serde_json::json!({
-        "revision": revision,
-        "change": "assets-added",
-        "assets": assets,
-    });
-    let global = global_id(album)?;
-    ctx.events()
-        .map_err(|error| Problem::internal(&error))?
-        .publish(
-            tx,
-            NewEvent::new(ALBUM_UPDATED, global.clone(), data.to_string())
-                .subject_version(revision),
-        )
-        .await
-        .map_err(|error| Problem::internal(&error))?;
+    let events = ctx.events().map_err(|error| Problem::internal(&error))?;
+    let mut changed = Vec::with_capacity(revisions.len());
+    for (album, revision) in revisions {
+        let global = global_id(album)?;
+        let assets = albums.get(&album).map_or(&[][..], Vec::as_slice);
+        for assets in assets.chunks(EVENT_ASSETS) {
+            let data = serde_json::json!({
+                "revision": revision,
+                "change": "assets-added",
+                "assets": assets,
+            });
+            events
+                .publish(
+                    tx,
+                    NewEvent::new(ALBUM_UPDATED, global.clone(), data.to_string())
+                        .subject_version(revision),
+                )
+                .await
+                .map_err(|error| Problem::internal(&error))?;
+        }
+        changed.push((global, ChangeKind::Updated));
+    }
     ctx.changes()
         .map_err(|error| Problem::internal(&error))?
-        .record(tx, COLLECTION, &[(global, ChangeKind::Updated)])
+        .record(tx, COLLECTION, &changed)
         .await
 }

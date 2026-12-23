@@ -55,12 +55,16 @@ One rule: **a change to a photo applies to every identical copy the caller holds
 
 The moment is when a copy is about to be lost: its file is trashed (alone or with a folder), deleted, or given new content. In that transaction, for each live asset in the same space with the same content hash:
 
-- the leaving copy's `favourite`, `archived` and `hidden` rows are OR-ed into that asset's rows, per account;
-- each album row of the leaving copy is added for that asset, only if the album owner passes the check an add by them would (today: holds it in their library; with sharing: `curate`).
+- the leaving copy's `favourite`, `archived` and `hidden` rows are OR-ed into that asset's rows, for each account that still holds the leaving copy and holds that asset;
+- each album that holds the leaving copy, and whose owner still holds it, gets **one** successor per content: a live copy of that content the owner holds that is already in the album, whatever its space, else the one a listing would show (not failed first, then smallest id) among those the owner holds.
+
+"Still holds the leaving copy" is asked about its **file** (`view`), with the tuples that removed objects kept. A copy unshared earlier hands nothing on, so what the person cleared elsewhere does not come back. The file rather than the asset: removing a file deletes the asset's `source` tuple without retaining it.
+
+One successor, because anyone who may add files to a shared space could otherwise plant many copies, trash the original and fill another person's album. Grouping shows one item anyway, and a successor that leaves hands on again.
 
 Why then, and not when the new copy arrives: it also covers libraries that have copies already, changes made after the arrival, and a hash that arrives late. It needs no backfill and writes only when something would be lost. Nothing is taken from the leaving copy, so restoring it finds its own rows, and grouping shows one item. A flag cleared while it was in the trash comes back with it.
 
-The handed album item keeps the old one's time and author, so the album keeps its order, and a cover that named the leaving copy moves with it. The album's revision moves and it is announced, without an activity and without moving it up the album list. Places are handed on even past the album's item limit. Deleting a copy that was already trashed hands nothing on again, so it cannot undo what the person changed since.
+The handed album item keeps the time and author of the earliest item it replaces, so the album keeps its order, and a cover that named a leaving copy moves to the successor. The album's revision moves and it is announced, without an activity and without moving it up the album list; one event names at most 1,000 assets. It takes the albums' row locks, as an add does. A successor is added even past the album's item limit, or a full album would lose photos. Because rows of trashed copies stay (restoring finds them), the limit counts only rows of live photos: otherwise repeating plant-and-trash would use it up. Restoring trashed photos can therefore leave an album above the limit. Deleting a copy that was already trashed hands nothing on again, so it cannot undo what the person changed since.
 
 It matches the own content hash, not the pair key, so the order in which a folder trash reaches a still and its clip does not matter. It does not cover a copy that arrives after the old one was deleted, or a copy in another space.
 
@@ -99,7 +103,7 @@ So an uncached read at 100 000 rows costs about 0.25 to 0.35 s more, for the mon
 
 **Album list.** With 100 000 album entries on one page (2 or 50 albums, release build, three runs): counting them took 0.21 to 0.41 s before and 0.18 to 0.28 s now, plus 0.29 to 0.37 s for a resolution that is not cached. The resolution is shared with the timeline.
 
-**Hand-over.** Trashing a folder of 5 000 photos that are all favourites and in an album, each with a copy, took 37 s: 0.1 s for the flags, 3.7 s writing album rows and 33 s asking, one photo at a time, whether the album owner holds the copy. The SDK has no way to ask that for many objects at once on an account's behalf.
+**Hand-over.** It runs in one event handler, so it asks and writes in sets. The first version asked, one photo at a time, whether the album owner holds the copy, and took 37 s for 5 000 photos, 33 s of it asking. Core now answers that for many objects at once (`Authz::check_batch_as` and `check_removed_batch_as`, a few queries per level of the schema), and the album rows, cover, revision and announcement are one statement or event per batch. Trashing a folder of photos that are all favourites and in one album, each with a copy, the whole handler, release build, one run each on the shared host: 5 000 photos 0.9 s, 50 000 photos 14.3 s. Time grows faster than the count, and 50 000 is near the 30 s after which other Photos writes of the household fail only on a much slower host.
 
 **Found while measuring, fixed by group 1:** the condition that withholds a paired clip was quadratic. On the real queries at 50 000 asset rows (38 500 items over 48 months, 30 % paired), forced row security, PostgreSQL 19, single runs on a shared host:
 
@@ -123,4 +127,6 @@ Collapsing is a read rule over rows that already exist, so it applies on upgrade
 
 ## Schema, events, portability
 
-No table, column or migration. No new event. Files and sidecars are unchanged, so data stays readable without Stube. No SDK surface change.
+No table, column or migration. No new event. Files and sidecars are unchanged, so data stays readable without Stube.
+
+`Authz::check_batch_as` and `check_removed_batch_as` are additive with a denying default: module contract 1.11.0, in `authz.wit` as `check-batch-as` and `check-removed-batch-as` over plain strings and records.
