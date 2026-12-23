@@ -19,6 +19,7 @@ class PhotosLibraryNavigation extends StatefulWidget {
     this.onLibraryReturned,
     this.onLibraryWillHide,
     this.notice,
+    this.aboveNavigation,
     this.searchOffered,
     this.onSearch,
     this.onFindAlbum,
@@ -35,7 +36,9 @@ class PhotosLibraryNavigation extends StatefulWidget {
   final String accountName;
 
   /// Opens the existing account-selection surface.
-  final VoidCallback onAccount;
+  /// Opens the account menu; null while it cannot open (the screen is saving a switch), so the
+  /// button shows as off instead of taking a tap that does nothing.
+  final VoidCallback? onAccount;
 
   /// Runs only when the person switches from Albums back to Library.
   final VoidCallback? onLibraryReturned;
@@ -46,6 +49,10 @@ class PhotosLibraryNavigation extends StatefulWidget {
 
   /// One account-scoped AppRoot notice, announced once as a live region.
   final String? notice;
+
+  /// What sits above the navigation, on every destination (the running shares' tray); null for
+  /// nothing.
+  final Widget? aboveNavigation;
 
   /// Whether the Library offers Search now. Null offers none.
   final ValueListenable<bool>? searchOffered;
@@ -151,6 +158,7 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
       child: StubeScaffold(
         current: _current,
         onSelected: _selectDestination,
+        aboveNavigation: widget.aboveNavigation,
         destinations: <StubeDestination>[
           StubeDestination(
             label: 'Library',
@@ -272,7 +280,7 @@ class _AccountAvatar extends StatelessWidget {
   const _AccountAvatar({required this.name, required this.onPressed});
 
   final String name;
-  final VoidCallback onPressed;
+  final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {

@@ -17,6 +17,7 @@ use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::db::sqlx;
 use stube_sdk::events::NewEvent;
 use stube_sdk::http::HouseholdPrincipal;
+use stube_sdk::jobs::JobError;
 use stube_sdk::jobs::{EnqueueRequest, ErrorCode, JobCtx, JobId, JobKind, JobOutcome, JobPayload};
 use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::openapi::openapi::{Components, Content, Ref, Response as ApiResponse};
@@ -313,7 +314,7 @@ async fn enqueue_accepted(
         .map_err(|error| Problem::internal(&error))?
         .enqueue(tx, ScanPayload::accepted(mount).request())
         .await
-        .map_err(|error| Problem::internal(&error))
+        .map_err(JobError::into_problem)
 }
 
 /// Enqueues the full scan of `mount` that an admin confirmed `removals` for.
@@ -335,7 +336,7 @@ async fn enqueue_confirmed(
                 .request(),
         )
         .await
-        .map_err(|error| Problem::internal(&error))
+        .map_err(JobError::into_problem)
 }
 
 /// Enqueues a full scan of `mount`, deduplicated against a scan that is already waiting.
@@ -352,7 +353,7 @@ pub(crate) async fn enqueue_scan(
         .map_err(|error| Problem::internal(&error))?
         .enqueue(tx, ScanPayload::mount(mount).request())
         .await
-        .map_err(|error| Problem::internal(&error))
+        .map_err(JobError::into_problem)
 }
 
 /// `POST /mounts/{id}/scan`: queues a full scan of an attachment (files design D14).
@@ -896,7 +897,7 @@ pub async fn periodic(ctx: &ModuleCtx, scope: &TxScope) -> Result<u64, Problem> 
         }
         jobs.enqueue(&mut tx, ScanPayload::mount(mount).request())
             .await
-            .map_err(|error| Problem::internal(&error))?;
+            .map_err(JobError::into_problem)?;
         full_queued.push(mount);
         due_count += 1;
     }
@@ -916,7 +917,7 @@ pub async fn periodic(ctx: &ModuleCtx, scope: &TxScope) -> Result<u64, Problem> 
     for (mount, dir, _) in &watched {
         jobs.enqueue(&mut tx, ScanPayload::mount_dir(*mount, dir).request())
             .await
-            .map_err(|error| Problem::internal(&error))?;
+            .map_err(JobError::into_problem)?;
         due_count += 1;
     }
     tx.commit().await?;

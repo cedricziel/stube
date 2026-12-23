@@ -346,6 +346,28 @@ void main() {
       expect(h.engine.cleanupOwed('b1'), isFalse);
     });
 
+    test('a_cleanup_that_worked_is_told_in_the_progress_stream', () async {
+      await startAndHold();
+      h.rig.stagingDeleteFails = true;
+      await h.engine.cancel('b1');
+      h.release();
+      await h.engine.whenIdle();
+      await Future<void>.delayed(Duration.zero);
+      final before = h.events.length;
+
+      h.rig.stagingDeleteFails = false;
+      await h.engine.retryCleanup();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        h.events.length,
+        greaterThan(before),
+        reason: 'whoever draws the debt (the tray) is told it is gone',
+      );
+      expect(h.events.last.batchId, 'b1');
+      expect(h.events.last.phase, ImportPhase.cancelled);
+    });
+
     test('retry_cleanup_for_one_batch_leaves_the_other_owed', () async {
       await startAndHold();
       h.rig.stagingDeleteFails = true;

@@ -475,6 +475,7 @@ void main() {
           session: c.session,
           queue: c.rig.queue,
           area: c.rig.area,
+          durable: Directory('${c.rig.stagingWorld.root.path}/account-durable'),
           read: c.reader.call,
           bridge: c.bridge,
           httpClient: c.wire,

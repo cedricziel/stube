@@ -418,6 +418,89 @@ void main() {
     expect(manager.serverUnreachable, isFalse);
   });
 
+  group('lastRefreshFailure', () {
+    TokenManager managerWith(
+      _RecordingStore store,
+      Future<http.Response> Function(http.Request) answer,
+    ) => TokenManager(
+      secrets: store,
+      accountKey: 'account-1',
+      tokenEndpoint: Uri.parse('https://home.example.org/oauth/token'),
+      clientId: 'stube-app',
+      lockDirectory: temp,
+      httpClient: MockClient(answer),
+    );
+
+    _RecordingStore withToken() =>
+        _RecordingStore()..values['stube.refresh.account-1'] = 'refresh-0';
+
+    test('no_answer_at_all_is_unreachable', () async {
+      final manager = managerWith(
+        withToken(),
+        (_) async => throw http.ClientException('offline'),
+      );
+      expect(await manager.refresh(), isNull);
+      expect(manager.lastRefreshFailure, RefreshFailure.unreachable);
+    });
+
+    test('a_request_that_timed_out_is_told_apart_from_no_answer', () async {
+      final manager = managerWith(
+        withToken(),
+        (_) async => throw TimeoutException('slow'),
+      );
+      expect(await manager.refresh(), isNull);
+      expect(manager.lastRefreshFailure, RefreshFailure.timedOut);
+    });
+
+    test('an_error_answer_is_refused_and_a_dead_token_is_revoked', () async {
+      final refused = managerWith(
+        withToken(),
+        (_) async => http.Response('', 503),
+      );
+      expect(await refused.refresh(), isNull);
+      expect(refused.lastRefreshFailure, RefreshFailure.refused);
+
+      final revoked = managerWith(
+        withToken(),
+        (_) async => http.Response(
+          jsonEncode({'error': 'invalid_grant'}),
+          400,
+          headers: {'content-type': 'application/json'},
+        ),
+      );
+      expect(await revoked.refresh(), isNull);
+      expect(revoked.lastRefreshFailure, RefreshFailure.revoked);
+    });
+
+    test('no_stored_refresh_token_is_signed_out', () async {
+      final manager = managerWith(_RecordingStore(), (_) async {
+        fail('nothing to ask the server with');
+      });
+      expect(await manager.refresh(), isNull);
+      expect(manager.lastRefreshFailure, RefreshFailure.noToken);
+    });
+
+    test('a_refresh_that_worked_clears_it', () async {
+      var offline = true;
+      final manager = managerWith(withToken(), (_) async {
+        if (offline) throw http.ClientException('offline');
+        return http.Response(
+          jsonEncode({
+            'access_token': 'a',
+            'refresh_token': 'refresh-1',
+            'expires_in': 3600,
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+      await manager.refresh();
+      offline = false;
+      expect(await manager.refresh(), 'a');
+      expect(manager.lastRefreshFailure, isNull);
+    });
+  });
+
   test('a_refresh_that_waited_reports_its_own_answer', () async {
     final store = _RecordingStore()
       ..values['stube.refresh.account-1'] = 'refresh-0';

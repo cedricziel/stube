@@ -305,6 +305,10 @@ final class SdkLandingFiles implements LandingFiles {
   Future<int> linkCount(String folderId) async =>
       (await _read(folderId, reuse: true)).publicLinks ? 1 : 0;
 
+  @override
+  Future<List<String>> audience(String folderId) =>
+      _run(() => _sharing.entries(folderId));
+
   Future<ObjectSharing> _read(String id, {bool reuse = false}) async {
     final kept = _memoFolder == id ? _memo : null;
     _memoFolder = null;

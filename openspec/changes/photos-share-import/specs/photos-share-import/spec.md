@@ -27,13 +27,32 @@ On Android the Photos app SHALL accept `ACTION_SEND` and `ACTION_SEND_MULTIPLE` 
 
 #### Scenario: Not signed in
 
-- **WHEN** the person shares photos while no account is signed in
-- **THEN** the sheet says to sign in to Stube Photos first, no shared file is opened or copied, and no request is sent
+- **WHEN** the person shares photos while no account is signed in (the sign-in or server screen shows, not the start while accounts are still being restored)
+- **THEN** the person is told once per share to sign in to Stube Photos first (to open an account or sign in when the screen offers a signed-in account to open), the share stays held and is offered once an account is signed in or opened while the app's process lives, no shared file is opened or copied, and no request is sent
+
+#### Scenario: A provider does not answer
+
+- **WHEN** the person shares items from an app whose provider gives no answer, or sends the bytes of one item very slowly but without a pause
+- **THEN** within half a second the screen says the shared items are being prepared and offers Cancel; an item whose provider says nothing for 8 seconds (its name, size and type), 60 seconds (its opening) or 30 seconds between reads of its bytes is left out as one that took too long to open and the others go on; a provider that stays blocked is not asked again, by this share or a later one, until its call returns, so the pictures of other providers are still read; an item that keeps sending bytes is never cut off; one silent authority is not asked again in that share; Cancel, or the end of the session, ends it and deletes what was copied
 
 #### Scenario: Both Stube apps installed
 
 - **WHEN** the General app and Stube Photos are both installed and both declare a matching share target for the shared type (Files declares `*/*`, so the General app may)
 - **THEN** the person picks one in the OS chooser, only the app picked acts, neither passes the share to the other, and the General app's own share handling is unchanged; the change asserts nothing about how the OS lists or orders them
+
+### Requirement: The app is called Stube Photos on both platforms
+
+The launcher and the share sheet of the operating system SHALL list the app as "Stube Photos" on Android and on iOS, and the app SHALL use the same name for itself (its task in Recents, its window title). The package name, file names and links are not part of the name and do not change.
+
+#### Scenario: The launcher and the share sheet
+
+- **WHEN** the person looks for the app in the launcher, or opens the share sheet for a photo
+- **THEN** the entry reads "Stube Photos" on Android and on iOS, and the share target on Android carries the app's name because it declares none of its own
+
+#### Scenario: Recents
+
+- **WHEN** the person opens the app and then the list of recent apps
+- **THEN** the app's card reads "Stube Photos"
 
 ### Requirement: Eligibility is checked before any file is copied
 
@@ -291,7 +310,7 @@ After confirmation the batch SHALL be written to a durable per-account queue bef
 #### Scenario: iOS extension ended early
 
 - **WHEN** the extension was terminated after staging but before the person confirmed
-- **THEN** the unconfirmed batch is never uploaded and, once its lease is 24 hours stale, is deleted
+- **THEN** the unconfirmed batch is never uploaded and, once its lease is 24 hours stale, is deleted by a sweep that does not own the account (the account's start sweep deletes it sooner when this app instance did not make it)
 
 #### Scenario: Background limits
 
@@ -307,6 +326,56 @@ After confirmation the batch SHALL be written to a durable per-account queue bef
 
 - **WHEN** the person opens the queue
 - **THEN** every item shows its state and reason, a held or failed item offers retry and discard, and a finished item can be checked against the library by hash
+
+#### Scenario: Each file has its own line
+
+- **WHEN** the person opens "Show files" on a share in the Imports screen
+- **THEN** every file of the share is listed in the order it was added with its name (or "Photo N of M" when it has none) and one status word with one sentence: waiting, checking, uploading with its percentage, adding, added, left out, too large, cancelled, or "Needs you" with the reason; a file in the library but not in the album says so, and one note says the share continues by itself while the app is open when something waits (`import_item_words_test`, `import_item_list_test`)
+
+#### Scenario: Retry or discard one file
+
+- **WHEN** a file of a paused share waits for the person and the person taps Retry, Retry all or Discard
+- **THEN** Retry moves only that file (or every file a retry can mend) and the share runs again; Discard first asks, then leaves that one file out, deletes only its staged copy (the original stays where it is) and counts it as left out so the share can end; a file already linked, a share of an earlier process and a share that runs offer neither (`item_actions_test`, `import_item_list_test`); a file that waits for storage has both, and Retry ends the wait at once; Retry after a lost blob or an upload the app could not confirm goes through the upload again under a new create key and creates the file once (`item_retry_engine_test`)
+
+#### Scenario: A large file moves the bar while it uploads
+
+- **WHEN** one large file of a share is uploading
+- **THEN** the bar and its percentage follow the bytes the server has confirmed (`the_bar_follows_the_bytes_of_the_upload_that_runs`), so a single 200 MiB file does not sit at 0% until it is done; the line under the bar still counts files ("0 of 1 added"), no byte count or file name is shown, and the bar never goes back during a run, also when an upload resumes from the server's offset
+
+#### Scenario: A write meets a reader
+
+- **WHEN** the import writes its queue while another connection is reading the same file (the queue screen, a sign-out pass)
+- **THEN** the write waits a moment for the reader instead of failing as "database is locked", so the step of the import that made it does not fail (`a_write_waits_for_a_reader_instead_of_failing`)
+
+#### Scenario: A running share stays in front after the person leaves the progress screen
+
+- **WHEN** a share is still being added and the person is on the Library or Albums, because they left the progress screen that opens after Add or opened the app after a cold start that resumed the share
+- **THEN** one row above the navigation says "Uploading" with how many files are added of how many, its bar follows the bytes, and a tap opens the progress screen (`app_share_flow_test` "after the person leaves the progress screen one row still shows the running share, opens Imports, and goes when the share is cancelled"; `the_row_shows_the_bar_from_bytes_and_a_tap_opens_imports`)
+
+#### Scenario: One row for every running share
+
+- **WHEN** more than one share is open
+- **THEN** there is still one row ("Uploading 2 shares") with the counts and bytes summed, and it says the most pressing state first: a share that needs the person, then one that runs, then one that waits (`several_shares_that_run_are_one_row_with_summed_counts`, `a_share_that_needs_the_person_comes_before_one_that_runs`)
+
+#### Scenario: The row says what waits and what needs the person
+
+- **WHEN** a share waits for something that ends by itself (no connection, Wi-Fi, the server, the album step)
+- **THEN** the row says "Paused" and why; and when a share needs the person (sign in again, the account it was shared for, a file that could not be read, temporary copies that could not be removed) it says "A share needs you", why, and "Tap to open Imports." (`a_pause_that_ends_by_itself_says_paused_and_why`, `a_pause_the_person_must_end_says_so_and_names_the_next_step`, `copies_that_could_not_be_removed_stay_in_the_row_after_the_share_is_over`)
+
+#### Scenario: A connection lost in the middle of a file is a wait, not a call for the person
+
+- **WHEN** the network is lost while a file uploads
+- **THEN** the engine's reading says it goes on by itself (`goesOnByItself`), the row says "Paused" with "Waiting for a connection.", both in the tray and in Imports, and no reason the engine retries by itself says "Resume to try again" (`an_upload_that_loses_the_network_mid_file_waits_by_itself`, `the_engines_word_decides_not_the_name_of_the_reason`, `import_reasons_test`)
+
+#### Scenario: The row goes when nothing is open
+
+- **WHEN** every share is done or cancelled and no staged copies are owed
+- **THEN** the row is gone and takes no space; it follows the engine's own progress and adds no polling (`it_goes_when_every_share_is_done_and_comes_back_with_the_next`, and the cancel in the app test above)
+
+#### Scenario: The Library shows what a share added
+
+- **WHEN** a share is done and the library then holds the assets of the files it added
+- **THEN** the Library looks again by the path of a return to it and keeps its scroll position, so the person finds the new photo without leaving and coming back; the engine asks the library by hash after 1, 2, 4, 8, 16 and 32 s and no longer, tells the app after each look that finds assets, and asks for nothing when the share added no file (`the_library_is_told_when_the_asset_of_an_added_file_appears`, `the_look_has_an_end_when_the_asset_never_appears`, `a_share_of_files_the_library_already_held_changes_nothing`, `the_library_is_told_at_once_when_the_album_step_found_the_assets`; app: "what the engine says about the library makes the Library look again")
 
 ### Requirement: A manual share follows the network policy
 
@@ -351,6 +420,11 @@ A batch SHALL be bound at confirmation to one server, account and household, and
 - **WHEN** the person signs the account out
 - **THEN** its queued batches are cancelled, in-flight uploads are aborted, and its staging and the extension's snapshot entries are deleted
 
+#### Scenario: The sign-out dialog says what happens to a share
+
+- **WHEN** the person is asked to confirm signing out
+- **THEN** the dialog says that anything shared to Photos that is still being added stops, that the originals stay where they are, and that files already added stay in the library (`signed_in_library_sign_out_dialog_says_what_happens_to_a_share_that_is_still_being_added`)
+
 #### Scenario: A second engine of the same app
 
 - **WHEN** a second app engine (isolate or process) tries to import, clean up or sign out an account whose import another engine owns
@@ -360,6 +434,22 @@ A batch SHALL be bound at confirmation to one server, account and household, and
 
 - **WHEN** a share is taken while another app engine owns the account's import
 - **THEN** the share stays held, nothing is staged, the person is told it is waiting, it is offered again for a bounded time, and if the owner has not let go by then the share is ended with words that say nothing was sent and to share again
+
+#### Scenario: A cold start with no network
+
+- **WHEN** the app starts with no network, so its household is not known yet, and a share is held
+- **THEN** the share stays held, and when the network returns while the app is in front the household is asked again and the share is taken, without the person leaving and returning to the app
+- **AND** a server that answers without a token, or not in time, is asked again at growing intervals, a refresh token the server declared dead is not asked again, and nothing is asked while the app is in the background
+
+#### Scenario: The Library after the server is back
+
+- **WHEN** the Library shows its saved copy or cannot reach the server and the app then gets its token from the server again
+- **THEN** the Library looks again without the person tapping Retry or leaving the app (`the_library_looks_again_when_the_server_is_back_without_a_tap`), keeping the list where it is, and a Library that shows the server's own answer is not reloaded (`needs_a_look_only_while_it_shows_what_the_server_could_not_give`)
+
+#### Scenario: A share another engine is copying
+
+- **WHEN** a share is held by the platform and one app engine has begun to copy it while another engine, which found the account's import owned, runs out of waiting
+- **THEN** the second engine leaves the share alone and says nothing about it, and the first one ends it and tells the person what became of it; a share the platform no longer holds is not ended again; a share whose copy was cancelled is ended by the engine that is left, which is told of it; a share whose engine went away while it copied is given back, so the next engine, the same app after its activity was recreated included, takes it again; and the share that is promoted next is announced to the engine that ended the old one while it is there, else to the newest
 
 #### Scenario: Recovering an account whose cleanup state is unknown
 
@@ -392,8 +482,18 @@ Staged copies SHALL stay in app-private or App Group storage under an owner and 
 
 #### Scenario: Orphaned unconfirmed staging
 
-- **WHEN** a staging directory has no batch row, is not confirmed, and its lease is older than 24 hours
+- **WHEN** a sweep that does not own the account finds a staging directory with no batch row, not confirmed, and a lease older than 24 hours
 - **THEN** the next start deletes it (`share_import_sweeper_deletes_an_unconfirmed_dir_older_than_the_ttl`), and deletes nothing newer
+
+#### Scenario: Staging left by a copy that died
+
+- **WHEN** the import of an account starts and its staging holds an `unconfirmed` or `staging` batch with no batch row that this app instance did not make, however recently its lease was renewed (the app was killed during a copy or while the sheet was open, or an activity was recreated and the share staged again)
+- **THEN** that batch is deleted at once and no longer counts against the cap (`a start sweeps what an earlier run left behind`, `the copy of an engine that died seconds ago is deleted, so a new share fits the cap`), while a batch this app instance made and still holds (a copy or an open sheet), a confirmed batch and a batch with a row are kept, and no share is left out for room that only dead copies hold
+
+#### Scenario: Confirm while another engine starts
+
+- **WHEN** a person confirms a share while another engine of the app takes the account and starts its import
+- **THEN** the confirm holds the account's ownership while it decides, so the starting engine cannot sweep the batch between the confirm's look and its write (`the_account_is_owned_while_a_confirm_decides_and_given_up_after`), and a confirm that finds the account owned by another engine decides nothing and deletes nothing: a share that is no longer eligible is told why and its sheet ends (`a_share_that_is_no_longer_eligible_is_told_why_when_another_engine_owns_the_account`), any other stays staged and Add may be tried again (`another_engine_that_owns_the_account_decides_nothing_and_the_share_stays`)
 
 #### Scenario: Confirmed manifest older than 24 hours without a batch row
 
@@ -402,13 +502,13 @@ Staged copies SHALL stay in app-private or App Group storage under an owner and 
 
 #### Scenario: In-progress staging
 
-- **WHEN** a staging directory's lease was refreshed within the last 24 hours
+- **WHEN** a staging directory's lease was refreshed within the last 24 hours and the sweep does not own the account (the start sweep of the account's owner is the scenario "Staging left by a copy that died")
 - **THEN** the sweeper leaves it alone (`share_import_sweeper_keeps_in_progress_staging_with_a_fresh_lease`)
 
 #### Scenario: Crash between steps
 
 - **WHEN** the app or the extension was killed after copying and before writing the confirmed manifest, or after writing it and before the batch row exists
-- **THEN** a fresh lease protects the files, a stale unconfirmed one expires after 24 hours, and a confirmed one is adopted once by batch id
+- **THEN** a fresh lease protects the files from a sweep that does not own the account, a stale unconfirmed one expires after 24 hours, and a confirmed one is adopted once by batch id
 
 #### Scenario: Another account's staging
 

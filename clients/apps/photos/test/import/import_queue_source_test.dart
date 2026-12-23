@@ -15,6 +15,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/import/foreground_import.dart';
 import 'package:photos/import/import_composition.dart' show ImportSessionStamp;
+import 'package:photos/import/import_item_words.dart';
 import 'package:photos/import/import_progress_row.dart';
 import 'package:photos/import/import_queue.dart';
 import 'package:photos/import/import_queue_screen.dart';
@@ -271,6 +272,7 @@ void main() {
       final seen = listen(source);
       await until(() => seen.lists.isNotEmpty);
 
+      // Both were made at the harness's one fixed time: a tie, so by id.
       expect(seen.lists.last, ['b1', 'b2']);
       expect(source.batches, ['b1', 'b2']);
       final unfinished = source.rows.current('b1')!;
@@ -497,7 +499,7 @@ void main() {
       timeout: _limit,
     );
 
-    test('only this household\'s confirmed batches are listed, oldest first, a tie by id', () async {
+    test('only this household\'s confirmed batches are listed, newest first, a tie by id', () async {
       final q = await ImportQueue.open(
         NativeDatabase.memory(),
         const AccountScope(server: 'https://home.example', account: 'ada'),
@@ -549,7 +551,7 @@ void main() {
       );
       sources.add(source);
 
-      expect(await source.reload(), ['early', 'late', 'tie-a', 'tie-b']);
+      expect(await source.reload(), ['tie-a', 'tie-b', 'late', 'early']);
 
       for (final blank in ['', '  ']) {
         expect(
@@ -657,6 +659,37 @@ void main() {
       await expectLater(s.rows.resume(id), throwsA(error));
       await expectLater(s.rows.retryCleanup(id), throwsA(error));
     }
+
+    test('the files of a listed batch are read without a write; an id nobody '
+        'listed and an ended binding give nothing', () async {
+      final spy = Spy();
+      final h = await boot(spy: spy, name: 'items.db');
+      configure(h, [40, 41]);
+      h.server.loseResponse = (r) => r.method == 'PATCH';
+      await h.engine.submit(await h.stage());
+      await h.engine.whenIdle();
+      final flag = _Moved();
+      final source = sourceOf(
+        h,
+        current: () => stampOf(h, generation: flag.moved ? 2 : 1),
+      );
+      final seen = listen(source);
+      await until(() => seen.lists.isNotEmpty);
+      final rows = source.rows as ImportItemSource;
+      spy.writes = 0;
+
+      final lines = await rows.items('b1');
+
+      expect([for (final l in lines) l.position], [1, 2]);
+      expect(lines.every((l) => l.total == 2 && l.label.isNotEmpty), isTrue);
+      expect(spy.writes, 0, reason: 'viewing the files wrote nothing');
+      await expectLater(
+        rows.items('nobody'),
+        throwsA(isA<ImportUnknownBatch>()),
+      );
+      flag.moved = true;
+      await expectLater(rows.items('b1'), throwsA(isA<ImportAccountClosing>()));
+    }, timeout: _limit);
 
     test('an engine that runs on another queue is refused', () async {
       final a = await boot(name: 'a.db');
@@ -841,6 +874,113 @@ void main() {
 
       expect(r.h.events, hasLength(events));
       expect((await r.h.rig.queue.batch('b1'))!.state, isNot('cancelled'));
+    }, timeout: _limit);
+  });
+
+  group('the files of a share and the fence of the file', () {
+    test('a sign-out through another handle hands out no file name', () async {
+      final h = await boot(name: 'fence.db');
+      configure(h, [40]);
+      h.server.loseResponse = (r) => r.method == 'PATCH';
+      await h.engine.submit(await h.stage());
+      await h.engine.whenIdle();
+      final source = sourceOf(h);
+      final seen = listen(source);
+      await until(() => seen.lists.isNotEmpty);
+      final rows = source.rows as ImportItemSource;
+      final other = await ImportQueue.open(
+        NativeDatabase(File('${dir.path}/fence.db')),
+        h.rig.queue.scope,
+      );
+      addTearDown(() => other.database.close());
+      await other.database.customStatement(
+        'UPDATE import_scope SET signing_out = 1',
+      );
+
+      await expectLater(rows.items('b1'), throwsA(isA<ImportAccountClosing>()));
+      await until(() => seen.errors.isNotEmpty);
+      expect(seen.errors.whereType<ImportAccountClosing>(), hasLength(1));
+    }, timeout: _limit);
+
+    test(
+      'a sign-out while the files are read hands out none of them',
+      () async {
+        final spy = Spy();
+        final h = await boot(spy: spy, name: 'fence2.db');
+        configure(h, [40]);
+        h.server.loseResponse = (r) => r.method == 'PATCH';
+        await h.engine.submit(await h.stage());
+        await h.engine.whenIdle();
+        final source = sourceOf(h);
+        final seen = listen(source);
+        await until(() => seen.lists.isNotEmpty);
+        final rows = source.rows as ImportItemSource;
+        final other = await ImportQueue.open(
+          NativeDatabase(File('${dir.path}/fence2.db')),
+          h.rig.queue.scope,
+        );
+        addTearDown(() => other.database.close());
+        spy.armItems();
+
+        final read = rows.items('b1');
+        await spy.itemHit.future;
+        await other.database.customStatement(
+          'UPDATE import_scope SET signing_out = 1',
+        );
+        spy.releaseItems();
+
+        await expectLater(read, throwsA(isA<ImportAccountClosing>()));
+      },
+      timeout: _limit,
+    );
+
+    test(
+      'every reading carries the time of its share, from the batch row',
+      () async {
+        final a = await boot();
+        await adopt(a, [40]);
+        a.bridge.items = 1;
+        a.bridge.declared[0] = 41;
+        a.bridge.active = NativeShare(shareId: 2, itemCount: 1);
+        await a.engine.submit(await a.stage());
+        await a.engine.whenIdle();
+        final made = DateTime.fromMillisecondsSinceEpoch(
+          (await a.rig.queue.batch('b2'))!.createdAt,
+        );
+        expect(a.engine.current('b2')!.createdAt, made);
+        await a.crash();
+
+        final b = await boot(restartOf: a);
+        final source = sourceOf(b);
+        final seen = listen(source);
+        await until(() => seen.lists.isNotEmpty);
+
+        expect(source.rows.current('b1')!.createdAt, isNotNull);
+        expect(
+          source.rows.current('b2')!.createdAt,
+          made,
+          reason: 'the same time from the file alone',
+        );
+      },
+      timeout: _limit,
+    );
+
+    test('a share of an earlier process waits with its own words and no '
+        'percentage', () async {
+      final a = await boot();
+      await adopt(a, [40]);
+      await a.crash();
+      final b = await boot(restartOf: a);
+      final source = sourceOf(b);
+      final seen = listen(source);
+      await until(() => seen.lists.isNotEmpty);
+
+      final lines = await (source.rows as ImportItemSource).items('b1');
+
+      expect(lines, hasLength(1));
+      expect(lines.single.reading.status, 'Waiting');
+      expect(lines.single.reading.detail, 'Not running right now.');
+      expect(lines.single.reading.waits, isFalse);
     }, timeout: _limit);
   });
 
@@ -1076,6 +1216,84 @@ void main() {
       expect(find.text('Paused. Not running right now.'), findsOneWidget);
       expect(cancel, findsNothing);
       expect(resume, findsNothing);
+    }, timeout: _limit);
+
+    testWidgets('show files lists the files of a batch over the real queue, '
+        'and reading them writes nothing', (tester) async {
+      final spy = Spy();
+      final h = (await tester.runAsync(() async {
+        final h = await boot(spy: spy);
+        configure(h, [40, 41]);
+        h.server.loseResponse = (r) => r.method == 'PATCH';
+        await h.engine.submit(await h.stage());
+        await h.engine.whenIdle();
+        return h;
+      }))!;
+      await show(tester, sourceOf(h));
+      spy.writes = 0;
+
+      expect(find.byKey(const ValueKey('import-items')), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('import-files')));
+      await tester.pump();
+      await frames(tester);
+
+      expect(find.byKey(const ValueKey('import-items')), findsOneWidget);
+      expect(find.textContaining('Photo '), findsNothing);
+      expect(
+        find.byWidgetPredicate(
+          (w) =>
+              w.key is ValueKey<String> &&
+              (w.key! as ValueKey<String>).value.startsWith('import-item-'),
+        ),
+        findsNWidgets(2),
+      );
+      expect(spy.writes, 0);
+    }, timeout: _limit);
+
+    testWidgets('discarding a file that waits for the person ends the share, '
+        'over the real queue and engine', (tester) async {
+      final h = (await tester.runAsync(() async {
+        final h = await boot();
+        configure(h, [40, 41]);
+        await h.intake.confirm(await h.stage());
+        final first = (await h.rig.queue.items('b1')).first;
+        await h.rig.queue.database.customStatement(
+          "UPDATE import_item SET state = 'held', reason = 'unreadable' "
+          "WHERE id = '${first.id}'",
+        );
+        await h.engine.resumePending();
+        await h.engine.whenIdle();
+        return h;
+      }))!;
+      final held = (await tester.runAsync(() => h.rig.queue.items('b1')))!
+          .where((i) => i.state == 'held')
+          .toList();
+      await show(tester, sourceOf(h));
+      await tester.tap(find.byKey(const ValueKey('import-files')));
+      await tester.pump();
+      await frames(tester);
+      final discard = find.byKey(
+        ValueKey('import-item-discard-${held.single.id}'),
+      );
+      expect(discard, findsOneWidget);
+
+      await tester.tap(discard);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('Discard'),
+        ),
+      );
+      await tester.pump();
+      await frames(tester, 12);
+
+      final after = (await tester.runAsync(() => h.rig.queue.items('b1')))!;
+      expect(after.map((i) => i.state), ['skipped', 'done']);
+      expect(after.first.reason, 'discarded');
+      expect(find.text('Left out · You discarded it.'), findsOneWidget);
+      expect(find.text('Done'), findsOneWidget);
+      expect(discard, findsNothing);
     }, timeout: _limit);
 
     testWidgets('a batch this process runs keeps Resume and Cancel', (

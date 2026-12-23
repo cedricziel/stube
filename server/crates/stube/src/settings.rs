@@ -183,6 +183,7 @@ pub async fn patch_household(
     let scope = TxScope::from_principal(principal)?;
     ensure_module(ctx, api, scope.household(), module).await?;
     let mut tx = ctx.begin(&scope).await?;
+    tx.guard_module_writes(module);
     let allowed = ctx
         .authz()?
         .check(
@@ -226,6 +227,7 @@ pub async fn patch_account(
         .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
     ensure_module(ctx, api, scope.household(), module).await?;
     let mut tx = ctx.begin(&scope).await?;
+    tx.guard_module_writes(module);
     let effective = api
         .store
         .patch_account(&mut tx, module, account, patch, Some(account))

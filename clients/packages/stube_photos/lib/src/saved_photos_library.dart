@@ -63,12 +63,21 @@ class SavedPhotosLibrary {
   /// Whether the Library shows the saved copy because the server can't be reached.
   ValueListenable<bool> get offline => _offline;
 
+  // The month index could not be read because the server can't be reached and nothing is saved:
+  // the Library shows its own failure with a Retry.
+  var _indexUnreachable = false;
+
+  /// Whether what the Library shows is the saved copy or its failure for want of the server, so
+  /// that looking again once the server is there again changes what the person sees.
+  bool get needsLook => _offline.value || _indexUnreachable;
+
   /// Reads the month index, or the saved months when the server can't be reached.
   Future<PhotosTimelineBucketList> listTimelineBuckets() async {
     final generation = _client.refreshGeneration();
     try {
       final list = await _answerInTime(_client.listTimelineBuckets());
       _offline.value = false;
+      _indexUnreachable = false;
       _etags = {for (final bucket in list.buckets) bucket.key: bucket.etag};
       _write(() => _saveIndex(list));
       return list;
@@ -84,9 +93,11 @@ class SavedPhotosLibrary {
       final saved = await _read(_savedIndex);
       _check(generation);
       if (saved == null) {
+        _indexUnreachable = true;
         // Also for a token refresh that got no answer, which reports a server problem.
         throw http.ClientException("Can't reach the server");
       }
+      _indexUnreachable = false;
       _offline.value = true;
       _etags = {for (final bucket in saved.buckets) bucket.key: bucket.etag};
       return saved;

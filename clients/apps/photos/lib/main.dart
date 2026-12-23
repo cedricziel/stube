@@ -60,6 +60,8 @@ class StubeApp extends StatefulWidget {
     this.backupBuilder,
     this.openImportQueue,
     this.importStamp,
+    this.bindingRetryEvery = const Duration(seconds: 20),
+    this.bindingRetryLongest = const Duration(minutes: 5),
     this.shareImport,
     this.backupOnboarding,
     this.themeMode = ThemeMode.system,
@@ -143,6 +145,12 @@ class StubeApp extends StatefulWidget {
   /// session's live token (`ImportBinding`).
   final ImportSessionStamp? Function(AccountSession session)? importStamp;
 
+  /// How often a session with no household asks for its token again.
+  final Duration bindingRetryEvery;
+
+  /// The longest wait between two asks for the token (see [AppRoot.bindingRetryLongest]).
+  final Duration bindingRetryLongest;
+
   /// Arms the share intake; none (production) means nothing is constructed or listened to and
   /// the app is no share target.
   final ShareImportSetup? shareImport;
@@ -165,7 +173,7 @@ class _StubeAppState extends State<StubeApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Photos',
+      title: 'Stube Photos',
       theme: StubeTheme.light(),
       darkTheme: StubeTheme.dark(),
       themeMode: widget.themeMode,
@@ -206,6 +214,8 @@ class _StubeAppState extends State<StubeApp> {
         backupBuilder: widget.backupBuilder,
         openImportQueue: widget.openImportQueue,
         importStamp: widget.importStamp,
+        bindingRetryEvery: widget.bindingRetryEvery,
+        bindingRetryLongest: widget.bindingRetryLongest,
         shareImport: widget.shareImport,
         backupOnboarding: widget.backupOnboarding,
       ),

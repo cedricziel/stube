@@ -213,7 +213,14 @@ void main() {
 
     /// The app root with Files not hosted, so a delivered share ends in a plain, observable
     /// message instead of a web page.
-    Future<void> launch(WidgetTester tester, _FakeSharedText source) async {
+    /// Starts the app and waits for [waitFor] (named [what]), what the test asserts on next, and
+    /// fails loudly if it never comes, so a slow machine cannot reach the assertion early.
+    Future<void> launch(
+      WidgetTester tester,
+      _FakeSharedText source, {
+      required Finder waitFor,
+      required String what,
+    }) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -229,7 +236,11 @@ void main() {
           themeMode: ThemeMode.light,
         ),
       );
-      await settle(tester);
+      await settleOrFail(
+        tester,
+        done: () => waitFor.evaluate().isNotEmpty,
+        what: what,
+      );
     }
 
     final delivered = find.textContaining("Files isn't available here");
@@ -241,7 +252,12 @@ void main() {
       await real(tester, phone.seed);
       final source = _FakeSharedText('https://home.example.org/app/files/x');
 
-      await launch(tester, source);
+      await launch(
+        tester,
+        source,
+        waitFor: delivered,
+        what: 'the delivered share',
+      );
 
       expect(delivered, findsOneWidget);
       expect(source.waiting, isNull, reason: 'taken once');
@@ -253,7 +269,12 @@ void main() {
       platform(TargetPlatform.android);
       await real(tester, phone.seed);
       final source = _FakeSharedText();
-      await launch(tester, source);
+      await launch(
+        tester,
+        source,
+        waitFor: find.byType(NavigationBar),
+        what: 'the signed-in shell',
+      );
       expect(delivered, findsNothing);
 
       source.share('https://home.example.org/app/files/x');
@@ -267,7 +288,12 @@ void main() {
     ) async {
       platform(TargetPlatform.android);
       final source = _FakeSharedText();
-      await launch(tester, source);
+      await launch(
+        tester,
+        source,
+        waitFor: find.text('Find your Stube'),
+        what: 'the connect page',
+      );
       expect(find.text('Find your Stube'), findsOneWidget);
 
       source.share('https://home.example.org/app/files/x');
@@ -278,14 +304,16 @@ void main() {
       await tester.enterText(find.byType(TextField), 'home.example.org');
       await tester.pump();
       await tester.tap(find.widgetWithText(FilledButton, 'Connect'));
-      await settle(
+      await settleOrFail(
         tester,
         done: () => find.text('Sign in').evaluate().isNotEmpty,
+        what: 'the sign-in page',
       );
       await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
-      await settle(
+      await settleOrFail(
         tester,
         done: () => find.byType(NavigationBar).evaluate().isNotEmpty,
+        what: 'the signed-in shell',
       );
 
       expect(find.byType(NavigationBar), findsOneWidget);
@@ -299,7 +327,12 @@ void main() {
       platform(TargetPlatform.android);
       await real(tester, phone.seed);
       final source = _FakeSharedText();
-      await launch(tester, source);
+      await launch(
+        tester,
+        source,
+        waitFor: find.byType(NavigationBar),
+        what: 'the signed-in shell',
+      );
 
       source.waiting = 'https://home.example.org/app/files/x';
       for (final state in [

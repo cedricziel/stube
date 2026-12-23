@@ -127,6 +127,8 @@ void main() {
     watchEvery: const Duration(milliseconds: 10),
     stopWait: const Duration(milliseconds: 200),
     newBatchId: () => 'b1',
+    // These tests are not about the preparing screen: it would put a moment before Add.
+    prepareAfter: const Duration(hours: 1),
   );
 
   Widget app({ShareImportSetup? shareImport}) => StubeApp(

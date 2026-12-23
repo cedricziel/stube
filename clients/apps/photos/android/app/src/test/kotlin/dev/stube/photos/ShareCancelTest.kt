@@ -25,6 +25,9 @@ import org.junit.rules.TemporaryFolder
  * more for that share, however slow a query already running is.
  */
 class ShareCancelTest {
+    @get:org.junit.Rule
+    val freshBlocked = FreshBlockedProviders()
+
     @get:Rule
     val folder = TemporaryFolder()
 

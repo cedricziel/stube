@@ -12,6 +12,7 @@ import java.io.File
  *   copyItem {shareId, index, directory, name, capRoom, spaceRoom, declaredSize}
  *                                        one item to `<directory>/<name>`; the URI is the intent's
  *   cancel / finish {shareId}            stop the copy / end the share and promote the next one
+ *   release {shareId}                    end the share unless another engine is copying it; says whether it did
  *
  * and, from this side, the pings `shareArrived`, `shareRefused` and `progress`.
  *
@@ -68,7 +69,40 @@ class ShareChannel(
     private val roots: () -> List<File>,
     private val notify: (method: String, args: Map<String, Any?>) -> Unit,
     private val describeOpener: java.util.concurrent.Executor = ShareWorkers.describes,
+    private val limits: SilenceLimits = SilenceLimits(),
+    private val blocked: BlockedProviders = BlockedProviders.process,
+    /**
+     * Tells the process's engines of the share that was promoted when another ended: the route's
+     * newest engine, which may not be this one. Without one the share is told through [notify].
+     */
+    private val promote: ((Map<String, Any?>) -> Unit)? = null,
 ) : ShareSink {
+    // The shares this engine began to copy: they are its own until they end. When the engine goes
+    // away its copy is stopped and the share is given back, for the next engine to take (design A11).
+    private val copying = java.util.Collections.synchronizedSet(HashSet<Long>())
+
+    /** Another engine took the share that [promote] told of: it is told here, to the app. */
+    fun announce(share: Map<String, Any?>) = notify("shareArrived", share)
+
+    /** The active share, again, to the app: an engine that was left by another asks for it. */
+    fun announceActive() {
+        holder.active?.let { notify("shareArrived", shareMap(it)) }
+    }
+
+    @Volatile
+    private var detached = false
+
+    /**
+     * The engine is gone: what it was copying is stopped and the share given back, not cancelled,
+     * so an engine that attaches next (the activity was recreated) can take it. Nothing this
+     * channel is asked afterwards reaches the holder.
+     */
+    fun detach() {
+        detached = true
+        val ids = synchronized(copying) { copying.toList().also { copying.clear() } }
+        ids.forEach { holder.abandon(it) }
+    }
+
     /**
      * A new intent arrived. A share is held (and announced if it became the active one) or refused
      * with a reason; an intent that is not a share (the launcher's) is ignored.
@@ -91,7 +125,7 @@ class ShareChannel(
      * Answers [method]; never throws an exception: what goes wrong inside is the reply `internal`,
      * which says nothing of the cause (it could name a path or a URI).
      */
-    fun call(method: String, args: Map<String, Any?>): ChannelReply = try {
+    fun call(method: String, args: Map<String, Any?>): ChannelReply = if (detached) ChannelReply.Error("detached") else try {
         dispatch(method, args)
     } catch (e: Exception) {
         ChannelReply.Error("internal")
@@ -100,7 +134,10 @@ class ShareChannel(
     private fun dispatch(method: String, args: Map<String, Any?>): ChannelReply = when (method) {
         "activeShare" -> ChannelReply.Ok(holder.active?.let { shareMap(it) })
         "markEligible" -> withShare(args) { id ->
-            holder.markEligible(id)?.let { ChannelReply.Ok(it.size) } ?: ChannelReply.Error("not_active")
+            holder.markEligible(id)?.let {
+                copying += id
+                ChannelReply.Ok(it.size)
+            } ?: ChannelReply.Error("not_active")
         }
         "describe" -> withShare(args) { id -> describe(id) }
         "copyItem" -> copyItem(args)
@@ -108,10 +145,23 @@ class ShareChannel(
             if (holder.cancel(id)) ChannelReply.Ok(null) else ChannelReply.Error("unknown_share")
         }
         "finish" -> withShare(args) { id ->
-            holder.finish(id)?.let { notify("shareArrived", shareMap(it)) }
+            copying -= id
+            holder.finish(id)?.let(::promoted)
             ChannelReply.Ok(null)
         }
+        // Ends the share unless another engine is copying it; says whether it did.
+        "release" -> withShare(args) { id ->
+            val released = holder.release(id)
+            if (released.ended) copying -= id
+            released.promoted?.let(::promoted)
+            ChannelReply.Ok(released.ended)
+        }
         else -> ChannelReply.Error("unknown_method")
+    }
+
+    private fun promoted(share: HeldShare) {
+        val told = shareMap(share)
+        promote?.invoke(told) ?: notify("shareArrived", told)
     }
 
     private fun withShare(args: Map<String, Any?>, body: (Long) -> ChannelReply): ChannelReply {
@@ -143,7 +193,13 @@ class ShareChannel(
             val meta = when (val read = readMetadata(permit, uri)) {
                 is Read.Meta -> read.value
                 Read.Cancelled -> return ChannelReply.Error("cancelled")
-                Read.Busy -> return ChannelReply.Error("busy")
+                // Nothing came within the limit, the provider still holds a call, or no place is free
+                // for another (the ones of providers that hold them): this item is left out as one that
+                // took too long. Only a silent provider is asked no more; a busy place says nothing of one.
+                Read.Silent, Read.Busy -> if (unsupported) null else {
+                    items += mapOf("index" to item.index, "displayName" to ShareIntake.sanitizedName(null), "mediaType" to "", "size" to -1L, "leftOut" to "timeout")
+                    continue
+                }
             }
             if (!live(id, permit)) return ChannelReply.Error("cancelled")
             // A selection of mixed kinds declares a whole family (the wildcard of every type, or
@@ -175,6 +231,7 @@ class ShareChannel(
         class Meta(val value: ItemMetadata?) : Read()
         object Cancelled : Read()
         object Busy : Read()
+        object Silent : Read()
     }
 
     /**
@@ -183,17 +240,38 @@ class ShareChannel(
      * nothing else. A provider that fails to say is no metadata, not an error.
      */
     private fun readMetadata(permit: EligibilityPermit, uri: String): Read {
+        if (permit.silence.isSilent(uri) || blocked.isBlocked(uri)) return Read.Silent
         val call = AbandonableValue<ItemMetadata?>()
+        val track = blocked.call(uri)
         val abandon = java.io.Closeable { call.abandon() }
         if (!permit.control.register(abandon, quick = true)) return Read.Cancelled
         try {
             try {
-                describeOpener.execute { call.run { describer.describe(uri) } }
+                describeOpener.execute {
+                    try {
+                        call.run { describer.describe(uri) }
+                    } finally {
+                        track.returned()
+                    }
+                }
             } catch (e: java.util.concurrent.RejectedExecutionException) {
                 return Read.Busy
             }
-            val done = call.await() ?: return Read.Cancelled
-            return Read.Meta(if (done.error != null) null else done.value)
+            return when (val waited = call.awaitFor(limits.metadataMs)) {
+                AbandonableValue.Waited.Abandoned -> {
+                    // Cancelled while the provider may still hold the call: its place stays taken.
+                    track.cancelled()
+                    Read.Cancelled
+                }
+                AbandonableValue.Waited.TimedOut -> {
+                    // The thread stays in the provider until it returns; nothing waits for it.
+                    track.timedOut()
+                    call.abandon()
+                    permit.silence.metadataSilent(uri)
+                    Read.Silent
+                }
+                is AbandonableValue.Waited.Got -> Read.Meta(if (waited.done.error != null) null else waited.done.value)
+            }
         } finally {
             permit.control.unregister(abandon)
         }

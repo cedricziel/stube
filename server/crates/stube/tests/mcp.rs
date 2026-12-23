@@ -15,7 +15,7 @@ use std::io::{Read as _, Write as _};
 use std::time::Duration;
 
 use axum::Router;
-use inprocess::{base_env, serve, sources, wait_ready};
+use inprocess::{base_env, serve, sources};
 use stube::server;
 use stube_db::testing::TestDb;
 use tempfile::TempDir;
@@ -28,7 +28,7 @@ async fn start(db: &TestDb, dir: &TempDir) -> (String, inprocess::Running) {
     env.push(("STUBE_MCP__ENABLED", "true".to_owned()));
     let loaded = server::load(&sources(&env, dir), Vec::new()).unwrap();
     let running = serve(loaded, Router::new());
-    wait_ready(&addr).await;
+    running.wait_ready(&addr).await;
     (addr, running)
 }
 

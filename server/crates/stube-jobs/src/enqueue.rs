@@ -8,6 +8,7 @@ use sqlx::PgConnection;
 use stube_db::InstanceTx;
 use stube_sdk::jobs::{EnqueueRequest, JobError, JobId, Jobs, ScheduleId, ScheduleRequest};
 use stube_sdk::scope::HouseholdTx;
+use stube_sdk::scope::module_lock_name;
 use stube_sdk::{BoxFuture, CORE_ID, HouseholdId};
 
 use crate::registry::KindRegistry;
@@ -263,7 +264,7 @@ pub async fn lock_shared(
     module: &str,
 ) -> Result<(), sqlx::Error> {
     sqlx::query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))")
-        .bind(format!("stube/household-module/{household}/{module}"))
+        .bind(module_lock_name(household, module))
         .execute(conn)
         .await
         .map(|_| ())

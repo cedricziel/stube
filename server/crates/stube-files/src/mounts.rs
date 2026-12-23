@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::http::HouseholdPrincipal;
+use stube_sdk::jobs::JobError;
 use stube_sdk::jobs::{
     EnqueueRequest, ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, JobPayload, RecurringJob,
 };
@@ -964,7 +965,7 @@ pub async fn detach(
             EnqueueRequest::new(DETACH_KIND, payload).dedup_key(format!("mount-detach:{mount}")),
         )
         .await
-        .map_err(|error| Problem::internal(&error))?;
+        .map_err(JobError::into_problem)?;
     tx.commit().await?;
     Ok(DetachAccepted {
         job: job.to_string(),

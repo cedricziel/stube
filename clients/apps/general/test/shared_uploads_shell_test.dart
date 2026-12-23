@@ -136,9 +136,10 @@ void main() {
           ),
         ),
       );
-      await settle(
+      await settleOrFail(
         tester,
         done: () => find.byType(NavigationBar).evaluate().isNotEmpty,
+        what: 'the signed-in shell',
       );
     }
 

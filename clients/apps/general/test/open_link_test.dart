@@ -374,7 +374,11 @@ void main() {
     await paste(tester, folderLink);
     final gate = server.holdNextResolve = Completer<void>();
     await tester.tap(find.widgetWithText(FilledButton, 'Open'));
-    await settle(tester, done: () => server.resolves.isNotEmpty);
+    await settleOrFail(
+      tester,
+      done: () => server.resolves.isNotEmpty,
+      what: 'the link to be resolved',
+    );
     final button = tester.widget<IconButton>(
       find.widgetWithIcon(IconButton, Icons.close),
     );
@@ -427,7 +431,11 @@ void main() {
     await paste(tester, folderLink);
     final gate = server.holdNextResolve = Completer<void>();
     await tester.tap(find.widgetWithText(FilledButton, 'Open'));
-    await settle(tester, done: () => server.resolves.isNotEmpty);
+    await settleOrFail(
+      tester,
+      done: () => server.resolves.isNotEmpty,
+      what: 'the link to be resolved',
+    );
     field.focusNode!.requestFocus();
     await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
@@ -715,7 +723,11 @@ void main() {
     await paste(tester, folderLink);
     final gate = server.holdNextResolve = Completer<void>();
     await tester.tap(find.widgetWithText(FilledButton, 'Open'));
-    await settle(tester, done: () => server.resolves.isNotEmpty);
+    await settleOrFail(
+      tester,
+      done: () => server.resolves.isNotEmpty,
+      what: 'the link to be resolved',
+    );
 
     await tester.pageBack();
     await idle(tester);
@@ -1193,9 +1205,10 @@ void main() {
       // The server recovers and the app is brought back to the front.
       server.modulesStatus = null;
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      await settle(
+      await settleOrFail(
         tester,
         done: () => find.byType(NavigationBar).evaluate().isNotEmpty,
+        what: 'the signed-in shell',
       );
       await idle(tester);
 
@@ -1737,7 +1750,11 @@ void main() {
       final before = routePushes().length;
       final gate = server.holdNextResolve = Completer<void>();
       await tester.tap(find.widgetWithText(FilledButton, 'Open'));
-      await settle(tester, done: () => server.resolves.isNotEmpty);
+      await settleOrFail(
+        tester,
+        done: () => server.resolves.isNotEmpty,
+        what: 'the link to be resolved',
+      );
 
       await tester.pageBack();
       await idle(tester);

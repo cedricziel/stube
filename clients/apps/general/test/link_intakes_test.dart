@@ -38,8 +38,12 @@ void main() {
   final delivered = find.textContaining("can't open this link in Hub yet");
   final noFiles = find.textContaining("Files isn't available here");
 
+  /// Starts the app and waits for [waitFor] (named [what]), what the test asserts on next, and
+  /// fails loudly if it never comes, so a slow machine cannot reach the assertion early.
   Future<void> launch(
     WidgetTester tester, {
+    required Finder waitFor,
+    required String what,
     _Links? links,
     _Shared? shared,
     List<Uri>? opened,
@@ -64,21 +68,27 @@ void main() {
         themeMode: ThemeMode.light,
       ),
     );
-    await settle(tester);
+    await settleOrFail(
+      tester,
+      done: () => waitFor.evaluate().isNotEmpty,
+      what: what,
+    );
   }
 
   Future<void> signIn(WidgetTester tester) async {
     await tester.enterText(find.byType(TextField), 'home.example.org');
     await tester.pump();
     await tester.tap(find.widgetWithText(FilledButton, 'Connect'));
-    await settle(
+    await settleOrFail(
       tester,
       done: () => find.text('Sign in').evaluate().isNotEmpty,
+      what: 'the sign-in page',
     );
     await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
-    await settle(
+    await settleOrFail(
       tester,
       done: () => find.byType(NavigationBar).evaluate().isNotEmpty,
+      what: 'the signed-in shell',
     );
   }
 
@@ -88,7 +98,13 @@ void main() {
       platform(TargetPlatform.android);
       final links = _Links();
       final opened = <Uri>[];
-      await launch(tester, links: links, opened: opened);
+      await launch(
+        tester,
+        links: links,
+        opened: opened,
+        waitFor: find.text('Find your Stube'),
+        what: 'the connect page',
+      );
       expect(find.text('Find your Stube'), findsOneWidget);
       links.arrive('https://home.example.org/app/music');
       await tester.pump();
@@ -106,7 +122,12 @@ void main() {
     (tester) async {
       platform(TargetPlatform.android);
       final links = _Links();
-      await launch(tester, links: links);
+      await launch(
+        tester,
+        links: links,
+        waitFor: find.text('Find your Stube'),
+        what: 'the connect page',
+      );
       expect(find.text('Find your Stube'), findsOneWidget);
 
       links.arrive(wrapper);
@@ -126,7 +147,12 @@ void main() {
       platform(TargetPlatform.android);
       await real(tester, phone.seed);
 
-      await launch(tester, links: _Links(waiting: wrapper));
+      await launch(
+        tester,
+        links: _Links(waiting: wrapper),
+        waitFor: delivered,
+        what: 'the delivered link',
+      );
 
       expect(delivered, findsOneWidget);
     },
@@ -139,7 +165,13 @@ void main() {
     await real(tester, phone.seed);
     final links = _Links();
     final shared = _Shared();
-    await launch(tester, links: links, shared: shared);
+    await launch(
+      tester,
+      links: links,
+      shared: shared,
+      waitFor: find.byType(NavigationBar),
+      what: 'the signed-in shell',
+    );
 
     // Android's channel never carries an iOS link and iOS's never carries a share.
     shared.share(wrapper);

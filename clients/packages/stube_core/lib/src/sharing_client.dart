@@ -78,6 +78,61 @@ final class SharingClient {
     publicLinks: await _any('/api/v1/share-links', object, 'listShareLinks'),
   );
 
+  /// Every direct share and live public link of the object with the global id [object], one
+  /// line each: `share|id|subject|role|expires_at` and `link|id|role|has_password|expires_at`.
+  /// The line changes when who it is for, what it allows or when it ends changes, so a hash of
+  /// the lines says whether an audience a person accepted is still the audience there is.
+  ///
+  /// Both lists are read to the last page. [SharingAnswerMalformed] for a page that is not one, an
+  /// item without a string `id`, a cursor that comes back, or more than [_maxPages] pages: a
+  /// partial list is never returned, because it could be mistaken for the whole audience.
+  Future<List<String>> entries(String object) async => [
+    ...await _all('/api/v1/shares', object, 'listShares', (i) {
+      return 'share|${i['id']}|${i['subject']}|${i['role']}|${i['expires_at']}';
+    }),
+    ...await _all('/api/v1/share-links', object, 'listShareLinks', (i) {
+      return 'link|${i['id']}|${i['role']}|${i['has_password']}|${i['expires_at']}';
+    }),
+  ];
+
+  static const _maxPages = 50;
+
+  Future<List<String>> _all(
+    String path,
+    String object,
+    String operation,
+    String Function(Map<Object?, Object?> item) line,
+  ) async {
+    final lines = <String>[];
+    final cursors = <String>{};
+    String? cursor;
+    for (var pages = 0; pages < _maxPages; pages++) {
+      final page = await _client.get<Object?>(
+        path,
+        query: {'object': object, 'limit': '100', 'cursor': ?cursor},
+      );
+      if (page is! Map || !page.containsKey('next_cursor')) {
+        throw SharingAnswerMalformed(operation);
+      }
+      final items = page['items'];
+      final next = page['next_cursor'];
+      if (items is! List ||
+          (next != null && (next is! String || next.isEmpty))) {
+        throw SharingAnswerMalformed(operation);
+      }
+      for (final item in items) {
+        if (item is! Map || item['id'] is! String) {
+          throw SharingAnswerMalformed(operation);
+        }
+        lines.add(line(item));
+      }
+      if (next == null) return lines;
+      if (!cursors.add(next as String)) throw SharingAnswerMalformed(operation);
+      cursor = next;
+    }
+    throw SharingAnswerMalformed(operation);
+  }
+
   Future<bool> _any(String path, String object, String operation) async {
     final page = await _client.get<Object?>(
       path,

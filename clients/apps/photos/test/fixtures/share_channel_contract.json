@@ -3,19 +3,20 @@
   "version": 1,
   "channel": "dev.stube.photos/share_intake",
   "codes": {
-    "methods": ["activeShare", "markEligible", "describe", "copyItem", "cancel", "finish"],
+    "methods": ["activeShare", "markEligible", "describe", "copyItem", "cancel", "finish", "release"],
     "pings": ["shareArrived", "shareRefused", "progress"],
     "outcomes": ["copied", "unreadable", "refused", "budget", "cancelled"],
-    "unreadableCauses": ["denied", "missing", "io", "busy"],
+    "unreadableCauses": ["denied", "missing", "io", "busy", "timeout"],
     "refusals": ["bad_name", "not_in_share", "name_taken"],
     "budgetWhich": ["cap", "no_space"],
     "errors": {
       "activeShare": [],
       "markEligible": ["bad_args", "not_active"],
-      "describe": ["bad_args", "not_eligible", "cancelled", "busy"],
+      "describe": ["bad_args", "not_eligible", "cancelled"],
       "copyItem": ["bad_args", "not_eligible", "bad_directory", "write_failed", "cleanup_failed", "busy"],
       "cancel": ["bad_args", "unknown_share"],
       "finish": ["bad_args"],
+      "release": ["bad_args"],
       "any": ["unknown_method", "internal"]
     },
     "errorDetails": {
@@ -83,6 +84,17 @@
       }
     },
     {
+      "id": "describe_ok_silent_item",
+      "request": { "method": "describe", "args": { "shareId": 1 } },
+      "reply": {
+        "ok": [
+          { "index": 0, "displayName": "IMG_1.jpg", "mediaType": "image/jpeg", "size": 1234 },
+          { "index": 1, "displayName": "shared", "mediaType": "", "size": -1, "leftOut": "timeout" },
+          { "index": 2, "displayName": "IMG_3.mp4", "mediaType": "image/jpeg", "size": -1 }
+        ]
+      }
+    },
+    {
       "id": "describe_not_eligible",
       "request": { "method": "describe", "args": { "shareId": 1 } },
       "reply": { "error": { "code": "not_eligible" } }
@@ -138,6 +150,14 @@
         "args": { "shareId": 1, "index": 0, "directory": "$batch", "name": "s0", "capRoom": 1048576, "spaceRoom": 1048576, "declaredSize": -1 }
       },
       "reply": { "ok": { "outcome": "unreadable", "cause": "busy" } }
+    },
+    {
+      "id": "copy_unreadable_timeout",
+      "request": {
+        "method": "copyItem",
+        "args": { "shareId": 1, "index": 0, "directory": "$batch", "name": "s0", "capRoom": 1048576, "spaceRoom": 1048576, "declaredSize": -1 }
+      },
+      "reply": { "ok": { "outcome": "unreadable", "cause": "timeout" } }
     },
     {
       "id": "copy_refused_bad_name",
@@ -231,9 +251,15 @@
       "reply": { "error": { "code": "cancelled" } }
     },
     {
-      "id": "describe_error_busy",
+      "id": "describe_ok_busy_item",
       "request": { "method": "describe", "args": { "shareId": 1 } },
-      "reply": { "error": { "code": "busy" } }
+      "reply": {
+        "ok": [
+          { "index": 0, "displayName": "shared", "mediaType": "", "size": -1, "leftOut": "timeout" },
+          { "index": 1, "displayName": "shared", "mediaType": "", "size": -1, "leftOut": "timeout" },
+          { "index": 2, "displayName": "shared", "mediaType": "", "size": -1, "leftOut": "timeout" }
+        ]
+      }
     },
     {
       "id": "copy_error_busy",
@@ -284,6 +310,27 @@
       "id": "finish_bad_args",
       "malformed": true,
       "request": { "method": "finish", "args": {} },
+      "reply": { "error": { "code": "bad_args" } }
+    },
+    {
+      "id": "release_ends_a_share_nobody_copies",
+      "request": { "method": "release", "args": { "shareId": 1 } },
+      "reply": { "ok": true }
+    },
+    {
+      "id": "release_leaves_a_share_that_is_copied",
+      "request": { "method": "release", "args": { "shareId": 1 } },
+      "reply": { "ok": false }
+    },
+    {
+      "id": "release_unknown_share",
+      "request": { "method": "release", "args": { "shareId": 9 } },
+      "reply": { "ok": false }
+    },
+    {
+      "id": "release_bad_args",
+      "malformed": true,
+      "request": { "method": "release", "args": {} },
       "reply": { "error": { "code": "bad_args" } }
     },
     {

@@ -32,6 +32,9 @@ enum DecisionState {
   ended,
 }
 
+/// What a Cancel that could not delete the unconfirmed copies says.
+const removeFailedWords = "Couldn't remove the copies right now. Try again.";
+
 /// What one call of [ShareDecision.confirm] or [ShareDecision.dismiss] did.
 enum DecisionOutcome {
   /// The share is confirmed (adopted, parked or waiting to be adopted).
@@ -245,12 +248,7 @@ final class ShareDecision extends ChangeNotifier {
       case DiscardRefused(:final reason):
         return _end(reason, DecisionOutcome.kept);
       case DiscardFailed():
-        _move(
-          DecisionState.ready,
-          problem: _problemOf(
-            "Couldn't remove the copies right now. Try again.",
-          ),
-        );
+        _move(DecisionState.ready, problem: _problemOf(removeFailedWords));
         return DecisionOutcome.failed;
     }
   }
@@ -301,11 +299,13 @@ final class ShareDecision extends ChangeNotifier {
     List<String> leftOut = const [],
     List<String> unidentified = const [],
     List<String> unreadable = const [],
+    List<String> tooSlow = const [],
     List<String> noSpace = const [],
     List<String> overSize = const [],
     int overCap = 0,
     ShareIdentity? initial,
     DateTime Function() now = DateTime.now,
+    Duration settle = Duration.zero,
   }) => ListenableBuilder(
     listenable: this,
     builder: (context, _) => ShareConfirmationSheet(
@@ -315,6 +315,7 @@ final class ShareDecision extends ChangeNotifier {
       leftOut: leftOut,
       unidentified: unidentified,
       unreadable: unreadable,
+      tooSlow: tooSlow,
       noSpace: noSpace,
       overSize: overSize,
       overCap: overCap,
@@ -323,6 +324,7 @@ final class ShareDecision extends ChangeNotifier {
       busy: busy,
       problem: problem,
       now: now,
+      settle: settle,
       onConfirm: onConfirm,
       onDismiss: onDismiss,
     ),

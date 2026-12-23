@@ -31,7 +31,7 @@ use stube_testkit::media::{Movie, TiffValue, jpeg_with_exif, movie, tag, tiff};
 use tempfile::TempDir;
 use uuid::Uuid;
 
-use inprocess::{serve, wait_ready};
+use inprocess::serve;
 use net::closed_port;
 
 #[tokio::test(flavor = "multi_thread")]
@@ -183,7 +183,7 @@ async fn startup_backfill_exposes_existing_managed_file_in_photos_timeline() {
     admin.close().await.unwrap();
 
     let running = serve(loaded, axum::Router::new());
-    wait_ready(&addr).await;
+    running.wait_ready(&addr).await;
 
     let principal = member_principal(account, household);
     let authz = photos_authz();
@@ -518,7 +518,7 @@ async fn startup_recovery_extracts_existing_pending_photo_and_video_without_reup
     admin.close().await.unwrap();
 
     let running = serve(loaded, axum::Router::new());
-    wait_ready(&addr).await;
+    running.wait_ready(&addr).await;
     tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             let mut admin = sqlx::PgConnection::connect(test_db.admin_url())
@@ -923,7 +923,7 @@ async fn startup_recovery_moves_a_video_held_xmp_to_the_photo_without_reupload()
     admin.close().await.unwrap();
 
     let running = serve(loaded, axum::Router::new());
-    wait_ready(&addr).await;
+    running.wait_ready(&addr).await;
     tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             let mut admin = sqlx::PgConnection::connect(test_db.admin_url())

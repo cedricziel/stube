@@ -565,6 +565,43 @@ async fn patch_for_disabled_module_stores_nothing() {
     assert_eq!(rows(&fx, "tasks").await.len(), 0);
 }
 
+/// The gateway's cached view still says on; the commit reads the stored choice.
+#[tokio::test]
+async fn a_patch_admitted_before_the_module_was_turned_off_stores_nothing() {
+    let fx = fixture().await;
+    let patch = |scope: &'static str, view: &'static str| {
+        send(
+            &fx,
+            Method::PATCH,
+            scope,
+            "alice",
+            &[],
+            Some(json!({"default_view": view})),
+        )
+    };
+    let household = "/api/v1/settings/notes/household";
+    let account = "/api/v1/settings/notes/account";
+    assert_eq!(patch(household, "week").await.status, StatusCode::OK);
+    let before = rows(&fx, "notes").await;
+    let choices = store(&fx.db);
+    let mut tx = ModuleTxSource::core(fx.db.clone())
+        .begin(&stube_sdk::TxScope::for_job(fx.household, "test"))
+        .await
+        .unwrap();
+    choices.set(&mut tx, "notes", false, None).await.unwrap();
+    choices.commit(tx).await.unwrap();
+
+    let refused = [
+        patch(household, "month").await,
+        patch(account, "month").await,
+    ];
+
+    for answer in refused {
+        assert_eq!(answer.status, StatusCode::NOT_FOUND, "{}", answer.body);
+    }
+    assert_eq!(rows(&fx, "notes").await, before);
+}
+
 #[tokio::test]
 async fn link_principal_is_forbidden() {
     let fx = fixture().await;

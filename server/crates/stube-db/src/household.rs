@@ -1,8 +1,8 @@
 //! Household transactions for a module (design D5).
 
-use stube_sdk::BoxFuture;
 use stube_sdk::problem::{CoreProblem, Problem};
-use stube_sdk::scope::{HouseholdTx, TxScope, TxSource};
+use stube_sdk::scope::{Actor, HouseholdTx, TxScope, TxSource};
+use stube_sdk::{BoxFuture, CORE_ID};
 
 use crate::{Db, DbError};
 
@@ -16,6 +16,8 @@ use crate::{Db, DbError};
 pub struct ModuleTxSource {
     db: Db,
     search_path: String,
+    /// The module whose request writes are checked at commit; none for the core.
+    module: Option<String>,
 }
 
 impl ModuleTxSource {
@@ -31,6 +33,7 @@ impl ModuleTxSource {
         Ok(Self {
             db,
             search_path: format!("{schema}, public, pg_temp"),
+            module: (id != CORE_ID).then(|| id.to_owned()),
         })
     }
 
@@ -41,6 +44,7 @@ impl ModuleTxSource {
         Self {
             db,
             search_path: "core, public, pg_temp".to_owned(),
+            module: None,
         }
     }
 }
@@ -49,7 +53,22 @@ impl TxSource for ModuleTxSource {
     fn begin<'a>(&'a self, scope: &'a TxScope) -> BoxFuture<'a, Result<HouseholdTx, Problem>> {
         Box::pin(async move {
             let household = scope.household();
-            let mut tx = self.db.pool().begin().await.map_err(|e| match e {
+            // Jobs and events are not checked: a purge waits for the module's running
+            // jobs, and an event delivery holds the module's lock. Every other actor is,
+            // also a new kind.
+            let guarded = match scope.actor() {
+                Actor::Job(_) | Actor::Event(_) => None,
+                _ => self.module.as_deref(),
+            };
+            // The commit's check reads the household's choice after taking a lock, which
+            // an older snapshot would not show; a core transaction may carry that check
+            // too.
+            let begun = self
+                .db
+                .pool()
+                .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
+                .await;
+            let mut tx = begun.map_err(|e| match e {
                 // Overload, not a fault: callers may retry.
                 sqlx::Error::PoolTimedOut | sqlx::Error::PoolClosed => {
                     Problem::core(CoreProblem::NotReady)
@@ -66,7 +85,11 @@ impl TxSource for ModuleTxSource {
             .execute(&mut *tx)
             .await
             .map_err(internal)?;
-            Ok(HouseholdTx::new(tx, household, self.search_path.clone()))
+            let mut tx = HouseholdTx::new(tx, household, self.search_path.clone());
+            if let Some(module) = guarded {
+                tx.guard_module_writes(module);
+            }
+            Ok(tx)
         })
     }
 }

@@ -129,6 +129,27 @@ void main() {
       expect(done.any((r) => stagedLeft(c, r)), isFalse);
     });
 
+    test(
+      'the_library_is_told_at_once_when_the_album_step_found_the_assets',
+      () async {
+        late final Harness c;
+        c = await boot(beforeJoin: (_) => choose(c));
+        a = c;
+        c.bridge.items = 1;
+        c.bridge.declared[0] = 40;
+        inLibrary(c, 40);
+
+        await c.engine.submit(await c.stage());
+        await c.engine.whenIdle();
+        await Future<void>.delayed(Duration.zero);
+
+        expect(c.events.last.phase, ImportPhase.done);
+        expect(c.libraryChanges, [
+          'b1',
+        ], reason: 'the assets are known: no look');
+      },
+    );
+
     test('a library hit whose album step completes stays left out, not '
         'added, though the step clears its reason', () async {
       late final Harness c;
