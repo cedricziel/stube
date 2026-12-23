@@ -68,6 +68,9 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
   BackupEnrollment? _found;
   BackupStart _start = const BackupStartUnknown();
   PhotosBackupSelection? _selection;
+  int? _notRecorded;
+  var _countRead = 0;
+  String? _deviceId;
   var _keptOn = false;
   PhotosBackupStatusController? _controller;
   BackupLedger? _ledger;
@@ -93,6 +96,8 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) unawaited(_readSetup());
+    // Away from the app, a run of its own may read the library: the count gives way.
+    if (state == AppLifecycleState.paused) _countRead++;
   }
 
   void _runChanged(FirstRunState state) {
@@ -122,6 +127,24 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
       _start = start;
       _selection = selection;
     });
+    unawaited(_count());
+  }
+
+  /// Counts what no run has looked at. Nothing is claimed while it does.
+  Future<void> _count() async {
+    final read = ++_countRead;
+    if (_notRecorded != null) setState(() => _notRecorded = null);
+    final ledger = _ledger;
+    final deviceId = _deviceId;
+    if (ledger == null || deviceId == null) return;
+    bool over() => !mounted || read != _countRead;
+    final count = await widget.backup?.notRecorded(
+      ledger,
+      deviceId,
+      cancelled: over,
+    );
+    if (over()) return;
+    setState(() => _notRecorded = count);
   }
 
   Future<void> _look() async {
@@ -153,6 +176,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     PhotosBackupStatusController? controller;
     if (found is BackupEnrolled) {
       _ledger = found.ledger;
+      _deviceId = found.deviceId;
       controller = _controller = PhotosBackupStatusController(
         ledger: found.ledger,
         deviceId: found.deviceId,
@@ -167,6 +191,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
       _start = start;
       _selection = selection;
     });
+    unawaited(_count());
     await _close(old);
   }
 
@@ -345,6 +370,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
         onReload: controller.refresh,
         start: _start,
         selection: _selection,
+        notRecorded: _notRecorded,
         bottom: backup == null
             ? null
             : _BackupBar(

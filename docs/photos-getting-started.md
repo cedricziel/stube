@@ -46,7 +46,9 @@ If the list says **No albums yet**, the account has no albums that it owns. This
 
 On an iPhone or an Android phone, choose **Account**, then **Backup**, to reach the Backup screen. Backup never starts by itself: on a phone with no backup the screen offers **Set up backup**, which explains and asks for photo access, lets you choose the device name, the network and power rules and the start day, and only then starts the first backup. The start is **All photos and videos** (**All photos** when videos are left out) unless you choose **From today**. Afterwards **Back up now** starts a run whenever you press it.
 
-If you start the backup from a day, older photos and videos on the phone are not backed up, and the Backup screen says from which day it is up to date. Each phone needs its own folder name; if a name is taken, the form suggests the next free one.
+If you start the backup from a day, older photos and videos on the phone are not backed up, and the Backup screen says from which day it is up to date. When you open the screen, it also counts what on the phone no backup has looked at yet, such as new photos or photos you have since allowed it to read, and says how many are not backed up.
+
+Each phone needs its own folder name; if a name is taken, the form suggests the next free one.
 
 An iPhone sends each photo and video as the library holds it. For an item you edited, it sends the edited version you see in Photos; the unedited original is not saved. An item that cannot be read, for example one that is only in iCloud and does not download, is not counted as backed up, and the next run tries it again. A download from iCloud that already started can finish on mobile data if the phone leaves Wi-Fi meanwhile. Backup on an iPhone has not yet been checked on a real device.
 

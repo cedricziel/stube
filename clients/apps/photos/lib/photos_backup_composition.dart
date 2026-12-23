@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:http/http.dart' as http;
 import 'package:stube_core/stube_core.dart';
 
-import 'backup/account_scope.dart';
 import 'backup/backup_access.dart';
 import 'backup/backup_access_request.dart';
 import 'backup/backup_enrollment.dart';
@@ -16,9 +15,11 @@ import 'backup/device_conditions.dart';
 import 'backup/first_run_launcher.dart';
 import 'backup/foreground_backup.dart' show deviceLibrarySource;
 import 'backup/ledger_file.dart';
+import 'backup/library_scan.dart';
 import 'backup/library_source.dart';
 import 'backup/pending_continue.dart';
 import 'backup/run_progress.dart';
+import 'backup/since_library_source.dart';
 import 'backup/staging_space.dart';
 import 'photos_backup_onboarding.dart';
 import 'photos_backup_onboarding_host.dart';
@@ -121,7 +122,7 @@ base class PhotosBackup {
     Future<void> Function(Duration)? sleep,
   }) : scope = backupScopeFor(session.record.server, session.record.accountId),
        _isCurrent = isCurrent {
-    final source = device.source ?? deviceLibrarySource();
+    final source = _source = device.source ?? deviceLibrarySource();
     _library = PhotosBackupOnboardingLibrary(
       access: BackupAccessFlow(
         source: source,
@@ -176,6 +177,7 @@ base class PhotosBackup {
   late final PhotosBackupOnboardingHost host;
 
   late final PhotosBackupOnboardingLibrary _library;
+  late final LibrarySource _source;
   final bool Function() _isCurrent;
   final _ended = Completer<void>();
   var _closed = false;
@@ -306,6 +308,37 @@ base class PhotosBackup {
       return _selected = count > 0 ? count : null;
     } on Object {
       return _selected = null;
+    }
+  }
+
+  /// How many items in this backup's range [ledger] does not hold as they are now, or null
+  /// when that cannot be counted: no setup, no access, or a run that is reading the library
+  /// itself. A run that starts, or [cancelled] answering true, ends the count. It never prompts.
+  Future<int?> notRecorded(
+    BackupLedger ledger,
+    String deviceId, {
+    bool Function()? cancelled,
+  }) async {
+    if (_closed || busy) return null;
+    try {
+      final setup = await readBackupSetup(
+        directories.durableFor(session.record.server, session.record.accountId),
+        scope,
+      );
+      if (setup == null) return null;
+      final access = await _source.access();
+      if (access != LibraryAccess.full && access != LibraryAccess.limited) {
+        return null;
+      }
+      return await countNotRecorded(
+        SinceLibrarySource(_source, setup.since),
+        ledger,
+        deviceId,
+        includeVideos: setup.policy.includeVideos,
+        cancelled: () => _closed || busy || (cancelled?.call() ?? false),
+      );
+    } on Object {
+      return null;
     }
   }
 
