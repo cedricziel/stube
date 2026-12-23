@@ -149,7 +149,8 @@ Future<ScanOutcome> scanLibrary(
 /// How many items of [source] the ledger does not hold as they are now: what a run would take
 /// up and no run has, because the app may read more since, the item is new or changed, or the
 /// last run ended early. An item with a resource that is not backed up yet is on the ledger's
-/// own list and is not counted again. It reads no content and writes nothing.
+/// own list and is not counted again. It reads no content, asks for no file names (it reads the
+/// library through [LibrarySource.listing], like the scan) and writes nothing.
 ///
 /// Rows are looked up a batch at a time, so a large library never holds up the caller's
 /// isolate. [cancelled] is asked after each item; once it answers true the reading stops and
@@ -162,7 +163,7 @@ Future<int?> countNotRecorded(
   bool Function()? cancelled,
 }) async {
   var count = 0;
-  final batch = <LibraryAsset>[];
+  final batch = <LibraryListing>[];
 
   Future<void> judge() async {
     if (batch.isEmpty) return;
@@ -173,15 +174,14 @@ Future<int?> countNotRecorded(
       final rows = recorded[asset.localId] ?? const {};
       if (rows.values.any((row) => !row.done)) continue;
       final modified = asset.modifiedAt.toUtc().millisecondsSinceEpoch;
-      if (resourcesOf(asset)
-          .any((r) => rows[r.resource]?.modifiedAt != modified)) {
+      if (asset.resources.any((r) => rows[r]?.modifiedAt != modified)) {
         count++;
       }
     }
     batch.clear();
   }
 
-  await for (final asset in source.assets()) {
+  await for (final asset in source.listing()) {
     if (cancelled?.call() ?? false) return null;
     if (!includeVideos && asset.kind == LibraryKind.video) continue;
     batch.add(asset);
