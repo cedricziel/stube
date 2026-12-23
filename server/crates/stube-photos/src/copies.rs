@@ -168,8 +168,9 @@ struct Pairs<'a> {
 }
 
 impl<'a> Pairs<'a> {
-    fn among(rows: &'a [Row]) -> Self {
-        let visible: HashMap<Uuid, &Row> = rows.iter().map(|row| (row.id, row)).collect();
+    fn among(rows: impl IntoIterator<Item = &'a Row>) -> Self {
+        let rows: Vec<&Row> = rows.into_iter().collect();
+        let visible: HashMap<Uuid, &Row> = rows.iter().map(|row| (row.id, *row)).collect();
         let mut withheld = HashSet::new();
         let mut clips = HashMap::new();
         for clip in rows {
@@ -196,6 +197,9 @@ impl<'a> Pairs<'a> {
 
 /// Each of `named` with every copy of it that the caller holds in their library, so that a
 /// change to a photo reaches all of it. The copies of a still are stills, never their clips.
+///
+/// A named id the caller does not hold gets itself and their copies of its content, but is
+/// never a copy of another id: naming it grants nothing over it.
 pub(crate) async fn copies_of(
     tx: &mut HouseholdTx,
     authz: &dyn Authz,
@@ -223,7 +227,9 @@ pub(crate) async fn copies_of(
     .await
     .map_err(|error| Problem::internal(&error))?;
     let others: Vec<Uuid> = same.iter().map(|(id, _)| *id).collect();
-    let held = checked(tx, authz, principal, "library", &others).await?;
+    let every: BTreeSet<Uuid> = named.iter().chain(&others).copied().collect();
+    let every: Vec<Uuid> = every.into_iter().collect();
+    let held = checked(tx, authz, principal, "library", &every).await?;
     // A named Live Photo the caller only sees, through an album or a share, is still a
     // pair to them, so its clip counts where they may view it.
     let own_clips: Vec<Uuid> = same
@@ -234,11 +240,16 @@ pub(crate) async fn copies_of(
     let seen = checked(tx, authz, principal, "view", &own_clips).await?;
     let ids: BTreeSet<Uuid> = named.iter().chain(&held).chain(&seen).copied().collect();
     let rows = read(tx, &ids.into_iter().collect::<Vec<_>>()).await?;
-    let pairs = Pairs::among(&rows);
+    // An unheld, unseen id must not decide what a held still is paired with.
+    let pairs = Pairs::among(
+        rows.iter()
+            .filter(|row| held.contains(&row.id) || seen.contains(&row.id)),
+    );
+    let as_named = Pairs::among(&rows);
     let mut by_key: HashMap<Key<'_>, Vec<Uuid>> = HashMap::new();
     for row in &rows {
-        if !pairs.withheld.contains(&row.id)
-            && !seen.contains(&row.id)
+        if held.contains(&row.id)
+            && !pairs.withheld.contains(&row.id)
             && let Some(key) = pairs.key(row)
         {
             by_key.entry(key).or_default().push(row.id);
@@ -248,6 +259,7 @@ pub(crate) async fn copies_of(
     Ok(named
         .iter()
         .map(|id| {
+            let pairs = if held.contains(id) { &pairs } else { &as_named };
             let same = by_id
                 .get(id)
                 .and_then(|row| pairs.key(row))
