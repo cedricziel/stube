@@ -12,28 +12,110 @@ protocol SharedProvider {
   func withFile(of typeIdentifier: String, _ body: @escaping (URL) throws -> Void) async throws
 }
 
+/// Lets a load be cancelled from outside while it runs: the system's `Progress` is cancelled, and the
+/// waiting caller is resumed at once, once, with `cancelled`.
+private final class LoadState {
+  private let lock = NSLock()
+  private var progress: Progress?
+  private var continuation: CheckedContinuation<Void, Error>?
+  private var cancelRequested = false
+  private var finished = false
+
+  func attach(_ continuation: CheckedContinuation<Void, Error>) {
+    lock.lock()
+    self.continuation = continuation
+    let cancelled = cancelRequested
+    lock.unlock()
+    if cancelled { cancel() }
+  }
+
+  func set(_ progress: Progress?) {
+    lock.lock()
+    self.progress = progress
+    let cancelled = cancelRequested
+    lock.unlock()
+    if cancelled { progress?.cancel() }
+  }
+
+  var isCancelled: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return cancelRequested
+  }
+
+  func cancel() {
+    lock.lock()
+    cancelRequested = true
+    let progress = self.progress
+    lock.unlock()
+    progress?.cancel()
+    finish(.failure(ChunkedCopier.Failure.cancelled))
+  }
+
+  /// Resumes the waiting caller the first time it is called; later calls do nothing.
+  func finish(_ result: Result<Void, Error>) {
+    lock.lock()
+    guard !finished, let continuation else {
+      lock.unlock()
+      return
+    }
+    finished = true
+    self.continuation = nil
+    lock.unlock()
+    continuation.resume(with: result)
+  }
+}
+
 /// The system's item provider as a [SharedProvider]. It only ever asks for a file representation:
 /// never a decoded image and never a `Data` copy of the bytes.
 struct SystemProvider: SharedProvider {
-  let provider: NSItemProvider
+  /// Starts loading the file for a type identifier and says when it is done; the `Progress` it
+  /// returns is what cancels it (an item still coming from iCloud has no other way to stop).
+  typealias Loader = (String, @escaping (URL?, Error?) -> Void) -> Progress?
 
-  var typeIdentifiers: [String] { provider.registeredTypeIdentifiers }
-  var suggestedName: String? { provider.suggestedName }
+  let typeIdentifiers: [String]
+  let suggestedName: String?
+  private let load: Loader
+
+  init(provider: NSItemProvider) {
+    typeIdentifiers = provider.registeredTypeIdentifiers
+    suggestedName = provider.suggestedName
+    load = { identifier, completion in
+      provider.loadFileRepresentation(forTypeIdentifier: identifier, completionHandler: completion)
+    }
+  }
+
+  init(typeIdentifiers: [String], suggestedName: String?, load: @escaping Loader) {
+    self.typeIdentifiers = typeIdentifiers
+    self.suggestedName = suggestedName
+    self.load = load
+  }
 
   func withFile(of typeIdentifier: String, _ body: @escaping (URL) throws -> Void) async throws {
-    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-      _ = provider.loadFileRepresentation(forTypeIdentifier: typeIdentifier) { url, error in
-        guard let url else {
-          continuation.resume(throwing: error ?? ChunkedCopier.Failure.cannotRead)
-          return
+    let state = LoadState()
+    try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+        state.attach(continuation)
+        let progress = load(typeIdentifier) { url, error in
+          if state.isCancelled {
+            state.finish(.failure(ChunkedCopier.Failure.cancelled))
+            return
+          }
+          guard let url else {
+            state.finish(.failure(error ?? ChunkedCopier.Failure.cannotRead))
+            return
+          }
+          do {
+            try body(url)
+            state.finish(.success(()))
+          } catch {
+            state.finish(.failure(error))
+          }
         }
-        do {
-          try body(url)
-          continuation.resume()
-        } catch {
-          continuation.resume(throwing: error)
-        }
+        state.set(progress)
       }
+    } onCancel: {
+      state.cancel()
     }
   }
 }

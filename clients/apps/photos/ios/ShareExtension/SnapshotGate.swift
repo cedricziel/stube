@@ -16,6 +16,13 @@ struct SnapshotAccount: Equatable {
   let label: String
   let albums: [Album]
 
+  /// The same account, in the same household, under the same sign-in. The label and the albums are
+  /// left out: the app refreshes them while a sheet is open, and that must not undo a share.
+  func isSameSignIn(as other: SnapshotAccount) -> Bool {
+    server == other.server && account == other.account && household == other.household
+      && signIn == other.signIn
+  }
+
   var hasHousehold: Bool { !(household?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) }
 }
 

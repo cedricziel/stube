@@ -12,7 +12,19 @@ struct ChunkedCopier {
   enum Failure: Error, Equatable {
     case cannotRead
     case cannotWrite
+    /// The disk filled up while writing.
+    case noSpace
     case cancelled
+  }
+
+  /// A failure of the write path as the sheet should name it: a full disk is not the photo's fault.
+  static func classify(_ error: Error) -> Failure {
+    if let failure = error as? Failure { return failure }
+    let ns = error as NSError
+    let full =
+      (ns.domain == NSPOSIXErrorDomain && ns.code == Int(ENOSPC))
+      || (ns.domain == NSCocoaErrorDomain && ns.code == NSFileWriteOutOfSpaceError)
+    return full ? .noSpace : .cannotWrite
   }
 
   /// Copies [source] to [destination] (which must not exist) and returns the bytes written. The
@@ -46,7 +58,7 @@ struct ChunkedCopier {
     } catch {
       try? writer.close()
       try? FileManager.default.removeItem(at: destination)
-      throw Failure.cannotWrite
+      throw Self.classify(error)
     }
   }
 }

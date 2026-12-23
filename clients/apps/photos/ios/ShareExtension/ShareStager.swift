@@ -6,6 +6,10 @@ struct LeftOut: Equatable {
   var couldNotRead: [String] = []
   var overCap = 0
   var noSpace: [String] = []
+  /// Items that would take what waits in the inbox over the limit.
+  var overTotal: [String] = []
+  /// Items whose copy could not be written for a reason other than a full disk.
+  var couldNotStore: [String] = []
 }
 
 /// A batch of copies the person has not confirmed. Nothing in it is of any use to the app: its
@@ -55,7 +59,13 @@ struct ShareStager {
   var freeSpace: (URL) -> Int64? = ShareStager.systemFreeSpace
   /// Free bytes that must remain after an item (design D12).
   var freeSpaceFloor: Int64 = 1 << 30
+  /// The most bytes that may wait in the inbox, this share included (design D12).
+  var totalCap: Int64 = 5 << 30
   var copier = ChunkedCopier()
+  /// Marks a folder as not to be backed up.
+  var excludeFromBackup: (URL) throws -> Void = ShareStager.systemExclude
+  /// The bytes held under a folder.
+  var inboxBytes: (URL) -> Int64 = ShareStager.systemInboxBytes
   var renamer: (URL, URL) throws -> Void = ShareStager.systemRename
 
   var inbox: URL { group.appendingPathComponent(Self.inboxName) }
@@ -68,7 +78,16 @@ struct ShareStager {
   ) async throws -> PendingBatch {
     let id = UUID().uuidString
     let directory = inbox.appendingPathComponent(Self.pendingName).appendingPathComponent(id)
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    // Before the first byte: the copies never reach a backup. When that cannot be set, nothing is staged.
+    do {
+      try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+      try excludeFromBackup(inbox)
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    } catch {
+      try? FileManager.default.removeItem(at: directory)
+      throw ChunkedCopier.Failure.cannotWrite
+    }
+    let waiting = inboxBytes(inbox)
     let batch = PendingBatch(
       id: id, directory: directory, createdAt: now(),
       leftOut: LeftOut(notMedia: plan.notMedia, overCap: plan.overCap))
@@ -81,6 +100,7 @@ struct ShareStager {
         let target = directory.appendingPathComponent(fileId)
         var size: Int64 = 0
         var skipped = false
+        var overTotal = false
         do {
           try await item.provider.withFile(of: item.typeIdentifier) { source in
             let known = (try? source.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init)
@@ -89,7 +109,16 @@ struct ShareStager {
               skipped = true
               return
             }
+            if let known, waiting + total + known > self.totalCap {
+              batch.leftOut.overTotal.append(item.displayName)
+              skipped = true
+              return
+            }
             size = try self.copier.copy(from: source, to: target) { written in
+              if waiting + total + written > self.totalCap {
+                overTotal = true
+                return false
+              }
               if self.now().timeIntervalSince(lastLease) >= Self.leaseEvery {
                 self.renewLease(of: batch)
                 lastLease = self.now()
@@ -97,8 +126,19 @@ struct ShareStager {
               return progress(index, total + written)
             }
           }
+        } catch ChunkedCopier.Failure.cancelled where overTotal {
+          batch.leftOut.overTotal.append(item.displayName)
+          skipped = true
         } catch ChunkedCopier.Failure.cancelled {
           throw ChunkedCopier.Failure.cancelled
+        } catch is CancellationError {
+          throw ChunkedCopier.Failure.cancelled
+        } catch ChunkedCopier.Failure.noSpace {
+          batch.leftOut.noSpace.append(item.displayName)
+          skipped = true
+        } catch ChunkedCopier.Failure.cannotWrite {
+          batch.leftOut.couldNotStore.append(item.displayName)
+          skipped = true
         } catch {
           batch.leftOut.couldNotRead.append(item.displayName)
           skipped = true
@@ -128,7 +168,7 @@ struct ShareStager {
       throw CommitFailure.nothingStaged
     }
     guard case .usable(let current) = reread(), current.generation == generation,
-      current.accounts.contains(account), let household = account.household, let signIn = account.signIn
+      current.accounts.contains(where: { $0.isSameSignIn(as: account) }), let household = account.household, let signIn = account.signIn
     else {
       discard(batch)
       throw CommitFailure.snapshotChanged
@@ -188,6 +228,27 @@ struct ShareStager {
     try handle.synchronize()
     try handle.close()
     try renamer(temporary, final)
+  }
+
+  static func systemExclude(_ folder: URL) throws {
+    var url = folder
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try url.setResourceValues(values)
+    let check = try url.resourceValues(forKeys: [.isExcludedFromBackupKey])
+    guard check.isExcludedFromBackup == true else { throw ChunkedCopier.Failure.cannotWrite }
+  }
+
+  /// The size of every file under [folder].
+  static func systemInboxBytes(_ folder: URL) -> Int64 {
+    let walker = FileManager.default.enumerator(
+      at: folder, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey])
+    var total: Int64 = 0
+    for case let url as URL in walker ?? FileManager.DirectoryEnumerator() {
+      let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+      if values?.isRegularFile == true { total += Int64(values?.fileSize ?? 0) }
+    }
+    return total
   }
 
   static func systemRename(_ from: URL, _ to: URL) throws {

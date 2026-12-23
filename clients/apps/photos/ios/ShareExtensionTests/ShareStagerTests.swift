@@ -322,4 +322,160 @@ final class ShareStagerTests: XCTestCase {
     }
     return result == KERN_SUCCESS ? Int64(info.resident_size) : 0
   }
+
+  // MARK: review round: refreshed albums, backup, cancel, full disk, total
+
+  func test_a_refreshed_album_list_does_not_throw_the_share_away() async throws {
+    let batch = try await stager().stage(plan([StubProvider()]))
+    let refreshed = account(
+      albums: [SnapshotAccount.Album(id: "a9", name: "Renamed", seenAt: noon.addingTimeInterval(60))])
+    let manifest = try stager().commit(
+      batch, account: account(), generation: 4, choices: ConfirmedChoices(albumId: nil),
+      reread: { usable(accounts: [refreshed]) })
+    XCTAssertEqual(manifest.phase, .confirmed)
+    XCTAssertEqual(try confirmedManifests(in: group).count, 1)
+  }
+
+  func test_a_renamed_account_label_is_the_same_sign_in() {
+    var other = account()
+    other = SnapshotAccount(
+      server: other.server, account: other.account, household: other.household, signIn: other.signIn,
+      label: "Ada (renamed)", albums: [])
+    XCTAssertTrue(account().isSameSignIn(as: other))
+    XCTAssertFalse(account().isSameSignIn(as: account(household: "h2")))
+    XCTAssertFalse(account().isSameSignIn(as: account(signIn: "s2")))
+  }
+
+  func test_staging_is_excluded_from_backup_before_the_first_byte() async throws {
+    var seenAtExclusion: [String] = []
+    var s = stager()
+    s.excludeFromBackup = { folder in
+      seenAtExclusion = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+      try ShareStager.systemExclude(folder)
+    }
+    _ = try await s.stage(plan([StubProvider()]))
+    XCTAssertEqual(seenAtExclusion, [], "nothing was in the inbox yet")
+    let values = try s.inbox.resourceValues(forKeys: [.isExcludedFromBackupKey])
+    XCTAssertEqual(values.isExcludedFromBackup, true)
+  }
+
+  func test_when_backup_exclusion_cannot_be_set_nothing_is_staged() async throws {
+    var s = stager()
+    s.excludeFromBackup = { _ in throw NSError(domain: NSCocoaErrorDomain, code: 513) }
+    let provider = StubProvider()
+    do {
+      _ = try await s.stage(plan([provider]))
+      XCTFail("must not stage")
+    } catch {
+      XCTAssertEqual(error as? ChunkedCopier.Failure, .cannotWrite)
+    }
+    XCTAssertEqual(provider.loads, 0)
+    XCTAssertEqual(try regularFiles(in: group.appendingPathComponent("share-inbox")).count, 0)
+  }
+
+  func test_cancelling_the_task_cancels_the_systems_progress_and_ends_the_load() async throws {
+    let progress = Progress(totalUnitCount: 10)
+    var completion: ((URL?, Error?) -> Void)?
+    let provider = SystemProvider(typeIdentifiers: ["public.jpeg"], suggestedName: "icloud") { _, done in
+      completion = done
+      progress.cancellationHandler = { done(nil, NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError)) }
+      return progress
+    }
+    let task = Task { try await provider.withFile(of: "public.jpeg") { _ in XCTFail("no bytes") } }
+    try await Task.sleep(nanoseconds: 50_000_000)
+    task.cancel()
+    do {
+      try await task.value
+      XCTFail("must end")
+    } catch {
+      XCTAssertEqual(error as? ChunkedCopier.Failure, .cancelled, "not 'could not read'")
+    }
+    XCTAssertTrue(progress.isCancelled)
+    completion?(nil, NSError(domain: "late", code: 1))  // a late second callback must not resume twice
+  }
+
+  func test_a_load_that_never_calls_back_after_cancel_still_ends() async throws {
+    let provider = SystemProvider(typeIdentifiers: ["public.jpeg"], suggestedName: "x") { _, _ in nil }
+    let task = Task { try await provider.withFile(of: "public.jpeg") { _ in } }
+    try await Task.sleep(nanoseconds: 30_000_000)
+    task.cancel()
+    do { try await task.value; XCTFail() } catch {
+      XCTAssertEqual(error as? ChunkedCopier.Failure, .cancelled)
+    }
+  }
+
+  func test_a_cancelled_load_is_a_cancelled_copy_and_leaves_nothing() async throws {
+    let provider = SystemProvider(typeIdentifiers: ["public.jpeg"], suggestedName: "x") { _, done in
+      let progress = Progress(totalUnitCount: 1)
+      progress.cancellationHandler = { done(nil, NSError(domain: NSCocoaErrorDomain, code: 3072)) }
+      return progress
+    }
+    let s = stager()
+    let task = Task { try await s.stage(plan([provider])) }
+    try await Task.sleep(nanoseconds: 50_000_000)
+    task.cancel()
+    do { _ = try await task.value; XCTFail() } catch {
+      XCTAssertEqual(error as? ChunkedCopier.Failure, .cancelled)
+    }
+    let pending = try? FileManager.default.contentsOfDirectory(
+      atPath: group.appendingPathComponent("share-inbox/pending").path)
+    XCTAssertEqual(pending ?? [], [])
+  }
+
+  func test_a_full_disk_is_named_as_no_space_not_as_unreadable() async throws {
+    let full = StubProvider(name: "full")
+    full.failure = ChunkedCopier.Failure.noSpace
+    let batch = try await stager().stage(plan([full, StubProvider(name: "fits")]))
+    XCTAssertEqual(batch.leftOut.noSpace, ["full.jpeg"])
+    XCTAssertEqual(batch.leftOut.couldNotRead, [])
+    XCTAssertEqual(batch.files.count, 1)
+  }
+
+  func test_another_write_failure_does_not_blame_the_photo() async throws {
+    let bad = StubProvider(name: "bad")
+    bad.failure = ChunkedCopier.Failure.cannotWrite
+    let batch = try await stager().stage(plan([bad]))
+    XCTAssertEqual(batch.leftOut.couldNotStore, ["bad.jpeg"])
+    XCTAssertEqual(batch.leftOut.couldNotRead, [])
+  }
+
+  func test_write_errors_are_classified() {
+    XCTAssertEqual(
+      ChunkedCopier.classify(NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))), .noSpace)
+    XCTAssertEqual(
+      ChunkedCopier.classify(NSError(domain: NSCocoaErrorDomain, code: NSFileWriteOutOfSpaceError)),
+      .noSpace)
+    XCTAssertEqual(
+      ChunkedCopier.classify(NSError(domain: NSPOSIXErrorDomain, code: Int(EIO))), .cannotWrite)
+  }
+
+  func test_what_already_waits_in_the_inbox_counts_against_the_total() async throws {
+    var s = stager()
+    s.totalCap = 10_000
+    s.inboxBytes = { _ in 9_000 }
+    let batch = try await s.stage(plan([StubProvider(name: "a", bytes: 2_000)]))
+    XCTAssertEqual(batch.files.count, 0)
+    XCTAssertEqual(batch.leftOut.overTotal, ["a.jpeg"])
+    XCTAssertEqual(try regularFiles(in: batch.directory).filter { $0.lastPathComponent == "i0" }.count, 0)
+  }
+
+  func test_the_total_holds_across_the_items_of_one_share() async throws {
+    var s = stager()
+    s.totalCap = 5_000
+    s.inboxBytes = { _ in 0 }
+    let batch = try await s.stage(
+      plan([StubProvider(name: "a", bytes: 3_000), StubProvider(name: "b", bytes: 3_000)]))
+    XCTAssertEqual(batch.files.map(\.displayName), ["a.jpeg"])
+    XCTAssertEqual(batch.leftOut.overTotal, ["b.jpeg"])
+  }
+
+  func test_the_inbox_size_counts_pending_and_confirmed_files() throws {
+    let a = group.appendingPathComponent("share-inbox/pending/x")
+    try FileManager.default.createDirectory(at: a, withIntermediateDirectories: true)
+    try Data(count: 1_000).write(to: a.appendingPathComponent("i0"))
+    let b = group.appendingPathComponent("share-inbox/k1/k2/batch")
+    try FileManager.default.createDirectory(at: b, withIntermediateDirectories: true)
+    try Data(count: 500).write(to: b.appendingPathComponent("i0"))
+    XCTAssertEqual(ShareStager.systemInboxBytes(group.appendingPathComponent("share-inbox")), 1_500)
+  }
 }
