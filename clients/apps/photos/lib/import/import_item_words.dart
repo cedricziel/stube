@@ -1,3 +1,4 @@
+import 'foreground_import.dart';
 import 'import_queue.dart';
 import 'import_reasons.dart';
 
@@ -29,19 +30,30 @@ final class ImportItemReading {
 /// error text. The reasons are those of [ImportReasons], so a line and the tray never disagree.
 abstract final class ImportItemWords {
   /// The reading of an item in [state] with [reason]. [hasFile] is whether it has its Files entry
-  /// (a new file, not one the library already had), [albumAdded] whether the album took it, [size]
+  /// (a new file) and [hasAsset] whether it has a library asset; an item with an asset and no
+  /// entry is a file the library already had. [albumAdded] is whether the album took it, [size]
   /// its bytes and [sent] the bytes of it the engine holds as up.
+  ///
+  /// [notRunning] is why the share does not go on by itself (a pause the person has to end, or no
+  /// run at all in this process), or null while it runs or is over: a file on its way then waits
+  /// with those words, with no percentage, and never says it continues.
   static ImportItemReading of({
     required String state,
     String? reason,
     bool hasFile = false,
+    bool hasAsset = false,
     bool albumAdded = false,
     int size = 0,
     int sent = 0,
+    String? notRunning,
   }) {
     switch (state) {
       case 'done':
-        return _done(reason, hasFile: hasFile, albumAdded: albumAdded);
+        return _done(
+          reason,
+          libraryHadIt: reason == 'in_library' || (!hasFile && hasAsset),
+          albumAdded: albumAdded,
+        );
       case 'skipped':
         return switch (reason) {
           'duplicate' => const ImportItemReading(
@@ -64,27 +76,32 @@ abstract final class ImportItemWords {
         );
       case 'held':
       case 'failed':
-        return ImportItemReading(
-          'Needs you',
-          detail:
-              ImportReasons.of(reason)?.words ??
-              'This file could not be added.',
-          needsPerson: true,
-        );
+        return _needsYou(reason);
+    }
+    // On its way. A reason the person has to act on is never a wait, whatever the state.
+    final known = ImportReasons.of(reason);
+    if (known != null && !known.byItself) return _needsYou(reason);
+    if (notRunning != null) {
+      return ImportItemReading('Waiting', detail: notRunning);
+    }
+    final inLibrary = !hasFile && hasAsset;
+    switch (state) {
       case 'waiting_asset':
       case 'adding_to_album':
-        return const ImportItemReading(
-          'Added, preparing',
-          detail: 'Uploaded. It goes into the album when it is ready.',
+        return ImportItemReading(
+          inLibrary ? 'Already in your library' : 'Added, preparing',
+          detail: inLibrary
+              ? 'It goes into the album when it is ready.'
+              : 'Uploaded. It goes into the album when it is ready.',
           waits: true,
         );
     }
-    // On its way: a reason means it was parked with a wait.
+    // A reason means it was parked with a wait.
     if (reason != null || state == 'waiting_network') {
       return ImportItemReading(
         'Waiting',
         detail:
-            ImportReasons.of(reason)?.words ??
+            known?.words ??
             (reason == null
                 ? 'Waiting for a connection.'
                 : 'Waiting to try again.'),
@@ -99,7 +116,9 @@ abstract final class ImportItemWords {
       ),
       'uploading' => ImportItemReading(
         'Uploading',
-        detail: size > 0 ? '${(sent * 100 ~/ size).clamp(0, 99)}%' : null,
+        detail: size > 0
+            ? '${(sent * 100 / size).round().clamp(0, 100)}%'
+            : null,
         waits: true,
       ),
       'linking' => const ImportItemReading(
@@ -115,16 +134,26 @@ abstract final class ImportItemWords {
     };
   }
 
+  static ImportItemReading _needsYou(String? reason) => ImportItemReading(
+    'Needs you',
+    detail: ImportReasons.of(reason)?.words ?? 'This file could not be added.',
+    needsPerson: true,
+  );
+
   static ImportItemReading _done(
     String? reason, {
-    required bool hasFile,
+    required bool libraryHadIt,
     required bool albumAdded,
   }) {
-    if (reason == 'in_library') {
+    if (libraryHadIt) {
+      final album = albumAdded
+          ? ' It is in the album.'
+          : reason == 'not_added_to_album'
+          ? ' Not added to the album.'
+          : '';
       return ImportItemReading(
         'Already in your library',
-        detail:
-            'Left out; nothing was uploaded.${albumAdded ? ' It is in the album.' : ''}',
+        detail: 'Left out; nothing was uploaded.$album',
       );
     }
     if (reason == 'not_added_to_album') {
@@ -140,6 +169,16 @@ abstract final class ImportItemWords {
           : 'In your library.',
     );
   }
+
+  /// Why [share] does not go on by itself: the words of its pause, when it is paused and the engine
+  /// says it will not go on without the person (or at all, as an earlier process's share). Null
+  /// while it runs, waits for something that ends, or is over.
+  static String? whyNotRunning(ImportProgress? share) =>
+      share != null &&
+          share.phase == ImportPhase.paused &&
+          !share.goesOnByItself
+      ? ImportReasons.words(share.pausedFor)
+      : null;
 }
 
 /// One line of a share's file list.
@@ -188,11 +227,12 @@ abstract interface class ImportItemSource {
 }
 
 /// The lines of [batchId] read from [queue] (a select, nothing written), with the bytes [sent] the
-/// engine holds for each item by id.
+/// engine holds for each item by id and, for a share that does not go on, why ([notRunning]).
 Future<List<ImportItemLine>> readImportItemLines(
   ImportQueue queue,
   String batchId, [
   Map<String, int> sent = const {},
+  String? notRunning,
 ]) async {
   final rows = await queue.items(batchId);
   return [
@@ -207,9 +247,11 @@ Future<List<ImportItemLine>> readImportItemLines(
           state: rows[i].state,
           reason: rows[i].reason,
           hasFile: rows[i].fileId != null,
+          hasAsset: rows[i].assetId != null,
           albumAdded: rows[i].albumAdded,
           size: rows[i].size,
           sent: sent[rows[i].id] ?? 0,
+          notRunning: notRunning,
         ),
       ),
   ];
