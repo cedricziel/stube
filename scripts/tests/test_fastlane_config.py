@@ -79,6 +79,29 @@ class FastlaneConfigTest(unittest.TestCase):
                 self.assertIn(bundle_id, project.read_text())
                 self.assertIn(f"apps/{app}/ios/Runner.xcworkspace", fastfile)
 
+    def test_photos_unsigned_builds_the_extension_target(self):
+        fastfile = FASTFILE.read_text()
+        apps = fastfile.split("APPS = {", 1)[1].split("}.freeze", 1)[0]
+        photos = apps.split("photos: {", 1)[1].split("},", 1)[0]
+        general = apps.split("general: {", 1)[1]
+        lane = fastfile.split("private_lane :build_unsigned_app do", 1)[1].split(
+            "  private_lane :prepare_flutter_project", 1
+        )[0]
+
+        # Only Photos has an extension, built through its `share` flavor; Hub is built as before.
+        self.assertIn('unsigned_flavor: "share"', photos)
+        self.assertIn('extension: "ShareExtension.appex"', photos)
+        self.assertNotIn("flavor", general)
+        self.assertIn('"--flavor", app[:unsigned_flavor]', lane)
+        self.assertIn("--no-codesign", lane)
+        # The lane fails when the appex is not in the app and lists what it found otherwise.
+        self.assertIn("PlugIns", lane)
+        self.assertIn('UI.user_error!', lane)
+        self.assertIn('UI.success("', lane)
+        self.assertIn("app[:extension]", lane)
+        project = ROOT / "clients/apps/photos/ios/Runner.xcodeproj/project.pbxproj"
+        self.assertIn("path = ShareExtension.appex;", project.read_text())
+
     def test_build_tool_versions_are_pinned(self):
         self.assertIn('ruby "4.0.10"', GEMFILE.read_text())
         self.assertIn('gem "fastlane", "2.240.1"', GEMFILE.read_text())

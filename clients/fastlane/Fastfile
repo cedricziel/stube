@@ -14,6 +14,10 @@ APPS = {
   photos: {
     bundle_id: "dev.stube.photos",
     workspace: File.join(CLIENTS_DIR, "apps/photos/ios/Runner.xcworkspace"),
+    # The unsigned lane builds the `share` flavor, which embeds the Share extension, so a broken
+    # extension fails before any signing. The signed lanes build the default scheme.
+    unsigned_flavor: "share",
+    extension: "ShareExtension.appex",
   },
   general: {
     bundle_id: "dev.stube.general",
@@ -157,17 +161,29 @@ platform :ios do
 
   private_lane :build_unsigned_app do |options|
     name = options.fetch(:app).to_s
+    app = APPS.fetch(name.to_sym)
     prepare_flutter_project(app: name)
 
     Dir.chdir(File.join(CLIENTS_DIR, "apps/#{name}")) do
-      sh(
+      command = [
         FLUTTER_BIN,
         "build",
         "ios",
         "--release",
         "--no-codesign",
         "--no-pub",
-      )
+      ]
+      command.concat(["--flavor", app[:unsigned_flavor]]) if app[:unsigned_flavor]
+      sh(*command)
+
+      next unless app[:extension]
+
+      plugins = "build/ios/iphoneos/Runner.app/PlugIns"
+      found = Dir.exist?(plugins) ? Dir.children(plugins).sort : []
+      unless found.include?(app[:extension])
+        UI.user_error!("The unsigned #{name} app does not embed #{app[:extension]}; PlugIns holds: #{found.inspect}")
+      end
+      UI.success("The unsigned #{name} app embeds #{found.join(", ")}")
     end
   end
 

@@ -100,7 +100,7 @@ Requires: photos-share-import group 5
 A real prerequisite: the Apple Developer account owner creates App ID `dev.stube.photos.share` and App Group `group.dev.stube.photos` and enables the group on both IDs. Nothing here runs a signed build, an upload or `match nuke`; unsigned lanes need none of it.
 
 - [ ] 6.1 Teach `clients/fastlane/Fastfile` two bundle ids for Photos in `match` and `export_options`, and teach `verify_signed_entitlements` to check the app and `PlugIns/*.appex` (App Group on both, no unexpected capability, applinks and webcredentials kept); failing tests in `scripts/tests/test_fastlane_config.py` `photos_signs_both_bundle_ids`, `photos_export_options_name_both_profiles`, `entitlement_check_covers_the_appex`, `entitlement_check_fails_without_the_app_group`, `general_app_config_is_unchanged`.
-- [ ] 6.2 Keep unsigned lanes compiling the extension and record the portal and profile steps next to the existing signing notes; failing check `photos_unsigned_builds_the_extension_target` (the `photos_unsigned` lane output lists the appex).
+- [x] 6.2 Keep unsigned lanes compiling the extension and record the portal and profile steps next to the existing signing notes; failing check `photos_unsigned_builds_the_extension_target` (the `photos_unsigned` lane output lists the appex). Done: the lane builds the `share` flavor and fails unless `PlugIns/ShareExtension.appex` is in the built app, then lists it (`test_photos_unsigned_builds_the_extension_target`; `general_unsigned` is unchanged); the portal and profile steps are in `.claude/skills/verify/SKILL.md` under "Verify Flutter iOS builds". No macOS job was added to CI: the lane runs on a Mac, as before.
 
 ## 7. Background continuation (scope `app-photos`)
 
