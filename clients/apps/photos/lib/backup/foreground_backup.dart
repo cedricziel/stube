@@ -7,20 +7,26 @@ import 'package:http/http.dart' as http;
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_core/upload.dart';
 
+import 'automatic_backup.dart';
 import 'backup_enrollment.dart';
+import 'backup_ledger.dart';
 import 'backup_policy.dart';
 import 'current_household.dart';
 import 'existing_device_folders.dart';
 import 'files_target.dart';
 import 'foreground_run.dart';
-import 'ledger_errors.dart';
+import 'ledger_upload_state_store.dart';
 import 'library_source.dart';
 import 'media_store_bridge.dart';
 import 'media_store_content.dart';
 import 'media_store_platform.dart';
+import 'native_chunk_handoff.dart';
+import 'native_reconcile.dart';
+import 'native_uploads.dart';
 import 'photo_kit_content.dart';
 import 'photo_manager_library_source.dart';
 import 'photo_manager_platform.dart';
+import 'quiesced_uploader.dart';
 import 'run_progress.dart';
 import 'staged_copies.dart';
 import 'staging_space.dart';
@@ -141,6 +147,7 @@ final class ForegroundBackup {
     required this.source,
     required this.conditions,
     required this.policy,
+    this.savedPolicy,
     this.since = _allTime,
     required this.isCurrent,
     required this.sessionEnded,
@@ -149,6 +156,7 @@ final class ForegroundBackup {
     required this.uploadClient,
     this.stagingSpace = const MethodChannelStagingSpaceBridge(),
     this.chunkReserveBytes = 0,
+    this.nativeUploads,
     this.clock,
     this.sleep,
     this.makeDirectory = _createRecursively,
@@ -195,6 +203,13 @@ final class ForegroundBackup {
   /// The person's backup policy; a run reads it once, when it starts.
   final BackupPolicy Function() policy;
 
+  /// The policy as it is saved now, for the scheduled run's handoff: asked before every chunk the
+  /// run hands to the system, so a change of the network rule during the run counts for the next
+  /// chunk. `null` from it (the record is gone or unreadable): nothing new is handed over. Without
+  /// it the handoff keeps the policy the run started with. Everything else of the run (start day,
+  /// folder, whether videos are scanned) is the policy read at its start.
+  final Future<BackupPolicy?> Function()? savedPolicy;
+
   /// The first day of the backup (`null`: all time); a run reads it once, when it starts, like
   /// [policy]. What is dated before it is not scanned, staged or sent.
   final DateTime? Function() since;
@@ -223,6 +238,12 @@ final class ForegroundBackup {
   /// for a run that hands chunks over): one reserve for all of the account's sessions, because the
   /// platform limits the account, not a session.
   final int chunkReserveBytes;
+
+  /// The system's background uploads (iPhone), or null where there are none. With them a scheduled
+  /// run hands its appends to the system ([NativeChunkHandoff]) after bringing the system's chunks in
+  /// line with the person's policy ([NativeReconcile]), and a run the person started stops the
+  /// system's task of an item before it sends the item itself ([QuiescedResumableUploader]).
+  final NativeUploads? nativeUploads;
 
   /// A clock for the run, for tests.
   final DateTime Function()? clock;
@@ -302,6 +323,52 @@ final class ForegroundBackup {
     );
     final chosen = continuing;
     final copies = StagedCopies(_staging, deviceId: deviceId);
+    final native = nativeUploads;
+    final accountKey = nativeAccountKey(
+      backupScopeFor(session.record.server, session.record.accountId),
+    );
+    NativeChunkHandoff? handoff;
+    var chunkBytes = defaultUploadChunkBytes;
+    if (native != null && origin == RunOrigin.scheduled) {
+      final automatic = AutomaticBackupSwitch(
+        durable,
+        backupScopeFor(session.record.server, session.record.accountId),
+      );
+      Future<bool> wanted(String itemKey) =>
+          _stillUploading(ledger, deviceId, itemKey);
+      final reconcile = NativeReconcile(
+        uploads: native,
+        accountKey: accountKey,
+      );
+      if (!await automatic.isOn()) {
+        // Off: everything the system holds stops and goes, and this run hands nothing over.
+        await reconcile.run(automatic: false, policy: policy(), wanted: wanted);
+        return const RunNotStarted();
+      }
+      final now = await conditions();
+      requireActive();
+      chunkBytes = nativeChunkBytesFor(now);
+      // What the system holds is brought in line with the person's choices before it gets more.
+      // What could not be (a task that does not stop, a move that failed) is left as it is and gets
+      // nothing new in this run; with no readable journal the run hands nothing over at all.
+      final reconciled = await reconcile.run(
+        automatic: true,
+        policy: policy(),
+        wanted: wanted,
+      );
+      requireActive();
+      if (reconciled.journalUnreadable) return const RunNotStarted();
+      handoff = NativeChunkHandoff(
+        uploads: native,
+        accountKey: accountKey,
+        server: session.server.origin,
+        accessToken: _handoffToken,
+        policy: savedPolicy ?? () async => policy(),
+        automatic: automatic.isOn,
+        signedOut: _handoffSignedOut,
+        held: reconciled.held,
+      );
+    }
     return ForegroundRun(
       ledger: ledger,
       deviceId: deviceId,
@@ -313,13 +380,22 @@ final class ForegroundBackup {
         copies: copies,
         linker: target,
         pinnedFolder: chosen?.folder.id,
-        uploaderFor: (store) => accountUploader(
-          session: session,
-          httpClient: uploadClient,
-          isCurrent: isCurrent,
-          onAuthenticationFailure: onAuthenticationFailure,
-          store: store,
-        ),
+        uploaderFor: (store) {
+          final inner = accountUploader(
+            session: session,
+            httpClient: uploadClient,
+            isCurrent: isCurrent,
+            onAuthenticationFailure: onAuthenticationFailure,
+            store: store,
+            chunkBytes: chunkBytes,
+            handoff: handoff?.call,
+          );
+          if (handoff != null) return NativeHandoffUploader(inner, handoff);
+          if (native != null) {
+            return QuiescedResumableUploader(inner, native, accountKey);
+          }
+          return inner;
+        },
       ),
       verifyFolder: target.verifyDeviceFolder,
       networkWait: const Duration(minutes: 10),
@@ -340,13 +416,55 @@ final class ForegroundBackup {
       freeBytes: freeBytesOf(
         _staging,
         bridge: stagingSpace,
-        reserve: chunkReserveBytes,
+        reserve: handoff != null ? nativeChunkReserveBytes : chunkReserveBytes,
       ),
       observer: observer,
       lockSteps: lockSteps,
       clock: clock,
       sleep: sleep,
     ).run(origin: origin, cancel: cancel, accountSwitched: ended.future);
+  }
+
+  /// Whether the ledger still has [itemKey] as an item being uploaded: a chunk of anything else is a
+  /// second copy of a photo nobody asks to back up.
+  static Future<bool> _stillUploading(
+    BackupLedger ledger,
+    String deviceId,
+    String itemKey,
+  ) async {
+    final ({String localId, String resource}) key;
+    try {
+      key = ItemKeyCodec.decode(itemKey);
+    } on FormatException {
+      return false;
+    }
+    final row = await ledger.asset(
+      AssetKey(
+        deviceId: deviceId,
+        localId: key.localId,
+        resource: key.resource,
+      ),
+    );
+    return row != null && row.status == 'uploading';
+  }
+
+  /// The account's access token for a chunk handed to the system: null only when the account is
+  /// signed out (or this session is no longer the active one); a refresh that failed for another
+  /// reason throws, which ends the handing over without blaming a photo.
+  Future<String?> _handoffToken() async {
+    if (!isCurrent()) return null;
+    final token = await session.tokens.accessTokenFor();
+    if (token != null) return token;
+    if (!isCurrent() || session.tokens.serverConfirmedRevocation) return null;
+    if (await session.tokens.presence() == TokenPresence.absent) return null;
+    throw StateError('no access token right now');
+  }
+
+  /// Whether the account is confirmed signed out: the server revoked the session, or no tokens are
+  /// kept. A session that is merely not the active one any more is not.
+  Future<bool> _handoffSignedOut() async {
+    if (session.tokens.serverConfirmedRevocation) return true;
+    return await session.tokens.presence() == TokenPresence.absent;
   }
 
   // The household the session is in now must be the chosen one before the folder is listed; a

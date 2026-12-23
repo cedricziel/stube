@@ -13,6 +13,7 @@ import 'foreground_backup.dart';
 import 'foreground_run.dart';
 import 'ledger_file.dart';
 import 'library_source.dart';
+import 'native_uploads.dart';
 import 'run_progress.dart';
 import 'staging_space.dart';
 
@@ -172,9 +173,12 @@ final class PreparedBackup {
 /// SQLite's journal (see `openExistingBackupLedger`); it is never created. The checks that need no
 /// ledger come first, so a refusal that does not depend on it never opens it.
 ///
-/// **Captured once.** The policy and start day are read from the record while preparing and
-/// handed to [ForegroundBackup] as they were; a record changed afterwards counts from the next
-/// preparation.
+/// **Captured once, but the network rule.** The policy and start day are read from the record while
+/// preparing and handed to [ForegroundBackup] as they were; a record changed afterwards counts
+/// from the next preparation. The one exception is what the scheduled run's handoff to the system
+/// reads before every chunk: the policy as the record holds it then (a gone or unreadable record
+/// hands over nothing new), so a change to Wi-Fi only counts from the next chunk. Videos switched
+/// off during a run are left to the next run.
 ///
 /// **The session is guarded across every await.** [isCurrent] and [sessionEnded] are checked after
 /// each step; a ledger opened by then is closed again before the refusal is thrown.
@@ -207,6 +211,7 @@ final class BackupRunStart {
     required this.currentHousehold,
     this.openLedger = openExistingBackupLedger,
     this.stagingSpace = const MethodChannelStagingSpaceBridge(),
+    this.nativeUploads,
     this.clock,
     this.sleep,
     this.temporaryToken,
@@ -247,6 +252,10 @@ final class BackupRunStart {
 
   /// The free space of the staging volume.
   final StagingSpaceBridge stagingSpace;
+
+  /// The system's background uploads (iPhone), or null where there are none; see
+  /// [ForegroundBackup.nativeUploads].
+  final NativeUploads? nativeUploads;
 
   /// A clock for the run, for tests.
   final DateTime Function()? clock;
@@ -395,6 +404,13 @@ final class BackupRunStart {
             source: source,
             conditions: conditions,
             policy: () => setup!.policy,
+            savedPolicy: () async {
+              try {
+                return (await readBackupSetup(durable, scope))?.policy;
+              } on BackupSetupUnreadable {
+                return null;
+              }
+            },
             since: () => setup!.since,
             isCurrent: isCurrent,
             sessionEnded: sessionEnded,
@@ -402,6 +418,7 @@ final class BackupRunStart {
             httpClient: httpClient,
             uploadClient: uploadClient,
             stagingSpace: stagingSpace,
+            nativeUploads: nativeUploads,
             clock: clock,
             sleep: sleep,
             continuing: continuing

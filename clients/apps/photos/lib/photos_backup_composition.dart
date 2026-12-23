@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
 import 'package:stube_core/stube_core.dart';
@@ -18,6 +20,7 @@ import 'backup/foreground_backup.dart' show deviceLibrarySource;
 import 'backup/ledger_file.dart';
 import 'backup/library_scan.dart';
 import 'backup/library_source.dart';
+import 'backup/native_uploads.dart';
 import 'backup/pending_continue.dart';
 import 'backup/run_keeper.dart';
 import 'backup/run_progress.dart';
@@ -43,6 +46,7 @@ final class PhotosBackupDevice {
     this.conditions,
     this.stagingSpace,
     this.keeper,
+    this.nativeUploads,
   });
 
   /// What keeps a run going after the app is left; the phone's by default.
@@ -65,6 +69,9 @@ final class PhotosBackupDevice {
 
   /// The free space of the volume the staging folder is on.
   final StagingSpaceBridge? stagingSpace;
+
+  /// The system's background uploads; the platform's own on an iPhone and none elsewhere.
+  final NativeUploads? nativeUploads;
 }
 
 /// The library cannot be read, so "Back up now" starts nothing: the person turned the access off
@@ -166,6 +173,11 @@ base class PhotosBackup {
       openLedger: openLedger,
       stagingSpace:
           device.stagingSpace ?? const MethodChannelStagingSpaceBridge(),
+      nativeUploads:
+          device.nativeUploads ??
+          (defaultTargetPlatform == TargetPlatform.iOS
+              ? MethodChannelNativeUploads()
+              : null),
       clock: clock,
       sleep: sleep,
     );

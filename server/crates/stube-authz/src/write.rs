@@ -703,6 +703,8 @@ pub struct ShareWrite {
     pub created_at: OffsetDateTime,
     /// Whether a tuple was inserted, updated or removed.
     pub changed: bool,
+    /// Whether the subject already held a share on the object.
+    pub replaced: bool,
 }
 
 /// Writes the share (`object#relation@subject`) as a tuple, replacing any other share
@@ -754,6 +756,7 @@ pub async fn replace_share(
             id: existing[0].id,
             created_at: existing[0].created_at,
             changed: false,
+            replaced: true,
         });
     }
     let audit_actor = AuditActor::of(actor);
@@ -783,6 +786,7 @@ pub async fn replace_share(
             .or_else(|| reused.map(|(_, created_at)| created_at))
             .unwrap_or_else(OffsetDateTime::now_utc),
         changed: true,
+        replaced: !existing.is_empty(),
     })
 }
 

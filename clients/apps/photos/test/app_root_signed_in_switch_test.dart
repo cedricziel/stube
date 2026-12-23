@@ -297,6 +297,18 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  /// Waits, in real time, for [done] and fails naming what is missing: [settle] gives up quietly
+  /// after a few seconds, which a busy machine's real restore I/O can outlast.
+  Future<void> settleUntil(WidgetTester tester, bool Function()? done) =>
+      done == null
+      ? settle(tester)
+      : settleOrFail(
+          tester,
+          done: done,
+          what: 'the screen the restore leads to',
+          timeout: const Duration(seconds: 60),
+        );
+
   Future<void> finishRestore(
     WidgetTester tester, {
     bool Function()? done,
@@ -307,7 +319,7 @@ void main() {
     final fresh = await real(tester, restored.restoreTargetFresh);
     restored.targetResult.complete(fresh);
     await elapse(tester);
-    await settle(tester, done: done);
+    await settleUntil(tester, done);
   }
 
   Future<void> revalidationStarted(
@@ -438,9 +450,9 @@ void main() {
       realRestore: true,
       selectedAccount: bea.record.accountKey,
     );
-    await settle(
+    await settleUntil(
       tester,
-      done: () => find.bySemanticsLabel('Account, Bea').evaluate().isNotEmpty,
+      () => find.bySemanticsLabel('Account, Bea').evaluate().isNotEmpty,
     );
     expect(find.bySemanticsLabel('Account, Bea'), findsOneWidget);
   });

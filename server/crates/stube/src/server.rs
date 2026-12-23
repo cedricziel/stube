@@ -1169,6 +1169,10 @@ pub async fn serve(
         authz_http.set(
             stube_authz::http::Api::new(Arc::clone(&services.authz_engine))
                 .with_objects(Arc::new(ShareCatalog(services.objects.clone())))
+                .with_events(Arc::new(ModuleEvents::new(
+                    stube_sdk::CORE_ID,
+                    Arc::clone(&services.event_types),
+                )))
                 .with_public_url(core.public_url.as_str().trim_end_matches('/').to_owned())
                 .with_db(services.db.clone())
                 .with_link_issuer(identity.link_token_issuer()),

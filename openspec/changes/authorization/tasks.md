@@ -83,6 +83,7 @@ Each `##` group is one PR (< ~500 changed lines). This is change 4; groups 1–1
 
 Requires: jobs-and-events group 11 ("Event outbox")
 
+- [x] 13.1a Share events only: `dev.stube.core.share.created|updated|deleted` in the sharing service's transaction, declared as event types; proved by `events::tests::share_created_event_commits_with_share`, `denied_share_emits_nothing`, `role_change_emits_share_updated` and `tests/search.rs::a_share_and_its_revocation_reach_the_outbox`.
 - [ ] 13.1 Write `dev.stube.core.share.*`, `dev.stube.core.link.*` and `dev.stube.core.group.*` events to the outbox in the service transaction and declare them as `EventType` contributions; test first: `events::tests::share_created_event_commits_with_share`, `denied_share_emits_nothing`, `link_event_never_contains_token`, `role_change_emits_share_updated`, `group_rename_emits_group_updated`.
 
 ## 14. Purge subscribers and prune job
