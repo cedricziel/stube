@@ -239,7 +239,7 @@ fn locks() -> &'static Locks {
 }
 
 /// The lock of one upload, released and forgotten however the request ends.
-struct Held {
+pub(crate) struct Held {
     household: HouseholdId,
     id: Uuid,
     lock: UploadLock,
@@ -247,8 +247,9 @@ struct Held {
 }
 
 impl Held {
-    /// Takes the upload's lock without waiting, or `None` when another append holds it.
-    fn try_take(household: HouseholdId, id: Uuid) -> Option<Self> {
+    /// Takes the upload's lock without waiting, or `None` when another append (or the
+    /// expiry job) holds it.
+    pub(crate) fn try_take(household: HouseholdId, id: Uuid) -> Option<Self> {
         let lock = {
             let mut locks = locks()
                 .lock()
@@ -280,7 +281,7 @@ impl Drop for Held {
 }
 
 /// Appends the body, and completes the upload when `Upload-Complete: ?1`.
-async fn append(
+pub(crate) async fn append(
     Extension(handle): Extension<BlobsApiHandle>,
     principal: HouseholdPrincipal,
     Path(upload_id): Path<String>,
