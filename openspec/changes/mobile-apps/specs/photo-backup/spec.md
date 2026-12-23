@@ -271,3 +271,96 @@ The app SHALL run at most one backup run per device at a time across isolates an
 
 - **WHEN** a periodic run starts while a "Back up now" run is active
 - **THEN** the periodic run exits immediately without touching the ledger
+
+### Requirement: The person chooses all photos or selected albums
+
+Backup setup and the backup settings SHALL offer "All photos", preselected, and "Selected albums" with any number of the phone's albums, shown with name, cover and count. The choice SHALL apply to every run and to every count of what a backup covers or still lacks.
+
+#### Scenario: Which albums are offered
+
+- **WHEN** the person picks "Selected albums"
+- **THEN** an iPhone lists the person's own albums and the system albums of their own library, not iCloud Shared Albums, and Android lists the folders of the phone's media
+
+#### Scenario: No album picked
+
+- **WHEN** "Selected albums" is chosen and no album is picked
+- **THEN** the choice cannot be saved
+
+#### Scenario: The default is everything
+
+- **WHEN** the person sets up backup and changes nothing
+- **THEN** "All photos" is selected and every photo and video in the range is backed up
+
+#### Scenario: A photo in two picked albums
+
+- **WHEN** a photo is in two selected albums
+- **THEN** it is counted once and uploaded once
+
+#### Scenario: A new photo in a picked album
+
+- **WHEN** a photo is added to a selected album and a run starts, automatic or not
+- **THEN** the run backs it up, and a photo in no selected album is not read, hashed or sent
+
+#### Scenario: Taking an album out
+
+- **WHEN** the person removes an album from the selection
+- **THEN** nothing further is uploaded from it, the "not backed up" count no longer includes its photos, and nothing already on the server or on the phone is deleted
+
+#### Scenario: A picked album is gone from the phone
+
+- **WHEN** a selected album no longer exists on the phone
+- **THEN** it contributes nothing, the settings say it is gone, and no other album takes its place
+
+#### Scenario: The choice cannot be read
+
+- **WHEN** the saved choice is in a form this build does not know
+- **THEN** no run starts, rather than backing up everything
+
+### Requirement: Backup settings can be changed and backup turned off
+
+The backup settings SHALL let the person change the album choice, the network rule and the charger rule of a set-up phone, and turn backup off. Turning it off SHALL stop a run that is going, turn automatic backup off and cancel its scheduled work, and SHALL let no run start until the person turns backup on again. Neither SHALL delete anything on the server or on the phone.
+
+#### Scenario: A changed rule applies to what is next
+
+- **WHEN** the person changes "Wi-Fi only" to allow mobile data
+- **THEN** the next request and the next scheduled work follow the new rule
+
+#### Scenario: Turned off and on again
+
+- **WHEN** the person turns backup off and later on
+- **THEN** it continues into the same device folder and uploads nothing again that the server already holds
+
+### Requirement: Backed-up phone albums appear in the Stube library
+
+Each selected phone album SHALL appear as an album of the same name in the person's Stube library with its backed-up photos. The app SHALL write only into albums this device created, and SHALL only add to them.
+
+#### Scenario: The phone album shrinks or goes
+
+- **WHEN** a photo leaves the phone album, or the phone album is deleted
+- **THEN** nothing changes in Stube
+
+#### Scenario: Renamed or deleted in Stube
+
+- **WHEN** the person renames or deletes such an album in Stube
+- **THEN** a renamed album keeps its new name and keeps receiving photos, and a deleted one is not created again
+
+#### Scenario: The name is taken
+
+- **WHEN** the library already has an album of the phone album's name, the person's own or another device's
+- **THEN** the app creates its own album named with the device in brackets, such as "Camera (Pixel 8)", and leaves the other one as it is
+
+#### Scenario: Two phone albums with one name
+
+- **WHEN** two selected phone albums have the same name
+- **THEN** each gets its own album, the second name ending in " (2)"
+
+#### Scenario: A photo removed in Stube stays removed
+
+- **WHEN** the person removes a photo from such an album in Stube and a later run sees it in the phone album
+- **THEN** the app does not add it again
+
+#### Scenario: The server has not processed the photo yet
+
+- **WHEN** an uploaded photo is not yet in the Stube library
+- **THEN** a later run adds it, and the backup of the file does not wait for this
+
