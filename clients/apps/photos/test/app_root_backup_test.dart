@@ -43,12 +43,18 @@ class _Sessions extends AccountSessions {
   final List<AccountSession> sessions;
   var signOutCalls = 0;
 
+  /// A new session of the signed-out account that is there right after the sign-out (the person
+  /// signed in again at once).
+  AccountSession? reappears;
+
   @override
   Future<SignOutOutcome> signOut(AccountSession session) async {
     signOutCalls++;
     sessions.removeWhere(
       (c) => c.record.accountKey == session.record.accountKey,
     );
+    final again = reappears;
+    if (again != null) sessions.add(again);
     return const AccountSignedOut(revoked: true);
   }
 
@@ -165,6 +171,8 @@ void main() {
     await ledger.close();
   }
 
+  late _Sessions sessionsMade;
+
   Future<void> start(
     WidgetTester tester,
     http.Client client, {
@@ -183,7 +191,8 @@ void main() {
         browser: browser,
         openStorage: phone.open,
         secrets: phone.secrets,
-        createSessions: (base) => _Sessions(base, phone.secrets, [alex, bea]),
+        createSessions: (base) =>
+            sessionsMade = _Sessions(base, phone.secrets, [alex, bea]),
         libraryContentBuilder: realLibrary
             ? null
             : (s) => ListView(
@@ -595,47 +604,63 @@ void main() {
       },
     );
 
+    // The run of the account is closing (it may even wait for the very call that ended the session);
+    // the sign-out must not wait for it, and the purge comes once it has stopped.
+    Future<(FakeNativeUploads, Completer<void>)> signOutWhileClosing(
+      WidgetTester tester, {
+      AccountSession? signInAgain,
+    }) async {
+      await arrange(tester);
+      final chunks = Directory.systemTemp.createTempSync('native-signout');
+      addTearDown(() => chunks.deleteSync(recursive: true));
+      final uploads = FakeNativeUploads(chunks);
+      await start(
+        tester,
+        silentNetwork(),
+        backupBuilder: build,
+        nativeUploads: uploads,
+      );
+      sessionsMade.reappears = signInAgain;
+      await openBackup(tester);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      final gate = made.single.closeGate = Completer<void>();
+
+      await tester.tap(find.byTooltip('Account'));
+      await tester.pumpAndSettle();
+      await settleOrFail(
+        tester,
+        done: () =>
+            find.widgetWithText(TextButton, 'Sign out').evaluate().isNotEmpty,
+        what: 'the Sign out entry of the account menu',
+      );
+      await tester.tap(find.widgetWithText(TextButton, 'Sign out'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
+      await tester.pump();
+      await settleOrFail(
+        tester,
+        done: () => made.single.closes > 0 && sessionsMade.signOutCalls == 1,
+        what: 'the run of the signed-out account to be ended',
+      );
+      return (uploads, gate);
+    }
+
     testWidgets(
-      'a_sign_out_purges_the_systems_uploads_only_after_the_accounts_run_has_stopped',
+      'a_sign_out_is_done_while_the_accounts_run_is_still_closing_and_the_purge_follows_the_close',
       (tester) async {
-        await arrange(tester);
-        final chunks = Directory.systemTemp.createTempSync('native-signout');
-        addTearDown(() => chunks.deleteSync(recursive: true));
-        final uploads = FakeNativeUploads(chunks);
-        await start(
-          tester,
-          silentNetwork(),
-          backupBuilder: build,
-          nativeUploads: uploads,
-        );
-        await openBackup(tester);
-        await tester.pageBack();
-        await tester.pumpAndSettle();
-        final gate = made.single.closeGate = Completer<void>();
-
-        await tester.tap(find.byTooltip('Account'));
-        await tester.pumpAndSettle();
+        final (uploads, gate) = await signOutWhileClosing(tester);
         await settleOrFail(
           tester,
-          done: () =>
-              find.widgetWithText(TextButton, 'Sign out').evaluate().isNotEmpty,
-          what: 'the Sign out entry of the account menu',
-        );
-        await tester.tap(find.widgetWithText(TextButton, 'Sign out'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
-        await tester.pump();
-        await settleOrFail(
-          tester,
-          done: () => made.single.closes > 0,
-          what: 'the run of the signed-out account to be ended',
+          done: () => find.text('Library for Alex').evaluate().isEmpty,
+          what: 'the signed-out account to be left',
         );
 
-        expect(made.single.closes, 1, reason: 'the run is being ended');
+        expect(made.single.closes, 1);
         expect(
           uploads.purged,
           isEmpty,
-          reason: 'a run that is still ending could hand over one more chunk',
+          reason: 'a run that is still closing could hand over one more chunk',
         );
 
         gate.complete();
@@ -643,6 +668,31 @@ void main() {
 
         expect(uploads.purged, hasLength(1));
         expect(uploads.purged.single, endsWith('|${alex.record.accountId}'));
+      },
+    );
+
+    testWidgets(
+      'signing_in_again_at_once_keeps_the_new_sessions_chunks_from_the_late_purge',
+      (tester) async {
+        final again = AccountSession(
+          record: alex.record,
+          server: alex.server,
+          tokens: alex.tokens,
+        );
+        final (uploads, gate) = await signOutWhileClosing(
+          tester,
+          signInAgain: again,
+        );
+        await elapse(tester);
+
+        gate.complete();
+        await elapse(tester);
+
+        expect(
+          uploads.purged,
+          isEmpty,
+          reason: 'the same account is open again; its chunks are its own',
+        );
       },
     );
 

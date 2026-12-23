@@ -3141,27 +3141,53 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     }
   }
 
-  void _retireBackup() => unawaited(_retireBackupNow());
-
-  Future<void> _retireBackupNow() async {
+  void _retireBackup() {
     final old = _backup;
     _backup = null;
     _backupSession = null;
-    if (old == null) return;
-    try {
-      await old.close();
-    } on Object {
-      // Nothing more can be done for a run that did not close.
-    }
+    if (old != null) unawaited(old.close());
   }
 
-  /// The last step of a sign-out: the account's run has really stopped (its ledger is closed, so
-  /// it can hand nothing more to the system), then whatever the system still holds for it goes. The
-  /// purge in the sign-out's own hook comes first; this one catches what a run between two items
-  /// made after it.
-  Future<void> _endNativeUploadsOf(AccountSession session) async {
-    if (identical(_backupSession, session)) await _retireBackupNow();
-    await _nativeCleanup?.signedOut(session.record);
+  /// The last step of a sign-out, once the account's run has really stopped (its ledger is closed, so
+  /// it can hand nothing more to the system): whatever the system still holds for the account goes.
+  /// The purge in the sign-out's own hook comes first and does not wait for any run; this one catches
+  /// what a run between two items made after it.
+  ///
+  /// It is never awaited by the sign-out: a run's own call can be what ended the session (a refused
+  /// token ends in a sign-out), and the run may wait for that call, so waiting for the run here
+  /// could wait for ever. The notice and the next start do not depend on it; a purge that never
+  /// comes is the next start's `retain`.
+  ///
+  /// It is skipped when the same account is open again by then: the new session's chunks are its
+  /// own, and what the old run left is what the reconcile finds.
+  void _endNativeUploadsOf(AccountSession session) {
+    final cleanup = _nativeCleanup;
+    final held = identical(_backupSession, session) ? _backup : null;
+    if (held != null) {
+      _backup = null;
+      _backupSession = null;
+    }
+    unawaited(() async {
+      if (held != null) {
+        try {
+          await held.close();
+        } on Object {
+          // Nothing more can be done for a run that did not close.
+        }
+      }
+      if (_isOpenAgain(session)) return;
+      await cleanup?.signedOut(session.record);
+    }());
+  }
+
+  /// Whether another session of [gone]'s account is signed in now (the person signed in again).
+  bool _isOpenAgain(AccountSession gone) {
+    final key = gone.record.accountKey;
+    bool again(AccountSession s) =>
+        !identical(s, gone) && s.record.accountKey == key;
+    final page = _shown;
+    return _restoredSessions.any(again) ||
+        (page is _SignedIn && again(page.session));
   }
 
   Route<void>? _importsRoute;
@@ -3671,7 +3697,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     if (recoveryStatus != null) {
       _unbindDiscovery(session);
       _forgetShareSnapshot(session);
-      await _endNativeUploadsOf(session);
+      _endNativeUploadsOf(session);
     }
     if (recoveryNotice != null && mounted && _isCurrent(turn)) {
       await _start(signOutNotice: recoveryNotice);
