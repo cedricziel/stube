@@ -17,6 +17,7 @@ import 'ledger_errors.dart';
 import 'library_source.dart';
 import 'media_store_bridge.dart';
 import 'media_store_content.dart';
+import 'media_store_platform.dart';
 import 'photo_kit_content.dart';
 import 'photo_manager_library_source.dart';
 import 'photo_manager_platform.dart';
@@ -52,13 +53,21 @@ Directory backupStagingDirectory(Directory durable, String deviceId) {
 ///
 /// How bytes are read is chosen here, per platform. [kit] is the plugin's own except in tests,
 /// which cannot pose as an iPhone to the plugin.
-LibrarySource deviceLibrarySource({PhotoKit kit = const PhotoKit()}) =>
-    PhotoManagerLibrarySource(
-      PhotoManagerPlatform(kit: kit),
-      content: defaultTargetPlatform == TargetPlatform.iOS
-          ? PhotoKitContent(kit: kit)
-          : MediaStoreContent(const MethodChannelMediaStoreBridge()),
-    );
+///
+/// Android lists through the media-store channel, because its reader needs the volume and
+/// version of an item, which `photo_manager`'s ids do not carry.
+LibrarySource deviceLibrarySource({PhotoKit kit = const PhotoKit()}) {
+  const bridge = MethodChannelMediaStoreBridge();
+  final photos = PhotoManagerPlatform(kit: kit);
+  return PhotoManagerLibrarySource(
+    defaultTargetPlatform == TargetPlatform.android
+        ? MediaStorePlatform(bridge, permissionSource: photos)
+        : photos,
+    content: defaultTargetPlatform == TargetPlatform.iOS
+        ? PhotoKitContent(kit: kit)
+        : MediaStoreContent(bridge),
+  );
+}
 
 /// The existing device folder a person chose to continue, and the household that choice was
 /// made under (mobile-apps 17.2).
