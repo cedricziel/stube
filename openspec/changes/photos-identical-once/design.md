@@ -60,6 +60,8 @@ The moment is when a copy is about to be lost: its file is trashed (alone or wit
 
 Why then, and not when the new copy arrives: it also covers libraries that have copies already, changes made after the arrival, and a hash that arrives late. It needs no backfill and writes only when something would be lost. Nothing is taken from the leaving copy, so restoring it finds its own rows, and grouping shows one item. A flag cleared while it was in the trash comes back with it.
 
+The handed album item keeps the old one's time and author, so the album keeps its order, and a cover that named the leaving copy moves with it. The album's revision moves and it is announced, without an activity and without moving it up the album list. Places are handed on even past the album's item limit. Deleting a copy that was already trashed hands nothing on again, so it cannot undo what the person changed since.
+
 It matches the own content hash, not the pair key, so the order in which a folder trash reaches a still and its clip does not matter. It does not cover a copy that arrives after the old one was deleted, or a copy in another space.
 
 ### Album viewers must learn nothing more
@@ -94,6 +96,10 @@ Measured on the shipped queries: release build, PostgreSQL 19 in a throwaway con
 | All twice        |       38 500 |     0.24 to 0.35 | 0.36 to 0.71 | 0.07 to 0.16 |
 
 So an uncached read at 100 000 rows costs about 0.25 to 0.35 s more, for the month list and for the first month opened. A cache hit costs nothing more. One resolution is cached per viewer and library state.
+
+**Album list.** With 100 000 album entries on one page (2 or 50 albums, release build, three runs): counting them took 0.21 to 0.41 s before and 0.18 to 0.28 s now, plus 0.29 to 0.37 s for a resolution that is not cached. The resolution is shared with the timeline.
+
+**Hand-over.** Trashing a folder of 5 000 photos that are all favourites and in an album, each with a copy, took 37 s: 0.1 s for the flags, 3.7 s writing album rows and 33 s asking, one photo at a time, whether the album owner holds the copy. The SDK has no way to ask that for many objects at once on an account's behalf.
 
 **Found while measuring, fixed by group 1:** the condition that withholds a paired clip was quadratic. On the real queries at 50 000 asset rows (38 500 items over 48 months, 30 % paired), forced row security, PostgreSQL 19, single runs on a shared host:
 

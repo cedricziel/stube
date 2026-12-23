@@ -10,12 +10,14 @@ mod tests {
     use stube_sdk::events::{EventId, Events};
     use stube_sdk::household_modules::HouseholdModules;
     use stube_sdk::{
-        BoxFuture, Capability, EventEnvelope, GlobalId, Manifest, Problem, time::OffsetDateTime,
+        BoxFuture, Capability, EventEnvelope, GlobalId, Manifest, Principal, Problem,
+        time::OffsetDateTime,
     };
     use uuid::Uuid;
 
+    use crate::http::tests::asset;
     use crate::ingest::tests::{EventRecorder, JobsRecorder, deliver, file_event, handler};
-    use crate::test_support::{NoContent, ReferenceSet, begin, household, migrated};
+    use crate::test_support::{NoContent, ReferenceSet, begin, household, member, migrated};
 
     const FILE_CREATED: &str = "dev.stube.files.file.created";
     const FILE_UPDATED: &str = "dev.stube.files.file.updated";
@@ -813,6 +815,264 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(reindexed, 1);
+    }
+
+    /// Alice's backups: copies of one photo in folders of one space, with an album of hers.
+    struct Backups {
+        tree: Tree,
+        alice: Principal,
+        album: Uuid,
+    }
+
+    impl Backups {
+        async fn new(db: &stube_db::Db) -> Self {
+            let mut tree = tree(db).await;
+            tree.handler = crate::ingest::tests::handler_with_albums(db);
+            let alice = member(db, tree.home, "owner").await;
+            let album = Uuid::now_v7();
+            let mut tx = begin(db, tree.home).await;
+            sqlx::query(
+                "INSERT INTO m_photos.albums (household_id, id, owner_account, title) \
+                 VALUES (core.current_household(), $1, $2, 'Trip')",
+            )
+            .bind(album)
+            .bind(alice.account_id().unwrap().uuid())
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            Self { tree, alice, album }
+        }
+
+        /// A copy `who` holds in `folder` of `space`.
+        async fn copy_of(
+            &self,
+            db: &stube_db::Db,
+            who: &Principal,
+            folder: &str,
+            space: Uuid,
+        ) -> (Uuid, GlobalId) {
+            let file = Uuid::now_v7();
+            let mut tx = begin(db, self.tree.home).await;
+            let id = asset(&mut tx, who, file, "2026-07-12 10:00:00").await;
+            sqlx::query(
+                "UPDATE m_photos.assets SET content_blake3 = $2, space_id = $3, folder_path = $4 \
+                 WHERE id = $1",
+            )
+            .bind(id)
+            .bind(vec![7u8; 32])
+            .bind(space)
+            .bind(folder)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            (id, GlobalId::from_parts("files", "file", file).unwrap())
+        }
+
+        async fn copy(&self, db: &stube_db::Db, folder: &str) -> (Uuid, GlobalId) {
+            self.copy_of(db, &self.alice, folder, self.tree.space).await
+        }
+
+        /// Favourites and archives `asset` and puts it in the album, as its cover.
+        async fn mark(&self, db: &stube_db::Db, asset: Uuid) {
+            let account = self.alice.account_id().unwrap().uuid();
+            let mut tx = begin(db, self.tree.home).await;
+            for statement in [
+                "INSERT INTO m_photos.asset_account_state \
+                   (household_id, asset_id, account_id, favourite, archived) \
+                 VALUES (core.current_household(), $1, $2, true, true)",
+                "INSERT INTO m_photos.album_items (household_id, album_id, asset_id, added_by) \
+                 SELECT core.current_household(), id, $1, $2 FROM m_photos.albums",
+                "UPDATE m_photos.albums SET cover_asset_id = $1 WHERE owner_account = $2",
+            ] {
+                sqlx::query(statement)
+                    .bind(asset)
+                    .bind(account)
+                    .execute(tx.conn())
+                    .await
+                    .unwrap();
+            }
+            tx.commit().await.unwrap();
+        }
+
+        /// `(favourite, archived)` of `asset` for Alice.
+        async fn flags(&self, db: &stube_db::Db, asset: Uuid) -> Option<(bool, bool)> {
+            let mut tx = begin(db, self.tree.home).await;
+            sqlx::query_as(
+                "SELECT favourite, archived FROM m_photos.asset_account_state \
+                 WHERE asset_id = $1 AND account_id = $2",
+            )
+            .bind(asset)
+            .bind(self.alice.account_id().unwrap().uuid())
+            .fetch_optional(tx.conn())
+            .await
+            .unwrap()
+        }
+
+        /// The album's assets and its cover.
+        async fn in_album(&self, db: &stube_db::Db) -> (Vec<Uuid>, Option<Uuid>) {
+            let mut tx = begin(db, self.tree.home).await;
+            let items = sqlx::query_scalar(
+                "SELECT asset_id FROM m_photos.album_items WHERE album_id = $1 ORDER BY asset_id",
+            )
+            .bind(self.album)
+            .fetch_all(tx.conn())
+            .await
+            .unwrap();
+            let cover = sqlx::query_scalar("SELECT cover_asset_id FROM m_photos.albums")
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+            (items, cover)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_trashed_folder_hands_flags_to_the_remaining_copy() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let b = Backups::new(db).await;
+        let (old, _) = b.copy(db, "Old").await;
+        b.mark(db, old).await;
+        let (new, _) = b.copy(db, "New").await;
+
+        b.tree
+            .folder(db, Uuid::now_v7(), "Old", FOLDER_TRASHED)
+            .await;
+
+        assert_eq!(b.flags(db, new).await, Some((true, true)));
+        assert_eq!(b.flags(db, old).await, Some((true, true)), "nothing leaves");
+    }
+
+    #[tokio::test]
+    async fn a_twin_takes_the_album_place() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let b = Backups::new(db).await;
+        let (old, old_file) = b.copy(db, "Old").await;
+        b.mark(db, old).await;
+        let (new, _) = b.copy(db, "New").await;
+
+        b.tree.file(db, &old_file, FILE_TRASHED).await;
+
+        assert_eq!(b.in_album(db).await, (vec![old, new], Some(new)));
+    }
+
+    #[tokio::test]
+    async fn restore_makes_no_double() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let b = Backups::new(db).await;
+        let (old, old_file) = b.copy(db, "Old").await;
+        b.mark(db, old).await;
+        let (new, _) = b.copy(db, "New").await;
+        b.tree.file(db, &old_file, FILE_TRASHED).await;
+
+        b.tree.file(db, &old_file, FILE_RESTORED).await;
+
+        let account = Some(b.alice.account_id().unwrap().uuid());
+        let mut tx = begin(db, b.tree.home).await;
+        let listed = crate::copies::resolve(&mut tx, &[old, new], account)
+            .await
+            .unwrap();
+        assert_eq!(listed.ids, [old]);
+        let in_album = listed.among([(old, false), (new, false)]);
+        assert_eq!(in_album.ids, [old]);
+    }
+
+    #[tokio::test]
+    async fn purge_keeps_them() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let b = Backups::new(db).await;
+        let (old, old_file) = b.copy(db, "Old").await;
+        b.mark(db, old).await;
+        let (new, _) = b.copy(db, "New").await;
+        // Deleted outright, with no trash before it.
+        b.tree.file(db, &old_file, FILE_DELETED).await;
+
+        assert_eq!(b.flags(db, new).await, Some((true, true)));
+        assert_eq!(b.in_album(db).await, (vec![new], Some(new)));
+    }
+
+    #[tokio::test]
+    async fn a_purge_after_the_trash_undoes_no_later_change() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let b = Backups::new(db).await;
+        let (old, old_file) = b.copy(db, "Old").await;
+        b.mark(db, old).await;
+        let (new, _) = b.copy(db, "New").await;
+        b.tree.file(db, &old_file, FILE_TRASHED).await;
+        let mut tx = begin(db, b.tree.home).await;
+        sqlx::query("UPDATE m_photos.asset_account_state SET archived = false WHERE asset_id = $1")
+            .bind(new)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        b.tree.file(db, &old_file, FILE_DELETED).await;
+
+        assert_eq!(b.flags(db, new).await, Some((true, false)));
+    }
+
+    #[tokio::test]
+    async fn new_content_hands_over() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let b = Backups::new(db).await;
+        let (old, old_file) = b.copy(db, "Old").await;
+        b.mark(db, old).await;
+        let (new, _) = b.copy(db, "New").await;
+        let mut event = file_event(
+            b.tree.home,
+            &old_file,
+            "image/jpeg",
+            "managed",
+            FILE_UPDATED,
+        );
+        event.data["changed"] = json!(["content"]);
+        event.data["content_version"] = json!(2);
+        event.data["blake3"] = json!("11".repeat(32));
+
+        deliver(db, b.tree.handler.as_ref(), &event).await;
+
+        assert_eq!(b.flags(db, new).await, Some((true, true)));
+        assert_eq!(b.in_album(db).await.0, vec![old, new]);
+    }
+
+    #[tokio::test]
+    async fn another_space_gets_nothing() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let b = Backups::new(db).await;
+        let (old, old_file) = b.copy(db, "Old").await;
+        b.mark(db, old).await;
+        let (elsewhere, _) = b.copy_of(db, &b.alice, "Old", Uuid::now_v7()).await;
+
+        b.tree.file(db, &old_file, FILE_TRASHED).await;
+
+        assert_eq!(b.flags(db, elsewhere).await, None);
+        assert_eq!(b.in_album(db).await.0, vec![old]);
+    }
+
+    #[tokio::test]
+    async fn an_unheld_twin_takes_none() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let b = Backups::new(db).await;
+        let bob = member(db, b.tree.home, "member").await;
+        let (old, old_file) = b.copy(db, "Old").await;
+        b.mark(db, old).await;
+        let (bobs, _) = b.copy_of(db, &bob, "Old", b.tree.space).await;
+
+        b.tree.file(db, &old_file, FILE_TRASHED).await;
+
+        assert_eq!(b.in_album(db).await.0, vec![old]);
+        // The flags are Alice's own and show her nothing.
+        assert_eq!(b.flags(db, bobs).await, Some((true, true)));
     }
 
     #[tokio::test]

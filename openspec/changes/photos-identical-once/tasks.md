@@ -29,8 +29,8 @@ Unblocks turning on `live_photos_pairing` for a real library.
 
 Lands before the feature is announced. Needs groups 3 and 4.
 
-- [ ] 5.1 Hand flags to same-space twins before a copy is trashed, deleted or re-versioned; prove with `lifecycle::tests::a_trashed_folder_hands_flags_to_the_remaining_copy`, `purge_keeps_them`, `restore_makes_no_double`, `another_space_gets_nothing`.
-- [ ] 5.2 Hand album rows on under the add check; prove with `lifecycle::tests::a_twin_takes_the_album_place`, `an_unheld_twin_takes_none`.
+- [x] 5.1 Hand flags to same-space twins before a copy is trashed, deleted or re-versioned; prove with `lifecycle::tests::a_trashed_folder_hands_flags_to_the_remaining_copy`, `purge_keeps_them`, `restore_makes_no_double`, `another_space_gets_nothing`, `new_content_hands_over`, `a_purge_after_the_trash_undoes_no_later_change`.
+- [x] 5.2 Hand album rows on under the add check; prove with `lifecycle::tests::a_twin_takes_the_album_place`, `an_unheld_twin_takes_none`.
 
 ## 6. Search shows each photo once (scope `photos`)
 
