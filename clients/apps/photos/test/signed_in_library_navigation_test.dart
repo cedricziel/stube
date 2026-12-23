@@ -2371,9 +2371,9 @@ void main() {
 
       expect(
         find.text(
-          'Anything you shared to Photos that is still being added is '
-          'stopped and removed from this phone. Files already added stay in '
-          'your library.',
+          'Anything you shared to Photos that is still being added stops. '
+          'The originals stay where they are, and files already added stay '
+          'in your library.',
         ),
         findsOneWidget,
       );

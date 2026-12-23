@@ -453,9 +453,9 @@ class _SignedInScreenState extends State<SignedInScreen> {
                 ),
                 SizedBox(height: tokens?.space3 ?? 0),
                 const Text(
-                  'Anything you shared to Photos that is still being added is '
-                  'stopped and removed from this phone. Files already added '
-                  'stay in your library.',
+                  'Anything you shared to Photos that is still being added '
+                  'stops. The originals stay where they are, and files already '
+                  'added stay in your library.',
                 ),
               ],
             );
