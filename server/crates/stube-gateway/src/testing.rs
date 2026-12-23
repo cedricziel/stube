@@ -14,7 +14,7 @@ use stube_sdk::household_modules::HouseholdModules;
 use stube_sdk::sealer::{DerivedKey, KeyOps, SealError, Sealer};
 use stube_sdk::{
     BoxFuture, Contributions, HouseholdId, Manifest, Module, ModuleCtx, ModuleError, ModulesConfig,
-    Problem, Registry, Validators,
+    Problem, Registry, SignatureCheck, Validators,
 };
 use tower::ServiceExt;
 
@@ -323,13 +323,23 @@ impl stube_sdk::TokenVerifier for FakeVerifier {
         })
     }
 
-    /// Only a `pat-…` bearer costs a lookup.
-    fn checks_signature_first(&self, bearer: &str) -> bool {
-        !bearer.starts_with("pat-")
-    }
-
-    fn is_expired<'a>(&'a self, bearer: &'a str) -> BoxFuture<'a, bool> {
-        Box::pin(async move { bearer == "expired" })
+    /// A `pat-…` bearer is unsigned, `expired` has expired, `aging-…` has once it is
+    /// revoked, and any other one the map does not name is forged.
+    fn check_signature<'a>(
+        &'a self,
+        bearer: &'a str,
+    ) -> BoxFuture<'a, Result<SignatureCheck, Problem>> {
+        let aged = bearer.starts_with("aging-") && self.revoked.lock().unwrap().contains(bearer);
+        let check = if bearer.starts_with("pat-") {
+            SignatureCheck::Unsigned
+        } else if bearer == "expired" || aged {
+            SignatureCheck::Expired
+        } else if self.answers.contains_key(bearer) {
+            SignatureCheck::Signed
+        } else {
+            SignatureCheck::Forged
+        };
+        Box::pin(std::future::ready(Ok(check)))
     }
 }
 

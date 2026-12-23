@@ -306,19 +306,33 @@ pub trait TokenVerifier: Send + Sync {
     /// The principal for `bearer`, or `unauthenticated`.
     fn verify<'a>(&'a self, bearer: &'a str) -> BoxFuture<'a, Result<Principal, Problem>>;
 
-    /// Whether a forged `bearer` is refused from its signature alone, without a lookup
-    /// or a password hash. Rate limits let such a credential be checked when others
-    /// are not.
-    fn checks_signature_first(&self, _bearer: &str) -> bool {
-        false
+    /// What `bearer` alone tells, without a lookup or a password hash. Rate limits
+    /// decide by it whether [`verify`](Self::verify) may run.
+    ///
+    /// # Errors
+    ///
+    /// A problem when the signing keys cannot be read.
+    fn check_signature<'a>(
+        &'a self,
+        _bearer: &'a str,
+    ) -> BoxFuture<'a, Result<SignatureCheck, Problem>> {
+        Box::pin(std::future::ready(Ok(SignatureCheck::Unsigned)))
     }
+}
 
-    /// Whether a `bearer` that [`verify`](Self::verify) refused was issued by this
-    /// server for this resource and has only expired. A client learns that it must
-    /// refresh from such a refusal, so rate limits do not count it as a bad credential.
-    fn is_expired<'a>(&'a self, _bearer: &'a str) -> BoxFuture<'a, bool> {
-        Box::pin(std::future::ready(false))
-    }
+/// What a bearer credential tells without a lookup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignatureCheck {
+    /// It has no signature: only a lookup or a password hash can refuse it.
+    Unsigned,
+    /// This server did not issue it for this resource; `verify` refuses it.
+    Forged,
+    /// This server issued it for this resource and it has expired, so the client must
+    /// refresh it; `verify` refuses it.
+    Expired,
+    /// This server issued it for this resource and it has not expired. It may still be
+    /// revoked, which takes a lookup.
+    Signed,
 }
 
 /// Verifies an app password for protocol clients (R60); implemented by identity.

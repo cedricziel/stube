@@ -4,6 +4,9 @@
 //! neither parallel requests nor requests the client gives up on get a free one. A
 //! credential that was accepted a short while ago is not charged, so refused ones from
 //! the same address cannot lock it out; it is still verified every time.
+//!
+//! An access token is only looked up once its signature has passed, to tell whether it
+//! was revoked. A forged one is refused without that.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -11,10 +14,13 @@ use std::time::Duration;
 
 use axum::response::Response;
 use sha2::{Digest as _, Sha256};
+use stube_sdk::{CoreProblem, Problem, SignatureCheck, TokenVerifier};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::Instant;
 
 use super::{Buckets, IpKey, Limiter, RateLimits, Unauthenticated, limited};
+use crate::auth::VERIFY_TIMEOUT;
+use crate::errors::rejection;
 
 /// How many unknown credentials of one address are checked at the same time.
 pub(super) const LOOKUPS_IN_FLIGHT: usize = 8;
@@ -30,6 +36,15 @@ const MAX_ACCEPTED: usize = 10_000;
 
 /// A digest of a credential, so that no secret is kept.
 type Digest = [u8; 32];
+
+fn digest(kind: &str, credential: &str) -> Digest {
+    Sha256::new()
+        .chain_update(kind)
+        .chain_update([0])
+        .chain_update(credential)
+        .finalize()
+        .into()
+}
 
 /// The credentials accepted lately, each until its exemption ends.
 pub(super) struct Accepted(Mutex<Buckets<Digest>>);
@@ -65,15 +80,23 @@ impl Accepted {
     }
 }
 
+/// What stands behind a credential before its lookup. Each has its own reserve and turns,
+/// so that credentials anybody can make up do not hold back the ones this server signed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Proof {
+    Nothing,
+    Signature,
+}
+
 /// The checks in flight per address; an address without any is not held.
 #[derive(Default)]
-pub(super) struct Slots(Mutex<HashMap<IpKey, Arc<Semaphore>>>);
+pub(super) struct Slots(Mutex<HashMap<(IpKey, Proof), Arc<Semaphore>>>);
 
 impl Slots {
-    fn of(&self, ip: IpKey) -> Arc<Semaphore> {
+    fn of(&self, holder: (IpKey, Proof)) -> Arc<Semaphore> {
         let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let slots = held
-            .entry(ip)
+            .entry(holder)
             .or_insert_with(|| Arc::new(Semaphore::new(LOOKUPS_IN_FLIGHT)));
         Arc::clone(slots)
     }
@@ -87,18 +110,18 @@ impl Slots {
 /// One address's turn, waited for or held.
 struct Slot {
     limits: RateLimits,
-    ip: IpKey,
+    holder: (IpKey, Proof),
     /// Both `Some` until the drop, which releases them before it looks at the count.
     semaphore: Option<Arc<Semaphore>>,
     permit: Option<OwnedSemaphorePermit>,
 }
 
 impl Slot {
-    fn new(limits: &RateLimits, ip: IpKey) -> Self {
+    fn new(limits: &RateLimits, holder: (IpKey, Proof)) -> Self {
         Self {
             limits: limits.clone(),
-            ip,
-            semaphore: Some(limits.0.slots.of(ip)),
+            holder,
+            semaphore: Some(limits.0.slots.of(holder)),
             permit: None,
         }
     }
@@ -127,10 +150,10 @@ impl Drop for Slot {
             .unwrap_or_else(PoisonError::into_inner);
         // The map's own is the last one: nobody holds or waits for a turn.
         if held
-            .get(&self.ip)
+            .get(&self.holder)
             .is_some_and(|slots| Arc::strong_count(slots) == 1)
         {
-            held.remove(&self.ip);
+            held.remove(&self.holder);
         }
     }
 }
@@ -139,7 +162,7 @@ impl Drop for Slot {
 #[derive(Clone, Copy)]
 enum Budget {
     Main,
-    Reserve,
+    Reserve(Proof),
 }
 
 /// Leave to check one credential. Dropping it unsettled, because the check timed out or
@@ -149,14 +172,33 @@ pub(crate) struct Lookup {
     credential: Digest,
     /// `None` for a credential accepted lately.
     charged: Option<Budget>,
-    _slot: Option<Slot>,
+    slot: Option<Slot>,
+}
+
+/// What becomes of a bearer token before its lookup.
+pub(crate) enum Bearer {
+    /// It may be looked up.
+    Check(Lookup),
+    /// Its signature refuses it, which cost no lookup and is not charged yet.
+    Forged,
+    /// It has only expired, which is not charged: the client learns that it must refresh.
+    Expired,
+}
+
+impl RateLimits {
+    fn reserve(&self, proof: Proof) -> &Limiter<IpKey> {
+        match proof {
+            Proof::Nothing => &self.0.lookup_reserve,
+            Proof::Signature => &self.0.signed_reserve,
+        }
+    }
 }
 
 impl Lookup {
     fn limiter(&self, budget: Budget) -> &Limiter<IpKey> {
         match budget {
             Budget::Main => &self.unauthenticated.limits.0.ip_unauthenticated,
-            Budget::Reserve => &self.unauthenticated.limits.0.lookup_reserve,
+            Budget::Reserve(proof) => self.unauthenticated.limits.reserve(proof),
         }
     }
 
@@ -177,13 +219,34 @@ impl Lookup {
         }
     }
 
+    /// Lets the next credential of this address have its turn already.
+    pub(crate) fn without_turn(mut self) -> Self {
+        self.slot = None;
+        self
+    }
+
+    /// `token`, which this lookup was for, is not valid (any more). One that expired since
+    /// it was last accepted costs nothing.
+    pub(crate) async fn refused_bearer(self, verifier: &dyn TokenVerifier, token: &str) {
+        if matches!(
+            verifier.check_signature(token).await,
+            Ok(SignatureCheck::Expired)
+        ) {
+            self.forget();
+            self.failed();
+        } else {
+            self.refused();
+        }
+    }
+
+    fn forget(&self) {
+        let accepted = &self.unauthenticated.limits.0.accepted;
+        accepted.forget(&self.credential);
+    }
+
     /// The credential is not valid (any more).
     pub(crate) fn refused(self) {
-        self.unauthenticated
-            .limits
-            .0
-            .accepted
-            .forget(&self.credential);
+        self.forget();
         if self.charged.is_none() {
             self.limiter(Budget::Main)
                 .acquire(&self.unauthenticated.ip, Instant::now());
@@ -192,29 +255,61 @@ impl Lookup {
 }
 
 impl Unauthenticated {
+    /// Leave to look up the bearer `token`, or why `verifier` refuses it without one.
+    ///
+    /// # Errors
+    ///
+    /// The `429` when it must not be looked up now, or a `500` when its signature cannot
+    /// be checked.
+    pub(crate) async fn bearer(
+        &self,
+        verifier: &dyn TokenVerifier,
+        token: &str,
+    ) -> Result<Bearer, Response> {
+        let credential = digest("bearer", token);
+        if self.limits.0.accepted.contains(&credential) {
+            return Ok(Bearer::Check(self.leave(credential, None, None)));
+        }
+        let checked = tokio::time::timeout(VERIFY_TIMEOUT, verifier.check_signature(token)).await;
+        let proof = match checked {
+            Ok(Ok(SignatureCheck::Unsigned)) => Proof::Nothing,
+            Ok(Ok(SignatureCheck::Signed)) => Proof::Signature,
+            Ok(Ok(SignatureCheck::Forged)) => return Ok(Bearer::Forged),
+            Ok(Ok(SignatureCheck::Expired)) => return Ok(Bearer::Expired),
+            Ok(Err(problem)) => return Err(rejection(problem)),
+            Err(_) => {
+                tracing::error!("checking a bearer token's signature timed out");
+                return Err(rejection(Problem::core(CoreProblem::Internal)));
+            }
+        };
+        self.charged(credential, proof).await.map(Bearer::Check)
+    }
+
     /// Leave to check `credential`, of `kind`, which costs a lookup or a password hash.
     ///
     /// # Errors
     ///
     /// The `429` when it must not be checked now.
     pub(crate) async fn lookup(&self, kind: &str, credential: &str) -> Result<Lookup, Response> {
-        let limits = &self.limits.0;
-        let credential: Digest = Sha256::new()
-            .chain_update(kind)
-            .chain_update([0])
-            .chain_update(credential)
-            .finalize()
-            .into();
-        let lookup = |charged, slot| Lookup {
+        self.charged(digest(kind, credential), Proof::Nothing).await
+    }
+
+    fn leave(&self, credential: Digest, charged: Option<Budget>, slot: Option<Slot>) -> Lookup {
+        Lookup {
             unauthenticated: self.clone(),
             credential,
             charged,
-            _slot: slot,
-        };
+            slot,
+        }
+    }
+
+    async fn charged(&self, credential: Digest, proof: Proof) -> Result<Lookup, Response> {
+        let limits = &self.limits.0;
+        let lookup = |charged, slot| self.leave(credential, charged, slot);
         if limits.accepted.contains(&credential) {
             return Ok(lookup(None, None));
         }
-        let mut slot = Slot::new(&self.limits, self.ip);
+        let mut slot = Slot::new(&self.limits, (self.ip, proof));
         let turn = slot.wait().await;
         // A request beside this one may have shown the credential to be valid meanwhile.
         if limits.accepted.contains(&credential) {
@@ -228,9 +323,9 @@ impl Unauthenticated {
         if main.allowed {
             return Ok(lookup(Some(Budget::Main), Some(slot)));
         }
-        let reserve = limits.lookup_reserve.acquire(&self.ip, now);
+        let reserve = self.limits.reserve(proof).acquire(&self.ip, now);
         if reserve.allowed {
-            return Ok(lookup(Some(Budget::Reserve), Some(slot)));
+            return Ok(lookup(Some(Budget::Reserve(proof)), Some(slot)));
         }
         Err(limited(
             main.retry_after.min(reserve.retry_after),

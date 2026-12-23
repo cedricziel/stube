@@ -21,7 +21,8 @@ use serde_json::Value;
 use stube_db::{Db, DbError};
 use stube_sdk::principal::{ClientId, INSTANCE_ADMIN_SCOPE, Jti, PrincipalKind};
 use stube_sdk::{
-    AccountId, BoxFuture, CoreProblem, HouseholdId, Principal, Problem, SessionId, TokenVerifier,
+    AccountId, BoxFuture, CoreProblem, HouseholdId, Principal, Problem, SessionId, SignatureCheck,
+    TokenVerifier,
 };
 use stube_sdk::{GlobalId, IssuedToken, LinkLookup, LinkTokenIssuer, Scopes};
 use time::OffsetDateTime;
@@ -460,20 +461,27 @@ impl TokenVerifier for ResourceVerifier {
         })
     }
 
-    fn checks_signature_first(&self, bearer: &str) -> bool {
-        // `/mcp` refuses personal access tokens by their prefix, without a lookup.
-        self.resource != Resource::Api
-            || OpaqueToken::parse(OpaqueKind::PersonalAccess, bearer).is_none()
-    }
-
-    fn is_expired<'a>(&'a self, bearer: &'a str) -> BoxFuture<'a, bool> {
+    fn check_signature<'a>(
+        &'a self,
+        bearer: &'a str,
+    ) -> BoxFuture<'a, Result<SignatureCheck, Problem>> {
         Box::pin(async move {
-            // Keys that cannot be read tell nothing about the token.
-            let claims = self.tokens.signed(bearer, &[self.resource]).await;
-            claims
-                .ok()
-                .flatten()
-                .is_some_and(|claims| self.tokens.expired(&claims))
+            if OpaqueToken::parse(OpaqueKind::PersonalAccess, bearer).is_some() {
+                // `/mcp` refuses personal access tokens by their prefix.
+                return Ok(match self.resource {
+                    Resource::Api => SignatureCheck::Unsigned,
+                    Resource::Mcp => SignatureCheck::Forged,
+                });
+            }
+            match self.tokens.signed(bearer, &[self.resource]).await {
+                Ok(None) => Ok(SignatureCheck::Forged),
+                Ok(Some(claims)) if self.tokens.expired(&claims) => Ok(SignatureCheck::Expired),
+                Ok(Some(_)) => Ok(SignatureCheck::Signed),
+                Err(error) => {
+                    tracing::error!(%error, "could not check a bearer token's signature");
+                    Err(Problem::core(CoreProblem::Internal))
+                }
+            }
         })
     }
 }

@@ -30,7 +30,7 @@ use stube_sdk::{AppPasswordVerifier, AuthMethods, CoreProblem, Principal, Proble
 use crate::cors::is_origin;
 use crate::csrf;
 use crate::errors::rejection;
-use crate::ratelimit::Unauthenticated;
+use crate::ratelimit::{Bearer, Unauthenticated};
 use crate::table::RouteEntry;
 use crate::web_session::{WebSessionAuthenticator, session_cookie};
 
@@ -230,7 +230,7 @@ fn credentials(headers: &HeaderMap) -> Credentials {
 }
 
 /// How long a verifier may take; its store is a database, which may stall.
-const VERIFY_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const VERIFY_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The matched path template, for logs: paths can name private files.
 pub(crate) fn template(request: &Request) -> Option<String> {
@@ -313,18 +313,21 @@ async fn principal(
             let verified = by_web_session(verifiers, request, cookie, route).await?;
             (verified, Some(lookup))
         }
-        Credentials::Bearer(token) if verifiers.token.checks_signature_first(&token) => {
-            let verified = within_limit(verifiers.token.verify(&token), route).await;
-            let refused =
-                matches!(&verified, Some(Err(problem)) if !problem.status().is_server_error());
-            if refused && verifiers.token.is_expired(&token).await {
+        Credentials::Bearer(token) => {
+            let tokens = &*verifiers.token;
+            let lookup = match unauthenticated.bearer(tokens, &token).await? {
+                Bearer::Check(lookup) => lookup,
+                Bearer::Expired => return refuse("invalid_token"),
+                Bearer::Forged => {
+                    unauthenticated.take()?;
+                    return refuse("invalid_token");
+                }
+            };
+            let verified = within_limit(tokens.verify(&token), route).await;
+            if matches!(&verified, Some(Err(problem)) if !problem.status().is_server_error()) {
+                lookup.refused_bearer(tokens, &token).await;
                 return refuse("invalid_token");
             }
-            (verified, None)
-        }
-        Credentials::Bearer(token) => {
-            let lookup = unauthenticated.lookup("bearer", &token).await?;
-            let verified = within_limit(verifiers.token.verify(&token), route).await;
             (verified, Some(lookup))
         }
         Credentials::Basic(user, password) if app_passwords => {

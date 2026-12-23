@@ -300,7 +300,7 @@ The server SHALL apply a per-client-IP limit before authenticating, keying IPv4 
 
 ### Requirement: Requests without a valid credential have a stricter limit per IP
 
-The server SHALL count requests without a credential, or with one it refuses, against a second, lower per-client-IP limit on REST, protocol and MCP routes. A valid credential, an access token that only expired and a check that failed on the server's side SHALL cost nothing there. At the limit, further counted requests SHALL receive 429, while access tokens SHALL still be verified, by signature before any database read.
+The server SHALL count requests without a credential, or with one it refuses, against a second, lower per-client-IP limit on REST, protocol and MCP routes. A valid credential, an access token that only expired and a check that failed on the server's side SHALL cost nothing there. At the limit, further counted requests SHALL receive 429, while the signature of an access token SHALL still be checked, before any database read.
 
 #### Scenario: Requests without a credential
 
@@ -324,7 +324,7 @@ The server SHALL count requests without a credential, or with one it refuses, ag
 
 ### Requirement: Refused credentials cannot lock out valid ones at the same address
 
-The server SHALL verify a personal access token, app password or web session cookie that it accepted in the last 10 minutes at every request, however many credentials it refused from that IP, and SHALL end this exemption when it refuses the credential. For others it SHALL count a check before making it, give the count back when the credential is accepted, and after the limit allow 60 further checks per minute. Beyond that it SHALL answer 429 without checking them.
+The server SHALL verify a credential that it accepted in the last 10 minutes at every request, however many credentials it refused from that IP, and SHALL end this exemption when it refuses the credential. For others it SHALL count a check before making it, give the count back when the credential is accepted, and after the limit allow 60 further checks per minute, and another 60 for access tokens whose signature is valid. Beyond that it SHALL answer 429 without checking them.
 
 #### Scenario: Dead web session beside a valid one
 
@@ -334,7 +334,12 @@ The server SHALL verify a personal access token, app password or web session coo
 #### Scenario: Flood of bad web session cookies
 
 - **WHEN** an IP that is over the limit sends more than 60 unknown web session cookies in one minute
-- **THEN** further unknown cookies, personal access tokens and app passwords from that IP get 429 without a lookup, and valid access tokens are still served
+- **THEN** further unknown cookies, personal access tokens and app passwords from that IP get 429 without a lookup, and valid access tokens are still served, also new ones
+
+#### Scenario: Flood with a revoked access token
+
+- **WHEN** an IP that is over the limit keeps sending an access token that is revoked but has not expired
+- **THEN** at most 60 of them a minute are looked up and get 401, the others get 429 without a database read, and credentials accepted lately are still served
 
 #### Scenario: Revoked while exempt
 
@@ -343,7 +348,7 @@ The server SHALL verify a personal access token, app password or web session coo
 
 ### Requirement: Few unknown credentials of one IP are checked at the same time
 
-The server SHALL check at most eight personal access tokens, app passwords and web session cookies that it did not accept lately at the same time per IP. Others SHALL wait up to one second for their turn and then get 429. A check that times out or whose client gives up SHALL stay counted.
+The server SHALL look up at most eight personal access tokens, app passwords and web session cookies, and at most eight signed access tokens, that it did not accept lately at the same time per IP. The MCP endpoint is limited by the count alone. Others SHALL wait up to one second for their turn and then get 429. A check that times out or whose client gives up SHALL stay counted.
 
 #### Scenario: Parallel bad credentials
 

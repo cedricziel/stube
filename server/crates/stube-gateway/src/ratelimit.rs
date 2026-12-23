@@ -12,6 +12,8 @@
 
 mod lookup;
 
+pub(crate) use lookup::Bearer;
+
 use std::collections::{HashMap, VecDeque};
 use std::hash::Hash;
 use std::net::IpAddr;
@@ -114,6 +116,8 @@ impl Default for RateLimitConfig {
 /// Checks per IP of credentials that cost a lookup or a password hash, once
 /// `ip_unauthenticated` is empty: anonymous requests and forged tokens alone cannot keep
 /// an address's web session, personal access token or app password from its first check.
+/// Access tokens this server signed have a reserve of the same size to themselves: apps
+/// get a new one every few minutes, and nobody else can use that reserve up.
 const LOOKUP_RESERVE: Quota = quota(60, 60);
 
 /// What one limiter answers for one request.
@@ -348,6 +352,7 @@ struct Limits {
     ip: Limiter<IpKey>,
     ip_unauthenticated: Limiter<IpKey>,
     lookup_reserve: Limiter<IpKey>,
+    signed_reserve: Limiter<IpKey>,
     slots: lookup::Slots,
     accepted: lookup::Accepted,
     client: Limiter<(Holder, Option<ClientId>)>,
@@ -381,6 +386,7 @@ impl RateLimits {
                 MAX_KEYS,
             ),
             lookup_reserve: Limiter::new("lookup_reserve", LOOKUP_RESERVE, MAX_KEYS),
+            signed_reserve: Limiter::new("signed_reserve", LOOKUP_RESERVE, MAX_KEYS),
             slots: lookup::Slots::default(),
             accepted: lookup::Accepted::new(),
             client: Limiter::new("client", config.client, MAX_KEYS),
@@ -447,26 +453,25 @@ async fn limit_refused(
             Err(limited) => limited,
         };
     };
-    let lookup = if verifier.checks_signature_first(&token) {
-        None
-    } else {
-        match unauthenticated.lookup("bearer", &token).await {
-            Ok(lookup) => Some(lookup),
-            Err(limited) => return limited,
+    let lookup = match unauthenticated.bearer(&*verifier, &token).await {
+        // The answer may take as long as a tool call, which must not keep others waiting.
+        Ok(Bearer::Check(lookup)) => lookup.without_turn(),
+        Ok(Bearer::Expired) => return next.run(request).await,
+        Ok(Bearer::Forged) => {
+            return match unauthenticated.take() {
+                Ok(()) => next.run(request).await,
+                Err(limited) => limited,
+            };
         }
+        Err(refused) => return refused,
     };
     let response = next.run(request).await;
-    let refused = response.status() == StatusCode::UNAUTHORIZED;
-    match lookup {
-        Some(lookup) if refused => lookup.refused(),
-        Some(lookup) if response.status().is_server_error() => lookup.failed(),
-        Some(lookup) => lookup.accepted(),
-        None if refused && !verifier.is_expired(&token).await => {
-            if let Err(limited) = unauthenticated.take() {
-                return limited;
-            }
-        }
-        None => {}
+    if response.status() == StatusCode::UNAUTHORIZED {
+        lookup.refused_bearer(&*verifier, &token).await;
+    } else if response.status().is_server_error() {
+        lookup.failed();
+    } else {
+        lookup.accepted();
     }
     response
 }
@@ -658,12 +663,12 @@ mod tests {
             &limits_with(config(3, 1000, 1000)),
         );
         for _ in 0..3 {
-            let (status, headers, _) = get_items(&app, PEER, "garbage").await;
+            let (status, headers, _) = get_items(&app, PEER, "pat-garbage").await;
             assert_eq!(status, StatusCode::UNAUTHORIZED);
             assert!(headers.contains_key(RATELIMIT_POLICY), "{headers:?}");
         }
         for _ in 0..5 {
-            let (status, headers, body) = get_items(&app, PEER, "garbage").await;
+            let (status, headers, body) = get_items(&app, PEER, "pat-garbage").await;
             assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
             assert!(body.contains("urn:stube:problem:rate-limited"), "{body}");
             assert!(headers.contains_key(RETRY_AFTER), "{headers:?}");
@@ -1072,6 +1077,58 @@ mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 5 + 1 + 60);
     }
 
+    /// Whoever holds a revoked token that has not expired gets no more lookups with it than
+    /// with any other bad credential, and nobody else's tokens suffer.
+    #[tokio::test]
+    async fn revoked_signed_tokens_are_looked_up_within_the_budget_only() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let who = || member(Id::new(), HouseholdId::new(), "app");
+        let tokens = FakeVerifier::default()
+            .accept("good", who())
+            .accept("fresh", who())
+            .reject("revoked")
+            .counting(Arc::clone(&calls));
+        let app = app(tokens, &unauthenticated(1));
+        // Credentials anybody can make up use up what they can.
+        for _ in 0..100 {
+            get_items(&app, PEER, "forged").await;
+            get_items(&app, PEER, "pat-bad").await;
+        }
+        assert_eq!(get_items(&app, PEER, "good").await.0, StatusCode::OK);
+        assert_eq!(calls.swap(0, Ordering::SeqCst), 60 + 1);
+
+        let mut answers = Vec::new();
+        for _ in 0..100 {
+            answers.push(get_items(&app, PEER, "revoked").await.0);
+        }
+        assert!(answers[..60].iter().all(|a| *a == StatusCode::UNAUTHORIZED));
+        assert!(
+            answers[60..]
+                .iter()
+                .all(|a| *a == StatusCode::TOO_MANY_REQUESTS)
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 60);
+        assert_eq!(get_items(&app, PEER, "good").await.0, StatusCode::OK);
+        let elsewhere = get_items(&app, "198.51.100.8:1", "fresh").await.0;
+        assert_eq!(elsewhere, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn a_token_that_expires_while_exempt_costs_nothing() {
+        let tokens = FakeVerifier::default()
+            .accept("aging-token", member(Id::new(), HouseholdId::new(), "app"));
+        let ended = tokens.revoked();
+        let app = app(tokens, &unauthenticated(1));
+        assert_eq!(get_items(&app, PEER, "aging-token").await.0, StatusCode::OK);
+        ended.lock().unwrap().insert("aging-token".to_owned());
+        for _ in 0..100 {
+            let answer = get_items(&app, PEER, "aging-token").await.0;
+            assert_eq!(answer, StatusCode::UNAUTHORIZED);
+        }
+        let forged = get_items(&app, PEER, "forged").await.0;
+        assert_eq!(forged, StatusCode::UNAUTHORIZED, "the budget is whole");
+    }
+
     /// `count` requests with `token` at once.
     async fn at_once(app: &Router, token: &'static str, count: usize) -> Vec<StatusCode> {
         let requests: Vec<_> = (0..count)
@@ -1307,9 +1364,22 @@ mod tests {
             let routes = Router::new()
                 .route("/mcp", get(|| async { "mcp" }))
                 .layer(middleware::from_fn(guard));
-            ip_limited(routes, limits, Arc::new(FakeVerifier::default()))
+            let tokens = FakeVerifier::default()
+                .accept("good", member(Id::new(), HouseholdId::new(), "app"))
+                .reject("revoked");
+            ip_limited(routes, limits, Arc::new(tokens))
         };
         let bearer = |token| Some(("authorization", token));
+        let revoked = app(unauthenticated(1));
+        for n in 0..100 {
+            let expected = if n < 61 {
+                StatusCode::UNAUTHORIZED
+            } else {
+                StatusCode::TOO_MANY_REQUESTS
+            };
+            let answer = status(&revoked, "/mcp", bearer("Bearer revoked")).await;
+            assert_eq!(answer, expected, "request {n}");
+        }
         for refused in [None, bearer("Bearer forged")] {
             let app = app(unauthenticated(1));
             assert_eq!(

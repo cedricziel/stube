@@ -10,7 +10,7 @@ use http::StatusCode;
 use stube_identity::clock::Clock;
 use stube_identity::tokens::verify::Resource;
 use stube_sdk::principal::{PrincipalKind, Role};
-use stube_sdk::{AccountId, HouseholdId, Principal, Problem};
+use stube_sdk::{AccountId, HouseholdId, Principal, Problem, SignatureCheck};
 
 /// A member's access token from `TOOL`.
 struct Setup {
@@ -204,22 +204,32 @@ async fn forged_tokens_never_reach_the_database() {
         // Another payload under this token's signature.
         format!("{header}.e30.{signature}"),
     ] {
-        assert!(verifier.checks_signature_first(&forged));
+        assert_eq!(
+            verifier.check_signature(&forged).await.unwrap(),
+            SignatureCheck::Forged
+        );
         assert_unauthenticated(verifier.verify(&forged).await);
-        assert!(!verifier.is_expired(&forged).await);
     }
+    // Nor does the signature of a valid one.
+    assert_eq!(
+        verifier.check_signature(&s.access_token).await.unwrap(),
+        SignatureCheck::Signed
+    );
 }
 
 #[tokio::test]
-async fn only_an_expired_token_of_this_resource_is_expired() {
+async fn a_signature_tells_expired_and_signed_tokens_of_this_resource() {
     let s = setup().await;
-    let api = s.fx.token_verifier(Resource::Api);
-    let mcp = s.fx.token_verifier(Resource::Mcp);
-    assert!(!api.is_expired(&s.access_token).await);
+    let check = async |resource| {
+        let verifier = s.fx.token_verifier(resource);
+        verifier.check_signature(&s.access_token).await.unwrap()
+    };
+    assert_eq!(check(Resource::Api).await, SignatureCheck::Signed);
+    assert_eq!(check(Resource::Mcp).await, SignatureCheck::Forged);
     // 600 s lifetime plus 30 s of skew.
     s.fx.clock.advance(time::Duration::seconds(630));
-    assert!(api.is_expired(&s.access_token).await);
-    assert!(!mcp.is_expired(&s.access_token).await);
+    assert_eq!(check(Resource::Api).await, SignatureCheck::Expired);
+    assert_eq!(check(Resource::Mcp).await, SignatureCheck::Forged);
 }
 
 #[tokio::test]
@@ -230,6 +240,11 @@ async fn personal_access_tokens_cost_a_lookup_on_the_api_only() {
     )
     .unwrap();
     let pat = pat.expose();
-    assert!(!fx.token_verifier(Resource::Api).checks_signature_first(pat));
-    assert!(fx.token_verifier(Resource::Mcp).checks_signature_first(pat));
+    for (resource, expected) in [
+        (Resource::Api, SignatureCheck::Unsigned),
+        (Resource::Mcp, SignatureCheck::Forged),
+    ] {
+        let verifier = fx.token_verifier(resource);
+        assert_eq!(verifier.check_signature(pat).await.unwrap(), expected);
+    }
 }

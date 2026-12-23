@@ -141,29 +141,30 @@ Keyed GCRA (a small in-crate implementation: a key's state is one arrival time),
 
 `ip` is only a flood guard. Its size follows from use, not from what an attacker may try: a month of 1,000 photos is 1,000 thumbnail requests, and four people behind one home address may scroll at once. `client` and `account` follow from backup: two phones of one person share both, because the client is the app and not the device, and photos the server already has cost two quick requests each. A phone handles two photos at once; at 100 ms per photo that is 40 requests a second, and the limits leave room for 50 on each of two phones. Guessing is limited by `ip_unauthenticated`, which the authentication layer charges by outcome:
 
-| Request                                                                | Charged to `ip_unauthenticated`  | When that bucket is empty                                      |
-| ---------------------------------------------------------------------- | -------------------------------- | -------------------------------------------------------------- |
-| no credential, or an unreadable one                                    | yes, before it is served         | 429                                                            |
-| share-link redemption, whatever credential it carries                  | yes                              | 429                                                            |
-| access token, valid (share-link tokens included)                       | no                               | served                                                         |
-| access token, signed by this server but expired                        | no                               | 401, so the client refreshes                                   |
-| access token, forged, revoked or for another resource                  | yes                              | verified, then 429                                             |
-| personal access token, app password or web session, accepted lately    | no                               | verified and served                                            |
-| the same three, not seen lately                                        | before the check; refunded if valid | from a reserve of 60/min, burst 60; then 429 without a lookup |
-| a check of those three that times out or is given up by the client     | yes                              | as above                                                       |
-| any other check that failed on the server's side (5xx)                 | no                               | as above for its kind                                          |
+| Request | Charged to `ip_unauthenticated` | When that bucket is empty |
+| --- | --- | --- |
+| no credential, or an unreadable one | yes, before it is served | 429 |
+| share-link redemption, whatever credential it carries | yes | 429 |
+| access token, forged or for another resource | yes, by its signature alone | 429, without a lookup |
+| access token, signed by this server but expired | no | 401, so the client refreshes |
+| any credential accepted lately (share-link tokens included) | no | verified and served |
+| access token this server signed, not seen lately | before the lookup; refunded if valid | from a reserve of 60/min, burst 60, for signed tokens only; then 429 without a lookup |
+| personal access token, app password or web session, not seen lately | before the check; refunded if valid | from another reserve of 60/min, burst 60; then 429 without a lookup |
+| a check of the last two that times out or is given up by the client | yes | as above |
+| any other check that failed on the server's side (5xx) | no | as above for its kind |
 
-Access tokens may always be verified because a forged one is refused by its signature against keys cached for 60 s, without a database read. `TokenVerifier::checks_signature_first` tells the gateway which bearers have that property, and `TokenVerifier::is_expired` tells an expired token from a forged one. Both have defaults that treat a verifier's tokens as costly and never expired. The other credentials need a lookup or a password hash to be refused, so they are handled in `ratelimit/lookup.rs`:
+The signature of an access token is always checked, because that takes keys cached for 60 s and no database read. `TokenVerifier::check_signature` tells the gateway whether a bearer is forged, expired, signed or has no signature at all; the last is the default, so a verifier that does not implement it has all its tokens treated as costly. A signed token may still be revoked, which takes a lookup, as refusing the other credentials does. These lookups are handled in `ratelimit/lookup.rs`:
 
 - **Charged first, refunded if valid.** Charging after the refusal would forgive everything that is checked at the same moment, for as long as checks are slow. A request the client gives up on, or whose check times out, keeps its charge, or an overloaded database would make the flood free.
 - **At most eight checks at a time per address.** This keeps a flood from taking the database pool, and keeps a browser's first parallel requests from using up the budget before the first of them is refunded. Others wait up to a second.
 - **Accepted credentials are exempt** from the budget and the queue for 10 minutes after their last use. Up to 10,000 are held, as SHA-256 digests in memory. They are verified all the same, and a refusal ends the exemption. So a tab with a dead session cannot lock out the other sessions at its address.
+- **Signed tokens have their own reserve and turns.** An app gets a new access token every ten minutes, so it is regularly one the server has not seen. Cookies and tokens that anybody can make up cannot use up this reserve; only somebody who holds a revoked token of this server can, for as long as that has not expired.
 
-What remains: while a flood keeps both budgets of an address empty, a credential the server has not seen lately, such as a session that was just signed in, can get 429 until a check comes free. Signed-in apps are not affected.
+What remains: while a flood keeps both budgets of an address empty, a credential the server has not seen lately, such as a session that was just signed in, can get 429 until a check comes free. A signed-in app is affected only while somebody at its address floods with a revoked token that has not expired, for at most ten minutes per token.
 
 A route that accepts a secret in its body sets `RouteMeta::counted_per_address` (module contract 1.11). Share-link redemption does: each one may cost an Argon2 hash, and with a valid token attached it would otherwise count only for that token's client.
 
-The principal limit runs before the scope and household checks, because those read the database and a client could otherwise send any number of requests that end in 403. The MCP endpoint, which authenticates by itself, gets the two per-IP limits through `ip_limited`, which charges a request by its 401; a check that fails on the server's side is a 500 there and costs nothing.
+The principal limit runs before the scope and household checks, because those read the database and a client could otherwise send any number of requests that end in 403. The MCP endpoint, which authenticates by itself, gets the two per-IP limits through `ip_limited`, which charges a request by its 401 and does not hold a turn, since the answer may take as long as a tool call; a check that fails on the server's side is a 500 there and costs nothing.
 
 Identity's sign-in throttles (identity §7) are separate and unchanged. Behind a reverse proxy missing from `[server] trusted_proxies`, every visitor has the proxy's address and shares both per-IP buckets: one visitor's failed requests can then refuse everybody's anonymous requests and credentials not seen lately. The setting must list the proxy's single address: a whole Docker network includes the bridge gateway, under which direct visitors can appear and then choose their address with `X-Forwarded-For`.
 
