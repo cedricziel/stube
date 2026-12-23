@@ -340,7 +340,7 @@ void main() {
       expect(stillBefore.state, 'done');
       final calls = uploads.calls.length;
 
-      final moved = await groups.retry('b1', 'g1');
+      final moved = await groups.retry('b1', 'g1', now: t0);
 
       expect(moved, ['motion']);
       expect((await row('motion')).state, 'uploading');
@@ -360,7 +360,7 @@ void main() {
         "UPDATE import_item SET state = 'failed' WHERE id = 'motion'",
       );
 
-      expect(await groups.retry('b1', 'g1'), ['motion']);
+      expect(await groups.retry('b1', 'g1', now: t0), ['motion']);
       expect((await row('motion')).state, 'uploading');
     });
 
@@ -387,7 +387,7 @@ void main() {
       await livePhoto(queue);
       await linker.link('motion');
 
-      expect(await groups.retry('b1', 'g1'), isEmpty);
+      expect(await groups.retry('b1', 'g1', now: t0), isEmpty);
       expect((await row('still')).state, 'linking');
       expect((await row('motion')).state, 'done');
     });

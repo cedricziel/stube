@@ -110,7 +110,7 @@ void main() {
         batch = (await fresh.queue.batch('b1'))!;
         final writes = <String, Future<Object?> Function()>{
           'allowCellular': () => a.queue.allowCellular('b1', allowed: true),
-          'retryPart': () => a.queue.retryPart('fi1'),
+          'retryPart': () => a.queue.retryPart('fi1', now: t0),
           'restage': () => a.queue.restage('fi1', size: 5),
           'renameKeyFor': () => a.queue.renameKeyFor('fi1'),
           'clearUploadState': () => a.queue.clearUploadState(item.createKey),

@@ -1053,8 +1053,12 @@ final class ImportQueue {
   /// goes back to `uploading` when it has its hash (the upload step finds out
   /// whether the server already holds the bytes), else to `staged`. An item
   /// that already has its Files entry, or is not held or failed, is left alone.
+  /// The item's week for the 7-day prompt starts again at [now] ([holdUnfinished]).
   /// Returns whether the item was moved.
-  Future<bool> retryPart(String itemId) => _tx(() async {
+  Future<bool> retryPart(
+    String itemId, {
+    required DateTime now,
+  }) => _tx(() async {
     final row = await _requireItem(itemId);
     // A cancelled batch is never taken up again.
     if (_ended(await batch(row.batchId))) return false;
@@ -1069,10 +1073,11 @@ final class ImportQueue {
       // The step stays where it is, its upload kept: only the wait ends, and the step is due now.
       await _update(
         itemId,
-        const ImportItemsCompanion(
-          reason: Value(null),
-          attempts: Value(0),
-          nextAttemptAt: Value(null),
+        ImportItemsCompanion(
+          reason: const Value(null),
+          attempts: const Value(0),
+          nextAttemptAt: const Value(null),
+          retriedAt: Value(_ms(now)),
         ),
       );
       return true;
@@ -1083,6 +1088,7 @@ final class ImportQueue {
         _retryableByKey.contains(row.reason) &&
         row.createParent != null) {
       await retryUnconfirmed(itemId);
+      await _update(itemId, ImportItemsCompanion(retriedAt: Value(_ms(now))));
       return true;
     }
     await _update(
@@ -1097,6 +1103,7 @@ final class ImportQueue {
         attempts: const Value(0),
         blobMisses: const Value(0),
         nextAttemptAt: const Value(null),
+        retriedAt: Value(_ms(now)),
       ),
     );
     return true;
@@ -1152,30 +1159,61 @@ final class ImportQueue {
             .get(),
   );
 
-  /// Holds every unfinished item of a batch confirmed [after] ago or longer
-  /// (default 7 days) for the person's decision, and returns how many it held.
+  /// Holds every unfinished item whose week ran out for the person's decision (design A27), and
+  /// returns how many it held. An item's week runs from its share's confirmation, or from the last
+  /// time it started afresh ([ImportItems.retriedAt]: the person's Retry, or its share going on
+  /// after a hold of its landing folder). It is [after] long, 7 days by default.
   ///
-  /// Nothing is deleted: the staged file stays until the person retries or
-  /// discards the item (design D12).
+  /// Only an item with no Files entry and no asset is held, in a step before the link: one that has
+  /// either keeps the bounds of its album step, and neither Retry nor Discard may touch it. A share
+  /// that is itself held for the person (its landing folder) is left alone, as is a cancelled one.
+  /// With [batchIds] only those shares are looked at. An item at the link that has a folder
+  /// claimed for its create may already have its file on the server, and the server keeps the key
+  /// of a create for a day only: it is held as `unconfirmed`, so its Retry takes a new key once and
+  /// its Discard says the file may already be in the library; any other is `unfinished`.
+  ///
+  /// Nothing is deleted: the staged file stays until the person retries or discards the item
+  /// (design D12).
   Future<int> holdUnfinished(
     DateTime now, {
     Duration after = const Duration(days: 7),
-  }) => _tx(
-    () => _db.customUpdate(
-      "UPDATE import_item SET state = 'held', reason = 'unfinished' "
-      "WHERE state IN ('staged', 'hashing', 'waiting_network', 'uploading', "
-      "'linking', 'waiting_asset', 'adding_to_album') AND batch_id IN "
-      '(SELECT id FROM import_batch WHERE confirmed_at IS NOT NULL '
-      "AND state <> 'cancelled' "
-      'AND confirmed_at <= ?1 AND server = ?2 AND account = ?3)',
-      variables: [
-        Variable.withInt(_ms(now.subtract(after))),
-        Variable.withString(scope.server),
-        Variable.withString(scope.account),
-      ],
+    Set<String>? batchIds,
+  }) => _tx(() async {
+    final due = _unfinishedWhere(batchIds);
+    final variables = [
+      Variable.withInt(_ms(now.subtract(after))),
+      Variable.withString(scope.server),
+      Variable.withString(scope.account),
+      for (final id in batchIds ?? const <String>{}) Variable.withString(id),
+    ];
+    // The create that may have been sent first: the other update would take its `linking` away.
+    final unconfirmed = await _db.customUpdate(
+      "UPDATE import_item SET state = 'held', reason = 'unconfirmed' "
+      "WHERE state = 'linking' AND create_parent IS NOT NULL AND $due",
+      variables: variables,
       updates: {_db.importItems},
-    ),
-  );
+    );
+    final unfinished = await _db.customUpdate(
+      "UPDATE import_item SET state = 'held', reason = 'unfinished' "
+      "WHERE state IN ('staged', 'hashing', 'waiting_network', 'uploading', 'linking') "
+      'AND $due',
+      variables: variables,
+      updates: {_db.importItems},
+    );
+    return unconfirmed + unfinished;
+  });
+
+  static String _unfinishedWhere(Set<String>? batchIds) {
+    final only = batchIds == null
+        ? ''
+        : 'AND id IN (${[for (var i = 0; i < batchIds.length; i++) '?${i + 4}'].join(', ')}) ';
+    return 'file_id IS NULL AND asset_id IS NULL AND batch_id IN '
+        '(SELECT id FROM import_batch WHERE confirmed_at IS NOT NULL '
+        "AND state NOT IN ('cancelled', 'held') $only"
+        'AND server = ?2 AND account = ?3) '
+        'AND COALESCE(retried_at, (SELECT confirmed_at FROM import_batch '
+        'WHERE import_batch.id = import_item.batch_id)) <= ?1';
+  }
 
   // The states an item no longer leaves on its own: finished, left out or
   // stopped. A cancel leaves them as they are.
@@ -2471,6 +2509,12 @@ final class ImportQueue {
     );
     if (stamped == 0) return false;
     final release = batch.state == 'held';
+    if (release) {
+      // The share goes on: its files' week starts now, not at the confirmation they waited out.
+      await (_db.update(_db.importItems)
+            ..where((i) => i.batchId.equals(batchId)))
+          .write(ImportItemsCompanion(retriedAt: Value(_ms(verifiedAt))));
+    }
     await (_db.update(
       _db.importBatches,
     )..where((b) => b.id.equals(batchId))).write(

@@ -95,6 +95,10 @@ abstract final class ImportReasons {
       'The server did not confirm the result.',
       byItself: false,
     ),
+    'unfinished': ImportReason(
+      "This didn't finish. Retry or discard?",
+      byItself: false,
+    ),
     'unreadable': ImportReason('A file could not be read.', byItself: false),
     'content_changed': ImportReason(
       'A file changed while it was being added.',
@@ -188,6 +192,7 @@ abstract final class ImportReasons {
     'access',
     'sign_in_required',
     'unconfirmed',
+    'unfinished',
     'name_conflict',
     'blob_missing',
     'transport_security',

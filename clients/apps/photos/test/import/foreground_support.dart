@@ -102,6 +102,7 @@ final class Harness {
     bool albumStep = false,
     Future<void> Function()? refreshConditions,
     Duration networkRetryEvery = const Duration(seconds: 5),
+    Duration staleEvery = const Duration(hours: 1),
     List<Duration>? libraryLooks,
   }) async {
     final h = Harness._(
@@ -163,6 +164,7 @@ final class Harness {
       watchEvery: watchEvery,
       refreshConditions: refreshConditions,
       networkRetryEvery: networkRetryEvery,
+      staleEvery: staleEvery,
       now: () => h.rig.clock,
       beforeCheck: beforeCheck,
       beforeRecover: beforeRecover,

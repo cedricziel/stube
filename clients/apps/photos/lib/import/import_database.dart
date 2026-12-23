@@ -5,7 +5,7 @@ import 'import_errors.dart';
 part 'import_database.g.dart';
 
 /// Schema version this build writes and the only one it reads.
-const int importSchemaVersion = 2;
+const int importSchemaVersion = 3;
 
 /// The states an import item moves through (design D3); the database rejects
 /// anything else. There is deliberately no silent "expired".
@@ -177,6 +177,11 @@ class ImportItems extends Table {
   /// for the asset is bounded from here (design D6). Null until then.
   IntColumn get assetWaitSince => integer().nullable()();
 
+  /// When the item last started its week afresh (epoch ms): the person's Retry, or the share going
+  /// on after a hold of its landing folder. The 7-day prompt counts from here when set, else from
+  /// the share's confirmation (design A27). Null until then.
+  IntColumn get retriedAt => integer().nullable()();
+
   @override
   Set<Column<Object>> get primaryKey => {id};
 }
@@ -290,15 +295,18 @@ class ImportDatabase extends _$ImportDatabase {
     // Drift routes every version change here, downgrades included.
     onUpgrade: (m, from, to) async {
       if (from > to) throw ImportSchemaTooNew(found: from, supported: to);
-      if (from == 1 && to == 2) {
+      if (from < 2 && to >= 2) {
         // Version 2: what was found shared in the landing folder and what the person
         // acknowledged. A row of version 1 has neither: nothing was acknowledged.
         await m.addColumn(landingFolders, landingFolders.audienceSeen);
         await m.addColumn(landingFolders, landingFolders.audienceAck);
         await m.addColumn(landingFolders, landingFolders.audienceAckAt);
-        return;
       }
-      throw StateError('no import queue migration from $from to $to');
+      if (from < 3 && to >= 3) {
+        // Version 3: when an item last started its week afresh. A row of version 2 never did: its
+        // week counts from the share's confirmation.
+        await m.addColumn(importItems, importItems.retriedAt);
+      }
     },
   );
 }

@@ -189,6 +189,7 @@ final class ForegroundImport {
     this.watchEvery = const Duration(seconds: 1),
     this.refreshConditions,
     this.networkRetryEvery = const Duration(seconds: 5),
+    this.staleEvery = const Duration(hours: 1),
     this.libraryLooks = defaultLibraryLooks,
     DateTime Function()? now,
     this.pace,
@@ -238,6 +239,9 @@ final class ForegroundImport {
 
   /// How often a batch that paused for the network is looked at again.
   final Duration networkRetryEvery;
+
+  /// How often a paused share is looked at for files whose week ran out ([holdStale]).
+  final Duration staleEvery;
 
   /// How long to wait before each look, after a share is done, for the library's assets of the
   /// files it added (Photos makes an asset from the file's event a moment after the link, design
@@ -363,6 +367,7 @@ final class ForegroundImport {
     if (phase == ImportPhase.paused) _pauses++;
     if (phase == ImportPhase.paused && !_disposed) {
       _networkWatch ??= Timer.periodic(networkRetryEvery, (_) => _watchWaits());
+      _staleWatch ??= Timer.periodic(staleEvery, (_) => _holdStaleQuietly());
     }
   }
 
@@ -407,6 +412,7 @@ final class ForegroundImport {
   static const _softCap = 12;
 
   Timer? _networkWatch;
+  Timer? _staleWatch;
   bool _watching = false;
   bool _disposed = false;
   // How many times a run paused: a look at the paused runs that saw it change while it awaited
@@ -560,6 +566,7 @@ final class ForegroundImport {
   void stopWatching() {
     _disposed = true;
     _stopNetworkWatch();
+    _stopStaleWatch();
     for (final MapEntry(key: done, value: timer) in _looking.entries.toList()) {
       timer.cancel();
       if (!done.isCompleted) done.complete(false);
@@ -626,6 +633,45 @@ final class ForegroundImport {
     _networkWatch = null;
   }
 
+  void _stopStaleWatch() {
+    _staleWatch?.cancel();
+    _staleWatch = null;
+  }
+
+  Future<void> _holdStaleQuietly() async {
+    if (_disposed || !_runs.values.any((r) => r.phase == ImportPhase.paused)) {
+      _stopStaleWatch();
+      return;
+    }
+    try {
+      await holdStale();
+    } on Object {
+      // The queue cannot be read (closed with its store): the next look or the next start asks again.
+    }
+  }
+
+  /// Holds for the person every file whose week ran out ([ImportQueue.holdUnfinished], design A27)
+  /// and says so in the reading of a paused share; returns how many it held. A share that is
+  /// queued or running is left alone: it may be mid-request, and its own steps are the ones that
+  /// settle it, so it is looked at when it pauses or at the next start. [resumePending] asks
+  /// before it sends anything.
+  Future<int> holdStale() async {
+    if (_signedOut || _disposed || !await _scopeLive()) return 0;
+    var held = 0;
+    for (final listed in await queue.batches()) {
+      final run = _runs[listed.id];
+      if (run != null && _active(run)) continue;
+      final n = await queue.holdUnfinished(_now(), batchIds: {listed.id});
+      if (n == 0) continue;
+      held += n;
+      final after = _runs[listed.id];
+      if (after != null && after.phase == ImportPhase.paused) {
+        await _pause(after, 'unfinished');
+      }
+    }
+    return held;
+  }
+
   /// Confirms [share] (the person's Add) and adopts it into the queue; the
   /// import starts at once when nothing else runs, else it waits its turn.
   Future<Submission> submit(
@@ -690,6 +736,8 @@ final class ForegroundImport {
   Future<Map<String, Submission>> resumePending() async {
     if (_signedOut) return const {};
     await _signedInAgain();
+    // A file whose week ran out is the person's to decide, before anything is sent for it.
+    await holdStale();
     final adopted = await intake.resume(queue);
     final taken = {
       for (final e in adopted.entries) e.key: await _taken(e.key, e.value),
@@ -825,7 +873,7 @@ final class ForegroundImport {
     final item = await queue.item(itemId);
     if (item == null || item.batchId != batchId) return false;
     if (!ImportReasons.canRetry(item.state, item.reason)) return false;
-    if (!await queue.retryPart(itemId)) return false;
+    if (!await queue.retryPart(itemId, now: _now())) return false;
     await resume(batchId);
     return true;
   }
@@ -842,7 +890,7 @@ final class ForegroundImport {
     try {
       for (final item in await queue.items(batchId)) {
         if (ImportReasons.canRetry(item.state, item.reason) &&
-            await queue.retryPart(item.id)) {
+            await queue.retryPart(item.id, now: _now())) {
           moved++;
         }
       }

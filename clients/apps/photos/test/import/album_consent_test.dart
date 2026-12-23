@@ -514,7 +514,11 @@ void main() {
         (refused.result, refused.reason),
         (AlbumResult.held, 'album_refused'),
       );
-      expect(await queue.retryPart('i1'), isFalse, reason: 'no re-upload');
+      expect(
+        await queue.retryPart('i1', now: t0),
+        isFalse,
+        reason: 'no re-upload',
+      );
 
       // The person chooses another album and confirms it.
       await queue.chooseAlbum('b1', albumId: 'album-2', role: 'owner');
@@ -556,7 +560,7 @@ void main() {
         queue.retryUnconfirmed('i1'),
         throwsA(isA<ImportItemNotHeld>()),
       );
-      expect(await queue.retryPart('i1'), isFalse);
+      expect(await queue.retryPart('i1', now: t0), isFalse);
 
       final after = await row('i1');
       expect((after.state, after.createKey), (before.state, before.createKey));
