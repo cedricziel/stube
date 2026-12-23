@@ -23,7 +23,7 @@ pub(super) const LOOKUPS_IN_FLIGHT: usize = 8;
 const LOOKUP_WAIT: Duration = Duration::from_secs(1);
 
 /// How long an accepted credential stays exempt from the budget after its last use.
-const ACCEPTED_FOR: Duration = Duration::from_mins(10);
+const ACCEPTED_FOR: Duration = Duration::from_secs(600);
 
 /// How many accepted credentials are remembered; the least recently used one goes first.
 const MAX_ACCEPTED: usize = 10_000;
