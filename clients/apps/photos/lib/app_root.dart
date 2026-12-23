@@ -189,6 +189,30 @@ class _SignedIn extends _Page {
   final String? notice;
 }
 
+/// The notice that tells a held share to wait for an account. A snack bar can be closed only
+/// while it is the one shown (a queued one, or one that already went, cannot be closed through its
+/// controller), so a notice that is not shown yet is closed the moment it would be, and one that is
+/// gone is left alone: whatever else is shown then is not ours.
+final class _SignInNotice {
+  _SignInNotice(this.messenger);
+
+  final ScaffoldMessengerState messenger;
+  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? controller;
+  bool visible = false;
+  bool _dropped = false;
+
+  void becameVisible() {
+    visible = true;
+    // It is the one shown now; it was dropped while it waited, so it goes without being seen.
+    if (_dropped) messenger.removeCurrentSnackBar();
+  }
+
+  void drop() {
+    _dropped = true;
+    if (visible) controller?.close();
+  }
+}
+
 /// Whether a confirmation still refers to the exact session shown before the dialog opened.
 @visibleForTesting
 bool isCurrentSignOutSession(
@@ -771,6 +795,9 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     if (!mounted || page is! _SignedIn) {
       _endShareImport();
       _polledImport = null;
+      // A share held while nobody is signed in is looked at on a return to the front, to tell the
+      // person to sign in.
+      if (poll) _shareFlow?.poll();
       return;
     }
     final import = _shareImportOf(page.session);
@@ -848,10 +875,34 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     );
   }
 
+  // The notice that tells a held share to wait for an account; it goes when one opens.
+  _SignInNotice? _signInNotice;
+
   void _tellShare(String words) {
     if (!mounted) return;
-    ScaffoldMessenger.maybeOf(context)
-        ?.showSnackBar(SnackBar(content: Text(words)));
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    if (words != signInFirstWords && words != openOrSignInWords) {
+      messenger.showSnackBar(SnackBar(content: Text(words)));
+      return;
+    }
+    final notice = _SignInNotice(messenger);
+    _signInNotice = notice;
+    notice.controller = messenger.showSnackBar(
+      SnackBar(content: Text(words), onVisible: notice.becameVisible),
+    );
+    unawaited(
+      notice.controller!.closed.then((_) {
+        notice.visible = false;
+        if (identical(_signInNotice, notice)) _signInNotice = null;
+      }),
+    );
+  }
+
+  void _hideSignInNotice() {
+    final notice = _signInNotice;
+    _signInNotice = null;
+    notice?.drop();
   }
 
   void _retireShareProgress() {
@@ -990,6 +1041,11 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           accountOf: _shareAccountOf,
           tell: _tellShare,
           showProgress: _showShareProgress,
+          signInWords: () {
+            final page = _page;
+            if (page is! _Connect && page is! _SignIn) return null;
+            return page.openable.isEmpty ? signInFirstWords : openOrSignInWords;
+          },
         ),
       );
     }
@@ -1528,6 +1584,11 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   void _show(int turn, _Page page) {
     if (mounted && turn == _choice) {
       setState(() => _page = page);
+      if (page is _SignedIn) _hideSignInNotice();
+      // The sign-in or server screen: a share that is held is told to the person.
+      if (page is _Connect || page is _SignIn) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _shareFlow?.poll());
+      }
     }
   }
 
@@ -2292,6 +2353,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         if (account.accountKey != session.record.accountKey) account,
     ];
     setState(() => _page = _signedIn(session));
+    _hideSignInNotice();
     final store = _services!.selection;
     var saved = true;
     try {

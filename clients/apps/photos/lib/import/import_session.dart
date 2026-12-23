@@ -20,6 +20,7 @@ import 'import_sign_out_intent.dart';
 import 'send_conditions_cache.dart';
 import 'share_eligibility.dart';
 import 'share_intake.dart' show ShareIntakeBridge;
+import 'staging_adoption.dart';
 import 'staging_area.dart';
 
 /// Opens the account's writable import queue at [file] for [scope]; the
@@ -369,6 +370,7 @@ final class ImportSession {
         session: session,
         queue: queue,
         area: area,
+        durable: durable,
         read: read,
         bridge: _bridge,
         httpClient: _httpClient,
@@ -386,6 +388,7 @@ final class ImportSession {
       // Nothing is published until the resume is over: a resume that fails, or that the session
       // outlives, must not leave a composition behind for the next open to hand out.
       try {
+        await _sweepStaging(area, queue);
         await _resumeConfirmed(composition, started);
       } on Object {
         await _stopRuns(composition);
@@ -418,6 +421,20 @@ final class ImportSession {
       rethrow;
     }
   }
+
+  // Deletes what an earlier run left in this account's staging: a share that was being copied or
+  // waiting for the person when the app was killed, or the activity was recreated and the share
+  // staged again. Their files count against the cap, and nothing else ever removes them before
+  // the TTL; enough of them and every share is refused as "earlier items are still waiting". The
+  // open holds the account's owner, so no other engine copies for it: what is not this isolate's
+  // own copy or sheet, and has no row, is dead whatever its lease says. A confirmed batch is
+  // never touched here (the resume takes it up). Best effort: a failure leaves it for the next
+  // start.
+  Future<void> _sweepStaging(StagingArea area, ImportQueue queue) =>
+      sweepStagingAtStart(
+        area,
+        () async => [for (final b in await queue.batches()) b.id],
+      );
 
   // Takes up what an earlier run of the app left confirmed, once, when the import is made: the
   // only place that does, so every condition of [open] holds first (the binding, a finished
@@ -597,4 +614,19 @@ final class ImportSession {
     tokenGeneration: -1,
     aclEpoch: -1,
   );
+}
+
+/// The sweep of the start of an import (see `ImportSession._sweepStaging`): with the ids of the
+/// batches the queue has rows for. When the rows cannot be read nothing is deleted: a batch of the
+/// engine would be taken for a dead copy.
+@visibleForTesting
+Future<void> sweepStagingAtStart(
+  StagingArea area,
+  Future<Iterable<String>> Function() rowIds,
+) async {
+  try {
+    await area.sweep(batchIdsWithRows: {...await rowIds()}, ownsAccount: true);
+  } on Object {
+    // Stays for the next start.
+  }
 }

@@ -27,8 +27,8 @@ On Android the Photos app SHALL accept `ACTION_SEND` and `ACTION_SEND_MULTIPLE` 
 
 #### Scenario: Not signed in
 
-- **WHEN** the person shares photos while no account is signed in
-- **THEN** the sheet says to sign in to Stube Photos first, no shared file is opened or copied, and no request is sent
+- **WHEN** the person shares photos while no account is signed in (the sign-in or server screen shows, not the start while accounts are still being restored)
+- **THEN** the person is told once per share to sign in to Stube Photos first (to open an account or sign in when the screen offers a signed-in account to open), the share stays held and is offered once an account is signed in or opened while the app's process lives, no shared file is opened or copied, and no request is sent
 
 #### Scenario: A provider does not answer
 
@@ -429,6 +429,16 @@ Staged copies SHALL stay in app-private or App Group storage under an owner and 
 
 - **WHEN** a staging directory has no batch row, is not confirmed, and its lease is older than 24 hours
 - **THEN** the next start deletes it (`share_import_sweeper_deletes_an_unconfirmed_dir_older_than_the_ttl`), and deletes nothing newer
+
+#### Scenario: Staging left by a copy that died
+
+- **WHEN** the import of an account starts and its staging holds an `unconfirmed` or `staging` batch with no batch row that this app instance did not make, however recently its lease was renewed (the app was killed during a copy or while the sheet was open, or an activity was recreated and the share staged again)
+- **THEN** that batch is deleted at once and no longer counts against the cap (`a start sweeps what an earlier run left behind`, `the copy of an engine that died seconds ago is deleted, so a new share fits the cap`), while a batch this app instance made and still holds (a copy or an open sheet), a confirmed batch and a batch with a row are kept, and no share is left out for room that only dead copies hold
+
+#### Scenario: Confirm while another engine starts
+
+- **WHEN** a person confirms a share while another engine of the app takes the account and starts its import
+- **THEN** the confirm holds the account's ownership while it decides, so the starting engine cannot sweep the batch between the confirm's look and its write (`the_account_is_owned_while_a_confirm_decides_and_given_up_after`), and a confirm that finds the account owned by another engine decides nothing and deletes nothing: a share that is no longer eligible is told why and its sheet ends (`a_share_that_is_no_longer_eligible_is_told_why_when_another_engine_owns_the_account`), any other stays staged and Add may be tried again (`another_engine_that_owns_the_account_decides_nothing_and_the_share_stays`)
 
 #### Scenario: Confirmed manifest older than 24 hours without a batch row
 

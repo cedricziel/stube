@@ -23,7 +23,14 @@ import 'package:photos/import/import_sign_out.dart';
 import 'package:photos/import/import_sign_out_intent.dart';
 import 'package:photos/import/share_eligibility.dart';
 import 'package:photos/import/share_intake.dart';
-import 'package:photos/import/staging_area.dart' show ConfirmedChoices;
+import 'package:photos/import/staging_area.dart'
+    show
+        ConfirmedChoices,
+        IncomingItem,
+        ShareStaged,
+        StagingArea,
+        StagingBatch,
+        StagingBounds;
 import 'package:photos/sign_out_import_hook.dart';
 import 'package:photos/sign_out_ledger.dart';
 import 'package:stube_core/stube_core.dart'
@@ -62,6 +69,7 @@ void main() {
     Future<void> Function()? onWriter,
     Duration stopWait = const Duration(milliseconds: 200),
     Directory? folder,
+    StagingBounds bounds = const StagingBounds(),
   }) {
     final s = ImportSession(
       session: session,
@@ -90,6 +98,7 @@ void main() {
         writers.add(q);
         return q;
       },
+      bounds: bounds,
       stopWait: stopWait,
       conditionsEvery: const Duration(milliseconds: 20),
       watchEvery: const Duration(milliseconds: 10),
@@ -201,6 +210,222 @@ void main() {
             .whereType<File>()
             .length
       : 0;
+
+  group('a start sweeps what an earlier run left behind', () {
+    Directory stagingOf() => Directory(
+      '${durable.path}/$importQueueFolderName/$importStagingFolderName',
+    );
+
+    // A leftover as a killed run makes it: a staged batch whose lease nobody renews.
+    Future<StagingArea> area() async => StagingArea(
+      root: stagingOf(),
+      scope: scope,
+      freeSpace: () async => 1 << 40,
+    );
+
+    Future<void> staleLease(StagingBatch batch, Duration age) =>
+        File('${batch.directory.path}/lease').writeAsString(
+          '${DateTime.now().subtract(age).toUtc().millisecondsSinceEpoch}',
+        );
+
+    test('a share that was copied or half copied when the app was killed is deleted, and no longer counts against the cap', () async {
+      final leftovers = await area();
+      final copied = await leftovers.beginBatch('killed-1');
+      File('${copied.directory.path}/s0').writeAsStringSync('x' * 4096);
+      final waiting = await leftovers.beginBatch('killed-2');
+      File('${waiting.directory.path}/s0').writeAsStringSync('y' * 4096);
+      await staleLease(copied, const Duration(minutes: 30));
+      await staleLease(waiting, const Duration(minutes: 30));
+      expect(await leftovers.stagedBytes(), 8192);
+      // What an earlier engine left: this isolate made none of it.
+      StagingArea.forgetBatchesMadeHere();
+
+      final start = make();
+      expect(await start.open(), isNotNull);
+
+      expect(await leftovers.batch('killed-1'), isNull);
+      expect(await leftovers.batch('killed-2'), isNull);
+      expect(await leftovers.stagedBytes(), 0);
+    });
+
+    Future<void> stagedSheet(StagingArea leftovers) async {
+      final staged = await leftovers.stageShare('sheet', [
+        IncomingItem(
+          id: 's0',
+          displayName: 'a.jpg',
+          mediaType: 'image/jpeg',
+          part: 'single',
+          size: 4,
+          open: () => Stream.value([1, 2, 3, 4]),
+        ),
+      ]);
+      expect(staged, isA<ShareStaged>());
+    }
+
+    test(
+      'a share that waited on its sheet when the app was killed is deleted too',
+      () async {
+        final leftovers = await area();
+        await stagedSheet(leftovers);
+        await staleLease(
+          (await leftovers.batch('sheet'))!,
+          const Duration(minutes: 30),
+        );
+        StagingArea.forgetBatchesMadeHere();
+
+        expect(await make().open(), isNotNull);
+
+        expect(await leftovers.batch('sheet'), isNull);
+      },
+    );
+
+    test('a sheet that this engine shows is left alone when a second session opens', () async {
+      final leftovers = await area();
+      await stagedSheet(leftovers);
+      await staleLease(
+        (await leftovers.batch('sheet'))!,
+        const Duration(hours: 2),
+      );
+      // Made by this isolate and not forgotten: the sheet is up.
+
+      expect(await make().open(), isNotNull);
+
+      expect(await leftovers.batch('sheet'), isNotNull);
+      StagingArea.forgetBatchesMadeHere();
+    });
+
+    test(
+      'when the queue cannot say which batches are its own, nothing is deleted',
+      () async {
+        final leftovers = await area();
+        final copied = await leftovers.beginBatch('killed');
+        await staleLease(copied, const Duration(hours: 2));
+        StagingArea.forgetBatchesMadeHere();
+
+        await sweepStagingAtStart(
+          leftovers,
+          () async => throw StateError('the queue is unreadable'),
+        );
+
+        expect(await leftovers.batch('killed'), isNotNull);
+      },
+    );
+
+    test(
+      'a copy this isolate is making is left alone, whatever its lease',
+      () async {
+        final leftovers = await area();
+        final running = await leftovers.beginBatch('running');
+        File('${running.directory.path}/s0').writeAsStringSync('z' * 100);
+
+        final start = make();
+        expect(await start.open(), isNotNull);
+
+        expect(await leftovers.batch('running'), isNotNull);
+      },
+    );
+
+    test('the copy of an engine that died seconds ago is deleted, so a new share fits the cap', () async {
+      const bounds = StagingBounds(maxBytes: 100);
+      final leftovers = StagingArea(
+        root: stagingOf(),
+        scope: scope,
+        bounds: bounds,
+        freeSpace: () async => 1 << 40,
+      );
+      // The activity was recreated: the old engine's copy is a few seconds old and holds most
+      // of the room, which the new share would need.
+      final dead = await leftovers.beginBatch('dead');
+      File('${dead.directory.path}/s0').writeAsStringSync('x' * 80);
+      await staleLease(dead, const Duration(seconds: 5));
+      StagingArea.forgetBatchesMadeHere();
+      expect(
+        await leftovers.stageShare('first', [
+          IncomingItem(
+            id: 's0',
+            displayName: 'a.jpg',
+            mediaType: 'image/jpeg',
+            part: 'single',
+            size: 60,
+            open: () => Stream.value(List<int>.filled(60, 1)),
+          ),
+        ]),
+        isA<ShareStaged>().having((r) => r.staged, 'staged', isEmpty),
+        reason:
+            'before the start the dead copy still counts: the item is left out',
+      );
+      await leftovers.deleteBatch('first');
+
+      expect(await make(bounds: bounds).open(), isNotNull);
+
+      expect(await leftovers.batch('dead'), isNull);
+      expect(await leftovers.stagedBytes(), 0);
+      expect(
+        await leftovers.stageShare('second', [
+          IncomingItem(
+            id: 's0',
+            displayName: 'a.jpg',
+            mediaType: 'image/jpeg',
+            part: 'single',
+            size: 60,
+            open: () => Stream.value(List<int>.filled(60, 1)),
+          ),
+        ]),
+        isA<ShareStaged>().having((r) => r.staged, 'staged', hasLength(1)),
+      );
+      StagingArea.forgetBatchesMadeHere();
+    });
+
+    test('a batch the queue has a row for is kept, and one without a row is deleted', () async {
+      final file = importQueueFileFor(durable)
+        ..parent.createSync(recursive: true);
+      final seeded = await ImportQueue.open(NativeDatabase(file), scope);
+      final at = DateTime.utc(2026, 1, 1);
+      await seeded.createBatch(
+        id: 'owned',
+        owner: scope,
+        householdId: 'h1',
+        createdAt: at,
+      );
+      await seeded.close();
+      final leftovers = await area();
+      final owned = await leftovers.beginBatch('owned');
+      final orphan = await leftovers.beginBatch('orphan');
+      File('${owned.directory.path}/s0').writeAsStringSync('x' * 10);
+      File('${orphan.directory.path}/s0').writeAsStringSync('y' * 10);
+      await staleLease(owned, const Duration(minutes: 30));
+      await staleLease(orphan, const Duration(minutes: 30));
+      StagingArea.forgetBatchesMadeHere();
+
+      expect(await make().open(), isNotNull);
+
+      expect(await leftovers.batch('owned'), isNotNull);
+      expect(await leftovers.batch('orphan'), isNull);
+    });
+
+    test('a batch the person confirmed is kept for the resume', () async {
+      final leftovers = await area();
+      final staged = await leftovers.stageShare('c1', [
+        IncomingItem(
+          id: 's0',
+          displayName: 'a.jpg',
+          mediaType: 'image/jpeg',
+          part: 'single',
+          size: 4,
+          open: () => Stream.value([1, 2, 3, 4]),
+        ),
+      ]);
+      expect(staged, isA<ShareStaged>());
+      final batch = (await leftovers.batch('c1'))!;
+      await batch.confirm(householdId: 'h1');
+      await staleLease(batch, const Duration(days: 3));
+
+      final start = make();
+      expect(await start.open(), isNotNull);
+
+      expect(await leftovers.batch('c1'), isNotNull);
+    });
+  });
 
   group('a cold start takes up what the person confirmed', () {
     test(

@@ -23,7 +23,16 @@ final class ShareFlowHost {
     required this.accountOf,
     required this.tell,
     required this.showProgress,
+    this.signInWords = _nothing,
   });
+
+  static String? _nothing() => null;
+
+  /// What to tell the person when the app shows that nobody is signed in (the sign-in or server
+  /// screen): [signInFirstWords], or [openOrSignInWords] when the screen offers a signed-in account
+  /// to open. Null while an account shows, and while the accounts are still being restored, which
+  /// is no answer yet.
+  final String? Function() signInWords;
 
   /// The import of the session that is shown now, or null when none is signed
   /// in (or its binding is gone). Asked at every step, never kept.
@@ -42,6 +51,12 @@ final class ShareFlowHost {
   /// Takes the person to the progress of the share just added to [session].
   final void Function(ImportSession session) showProgress;
 }
+
+/// What the person is told when a share is held and nobody is signed in: it waits for the sign-in.
+const signInFirstWords = 'Sign in to Stube Photos first.';
+
+/// The same when the screen offers another signed-in account to open: opening it takes the share.
+const openOrSignInWords = 'Open an account or sign in first.';
 
 /// What the person is told when taking a share failed unexpectedly. Before Add nothing was sent;
 /// after it something may have been queued and stays visible in Imports, so nothing is promised.
@@ -212,6 +227,7 @@ final class ShareFlow {
   Future<void> _take() async {
     final session = host.session();
     final pinned = session?.stampNow;
+    if (session == null && host.signInWords() != null) return _askToSignIn();
     if (session == null || pinned == null) return;
     NativeShare? share;
     try {
@@ -232,6 +248,29 @@ final class ShareFlow {
         shareFailureWords(confirmed: _decision?.state == DecisionState.added),
       );
     }
+  }
+
+  // The share the person was told to sign in for: it stays held, and is taken once an account is
+  // signed in. Told once per share, however often the app looks at it.
+  int? _toldToSignIn;
+
+  Future<void> _askToSignIn() async {
+    final NativeShare? share;
+    try {
+      share = await bridge.activeShare();
+    } on Object {
+      return;
+    }
+    // The answer took time: an account may show now, and then the share is taken, not told about.
+    final words = host.signInWords();
+    if (share == null ||
+        _disposed ||
+        words == null ||
+        share.shareId == _toldToSignIn) {
+      return;
+    }
+    _toldToSignIn = share.shareId;
+    host.tell(words);
   }
 
   bool _holds(ImportSession session, ImportSessionStamp pinned) =>
