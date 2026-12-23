@@ -221,6 +221,7 @@ void main() {
     Future<DeviceFolderResult> Function()? verifyWith,
     DateTime? since,
     Future<DeviceFolderHashes> Function()? continuedFolder,
+    Duration networkWait = Duration.zero,
   }) => ForegroundRun(
     ledger: ledger,
     deviceId: 'dev-1',
@@ -229,6 +230,7 @@ void main() {
     pipeline: pipelineOver(linkWith ?? linker),
     verifyFolder: verifyWith ?? verify,
     continuedFolder: continuedFolder,
+    networkWait: networkWait,
     policy: policy,
     since: since,
     conditions: () async {
@@ -843,6 +845,92 @@ void main() {
 
       expect(library.opened, ['p3/photo']);
       expect(ended.stopReason, 'waiting-for-wifi');
+    });
+
+    group('a run the person started sits out a lost network', () {
+      const patience = Duration(minutes: 10);
+
+      /// The network comes back [after] the moment this is called.
+      void returnsAfter(Duration after) {
+        final back = clock.add(after);
+        whenConditionsRead = () {
+          if (!clock.isBefore(back)) {
+            now = _wifi;
+            whenConditionsRead = null;
+          }
+        };
+      }
+
+      test('and_goes_on_by_itself_when_it_is_back', () async {
+        library.assetList = [photo(3), photo(2), photo(1)];
+        linker.onLink = (n) {
+          if (n == 1) {
+            now = _offline;
+            returnsAfter(const Duration(seconds: 15));
+          }
+        };
+        final seen = <String?>[];
+
+        final ended = await runOnce(
+          with_: runner(
+            networkWait: patience,
+            observer: (p) => seen.add(p.holding),
+          ),
+        );
+
+        expect((ended.uploaded, ended.stopReason), (3, null));
+        expect(seen, contains('offline'));
+        expect(seen.last, isNull);
+      });
+
+      test(
+        'and_reads_nothing_meanwhile_and_counts_nothing_against_it',
+        () async {
+          library
+            ..assetList = [photo(3), photo(2), photo(1)]
+            ..onOpen = (n) {
+              if (n == 1) {
+                now = _offline;
+                returnsAfter(const Duration(seconds: 15));
+              }
+            };
+
+          final ended = await runOnce(with_: runner(networkWait: patience));
+
+          expect(
+            (ended.uploaded, ended.failed, ended.stopReason),
+            (3, 0, null),
+          );
+          expect(library.opened, hasLength(3));
+        },
+      );
+
+      test('but_ends_when_it_stays_gone', () async {
+        library.assetList = [photo(3), photo(2), photo(1)];
+        linker.onLink = (n) {
+          if (n == 1) now = _offline;
+        };
+
+        final ended = await runOnce(with_: runner(networkWait: patience));
+
+        expect(ended.stopReason, 'offline');
+        expect(sleeps.fold(Duration.zero, (sum, d) => sum + d), patience);
+      });
+
+      test('and_a_scheduled_run_does_not', () async {
+        library.assetList = [photo(3), photo(2), photo(1)];
+        linker.onLink = (n) {
+          if (n == 1) now = _offline;
+        };
+
+        final ended = await runOnce(
+          with_: runner(networkWait: patience),
+          origin: RunOrigin.scheduled,
+        );
+
+        expect(ended.stopReason, 'offline');
+        expect(sleeps, isEmpty);
+      });
     });
 
     test('losing_the_network_mid_run_stops_after_the_item_under_way', () async {

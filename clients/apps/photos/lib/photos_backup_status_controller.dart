@@ -188,6 +188,7 @@ class PhotosBackupStatusController {
     return status.withRun(
       phase: status.phase,
       hold: status.hold,
+      holdEnded: status.holdEnded,
       lastRunError: status.lastRunError,
       waiting: [
         for (final item in status.waiting)
@@ -214,6 +215,14 @@ class PhotosBackupStatusController {
     );
     // Every item that is left waits for the server and the library is read: nothing is being
     // done until a wait ends.
+    final held = run.holding;
+    if (held != null) {
+      return base.withRun(
+        phase: PhotosBackupPhase.waiting,
+        progress: progress,
+        hold: PhotosBackupHold.fromCode(held) ?? PhotosBackupHold.offline,
+      );
+    }
     final sleeping =
         run.itemsTotal != null &&
         run.itemsActive == 0 &&
@@ -255,6 +264,8 @@ class PhotosBackupStatusController {
             ? PhotosBackupPhase.paused
             : PhotosBackupPhase.waiting,
         hold: hold,
+        // Nothing waits for it any more: only a press goes on.
+        holdEnded: !hold.needsPerson,
         // What the server held back was not simply waiting for its turn. No time is given for
         // a next try: nothing starts by itself.
         waiting: hold == PhotosBackupHold.serverStillBusy

@@ -106,6 +106,28 @@ void main() {
       );
     });
 
+    testWidgets('while they are counted, says it is still looking', (
+      tester,
+    ) async {
+      status.value = PhotosBackupStatus(phase: PhotosBackupPhase.idle);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          home: PhotosBackupStatusScreen(
+            status: status,
+            onRetryFailed: () => retries++,
+            now: () => _now,
+            notRecorded: null,
+            counting: true,
+          ),
+        ),
+      );
+
+      expect(find.text('Checking for new photos…'), findsOneWidget);
+      await showClean(tester, null);
+      expect(find.text('Checking for new photos…'), findsNothing);
+    });
+
     testWidgets('uncounted, only the last backup is vouched for', (
       tester,
     ) async {
