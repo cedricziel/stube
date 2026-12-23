@@ -21,15 +21,16 @@ Unblocks turning on `live_photos_pairing` for a real library.
 
 ## 4. Albums show each photo once (scope `photos`)
 
-- [ ] 4.1 Collapse album listing, count and cover; prove with `album_listing::tests::identical_items_count_once`.
-- [ ] 4.2 Add and remove act on every held copy; prove with `album_items::tests::add_holds_every_copy`, `remove_drops_every_copy`, `non_owner_is_not_found`.
+- [x] 4.1 Collapse album listing, count and cover; prove with `album_listing::tests::identical_items_count_once`.
+- [x] 4.2 Add and remove act on every held copy; prove with `album_items::tests::add_holds_every_copy`, `add_of_a_held_photo_writes_nothing_for_a_new_copy`, `add_of_every_copy_grants_nobody_access`, `remove_drops_every_copy`, `non_owner_is_not_found`.
+- [x] 4.3 A Live Photo the caller only sees stays a pair when its copies are found; prove with `state::tests::a_shared_live_photo_is_not_a_plain_photo`.
 
 ## 5. A remaining copy keeps flags and albums (scope `photos`)
 
 Lands before the feature is announced. Needs groups 3 and 4.
 
 - [ ] 5.1 Hand flags to same-space twins before a copy is trashed, deleted or re-versioned; prove with `lifecycle::tests::a_trashed_folder_hands_flags_to_the_remaining_copy`, `purge_keeps_them`, `restore_makes_no_double`, `another_space_gets_nothing`.
-- [ ] 5.2 Hand album rows on under the add check; prove with `lifecycle::tests::a_twin_takes_the_album_place`, `an_unheld_twin_takes_none`, and `album_items::tests::add_of_every_copy_grants_nobody_access`.
+- [ ] 5.2 Hand album rows on under the add check; prove with `lifecycle::tests::a_twin_takes_the_album_place`, `an_unheld_twin_takes_none`.
 
 ## 6. Search shows each photo once (scope `photos`)
 

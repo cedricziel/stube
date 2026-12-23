@@ -46,6 +46,7 @@ One rule: **a change to a photo applies to every identical copy the caller holds
 
 - `favourite`, `archived`, and `hidden` once it ships: written to the named asset and to every held copy; read as "any copy". A copy backed up after the change is covered by the read rule, so an archived or hidden photo does not come back.
 - A hidden photo stays hidden on every route that hides it today, for every copy (binding on `photos` task 11.2c).
+- Only held ids are copies. A named id the caller does not hold in their library is judged on its own: it is never a copy of another named id, and it does not change which Live Photo pair a held still belongs to.
 - Albums: add writes a row for every held copy (each already passes the `curate` rule), so deleting one file in Files leaves the photo in the album. Remove deletes all of them. Listing, count and cover count a group once and show the oldest listed member.
 - Description, date, place, rating: read from the shown copy. Copies can differ when only one folder has an XMP sidecar; each file keeps its own, and nothing is merged or overwritten. When editing ships (task 11.1), an edit applies to every held copy the caller may `edit`.
 - People and tags: none are stored yet. A filter over them matches a group when any copy matches, and returns the shown copy.
