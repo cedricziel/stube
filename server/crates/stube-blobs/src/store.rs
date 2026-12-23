@@ -111,6 +111,13 @@ pub struct Completing<'a> {
     pub(crate) replay: Option<&'a crate::append::Idem>,
 }
 
+impl Completing<'_> {
+    /// Upload `id`, with no append to replay.
+    pub(crate) const fn new(id: uuid::Uuid) -> Self {
+        Self { id, replay: None }
+    }
+}
+
 /// What the decide step found.
 enum Decision {
     /// The object is stored and intact: finish in the same transaction.
@@ -482,59 +489,66 @@ impl BlobStore {
         hash: &BlobHash,
         upload: Option<uuid::Uuid>,
     ) {
-        let scope = TxScope::for_job(household, "core.blobs.commit");
-        let result = async {
-            let mut tx = self.begin(&scope).await?;
-            let conn = tx.conn();
-            sqlx::query("SELECT pg_advisory_xact_lock($1)")
-                .bind(lock_key(household, hash))
-                .execute(&mut *conn)
-                .await
-                .map_err(backend)?;
-            sqlx::query(
-                "WITH gone AS ( \
-                   DELETE FROM core.blobs b \
-                    WHERE b.household_id = $1 AND b.hash = $2 AND b.state = 'pending' \
-                      AND NOT EXISTS (SELECT 1 FROM core.blob_refs r \
-                                       WHERE r.household_id = $1 AND r.hash = $2) \
-                      AND NOT EXISTS (SELECT 1 FROM core.blob_claims c \
-                                       WHERE c.household_id = $1 AND c.hash = $2) \
-                      AND NOT EXISTS (SELECT 1 FROM core.blob_charges c \
-                                       WHERE c.household_id = $1 AND c.hash = $2) \
-                      AND NOT EXISTS (SELECT 1 FROM core.uploads u \
-                                       WHERE u.household_id = $1 AND u.result_hash = $2 \
-                                         AND u.state = 'committing' \
-                                         AND u.id IS DISTINCT FROM $3) \
-                   RETURNING b.size) \
-                 UPDATE core.storage_usage u \
-                    SET used_bytes = greatest(u.used_bytes - gone.size, 0) \
-                   FROM gone WHERE u.household_id = $1 AND u.account_id IS NULL",
-            )
-            .bind(household.uuid())
-            .bind(hash.as_bytes().as_slice())
-            .bind(upload)
-            .execute(&mut *conn)
-            .await
-            .map_err(backend)?;
-            sqlx::query(
-                "UPDATE core.blobs SET state = 'missing', pending_since = NULL \
-                 WHERE household_id = $1 AND hash = $2 AND state = 'pending' \
-                   AND NOT EXISTS (SELECT 1 FROM core.uploads u \
-                                    WHERE u.household_id = $1 AND u.result_hash = $2 \
-                                      AND u.state = 'committing' \
-                                      AND u.id IS DISTINCT FROM $3)",
-            )
-            .bind(household.uuid())
-            .bind(hash.as_bytes().as_slice())
-            .bind(upload)
-            .execute(&mut *conn)
-            .await
-            .map_err(backend)?;
-            tx.commit().await.map_err(problem)
-        };
-        if let Err(error) = result.await {
+        if let Err(error) = self.try_abandon(household, hash, upload).await {
             tracing::warn!(%household, %hash, %error, "could not give up a failed blob commit");
         }
+    }
+
+    /// [`BlobStore::abandon`], for a caller that tries again after a failure.
+    pub(crate) async fn try_abandon(
+        &self,
+        household: HouseholdId,
+        hash: &BlobHash,
+        upload: Option<uuid::Uuid>,
+    ) -> Result<(), BlobError> {
+        let scope = TxScope::for_job(household, "core.blobs.commit");
+        let mut tx = self.begin(&scope).await?;
+        let conn = tx.conn();
+        sqlx::query("SELECT pg_advisory_xact_lock($1)")
+            .bind(lock_key(household, hash))
+            .execute(&mut *conn)
+            .await
+            .map_err(backend)?;
+        sqlx::query(
+            "WITH gone AS ( \
+               DELETE FROM core.blobs b \
+                WHERE b.household_id = $1 AND b.hash = $2 AND b.state = 'pending' \
+                  AND NOT EXISTS (SELECT 1 FROM core.blob_refs r \
+                                   WHERE r.household_id = $1 AND r.hash = $2) \
+                  AND NOT EXISTS (SELECT 1 FROM core.blob_claims c \
+                                   WHERE c.household_id = $1 AND c.hash = $2) \
+                  AND NOT EXISTS (SELECT 1 FROM core.blob_charges c \
+                                   WHERE c.household_id = $1 AND c.hash = $2) \
+                  AND NOT EXISTS (SELECT 1 FROM core.uploads u \
+                                   WHERE u.household_id = $1 AND u.result_hash = $2 \
+                                     AND u.state = 'committing' \
+                                     AND u.id IS DISTINCT FROM $3) \
+               RETURNING b.size) \
+             UPDATE core.storage_usage u \
+                SET used_bytes = greatest(u.used_bytes - gone.size, 0) \
+               FROM gone WHERE u.household_id = $1 AND u.account_id IS NULL",
+        )
+        .bind(household.uuid())
+        .bind(hash.as_bytes().as_slice())
+        .bind(upload)
+        .execute(&mut *conn)
+        .await
+        .map_err(backend)?;
+        sqlx::query(
+            "UPDATE core.blobs SET state = 'missing', pending_since = NULL \
+             WHERE household_id = $1 AND hash = $2 AND state = 'pending' \
+               AND NOT EXISTS (SELECT 1 FROM core.uploads u \
+                                WHERE u.household_id = $1 AND u.result_hash = $2 \
+                                  AND u.state = 'committing' \
+                                  AND u.id IS DISTINCT FROM $3)",
+        )
+        .bind(household.uuid())
+        .bind(hash.as_bytes().as_slice())
+        .bind(upload)
+        .execute(&mut *conn)
+        .await
+        .map_err(backend)?;
+        tx.commit().await.map_err(problem)
     }
 
     /// Step 5: marks the blob present, claims and charges it to the account, releases the
