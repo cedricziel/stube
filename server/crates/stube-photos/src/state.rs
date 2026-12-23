@@ -399,7 +399,7 @@ async fn write(
 mod tests {
     use std::sync::Arc;
 
-    use stube_sdk::authz::{ObjectRef, TupleKey, TupleWrite};
+    use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
     use stube_sdk::principal::{Jti, PrincipalKind};
     use stube_sdk::{HouseholdId, Principal};
     use tower::ServiceExt as _;
@@ -1185,6 +1185,51 @@ mod tests {
             ]
         );
         assert_eq!(row(db.db(), home, &alice, bobs).await, None);
+    }
+
+    #[tokio::test]
+    async fn a_view_only_copy_is_written_only_when_named() {
+        let db = migrated().await;
+        let home = household(db.db(), "State view only").await;
+        let alice = member(db.db(), home, "owner").await;
+        let bob = member(db.db(), home, "member").await;
+        let own = copy(db.db(), home, &alice, 1).await;
+        let shared = copy(db.db(), home, &bob, 1).await;
+        let mut tx = begin(db.db(), home).await;
+        engine()
+            .write(
+                &mut tx,
+                &bob,
+                &[TupleWrite::permanent(TupleKey::new(
+                    ObjectRef::new("photos/asset", shared),
+                    "viewer",
+                    SubjectRef::new("core/account", alice.account_id().unwrap().uuid()),
+                ))],
+                &[],
+            )
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let app = gateway_app(db.db(), alice.clone());
+
+        post(
+            &app,
+            serde_json::json!({"assets": [global(own)], "favourite": true}),
+        )
+        .await;
+        assert_eq!(row(db.db(), home, &alice, shared).await, None);
+
+        post(
+            &app,
+            serde_json::json!({"assets": [global(shared)], "archived": true}),
+        )
+        .await;
+        for id in [own, shared] {
+            assert_eq!(
+                row(db.db(), home, &alice, id).await.map(|r| r.1),
+                Some(true)
+            );
+        }
     }
 
     /// Copies of a Live Photo are the stills whose clips also match.

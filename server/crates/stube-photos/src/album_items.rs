@@ -930,6 +930,108 @@ mod tests {
         }
     }
 
+    /// A photo of someone else with the content of one of the owner's.
+    async fn stranger_twin(w: &World, mine: Uuid, content: u8) -> (Uuid, Uuid) {
+        let other = member(w.db(), w.home, "member").await;
+        let (theirs, file) = w.photo_of(&other).await;
+        let mut tx = begin(w.db(), w.home).await;
+        sqlx::query("UPDATE assets SET content_blake3 = $2 WHERE id = ANY($1)")
+            .bind(vec![mine, theirs])
+            .bind(vec![content; 32])
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        (theirs, file)
+    }
+
+    #[tokio::test]
+    async fn naming_an_unheld_twin_does_not_add_it() {
+        let w = world().await;
+        for (content, state) in [(7, "live"), (8, "trashed"), (9, "unknown")] {
+            let album = w.album().await;
+            let mine = w.photo().await;
+            let mut theirs = stranger_twin(&w, mine, content).await.0;
+            match state {
+                "trashed" => trash(&w, theirs).await,
+                "unknown" => theirs = Uuid::now_v7(),
+                _ => {}
+            }
+
+            let added = w
+                .add_with(&w.owner, album, body(&[mine, theirs]), 1)
+                .await
+                .unwrap();
+
+            assert_eq!(added.added, [global_asset(mine)], "{state}");
+            assert_eq!(
+                added.skipped,
+                [skipped(theirs, PhotosSkipReason::NotFound)],
+                "{state}"
+            );
+            assert_eq!(w.rows(album).await, 1, "{state}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_row_of_a_photo_no_longer_held_does_not_make_the_twin_present() {
+        let w = world().await;
+        let album = w.album().await;
+        let mine = w.photo().await;
+        let (theirs, _) = stranger_twin(&w, mine, 7).await;
+        let mut tx = begin(w.db(), w.home).await;
+        crate::albums::tests::item(&mut tx, album, theirs, &w.owner).await;
+        tx.commit().await.unwrap();
+
+        let added = w.add(album, &[mine, theirs]).await.unwrap();
+
+        assert_eq!(added.added, [global_asset(mine)]);
+        assert_eq!(w.rows(album).await, 2);
+    }
+
+    /// An unheld clip paired to the owner's still must not turn it into another item.
+    #[tokio::test]
+    async fn naming_an_unheld_clip_keeps_the_stills_copies() {
+        let w = world().await;
+        let album = w.album().await;
+        let (still, plain) = twins(&w).await;
+        let other = member(w.db(), w.home, "member").await;
+        let (clip, _) = w.photo_of(&other).await;
+        let mut tx = begin(w.db(), w.home).await;
+        sqlx::query("UPDATE assets SET space_id = $2, file_etag = 'e' WHERE id = $1")
+            .bind(still)
+            .bind(Uuid::now_v7())
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE assets c SET kind = 'video', motion_of = $2, content_blake3 = $3, \
+               space_id = s.space_id, folder_path = s.folder_path, file_etag = 'e', \
+               state = 'ready' FROM assets s WHERE s.id = $2 AND c.id = $1",
+        )
+        .bind(clip)
+        .bind(still)
+        .bind(vec![9u8; 32])
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        w.add(album, &[still, clip]).await.unwrap();
+
+        let mut tx = begin(w.db(), w.home).await;
+        let mut held: Vec<Uuid> =
+            sqlx::query_scalar("SELECT asset_id FROM album_items WHERE album_id = $1")
+                .bind(album)
+                .fetch_all(tx.conn())
+                .await
+                .unwrap();
+        held.sort_unstable();
+        let mut expected = vec![still, plain];
+        expected.sort_unstable();
+        assert_eq!(held, expected);
+    }
+
     #[tokio::test]
     async fn remove_drops_every_copy() {
         let w = world().await;
