@@ -168,6 +168,7 @@ final class SnapshotAccount {
     required this.scope,
     required this.household,
     this.label = '',
+    this.signIn,
     this.albums = const [],
   });
 
@@ -179,6 +180,11 @@ final class SnapshotAccount {
 
   /// The privacy-safe words the sheet names the account with.
   final String label;
+
+  /// An opaque, non-secret name of this account's current sign-in: a new
+  /// sign-in has another one. A batch the Share extension confirmed carries it,
+  /// and the app adopts the batch only for the sign-in it was made under.
+  final String? signIn;
 
   /// The account's own albums as last seen.
   final List<SnapshotAlbum> albums;

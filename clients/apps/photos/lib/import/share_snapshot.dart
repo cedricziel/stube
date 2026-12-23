@@ -29,6 +29,7 @@ final class SnapshotEntry {
     required this.scope,
     required this.household,
     required this.label,
+    this.signIn,
     this.albums,
   });
 
@@ -40,6 +41,9 @@ final class SnapshotEntry {
 
   /// The privacy-safe words that name the account.
   final String label;
+
+  /// The opaque id of the account's current sign-in; null while unknown.
+  final String? signIn;
 
   /// The albums as listed now, or null for none known now.
   final List<SnapshotAlbum>? albums;
@@ -80,6 +84,7 @@ abstract final class ShareSnapshotCodec {
           'account': a.scope.account,
           'household': a.household,
           'label': a.label,
+          'signIn': a.signIn,
           'albums': [
             for (final album in a.albums)
               {
@@ -145,8 +150,10 @@ abstract final class ShareSnapshotCodec {
     final map = node! as Map<String, Object?>;
     final household = map['household'];
     final label = map['label'];
+    final signIn = map['signIn'];
     final albums = map['albums'];
     if ((household != null && household is! String) ||
+        (signIn != null && signIn is! String) ||
         label is! String ||
         albums is! List<Object?>) {
       throw const FormatException('account');
@@ -155,6 +162,7 @@ abstract final class ShareSnapshotCodec {
       scope: scope,
       household: household as String?,
       label: label,
+      signIn: signIn as String?,
       albums: [
         for (final album in albums)
           switch (album) {
@@ -366,6 +374,7 @@ final class SnapshotPublisher {
               scope: a.scope,
               household: a.household,
               label: a.label,
+              signIn: a.signIn,
               albums: a.albums,
             ),
         ];
@@ -423,6 +432,7 @@ final class SnapshotPublisher {
           scope: entry.scope,
           household: entry.household,
           label: entry.label,
+          signIn: entry.signIn,
           albums: entry.albums ?? _lastSeen(before, entry),
         ),
     ];
@@ -494,7 +504,8 @@ final class SnapshotPublisher {
     for (var i = 0; i < accounts.length; i++) {
       final was = snapshot.accounts[i];
       if (was.scope != accounts[i].scope ||
-          was.household != accounts[i].household) {
+          was.household != accounts[i].household ||
+          was.signIn != accounts[i].signIn) {
         return false;
       }
     }
