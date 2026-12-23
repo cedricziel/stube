@@ -14,6 +14,8 @@ import 'backup/backup_enrollment.dart' show OpenBackupLedger;
 import 'import/import_composition.dart' show ImportSessionStamp;
 import 'import/import_queue_file.dart' show OpenImportQueue;
 import 'import/share_import_setup.dart' show ShareImportSetup, shareImportFor;
+import 'import/share_snapshot_setup.dart'
+    show ShareSnapshotSetup, shareSnapshotFor;
 import 'photos_backup_composition.dart' show PhotosBackup;
 import 'photos_backup_onboarding.dart' show PhotosBackupOnboardingPorts;
 import 'photos_browser_authenticator.dart';
@@ -33,7 +35,12 @@ void main() => startPhotos(defaultTargetPlatform, runApp);
 @visibleForTesting
 void startPhotos(TargetPlatform platform, void Function(Widget app) run) {
   WidgetsFlutterBinding.ensureInitialized();
-  run(StubeApp(shareImport: shareImportFor(platform)));
+  run(
+    StubeApp(
+      shareImport: shareImportFor(platform),
+      shareSnapshot: shareSnapshotFor(platform),
+    ),
+  );
 }
 
 /// The app's root, which owns the theme and the start.
@@ -63,6 +70,7 @@ class StubeApp extends StatefulWidget {
     this.bindingRetryEvery = const Duration(seconds: 20),
     this.bindingRetryLongest = const Duration(minutes: 5),
     this.shareImport,
+    this.shareSnapshot,
     this.backupOnboarding,
     this.themeMode = ThemeMode.system,
     this.navigatorObservers = const <NavigatorObserver>[],
@@ -155,6 +163,10 @@ class StubeApp extends StatefulWidget {
   /// the app is no share target.
   final ShareImportSetup? shareImport;
 
+  /// Arms the App Group snapshot the iPhone Share extension reads; none (production off iOS)
+  /// means the app writes none.
+  final ShareSnapshotSetup? shareSnapshot;
+
   /// What the backup onboarding flow calls; none means the flow is not offered (production until
   /// device registration and the first run exist).
   final PhotosBackupOnboardingPorts? backupOnboarding;
@@ -217,6 +229,7 @@ class _StubeAppState extends State<StubeApp> {
         bindingRetryEvery: widget.bindingRetryEvery,
         bindingRetryLongest: widget.bindingRetryLongest,
         shareImport: widget.shareImport,
+        shareSnapshot: widget.shareSnapshot,
         backupOnboarding: widget.backupOnboarding,
       ),
     );
