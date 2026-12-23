@@ -160,6 +160,7 @@ class _World {
   static Future<_World> create({
     int maxInFlight = 6,
     Duration? retryAfterCap,
+    Duration? automaticReloadLimit = const Duration(minutes: 1),
   }) async {
     final world = _World();
     final temp = await Directory.systemTemp.createTemp('thumbnail-loader');
@@ -225,6 +226,7 @@ class _World {
       fetch: world.fetch,
       maxInFlight: maxInFlight,
       retryAfterCap: retryAfterCap,
+      automaticReloadLimit: automaticReloadLimit,
       now: () => world.now,
     )..addListener(() => world.notifications++);
     addTearDown(world.dispose);
@@ -603,7 +605,7 @@ void main() {
   });
 
   test('thumbnail_retry_respects_retry_after', () async {
-    final w = await _World.create();
+    final w = await _World.create(automaticReloadLimit: null);
     final item = _item(1);
     w.loader.demand(item);
     await w.settle();
@@ -667,7 +669,10 @@ void main() {
         (86400, Duration(minutes: 10)),
       ];
       for (final (seconds, expected) in cases) {
-        final w = await _World.create(retryAfterCap: photosSearchRetryAfterCap);
+        final w = await _World.create(
+          retryAfterCap: photosSearchRetryAfterCap,
+          automaticReloadLimit: null,
+        );
         final item = _item(1);
         w.loader.demand(item);
         await w.settle();

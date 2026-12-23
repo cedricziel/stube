@@ -1,6 +1,9 @@
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:photo_manager/photo_manager.dart';
 
 import 'library_source.dart';
+import 'photo_kit_content.dart';
 import 'photo_library_platform.dart';
 
 /// [PhotoLibraryPlatform] over the `photo_manager` plugin.
@@ -35,7 +38,10 @@ import 'photo_library_platform.dart';
 ///   photos are therefore not backed up until a product decision is made.
 final class PhotoManagerPlatform implements PhotoLibraryPlatform {
   /// The system photo library.
-  const PhotoManagerPlatform({this.titleLookup});
+  const PhotoManagerPlatform({this.titleLookup, this.kit = const PhotoKit()});
+
+  /// The PhotoKit calls that name an edited iOS asset's rendition.
+  final PhotoKit kit;
 
   /// Replaces `titleAsync` for assets the plugin sent no title for (tests).
   final Future<String> Function(AssetEntity)? titleLookup;
@@ -74,6 +80,13 @@ final class PhotoManagerPlatform implements PhotoLibraryPlatform {
     final title = entity.title;
     if (title != null && title.isNotEmpty) return title;
     return (titleLookup ?? (e) => e.titleAsync)(entity);
+  }
+
+  // Only PhotoKit keeps the original beside an edit, under a name of its own.
+  Future<String?> _renditionName(AssetEntity entity) async {
+    if (defaultTargetPlatform != TargetPlatform.iOS) return null;
+    if (!await kit.isEdited(entity)) return null;
+    return kit.currentName(entity, pairedVideo: false);
   }
 
   @override
@@ -116,6 +129,7 @@ final class PhotoManagerPlatform implements PhotoLibraryPlatform {
           modifiedAt: _utc(entity.modifiedDateSecond) ?? _epoch,
           createdAt: _utc(entity.createDateSecond),
           isLivePhoto: entity.isLivePhoto,
+          renditionName: await _renditionName(entity),
         ),
     ];
   }

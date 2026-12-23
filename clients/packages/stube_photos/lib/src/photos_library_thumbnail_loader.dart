@@ -61,7 +61,13 @@ final class PhotosThumbnailReauthenticate extends PhotosThumbnailFailure {
 }
 
 class _Job {
-  _Job(this.item, this.generation, this.scope, this.ownerGeneration);
+  _Job(
+    this.item,
+    this.generation,
+    this.scope,
+    this.ownerGeneration, {
+    this.refusals = 0,
+  });
 
   /// Asset rendition that produced the failure.
   final PhotosTimelineBucketItem item;
@@ -70,6 +76,10 @@ class _Job {
   final int ownerGeneration;
   final transfer = ThumbnailTransfer();
   bool cancelled = false;
+  bool started = false;
+
+  /// How often in a row the rate limit refused this rendition before this job.
+  final int refusals;
   StreamSubscription<List<int>>? subscription;
   final finished = Completer<void>();
 
@@ -99,6 +109,9 @@ class _Entry {
   MemoryImage? image;
   PhotosThumbnailFailure? failure;
   bool failureHandled = false;
+
+  /// Whether a tile on screen still waits for this thumbnail.
+  bool wanted = true;
 }
 
 /// A terminal thumbnail outcome owned by one accepted month response.
@@ -138,6 +151,7 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
     required this._fetch,
     this.maxInFlight = 6,
     this.retryAfterCap,
+    this.automaticReloadLimit = const Duration(minutes: 1),
     DateTime Function()? now,
   }) : _now = now ?? DateTime.now;
 
@@ -146,6 +160,14 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
   /// The Library keeps the server's word as it is; the search screen passes
   /// [photosSearchRetryAfterCap].
   final Duration? retryAfterCap;
+
+  /// The longest `Retry-After` of a rate-limited request the loader waits out
+  /// by itself. It then sends nothing until the wait is over and reloads what
+  /// is still wanted. A longer wait offers retry; null always does.
+  final Duration? automaticReloadLimit;
+
+  /// Refusals in a row after which a thumbnail offers retry.
+  static const _maxRefusals = 5;
 
   /// The most requests alive at once, counting those still draining a cancel.
   final int maxInFlight;
@@ -163,6 +185,8 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
   int _inFlight = 0;
   bool _disposed = false;
   PhotosThumbnailScopeGuard? _scopeGuard;
+  Timer? _hold;
+  DateTime? _holdUntil;
 
   /// Live requests, including cancelled ones whose cancel has not finished.
   int get inFlight => _inFlight;
@@ -182,10 +206,34 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
         entry.thumbV == item.thumbV &&
         identical(entry.scope, scope) &&
         entry.ownerGeneration == ownerGeneration) {
+      entry.wanted = true;
       return;
     }
     _drop(item.id);
     _enqueue(item, scope, ownerGeneration);
+  }
+
+  /// Says no tile on screen waits for [item] any more. A request not sent yet
+  /// is dropped; one under way finishes, and a finished one stays.
+  void release(
+    PhotosTimelineBucketItem item, {
+    PhotosLibraryAcceptedMonth? scope,
+    int ownerGeneration = 0,
+  }) {
+    if (_disposed) return;
+    final entry = _entries[item.id];
+    final job = entry?.job;
+    if (entry == null ||
+        job == null ||
+        entry.thumbV != item.thumbV ||
+        !identical(entry.scope, scope) ||
+        entry.ownerGeneration != ownerGeneration) {
+      return;
+    }
+    entry.wanted = false;
+    if (job.started) return;
+    _queue.remove(job);
+    _drop(item.id);
   }
 
   /// Binds this loader to its screen's account and accepted-month ownership.
@@ -350,6 +398,7 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
     if (_disposed) return;
     _cancelAll();
     _generation++;
+    if (accountKey != _accountKey) _endHold();
     _accountKey = accountKey;
     _fetch = fetch;
     notifyListeners();
@@ -358,6 +407,7 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _endHold();
     _cancelAll();
     super.dispose();
   }
@@ -399,10 +449,31 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
   }
 
   void _pump() {
-    while (!_disposed && _inFlight < maxInFlight && _queue.isNotEmpty) {
+    while (!_disposed &&
+        _hold == null &&
+        _inFlight < maxInFlight &&
+        _queue.isNotEmpty) {
       final job = _queue.removeFirst();
       if (!job.cancelled) unawaited(_run(job));
     }
+  }
+
+  /// Sends nothing for [wait], or for longer if an earlier refusal asked so.
+  void _holdFor(Duration wait) {
+    final until = _now().add(wait);
+    if (_holdUntil?.isBefore(until) == false) return;
+    _hold?.cancel();
+    _holdUntil = until;
+    _hold = Timer(wait, () {
+      _endHold();
+      _pump();
+    });
+  }
+
+  void _endHold() {
+    _hold?.cancel();
+    _hold = null;
+    _holdUntil = null;
   }
 
   bool _stale(_Job job) =>
@@ -423,6 +494,7 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
 
   Future<void> _run(_Job job) async {
     _inFlight++;
+    job.started = true;
     final bytes = BytesBuilder(copy: false);
     Object? error;
     try {
@@ -494,6 +566,7 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
       _entries.remove(id);
       return;
     }
+    if (error is StubeProblem && _reloadLater(job, entry, error)) return;
     if (error != null) {
       entry.failure = _classify(error);
       entry.failureHandled = false;
@@ -506,6 +579,35 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
       entry.failure = null;
     }
     _notify();
+  }
+
+  /// Waits out a rate limit and queues [entry] again if a tile still wants it.
+  /// The limit covers the whole app, so every other request waits too.
+  bool _reloadLater(_Job job, _Entry entry, StubeProblem problem) {
+    final wait = problem.retryAfter;
+    final limit = automaticReloadLimit;
+    if (problem.type != 'urn:stube:problem:rate-limited' ||
+        wait == null ||
+        limit == null ||
+        wait > limit) {
+      return false;
+    }
+    _holdFor(wait);
+    if (!entry.wanted) {
+      _entries.remove(job.item.id);
+      return true;
+    }
+    if (job.refusals + 1 >= _maxRefusals) return false;
+    final next = _Job(
+      job.item,
+      job.generation,
+      job.scope,
+      job.ownerGeneration,
+      refusals: job.refusals + 1,
+    );
+    entry.job = next;
+    _queue.addFirst(next);
+    return true;
   }
 
   Duration? _retryAfter(Duration? asked) => retryAfterCap == null

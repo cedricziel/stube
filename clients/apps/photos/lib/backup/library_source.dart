@@ -147,6 +147,12 @@ String editedName(
   return '${originalName.substring(0, dot)} (edited $date)${originalName.substring(dot)}';
 }
 
+/// The bytes of the library's resources; one implementation per platform.
+abstract interface class LibraryContent {
+  /// The bytes of [resource] of asset [localId].
+  Stream<List<int>> open(String localId, String resource);
+}
+
 /// The device's photo library.
 abstract interface class LibrarySource {
   /// The access the person granted.
