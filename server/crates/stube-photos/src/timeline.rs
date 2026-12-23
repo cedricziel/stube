@@ -9,11 +9,12 @@ use stube_sdk::scope::HouseholdTx;
 use stube_sdk::{Principal, Problem};
 use uuid::Uuid;
 
+use crate::copies::{self, Listed};
 use crate::library::library_ids;
 
 const CACHE_TTL: Duration = Duration::from_secs(30);
 const CACHE_CAPACITY: usize = 10_000;
-static BUCKET_CACHE: OnceLock<Mutex<HashMap<String, (Instant, BucketList)>>> = OnceLock::new();
+static BUCKET_CACHE: OnceLock<Cache<BucketList>> = OnceLock::new();
 #[cfg(test)]
 static AGGREGATE_CALLS: OnceLock<Mutex<HashMap<Uuid, usize>>> = OnceLock::new();
 
@@ -105,23 +106,7 @@ async fn bucket_list_for_ids(
     ids: &[Uuid],
 ) -> Result<BucketList, Problem> {
     let account_id = principal.account_id().map(|id| id.uuid());
-    let authz_revision = authz.acl_epoch(tx).await.map_err(Problem::from)?;
-    let (photos_revision, state_revision): (i64, i64) = sqlx::query_as(
-        "SELECT COALESCE((SELECT photos_revision FROM m_photos.timeline_revisions \
-                           WHERE household_id = $1), 0), \
-                COALESCE((SELECT revision FROM m_photos.account_state_revisions \
-                           WHERE household_id = $1 AND account_id = $2), 0)",
-    )
-    .bind(tx.household())
-    .bind(account_id)
-    .fetch_one(tx.conn())
-    .await
-    .map_err(|error| Problem::internal(&error))?;
-    let transaction_id: Option<String> =
-        sqlx::query_scalar("SELECT pg_current_xact_id_if_assigned()::text")
-            .fetch_one(tx.conn())
-            .await
-            .map_err(|error| Problem::internal(&error))?;
+    let revisions = ViewerRevisions::read(tx, authz, account_id).await?;
     let view_name = match view {
         TimelineView::Timeline => "timeline",
         TimelineView::Favourites => "favourites",
@@ -132,26 +117,15 @@ async fn bucket_list_for_ids(
         AssetKind::Photo => "photo",
         AssetKind::Video => "video",
     });
-    let cache_key = fingerprint(&CacheFingerprint {
-        household: tx.household().uuid(),
-        account: account_id,
-        view: view_name,
-        kind: kind_name,
-        authz_revision,
-        photos_revision,
-        state_revision,
-        visible_ids: ids,
-    });
-    let shared_cacheable = transaction_id.is_none();
-    let cached = if shared_cacheable {
-        cache_get(&cache_key)
-    } else {
-        None
-    };
-    if let Some(result) = cached {
+    let cache_key = revisions.fingerprint(tx, account_id, view_name, kind_name, ids);
+    let cache = BUCKET_CACHE.get_or_init(|| Cache::new(CACHE_CAPACITY));
+    if revisions.shared
+        && let Some(result) = cache.get(&cache_key)
+    {
         return Ok(result);
     }
-    let grouped = aggregate_buckets(tx, ids, account_id, kind_name, view_name).await?;
+    let listed = copies::listed(tx, authz, principal, ids).await?;
+    let grouped = aggregate_buckets(tx, ids, &listed, account_id, kind_name, view_name).await?;
     let buckets: Vec<Bucket> = grouped
         .iter()
         .map(|(key, count, members)| Bucket {
@@ -169,8 +143,8 @@ async fn bucket_list_for_ids(
         buckets,
         etag: strong_etag(&hasher.finalize().to_hex()[..]),
     };
-    if shared_cacheable {
-        cache_put(cache_key, result.clone());
+    if revisions.shared {
+        cache.put(cache_key, result.clone());
     }
     Ok(result)
 }
@@ -235,6 +209,7 @@ pub(crate) use not_a_withheld_clip;
 async fn aggregate_buckets(
     tx: &mut HouseholdTx,
     ids: &[Uuid],
+    listed: &Listed,
     account_id: Option<Uuid>,
     kind_name: Option<&str>,
     view_name: &str,
@@ -244,10 +219,12 @@ async fn aggregate_buckets(
     }
     #[cfg(test)]
     record_aggregate(tx.household().uuid());
-    sqlx::query_as::<_, (String, i64, String)>(concat!(
+    sqlx::query_as::<_, (String, i64, String)>(
         "SELECT to_char(a.taken_local, 'YYYY-MM'), count(*)::bigint, \
          string_agg(concat(a.id::text, ':', a.revision::text, ':', \
            COALESCE(s.version, 0)::text, ':', \
+           visible.favourite::int::text, visible.archived::int::text, \
+           visible.hidden::int::text, ':', \
            COALESCE((SELECT string_agg(concat(v.id::text, '.', v.revision::text, '.', v.state, '.', \
                         (v.trashed_at IS NULL)::int::text, '.', (v.file_etag IS NOT NULL)::int::text, '.', \
                         COALESCE(v.content_identifier, ''), '.', COALESCE(a.content_identifier, ''), '.', \
@@ -259,26 +236,29 @@ async fn aggregate_buckets(
                      WHERE v.household_id = a.household_id AND v.motion_of = a.id \
                        AND v.id = ANY($1::uuid[])), '')), \
            ';' ORDER BY a.id) \
-         FROM unnest($1::uuid[]) AS visible(id) \
+         FROM unnest($5::uuid[], $6::bool[], $7::bool[], $8::bool[]) \
+           AS visible(id, favourite, archived, hidden) \
          JOIN m_photos.assets a ON a.id = visible.id \
          LEFT JOIN m_photos.asset_account_state s \
            ON s.household_id = a.household_id AND s.asset_id = a.id AND s.account_id = $2 \
-         WHERE a.trashed_at IS NULL AND ",
-        not_a_withheld_clip!(),
-        " AND ($3::text IS NULL OR a.kind = $3) \
+         WHERE a.trashed_at IS NULL AND ($3::text IS NULL OR a.kind = $3) \
            AND CASE $4::text \
-             WHEN 'timeline' THEN NOT COALESCE(s.hidden, false) AND NOT COALESCE(s.archived, false) \
-             WHEN 'favourites' THEN COALESCE(s.favourite, false) AND NOT COALESCE(s.hidden, false) \
-             WHEN 'archive' THEN COALESCE(s.archived, false) AND NOT COALESCE(s.hidden, false) \
-             WHEN 'hidden' THEN COALESCE(s.hidden, false) \
+             WHEN 'timeline' THEN NOT visible.hidden AND NOT visible.archived \
+             WHEN 'favourites' THEN visible.favourite AND NOT visible.hidden \
+             WHEN 'archive' THEN visible.archived AND NOT visible.hidden \
+             WHEN 'hidden' THEN visible.hidden \
              ELSE false END \
          GROUP BY to_char(a.taken_local, 'YYYY-MM') \
-         ORDER BY to_char(a.taken_local, 'YYYY-MM') DESC"
-    ))
+         ORDER BY to_char(a.taken_local, 'YYYY-MM') DESC",
+    )
     .bind(ids)
     .bind(account_id)
     .bind(kind_name)
     .bind(view_name)
+    .bind(&listed.ids)
+    .bind(&listed.favourite)
+    .bind(&listed.archived)
+    .bind(&listed.hidden)
     .fetch_all(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))
@@ -300,56 +280,111 @@ fn strong_etag(hex: &str) -> String {
     format!("\"{hex}\"")
 }
 
-struct CacheFingerprint<'a> {
-    household: Uuid,
-    account: Option<Uuid>,
-    view: &'a str,
-    kind: Option<&'a str>,
-    authz_revision: u64,
-    photos_revision: i64,
-    state_revision: i64,
-    visible_ids: &'a [Uuid],
+/// What a cached read of a viewer's library depends on, besides the visible ids.
+pub(crate) struct ViewerRevisions {
+    authz: u64,
+    photos: i64,
+    state: i64,
+    /// Whether the read may be shared: a transaction with an assigned XID could read or
+    /// publish uncommitted state.
+    pub shared: bool,
 }
 
-fn fingerprint(input: &CacheFingerprint<'_>) -> String {
-    let mut hasher = blake3::Hasher::new();
-    hasher.update(input.household.as_bytes());
-    if let Some(account) = input.account {
-        hasher.update(account.as_bytes());
+impl ViewerRevisions {
+    pub(crate) async fn read(
+        tx: &mut HouseholdTx,
+        authz: &dyn Authz,
+        account: Option<Uuid>,
+    ) -> Result<Self, Problem> {
+        let authz = authz.acl_epoch(tx).await.map_err(Problem::from)?;
+        let (photos, state): (i64, i64) = sqlx::query_as(
+            "SELECT COALESCE((SELECT photos_revision FROM m_photos.timeline_revisions \
+                               WHERE household_id = $1), 0), \
+                    COALESCE((SELECT revision FROM m_photos.account_state_revisions \
+                               WHERE household_id = $1 AND account_id = $2), 0)",
+        )
+        .bind(tx.household())
+        .bind(account)
+        .fetch_one(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+        let transaction_id: Option<String> =
+            sqlx::query_scalar("SELECT pg_current_xact_id_if_assigned()::text")
+                .fetch_one(tx.conn())
+                .await
+                .map_err(|error| Problem::internal(&error))?;
+        Ok(Self {
+            authz,
+            photos,
+            state,
+            shared: transaction_id.is_none(),
+        })
     }
-    hasher.update(input.view.as_bytes());
-    hasher.update(input.kind.unwrap_or_default().as_bytes());
-    hasher.update(&input.authz_revision.to_be_bytes());
-    hasher.update(&input.photos_revision.to_be_bytes());
-    hasher.update(&input.state_revision.to_be_bytes());
-    for id in input.visible_ids {
-        hasher.update(id.as_bytes());
+
+    /// The cache key of one read of `visible`.
+    pub(crate) fn fingerprint(
+        &self,
+        tx: &HouseholdTx,
+        account: Option<Uuid>,
+        view: &str,
+        kind: Option<&str>,
+        visible: &[Uuid],
+    ) -> String {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(tx.household().uuid().as_bytes());
+        if let Some(account) = account {
+            hasher.update(account.as_bytes());
+        }
+        hasher.update(view.as_bytes());
+        hasher.update(kind.unwrap_or_default().as_bytes());
+        hasher.update(&self.authz.to_be_bytes());
+        hasher.update(&self.photos.to_be_bytes());
+        hasher.update(&self.state.to_be_bytes());
+        for id in visible {
+            hasher.update(id.as_bytes());
+        }
+        hasher.finalize().to_hex().to_string()
     }
-    hasher.finalize().to_hex().to_string()
 }
 
-fn cache_get(key: &str) -> Option<BucketList> {
-    let cache = BUCKET_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut entries = cache
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let (created, value) = entries.get(key)?;
-    if created.elapsed() <= CACHE_TTL {
-        return Some(value.clone());
-    }
-    entries.remove(key);
-    None
+/// A small in-memory cache whose entries expire after [`CACHE_TTL`]; it empties itself
+/// when full.
+pub(crate) struct Cache<V> {
+    capacity: usize,
+    entries: Mutex<HashMap<String, (Instant, V)>>,
 }
 
-fn cache_put(key: String, value: BucketList) {
-    let cache = BUCKET_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut entries = cache
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if entries.len() >= CACHE_CAPACITY {
-        entries.clear();
+impl<V: Clone> Cache<V> {
+    pub(crate) fn new(capacity: usize) -> Self {
+        Self {
+            capacity,
+            entries: Mutex::new(HashMap::new()),
+        }
     }
-    entries.insert(key, (Instant::now(), value));
+
+    pub(crate) fn get(&self, key: &str) -> Option<V> {
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (created, value) = entries.get(key)?;
+        if created.elapsed() <= CACHE_TTL {
+            return Some(value.clone());
+        }
+        entries.remove(key);
+        None
+    }
+
+    pub(crate) fn put(&self, key: String, value: V) {
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if entries.len() >= self.capacity {
+            entries.clear();
+        }
+        entries.insert(key, (Instant::now(), value));
+    }
 }
 
 #[cfg(test)]
@@ -382,6 +417,7 @@ mod tests {
 
     use super::{
         AssetKind, BucketList, TimelineView, aggregate_buckets, aggregate_calls, bucket_list,
+        bucket_list_with_ids,
     };
     use crate::pairing_apply::{apply, reconcile};
     use crate::pairing_plan::tests::{clip, insert, photo};
@@ -629,13 +665,17 @@ mod tests {
                     .await
                     .unwrap();
             }
-            let months = aggregate_buckets(&mut tx, &ids, None, None, "timeline")
+            let listed = crate::copies::resolve(&mut tx, &ids, None)
+                .await
+                .expect(mode);
+            let months = aggregate_buckets(&mut tx, &ids, &listed, None, None, "timeline")
                 .await
                 .expect(mode);
             let items = crate::http::bucket_items(
                 &mut tx,
                 &alice,
                 &ids,
+                &listed,
                 "2026-07",
                 TimelineView::Timeline,
                 None,
@@ -646,6 +686,267 @@ mod tests {
             assert_eq!(total, 38_500, "{mode}");
             assert_eq!(items.len(), usize::try_from(months[0].1).unwrap(), "{mode}");
         }
+    }
+
+    /// Gives `asset` the content hash that is `content` repeated.
+    async fn content(tx: &mut HouseholdTx, asset: Uuid, content: u8) {
+        sqlx::query("UPDATE m_photos.assets SET content_blake3 = $2 WHERE id = $1")
+            .bind(asset)
+            .bind(vec![content; 32])
+            .execute(tx.conn())
+            .await
+            .unwrap();
+    }
+
+    /// A July asset of `actor` with content `byte`.
+    async fn copy(tx: &mut HouseholdTx, actor: &Principal, byte: u8) -> Uuid {
+        let id = asset(tx, actor, Uuid::now_v7(), "2026-07-04 10:00:00").await;
+        content(tx, id, byte).await;
+        id
+    }
+
+    /// Makes `clip` the paired motion of `still`.
+    async fn paired(tx: &mut HouseholdTx, still: Uuid, clip: Uuid) {
+        for statement in [
+            "UPDATE m_photos.assets SET space_id = core.current_household() WHERE id IN ($1, $2)",
+            "UPDATE m_photos.assets SET kind = 'video', file_etag = 'etag', motion_of = $1 \
+             WHERE id = $2 AND $1 IS NOT NULL",
+        ] {
+            sqlx::query(statement)
+                .bind(still)
+                .bind(clip)
+                .execute(tx.conn())
+                .await
+                .unwrap();
+        }
+    }
+
+    async fn state(tx: &mut HouseholdTx, asset: Uuid, who: &Principal, column: &'static str) {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "INSERT INTO m_photos.asset_account_state (household_id, asset_id, account_id, {column}) \
+             VALUES (core.current_household(), $1, $2, true)"
+        )))
+        .bind(asset)
+        .bind(who.account_id().unwrap().uuid())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    }
+
+    /// The ids and flags `who` is listed in July.
+    async fn shown(
+        tx: &mut HouseholdTx,
+        who: &Principal,
+        view: TimelineView,
+    ) -> Vec<(Uuid, bool, bool)> {
+        let (list, ids) = bucket_list_with_ids(tx, &engine(), who, view, None, 1000)
+            .await
+            .unwrap();
+        let listed = crate::copies::listed(tx, &engine(), who, &ids)
+            .await
+            .unwrap();
+        let items = crate::http::bucket_items(tx, who, &ids, &listed, "2026-07", view, None)
+            .await
+            .unwrap();
+        let count = list.buckets.first().map_or(0, |month| month.count);
+        assert_eq!(count, items.len() as u64, "count and items agree");
+        let mut items: Vec<_> = items
+            .iter()
+            .map(|item| {
+                let id = item.id.rsplit(':').next().unwrap();
+                (id.parse().unwrap(), item.favourite, item.archived)
+            })
+            .collect();
+        items.sort();
+        items
+    }
+
+    fn ids_of(items: &[(Uuid, bool, bool)]) -> Vec<Uuid> {
+        items.iter().map(|item| item.0).collect()
+    }
+
+    #[tokio::test]
+    async fn identical_assets_count_once() {
+        let db = migrated().await;
+        let home = household(db.db(), "A").await;
+        let alice = member(db.db(), home, "owner").await;
+        let mut tx = begin(db.db(), home).await;
+        let first = copy(&mut tx, &alice, 1).await;
+        copy(&mut tx, &alice, 1).await;
+        let other = copy(&mut tx, &alice, 2).await;
+        // Without a content hash nothing is known to be identical.
+        let unhashed = asset(&mut tx, &alice, Uuid::now_v7(), "2026-07-04 10:00:00").await;
+        let also_unhashed = asset(&mut tx, &alice, Uuid::now_v7(), "2026-07-04 10:00:00").await;
+
+        let items = shown(&mut tx, &alice, TimelineView::Timeline).await;
+
+        let mut expected = vec![first, other, unhashed, also_unhashed];
+        expected.sort();
+        assert_eq!(ids_of(&items), expected);
+    }
+
+    #[tokio::test]
+    async fn identical_live_photos_collapse_as_a_pair() {
+        let db = migrated().await;
+        let home = household(db.db(), "A").await;
+        let alice = member(db.db(), home, "owner").await;
+        let mut tx = begin(db.db(), home).await;
+        let first = copy(&mut tx, &alice, 1).await;
+        let first_clip = copy(&mut tx, &alice, 2).await;
+        paired(&mut tx, first, first_clip).await;
+        let second = copy(&mut tx, &alice, 1).await;
+        let second_clip = copy(&mut tx, &alice, 2).await;
+        paired(&mut tx, second, second_clip).await;
+        // The same still without its clip is another item.
+        let still_only = copy(&mut tx, &alice, 1).await;
+
+        let items = shown(&mut tx, &alice, TimelineView::Timeline).await;
+
+        assert_eq!(ids_of(&items), vec![first, still_only]);
+    }
+
+    /// A withheld clip is no copy of the same video standing on its own.
+    #[tokio::test]
+    async fn a_withheld_clip_hides_no_identical_video() {
+        let db = migrated().await;
+        let home = household(db.db(), "A").await;
+        let alice = member(db.db(), home, "owner").await;
+        let mut tx = begin(db.db(), home).await;
+        let still = copy(&mut tx, &alice, 1).await;
+        let clip = copy(&mut tx, &alice, 2).await;
+        paired(&mut tx, still, clip).await;
+        let video = copy(&mut tx, &alice, 2).await;
+
+        let items = shown(&mut tx, &alice, TimelineView::Timeline).await;
+
+        assert_eq!(ids_of(&items), vec![still, video]);
+    }
+
+    #[tokio::test]
+    async fn a_later_copy_keeps_the_shown_one() {
+        let db = migrated().await;
+        let home = household(db.db(), "A").await;
+        let alice = member(db.db(), home, "owner").await;
+        let mut tx = begin(db.db(), home).await;
+        let first = copy(&mut tx, &alice, 1).await;
+        let before = buckets(&mut tx, &alice, TimelineView::Timeline, 1000)
+            .await
+            .unwrap();
+
+        copy(&mut tx, &alice, 1).await;
+        let after = buckets(&mut tx, &alice, TimelineView::Timeline, 1000)
+            .await
+            .unwrap();
+
+        assert_eq!(before, after);
+        let items = shown(&mut tx, &alice, TimelineView::Timeline).await;
+        assert_eq!(ids_of(&items), vec![first]);
+    }
+
+    #[tokio::test]
+    async fn a_failed_copy_is_not_shown() {
+        let db = migrated().await;
+        let home = household(db.db(), "A").await;
+        let alice = member(db.db(), home, "owner").await;
+        let mut tx = begin(db.db(), home).await;
+        let first = copy(&mut tx, &alice, 1).await;
+        let second = copy(&mut tx, &alice, 1).await;
+        sqlx::query("UPDATE m_photos.assets SET state = 'failed' WHERE id = $1")
+            .bind(first)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+
+        let items = shown(&mut tx, &alice, TimelineView::Timeline).await;
+
+        assert_eq!(ids_of(&items), vec![second]);
+    }
+
+    #[tokio::test]
+    async fn another_members_copy_changes_nothing() {
+        let db = migrated().await;
+        let home = household(db.db(), "A").await;
+        let alice = member(db.db(), home, "owner").await;
+        let bob = member(db.db(), home, "member").await;
+        let mut tx = begin(db.db(), home).await;
+        let bobs = copy(&mut tx, &bob, 1).await;
+        let alices = copy(&mut tx, &alice, 1).await;
+        let bobs_before = buckets(&mut tx, &bob, TimelineView::Timeline, 1000)
+            .await
+            .unwrap();
+        state(&mut tx, alices, &alice, "archived").await;
+
+        let bobs_after = buckets(&mut tx, &bob, TimelineView::Timeline, 1000)
+            .await
+            .unwrap();
+
+        // Bob's copy is older, and Alice must not be given it or lose hers to it.
+        assert_eq!(bobs_before, bobs_after);
+        let archived = shown(&mut tx, &alice, TimelineView::Archive).await;
+        assert_eq!(ids_of(&archived), vec![alices]);
+        let bobs_items = shown(&mut tx, &bob, TimelineView::Timeline).await;
+        assert_eq!(ids_of(&bobs_items), vec![bobs]);
+    }
+
+    #[tokio::test]
+    async fn an_unshared_copy_leaves_the_own_one() {
+        let db = migrated().await;
+        let home = household(db.db(), "A").await;
+        let alice = member(db.db(), home, "owner").await;
+        let bob = member(db.db(), home, "member").await;
+        let mut tx = begin(db.db(), home).await;
+        let shared_file = Uuid::now_v7();
+        let shared = asset(&mut tx, &alice, shared_file, "2026-07-04 10:00:00").await;
+        content(&mut tx, shared, 1).await;
+        share_file(&mut tx, &alice, shared_file, &bob).await;
+        let own = copy(&mut tx, &bob, 1).await;
+        let both = shown(&mut tx, &bob, TimelineView::Timeline).await;
+
+        let remove = [TupleKey::new(
+            ObjectRef::new("files/file", shared_file),
+            "viewer",
+            account(&bob),
+        )];
+        engine().write(&mut tx, &alice, &[], &remove).await.unwrap();
+        let after = shown(&mut tx, &bob, TimelineView::Timeline).await;
+
+        assert_eq!(ids_of(&both), vec![shared]);
+        assert_eq!(ids_of(&after), vec![own]);
+    }
+
+    #[tokio::test]
+    async fn any_copy_archived_archives_the_photo() {
+        let db = migrated().await;
+        let home = household(db.db(), "A").await;
+        let alice = member(db.db(), home, "owner").await;
+        let mut tx = begin(db.db(), home).await;
+        let first = copy(&mut tx, &alice, 1).await;
+        let second = copy(&mut tx, &alice, 1).await;
+        let before = buckets(&mut tx, &alice, TimelineView::Timeline, 1000)
+            .await
+            .unwrap();
+
+        state(&mut tx, second, &alice, "favourite").await;
+        let favourite = buckets(&mut tx, &alice, TimelineView::Timeline, 1000)
+            .await
+            .unwrap();
+        let listed = shown(&mut tx, &alice, TimelineView::Timeline).await;
+        sqlx::query("UPDATE m_photos.asset_account_state SET archived = true")
+            .execute(tx.conn())
+            .await
+            .unwrap();
+
+        assert_ne!(before.etag, favourite.etag);
+        assert_eq!(listed, vec![(first, true, false)]);
+        assert_eq!(shown(&mut tx, &alice, TimelineView::Timeline).await, []);
+        assert_eq!(
+            shown(&mut tx, &alice, TimelineView::Archive).await,
+            vec![(first, true, true)]
+        );
+        assert_eq!(
+            shown(&mut tx, &alice, TimelineView::Favourites).await,
+            vec![(first, true, true)]
+        );
     }
 
     #[test]
@@ -891,7 +1192,8 @@ mod tests {
     }
 
     async fn fingerprint_of(tx: &mut HouseholdTx, ids: &[Uuid]) -> Vec<String> {
-        aggregate_buckets(tx, ids, None, None, "timeline")
+        let listed = crate::copies::resolve(tx, ids, None).await.unwrap();
+        aggregate_buckets(tx, ids, &listed, None, None, "timeline")
             .await
             .unwrap()
             .into_iter()
