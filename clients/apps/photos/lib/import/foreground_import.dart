@@ -1226,6 +1226,20 @@ final class ForegroundImport {
     _requeue(run);
   }
 
+  /// Whether "Use mobile data for this share" is offered for [batchId]: this session's run is paused
+  /// for no other reason than that it waits for Wi-Fi.
+  bool canUseMobileData(String batchId) =>
+      _askable(batchId)?.pausedFor == 'waiting_for_wifi';
+
+  /// The person allows mobile data for [batchId] and for no other share, and the share starts at
+  /// once. False, and nothing changed, when it does not wait for Wi-Fi.
+  Future<bool> useMobileData(String batchId) async {
+    if (!canUseMobileData(batchId)) return false;
+    if (!await queue.allowCellular(batchId, allowed: true)) return false;
+    await resume(batchId);
+    return true;
+  }
+
   void _requeue(_Run run) {
     if (run.phase != ImportPhase.paused || _signedOut) return;
     run.phase = ImportPhase.queued;
