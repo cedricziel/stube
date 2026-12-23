@@ -613,6 +613,12 @@ async fn copy_over_10000_nodes_is_refused_before_copying() {
             .collect(),
     )
     .await;
+    // Rows inserted a moment ago have no statistics yet, and the subtree query is then
+    // planned as if they were not there: seconds instead of milliseconds.
+    sqlx::query("ANALYZE m_files.nodes")
+        .execute(tx.conn())
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
 
     let (status, _, response) = common::send(
