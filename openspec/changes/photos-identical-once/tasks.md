@@ -6,7 +6,7 @@ One PR per group, in order.
 
 Unblocks turning on `live_photos_pairing` for a real library.
 
-- [ ] 1.1 Reproduce the per-clip scan of the visible ids and replace it with a join over the visible set, in the bucket list and bucket contents, with unchanged results; prove with `timeline::tests::clip_withholding_reads_the_visible_set_once` (query plan) and the existing clip tests.
+- [x] 1.1 Make the withheld-clip condition cost one lookup per clip, in the bucket list, bucket contents and albums that share it, with unchanged results; prove with `timeline::tests::withheld_clips_do_not_scan_the_visible_ids_each` (50 000 rows, a 15 s statement timeout, with and without statistics and with a generic plan) and the existing clip tests.
 
 ## 2. The timeline shows each photo once (scope `photos`)
 
