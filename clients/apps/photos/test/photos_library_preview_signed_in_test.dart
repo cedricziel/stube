@@ -524,6 +524,11 @@ Future<Finder> _showJune(WidgetTester tester) async {
   await tester.tap(older);
   final tile = find.byKey(ValueKey('photos-library-item-${_item(6, 0).id}'));
   await settle(tester, done: () => tile.evaluate().isNotEmpty);
+  expect(
+    [for (final a in tester.takeAnnouncements()) a.message],
+    ['June 2026'],
+    reason: 'the change of month is announced, drained here',
+  );
   await tester.ensureVisible(tile);
   return tile;
 }
@@ -835,7 +840,7 @@ void main() {
       );
       expect(scrollState.position.pixels, closeTo(enterOffset, 0.01));
       scrollState.position.jumpTo(0);
-      await tester.pump();
+      await tester.pumpAndSettle();
       expect(find.text('June 2026'), findsOneWidget);
       scrollState.position.jumpTo(enterOffset);
       await tester.pumpAndSettle();
@@ -916,7 +921,7 @@ void main() {
       expect(find.text('Still preview'), findsNothing);
       expect(scrollState.position.pixels, closeTo(spaceOffset, 0.01));
       scrollState.position.jumpTo(0);
-      await tester.pump();
+      await tester.pumpAndSettle();
       expect(find.text('June 2026'), findsOneWidget);
       scrollState.position.jumpTo(spaceOffset);
       await tester.pumpAndSettle();
