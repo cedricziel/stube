@@ -13,6 +13,8 @@ import 'dart:typed_data';
 import 'package:drift/drift.dart'
     show ApplyInterceptor, QueryExecutor, QueryInterceptor, driftRuntimeOptions;
 import 'package:drift/native.dart';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -1272,6 +1274,34 @@ void main() {
         expect(native.submitted, isEmpty);
       },
     );
+
+    test('on_android_the_headless_run_sends_the_photos_itself', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      await AutomaticBackupSwitch(durable, scope).write(on: true);
+      var sent = 0;
+      uploads.intercept = (r) {
+        sent++;
+        return null;
+      };
+
+      final done = await runScheduledBackupFor(
+        session,
+        Directory('${dir.path}/app'),
+        network,
+        Completer<void>().future,
+        HeadlessBackupParts(
+          source: library,
+          conditions: () async => conditions,
+          stagingSpace: _Space(),
+          currentHousehold: () async => household,
+          clock: () => DateTime.utc(2026, 4, 1),
+        ),
+      );
+
+      expect(done, isTrue);
+      expect(sent, isPositive);
+    });
 
     test('a_task_the_system_took_back_is_not_done', () async {
       await AutomaticBackupSwitch(durable, scope).write(on: true);

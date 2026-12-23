@@ -166,11 +166,7 @@ base class PhotosBackup {
       openLedger: openLedger,
       stagingSpace:
           device.stagingSpace ?? const MethodChannelStagingSpaceBridge(),
-      nativeUploads:
-          device.nativeUploads ??
-          (defaultTargetPlatform == TargetPlatform.iOS
-              ? MethodChannelNativeUploads()
-              : null),
+      nativeUploads: device.nativeUploads ?? platformNativeUploads(),
       clock: clock,
       sleep: sleep,
     );
