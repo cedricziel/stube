@@ -990,7 +990,8 @@ void main() {
         final end = controller.status.value!;
         expect(end.waitingCount, 1);
         expect(end.waiting.single.hold, PhotosBackupHold.serverStillBusy);
-        expect(end.waiting.single.retryAt, isNotNull);
+        expect(end.waiting.single.retryAt, isNull, reason: 'nothing retries');
+        expect(find.textContaining('next try'), findsNothing);
         expect(end.isClean, isFalse);
         expect(
           find.text(PhotosBackupHold.serverStillBusy.message),

@@ -229,7 +229,8 @@ class PhotosBackupStatusController {
             ? PhotosBackupPhase.paused
             : PhotosBackupPhase.waiting,
         hold: hold,
-        // What the server held back was not simply waiting for its turn.
+        // What the server held back was not simply waiting for its turn. No time is given for
+        // a next try: nothing starts by itself.
         waiting: hold == PhotosBackupHold.serverStillBusy
             ? [
                 for (final item in base.waiting)
@@ -239,7 +240,6 @@ class PhotosBackupStatusController {
                       id: item.id,
                       name: item.name,
                       hold: hold,
-                      retryAt: item.retryAt,
                     )
                   else
                     item,

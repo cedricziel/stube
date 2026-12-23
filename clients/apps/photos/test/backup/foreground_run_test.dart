@@ -203,6 +203,7 @@ void main() {
     BackupLinker? linkWith,
     int stagedAhead = 4,
     int maxWaits = 3,
+    Duration maxServerWait = const Duration(minutes: 10),
     Duration presenceMaxAge = const Duration(minutes: 10),
     int presenceBatchLimit = maxPresenceHashes,
     Future<StagingSweep> Function(Directory, {required DateTime now})?
@@ -230,6 +231,7 @@ void main() {
     freeBytes: free ?? () async => 100 << 30,
     stagedAhead: stagedAhead,
     maxWaits: maxWaits,
+    maxServerWait: maxServerWait,
     presenceMaxAge: presenceMaxAge,
     presenceBatchLimit: presenceBatchLimit,
     sweepOrphans: sweepOrphans ?? sweepStagingOrphans,
@@ -1220,6 +1222,82 @@ void main() {
       expect((ended.uploaded, ended.stopReason), (4, null));
     });
 
+    test('a_long_upload_between_waits_is_not_time_spent_waiting', () async {
+      library.assetList = [photo(1)];
+      linker.answers.addAll(
+        List.filled(2, const LinkLater(wait: Duration(seconds: 5))),
+      );
+      linker.onLink = (started) {
+        if (started == 2) clock = clock.add(const Duration(minutes: 11));
+      };
+
+      final ended = await runOnce();
+
+      expect((ended.uploaded, ended.stopReason), (1, null));
+    });
+
+    test('a_busy_folder_check_is_waited_for', () async {
+      library.assetList = [photo(1)];
+      var checks = 0;
+
+      final ended = await runOnce(
+        with_: runner(
+          verifyWith: () async => ++checks < 3
+              ? const DeviceFolderLater(wait: Duration(seconds: 5))
+              : const DeviceFolderDone(),
+        ),
+      );
+
+      expect((ended.uploaded, ended.stopReason), (1, null));
+      expect(sleeps, List.filled(2, const Duration(seconds: 5)));
+    });
+
+    test('a_folder_check_busy_for_too_long_says_so', () async {
+      library.assetList = [photo(1)];
+      final started = clock;
+
+      final ended = await runOnce(
+        with_: runner(
+          verifyWith: () async =>
+              const DeviceFolderLater(wait: Duration(seconds: 30)),
+        ),
+      );
+
+      expect(ended.stopReason, 'server-busy');
+      expect(clock.difference(started), const Duration(minutes: 10));
+      expect(library.opened, isEmpty);
+    });
+
+    test('a_long_wait_on_the_folder_check_is_not_slept_through', () async {
+      library.assetList = [photo(1)];
+
+      final ended = await runOnce(
+        with_: runner(
+          verifyWith: () async =>
+              const DeviceFolderLater(wait: Duration(hours: 1)),
+        ),
+      );
+
+      expect(ended.stopReason, 'server-busy');
+      expect(sleeps, isEmpty);
+    });
+
+    test('a_cancel_ends_the_wait_for_the_folder_check', () async {
+      library.assetList = [photo(1)];
+      final cancel = Completer<void>();
+      onSleep = cancel.complete;
+
+      final ended = await runOnce(
+        with_: runner(
+          verifyWith: () async =>
+              const DeviceFolderLater(wait: Duration(seconds: 30)),
+        ),
+        cancel: cancel.future,
+      );
+
+      expect(ended.stopReason, 'cancelled');
+    });
+
     test('a_cancel_ends_the_wait_for_a_busy_server', () async {
       library.assetList = [photo(1)];
       linker.answers.add(const LinkLater(wait: Duration(seconds: 30)));
@@ -1942,6 +2020,57 @@ void main() {
       expect(ended.stopReason, 'sign-in-required');
       expect(checks(), hasLength(1));
       expect(creations(), isEmpty);
+    });
+
+    test(
+      'a_refused_check_does_not_end_a_run_with_a_transfer_under_way',
+      () async {
+        library.assetList = [photo(2), photo(1)];
+        final gate = Completer<void>();
+        linker.hold = (request) =>
+            request.name == 'IMG_2.jpg' ? gate.future : null;
+        var asked = 0;
+        server.intercept = (r) {
+          if (!isCheck(r) || ++asked != 2) return null;
+          // The first item's transfer is still under way when this is refused.
+          Timer(const Duration(milliseconds: 100), gate.complete);
+          return problem(
+            429,
+            'urn:stube:problem:rate-limited',
+            headers: {'retry-after': '60'},
+          );
+        };
+
+        final ended = await runOnce(
+          with_: runner(
+            presenceBatchLimit: 1,
+            maxServerWait: const Duration(seconds: 30),
+          ),
+        );
+
+        expect((ended.uploaded, ended.stopReason), (2, null));
+      },
+    );
+
+    test('a_refused_batch_waits_until_one_time', () async {
+      library.assetList = [photo(3), photo(2), photo(1)];
+      clockOverride = () =>
+          clock = clock.add(const Duration(milliseconds: 100));
+      final cancel = Completer<void>();
+      onSleep = cancel.complete;
+      server.intercept = (r) => isCheck(r)
+          ? problem(
+              429,
+              'urn:stube:problem:rate-limited',
+              headers: {'retry-after': '30'},
+            )
+          : null;
+
+      await runOnce(with_: runner(stagedAhead: 3), cancel: cancel.future);
+
+      expect({
+        for (final id in ['p1', 'p2', 'p3']) await deadlineOf(id),
+      }, hasLength(1));
     });
 
     test('a_refused_check_leaves_later_checks_batched', () async {

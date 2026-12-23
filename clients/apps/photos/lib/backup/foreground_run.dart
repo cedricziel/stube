@@ -606,16 +606,27 @@ final class _Session {
     }
   }
 
+  // The folder check, asked again while the server asks to wait, within the same limits as an
+  // item's request.
   Future<void> _verify() async {
-    final folder = await run.verifyFolder();
-    if (_halted) return;
-    switch (folder) {
-      case DeviceFolderDone():
-        break;
-      case DeviceFolderBlocked(:final reason):
-        _stopWith(reason);
-      case DeviceFolderLater():
-        _stopWith('files-unreachable');
+    while (true) {
+      final folder = await run.verifyFolder();
+      if (_halted) return;
+      switch (folder) {
+        case DeviceFolderDone():
+          return;
+        case DeviceFolderBlocked(:final reason):
+          return _stopWith(reason);
+        case DeviceFolderLater(:var wait):
+          if (wait == null) return _stopWith('files-unreachable');
+          wait = _atLeastASecond(wait);
+          final now = run.clock();
+          if (wait > run.maxInRunWait || _overBudget(now, now.add(wait))) {
+            return _stopWith('server-busy');
+          }
+          await Future.any([run.sleep(wait), _halt.future]);
+          if (_halted) return;
+      }
     }
   }
 
@@ -935,10 +946,17 @@ final class _Session {
           case ItemWaiting(:final wait, :final askedByServer):
             // The server only asked to wait: the next batch is asked as one again.
             _batching = true;
+            final asked = run.clock();
             for (final item in ready) {
               final hash = item.row.generation?.blake3;
               if (hash != null && hashes.contains(hash)) {
-                await _park(item, wait, askedByServer: askedByServer);
+                await _park(
+                  item,
+                  wait,
+                  askedByServer: askedByServer,
+                  now: asked,
+                  transfers: 0,
+                );
               }
             }
             _emit();
@@ -1008,10 +1026,27 @@ final class _Session {
     return first;
   }
 
-  // Since when the server has been asking to wait with nothing going through, and whether
-  // an item was left behind for it.
-  DateTime? _busySince;
+  // How long the server has had the run waiting with nothing going through, and until when
+  // the waits counted so far reach, so that waits that overlap count once.
+  var _waited = Duration.zero;
+  DateTime? _waitedUntil;
+  // Whether an item was left behind because the server was busy.
   var _serverBusy = false;
+
+  static Duration _atLeastASecond(Duration wait) =>
+      wait < const Duration(seconds: 1) ? const Duration(seconds: 1) : wait;
+
+  // Counts a short wait the server asked for, from [now] until [at]: true when it would take
+  // the waiting past [ForegroundRun.maxServerWait], and then it is not counted.
+  bool _overBudget(DateTime now, DateTime at) {
+    final counted = _waitedUntil;
+    final from = counted != null && counted.isAfter(now) ? counted : now;
+    final added = at.isAfter(from) ? at.difference(from) : Duration.zero;
+    if (_waited + added > run.maxServerWait) return true;
+    _waited += added;
+    if (added > Duration.zero) _waitedUntil = at;
+    return false;
+  }
 
   // Parks [item] for [wait]: kept in the ledger first, so a run that ends or dies before the
   // wait is over leaves it for the next one. A row that was replaced or finished meanwhile
@@ -1019,17 +1054,20 @@ final class _Session {
   // server asked for is sat out again and again, up to [ForegroundRun.maxServerWait]; the
   // app's own retries are counted against [ForegroundRun.maxWaits]. Past these limits the
   // item is left for a later run.
+  // [now] is when the server asked, the same for all items of one answer. [transfers] is how
+  // many transfers may be under way and the run still end for a busy server: an item's own
+  // turn is one, a batch check is none.
   Future<void> _park(
     _Item item,
     Duration wait, {
     required bool askedByServer,
+    DateTime? now,
+    int transfers = 1,
   }) async {
     _queue.remove(item);
-    final now = run.clock();
+    now ??= run.clock();
     // "Retry-After: 0" must not spin.
-    if (askedByServer && wait < const Duration(seconds: 1)) {
-      wait = const Duration(seconds: 1);
-    }
+    if (askedByServer) wait = _atLeastASecond(wait);
     final at = now.add(wait);
     final generation = item.row.generation;
     final kept =
@@ -1044,12 +1082,8 @@ final class _Session {
     final short = wait <= run.maxInRunWait;
     var tooBusy = false;
     if (askedByServer) {
-      final since = _busySince ??= now;
       // A transfer still under way may be the one that shows the server is taking again.
-      tooBusy =
-          short &&
-          at.difference(since) > run.maxServerWait &&
-          _active.length <= 1;
+      tooBusy = short && _overBudget(now, at) && _active.length <= transfers;
       if (!short || tooBusy) _serverBusy = true;
     }
     if (short && (askedByServer ? !tooBusy : ++item.waits <= run.maxWaits)) {
@@ -1166,7 +1200,8 @@ final class _Session {
       );
       switch (outcome) {
         case ItemBackedUp():
-          _busySince = null;
+          _waited = Duration.zero;
+          _waitedUntil = null;
           confirmed =
               hash != null && (given?.present.containsKey(hash) ?? false);
           _uploaded++;
