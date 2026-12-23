@@ -334,6 +334,10 @@ void main() {
         'per tap and clears once the copies are gone', (tester) async {
       await scenario(tester, (p) async {
         final release = await p.holdUpload();
+        final owed = find.textContaining("Couldn't remove temporary copies");
+        bool retryReady() => tester
+            .widgetList<TextButton>(retry)
+            .any((b) => b.onPressed != null);
         var deletes = 0;
         p.h.rig.beforeStagingDelete = (_) async => deletes++;
         p.h.rig.stagingDeleteFails = true;
@@ -344,34 +348,28 @@ void main() {
         await p.tap(cancel);
         await release();
         await p.idle();
-        await p.frames();
+        // The cancel's cleanup runs on after the engine is idle: wait for what
+        // it ends in, not for a fixed number of frames.
+        await p.waitFor(() => owed.evaluate().isNotEmpty && retryReady());
 
         expect(find.textContaining('Cancelled'), findsOneWidget);
-        expect(
-          find.textContaining("Couldn't remove temporary copies"),
-          findsOneWidget,
-        );
+        expect(owed, findsOneWidget);
         expect(retry, findsOneWidget);
         expect(await p.io(p.h.rig.area.stagedBytes), greaterThan(0));
         final before = deletes;
 
         await p.tap(retry);
+        await p.waitFor(() => deletes == before + 1 && retryReady());
         expect(deletes, before + 1);
-        expect(
-          find.textContaining("Couldn't remove temporary copies"),
-          findsOneWidget,
-        );
+        expect(owed, findsOneWidget);
         expect(retry, findsOneWidget, reason: 'still failing: still offered');
 
         p.h.rig.stagingDeleteFails = false;
         await p.tapAll(retry, 2);
-        await p.frames();
+        await p.waitFor(() => owed.evaluate().isEmpty);
 
         expect(deletes, before + 2, reason: 'a double tap is one attempt');
-        expect(
-          find.textContaining("Couldn't remove temporary copies"),
-          findsNothing,
-        );
+        expect(owed, findsNothing);
         expect(retry, findsNothing);
         expect(find.textContaining('Cancelled'), findsOneWidget);
         expect(await p.io(p.h.rig.area.stagedBytes), 0);
