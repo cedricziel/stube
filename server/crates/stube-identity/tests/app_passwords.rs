@@ -10,7 +10,9 @@ use common::Fixture;
 use http::StatusCode;
 use stube_identity::authn::throttle::{Bucket, Throttle};
 use stube_identity::clock::Clock;
-use stube_identity::tokens::app_passwords::{AppPasswords, CreatedAppPassword, NewAppPassword};
+use stube_identity::tokens::app_passwords::{
+    AppPasswordError, AppPasswords, CreatedAppPassword, NewAppPassword,
+};
 use stube_identity::tokens::verify::Resource;
 use stube_sdk::principal::{PrincipalKind, Role};
 use stube_sdk::{AccountId, HouseholdId, Principal, Problem};
@@ -156,6 +158,28 @@ async fn valid_password_ignores_login_throttle() {
     .unwrap();
 
     assert_eq!(principal.account_id(), Some(s.account));
+}
+
+#[tokio::test]
+async fn valid_password_signs_in_while_its_username_is_throttled() {
+    let s = setup().await;
+    let service = passwords(&s.fx);
+    let wrong = format!("stube_app_{}", "A".repeat(43));
+    for _ in 0..5 {
+        let refused = service.authenticate("alice", &wrong).await.unwrap_err();
+        assert!(matches!(refused, AppPasswordError::Unauthenticated));
+    }
+
+    // Wrong ones do not hold up the valid one, and it does not pardon them.
+    for _ in 0..2 {
+        let refused = service.authenticate("alice", &wrong).await.unwrap_err();
+        assert!(matches!(refused, AppPasswordError::RateLimited(_)));
+        let principal = service
+            .authenticate("alice", s.created.value.as_str())
+            .await
+            .unwrap();
+        assert_eq!(principal.account_id(), Some(s.account));
+    }
 }
 
 #[tokio::test]

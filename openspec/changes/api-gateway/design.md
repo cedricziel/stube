@@ -151,7 +151,7 @@ Keyed GCRA (a small in-crate implementation: a key's state is one arrival time),
 | access token this server signed, not seen lately, and every share-link token | before the lookup; refunded if valid | from a reserve of 60/min, burst 60, for signed tokens only; then 429 without a lookup |
 | personal access token, app password or web session, not seen lately | before the check; refunded if valid | from another reserve of 60/min, burst 60; then 429 without a lookup |
 | a check of the last two that fails on the server's side (5xx) or times out | yes | as above |
-| app password that identity's own throttle did not look at (429) | yes, unless accepted lately | the throttle's 429 is passed on |
+| wrong app password that identity's own throttle answers with 429 | yes | the throttle's 429 is passed on |
 
 The signature of an access token is always checked, because that takes the cached keys and no database read. One request at a time reads the keys again after 60 s; the others use the old ones meanwhile, and so does everybody while the read fails. That ends 120 s after the last successful read, so a removed key verifies at most two minutes longer. After a failed read the next one waits a second. `TokenVerifier::check_signature` tells the gateway whether a bearer is forged, expired, signed or has no signature at all; the last is the default, so a verifier that does not implement it has all its tokens treated as costly. A signed token may still be revoked, which takes a lookup, as refusing the other credentials does. These lookups are handled in `ratelimit/lookup.rs`:
 
