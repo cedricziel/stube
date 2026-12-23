@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'foreground_import.dart';
+import 'import_reasons.dart';
 
 /// What the progress row needs of the foreground import (photos-share-import
 /// task 4.3h): the engine's own readings and its own cancel, resume and cleanup.
@@ -76,24 +77,10 @@ final class _EngineSource implements ImportRowSource {
 
 /// The fixed words of the row: never a file name, a path, a batch id or an error.
 abstract final class ImportRowWords {
-  /// Why a batch is paused, from the engine's own reason.
-  static String pause(String? reason) => switch (reason) {
-    'offline' => 'Waiting for a connection.',
-    'waiting_for_wifi' => 'Waiting for Wi-Fi.',
-    'roaming' ||
-    'no_conditions' ||
-    'conditions_unavailable' => 'Waiting for a connection that is allowed.',
-    'account_mismatch' ||
-    'household_mismatch' => 'Waiting for the account this was shared for.',
-    'access' || 'auth_retry' => 'Sign in again to continue.',
-    'unavailable' => 'The server could not be reached.',
-    'unreadable' => 'A file could not be read.',
-    'not_running' => 'Not running right now.',
-    'waiting_asset' ||
-    'not_added_to_album' ||
-    'adding_to_album' => 'The files are uploaded; the album step is waiting.',
-    _ => 'Resume to try again.',
-  };
+  /// Why a batch is paused, from the engine's own reason ([ImportReasons]); [byItself] is the
+  /// engine's own word that it goes on without the person.
+  static String pause(String? reason, {bool byItself = false}) =>
+      ImportReasons.words(reason, byItself: byItself);
 
   /// What was really added, left out and what is still open.
   static String counts(ImportProgress p) {
@@ -180,7 +167,8 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
       a.leftOut == b.leftOut &&
       a.bytesDone == b.bytesDone &&
       a.bytesTotal == b.bytesTotal &&
-      a.pausedFor == b.pausedFor;
+      a.pausedFor == b.pausedFor &&
+      a.goesOnByItself == b.goesOnByItself;
 
   @override
   void dispose() {
@@ -326,7 +314,7 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
       ),
       ImportPhase.sending => ('Uploading', ImportRowWords.counts(p)),
       ImportPhase.paused => (
-        'Paused. ${ImportRowWords.pause(p.pausedFor)}',
+        'Paused. ${ImportRowWords.pause(p.pausedFor, byItself: p.goesOnByItself)}',
         ImportRowWords.counts(p),
       ),
       ImportPhase.done => ('Done', ImportRowWords.counts(p)),

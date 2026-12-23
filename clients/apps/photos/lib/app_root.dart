@@ -17,7 +17,8 @@ import 'backup/device_conditions.dart' show deviceConditionsFrom;
 import 'backup/ledger_file.dart' show openExistingBackupLedger;
 import 'backup/staging_space.dart' show freeBytesOf;
 import 'import/import_binding.dart';
-import 'import/import_composition.dart' show ImportSessionStamp;
+import 'import/import_composition.dart'
+    show ImportComposition, ImportSessionStamp;
 import 'import/import_gate.dart';
 import 'import/import_queue_file.dart';
 import 'import/import_queue_holder.dart';
@@ -25,6 +26,7 @@ import 'import/import_queue_screen.dart';
 import 'import/import_queue_source.dart';
 import 'import/import_session.dart';
 import 'import/import_sign_out.dart';
+import 'import/import_tray.dart';
 import 'import/imports_live_source.dart';
 import 'import/imports_offer.dart';
 import 'import/share_flow.dart';
@@ -712,6 +714,10 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
 
   ShareFlow? _shareFlow;
   ImportSession? _shareImport;
+  // The composition of `_shareImport` while it is published, for the tray above the navigation; it
+  // follows the import's own `published` and is only ever set outside a build.
+  final _shareComposition = ValueNotifier<ImportComposition?>(null);
+  VoidCallback? _shareCompositionRelay;
   AccountSession? _shareImportSession;
   ImportSessionStamp? _shareImportBound;
   // The import (one per session and binding) the platform was last asked for a share for; a poll
@@ -763,7 +769,19 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     _shareImport = made;
     _shareImportSession = session;
     _shareImportBound = now;
+    _relayShareComposition(made);
     return made;
+  }
+
+  void _relayShareComposition(ImportSession made) {
+    void relay() {
+      if (identical(_shareImport, made)) {
+        _shareComposition.value = made.published.value;
+      }
+    }
+
+    _shareCompositionRelay = relay;
+    made.published.addListener(relay);
   }
 
   /// Ends the writable import and takes its screens away.
@@ -778,6 +796,14 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     _shareImportBound = null;
     _shareFlow?.sessionEnded(ended);
     _retireShareProgress();
+    final relay = _shareCompositionRelay;
+    _shareCompositionRelay = null;
+    // The tray goes with the import, but not inside a build: this runs from one when another
+    // session shows.
+    scheduleMicrotask(() {
+      if (relay != null) ended.published.removeListener(relay);
+      if (mounted) _shareComposition.value = _shareImport?.published.value;
+    });
     return ended.end();
   }
 
@@ -959,6 +985,12 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     );
   }
 
+  /// The tray's tap: the progress screen of the running import, the one shown right after Add.
+  void _openShareProgress() {
+    final import = _shareImport;
+    if (import != null && !import.isEnded) _showShareProgress(import);
+  }
+
   /// Asks the Imports holder of [session] to look for the queue again (it never makes one).
   void _refreshImports(AccountSession session) {
     if (!mounted) return;
@@ -1065,6 +1097,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     _shareFlow?.dispose();
     _shareFlow = null;
     _endShareImport();
+    _shareComposition.dispose();
     final live = _importsLive;
     _retireImportsRoute();
     live?.dispose();
@@ -3684,6 +3717,12 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
             return _importsOffer;
           },
           onImports: _openImports,
+          shareTray: widget.shareImport == null
+              ? null
+              : ImportTray(
+                  composition: _shareComposition,
+                  onOpen: _openShareProgress,
+                ),
           recoveryOffered: _recoveryOffer,
           onRecoverImports: _recoverImports,
         ),

@@ -332,6 +332,36 @@ After confirmation the batch SHALL be written to a durable per-account queue bef
 - **WHEN** one large file of a share is uploading
 - **THEN** the bar and its percentage follow the bytes the server has confirmed (`the_bar_follows_the_bytes_of_the_upload_that_runs`), so a single 200 MiB file does not sit at 0% until it is done; the line under the bar still counts files ("0 of 1 added"), no byte count or file name is shown, and the bar never goes back during a run, also when an upload resumes from the server's offset
 
+#### Scenario: A write meets a reader
+
+- **WHEN** the import writes its queue while another connection is reading the same file (the queue screen, a sign-out pass)
+- **THEN** the write waits a moment for the reader instead of failing as "database is locked", so the step of the import that made it does not fail (`a_write_waits_for_a_reader_instead_of_failing`)
+
+#### Scenario: A running share stays in front after the person leaves the progress screen
+
+- **WHEN** a share is still being added and the person is on the Library or Albums, because they left the progress screen that opens after Add or opened the app after a cold start that resumed the share
+- **THEN** one row above the navigation says "Uploading" with how many files are added of how many, its bar follows the bytes, and a tap opens the progress screen (`app_share_flow_test` "after the person leaves the progress screen one row still shows the running share, opens Imports, and goes when the share is cancelled"; `the_row_shows_the_bar_from_bytes_and_a_tap_opens_imports`)
+
+#### Scenario: One row for every running share
+
+- **WHEN** more than one share is open
+- **THEN** there is still one row ("Uploading 2 shares") with the counts and bytes summed, and it says the most pressing state first: a share that needs the person, then one that runs, then one that waits (`several_shares_that_run_are_one_row_with_summed_counts`, `a_share_that_needs_the_person_comes_before_one_that_runs`)
+
+#### Scenario: The row says what waits and what needs the person
+
+- **WHEN** a share waits for something that ends by itself (no connection, Wi-Fi, the server, the album step)
+- **THEN** the row says "Paused" and why; and when a share needs the person (sign in again, the account it was shared for, a file that could not be read, temporary copies that could not be removed) it says "A share needs you", why, and "Tap to open Imports." (`a_pause_that_ends_by_itself_says_paused_and_why`, `a_pause_the_person_must_end_says_so_and_names_the_next_step`, `copies_that_could_not_be_removed_stay_in_the_row_after_the_share_is_over`)
+
+#### Scenario: A connection lost in the middle of a file is a wait, not a call for the person
+
+- **WHEN** the network is lost while a file uploads
+- **THEN** the engine's reading says it goes on by itself (`goesOnByItself`), the row says "Paused" with "Waiting for a connection.", both in the tray and in Imports, and no reason the engine retries by itself says "Resume to try again" (`an_upload_that_loses_the_network_mid_file_waits_by_itself`, `the_engines_word_decides_not_the_name_of_the_reason`, `import_reasons_test`)
+
+#### Scenario: The row goes when nothing is open
+
+- **WHEN** every share is done or cancelled and no staged copies are owed
+- **THEN** the row is gone and takes no space; it follows the engine's own progress and adds no polling (`it_goes_when_every_share_is_done_and_comes_back_with_the_next`, and the cancel in the app test above)
+
 ### Requirement: A manual share follows the network policy
 
 A share SHALL upload only on a network the person's policy allows, which by default is Wi-Fi only, with a metered Wi-Fi network counted as cellular and roaming never uploading. On a network that is not allowed the sheet SHALL show the batch's total size and offer a per-share opt-in to mobile data. A global opt-in SHALL set the default and the per-share choice SHALL override it.
