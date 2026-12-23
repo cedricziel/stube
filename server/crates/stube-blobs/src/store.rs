@@ -483,6 +483,8 @@ impl BlobStore {
                 "blob {hash} left the pending state during its commit"
             )));
         }
+        // Before the charge: this locks the household's usage row, then the account's.
+        usage::unreserve(conn, household, commit.account, commit.reserved).await?;
         if let Some(account) = commit.account {
             let ttl = time::Duration::try_from(self.inner.settings.claim_ttl)
                 .unwrap_or(time::Duration::MAX);
@@ -502,7 +504,6 @@ impl BlobStore {
             .map_err(backend)?;
             charge(conn, household, account, &hash).await?;
         }
-        usage::unreserve(conn, household, commit.account, commit.reserved).await?;
         // The upload is a blob now: announce it in the same transaction that finishes it.
         if let Some(upload) = commit.upload
             && let Some(events) = self.inner.events.get()
