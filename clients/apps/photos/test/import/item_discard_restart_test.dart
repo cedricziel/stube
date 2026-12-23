@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:photos/import/foreground_import.dart' show ImportPhase;
 
 import 'foreground_support.dart';
 
@@ -55,9 +56,9 @@ void main() {
     );
     expect(after[items[1].id]!.state, 'held');
     expect(b.server.uploadCount, uploads, reason: 'nothing of it is sent');
-    // A share whose open files all wait for the person is not run again by a restart (it is not
-    // listed as running); the files of it say what they wait for and keep their copies.
-    expect(b.engine.current('b1'), isNull);
+    // A share whose open files all wait for the person is not run again by a restart: it is
+    // listed as paused, with the buttons of its files, and keeps their copies.
+    expect(b.engine.current('b1')?.phase, ImportPhase.paused);
     expect(
       File('${b.rig.area.accountDirectory.path}/b1/${items[1].stagedName}')
           .existsSync(),
