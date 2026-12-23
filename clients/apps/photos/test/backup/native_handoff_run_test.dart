@@ -19,6 +19,7 @@ import 'package:photos/backup/foreground_run.dart';
 import 'package:photos/backup/library_source.dart';
 import 'package:photos/backup/native_chunk_handoff.dart';
 import 'package:photos/backup/native_uploads.dart';
+import 'package:photos/backup/quiesced_uploader.dart';
 import 'package:photos/backup/run_progress.dart';
 import 'package:photos/backup/staged_copies.dart';
 import 'package:photos/backup/upload_pipeline.dart';
@@ -99,6 +100,54 @@ void main() {
       AssetKey(deviceId: 'dev-1', localId: 'p$n', resource: 'photo');
 
   var keys = 0;
+
+  Future<RunEnded> explicitRun({
+    Future<void> Function(Duration)? onSleep,
+    Future<void>? cancel,
+  }) async {
+    var now = DateTime.utc(2026, 4, 1);
+    final run = ForegroundRun(
+      ledger: ledger,
+      deviceId: 'dev-1',
+      source: library,
+      copies: copies,
+      pipeline: UploadPipeline(
+        ledger: ledger,
+        deviceId: 'dev-1',
+        copies: copies,
+        linker: linker,
+        jitter: () => 0,
+        uploaderFor: (store) => QuiescedResumableUploader(
+          ResumableUploader(
+            client: StubeClient(
+              baseUrl: Uri.parse('https://home.example.org'),
+              bearerToken: () => 'tok',
+              httpClient: AbortAwareClient(server.client),
+            ),
+            store: store,
+            chunkBytes: 4,
+            newIdempotencyKey: () => 'key-${++keys}',
+          ),
+          native,
+          'https://home.example|ada',
+        ),
+      ),
+      verifyFolder: () async => const DeviceFolderDone(),
+      policy: const BackupPolicy(),
+      conditions: () async => _wifi,
+      lockFile: File('${dir.path}/backup.lock'),
+      freeBytes: () async => 100 << 30,
+      observer: reports.add,
+      clock: () => now,
+      sleep: (d) async {
+        sleeps.add(d);
+        now = now.add(d);
+        await onSleep?.call(d);
+      },
+    );
+    return (await run.run(origin: RunOrigin.explicit, cancel: cancel))
+        as RunEnded;
+  }
 
   Future<RunEnded> scheduledRun({Future<void>? cancel}) async {
     final handoff = NativeChunkHandoff(
@@ -475,20 +524,25 @@ void main() {
   });
 
   test('items_with_a_chunk_in_the_journal_go_on_before_new_photos_are_taken_up_when_the_system_is_full', () async {
-    library.assetList = [for (var n = 40; n >= 1; n--) photo(n)];
+    // The system's limit is scaled down (5 chunks instead of 40) so the test stays cheap; the rule
+    // under test does not depend on the number.
+    const room = 5;
+    native = FakeNativeUploads(chunks, maxChunks: room)
+      ..serverFor = server.client;
+    library.assetList = [for (var n = room; n >= 1; n--) photo(n)];
     await scheduledRun();
     for (final chunk in native.chunks) {
       await native.finish(chunk, const NativeAccepted(null));
     }
     expect(
       native.chunks,
-      hasLength(40),
-      reason: '40 finished chunks fill the system',
+      hasLength(room),
+      reason: '$room finished chunks fill the system',
     );
-    // Ten photos that are newer than all of them.
+    // Three photos that are newer than all of them.
     library.assetList = [
-      for (var n = 50; n >= 41; n--) photo(n),
-      for (var n = 40; n >= 1; n--) photo(n),
+      for (var n = room + 3; n >= room + 1; n--) photo(n),
+      for (var n = room; n >= 1; n--) photo(n),
     ];
 
     final second = await scheduledRun();
@@ -497,30 +551,123 @@ void main() {
     expect(sleeps, isEmpty);
     expect(
       native.chunks.where((c) => c.offset == 4).length,
-      40,
+      room,
       reason:
           'every old item went on with its next chunk, none was turned away',
     );
     expect(
-      native.chunks.any(
-        (c) =>
-            c.itemKey.contains('p4') &&
-            c.offset == 0 &&
-            c.itemKey.contains('p41'),
-      ),
+      native.chunks.any((c) => c.itemKey.contains('p${room + 1}')),
       isFalse,
+      reason: 'no new photo got a chunk while old items were still going',
     );
 
     // The rest follows in later runs: everything ends done.
-    for (var round = 0; round < 14; round++) {
+    const total = room + 3;
+    for (var round = 0; round < 10; round++) {
+      if ((await statuses(total)).every((s) => s == 'done')) break;
       for (final chunk in native.chunks.where((c) => c.running)) {
         await native.finish(chunk, const NativeAccepted(null));
       }
       await scheduledRun();
     }
-    expect(await statuses(50), everyElement('done'));
+    expect(await statuses(total), everyElement('done'));
     expect(native.chunks, isEmpty);
   });
+
+  test(
+    'an_explicit_run_stops_the_systems_chunk_and_uploads_the_item_itself',
+    () async {
+      library.assetList = [photo(1), photo(2)];
+      await scheduledRun();
+      expect(native.running, 2);
+
+      final ended = await explicitRun();
+
+      expect(
+        native.quiesced,
+        hasLength(2),
+        reason: 'each item was stopped first',
+      );
+      expect(native.chunks, isEmpty, reason: 'and its chunk dropped');
+      expect(ended.uploaded, 2);
+      expect(await statuses(2), everyElement('done'));
+      expect(
+        [server.stored(uploadId(1)).length, server.stored(uploadId(2)).length],
+        [10, 10],
+        reason: 'every byte is there exactly once',
+      );
+      expect(sleeps, isEmpty);
+    },
+  );
+
+  test('an_explicit_run_goes_on_from_what_the_system_already_sent', () async {
+    library.assetList = [photo(1)];
+    await scheduledRun();
+    await native.finish(native.chunks.single, const NativeAccepted(null));
+    expect(server.stored(uploadId(1)).length, 4);
+
+    final ended = await explicitRun();
+
+    expect(ended.uploaded, 1);
+    expect(server.stored(uploadId(1)).length, 10);
+    expect(server.uploadCount, 1, reason: 'the same upload, not a second one');
+    expect(await status(1), 'done');
+  });
+
+  test(
+    'an_item_whose_task_does_not_stop_waits_and_the_run_comes_back_to_it',
+    () async {
+      library.assetList = [photo(1), photo(2)];
+      await scheduledRun();
+      native.quiet = false;
+
+      final ended = await explicitRun(
+        onSleep: (_) async {
+          // The task ended while the run waited.
+          native.quiet = true;
+        },
+      );
+
+      expect(sleeps, isNotEmpty, reason: 'the items sat out a wait');
+      expect(ended.stopReason, isNull);
+      expect(
+        ended.uploaded,
+        2,
+        reason: 'and were uploaded before the run ended',
+      );
+      expect(await statuses(2), everyElement('done'));
+      expect(native.chunks, isEmpty);
+    },
+  );
+
+  test(
+    'an_item_whose_task_never_stops_is_not_touched_and_not_failed',
+    () async {
+      library.assetList = [photo(1)];
+      await scheduledRun();
+      native.quiet = false;
+      final stop = Completer<void>();
+
+      final ended = await explicitRun(
+        cancel: stop.future,
+        onSleep: (_) async {
+          // Let the event loop turn, as a real wait would.
+          await Future<void>.delayed(Duration.zero);
+          if (sleeps.length >= 3 && !stop.isCompleted) stop.complete();
+        },
+      );
+
+      expect(ended.failed, 0);
+      expect(sleeps.length, greaterThanOrEqualTo(3), reason: 'it came back');
+      expect(
+        server.stored(uploadId(1)).length,
+        0,
+        reason: 'nothing was written',
+      );
+      expect(native.chunks, hasLength(1), reason: 'the chunk is still there');
+      expect(await status(1), 'uploading');
+    },
+  );
 }
 
 final class ItemFailedProbe {

@@ -12,6 +12,7 @@ import 'app_root.dart';
 import 'app_storage.dart';
 import 'background_main.dart' show runBackgroundBackup;
 import 'backup/backup_enrollment.dart' show OpenBackupLedger;
+import 'backup/native_uploads.dart' show NativeUploads;
 import 'import/import_composition.dart' show ImportSessionStamp;
 import 'import/import_queue_file.dart' show OpenImportQueue;
 import 'import/share_import_setup.dart' show ShareImportSetup, shareImportFor;
@@ -79,10 +80,14 @@ class StubeApp extends StatefulWidget {
     this.shareImport,
     this.shareSnapshot,
     this.backupOnboarding,
+    this.nativeUploads,
     this.themeMode = ThemeMode.system,
     this.navigatorObservers = const <NavigatorObserver>[],
     super.key,
   });
+
+  /// See [AppRoot.nativeUploads].
+  final NativeUploads? nativeUploads;
 
   /// The client every server request goes through; the app makes its own when null.
   final http.Client? httpClient;
@@ -238,6 +243,7 @@ class _StubeAppState extends State<StubeApp> {
         shareImport: widget.shareImport,
         shareSnapshot: widget.shareSnapshot,
         backupOnboarding: widget.backupOnboarding,
+        nativeUploads: widget.nativeUploads,
       ),
     );
   }

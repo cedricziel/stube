@@ -76,6 +76,79 @@ void main() {
     );
   }
 
+  group('countNotRecorded', () {
+    Future<int?> count(
+      List<LibraryAsset> assets, {
+      bool Function()? cancelled,
+    }) => countNotRecorded(
+      FakeLibrarySource(assets),
+      ledger,
+      'dev-1',
+      includeVideos: true,
+      cancelled: cancelled,
+    );
+    final later = _t0.add(const Duration(days: 1));
+
+    test(
+      'counts an item without a row, and a backed up one that changed',
+      () async {
+        await scan(FakeLibrarySource([_asset('a'), _asset('b')]));
+        await backUp('a');
+        await backUp('b');
+
+        expect(await count([_asset('a'), _asset('b')]), 0);
+        expect(
+          await count([
+            _asset('a', modifiedAt: later),
+            _asset('b'),
+            _asset('c'),
+          ]),
+          2,
+        );
+      },
+    );
+
+    test('leaves an item the screen already lists to that list', () async {
+      await scan(FakeLibrarySource([_asset('failed'), _asset('left')]));
+      await ledger.markHashing(key('failed'));
+      await ledger.recordFailure(key('failed'), problem: 'read-failed');
+      await ledger.markSkipped(key('left'), problem: 'payload-too-large');
+
+      // Edited since the run saw them, and still not counted twice.
+      expect(
+        await count([
+          _asset('failed', modifiedAt: later),
+          _asset('left', modifiedAt: later),
+        ]),
+        0,
+      );
+    });
+
+    test('looks rows up a batch at a time', () async {
+      final many = [for (var i = 0; i < 450; i++) _asset('a$i')];
+      await scan(FakeLibrarySource(many.sublist(0, 440)));
+      for (var i = 0; i < 440; i++) {
+        await backUp('a$i');
+      }
+
+      expect(await count(many), 10);
+    });
+
+    test('a cancelled count answers nothing and reads no further', () async {
+      var asked = 0;
+
+      expect(
+        await count([
+          _asset('a'),
+          _asset('b'),
+          _asset('c'),
+        ], cancelled: () => ++asked > 1),
+        isNull,
+      );
+      expect(asked, 2);
+    });
+  });
+
   test('scan_enumerates_newest_first', () async {
     final source = FakeLibrarySource([
       _asset('c', paired: 'c.MOV'),

@@ -16,6 +16,8 @@ import 'backup/account_scope.dart' show AccountScope;
 import 'backup/backup_enrollment.dart';
 import 'backup/device_conditions.dart' show deviceConditionsFrom;
 import 'backup/ledger_file.dart' show openExistingBackupLedger;
+import 'backup/native_account_cleanup.dart';
+import 'backup/native_uploads.dart';
 import 'backup/staging_space.dart' show freeBytesOf;
 import 'import/album_guard.dart' show AlbumListing;
 import 'import/albums_adapter.dart' show SdkAlbums;
@@ -313,8 +315,14 @@ class AppRoot extends StatefulWidget {
     this.shareImport,
     this.shareSnapshot,
     this.backupOnboarding,
+    this.nativeUploads,
     super.key,
   });
+
+  /// The system's background uploads, whose sessions end with the account that owns them. None
+  /// means the platform's own where it has them (iPhone) and nothing elsewhere; a test passes a
+  /// fake.
+  final NativeUploads? nativeUploads;
 
   /// The client every server request goes through.
   final http.Client httpClient;
@@ -1402,6 +1410,29 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           );
   }
 
+  NativeAccountCleanup? get _nativeCleanup {
+    final uploads =
+        widget.nativeUploads ??
+        (defaultTargetPlatform == TargetPlatform.iOS
+            ? MethodChannelNativeUploads()
+            : null);
+    return uploads == null ? null : NativeAccountCleanup(uploads);
+  }
+
+  var _nativeRetained = false;
+
+  /// Once per start, from the first account list that was really read: the system's sessions of
+  /// accounts it does not name end (a sign-out may have been cut short by the app being killed). A
+  /// list that could not be read (a busy or unreadable file, an entry that could not be understood)
+  /// says nothing about who is gone, and a locked phone's unavailable accounts are still named.
+  void _retainNativeUploads(RestoreResult result) {
+    final kept = NativeAccountCleanup.keptBy(result);
+    final cleanup = _nativeCleanup;
+    if (_nativeRetained || kept == null || cleanup == null) return;
+    _nativeRetained = true;
+    unawaited(cleanup.retain(kept));
+  }
+
   /// The sign-out's cancelation of the account's scheduled work: its running import is stopped and
   /// its screens retired, then the account's queue file is fenced and what it staged deleted
   /// ([ImportSignOut]), whether or not this run ever opened the queue. It runs inside the
@@ -1411,6 +1442,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     AccountDirectories directories,
     AccountRecord account,
   ) async {
+    // Whatever the system still holds of this account's photos goes first: no copy may stay or go up.
+    await _nativeCleanup?.signedOut(account);
     // Bound to the very record the SDK hands the hook (the session being signed out), never to
     // the account key: a newer session or attempt of the same account is not this one.
     Future<void> stopImport() async {
@@ -1790,6 +1823,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       );
       return;
     }
+    _retainNativeUploads(result);
     final Selection selection;
     if (result.storage == RestoreStorage.ok) {
       try {
@@ -2571,6 +2605,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       if (!_isCurrent(turn)) return;
       final servers = _services!.registry.servers;
       final result = await _services!.sessions.restore(servers);
+      _retainNativeUploads(result);
       if (!_isCurrent(turn)) return;
       if (result.storage != RestoreStorage.ok) {
         _show(
@@ -3113,6 +3148,48 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     if (old != null) unawaited(old.close());
   }
 
+  /// The last step of a sign-out, once the account's run has really stopped (its ledger is closed, so
+  /// it can hand nothing more to the system): whatever the system still holds for the account goes.
+  /// The purge in the sign-out's own hook comes first and does not wait for any run; this one catches
+  /// what a run between two items made after it.
+  ///
+  /// It is never awaited by the sign-out: a run's own call can be what ended the session (a refused
+  /// token ends in a sign-out), and the run may wait for that call, so waiting for the run here
+  /// could wait for ever. The notice and the next start do not depend on it; a purge that never
+  /// comes is the next start's `retain`.
+  ///
+  /// It is skipped when the same account is open again by then: the new session's chunks are its
+  /// own, and what the old run left is what the reconcile finds.
+  void _endNativeUploadsOf(AccountSession session) {
+    final cleanup = _nativeCleanup;
+    final held = identical(_backupSession, session) ? _backup : null;
+    if (held != null) {
+      _backup = null;
+      _backupSession = null;
+    }
+    unawaited(() async {
+      if (held != null) {
+        try {
+          await held.close();
+        } on Object {
+          // Nothing more can be done for a run that did not close.
+        }
+      }
+      if (_isOpenAgain(session)) return;
+      await cleanup?.signedOut(session.record);
+    }());
+  }
+
+  /// Whether another session of [gone]'s account is signed in now (the person signed in again).
+  bool _isOpenAgain(AccountSession gone) {
+    final key = gone.record.accountKey;
+    bool again(AccountSession s) =>
+        !identical(s, gone) && s.record.accountKey == key;
+    final page = _shown;
+    return _restoredSessions.any(again) ||
+        (page is _SignedIn && again(page.session));
+  }
+
   Route<void>? _importsRoute;
   ImportQueueHolder? _importsRouteHolder;
   NavigatorState? _importsNavigator;
@@ -3620,6 +3697,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     if (recoveryStatus != null) {
       _unbindDiscovery(session);
       _forgetShareSnapshot(session);
+      _endNativeUploadsOf(session);
     }
     if (recoveryNotice != null && mounted && _isCurrent(turn)) {
       await _start(signOutNotice: recoveryNotice);
