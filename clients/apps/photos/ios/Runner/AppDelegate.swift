@@ -3,10 +3,23 @@ import UIKit
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+  private let backgroundEngine = BackgroundEngineHost()
+
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    // The system requires the handlers before launching ends. A task it starts while no window
+    // exists gets a headless engine; the one the window has answers `schedule` and `cancel` only.
+    let center = BackgroundTaskCenter.shared
+    center.needsEngine = { [weak self] in
+      guard let self else { return }
+      if !self.backgroundEngine.start(register: { GeneratedPluginRegistrant.register(with: $0) }) {
+        center.engineFailed()
+      }
+    }
+    center.onIdle = { [weak self] in self?.backgroundEngine.stop() }
+    center.registerHandlers()
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
@@ -17,6 +30,7 @@ import UIKit
     PhotoSaveChannel.register(messenger: engineBridge.applicationRegistrar.messenger())
     DeviceConditionsChannel.register(messenger: engineBridge.applicationRegistrar.messenger())
     StagingSpaceChannel.register(messenger: engineBridge.applicationRegistrar.messenger())
+    BackgroundTasksChannel.register(messenger: engineBridge.applicationRegistrar.messenger())
     AuthenticationMethodHandler.shared.register(
       messenger: engineBridge.applicationRegistrar.messenger()
     )

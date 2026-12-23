@@ -10,6 +10,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'app_root.dart';
 import 'app_storage.dart';
+import 'background_main.dart' show runBackgroundBackup;
 import 'backup/backup_enrollment.dart' show OpenBackupLedger;
 import 'import/import_composition.dart' show ImportSessionStamp;
 import 'import/import_queue_file.dart' show OpenImportQueue;
@@ -29,6 +30,12 @@ const _photosSupportedLocales = <Locale>[
 
 /// The Stube Photos app (mobile-apps design D1): backups from the device library and the household's photos.
 void main() => startPhotos(defaultTargetPlatform, runApp);
+
+/// The Dart entry of the headless engine the iPhone starts for a background task while no window exists
+/// (`BackgroundEngineHost` in `ios/Runner/BackgroundTasks.swift`). It lives here, where the program
+/// always has it; the annotation keeps it in a release build.
+@pragma('vm:entry-point')
+Future<void> backgroundBackupMain() => runBackgroundBackup();
 
 /// Starts the app on [platform], handing the root widget to [run]. The Flutter binding is made
 /// first: arming the share intake listens on a platform channel, which needs it.
