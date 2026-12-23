@@ -38,6 +38,7 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
     this.onOpen,
     this.onOpenVideo,
     this.onLoadOlder,
+    this.onLoadNewer,
     this.scrollIdentity = 0,
     this.headingFocus,
     this.semanticsEpoch = 0,
@@ -86,6 +87,10 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
   /// end of this loaded month. The caller owns request and cursor state.
   final VoidCallback? onLoadOlder;
 
+  /// Requests the next newer month after a deliberate user scroll reaches the
+  /// top, or from the Newer button there; null in the newest month.
+  final VoidCallback? onLoadNewer;
+
   /// Remains stable across same-month updates and changes on month navigation.
   final int scrollIdentity;
 
@@ -132,6 +137,7 @@ class PhotosLibraryMonthGrid extends StatelessWidget {
         Widget buildGrid(int columns) => _PhotosLibraryVisibilityViewport(
           key: ValueKey('$scrollIdentity:$bucketKey'),
           onLoadOlder: onLoadOlder,
+          onLoadNewer: onLoadNewer,
           scrollIdentity: scrollIdentity,
           bucketKey: bucketKey,
           tileReturn: tileReturn,
@@ -295,6 +301,7 @@ class _PhotosLibraryVisibilityViewport extends StatefulWidget {
     required this.paneWidth,
     this.tileReturn,
     this.onLoadOlder,
+    this.onLoadNewer,
     super.key,
   });
 
@@ -308,6 +315,7 @@ class _PhotosLibraryVisibilityViewport extends StatefulWidget {
   final String bucketKey;
   final int scrollIdentity;
   final VoidCallback? onLoadOlder;
+  final VoidCallback? onLoadNewer;
 
   @override
   State<_PhotosLibraryVisibilityViewport> createState() =>
@@ -320,10 +328,11 @@ class _PhotosLibraryVisibilityViewportState
   final ValueNotifier<int> _visibilityChanges = ValueNotifier<int>(0);
   bool _visibilityRefreshScheduled = false;
   bool _userDragActive = false;
-  bool _olderRequestedInDrag = false;
+  bool _monthRequestedInDrag = false;
   VoidCallback? _gestureOlderCallback;
+  VoidCallback? _gestureNewerCallback;
 
-  static const double _olderLoadThreshold = 1;
+  static const double _monthLoadThreshold = 1;
 
   /// One closure for the state's life: a tear-off is new each time, so the
   /// slot could not otherwise be compared with [identical].
@@ -465,6 +474,10 @@ class _PhotosLibraryVisibilityViewportState
   void _putBack(PhotosLibraryPlace place) {
     if (!mounted || !_controller.hasClients || _scrolledByPerson) return;
     if (ModalRoute.isCurrentOf(context) == false) return;
+    if (place.id == null) {
+      _controller.jumpTo(_controller.position.maxScrollExtent);
+      return;
+    }
     final key = widget.positions.keys
         .where((key) => PhotosLibraryTileReturn.idOf(key) == place.id)
         .firstOrNull;
@@ -558,18 +571,18 @@ class _PhotosLibraryVisibilityViewportState
     } else if (notification is ScrollUpdateNotification &&
         notification.dragDetails != null) {
       if (!_userDragActive) _beginUserDrag();
-      if ((notification.scrollDelta ?? 0) > 0) {
-        _requestOlderFromDrag(notification.metrics);
-      }
+      _requestMonthFromDrag(
+        notification.metrics,
+        notification.scrollDelta ?? 0,
+      );
     } else if (notification is OverscrollNotification &&
         notification.dragDetails != null) {
       if (!_userDragActive) _beginUserDrag();
-      if (notification.overscroll > 0) {
-        _requestOlderFromDrag(notification.metrics);
-      }
+      _requestMonthFromDrag(notification.metrics, notification.overscroll);
     } else if (notification is ScrollEndNotification) {
       _userDragActive = false;
       _gestureOlderCallback = null;
+      _gestureNewerCallback = null;
     }
     return false;
   }
@@ -577,21 +590,24 @@ class _PhotosLibraryVisibilityViewportState
   void _beginUserDrag() {
     _anchor = null;
     _userDragActive = true;
-    _olderRequestedInDrag = false;
+    _monthRequestedInDrag = false;
     _gestureOlderCallback = widget.onLoadOlder;
+    _gestureNewerCallback = widget.onLoadNewer;
   }
 
-  void _requestOlderFromDrag(ScrollMetrics metrics) {
-    if (_olderRequestedInDrag ||
-        metrics.maxScrollExtent <= 0 ||
-        metrics.extentAfter > _olderLoadThreshold) {
+  /// Opens the next month once per drag that moves by [delta] at an end of the
+  /// list: the older one below, the newer one above.
+  void _requestMonthFromDrag(ScrollMetrics metrics, double delta) {
+    if (_monthRequestedInDrag || delta == 0 || metrics.maxScrollExtent <= 0) {
       return;
     }
-    _olderRequestedInDrag = true;
-    final callback = _gestureOlderCallback;
-    if (callback != null && identical(callback, widget.onLoadOlder)) {
-      callback();
-    }
+    final down = delta > 0;
+    final left = down ? metrics.extentAfter : metrics.extentBefore;
+    if (left > _monthLoadThreshold) return;
+    _monthRequestedInDrag = true;
+    final callback = down ? _gestureOlderCallback : _gestureNewerCallback;
+    final current = down ? widget.onLoadOlder : widget.onLoadNewer;
+    if (callback != null && identical(callback, current)) callback();
   }
 
   void _invokeOlderAction(VoidCallback callback) {
@@ -620,7 +636,6 @@ class _PhotosLibraryVisibilityViewportState
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
-    final callback = widget.onLoadOlder;
     return _PhotosLibraryVisibilitySignal(
       notifier: _visibilityChanges,
       child: NotificationListener<SizeChangedLayoutNotification>(
@@ -637,8 +652,21 @@ class _PhotosLibraryVisibilityViewportState
                 controller: _controller,
                 physics: const AlwaysScrollableScrollPhysics(),
                 slivers: <Widget>[
+                  if (widget.onLoadNewer case final callback?)
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: EdgeInsets.only(top: tokens.space2),
+                        child: Center(
+                          child: TextButton(
+                            key: const ValueKey('photos-library-newer-action'),
+                            onPressed: callback,
+                            child: const Text('Newer'),
+                          ),
+                        ),
+                      ),
+                    ),
                   ...widget.slivers,
-                  if (callback != null)
+                  if (widget.onLoadOlder case final callback?)
                     SliverToBoxAdapter(
                       child: Padding(
                         padding: EdgeInsets.fromLTRB(

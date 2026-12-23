@@ -39,7 +39,7 @@ On a 320 dp wide, short screen the grid has two columns. Scroll to bring the las
 
 ![The Library on a 320 dp wide, short screen, with Select beside the item count and two columns of synthetic photos above the navigation bar, with a heart and motion badge on the top right photo](images/photos-online-library/library-320-short.png)
 
-To see older photos, scroll past the end of the loaded month or tap **Older**. The Library keeps only the months nearest to you in memory, but every month stays reachable.
+To see older photos, scroll past the end of the loaded month or tap **Older**. To go back, scroll up past the top of the month or tap **Newer**; the newer month opens at its end, so you continue where you came from. The Library keeps only the months nearest to you in memory, but every month stays reachable.
 
 ## Open one photo
 
@@ -147,7 +147,7 @@ When you switch accounts, the Library clears the previous account's photos befor
 
 ## Keep the Library up to date
 
-The Library asks the server again when you open it, when you come back to it from Albums, when the app returns to the foreground, and when you pull down to refresh. A refresh replaces what you see with what the server says now, so photos removed on the server disappear.
+The Library asks the server again when you open it, when you come back to it from Albums, when the app returns to the foreground, and when you pull down to refresh in the newest month. In an older month, pulling down at the top opens the newer month instead. A refresh replaces what you see with what the server says now, so photos removed on the server disappear.
 
 ## Empty is not the same as broken
 
