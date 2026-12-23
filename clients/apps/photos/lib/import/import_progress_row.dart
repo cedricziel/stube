@@ -11,6 +11,7 @@ import 'import_album_decision.dart';
 import 'import_folder_decision.dart';
 import 'import_item_list.dart';
 import 'import_item_words.dart';
+import 'import_library_check.dart';
 import 'import_reasons.dart';
 
 /// What the progress row needs of the foreground import (photos-share-import
@@ -54,7 +55,8 @@ final class _EngineSource
         ImportRowSource,
         ImportItemSource,
         ImportAlbumSource,
-        ImportFolderSource {
+        ImportFolderSource,
+        ImportLibrarySource {
   _EngineSource(this._engine);
 
   final ForegroundImport _engine;
@@ -84,6 +86,7 @@ final class _EngineSource
     ImportItemWords.whyNotRunning(_engine.current(batchId)),
     _engine.current(batchId)?.phase == ImportPhase.paused,
     ImportItemWords.whyWaiting(_engine.current(batchId)),
+    _engine.libraryNotFound(batchId),
   );
   @override
   Future<bool> retryItem(String batchId, String itemId) =>
@@ -113,6 +116,11 @@ final class _EngineSource
   @override
   Future<FolderAnswer> chooseNewFolder(String batchId) =>
       _engine.chooseNewFolder(batchId);
+  @override
+  bool canCheckLibrary(String batchId) => _engine.library != null;
+  @override
+  Future<LibraryCheck> checkLibrary(String batchId) =>
+      _engine.checkLibrary(batchId);
 
   // One engine is one source: a parent that rebuilds with a new wrapper of the
   // same engine does not reset a row that is in the middle of a cancel.
@@ -205,6 +213,13 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
   /// What the last album or folder decision could not do, said in words.
   String? _note;
 
+  /// What the last library check said, and whether it is a problem rather than an answer.
+  String? _libraryNote;
+  bool _libraryProblem = false;
+
+  /// Counts the checks: the list of files is read again after each.
+  int _checks = 0;
+
   /// Counts the batches this state has shown: an answer to a call made for an
   /// earlier one is dropped, so nothing of it (an error, a busy flag) is kept.
   int _shown = 0;
@@ -227,7 +242,7 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
     _shown++;
     _busy = _working = _cancelling = _cancelFailed = _showFiles = false;
     _hold = _folder = null;
-    _note = null;
+    _note = _libraryNote = null;
     _holdReads++;
     unawaited(_sub?.cancel());
     final batch = widget.batchId;
@@ -238,7 +253,7 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
         // The state moved on: an old failure to cancel is not shown beside it.
         if (!_same(_reading, p)) {
           _cancelFailed = false;
-          _note = null;
+          _note = _libraryNote = null;
         }
         _reading = p;
       });
@@ -416,6 +431,32 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
     _readHold();
   }
 
+  // The library check of a finished share: asks the engine, then says what came of it.
+  Future<void> _checkLibrary(ImportLibrarySource source) async {
+    if (_busy) return;
+    final shown = _shown;
+    setState(() => _libraryNote = null);
+    LibraryCheck? result;
+    final ok = await _run(
+      () async =>
+          result = await _workWhile(() => source.checkLibrary(widget.batchId)),
+    );
+    if (!mounted || shown != _shown) return;
+    setState(() {
+      _checks++;
+      _libraryNote = ok && result != null
+          ? LibraryCheckWords.of(result!)
+          : LibraryCheckWords.of(
+              const LibraryCheck(LibraryCheckOutcome.couldNotCheck),
+            );
+      _libraryProblem =
+          !ok ||
+          result == null ||
+          (result!.outcome != LibraryCheckOutcome.checked &&
+              result!.outcome != LibraryCheckOutcome.nothing);
+    });
+  }
+
   void _cancel() {
     if (_cancelling || _busy) return;
     final shown = _shown;
@@ -445,6 +486,13 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
     final (status, detail) = _words(p);
     final ImportItemSource? items = switch (widget.source) {
       final ImportItemSource readable => readable,
+      _ => null,
+    };
+    final ImportLibrarySource? library = switch (widget.source) {
+      final ImportLibrarySource checks
+          when p.phase == ImportPhase.done &&
+              checks.canCheckLibrary(widget.batchId) =>
+        checks,
       _ => null,
     };
     return Padding(
@@ -500,9 +548,27 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
                 child: StubeMessageBlock.error(message: _note!),
               ),
             ),
+          if (_libraryNote != null)
+            Semantics(
+              liveRegion: true,
+              child: Padding(
+                key: const ValueKey('import-library-note'),
+                padding: EdgeInsets.symmetric(horizontal: tokens?.space4 ?? 0),
+                child: _libraryProblem
+                    ? StubeMessageBlock.error(message: _libraryNote!)
+                    : StubeMessageBlock.info(message: _libraryNote!),
+              ),
+            ),
           Wrap(
             alignment: WrapAlignment.end,
             children: <Widget>[
+              if (library != null)
+                TextButton(
+                  key: const ValueKey('import-library-check'),
+                  style: touchTarget(),
+                  onPressed: _busy ? null : () => _checkLibrary(library),
+                  child: const Text('Check in the library'),
+                ),
               if (items != null && p.total > 0)
                 TextButton(
                   key: const ValueKey('import-files'),
@@ -631,6 +697,7 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
           ),
           if (items != null && _showFiles)
             ImportItemList(
+              key: ValueKey(_checks),
               items: items,
               changes: widget.source.progress,
               batchId: widget.batchId,

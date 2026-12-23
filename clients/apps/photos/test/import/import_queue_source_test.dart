@@ -16,6 +16,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:photos/import/foreground_import.dart';
 import 'package:photos/import/import_composition.dart' show ImportSessionStamp;
 import 'package:photos/import/import_item_words.dart';
+import 'package:photos/import/import_library_check.dart';
 import 'package:photos/import/import_progress_row.dart';
 import 'package:photos/import/import_queue.dart';
 import 'package:photos/import/import_queue_screen.dart';
@@ -308,6 +309,40 @@ void main() {
       expect(source.rows.canResume('b1'), isFalse);
       expect(source.rows.cleanupOwed('b1'), isFalse);
       await expectLater(source.rows.cancel('b1'), throwsStateError);
+    }, timeout: _limit);
+
+    test('a finished share of an earlier process can be checked in the '
+        'library, and with no engine nothing can', () async {
+      final a = await boot();
+      await adopt(a, [40]);
+      await a.engine.resumePending();
+      await a.engine.whenIdle();
+      await a.crash();
+      final b = await boot(restartOf: a);
+      b.rig.plannerServer.library[blake3Of(shared(40))] = 'asset-40';
+      final source = sourceOf(b);
+      final readOnly = sourceOf(b, engine: false);
+      final seen = listen(source);
+      await until(() => seen.lists.isNotEmpty);
+
+      expect(
+        (source.rows as ImportLibrarySource).canCheckLibrary('b1'),
+        isTrue,
+      );
+      expect(
+        (readOnly.rows as ImportLibrarySource).canCheckLibrary('b1'),
+        isFalse,
+      );
+      final result = await (source.rows as ImportLibrarySource).checkLibrary(
+        'b1',
+      );
+
+      expect(result.outcome, LibraryCheckOutcome.checked);
+      expect(result.found, 1);
+      await expectLater(
+        (source.rows as ImportLibrarySource).checkLibrary('not-listed'),
+        throwsA(isA<ImportUnknownBatch>()),
+      );
     }, timeout: _limit);
 
     test('a batch of an earlier process keeps Cancel, which really cancels it, '

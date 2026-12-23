@@ -2751,6 +2751,21 @@ final class ImportQueue {
     );
   });
 
+  /// The person's library check found the asset of [itemId], a file that is `done` and has none
+  /// recorded: it is recorded, nothing else changes. Returns whether it was written.
+  Future<bool> recordFoundInLibrary(String itemId, String assetId) =>
+      _tx(() async {
+        final row = await _itemOrNull(itemId);
+        if (row == null ||
+            row.state != 'done' ||
+            row.assetId != null ||
+            _ended(await batch(row.batchId))) {
+          return false;
+        }
+        await _update(itemId, ImportItemsCompanion(assetId: Value(assetId)));
+        return true;
+      });
+
   /// The asset of [itemId] exists: it is `adding_to_album` with [assetId].
   Future<PlanWrite> recordAsset(
     String itemId, {
