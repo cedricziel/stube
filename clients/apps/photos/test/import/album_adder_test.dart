@@ -309,7 +309,11 @@ void main() {
         expect(after.fileId, before.fileId);
         expect(after.assetId, asset);
         expect(after.createKey, before.createKey);
-        expect(await queue.retryPart('i1'), isFalse, reason: 'no re-upload');
+        expect(
+          await queue.retryPart('i1', now: t0),
+          isFalse,
+          reason: 'no re-upload',
+        );
         expect(server.members, isEmpty);
       });
     }

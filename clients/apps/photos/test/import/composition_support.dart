@@ -247,6 +247,8 @@ final class Composed {
       now: DateTime.now().toUtc(),
     );
     c.clock = clock;
+    // The share is confirmed on the clock the import runs on: the real one unless a test moves its own.
+    rig.stagingWorld.now = clock?.call() ?? DateTime.now().toUtc();
     c.composition = c.compose(session);
     c.engine.progress.listen(c.events.add);
     return c;
@@ -309,7 +311,7 @@ final class Composed {
       albumId: albumGlobal,
       role: 'owner',
       shared: false,
-      now: rig.clock,
+      now: rig.stagingWorld.now,
     );
     await engine.resumePending();
   }

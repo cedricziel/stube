@@ -66,7 +66,7 @@ void main() {
           reason: key,
         );
         expect(
-          value.words.endsWith('.'),
+          value.words.endsWith('.') || value.words.endsWith('?'),
           isTrue,
           reason: '$key says a sentence',
         );

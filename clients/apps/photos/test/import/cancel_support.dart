@@ -41,6 +41,9 @@ final class Aborts implements UploadAborter {
 }
 
 /// One account's import, run against the synthetic servers.
+/// Where a rig's clock, and its staging area's, start.
+final clockStart = DateTime.utc(2026, 4, 1, 12);
+
 final class Rig {
   Rig._(
     this.queue,
@@ -69,7 +72,10 @@ final class Rig {
     Duration abortBudget = const Duration(seconds: 30),
     ElapsedClock Function()? abortClock,
   }) async {
-    final stagingWorld = restartOf?.stagingWorld ?? staging.World();
+    // The staged share is confirmed on the rig's own clock, so a share is never a month old at its
+    // first look (the 7-day prompt reads the confirmation time against the engine's clock).
+    final stagingWorld =
+        restartOf?.stagingWorld ?? (staging.World()..now = clockStart);
     final conditions = <SendConditions>[
       SendConditions(
         network: const NetworkState(link: NetworkLink.wifi),
@@ -101,7 +107,7 @@ final class Rig {
   final StagingArea area;
   final staging.World stagingWorld;
   final Shared shared;
-  DateTime clock = DateTime.utc(2026, 4, 1, 12);
+  DateTime clock = clockStart;
 
   FakeFilesLinks get files => shared.files;
   FakeFiles get landingFiles => shared.landingFiles;

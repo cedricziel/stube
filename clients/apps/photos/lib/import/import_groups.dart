@@ -120,8 +120,12 @@ final class ImportGroups {
   /// held goes on from its own step, and a part that is done or still running
   /// is left alone, so nothing finished is uploaded again. Returns the ids of
   /// the parts that were moved.
-  Future<List<String>> retry(String batchId, String groupId) async => [
+  Future<List<String>> retry(
+    String batchId,
+    String groupId, {
+    required DateTime now,
+  }) async => [
     for (final p in await queue.groupItems(batchId, groupId))
-      if (await queue.retryPart(p.id)) p.id,
+      if (await queue.retryPart(p.id, now: now)) p.id,
   ];
 }

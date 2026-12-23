@@ -345,4 +345,19 @@ void main() {
       expect(line(name: '', type: 'video/mp4').label, 'Video 2 of 5');
     });
   });
+
+  group('a file that did not finish in a week', () {
+    test('says_so_and_asks_what_to_do', () {
+      final r = read('held', reason: 'unfinished');
+
+      expect(r.detail, "This didn't finish. Retry or discard?");
+      expect(r.needsPerson, isTrue);
+      expect(ImportReasons.of('unfinished')?.byItself, isFalse);
+    });
+
+    test('can_be_retried_and_discarded', () {
+      expect(ImportReasons.canRetry('held', 'unfinished'), isTrue);
+      expect(ImportReasons.canDiscard('held', 'unfinished'), isTrue);
+    });
+  });
 }

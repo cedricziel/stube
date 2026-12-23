@@ -532,7 +532,7 @@ void main() {
       expect((after.state, after.fileId), ('held', before.fileId));
       expect(server.adds, hasLength(1), reason: 'nothing is sent again');
       // The file step's retries do not reach it.
-      expect(await queue.retryPart('i1'), isFalse);
+      expect(await queue.retryPart('i1', now: t0), isFalse);
       await expectLater(
         queue.retryUnconfirmed('i1'),
         throwsA(isA<ImportItemNotHeld>()),
@@ -552,7 +552,7 @@ void main() {
         queue.retryUnconfirmed('i1'),
         throwsA(isA<ImportItemNotHeld>()),
       );
-      expect(await queue.retryPart('i1'), isFalse);
+      expect(await queue.retryPart('i1', now: t0), isFalse);
 
       final after = await row();
       expect((after.state, after.createKey), (before.state, before.createKey));

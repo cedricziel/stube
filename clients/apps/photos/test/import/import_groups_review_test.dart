@@ -362,8 +362,8 @@ void main() {
       await twice();
       final before = await row('still2');
 
-      expect(await queue.retryPart('still2'), isFalse);
-      expect(await groups.retry('b1', 'g2'), isEmpty);
+      expect(await queue.retryPart('still2', now: t0), isFalse);
+      expect(await groups.retry('b1', 'g2', now: t0), isEmpty);
 
       expect(await row('still2'), before);
     });
@@ -384,7 +384,7 @@ void main() {
       expect((await row('motion')).displayName, 'IMG_1 (2).MOV');
 
       // The clip is retried later and links under the same stem.
-      expect(await queue.retryPart('motion'), isTrue);
+      expect(await queue.retryPart('motion', now: t0), isTrue);
       await sql("UPDATE import_item SET state = 'linking' WHERE id = 'motion'");
       expect((await linker.link('motion')).result, LinkResult.linked);
       expect(server.sent.last.body['name'], 'IMG_1 (2).MOV');
@@ -499,7 +499,7 @@ void main() {
       expect(server.sent, hasLength(1));
 
       // The person retries: both parts are planned again under one new stem.
-      expect(await queue.retryPart('motion'), isTrue);
+      expect(await queue.retryPart('motion', now: t0), isTrue);
       expect((await linker.link('motion')).result, LinkResult.linked);
       expect((await linker.link('still')).result, LinkResult.linked);
       expect(server.sent.skip(1).map((s) => s.body['name']), [

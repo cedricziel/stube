@@ -354,7 +354,7 @@ void main() {
       final item = await raw('i1');
       final owner = await rawBatch();
 
-      expect(await q.retryPart('i1'), isFalse);
+      expect(await q.retryPart('i1', now: t0), isFalse);
       expect(
         await q.holdBatch('b1', reason: 'x', now: t0),
         isFalse,
@@ -515,7 +515,7 @@ void main() {
         q.restage('i1', size: 1),
         throwsA(isA<ImportBatchCancelled>()),
       );
-      expect(await q.retryPart('i1'), isFalse);
+      expect(await q.retryPart('i1', now: t0), isFalse);
       await expectLater(
         q.saveUploadState(
           createKey,
@@ -643,7 +643,7 @@ void main() {
             q.restage('i1', size: 1),
             throwsA(isA<ImportBatchCancelled>()),
           );
-          expect(await q.retryPart('i1'), isFalse);
+          expect(await q.retryPart('i1', now: t0), isFalse);
           release();
           final outcome = await pending;
 
@@ -701,7 +701,7 @@ void main() {
             q.restage('p1', size: 5),
             throwsA(isA<ImportBatchCancelled>()),
           );
-          expect(await q.retryPart('p1'), isFalse);
+          expect(await q.retryPart('p1', now: t0), isFalse);
           gate.complete();
           await pending;
 

@@ -125,7 +125,7 @@ void main() {
       expect(r.files.sent, isEmpty);
       expect(r.albums.calls, isEmpty);
       expect(r.landingFiles.calls, 0);
-      expect(await r.queue.retryPart('i2'), isFalse);
+      expect(await r.queue.retryPart('i2', now: t0), isFalse);
     });
 
     test('a_held_link_that_answers_after_the_cancel_changes_nothing', () async {
@@ -172,7 +172,11 @@ void main() {
         ),
         isFalse,
       );
-      expect(await r.queue.retryPart('i2'), isFalse, reason: 'failed stays');
+      expect(
+        await r.queue.retryPart('i2', now: t0),
+        isFalse,
+        reason: 'failed stays',
+      );
 
       expect((await r.queue.batch('b1'))!.state, 'cancelled');
       expect((await r.row('i2')).state, 'failed');
@@ -355,7 +359,7 @@ void main() {
       expect((await r.queue.batch('b1'))!.state, 'cancelled');
       expect((await r.uploader.upload('i1')).step, UploadStep.notDue);
       expect((await r.cancellation.cancelBatch('b1')).items, 0);
-      expect(await r.queue.retryPart('i1'), isFalse);
+      expect(await r.queue.retryPart('i1', now: t0), isFalse);
       expect(r.uploads.calls, isEmpty);
     });
   });
