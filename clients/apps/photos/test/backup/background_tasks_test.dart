@@ -29,9 +29,10 @@ void main() {
     String method,
     String identifier, [
     int launch = 1,
+    Map<String, Object?> more = const {},
   ]) async {
     final message = const StandardMethodCodec().encodeMethodCall(
-      MethodCall(method, {'identifier': identifier, 'launch': launch}),
+      MethodCall(method, {'identifier': identifier, 'launch': launch, ...more}),
     );
     await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .handlePlatformMessage(channel.name, message, (_) {});
@@ -210,6 +211,41 @@ void main() {
         'launch': 3,
         'success': false,
       });
+    },
+  );
+
+  test('an_upload_wake_carries_its_session_and_a_yield_is_told_apart_from_an_expiry', () async {
+    final tasks = BackgroundTasks();
+    final seen = <BackgroundLaunch>[];
+    final sub = tasks.launches.listen(seen.add);
+    await fromPlatform('launch', 'dev.stube.photos.upload-events', 4, {
+      'session': 'dev.stube.photos.upload.wifi',
+    });
+    await fromPlatform('launch', 'dev.stube.photos.backup', 5);
+    expect(seen[0].kind, BackgroundTaskKind.uploadEvents);
+    expect(seen[0].session, 'dev.stube.photos.upload.wifi');
+    expect(seen[1].session, isNull);
+
+    await fromPlatform('expire', 'dev.stube.photos.backup', 5, {
+      'reason': 'yield',
+    });
+    expect(seen[1].yielded, isTrue);
+    await Future<void>.delayed(Duration.zero);
+    await fromPlatform('expire', 'dev.stube.photos.upload-events', 4);
+    expect(seen[0].yielded, isFalse, reason: 'the system took it back');
+    await sub.cancel();
+  });
+
+  test(
+    'asking_for_a_run_now_reports_whether_a_scheduled_run_was_stopped',
+    () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            calls.add(call);
+            return call.method == 'yield';
+          });
+      expect(await BackgroundTasks().yieldRuns(), isTrue);
+      expect(calls.single.method, 'yield');
     },
   );
 
