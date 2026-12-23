@@ -112,7 +112,7 @@ pub use page::{Cursors, Page, PageRequest, query_fingerprint};
 pub use pattern::{InvalidPattern, TypePattern};
 pub use principal::{
     AppPasswordVerifier, ClientId, INSTANCE_ADMIN_SCOPE, Jti, LinkLookup, LinkState, Principal,
-    PrincipalKind, Role, Scopes, TokenVerifier,
+    PrincipalKind, Role, Scopes, SignatureCheck, TokenVerifier,
 };
 pub use problem::{CoreProblem, FieldError, Problem};
 pub use purge::{PurgeHook, PurgeHookValidator, default_purge};
