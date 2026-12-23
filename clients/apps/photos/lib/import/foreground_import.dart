@@ -780,18 +780,34 @@ final class ForegroundImport {
   }
 
   /// The person retries every file of the paused share [batchId] that waits for them: each goes on
-  /// from its own step and the share runs once. Returns how many were moved.
+  /// from its own step and the share runs once. Returns how many were moved. When the queue fails
+  /// after some files were moved, those are still counted and run, and the failure is rethrown.
   Future<int> retryAll(String batchId) async {
     final run = _askable(batchId);
     if (run == null) return 0;
     var moved = 0;
-    for (final item in await queue.items(batchId)) {
-      if (ImportReasons.canRetry(item.state, item.reason) &&
-          await queue.retryPart(item.id)) {
-        moved++;
+    Object? failure;
+    StackTrace? trace;
+    try {
+      for (final item in await queue.items(batchId)) {
+        if (ImportReasons.canRetry(item.state, item.reason) &&
+            await queue.retryPart(item.id)) {
+          moved++;
+        }
       }
+    } on Object catch (e, st) {
+      failure = e;
+      trace = st;
     }
-    if (moved > 0) await resume(batchId);
+    if (moved > 0) {
+      try {
+        await _count(run);
+      } on Object {
+        // The run's own pass counts again.
+      }
+      await resume(batchId);
+    }
+    if (failure != null) Error.throwWithStackTrace(failure, trace!);
     return moved;
   }
 
