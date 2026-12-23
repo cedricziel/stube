@@ -12,6 +12,7 @@ import 'import_folder_decision.dart';
 import 'import_item_list.dart';
 import 'import_item_words.dart';
 import 'import_library_check.dart';
+import 'import_mobile_data.dart';
 import 'import_reasons.dart';
 
 /// What the progress row needs of the foreground import (photos-share-import
@@ -56,7 +57,8 @@ final class _EngineSource
         ImportItemSource,
         ImportAlbumSource,
         ImportFolderSource,
-        ImportLibrarySource {
+        ImportLibrarySource,
+        ImportMobileDataSource {
   _EngineSource(this._engine);
 
   final ForegroundImport _engine;
@@ -116,6 +118,13 @@ final class _EngineSource
   @override
   Future<FolderAnswer> chooseNewFolder(String batchId) =>
       _engine.chooseNewFolder(batchId);
+  @override
+  bool canUseMobileData(String batchId) => _engine.canUseMobileData(batchId);
+  @override
+  Future<void> useMobileData(String batchId) async {
+    await _engine.useMobileData(batchId);
+  }
+
   @override
   bool canCheckLibrary(String batchId) => _engine.library != null;
   @override
@@ -495,6 +504,14 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
         checks,
       _ => null,
     };
+    final ImportMobileDataSource? mobileData = switch (widget.source) {
+      final ImportMobileDataSource data
+          when p.phase == ImportPhase.paused &&
+              p.pausedFor == 'waiting_for_wifi' &&
+              data.canUseMobileData(widget.batchId) =>
+        data,
+      _ => null,
+    };
     return Padding(
       padding: EdgeInsets.symmetric(vertical: tokens?.space2 ?? 0),
       child: Column(
@@ -676,6 +693,17 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
                   child: const Text('Choose a new private folder'),
                 ),
               ],
+              if (mobileData != null)
+                TextButton(
+                  key: const ValueKey('import-mobile-data'),
+                  style: touchTarget(),
+                  onPressed: _busy
+                      ? null
+                      : () => _act(
+                          () => mobileData.useMobileData(widget.batchId),
+                        ),
+                  child: Text(MobileDataWords.button(p)),
+                ),
               if (p.phase == ImportPhase.paused &&
                   widget.source.canResume(widget.batchId))
                 TextButton(
