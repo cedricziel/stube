@@ -851,4 +851,7 @@ final class _GatedRoot implements LandingFiles {
 
   @override
   Future<int> linkCount(String folderId) => _inner.linkCount(folderId);
+
+  @override
+  Future<List<String>> audience(String folderId) => _inner.audience(folderId);
 }

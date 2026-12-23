@@ -5,7 +5,7 @@ import 'import_errors.dart';
 part 'import_database.g.dart';
 
 /// Schema version this build writes and the only one it reads.
-const int importSchemaVersion = 1;
+const int importSchemaVersion = 2;
 
 /// The states an import item moves through (design D3); the database rejects
 /// anything else. There is deliberately no silent "expired".
@@ -212,6 +212,18 @@ class LandingFolders extends Table {
   /// When the folder was last verified at execution time.
   IntColumn get verifiedAt => integer().nullable()();
 
+  /// What the last check of the folder found shared (a hash of the shares and links on the
+  /// folder and its ancestors, no names), written when it held a batch for `folder_shared`.
+  /// What "Import anyway" acknowledges is exactly this. Null: nothing found shared.
+  TextColumn get audienceSeen => text().nullable()();
+
+  /// The hash the person acknowledged with "Import anyway"; a later check passes while the folder
+  /// is this one and what it finds is exactly this. Null: nothing acknowledged.
+  TextColumn get audienceAck => text().nullable()();
+
+  /// When [audienceAck] was written (milliseconds since the Unix epoch).
+  IntColumn get audienceAckAt => integer().nullable()();
+
   @override
   List<Set<Column<Object>>> get uniqueKeys => [
     {server, account, householdId},
@@ -278,6 +290,14 @@ class ImportDatabase extends _$ImportDatabase {
     // Drift routes every version change here, downgrades included.
     onUpgrade: (m, from, to) async {
       if (from > to) throw ImportSchemaTooNew(found: from, supported: to);
+      if (from == 1 && to == 2) {
+        // Version 2: what was found shared in the landing folder and what the person
+        // acknowledged. A row of version 1 has neither: nothing was acknowledged.
+        await m.addColumn(landingFolders, landingFolders.audienceSeen);
+        await m.addColumn(landingFolders, landingFolders.audienceAck);
+        await m.addColumn(landingFolders, landingFolders.audienceAckAt);
+        return;
+      }
       throw StateError('no import queue migration from $from to $to');
     },
   );

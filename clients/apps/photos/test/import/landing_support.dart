@@ -23,6 +23,9 @@ final class FakeFiles implements LandingFiles {
   final Set<String> sharesForbidden = {};
   final Set<String> linksFail = {};
 
+  /// Folder ids whose full audience read fails (the counts answered).
+  final Set<String> audienceFails = {};
+
   /// Folder ids whose own read answers 403 or fails.
   final Set<String> folderForbidden = {};
   final Set<String> folderFails = {};
@@ -127,6 +130,18 @@ final class FakeFiles implements LandingFiles {
     if (sharesForbidden.contains(folderId)) throw const RemoteAccessDenied();
     await afterCall?.call('shareCount');
     return shares[folderId] ?? 0;
+  }
+
+  @override
+  Future<List<String>> audience(String folderId) async {
+    calls++;
+    reads.add(folderId);
+    await afterCall?.call('audience');
+    if (audienceFails.contains(folderId)) throw const RemoteFailure();
+    return [
+      for (var i = 0; i < (shares[folderId] ?? 0); i++) 'share:$i',
+      for (var i = 0; i < (links[folderId] ?? 0); i++) 'link:$i',
+    ];
   }
 
   @override

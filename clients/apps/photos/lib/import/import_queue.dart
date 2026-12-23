@@ -2284,6 +2284,11 @@ final class ImportQueue {
               name: row.name,
               createdAt: row.createdAt,
               verifiedAt: const Value(null),
+              // A new folder is a new audience: what was seen and acknowledged for the old
+              // one says nothing about it.
+              audienceSeen: const Value(null),
+              audienceAck: const Value(null),
+              audienceAckAt: const Value(null),
             ),
             target: [
               _db.landingFolders.server,
@@ -2368,13 +2373,16 @@ final class ImportQueue {
   /// never replaced either. With [onlyFor] the hold is written only while that
   /// item is still the one, in the step, that asked for the check: a check an
   /// item began and that finished after the item was replaced says nothing about
-  /// the replacement. Returns whether the hold was written.
+  /// the replacement. With [audienceSeen] (the hash of what a `folder_shared`
+  /// check found) it is recorded on the folder in the same write, which is what
+  /// "Import anyway" may acknowledge. Returns whether the hold was written.
   Future<bool> holdForLandingFolder(
     String batchId, {
     required String? checkedFolder,
     required String reason,
     required DateTime now,
     ItemGuard? onlyFor,
+    String? audienceSeen,
   }) => _tx(() async {
     final batch =
         await this.batch(batchId) ?? (throw const ImportUnknownBatch());
@@ -2388,8 +2396,30 @@ final class ImportQueue {
         return false;
       }
     }
-    return _hold(batch, reason: reason, now: now);
+    final held = await _hold(batch, reason: reason, now: now);
+    if (held && audienceSeen != null && checkedFolder != null) {
+      await _writeFolder(
+        batch.householdId,
+        checkedFolder,
+        LandingFoldersCompanion(audienceSeen: Value(audienceSeen)),
+      );
+    }
+    return held;
   });
+
+  Future<int> _writeFolder(
+    String householdId,
+    String folderId,
+    LandingFoldersCompanion values,
+  ) =>
+      (_db.update(_db.landingFolders)..where(
+            (f) =>
+                f.server.equals(scope.server) &
+                f.account.equals(scope.account) &
+                f.householdId.equals(householdId) &
+                f.folderId.equals(folderId),
+          ))
+          .write(values);
 
   /// Points [batchId] at its checked landing folder and stamps the recorded
   /// folder as verified at [verifiedAt]. A hold the folder check put on the
@@ -2399,23 +2429,41 @@ final class ImportQueue {
   /// other reason, or when [folderId] is not the folder now recorded for the
   /// batch's household: a check that finished after the folder was replaced
   /// says nothing about the replacement.
+  ///
+  /// With [acknowledge] (the hash of what the check found shared just now) the
+  /// person's "Import anyway" is recorded in the same write, and only while that
+  /// is exactly what the last hold showed ([LandingFolderRow.audienceSeen]);
+  /// anything else changes nothing and returns false, so the person is asked
+  /// again about what is there now.
   Future<bool> useLandingFolder(
     String batchId, {
     required String folderId,
     required DateTime verifiedAt,
+    String? acknowledge,
   }) => _tx(() async {
     final batch =
         await this.batch(batchId) ?? (throw const ImportUnknownBatch());
     if (_holdsForAnotherReason(batch)) return false;
-    final stamped =
-        await (_db.update(_db.landingFolders)..where(
-              (f) =>
-                  f.server.equals(scope.server) &
-                  f.account.equals(scope.account) &
-                  f.householdId.equals(batch.householdId) &
-                  f.folderId.equals(folderId),
-            ))
-            .write(LandingFoldersCompanion(verifiedAt: Value(_ms(verifiedAt))));
+    if (acknowledge != null) {
+      final recorded = await landingFolder(batch.householdId);
+      if (recorded?.folderId != folderId ||
+          recorded?.audienceSeen != acknowledge) {
+        return false;
+      }
+    }
+    final stamped = await _writeFolder(
+      batch.householdId,
+      folderId,
+      LandingFoldersCompanion(
+        verifiedAt: Value(_ms(verifiedAt)),
+        audienceAck: acknowledge == null
+            ? const Value.absent()
+            : Value(acknowledge),
+        audienceAckAt: acknowledge == null
+            ? const Value.absent()
+            : Value(_ms(verifiedAt)),
+      ),
+    );
     if (stamped == 0) return false;
     final release = batch.state == 'held';
     await (_db.update(
