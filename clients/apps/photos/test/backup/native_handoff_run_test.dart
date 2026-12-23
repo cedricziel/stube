@@ -524,20 +524,25 @@ void main() {
   });
 
   test('items_with_a_chunk_in_the_journal_go_on_before_new_photos_are_taken_up_when_the_system_is_full', () async {
-    library.assetList = [for (var n = 40; n >= 1; n--) photo(n)];
+    // The system's limit is scaled down (5 chunks instead of 40) so the test stays cheap; the rule
+    // under test does not depend on the number.
+    const room = 5;
+    native = FakeNativeUploads(chunks, maxChunks: room)
+      ..serverFor = server.client;
+    library.assetList = [for (var n = room; n >= 1; n--) photo(n)];
     await scheduledRun();
     for (final chunk in native.chunks) {
       await native.finish(chunk, const NativeAccepted(null));
     }
     expect(
       native.chunks,
-      hasLength(40),
-      reason: '40 finished chunks fill the system',
+      hasLength(room),
+      reason: '$room finished chunks fill the system',
     );
-    // Ten photos that are newer than all of them.
+    // Three photos that are newer than all of them.
     library.assetList = [
-      for (var n = 50; n >= 41; n--) photo(n),
-      for (var n = 40; n >= 1; n--) photo(n),
+      for (var n = room + 3; n >= room + 1; n--) photo(n),
+      for (var n = room; n >= 1; n--) photo(n),
     ];
 
     final second = await scheduledRun();
@@ -546,28 +551,26 @@ void main() {
     expect(sleeps, isEmpty);
     expect(
       native.chunks.where((c) => c.offset == 4).length,
-      40,
+      room,
       reason:
           'every old item went on with its next chunk, none was turned away',
     );
     expect(
-      native.chunks.any(
-        (c) =>
-            c.itemKey.contains('p4') &&
-            c.offset == 0 &&
-            c.itemKey.contains('p41'),
-      ),
+      native.chunks.any((c) => c.itemKey.contains('p${room + 1}')),
       isFalse,
+      reason: 'no new photo got a chunk while old items were still going',
     );
 
     // The rest follows in later runs: everything ends done.
-    for (var round = 0; round < 14; round++) {
+    const total = room + 3;
+    for (var round = 0; round < 10; round++) {
+      if ((await statuses(total)).every((s) => s == 'done')) break;
       for (final chunk in native.chunks.where((c) => c.running)) {
         await native.finish(chunk, const NativeAccepted(null));
       }
       await scheduledRun();
     }
-    expect(await statuses(50), everyElement('done'));
+    expect(await statuses(total), everyElement('done'));
     expect(native.chunks, isEmpty);
   });
 

@@ -258,6 +258,77 @@ void main() {
     },
   );
 
+  test(
+    'a_sweep_that_fails_does_not_keep_automatic_off_from_stopping_the_uploads',
+    () async {
+      await chunkOf(photo, NativeTransferPolicy.wifiOnly);
+      uploads.failing['sweep'] = StateError('no room');
+
+      final done = await reconcile(automatic: false);
+
+      expect(done.failed, isTrue, reason: 'it is reported');
+      expect(uploads.stopped, [(_account, false), (_account, true)]);
+      expect(uploads.chunks, isEmpty);
+    },
+  );
+
+  test(
+    'a_sweep_that_fails_does_not_keep_the_chunks_from_leaving_mobile_data',
+    () async {
+      await chunkOf(photo, NativeTransferPolicy.mobileData);
+      uploads.failing['sweep'] = StateError('no room');
+
+      final done = await reconcile();
+
+      expect(done.failed, isTrue);
+      expect(done.moved, 1);
+      expect(uploads.chunks.single.session, endsWith('.w'));
+    },
+  );
+
+  test(
+    'one_item_that_fails_does_not_keep_the_others_off_mobile_data',
+    () async {
+      await chunkOf(photo, NativeTransferPolicy.mobileData);
+      await chunkOf(video, NativeTransferPolicy.mobileData);
+      uploads.failingFor['quiesce'] = photo;
+
+      final done = await reconcile();
+
+      expect(done.failed, isTrue);
+      final byItem = {for (final c in uploads.chunks) c.itemKey: c};
+      expect(byItem[video]!.session, endsWith('.w'));
+      expect(byItem[video]!.running, isFalse);
+    },
+  );
+
+  test(
+    'an_item_the_ledger_cannot_answer_for_is_left_alone_and_the_rest_go_on',
+    () async {
+      await chunkOf(photo, NativeTransferPolicy.mobileData);
+      await chunkOf(video, NativeTransferPolicy.mobileData);
+
+      final done = await NativeReconcile(uploads: uploads, accountKey: _account)
+          .run(
+            automatic: true,
+            policy: const BackupPolicy(),
+            wanted: (item) async {
+              if (item == photo) throw StateError('ledger busy');
+              return true;
+            },
+          );
+
+      expect(done.failed, isTrue);
+      final byItem = {for (final c in uploads.chunks) c.itemKey: c};
+      expect(byItem[video]!.session, endsWith('.w'));
+      expect(
+        byItem[photo]!.session,
+        endsWith('.w'),
+        reason: 'still moved by policy',
+      );
+    },
+  );
+
   test('a_channel_that_fails_ends_the_reconcile_and_throws_nothing', () async {
     await chunkOf(photo, NativeTransferPolicy.mobileData);
     uploads.failing['list'] = StateError('no channel');

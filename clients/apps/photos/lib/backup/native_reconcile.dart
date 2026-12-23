@@ -51,18 +51,32 @@ final class NativeReconcile {
   final String accountKey;
 
   /// Applies [automatic] (the switch) and [policy]; [wanted] says whether the ledger still has the
-  /// item.
+  /// item. Every step stands on its own: one that fails (the sweep, the stop, one item) is reported
+  /// in [NativeReconciled.failed] and never keeps the next from running, so a failing tidy-up cannot
+  /// leave uploads going after the person turned automatic backup off, or on a network they refused.
   Future<NativeReconciled> run({
     required bool automatic,
     required BackupPolicy policy,
     required Future<bool> Function(String itemKey) wanted,
   }) async {
     var moved = 0, dropped = 0, stillRunning = 0;
+    var failed = false;
+    NativeReconciled result() => NativeReconciled(
+      moved: moved,
+      dropped: dropped,
+      stillRunning: stillRunning,
+      failed: failed,
+    );
+
+    // Chunk files a killed app wrote and never handed over are deleted first (only the old ones: a
+    // file that is just being written stays). The rest does not wait on it.
     try {
-      // Chunk files a killed app wrote and never handed over are deleted first (only the old ones:
-      // a file that is just being written stays).
       await uploads.sweep();
-      if (!automatic) {
+    } on Object {
+      failed = true;
+    }
+    if (!automatic) {
+      try {
         // Stopped first, dropped only once nothing runs: a task that does not end in time is
         // counted, so the person can be told, and the next apply tries again.
         await uploads.stopAll(accountKey, drop: false);
@@ -71,21 +85,37 @@ final class NativeReconcile {
             if (c.running) c,
         ];
         if (running.isNotEmpty) {
-          return NativeReconciled(stillRunning: running.length);
+          stillRunning = running.length;
+        } else {
+          await uploads.stopAll(accountKey, drop: true);
         }
-        await uploads.stopAll(accountKey, drop: true);
-        return const NativeReconciled();
+      } on Object {
+        failed = true;
       }
-      final chunks = await uploads.list(accountKey);
-      final gone = <String>{};
-      for (final item in {for (final c in chunks) c.itemKey}) {
+      return result();
+    }
+    final List<NativeChunk> chunks;
+    try {
+      chunks = await uploads.list(accountKey);
+    } on Object {
+      failed = true;
+      return result();
+    }
+    final gone = <String>{};
+    for (final item in {for (final c in chunks) c.itemKey}) {
+      try {
         if (!await wanted(item)) gone.add(item);
+      } on Object {
+        // An item the ledger cannot answer for is kept as it is.
+        failed = true;
       }
-      for (final item in gone) {
-        final mine = [
-          for (final c in chunks)
-            if (c.itemKey == item) c,
-        ];
+    }
+    for (final item in gone) {
+      final mine = [
+        for (final c in chunks)
+          if (c.itemKey == item) c,
+      ];
+      try {
         if (mine.any((c) => c.running) &&
             !await uploads.quiesce(accountKey, item)) {
           stillRunning += mine.where((c) => c.running).length;
@@ -95,8 +125,12 @@ final class NativeReconcile {
           await uploads.acknowledge(chunk);
           dropped++;
         }
+      } on Object {
+        failed = true;
       }
-      for (final chunk in chunks.where((c) => !gone.contains(c.itemKey))) {
+    }
+    for (final chunk in chunks.where((c) => !gone.contains(c.itemKey))) {
+      try {
         final target = NativeTransferPolicy.forResource(
           policy,
           ItemKeyCodec.decode(chunk.itemKey).resource,
@@ -117,19 +151,10 @@ final class NativeReconcile {
           await uploads.acknowledge(chunk);
           dropped++;
         }
+      } on Object {
+        failed = true;
       }
-    } on Object {
-      return NativeReconciled(
-        moved: moved,
-        dropped: dropped,
-        stillRunning: stillRunning,
-        failed: true,
-      );
     }
-    return NativeReconciled(
-      moved: moved,
-      dropped: dropped,
-      stillRunning: stillRunning,
-    );
+    return result();
   }
 }

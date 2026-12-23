@@ -43,6 +43,9 @@ final class FakeNativeUploads implements NativeUploads {
   /// An error the channel throws from the named method, or null.
   final failing = <String, Object>{};
 
+  /// Like [failing], only for calls about this item.
+  final failingFor = <String, String>{};
+
   /// The folder [directory] answers when it is not [root].
   String? directoryOverride;
 
@@ -205,6 +208,7 @@ final class FakeNativeUploads implements NativeUploads {
     Duration timeout = const Duration(seconds: 10),
   }) async {
     quiesced.add(itemKey);
+    if (failingFor['quiesce'] == itemKey) throw StateError('no channel');
     if (!quiet) return false;
     for (final e in _chunks.where((e) => e.itemKey == itemKey && e.running)) {
       e
@@ -215,7 +219,10 @@ final class FakeNativeUploads implements NativeUploads {
   }
 
   @override
-  Future<void> sweep() async => swept++;
+  Future<void> sweep() async {
+    _maybeFail('sweep');
+    swept++;
+  }
 
   @override
   Future<void> purge(String accountKey) async {
