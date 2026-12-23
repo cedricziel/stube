@@ -743,7 +743,7 @@ final class _Session {
     while (true) {
       final conditions = await run.conditions();
       final all = run.policy.decide('photo', conditions, origin: origin);
-      if (await _sitOutNetwork(all)) continue;
+      if (_networkLost(all) && await _sitOutNetwork(all)) continue;
       return run.policy.decide(resource, conditions, origin: origin) ==
           BackupDecision.proceed;
     }
@@ -757,16 +757,27 @@ final class _Session {
   var _networkWaited = Duration.zero;
   Future<void>? _networkTick;
 
-  // True when [all], the decision that holds for every resource, was a lost network and a
-  // moment of it has been sat out, so the caller looks again.
-  Future<bool> _sitOutNetwork(BackupDecision all) async {
+  // Whether [all], the decision that holds for every resource, is a lost network. With the
+  // network there, the next loss has its full time again. Answered at once, so a run with a
+  // network takes no extra turn of the event loop for it.
+  bool _networkLost(BackupDecision all) {
     final lost =
         all == BackupDecision.offline ||
         all == BackupDecision.roaming ||
         all == BackupDecision.waitingForWifi;
-    if (!lost) _networkWaited = Duration.zero;
+    if (!lost) {
+      _networkWaited = Duration.zero;
+      if (_holding != null) {
+        _holding = null;
+        _emit();
+      }
+    }
+    return lost;
+  }
+
+  // True when a moment of the lost network [all] has been sat out, so the caller looks again.
+  Future<bool> _sitOutNetwork(BackupDecision all) async {
     final sits =
-        lost &&
         !_halted &&
         origin == RunOrigin.explicit &&
         _networkWaited < run.networkWait;
@@ -896,7 +907,7 @@ final class _Session {
       final all = run.policy.decide('photo', conditions, origin: origin);
       // With nothing left to send, a network that goes now costs nobody a wait.
       final left = !_producerDone || _queue.isNotEmpty || _active.isNotEmpty;
-      if (left && await _sitOutNetwork(all)) continue;
+      if (_networkLost(all) && left && await _sitOutNetwork(all)) continue;
       if (_halted) return;
       final everything = _reasonOf(all);
       if (everything != null) return _stopWith(everything);
