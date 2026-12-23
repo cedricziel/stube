@@ -41,6 +41,8 @@ class _ImportItemListState extends State<ImportItemList> {
   bool _failed = false;
   bool _reading = false;
   bool _again = false;
+  bool _busy = false;
+  bool _actionFailed = false;
 
   /// Counts the shares this state has shown: a read that answers for an earlier one is dropped.
   int _shown = 0;
@@ -67,6 +69,8 @@ class _ImportItemListState extends State<ImportItemList> {
     _failed = false;
     _reading = false;
     _again = false;
+    _busy = false;
+    _actionFailed = false;
     unawaited(_sub?.cancel());
     // Listen first, then read: a change between the two is never missed.
     _sub = widget.changes.listen((p) {
@@ -100,6 +104,63 @@ class _ImportItemListState extends State<ImportItemList> {
       }
     } while (_again && shown == _shown && mounted);
     if (shown == _shown) _reading = false;
+  }
+
+  // Runs one action of the source, one at a time; the error goes to the framework's reporter, never
+  // to the screen, which only says it did not work. The list is read again either way.
+  Future<void> _act(Future<Object?> Function() act) async {
+    if (_busy) return;
+    final shown = _shown;
+    setState(() {
+      _busy = true;
+      _actionFailed = false;
+    });
+    var ok = true;
+    try {
+      await act();
+    } on Object catch (error, stack) {
+      ok = false;
+      FlutterError.reportError(
+        FlutterErrorDetails(
+          exception: error,
+          stack: stack,
+          library: 'photos import item list',
+        ),
+      );
+    }
+    if (shown != _shown || !mounted) return;
+    setState(() {
+      _busy = false;
+      _actionFailed = !ok;
+    });
+    _ask();
+  }
+
+  Future<void> _discard(ImportItemLine line) async {
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Discard this file?'),
+        content: const Text(
+          'The copy Stube Photos kept is deleted. The original stays where it is.',
+        ),
+        actions: <Widget>[
+          TextButton(
+            style: touchTarget(),
+            onPressed: () => Navigator.of(dialog).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            style: touchTarget(),
+            onPressed: () => Navigator.of(dialog).pop(true),
+            child: const Text('Discard'),
+          ),
+        ],
+      ),
+    );
+    if (sure ?? false) {
+      await _act(() => widget.items.discardItem(widget.batchId, line.id));
+    }
   }
 
   @override
@@ -151,8 +212,35 @@ class _ImportItemListState extends State<ImportItemList> {
                   style: theme.textTheme.bodyMedium,
                 ),
               ),
+            if (_actionFailed)
+              Semantics(
+                liveRegion: true,
+                container: true,
+                child: const StubeMessageBlock.error(
+                  message: "Couldn't do that. Try again.",
+                ),
+              ),
+            if (lines != null && lines.where((l) => l.canRetry).length > 1)
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: TextButton(
+                  key: const ValueKey('import-items-retry-all'),
+                  style: touchTarget(),
+                  onPressed: _busy
+                      ? null
+                      : () => _act(() => widget.items.retryAll(widget.batchId)),
+                  child: const Text('Retry all'),
+                ),
+              ),
             for (final line in lines ?? const <ImportItemLine>[])
-              _Line(key: ValueKey('import-item-${line.id}'), line: line),
+              _Line(
+                key: ValueKey('import-item-${line.id}'),
+                line: line,
+                busy: _busy,
+                onRetry: () =>
+                    _act(() => widget.items.retryItem(widget.batchId, line.id)),
+                onDiscard: () => _discard(line),
+              ),
           ],
         ),
       ),
@@ -161,9 +249,18 @@ class _ImportItemListState extends State<ImportItemList> {
 }
 
 class _Line extends StatelessWidget {
-  const _Line({required this.line, super.key});
+  const _Line({
+    required this.line,
+    required this.busy,
+    required this.onRetry,
+    required this.onDiscard,
+    super.key,
+  });
 
   final ImportItemLine line;
+  final bool busy;
+  final VoidCallback onRetry;
+  final VoidCallback onDiscard;
 
   @override
   Widget build(BuildContext context) {
@@ -171,10 +268,45 @@ class _Line extends StatelessWidget {
     final detail = r.detail;
     return Semantics(
       container: true,
-      child: ListTile(
-        contentPadding: EdgeInsets.zero,
-        title: Text(line.label),
-        subtitle: Text(detail == null ? r.status : '${r.status} · $detail'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(line.label),
+            subtitle: Text(detail == null ? r.status : '${r.status} · $detail'),
+          ),
+          if (line.canRetry || line.canDiscard)
+            Wrap(
+              alignment: WrapAlignment.end,
+              children: <Widget>[
+                if (line.canRetry)
+                  Semantics(
+                    label: 'Retry ${line.label}',
+                    excludeSemantics: true,
+                    button: true,
+                    child: TextButton(
+                      key: ValueKey('import-item-retry-${line.id}'),
+                      style: touchTarget(),
+                      onPressed: busy ? null : onRetry,
+                      child: const Text('Retry'),
+                    ),
+                  ),
+                if (line.canDiscard)
+                  Semantics(
+                    label: 'Discard ${line.label}',
+                    excludeSemantics: true,
+                    button: true,
+                    child: TextButton(
+                      key: ValueKey('import-item-discard-${line.id}'),
+                      style: touchTarget(),
+                      onPressed: busy ? null : onDiscard,
+                      child: const Text('Discard'),
+                    ),
+                  ),
+              ],
+            ),
+        ],
       ),
     );
   }

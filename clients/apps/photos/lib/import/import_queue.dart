@@ -1071,6 +1071,35 @@ final class ImportQueue {
     return true;
   });
 
+  /// The person discards [itemId] of [batchId]: an item that is `held` or `failed`, has neither its
+  /// Files entry nor an asset and belongs to a batch that has not ended becomes `skipped` with the
+  /// reason `discarded` (settled and left out, so the share can end), its upload key, path and waits
+  /// forgotten. Nothing else of the batch is touched. Returns the row as it was, to delete its
+  /// staged copy, or null when nothing was discarded (another batch's item, not waiting for the
+  /// person, already linked, an ended batch).
+  Future<ImportItemRow?> discardItem(String batchId, String itemId) =>
+      _tx(() async {
+        final row = await _itemOrNull(itemId);
+        if (row == null || row.batchId != batchId) return null;
+        if (_ended(await batch(batchId))) return null;
+        if (!const ['held', 'failed'].contains(row.state) ||
+            row.fileId != null ||
+            row.assetId != null) {
+          return null;
+        }
+        await _update(
+          itemId,
+          const ImportItemsCompanion(
+            state: Value('skipped'),
+            reason: Value('discarded'),
+            uploadKey: Value(null),
+            uploadPath: Value(null),
+            nextAttemptAt: Value(null),
+          ),
+        );
+        return row;
+      });
+
   /// The items of [batchId], in the order they were added.
   Future<List<ImportItemRow>> items(String batchId) => _read(
     () =>

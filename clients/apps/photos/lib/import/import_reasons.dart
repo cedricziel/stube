@@ -136,6 +136,7 @@ abstract final class ImportReasons {
       'The video part of a photo has to be added first.',
       byItself: false,
     ),
+    'discarded': ImportReason('You discarded it.', byItself: false),
     'superseded': ImportReason(
       'A newer share took its place.',
       byItself: false,
@@ -167,6 +168,27 @@ abstract final class ImportReasons {
     ),
     'not_running': ImportReason('Not running right now.', byItself: false),
   };
+
+  // The reasons a retry can mend once the person has fixed what they name (signed in again, freed
+  // space, or the server may simply answer now). The others (a file that cannot be read or
+  // changed, an album or a folder to decide about) are discarded, or decided elsewhere.
+  static const _retryable = {
+    'access',
+    'sign_in_required',
+    'unconfirmed',
+    'name_conflict',
+    'blob_missing',
+    'transport_security',
+    'insufficient_storage',
+  };
+
+  /// Whether the person can retry a file that waits for them in [state] with [reason]: a failed
+  /// one, or a held one whose reason a retry can mend.
+  static bool canRetry(String state, String? reason) =>
+      state == 'failed' ||
+      (state == 'held' &&
+          reason != null &&
+          _retryable.contains(reason.split(':').first));
 
   /// The reason named [reason], or null when it is not one the app knows.
   static ImportReason? of(String? reason) {

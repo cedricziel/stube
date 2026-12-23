@@ -357,10 +357,23 @@ final class _Rows implements ImportRowSource, ImportItemSource {
       batchId,
       _engine?.itemBytes(batchId) ?? const {},
       ImportItemWords.whyNotRunning(current(batchId)),
+      _engine?.current(batchId)?.phase == ImportPhase.paused,
     );
     await _check(batchId);
     return lines;
   }
+
+  @override
+  Future<bool> retryItem(String batchId, String itemId) async =>
+      (await _admit(batchId)).retryItem(batchId, itemId);
+
+  @override
+  Future<int> retryAll(String batchId) async =>
+      (await _admit(batchId)).retryAll(batchId);
+
+  @override
+  Future<bool> discardItem(String batchId, String itemId) async =>
+      (await _admit(batchId)).discardItem(batchId, itemId);
 
   @override
   Future<void> cancel(String batchId) async {

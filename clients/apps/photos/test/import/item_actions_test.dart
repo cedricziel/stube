@@ -6,6 +6,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photos/import/foreground_import.dart';
+import 'package:photos/import/import_item_words.dart';
+import 'package:photos/import/import_progress_row.dart';
 import 'package:photos/import/import_queue.dart';
 
 import 'foreground_support.dart';
@@ -43,6 +45,44 @@ void main() {
   File stagedFile(ImportItemRow item) =>
       File('${h.rig.area.accountDirectory.path}/b1/${item.stagedName}');
 
+  test('the_lines_offer_what_works_for_each_file_of_a_paused_share', () async {
+    final items = await pausedWith({0: 'unreadable', 1: 'blob_missing'});
+    final source = ImportRowSource.of(h.engine) as ImportItemSource;
+    // A file that was on its way when the share stopped for the person.
+    await h.rig.queue.database.customStatement(
+      "UPDATE import_item SET state = 'uploading', file_id = NULL, asset_id = NULL "
+      "WHERE id = '${items[2].id}'",
+    );
+
+    final lines = {for (final l in await source.items('b1')) l.id: l};
+
+    final unreadable = lines[items[0].id]!;
+    expect([unreadable.canRetry, unreadable.canDiscard], [false, true]);
+    final lost = lines[items[1].id]!;
+    expect([lost.canRetry, lost.canDiscard], [true, true]);
+    final waiting = lines[items[2].id]!;
+    expect([waiting.canRetry, waiting.canDiscard], [false, false]);
+    expect(waiting.reading.status, 'Waiting');
+    expect(
+      waiting.reading.waits,
+      isFalse,
+      reason: 'the share does not go on by itself',
+    );
+  });
+
+  test('a_share_that_is_not_paused_offers_no_action', () async {
+    final items = await pausedWith({0: 'unreadable'});
+    await h.rig.queue.database.customStatement(
+      "UPDATE import_item SET state = 'cancelled' WHERE id = '${items[0].id}'",
+    );
+    final source = ImportRowSource.of(h.engine) as ImportItemSource;
+    await h.engine.cancel('b1');
+
+    final lines = await source.items('b1');
+
+    expect(lines.where((l) => l.canRetry || l.canDiscard), isEmpty);
+  });
+
   test('retry_moves_that_file_and_the_share_goes_on', () async {
     final items = await pausedWith({1: 'blob_missing'});
 
@@ -73,6 +113,22 @@ void main() {
       expect(items, hasLength(3));
     },
   );
+
+  test('a_file_that_cannot_be_read_again_is_discarded_not_retried', () async {
+    final items = await pausedWith({0: 'unreadable', 1: 'blob_missing'});
+
+    expect(await h.engine.retryItem('b1', items[0].id), isFalse);
+    expect(
+      await h.engine.retryAll('b1'),
+      1,
+      reason: 'only the one a retry can mend',
+    );
+    await h.engine.whenIdle();
+
+    final after = {for (final i in await h.rig.queue.items('b1')) i.id: i};
+    expect(after[items[0].id]!.state, 'held');
+    expect(after[items[1].id]!.state, 'done');
+  });
 
   test('discard_deletes_only_that_files_copy_and_counts_it_left_out', () async {
     final items = await pausedWith({0: 'unreadable', 1: 'unreadable'});

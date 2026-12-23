@@ -1250,6 +1250,52 @@ void main() {
       expect(spy.writes, 0);
     }, timeout: _limit);
 
+    testWidgets('discarding a file that waits for the person ends the share, '
+        'over the real queue and engine', (tester) async {
+      final h = (await tester.runAsync(() async {
+        final h = await boot();
+        configure(h, [40, 41]);
+        await h.intake.confirm(await h.stage());
+        final first = (await h.rig.queue.items('b1')).first;
+        await h.rig.queue.database.customStatement(
+          "UPDATE import_item SET state = 'held', reason = 'unreadable' "
+          "WHERE id = '${first.id}'",
+        );
+        await h.engine.resumePending();
+        await h.engine.whenIdle();
+        return h;
+      }))!;
+      final held = (await tester.runAsync(() => h.rig.queue.items('b1')))!
+          .where((i) => i.state == 'held')
+          .toList();
+      await show(tester, sourceOf(h));
+      await tester.tap(find.byKey(const ValueKey('import-files')));
+      await tester.pump();
+      await frames(tester);
+      final discard = find.byKey(
+        ValueKey('import-item-discard-${held.single.id}'),
+      );
+      expect(discard, findsOneWidget);
+
+      await tester.tap(discard);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('Discard'),
+        ),
+      );
+      await tester.pump();
+      await frames(tester, 12);
+
+      final after = (await tester.runAsync(() => h.rig.queue.items('b1')))!;
+      expect(after.map((i) => i.state), ['skipped', 'done']);
+      expect(after.first.reason, 'discarded');
+      expect(find.text('Left out · You discarded it.'), findsOneWidget);
+      expect(find.text('Done'), findsOneWidget);
+      expect(discard, findsNothing);
+    }, timeout: _limit);
+
     testWidgets('a batch this process runs keeps Resume and Cancel', (
       tester,
     ) async {

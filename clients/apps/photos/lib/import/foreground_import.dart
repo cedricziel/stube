@@ -9,12 +9,14 @@ import 'import_cancellation.dart';
 import 'import_linker.dart';
 import 'import_planner.dart';
 import 'import_queue.dart';
+import 'import_reasons.dart';
 import 'import_uploader.dart';
 import 'landing_folder.dart';
 import 'remote_access.dart';
 import 'server_pace.dart';
 import 'share_eligibility.dart';
 import 'share_intake.dart';
+import 'staged_files.dart';
 import 'staging_area.dart';
 
 /// Where a batch is in the foreground import.
@@ -736,6 +738,63 @@ final class ForegroundImport {
     ImportPhase.sending => true,
     ImportPhase.paused || ImportPhase.done || ImportPhase.cancelled => false,
   };
+
+  /// The person retries [itemId] of the paused share [batchId]: the item goes on from its own step
+  /// ([ImportQueue.retryPart]) and the share runs again. False when nothing was moved: no such
+  /// share here, a share that does not wait for the person, another share's item, an item that
+  /// does not wait for the person or is already linked.
+  Future<bool> retryItem(String batchId, String itemId) async {
+    final run = _askable(batchId);
+    if (run == null) return false;
+    final item = await queue.item(itemId);
+    if (item == null || item.batchId != batchId) return false;
+    if (!ImportReasons.canRetry(item.state, item.reason)) return false;
+    if (!await queue.retryPart(itemId)) return false;
+    await resume(batchId);
+    return true;
+  }
+
+  /// The person retries every file of the paused share [batchId] that waits for them: each goes on
+  /// from its own step and the share runs once. Returns how many were moved.
+  Future<int> retryAll(String batchId) async {
+    final run = _askable(batchId);
+    if (run == null) return 0;
+    var moved = 0;
+    for (final item in await queue.items(batchId)) {
+      if (ImportReasons.canRetry(item.state, item.reason) &&
+          await queue.retryPart(item.id)) {
+        moved++;
+      }
+    }
+    if (moved > 0) await resume(batchId);
+    return moved;
+  }
+
+  /// The person discards [itemId] of the paused share [batchId]: that file is left out
+  /// ([ImportQueue.discardItem]), its staged copy is deleted and nothing else of the share is
+  /// touched; the share runs again so it can end when this was the last open file. The original
+  /// the person shared stays where it is. False when nothing was discarded.
+  Future<bool> discardItem(String batchId, String itemId) async {
+    final run = _askable(batchId);
+    if (run == null) return false;
+    final row = await queue.discardItem(batchId, itemId);
+    if (row == null) return false;
+    try {
+      await StagedFiles(area).delete(row);
+    } on Object {
+      // The copy goes with the share's staging when it ends.
+    }
+    await _count(run);
+    await resume(batchId);
+    return true;
+  }
+
+  // The run of [batchId] when the person may act on its files: this session's, not over and paused.
+  _Run? _askable(String batchId) {
+    final run = _runs[batchId];
+    if (run == null || _signedOut || !_bound) return null;
+    return run.phase == ImportPhase.paused ? run : null;
+  }
 
   /// Runs a paused batch again: its waits are due or the person fixed what held it.
   Future<void> resume(String batchId) async {

@@ -14,9 +14,29 @@ final class ItemsSource extends ScriptedSource implements ImportItemSource {
   ItemsSource(super.reading);
 
   List<ImportItemLine> lines = [];
+  Object? actionFails;
+  Completer<void>? actionHold;
   int reads = 0;
   Object? readFails;
   Completer<void>? readHold;
+
+  Future<T> _act<T>(String call, T result) async {
+    calls.add(call);
+    await actionHold?.future;
+    if (actionFails != null) throw actionFails!;
+    return result;
+  }
+
+  @override
+  Future<bool> retryItem(String batchId, String itemId) =>
+      _act('retry:$itemId', true);
+
+  @override
+  Future<int> retryAll(String batchId) => _act('retryAll', 2);
+
+  @override
+  Future<bool> discardItem(String batchId, String itemId) =>
+      _act('discard:$itemId', true);
 
   @override
   Future<List<ImportItemLine>> items(String batchId) async {
@@ -33,7 +53,11 @@ ImportItemLine line(
   ImportItemReading reading, {
   String name = 'IMG_1.jpg',
   int total = 3,
+  bool canRetry = false,
+  bool canDiscard = false,
 }) => ImportItemLine(
+  canRetry: canRetry,
+  canDiscard: canDiscard,
   id: id,
   name: name,
   mediaType: 'image/jpeg',
@@ -201,5 +225,131 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.text('IMG_1.jpg'), findsNothing);
+  });
+
+  group('what the person can do with a file', () {
+    final retryAll = find.byKey(const ValueKey('import-items-retry-all'));
+    Finder retry(String id) => find.byKey(ValueKey('import-item-retry-$id'));
+    Finder discard(String id) =>
+        find.byKey(ValueKey('import-item-discard-$id'));
+
+    Future<ItemsSource> shown(
+      WidgetTester tester,
+      List<ImportItemLine> lines,
+    ) async {
+      final source = ItemsSource(
+        at(ImportPhase.paused, pausedFor: 'unconfirmed'),
+      )..lines = lines;
+      addTearDown(source.close);
+      await tester.pumpWidget(host(source));
+      await tester.tap(showFiles);
+      await tester.pumpAndSettle();
+      return source;
+    }
+
+    ImportItemLine open(String id, int n, {bool canRetry = true}) => line(
+      id,
+      n,
+      needs,
+      name: 'IMG_$n.jpg',
+      canRetry: canRetry,
+      canDiscard: true,
+    );
+
+    testWidgets('a_file_with_no_action_has_no_button', (tester) async {
+      await shown(tester, [line('i1', 1, added), line('i2', 2, uploading)]);
+      expect(find.text('Retry'), findsNothing);
+      expect(find.text('Discard'), findsNothing);
+      expect(retryAll, findsNothing);
+    });
+
+    testWidgets('retry_and_discard_only_where_they_work', (tester) async {
+      await shown(tester, [open('i1', 1), open('i2', 2, canRetry: false)]);
+      expect(retry('i1'), findsOneWidget);
+      expect(discard('i1'), findsOneWidget);
+      expect(retry('i2'), findsNothing);
+      expect(discard('i2'), findsOneWidget);
+    });
+
+    testWidgets('retry_all_is_offered_for_two_or_more', (tester) async {
+      await shown(tester, [open('i1', 1), open('i2', 2, canRetry: false)]);
+      expect(retryAll, findsNothing, reason: 'one file can be retried');
+      await shown(tester, [open('i1', 1), open('i2', 2)]);
+      expect(retryAll, findsOneWidget);
+    });
+
+    testWidgets('retry_reaches_the_source_once_however_often_it_is_tapped', (
+      tester,
+    ) async {
+      final source = await shown(tester, [open('i1', 1)]);
+      source.actionHold = Completer<void>();
+      await tester.tap(retry('i1'));
+      await tester.pump();
+      await tester.tap(retry('i1'), warnIfMissed: false);
+      await tester.pump();
+      source.actionHold!.complete();
+      await tester.pumpAndSettle();
+      expect(source.calls, ['retry:i1']);
+    });
+
+    testWidgets('retry_all_reaches_the_source_once', (tester) async {
+      final source = await shown(tester, [open('i1', 1), open('i2', 2)]);
+      await tester.tap(retryAll);
+      await tester.pumpAndSettle();
+      expect(source.calls, ['retryAll']);
+    });
+
+    testWidgets('discard_asks_first_and_cancel_does_nothing', (tester) async {
+      final source = await shown(tester, [open('i1', 1)]);
+      await tester.tap(discard('i1'));
+      await tester.pumpAndSettle();
+      expect(find.text('Discard this file?'), findsOneWidget);
+      expect(
+        find.text(
+          'The copy Stube Photos kept is deleted. The original stays where it is.',
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('Cancel'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(source.calls, isEmpty);
+      expect(find.text('Discard this file?'), findsNothing);
+    });
+
+    testWidgets('discard_after_the_question_reaches_the_source', (
+      tester,
+    ) async {
+      final source = await shown(tester, [open('i1', 1)]);
+      await tester.tap(discard('i1'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('Discard'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(source.calls, ['discard:i1']);
+    });
+
+    testWidgets('a_failed_action_says_so_and_can_be_tried_again', (
+      tester,
+    ) async {
+      final source = await shown(tester, [open('i1', 1)]);
+      source.actionFails = StateError('x');
+      await tester.tap(retry('i1'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNotNull);
+      expect(find.text("Couldn't do that. Try again."), findsOneWidget);
+      source.actionFails = null;
+      await tester.tap(retry('i1'));
+      await tester.pumpAndSettle();
+      expect(find.text("Couldn't do that. Try again."), findsNothing);
+    });
   });
 }
