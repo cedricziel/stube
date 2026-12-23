@@ -56,6 +56,8 @@ pub struct Api {
     db: Option<stube_db::Db>,
     /// The token issuer identity implements; redemption answers `not-ready` without it.
     issuer: Option<Arc<dyn stube_sdk::LinkTokenIssuer>>,
+    /// The outbox sharing changes are published to.
+    events: Option<Arc<dyn stube_sdk::events::Events>>,
 }
 
 impl std::fmt::Debug for Api {
@@ -74,6 +76,7 @@ impl Api {
             public_url: None,
             db: None,
             issuer: None,
+            events: None,
         }
     }
 
@@ -82,6 +85,18 @@ impl Api {
     pub fn with_objects(mut self, objects: Arc<dyn crate::shares::ShareObjects>) -> Self {
         self.objects = Some(objects);
         self
+    }
+
+    /// The routes with the outbox behind `dev.stube.core.share.*`.
+    #[must_use]
+    pub fn with_events(mut self, events: Arc<dyn stube_sdk::events::Events>) -> Self {
+        self.events = Some(events);
+        self
+    }
+
+    /// The outbox, once the server wired one.
+    pub(crate) const fn events(&self) -> Option<&Arc<dyn stube_sdk::events::Events>> {
+        self.events.as_ref()
     }
 
     /// The instance's public URL.
@@ -212,6 +227,13 @@ pub fn contribute(
         }
         for route in crate::links::routes(&handle) {
             contributions.add(route);
+        }
+        for type_ in [
+            crate::events::SHARE_CREATED,
+            crate::events::SHARE_UPDATED,
+            crate::events::SHARE_DELETED,
+        ] {
+            contributions.add(stube_sdk::EventType::new(type_));
         }
         Ok(())
     }

@@ -34,6 +34,7 @@ use stube_sdk::{
 use uuid::Uuid;
 
 use crate::engine::Engine;
+use crate::events;
 use crate::http::Api;
 use crate::write;
 
@@ -255,6 +256,21 @@ pub async fn create(
         created_by: created_by
             .map(|account| ObjectRef::new("core/account", account.uuid()).to_string()),
     };
+    if written.changed {
+        let type_ = if written.replaced {
+            events::SHARE_UPDATED
+        } else {
+            events::SHARE_CREATED
+        };
+        let share = events::Share {
+            object: object.to_string(),
+            subject: dto.subject.clone(),
+            audience: dto.audience,
+            role: dto.role.clone(),
+            expires_at: dto.expires_at.clone(),
+        };
+        events::publish(api.events(), &mut tx, type_, written.id, &share).await?;
+    }
     tx.commit().await?;
     Ok(dto)
 }
@@ -388,7 +404,7 @@ pub async fn revoke(
             .require()?;
     }
     let key = row.key();
-    write::write(
+    let removed = write::write(
         &mut tx,
         api.engine().schema(),
         principal,
@@ -396,6 +412,17 @@ pub async fn revoke(
         std::slice::from_ref(&key),
     )
     .await?;
+    // A revocation that another one beat to the row removed nothing.
+    if !removed.relations.is_empty() {
+        let share = events::Share {
+            object: object.to_string(),
+            audience: audience(&row),
+            subject: ObjectRef::new(row.subject_type, row.subject_id).to_string(),
+            role: row.relation,
+            expires_at: format_optional(row.expires_at)?,
+        };
+        events::publish(api.events(), &mut tx, events::SHARE_DELETED, tuple, &share).await?;
+    }
     tx.commit().await?;
     Ok(())
 }
@@ -511,11 +538,7 @@ fn share_item(
     let global = GlobalId::from_parts(module, ty, row.object_id).ok()?;
     let summary = summaries.get(&global)?;
     Some((|| {
-        let audience = match (row.subject_type.as_str(), row.subject_relation.as_deref()) {
-            ("core/household", Some("edit")) => Some(Audience::Members),
-            ("core/household", Some("view")) => Some(Audience::Everyone),
-            _ => None,
-        };
+        let audience = audience(&row);
         Ok(ShareItem {
             id: share_id(row.id),
             object: ObjectDto::from(summary.clone()),
@@ -529,6 +552,15 @@ fn share_item(
                 .map(|account| ObjectRef::new("core/account", account).to_string()),
         })
     })())
+}
+
+/// The household audience a share row names, if it names one.
+fn audience(row: &ShareRow) -> Option<Audience> {
+    match (row.subject_type.as_str(), row.subject_relation.as_deref()) {
+        ("core/household", Some("edit")) => Some(Audience::Members),
+        ("core/household", Some("view")) => Some(Audience::Everyone),
+        _ => None,
+    }
 }
 
 /// The summaries of the rows' objects, by global id.
@@ -985,7 +1017,7 @@ impl From<stube_sdk::ObjectSummary> for ObjectDto {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::BTreeSet;
     use std::sync::Arc;
 
@@ -1001,7 +1033,7 @@ mod tests {
     use crate::http::{Api, ApiHandle};
     use crate::test_support::{Fixture, context, test_schema};
 
-    fn folder() -> ObjectRef {
+    pub(crate) fn folder() -> ObjectRef {
         ObjectRef::new("files/folder", Uuid::now_v7())
     }
 
@@ -1009,18 +1041,18 @@ mod tests {
         GlobalId::try_from(object).unwrap()
     }
 
-    fn engine() -> Arc<Engine> {
+    pub(crate) fn engine() -> Arc<Engine> {
         Arc::new(Engine::new(Arc::new(test_schema())))
     }
 
     /// A resolver that knows the ids in `known`; everything else is missing or
     /// invisible, which the routes both answer 404.
-    struct Catalog {
+    pub(crate) struct Catalog {
         known: BTreeSet<GlobalId>,
     }
 
     impl Catalog {
-        fn knowing(objects: &[&ObjectRef]) -> Self {
+        pub(crate) fn knowing(objects: &[&ObjectRef]) -> Self {
             Self {
                 known: objects.iter().map(|object| global(object)).collect(),
             }
@@ -1052,13 +1084,13 @@ mod tests {
         }
     }
 
-    fn handle(engine: Arc<Engine>, catalog: Catalog) -> ApiHandle {
+    pub(crate) fn handle(engine: Arc<Engine>, catalog: Catalog) -> ApiHandle {
         let handle = ApiHandle::default();
         handle.set(Api::new(engine).with_objects(Arc::new(catalog)));
         handle
     }
 
-    fn request(object: &ObjectRef, subject: &str, role: &str) -> ShareRequest {
+    pub(crate) fn request(object: &ObjectRef, subject: &str, role: &str) -> ShareRequest {
         ShareRequest {
             object: object.to_string(),
             subject: subject.to_owned(),
@@ -1068,12 +1100,12 @@ mod tests {
         }
     }
 
-    fn account(principal: &Principal) -> String {
+    pub(crate) fn account(principal: &Principal) -> String {
         ObjectRef::new("core/account", principal.account_id().unwrap().uuid()).to_string()
     }
 
     /// Grants `member` the `relation` on `object` as `actor`.
-    async fn grant(
+    pub(crate) async fn grant(
         fx: &Fixture,
         household: HouseholdId,
         actor: &Principal,
@@ -1141,7 +1173,11 @@ mod tests {
     }
 
     /// The owner the create route needs `share` and `edit` from.
-    async fn owner(fx: &Fixture, household: HouseholdId, object: &ObjectRef) -> Principal {
+    pub(crate) async fn owner(
+        fx: &Fixture,
+        household: HouseholdId,
+        object: &ObjectRef,
+    ) -> Principal {
         let owner = fx.member(household, "owner").await;
         grant(fx, household, &owner, &owner, object, "owner").await;
         owner

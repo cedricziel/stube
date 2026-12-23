@@ -397,9 +397,11 @@ Once jobs-and-events lands (tasks group 13), the sharing service writes these ev
 
 | type                                                                      | subject                       | data                                             |
 | ------------------------------------------------------------------------- | ----------------------------- | ------------------------------------------------ |
-| `dev.stube.core.share.created` / `.updated` (role or expiry) / `.deleted` | `stube:core:share:<tuple id>` | `object`, `subject`, `role`, `expires_at`        |
+| `dev.stube.core.share.created` / `.updated` (role or expiry) / `.deleted` | `stube:core:share:<tuple id>` | `object`, `subject`, `audience`, `role`, `expires_at` |
 | `dev.stube.core.link.created` / `.deleted` (revoked)                      | `stube:core:link:<id>`        | `object`, `role`, `expires_at` (never the token) |
 | `dev.stube.core.group.created` / `.updated` / `.deleted`                  | `stube:core:group:<id>`       | `name`                                           |
+
+A share event's `audience` is `members` or `everyone` for a household share and null otherwise, because both audiences have the same `subject`. A `.deleted` event carries the share as it was. Removing an object deletes its share tuples without a share event; the object's own events tell consumers.
 
 Consumed (tasks group 14), each subscriber running in an `InstanceTx` (R40):
 
