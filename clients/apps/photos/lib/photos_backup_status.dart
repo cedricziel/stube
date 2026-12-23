@@ -32,6 +32,15 @@ enum PhotosBackupHold {
     shortMessage: 'Waiting for the server',
   ),
 
+  /// A run ended because the server kept asking it to wait. Nothing asks again by itself.
+  serverStillBusy(
+    'server-still-busy',
+    'The server is busy, so some items are not backed up yet. '
+        'Press “Back up now” to try again later.',
+    needsPerson: true,
+    shortMessage: 'The server is busy',
+  ),
+
   /// The item has not had its turn yet. Not a reason to worry; it is what "not backed up"
   /// means for most of a new library.
   queued('queued', 'Waiting for its turn', needsPerson: false),
@@ -400,6 +409,7 @@ final class PhotosBackupStatus {
     PhotosBackupProgress? progress,
     PhotosBackupHold? hold,
     int? waitingCount,
+    List<PhotosBackupWaitingItem>? waiting,
     bool lastRunError = false,
   }) => PhotosBackupStatus(
     phase: phase,
@@ -409,7 +419,7 @@ final class PhotosBackupStatus {
     retryNotBefore: phase == PhotosBackupPhase.paused ? retryNotBefore : null,
     waitingCount: waitingCount ?? this.waitingCount,
     failedCount: failedCount,
-    waiting: waiting,
+    waiting: waiting ?? this.waiting,
     failed: failed,
     serverProcessing: serverProcessing,
     retryingFailed: retryingFailed,
