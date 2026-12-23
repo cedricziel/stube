@@ -17,6 +17,7 @@ import 'package:photos/import/foreground_import.dart';
 import 'package:photos/import/import_composition.dart' show ImportSessionStamp;
 import 'package:photos/import/import_item_words.dart';
 import 'package:photos/import/import_library_check.dart';
+import 'package:photos/import/import_mobile_data.dart';
 import 'package:photos/import/import_progress_row.dart';
 import 'package:photos/import/import_queue.dart';
 import 'package:photos/import/import_queue_screen.dart';
@@ -341,6 +342,28 @@ void main() {
       expect(result.found, 1);
       await expectLater(
         (source.rows as ImportLibrarySource).checkLibrary('not-listed'),
+        throwsA(isA<ImportUnknownBatch>()),
+      );
+    }, timeout: _limit);
+
+    test('mobile data is offered for no share that is not waiting for Wi-Fi, '
+        'and a share that is not listed cannot be asked', () async {
+      final a = await boot();
+      await adopt(a, [40]);
+      final source = sourceOf(a);
+      final readOnly = sourceOf(a, engine: false);
+      final seen = listen(source);
+      await until(() => seen.lists.isNotEmpty);
+      final rows = source.rows as ImportMobileDataSource;
+
+      expect(rows.canUseMobileData('b1'), isFalse);
+      expect(
+        (readOnly.rows as ImportMobileDataSource).canUseMobileData('b1'),
+        isFalse,
+      );
+      expect(rows.canUseMobileData('not-listed'), isFalse);
+      await expectLater(
+        rows.useMobileData('not-listed'),
         throwsA(isA<ImportUnknownBatch>()),
       );
     }, timeout: _limit);

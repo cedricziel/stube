@@ -8,7 +8,7 @@ Gives every member a fast, scrubbable timeline of the photos and videos they can
 
 ### Requirement: The timeline contains the caller's library
 
-A principal's timeline SHALL contain the assets on which it holds `library` (from `view` on the source file), minus trashed assets, motion partners and the caller's archived and hidden assets; views `favourites`, `archive` and `hidden` SHALL select by the caller's state. Album-only access SHALL NOT put an asset in the timeline.
+A principal's timeline SHALL contain the assets on which it holds `library` (from `view` on the source file), minus trashed assets, motion partners and the caller's archived and hidden assets; views `favourites`, `archive` and `hidden` SHALL select by the caller's state. Album-only access SHALL NOT put an asset in the timeline. Identical content is listed once (change `photos-identical-once`).
 
 #### Scenario: Shared household folder
 
