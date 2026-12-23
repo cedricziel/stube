@@ -4,7 +4,8 @@
 //!
 //! The arithmetic is the gateway's: a key's theoretical arrival time moves one interval
 //! per accepted request, and a request is admitted while it would not arrive more than a
-//! burst ahead of now.
+//! burst ahead of now. A key whose arrival time has passed has a full bucket again, so
+//! forgetting it changes nothing; such keys are dropped once a minute.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -12,12 +13,23 @@ use std::time::{Duration, Instant};
 
 use crate::config::McpRateLimit;
 
+/// How often keys with a full bucket are dropped.
+const SWEEP_EVERY: Duration = Duration::from_secs(60);
+
+#[derive(Debug)]
+struct Buckets {
+    /// Each key's theoretical arrival time.
+    tats: HashMap<String, Instant>,
+    /// When full buckets were last dropped.
+    swept: Instant,
+}
+
 /// One keyed GCRA limit.
 #[derive(Debug)]
 pub struct KeyedLimit {
     interval: Duration,
     tolerance: Duration,
-    buckets: Mutex<HashMap<String, Instant>>,
+    buckets: Mutex<Buckets>,
 }
 
 impl KeyedLimit {
@@ -32,7 +44,10 @@ impl KeyedLimit {
             // A burst of `b` admits `b` requests at once: the first is free, and each
             // further one moves the arrival time by one interval.
             tolerance: interval * burst.saturating_sub(1),
-            buckets: Mutex::new(HashMap::new()),
+            buckets: Mutex::new(Buckets {
+                tats: HashMap::new(),
+                swept: Instant::now(),
+            }),
         }
     }
 
@@ -42,12 +57,23 @@ impl KeyedLimit {
             .buckets
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let tat = buckets.get(key).copied().unwrap_or(now);
+        if now.saturating_duration_since(buckets.swept) >= SWEEP_EVERY {
+            buckets.tats.retain(|_, tat| *tat > now);
+            buckets.swept = now;
+        }
+        let tat = buckets.tats.get(key).copied().unwrap_or(now);
         if tat.saturating_duration_since(now) > self.tolerance {
             return false;
         }
-        buckets.insert(key.to_owned(), tat.max(now) + self.interval);
+        buckets
+            .tats
+            .insert(key.to_owned(), tat.max(now) + self.interval);
         true
+    }
+
+    #[cfg(test)]
+    fn held(&self) -> Vec<String> {
+        self.buckets.lock().unwrap().tats.keys().cloned().collect()
     }
 
     /// [`KeyedLimit::acquire_at`] at the current instant.
@@ -109,6 +135,27 @@ mod tests {
         }
 
         assert!(limit.acquire_at("home/bob", now));
+    }
+
+    #[test]
+    fn clients_that_owe_nothing_are_forgotten_after_a_minute() {
+        let limit = KeyedLimit::new(1, 2);
+        let now = Instant::now();
+        for client in 0..100 {
+            assert!(limit.acquire_at(&client.to_string(), now));
+        }
+        assert!(limit.acquire_at("busy", now));
+        assert!(limit.acquire_at("busy", now));
+
+        let later = now + Duration::from_secs(60);
+        assert!(limit.acquire_at("new", later));
+
+        let mut held = limit.held();
+        held.sort_unstable();
+        assert_eq!(held, ["busy", "new"]);
+        // Its second request still counts.
+        assert!(limit.acquire_at("busy", later));
+        assert!(!limit.acquire_at("busy", later));
     }
 
     #[test]
