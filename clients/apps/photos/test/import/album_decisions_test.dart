@@ -9,6 +9,8 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photos/import/album_guard.dart';
 import 'package:photos/import/foreground_import.dart';
+import 'package:photos/import/import_album_decision.dart';
+import 'package:photos/import/import_progress_row.dart';
 import 'package:photos/import/import_queue.dart';
 import 'package:photos/import/share_eligibility.dart';
 
@@ -67,6 +69,56 @@ void main() {
   Future<ImportItemRow> item() async => (await a.rig.queue.items('b1')).single;
 
   Future<void> idle() => a.engine.whenIdle();
+
+  group('what the row reads', () {
+    test('the_hold_says_whether_the_audience_is_what_waits', () async {
+      await held();
+      final source = ImportRowSource.of(a.engine) as ImportAlbumSource;
+
+      final hold = await source.albumHold('b1');
+
+      expect(hold?.albumId, 'album-1');
+      expect(hold?.audience, isTrue);
+      final offer = await source.ownAlbums();
+      expect(offer?.albums.map((l) => l.id), ['album-1']);
+    });
+
+    test('a_missing_album_is_a_hold_without_add_anyway', () async {
+      await held(ack: true, world: (l) => l.clear());
+      final source = ImportRowSource.of(a.engine) as ImportAlbumSource;
+
+      final hold = await source.albumHold('b1');
+
+      expect(hold?.audience, isFalse);
+    });
+
+    test('a_restart_finds_the_held_share_with_its_album_decisions', () async {
+      await held();
+      await a.crash();
+      final b = await Harness.open(
+        executor: NativeDatabase(file),
+        restartOf: a,
+        albumStep: true,
+        watchEvery: const Duration(hours: 1),
+      );
+      addTearDown(b.rig.dispose);
+      await b.engine.resumePending();
+      await b.engine.whenIdle();
+      final source = ImportRowSource.of(b.engine) as ImportAlbumSource;
+
+      expect((await source.albumHold('b1'))?.audience, isTrue);
+      expect(await b.engine.skipAlbum('b1'), isTrue);
+      await b.engine.whenIdle();
+      expect((await b.rig.queue.items('b1')).single.state, 'done');
+    });
+
+    test('a_share_that_is_not_held_at_the_album_has_no_hold', () async {
+      await held(ack: true);
+      final source = ImportRowSource.of(a.engine) as ImportAlbumSource;
+
+      expect(await source.albumHold('b1'), isNull, reason: 'it is done');
+    });
+  });
 
   group('add anyway', () {
     test(

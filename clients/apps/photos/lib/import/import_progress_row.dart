@@ -4,7 +4,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import '../when_words.dart';
+import 'album_guard.dart' show AlbumListing;
+import 'destination_rules.dart' show DestinationOffer;
 import 'foreground_import.dart';
+import 'import_album_decision.dart';
 import 'import_item_list.dart';
 import 'import_item_words.dart';
 import 'import_reasons.dart';
@@ -45,7 +48,8 @@ abstract interface class ImportRowSource {
   Future<void> retryCleanup(String batchId);
 }
 
-final class _EngineSource implements ImportRowSource, ImportItemSource {
+final class _EngineSource
+    implements ImportRowSource, ImportItemSource, ImportAlbumSource {
   _EngineSource(this._engine);
 
   final ForegroundImport _engine;
@@ -84,6 +88,18 @@ final class _EngineSource implements ImportRowSource, ImportItemSource {
   @override
   Future<bool> discardItem(String batchId, String itemId) =>
       _engine.discardItem(batchId, itemId);
+  @override
+  Future<AlbumHold?> albumHold(String batchId) => _engine.albumHold(batchId);
+  @override
+  Future<DestinationOffer?> ownAlbums() => _engine.ownAlbums();
+  @override
+  Future<bool> addAnyway(String batchId, AlbumListing shown) =>
+      _engine.addAnyway(batchId, shown);
+  @override
+  Future<bool> chooseAlbum(String batchId, AlbumListing album) =>
+      _engine.chooseAlbum(batchId, album);
+  @override
+  Future<bool> skipAlbum(String batchId) => _engine.skipAlbum(batchId);
 
   // One engine is one source: a parent that rebuilds with a new wrapper of the
   // same engine does not reset a row that is in the middle of a cancel.
@@ -150,6 +166,9 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
   bool _busy = false;
   bool _showFiles = false;
 
+  /// What may be decided at the album step, for a paused share whose source can decide it.
+  AlbumHold? _hold;
+
   /// Counts the batches this state has shown: an answer to a call made for an
   /// earlier one is dropped, so nothing of it (an error, a busy flag) is kept.
   int _shown = 0;
@@ -171,6 +190,7 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
   void _attach() {
     _shown++;
     _busy = _cancelling = _cancelFailed = _showFiles = false;
+    _hold = null;
     unawaited(_sub?.cancel());
     final batch = widget.batchId;
     // Listen first, then read: a change between the two is never missed.
@@ -181,8 +201,10 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
         if (!_same(_reading, p)) _cancelFailed = false;
         _reading = p;
       });
+      _readHold();
     });
     _reading = widget.source.current(batch);
+    _readHold();
   }
 
   static bool _same(ImportProgress? a, ImportProgress b) =>
@@ -224,7 +246,48 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
   }
 
   void _act(Future<void> Function() act) {
-    if (!_busy) unawaited(_run(act));
+    if (!_busy) unawaited(_run(act).then((_) => _readHold()));
+  }
+
+  // The album decisions of a paused share, read again whenever the share moved or the person
+  // acted; a share that is not paused, or a source that cannot decide, has none.
+  void _readHold() {
+    final ImportAlbumSource? source = switch (widget.source) {
+      final ImportAlbumSource decides => decides,
+      _ => null,
+    };
+    if (source == null) return;
+    final shown = _shown;
+    if (_reading?.phase != ImportPhase.paused) {
+      if (_hold != null && mounted) setState(() => _hold = null);
+      return;
+    }
+    unawaited(() async {
+      AlbumHold? hold;
+      try {
+        hold = await source.albumHold(widget.batchId);
+      } on Object {
+        hold = null;
+      }
+      if (!mounted ||
+          shown != _shown ||
+          _reading?.phase != ImportPhase.paused) {
+        return;
+      }
+      setState(() => _hold = hold);
+    }());
+  }
+
+  void _decideAlbum(
+    Future<void> Function(ImportAlbumSource source, AlbumHold hold) decide,
+  ) {
+    final ImportAlbumSource? source = switch (widget.source) {
+      final ImportAlbumSource decides => decides,
+      _ => null,
+    };
+    final hold = _hold;
+    if (source == null || hold == null) return;
+    _act(() => decide(source, hold));
   }
 
   void _cancel() {
@@ -321,6 +384,55 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
                         ),
                   child: const Text('Remove temporary copies'),
                 ),
+              if (_hold case final hold?) ...[
+                if (hold.audience)
+                  TextButton(
+                    key: const ValueKey('import-album-add-anyway'),
+                    style: touchTarget(),
+                    onPressed: _busy
+                        ? null
+                        : () => _decideAlbum((source, hold) async {
+                            final shown = await askAddAnyway(
+                              context,
+                              source,
+                              hold,
+                            );
+                            if (shown != null) {
+                              await source.addAnyway(widget.batchId, shown);
+                            }
+                          }),
+                    child: const Text('Add anyway'),
+                  ),
+                TextButton(
+                  key: const ValueKey('import-album-choose'),
+                  style: touchTarget(),
+                  onPressed: _busy
+                      ? null
+                      : () => _decideAlbum((source, hold) async {
+                          final album = await askAnotherAlbum(
+                            context,
+                            source,
+                            hold,
+                          );
+                          if (album != null) {
+                            await source.chooseAlbum(widget.batchId, album);
+                          }
+                        }),
+                  child: const Text('Choose another album'),
+                ),
+                TextButton(
+                  key: const ValueKey('import-album-skip'),
+                  style: touchTarget(),
+                  onPressed: _busy
+                      ? null
+                      : () => _decideAlbum((source, hold) async {
+                          if (await askSkipAlbum(context)) {
+                            await source.skipAlbum(widget.batchId);
+                          }
+                        }),
+                  child: const Text('Skip the album'),
+                ),
+              ],
               if (p.phase == ImportPhase.paused &&
                   widget.source.canResume(widget.batchId))
                 TextButton(
