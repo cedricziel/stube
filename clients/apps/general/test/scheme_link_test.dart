@@ -115,9 +115,10 @@ void main() {
         ),
       ),
     );
-    await settle(
+    await settleOrFail(
       tester,
       done: () => find.byType(NavigationBar).evaluate().isNotEmpty,
+      what: 'the signed-in shell',
     );
   }
 
@@ -449,7 +450,11 @@ void main() {
     final gate = server.holdNextResolve = Completer<void>();
 
     links.offer(folderLink);
-    await settle(tester, done: () => server.resolves.isNotEmpty);
+    await settleOrFail(
+      tester,
+      done: () => server.resolves.isNotEmpty,
+      what: 'the link to be resolved',
+    );
     links.offer(folderLink);
     await tester.pump();
     gate.complete();
@@ -466,9 +471,17 @@ void main() {
     final gate = server.holdNextResolve = Completer<void>();
 
     links.offer(folderLink);
-    await settle(tester, done: () => server.resolves.isNotEmpty);
+    await settleOrFail(
+      tester,
+      done: () => server.resolves.isNotEmpty,
+      what: 'the link to be resolved',
+    );
     links.offer(fileLink);
-    await settle(tester, done: () => server.resolves.length == 2);
+    await settleOrFail(
+      tester,
+      done: () => server.resolves.length == 2,
+      what: 'the link to be resolved',
+    );
     await idle(tester);
     gate.complete();
     await settle(tester);
@@ -487,7 +500,11 @@ void main() {
     final gate = server.holdNextResolve = Completer<void>();
 
     links.offer(folderLink);
-    await settle(tester, done: () => server.resolves.isNotEmpty);
+    await settleOrFail(
+      tester,
+      done: () => server.resolves.isNotEmpty,
+      what: 'the link to be resolved',
+    );
     await switchToCabin(tester);
     gate.complete();
     await settle(tester);
@@ -519,7 +536,11 @@ void main() {
     final gate = server.holdNextResolve = Completer<void>();
 
     links.offer(folderLink);
-    await settle(tester, done: () => server.resolves.isNotEmpty);
+    await settleOrFail(
+      tester,
+      done: () => server.resolves.isNotEmpty,
+      what: 'the link to be resolved',
+    );
     await tester.tap(inBar('Settings'));
     await settle(
       tester,
@@ -543,7 +564,11 @@ void main() {
     final gate = server.holdNextResolve = Completer<void>();
 
     links.offer(folderLink);
-    await settle(tester, done: () => server.resolves.isNotEmpty);
+    await settleOrFail(
+      tester,
+      done: () => server.resolves.isNotEmpty,
+      what: 'the link to be resolved',
+    );
     await tester.pumpWidget(const SizedBox.shrink());
     gate.complete();
     await settle(tester);
@@ -882,7 +907,11 @@ void main() {
       final gate = server.holdNextResolve = Completer<void>();
 
       links.offer(folderUrl);
-      await settle(tester, done: () => server.resolves.isNotEmpty);
+      await settleOrFail(
+        tester,
+        done: () => server.resolves.isNotEmpty,
+        what: 'the link to be resolved',
+      );
       await switchToCabin(tester);
       gate.complete();
       await settle(tester);
@@ -902,7 +931,11 @@ void main() {
       final gate = server.holdNextResolve = Completer<void>();
 
       links.offer(folderUrl);
-      await settle(tester, done: () => server.resolves.isNotEmpty);
+      await settleOrFail(
+        tester,
+        done: () => server.resolves.isNotEmpty,
+        what: 'the link to be resolved',
+      );
       await tester.tap(inBar('Settings'));
       await settle(
         tester,

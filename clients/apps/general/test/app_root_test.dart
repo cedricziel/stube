@@ -20,8 +20,12 @@ void main() {
 
   tearDown(() => phone.dispose());
 
+  /// Starts the app and waits for [waitFor] (named [what]), what the test asserts on next, and
+  /// fails loudly if it never comes, so a slow machine cannot reach the assertion early.
   Future<void> launch(
     WidgetTester tester, {
+    required Finder waitFor,
+    required String what,
     Future<AppStorage> Function()? openStorage,
   }) async {
     await tester.pumpWidget(
@@ -36,7 +40,11 @@ void main() {
         themeMode: ThemeMode.light,
       ),
     );
-    await settle(tester);
+    await settleOrFail(
+      tester,
+      done: () => waitFor.evaluate().isNotEmpty,
+      what: what,
+    );
   }
 
   /// An iPhone whose Runner counts the backup-exclusion checks and answers [answer].
@@ -56,7 +64,11 @@ void main() {
   }
 
   testWidgets('app_switcher_names_stube_hub', (tester) async {
-    await launch(tester);
+    await launch(
+      tester,
+      waitFor: find.text('Find your Stube'),
+      what: 'the connect page',
+    );
     expect(
       tester.widget<MaterialApp>(find.byType(MaterialApp)).title,
       'Stube Hub',
@@ -67,7 +79,11 @@ void main() {
     platform(TargetPlatform.android);
     await real(tester, phone.seed);
 
-    await launch(tester);
+    await launch(
+      tester,
+      waitFor: find.text('Signed in as Alex'),
+      what: 'the signed-in page',
+    );
 
     expect(find.text('Signed in as Alex'), findsOneWidget);
     expect(find.text('Home'), findsOneWidget);
@@ -80,7 +96,11 @@ void main() {
   ) async {
     runner(() => false);
 
-    await launch(tester);
+    await launch(
+      tester,
+      waitFor: find.text('Try again'),
+      what: 'the retry page',
+    );
 
     expect(find.textContaining("can't keep your sign-in"), findsOneWidget);
     expect(find.text('Try again'), findsOneWidget);
@@ -92,12 +112,20 @@ void main() {
   testWidgets('retry_checks_the_folder_again', (tester) async {
     var allowed = false;
     final checks = runner(() => allowed);
-    await launch(tester);
+    await launch(
+      tester,
+      waitFor: find.text('Try again'),
+      what: 'the retry page',
+    );
     expect(checks(), 1);
 
     allowed = true;
     await tester.tap(find.text('Try again'));
-    await settle(tester);
+    await settleOrFail(
+      tester,
+      done: () => find.text('Find your Stube').evaluate().isNotEmpty,
+      what: 'the connect page',
+    );
 
     expect(checks(), 2, reason: 'one check per attempt');
     expect(find.text('Find your Stube'), findsOneWidget);
@@ -111,7 +139,11 @@ void main() {
     final before = phone.files();
     phone.secrets.failReads = true;
 
-    await launch(tester);
+    await launch(
+      tester,
+      waitFor: find.textContaining("can't be used right now"),
+      what: 'the unavailable-account page',
+    );
 
     expect(find.textContaining("can't be used right now"), findsOneWidget);
     expect(phone.files(), before, reason: 'no record or folder was touched');
@@ -119,7 +151,11 @@ void main() {
 
     phone.secrets.failReads = false;
     await tester.tap(find.text('Try again'));
-    await settle(tester);
+    await settleOrFail(
+      tester,
+      done: () => find.text('Signed in as Alex').evaluate().isNotEmpty,
+      what: 'the signed-in page',
+    );
     expect(find.text('Signed in as Alex'), findsOneWidget);
   });
 
@@ -129,7 +165,11 @@ void main() {
     phone.secrets.values.clear();
     final before = phone.files();
 
-    await launch(tester);
+    await launch(
+      tester,
+      waitFor: find.text('Sign in to https://home.example.org'),
+      what: 'the sign-in page',
+    );
 
     expect(find.text('Sign in to https://home.example.org'), findsOneWidget);
     expect(find.text('Sign in again to continue.'), findsOneWidget);
@@ -140,7 +180,11 @@ void main() {
   testWidgets('no_saved_server_shows_the_connect_page', (tester) async {
     platform(TargetPlatform.android);
 
-    await launch(tester);
+    await launch(
+      tester,
+      waitFor: find.text('Find your Stube'),
+      what: 'the connect page',
+    );
 
     expect(find.text('Find your Stube'), findsOneWidget);
     expect(find.byType(TextField), findsOneWidget);
@@ -155,7 +199,11 @@ void main() {
     tester.platformDispatcher.defaultRouteNameTestValue = route;
     addTearDown(tester.platformDispatcher.clearDefaultRouteNameTestValue);
 
-    await launch(tester);
+    await launch(
+      tester,
+      waitFor: find.text('Find your Stube'),
+      what: 'the connect page',
+    );
 
     expect(tester.takeException(), isNull);
     expect(find.byType(MaterialApp), findsOneWidget);

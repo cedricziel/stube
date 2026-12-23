@@ -377,7 +377,12 @@ void main() {
     ) async {
       platform(TargetPlatform.android);
       final source = _FakeSharedText();
-      await launch(tester, source);
+      await launch(
+        tester,
+        source,
+        waitFor: find.text('Find your Stube'),
+        what: 'the connect page',
+      );
       expect(find.text('Find your Stube'), findsOneWidget);
 
       source.deliver(_wrapped);
@@ -386,14 +391,16 @@ void main() {
       await tester.enterText(find.byType(TextField), 'home.example.org');
       await tester.pump();
       await tester.tap(find.widgetWithText(FilledButton, 'Connect'));
-      await settle(
+      await settleOrFail(
         tester,
         done: () => find.text('Sign in').evaluate().isNotEmpty,
+        what: 'the sign-in page',
       );
       await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
-      await settle(
+      await settleOrFail(
         tester,
         done: () => find.byType(NavigationBar).evaluate().isNotEmpty,
+        what: 'the signed-in shell',
       );
 
       expect(find.byType(NavigationBar), findsOneWidget);

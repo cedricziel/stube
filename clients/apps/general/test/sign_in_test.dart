@@ -37,14 +37,19 @@ void main() {
         themeMode: ThemeMode.light,
       ),
     );
-    await settle(tester);
+    await settleOrFail(
+      tester,
+      done: () => find.byType(TextField).evaluate().isNotEmpty,
+      what: 'the connect page',
+    );
     expect(find.text('Saved servers'), findsNothing);
     await tester.enterText(find.byType(TextField), 'home.example.org');
     await tester.pump();
     await tester.tap(find.widgetWithText(FilledButton, 'Connect'));
-    await settle(
+    await settleOrFail(
       tester,
       done: () => find.text('Sign in').evaluate().isNotEmpty,
+      what: 'the sign-in page',
     );
   }
 
@@ -60,9 +65,10 @@ void main() {
       await tester.enterText(find.byType(TextField), host);
       await tester.pump();
       await tester.tap(find.text('Connect'));
-      await settle(
+      await settleOrFail(
         tester,
         done: () => find.text('Sign in').evaluate().isNotEmpty,
+        what: 'the sign-in page',
       );
     }
     await changeAddress(tester);
@@ -146,9 +152,10 @@ void main() {
     await tester.enterText(find.byType(TextField), 'work.example.org');
     await tester.pump();
     await tester.tap(find.text('Connect'));
-    await settle(
+    await settleOrFail(
       tester,
       done: () => find.text('Sign in').evaluate().isNotEmpty,
+      what: 'the sign-in page',
     );
     await changeAddress(tester);
     final requests = server.paths.length;
