@@ -12,10 +12,13 @@ import 'package:stube_ui/stube_ui.dart';
 import 'account_labels.dart';
 import 'account_selection.dart';
 import 'app_storage.dart';
+import 'backup/account_scope.dart' show AccountScope;
 import 'backup/backup_enrollment.dart';
 import 'backup/device_conditions.dart' show deviceConditionsFrom;
 import 'backup/ledger_file.dart' show openExistingBackupLedger;
 import 'backup/staging_space.dart' show freeBytesOf;
+import 'import/album_guard.dart' show AlbumListing;
+import 'import/albums_adapter.dart' show SdkAlbums;
 import 'import/foreground_import.dart' show ForegroundImport;
 import 'import/import_binding.dart';
 import 'import/import_composition.dart'
@@ -33,6 +36,8 @@ import 'import/imports_offer.dart';
 import 'import/share_flow.dart';
 import 'import/share_import_setup.dart';
 import 'import/share_sheet.dart' show ShareAccount, ShareIdentity;
+import 'import/share_snapshot_feed.dart' show SnapshotAccountInput;
+import 'import/share_snapshot_setup.dart';
 import 'photos_backup_composition.dart';
 import 'photos_backup_onboarding.dart';
 import 'photos_backup_page.dart';
@@ -304,6 +309,7 @@ class AppRoot extends StatefulWidget {
     this.bindingRetryEvery = const Duration(seconds: 20),
     this.bindingRetryLongest = const Duration(minutes: 5),
     this.shareImport,
+    this.shareSnapshot,
     this.backupOnboarding,
     super.key,
   });
@@ -400,6 +406,9 @@ class AppRoot extends StatefulWidget {
   /// answers it needs. None in production: nothing is constructed or listened to and the app is
   /// no share target. Arming it is its own reviewed change.
   final ShareImportSetup? shareImport;
+
+  /// Arms the App Group snapshot the iPhone Share extension reads; none means the app writes none.
+  final ShareSnapshotSetup? shareSnapshot;
 
   /// What the backup onboarding flow calls (mobile-apps 17.1); none in production yet, so no
   /// signed-in person is offered it. When set, a signed-in account that has not finished or
@@ -614,6 +623,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       }
       _reevaluateShareImport(poll: false);
       _reevaluateImports();
+      // The token carries the household a cold start did not know.
+      _publishShareSnapshot();
       if (failure == null) {
         _bindingFailures = 0;
         // The server answers again after a failure: a Library that shows its saved copy or its
@@ -1169,6 +1180,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       _bindingFailures = 0;
       _reevaluateImports();
       _reevaluateShareImport(poll: true);
+      _publishShareSnapshot();
       _lookAgainAtOwedImport();
       unawaited(_foregroundReturn());
     }
@@ -1653,6 +1665,10 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   void _show(int turn, _Page page) {
     if (mounted && turn == _choice) {
       setState(() => _page = page);
+      // The accounts are known again once a restore ended in one of these.
+      if (page is _SignedIn || page is _Connect || page is _SignIn) {
+        _publishShareSnapshot();
+      }
       if (page is _SignedIn) _hideSignInNotice();
       // The sign-in or server screen: a share that is held is told to the person.
       if (page is _Connect || page is _SignIn) {
@@ -2422,6 +2438,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         if (account.accountKey != session.record.accountKey) account,
     ];
     setState(() => _page = _signedIn(session));
+    _publishShareSnapshot();
     _hideSignInNotice();
     final store = _services!.selection;
     var saved = true;
@@ -3269,6 +3286,84 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   Future<void> _authenticationFailure(AccountSession session) =>
       _signOut(session, authenticationFailure: true);
 
+  // ---- The iPhone Share extension's snapshot (photos-share-import 5.2), armed only by
+  // `widget.shareSnapshot`.
+
+  /// Tells the snapshot who is signed in and who is in front, now. Asked at every point that moves
+  /// that (a restore, a sign-in, a switch, the token that brings a household, the return to the
+  /// front); the feed leaves an unchanged file alone and lists the albums at most every ten
+  /// minutes. It never waits for the server and never fails the app.
+  void _publishShareSnapshot() {
+    final setup = widget.shareSnapshot;
+    if (setup == null || !mounted || _services == null) return;
+    final page = _page;
+    final active = page is _SignedIn ? page.session : null;
+    final sessions = [
+      ..._restoredSessions,
+      if (active != null &&
+          !_restoredSessions.any(
+            (s) => s.record.accountKey == active.record.accountKey,
+          ))
+        active,
+    ];
+    unawaited(
+      setup.feed.refresh(
+        accounts: [for (final session in sessions) _snapshotInputOf(session)],
+        active: active == null ? null : _snapshotScopeOf(active),
+        photosModuleOn: active?.server.info.hasModule('photos') ?? true,
+        albums: active == null ? null : () => _snapshotAlbumsOf(active, setup),
+      ),
+    );
+  }
+
+  AccountScope _snapshotScopeOf(AccountSession session) =>
+      backupScopeFor(session.record.server, session.record.accountId);
+
+  /// The household of the live token, else the one the record last knew; none once the server
+  /// ended the session. The sign-in id is the record's own, so a token refresh or a restart keeps
+  /// it and only a new sign-in has another (never derived from a token).
+  SnapshotAccountInput _snapshotInputOf(AccountSession session) {
+    final record = session.record;
+    final revoked = session.tokens.serverConfirmedRevocation;
+    return SnapshotAccountInput(
+      scope: _snapshotScopeOf(session),
+      origin: canonicalOrigin(record.server).toString(),
+      household: revoked ? null : session.tokens.household ?? record.household,
+      signInId: record.signInId,
+      name: record.name,
+      email: record.email,
+    );
+  }
+
+  Future<List<AlbumListing>> _snapshotAlbumsOf(
+    AccountSession session,
+    ShareSnapshotSetup setup,
+  ) {
+    bool isCurrent() => _isActiveSession(session);
+    final custom = setup.listAlbums;
+    if (custom != null) return custom(session, isCurrent);
+    return SdkAlbums.forSession(
+      session,
+      httpClient: widget.httpClient,
+      isCurrent: isCurrent,
+      // The Library's own reads end an account that lost its sign-in; a list made for the
+      // snapshot only gives up.
+      onAuthenticationFailure: (_) async {},
+    ).list();
+  }
+
+  /// A sign-out takes the account out of the snapshot, with its albums, before anything else
+  /// writes it. The account is also out of the list the next write is made from.
+  void _forgetShareSnapshot(AccountSession session) {
+    final setup = widget.shareSnapshot;
+    if (setup == null) return;
+    _restoredSessions = [
+      for (final s in _restoredSessions)
+        if (s.record.accountKey != session.record.accountKey) s,
+    ];
+    unawaited(setup.feed.forget(_snapshotScopeOf(session)));
+  }
+
   Future<void> _signOut(
     AccountSession session, {
     bool authenticationFailure = false,
@@ -3453,7 +3548,10 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       _signOutRuns.finish(run);
       _setSaving(false);
     }
-    if (recoveryStatus != null) _unbindDiscovery(session);
+    if (recoveryStatus != null) {
+      _unbindDiscovery(session);
+      _forgetShareSnapshot(session);
+    }
     if (recoveryNotice != null && mounted && _isCurrent(turn)) {
       await _start(signOutNotice: recoveryNotice);
     }
