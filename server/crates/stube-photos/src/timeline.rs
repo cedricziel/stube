@@ -181,6 +181,10 @@ async fn bucket_list_for_ids(
 /// `pairing::eligible` need, so a pair that passes them withholds its clip; the identifier
 /// and stem rules are left to the planner. A stale pair, left by a clip that moved while
 /// no trigger ran, does not hide the clip.
+///
+/// The folders are compared with `IS NOT DISTINCT FROM`, which no index serves, so the planner
+/// finds the still by its id and never walks a folder once per clip. Both columns are
+/// `NOT NULL`, so it means `=`.
 macro_rules! pair_holds {
     ($clip:literal, $still:literal) => {
         concat!(
@@ -199,7 +203,7 @@ macro_rules! pair_holds {
             $still,
             ".space_id AND ",
             $clip,
-            ".folder_path = ",
+            ".folder_path IS NOT DISTINCT FROM ",
             $still,
             ".folder_path"
         )
@@ -211,13 +215,16 @@ pub(crate) use pair_holds;
 /// a paired clip from a viewer who can see its untrashed still while the pair holds; any
 /// other clip lists as an ordinary video. The items and the counts share it, so they always
 /// agree.
+///
+/// The visible test names `a.motion_of`, not `still.id`: on the still it becomes an index
+/// condition that reads every visible id once per clip.
 macro_rules! not_a_withheld_clip {
     () => {
         concat!(
-            "NOT (a.motion_of IS NOT NULL AND EXISTS ( \
+            "NOT (a.motion_of IS NOT NULL AND a.motion_of = ANY($1::uuid[]) AND EXISTS ( \
              SELECT 1 FROM m_photos.assets still \
              WHERE still.household_id = a.household_id AND still.id = a.motion_of \
-               AND still.trashed_at IS NULL AND still.id = ANY($1::uuid[]) AND ",
+               AND still.trashed_at IS NULL AND ",
             crate::timeline::pair_holds!("a", "still"),
             "))"
         )
@@ -558,6 +565,87 @@ mod tests {
         assert_eq!(before.buckets[0].count, 1);
         assert_eq!(after.buckets, Vec::new());
         assert_ne!(before.etag, after.etag);
+    }
+
+    /// `pairs` paired Live Photos and `singles` other photos over 48 months, all `ready`.
+    async fn live_library(tx: &mut HouseholdTx, pairs: i32, singles: i32) -> Vec<Uuid> {
+        sqlx::query(
+            "WITH still AS (SELECT uuidv7() AS id, n, \
+               timestamp '2026-07-01' - make_interval(months => n % 48) AS taken \
+             FROM generate_series(1, $1 + $2) n), \
+             photo AS (INSERT INTO m_photos.assets (household_id, id, file_id, content_version, \
+               origin, kind, media_type, size, file_name, folder_path, state, taken_local, \
+               taken_at, taken_source, space_id) \
+               SELECT core.current_household(), id, gen_random_uuid(), 1, 'managed', 'photo', \
+               'image/heic', 4, n || '.heic', 'Photos', 'ready', taken, taken, \
+               'mtime', core.current_household() FROM still RETURNING id) \
+             INSERT INTO m_photos.assets (household_id, id, file_id, content_version, origin, \
+               kind, media_type, size, file_name, folder_path, state, taken_local, taken_at, \
+               taken_source, space_id, file_etag, motion_of) \
+             SELECT core.current_household(), uuidv7(), gen_random_uuid(), 1, \
+               'managed', 'video', 'video/quicktime', 4, n || '.mov', 'Photos', 'ready', \
+               taken, taken, 'mtime', core.current_household(), 'etag', id \
+             FROM still WHERE n <= $1",
+        )
+        .bind(pairs)
+        .bind(singles)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        sqlx::query_scalar("SELECT id FROM m_photos.assets")
+            .fetch_all(tx.conn())
+            .await
+            .unwrap()
+    }
+
+    /// A clip must not cost a pass over the visible ids or over its folder: at this size such a
+    /// pass takes over 30 s, and one lookup per clip takes under 2 s. Stale statistics and a
+    /// generic plan are covered because each led to a different pass.
+    #[tokio::test]
+    async fn withheld_clips_do_not_scan_the_visible_ids_each() {
+        let db = migrated().await;
+        let home = household(db.db(), "A").await;
+        let alice = member(db.db(), home, "owner").await;
+        let mut tx = begin(db.db(), home).await;
+        let ids = live_library(&mut tx, 11_500, 27_000).await;
+        for (analyzed, mode) in [
+            (false, "force_custom_plan"),
+            (false, "force_generic_plan"),
+            (true, "force_custom_plan"),
+            (true, "force_generic_plan"),
+        ] {
+            if analyzed {
+                sqlx::query("ANALYZE m_photos.assets")
+                    .execute(tx.conn())
+                    .await
+                    .unwrap();
+            }
+            for statement in [
+                format!("SET LOCAL plan_cache_mode = {mode}"),
+                "SET LOCAL statement_timeout = '15s'".to_owned(),
+            ] {
+                sqlx::query(sqlx::AssertSqlSafe(statement))
+                    .execute(tx.conn())
+                    .await
+                    .unwrap();
+            }
+            let months = aggregate_buckets(&mut tx, &ids, None, None, "timeline")
+                .await
+                .expect(mode);
+            let items = crate::http::bucket_items(
+                &mut tx,
+                &alice,
+                &ids,
+                "2026-07",
+                TimelineView::Timeline,
+                None,
+            )
+            .await
+            .expect(mode);
+            let total: i64 = months.iter().map(|month| month.1).sum();
+            assert_eq!(total, 38_500, "{mode}");
+            assert_eq!(items.len(), usize::try_from(months[0].1).unwrap(), "{mode}");
+        }
     }
 
     #[test]
