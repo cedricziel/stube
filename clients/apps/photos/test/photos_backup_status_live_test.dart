@@ -283,6 +283,33 @@ void main() {
       );
     });
 
+    test('a_row_promises_a_next_try_only_while_a_run_is_going', () async {
+      await scanned(['A']);
+      const key = AssetKey(deviceId: 'dev-1', localId: 'A', resource: 'photo');
+      await ledger.markHashing(key);
+      await ledger.recordHash(key, blake3: 'a' * 64, size: 1);
+      await ledger.markUploading(key);
+      final until = DateTime.now().add(const Duration(hours: 1));
+      await ledger.deferItem(
+        key,
+        until.toUtc(),
+        ifGeneration: (await ledger.asset(key))!.generation!,
+      );
+      await controller.refresh();
+
+      controller.runObserver(_p(found: 1, total: 1, waiting: 1));
+      expect(now().waiting.single.hold, PhotosBackupHold.serverBusy);
+      expect(now().waiting.single.retryAt, isNotNull);
+
+      controller.runObserver(
+        _p(found: 1, total: 1, phase: RunPhase.ended, stop: 'offline'),
+      );
+      await pumpEventQueue();
+
+      expect(now().waiting.single.hold, PhotosBackupHold.stillWaiting);
+      expect(now().waiting.single.retryAt, isNull);
+    });
+
     test('reports_read_no_ledger', () async {
       await controller.refresh();
       final before = (reads.reads, reads.selects);

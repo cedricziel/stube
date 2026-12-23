@@ -151,6 +151,27 @@ void main() {
       expect(await unknown(chosen(folder)), DeviceFoldersProblem.unavailable);
     });
 
+    for (final status in [429, 503]) {
+      test('a_${status}_says_how_long_the_server_asked_to_wait', () async {
+        final folder = device(_anna);
+        answerOnce(
+          (r) => listsChildren(r, folder),
+          () => server.refuse(
+            status,
+            'urn:stube:problem:busy',
+            headers: const {'retry-after': '30'},
+          ),
+        );
+
+        final read = await finder().readHashes(chosen(folder));
+
+        expect(read, isA<DeviceFolderHashesUnknown>());
+        final unknown = read as DeviceFolderHashesUnknown;
+        expect(unknown.problem, DeviceFoldersProblem.unavailable);
+        expect(unknown.wait, const Duration(seconds: 30));
+      });
+    }
+
     test('a_page_without_its_end_marker_is_not_the_end', () async {
       final folder = device(_anna);
       final first = server.addFile('IMG_1.jpg', _h1, parent: folder.id);

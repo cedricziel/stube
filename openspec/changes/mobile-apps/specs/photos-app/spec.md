@@ -77,8 +77,9 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 #### Scenario: A server that asks to slow down is waited for
 
 - **WHEN** the server answers a backup request with 429 or 503 and a `Retry-After`
-- **THEN** the run waits that long and goes on by itself, however often it is asked, the check of the backup folder at its start included, and leaving the app or cancelling still stops it
+- **THEN** the run waits that long and goes on by itself, however often it is asked, the check of the backup folder and the listing of a continued folder's files at its start included, and leaving the app or cancelling still stops it
 - **AND** when the run has spent ten minutes waiting with nothing going through (time spent sending does not count), or one wait is too long to sit out, the run ends and the Backup screen says that the server is busy and to press "Back up now", not that the items wait for their turn
+- **AND** with no run going, also after a restart, no item's row says that the app asks again by itself or gives a time for a next try; a held-back item is "Still waiting. “Back up now” continues."
 
 #### Scenario: An item that cannot be read waits
 
