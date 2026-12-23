@@ -86,14 +86,29 @@ final class HeadlessBackupParts {
 /// True when the task is done as far as it can be: the run took everything it could, or stopped
 /// for a reason that is the person's or the network's to change (backup off, no account, a setup
 /// that is missing, unfinished or not for this account, a household the server could not be asked
-/// for, a policy that waits for Wi-Fi or the charger, a server that asked to wait). False when it should be
-/// tried again: the phone's storage or accounts could not be read, or the run failed. A task the
-/// system took back ([cancel]) is false; one the person yielded is made true by the caller.
+/// for, a policy that waits for Wi-Fi or the charger, a server that asked to wait). False when it
+/// should be tried again: the phone's storage or accounts could not be read (the keystore, an
+/// account lock or the account file of the selected account, or of the only one, included), or the
+/// run failed. A task the system took back ([cancel], at any moment from the start) is false
+/// whatever else happened; one the person yielded is made true by the caller.
 Future<bool> runScheduledBackup(
   BackgroundTaskKind kind, {
   required Future<void> cancel,
   HeadlessBackupParts parts = const HeadlessBackupParts(),
 }) async {
+  // Once the system has taken the task back, nothing it did counts as done, whatever the outcome
+  // (the person's "Back up now" is made done by the caller, which knows it was a yield).
+  var takenBack = false;
+  unawaited(cancel.then((_) => takenBack = true));
+  final done = await _runScheduledBackup(kind, cancel, parts);
+  return done && !takenBack;
+}
+
+Future<bool> _runScheduledBackup(
+  BackgroundTaskKind kind,
+  Future<void> cancel,
+  HeadlessBackupParts parts,
+) async {
   final client = parts.httpClient ?? http.Client();
   try {
     final storage = await (parts.openStorage ?? openPhotosStorage)();
@@ -113,8 +128,9 @@ Future<bool> runScheduledBackup(
     );
     final restored = await sessions.restore(registry.servers);
     if (restored.storage != RestoreStorage.ok) return false;
-    final session = await _selectedSession(base, restored);
-    if (session == null) return true;
+    final chosen = await _selectedAccount(base, restored);
+    final session = chosen.session;
+    if (session == null) return !chosen.tryAgain;
     return await runScheduledBackupFor(session, base, client, cancel, parts);
   } on Object {
     return false;
@@ -123,15 +139,52 @@ Future<bool> runScheduledBackup(
   }
 }
 
-Future<AccountSession?> _selectedSession(
+Future<AccountChoice> _selectedAccount(
   Directory base,
   RestoreResult restored,
 ) async {
   final store = AccountSelection(File('${base.path}/selection.json'));
   final stored = await store.load();
   if (!store.hasLoaded) throw const SelectionUnavailable();
-  return chooseSession(restored.sessions, stored.account);
+  return chooseAccount(restored, stored.account);
 }
+
+/// The account a headless run is for, or why there is none.
+typedef AccountChoice = ({AccountSession? session, bool tryAgain});
+
+/// [chooseSession] over what [AccountSessions.restore] found, and whether having no session is
+/// the phone's to put right (try again) or the person's (done): the chosen account, or the only one
+/// when none is selected, that the keystore, the account lock or the account file made unavailable
+/// is worth another try; one that is signed out, refused or unknown to the servers needs the
+/// person.
+@visibleForTesting
+AccountChoice chooseAccount(RestoreResult restored, String? selected) {
+  final session = chooseSession(restored.sessions, selected);
+  if (session != null) return (session: session, tryAgain: false);
+  final candidates = [
+    for (final account in restored.unavailable)
+      if (selected == null || account.record.accountKey == selected) account,
+  ];
+  final onlyAccount =
+      selected != null ||
+      (restored.sessions.isEmpty &&
+          restored.signedOut.isEmpty &&
+          candidates.length == 1);
+  final retry = onlyAccount && candidates.any((a) => _worthRetrying(a.reason));
+  return (session: null, tryAgain: retry);
+}
+
+bool _worthRetrying(UnavailableReason reason) => switch (reason) {
+  UnavailableReason.accountLocked ||
+  UnavailableReason.lockUnavailable ||
+  UnavailableReason.keystoreUnavailable ||
+  UnavailableReason.storageUnavailable => true,
+  UnavailableReason.serverNotConfigured ||
+  UnavailableReason.recordInvalid ||
+  UnavailableReason.issuerMismatch ||
+  UnavailableReason.endpointMismatch ||
+  UnavailableReason.pendingAdopt => false,
+};
 
 /// The account a headless run is for: the selected one, or the only signed-in one when nothing is
 /// selected; null when there is none to choose.
