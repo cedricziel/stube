@@ -29,6 +29,7 @@ class PhotosBackupStatusScreen extends StatelessWidget {
     this.start = const BackupStartsAllTime(),
     this.selection,
     this.notRecorded = 0,
+    this.counting = false,
     this.now = DateTime.now,
     super.key,
   });
@@ -58,6 +59,9 @@ class PhotosBackupStatusScreen extends StatelessWidget {
   /// not counted or cannot be.
   final int? notRecorded;
 
+  /// Whether they are being counted now.
+  final bool counting;
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Backup')),
@@ -75,6 +79,7 @@ class PhotosBackupStatusScreen extends StatelessWidget {
                 start: start,
                 selection: selection,
                 notRecorded: notRecorded,
+                counting: counting,
               ),
       ),
     ),
@@ -90,6 +95,7 @@ class _Body extends StatelessWidget {
     required this.start,
     required this.selection,
     required this.notRecorded,
+    required this.counting,
   });
 
   final PhotosBackupStatus status;
@@ -105,6 +111,9 @@ class _Body extends StatelessWidget {
   /// Items on the phone the backup record does not hold as they are now; null while they are
   /// not counted or cannot be.
   final int? notRecorded;
+
+  /// Whether they are being counted now.
+  final bool counting;
 
   @override
   Widget build(BuildContext context) {
@@ -134,6 +143,7 @@ class _Body extends StatelessWidget {
                     start: start,
                     selection: selection,
                     notRecorded: notRecorded,
+                    counting: counting,
                   ),
                   if (status.phase == PhotosBackupPhase.unreadable &&
                       onReload != null)
@@ -268,6 +278,7 @@ class _Headline extends StatelessWidget {
     required this.start,
     required this.selection,
     required this.notRecorded,
+    required this.counting,
   });
 
   final PhotosBackupStatus status;
@@ -280,6 +291,9 @@ class _Headline extends StatelessWidget {
   /// Items on the phone the backup record does not hold as they are now; null while they are
   /// not counted or cannot be.
   final int? notRecorded;
+
+  /// Whether they are being counted now.
+  final bool counting;
 
   @override
   Widget build(BuildContext context) {
@@ -351,6 +365,10 @@ class _Headline extends StatelessWidget {
                   (selection?.known ?? true))) ...<Widget>[
             SizedBox(height: tokens.space1),
             Text(_notRecorded(notRecorded!), style: style.bodyMedium),
+          ],
+          if (counting && status.phase == PhotosBackupPhase.idle) ...<Widget>[
+            SizedBox(height: tokens.space1),
+            Text('Checking for new photos…', style: style.bodyMedium),
           ],
           if (selection?.known ?? false) ...<Widget>[
             SizedBox(height: tokens.space1),
