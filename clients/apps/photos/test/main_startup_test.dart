@@ -19,10 +19,18 @@ void main() {
     },
   );
 
-  test('starting_on_ios_does_not_arm_the_share_import', () {
+  test('starting_on_ios_arms_the_share_import_over_the_inbox_with_no_binding_made_before', () {
     Widget? run;
 
     startPhotos(TargetPlatform.iOS, (app) => run = app);
+
+    expect((run! as StubeApp).shareImport?.inbox, isNotNull);
+  });
+
+  test('starting_on_another_platform_does_not_arm_the_share_import', () {
+    Widget? run;
+
+    startPhotos(TargetPlatform.linux, (app) => run = app);
 
     expect((run! as StubeApp).shareImport, isNull);
   });

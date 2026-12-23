@@ -16,6 +16,7 @@ import 'import_owner.dart';
 import 'import_queue.dart';
 import 'import_queue_file.dart';
 import 'import_sign_out_intent.dart';
+import 'inbox_takeover.dart';
 import 'send_conditions_cache.dart';
 import 'share_eligibility.dart';
 import 'share_intake.dart' show ShareIntakeBridge;
@@ -97,6 +98,7 @@ final class ImportSession {
     required this._onAuthenticationFailure,
     required this._ledger,
     this._photosModuleOn,
+    this._inbox,
     OpenImportWriter? openWriter,
     this._clock,
     this._bounds = const StagingBounds(),
@@ -129,6 +131,7 @@ final class ImportSession {
   final Future<void> Function(AccountSession session) _onAuthenticationFailure;
   final ImportGateLedger _ledger;
   final bool Function(AccountSession session)? _photosModuleOn;
+  final ShareInboxOf? _inbox;
   final OpenImportWriter _openWriter;
   final Duration Function()? _clock;
   final StagingBounds _bounds;
@@ -140,6 +143,8 @@ final class ImportSession {
   ImportComposition? _composition;
   final _published = ValueNotifier<ImportComposition?>(null);
   ImportQueue? _queue;
+  StagingArea? _area;
+  Future<void>? _inboxResume;
   SendConditionsCache? _cache;
   ImportSessionStamp? _opened;
   ImportOwnership? _owned;
@@ -388,7 +393,7 @@ final class ImportSession {
       // outlives, must not leave a composition behind for the next open to hand out.
       try {
         await _sweepStaging(area, queue);
-        await _resumeConfirmed(composition, started);
+        await _resumeConfirmed(composition, area, started);
       } on Object {
         await _stopRuns(composition);
         rethrow;
@@ -400,6 +405,7 @@ final class ImportSession {
         return null;
       }
       _cache = cache;
+      _area = area;
       _queue = queue;
       _owned = owned;
       _opened = started;
@@ -443,6 +449,7 @@ final class ImportSession {
   // leaves the work for the next start; nothing repeats by itself.
   Future<void> _resumeConfirmed(
     ImportComposition composition,
+    StagingArea area,
     ImportSessionStamp started,
   ) async {
     if (_over(started) || importSignOutPending(durable)) return;
@@ -453,8 +460,62 @@ final class ImportSession {
       return;
     }
     if (_over(started) || importSignOutPending(durable)) return;
+    await _takeOverInbox(area);
+    if (_over(started) || importSignOutPending(durable)) return;
     try {
       await composition.engine.resumePending();
+    } on Object {
+      // Stays for the next start.
+    }
+  }
+
+  /// Takes up what the iPhone Share extension confirmed since the import was made (the app was
+  /// in the background, or the person came back from the share sheet), and runs it. One at a time;
+  /// nothing on a platform without an inbox, before the import is published, or after it ended.
+  Future<void> resumeInbox() {
+    final running = _inboxResume;
+    if (running != null) return running;
+    final composition = _composition;
+    final area = _area;
+    final started = _opened;
+    if (_inbox == null ||
+        composition == null ||
+        area == null ||
+        started == null) {
+      return Future<void>.value();
+    }
+    final attempt = _resumeConfirmed(composition, area, started);
+    _inboxResume = attempt;
+    return attempt.whenComplete(() {
+      if (identical(_inboxResume, attempt)) _inboxResume = null;
+    });
+  }
+
+  // Moves what the iPhone Share extension confirmed for this account out of the App Group inbox
+  // into this account's staging, so the resume that follows adopts it like any other confirmed
+  // batch (task 5.4). Nothing on any other platform: there is no inbox. A batch of a sign-in an
+  // explicit sign-out ended is deleted, never taken; one that an authentication failure left is
+  // taken once the same account signs in again. Best effort: what fails stays in the inbox for the
+  // next start, and nothing here may stop the resume of what the app already has.
+  Future<void> _takeOverInbox(StagingArea area) async {
+    final find = _inbox;
+    if (find == null) return;
+    final ShareInbox? inbox;
+    try {
+      inbox = await find();
+    } on Object {
+      return;
+    }
+    if (inbox == null) return;
+    // The sweep only tidies: whatever it cannot do must not keep a confirmed share from the take-over.
+    try {
+      await inbox.sweep(ttl: _bounds.ttl);
+    } on Object {
+      // Stays for the next start.
+    }
+    try {
+      final read = await _ledger.read(session.record.accountKey, hasData: true);
+      await area.takeOver(inbox, endedSignIns: read.endedSignIns);
     } on Object {
       // Stays for the next start.
     }
@@ -469,6 +530,7 @@ final class ImportSession {
       scope: scope,
       accountKey: session.record.accountKey,
       ledger: _ledger,
+      inbox: _inbox,
     );
     if (gate == ImportGate.ownedElsewhere) return const ImportHeldElsewhere();
     if (gate == ImportGate.clean && !importSignOutPending(durable)) return null;
@@ -555,6 +617,7 @@ final class ImportSession {
     final queue = _queue;
     final opening = _opening;
     _composition = null;
+    _area = null;
     _published.value = null;
     composition?.engine.stopWatching();
     if (composition != null && queue != null) {

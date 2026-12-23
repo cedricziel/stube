@@ -991,6 +991,7 @@ class AccountSelection implements ImportGateLedger {
     String accountKey,
     String server, {
     SignOutCause cause = SignOutCause.explicit,
+    String? endedSignIn,
   }) async {
     if (accountKey.trim().isEmpty || !isCanonicalOrigin(server)) {
       throw ArgumentError('A valid account and origin are needed.');
@@ -1031,6 +1032,7 @@ class AccountSelection implements ImportGateLedger {
             accountKey: accountKey,
             server: server,
             cause: cause,
+            endedSignIn: endedSignIn,
           ),
         }, fences),
         signOutRecovery: marker,
@@ -1216,13 +1218,15 @@ class AccountSelection implements ImportGateLedger {
         _openIds(s, accountKey),
       );
     }
+    final attempts = _attemptsOf(s, accountKey);
     return ImportGateRead(
-      evaluateImportGate(
-        accountKey,
-        _attemptsOf(s, accountKey),
-        hasData: hasData,
-      ),
+      evaluateImportGate(accountKey, attempts, hasData: hasData),
       _openIds(s, accountKey),
+      endedSignIns: {
+        for (final a in attempts)
+          if (a.cause == SignOutCause.explicit && a.endedSignIn != null)
+            a.endedSignIn!,
+      },
     );
   }
 

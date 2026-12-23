@@ -22,6 +22,7 @@ import 'package:photos/import/import_queue.dart';
 import 'package:photos/import/import_queue_file.dart';
 import 'package:photos/import/import_queue_screen.dart';
 import 'package:photos/import/import_session.dart';
+import 'package:photos/import/inbox_takeover.dart';
 import 'package:photos/import/share_eligibility.dart'
     show EligibleAccount, Staged;
 import 'package:photos/import/share_flow.dart'
@@ -32,7 +33,8 @@ import 'package:photos/import/share_flow.dart'
         signInFirstWords;
 import 'package:photos/import/share_import_setup.dart';
 import 'package:photos/import/share_intake.dart';
-import 'package:photos/import/staging_area.dart' show StagingBounds;
+import 'package:photos/import/staging_area.dart'
+    show StagingArea, StagingBounds;
 import 'package:photos/main.dart';
 import 'package:photos/photos_library_navigation.dart';
 import 'package:stube_core/stube_core.dart';
@@ -162,8 +164,10 @@ void main() {
     Duration settleAfterSwap = Duration.zero,
     int resumeRetries = 12,
     Duration resumeEvery = const Duration(seconds: 5),
+    ShareInboxOf? inbox,
   }) => ShareImportSetup(
     bridge: bridge,
+    inbox: inbox,
     bounds: bounds,
     photosModuleOn: (_) => photosOn,
     conditions: () async => conditions,
@@ -1890,6 +1894,107 @@ void main() {
         expect(wire.where('POST', '/api/files/v1/files'), hasLength(1));
         expect(wire.upload.uploadCount, 1);
         expect(confirm, findsNothing, reason: 'no share was announced');
+      },
+    );
+
+    // What the iPhone extension leaves for alex when the person confirmed a share, in a fresh App
+    // Group folder; the account has no queue file yet.
+    ShareInbox extensionShare() {
+      final group = Directory.systemTemp.createTempSync('group-');
+      addTearDown(() => group.deleteSync(recursive: true));
+      final inbox = ShareInbox(Directory('${group.path}/share-inbox'));
+      final scope = scopeOf(alex);
+      final batch = Directory('${inbox.accountDirectory(scope).path}/ext-1')
+        ..createSync(recursive: true);
+      File('${batch.path}/i0').writeAsBytesSync(List.filled(40, 0x5a));
+      File('${batch.path}/manifest.json').writeAsStringSync(
+        jsonEncode({
+          'v': 1,
+          'batch_id': 'ext-1',
+          'owner':
+              '${StagingArea.keyOf(scope.server)}/${StagingArea.keyOf(scope.account)}',
+          'phase': 'confirmed',
+          'created_at': 1798027200000,
+          'confirmed_at': 1798027260000,
+          'household_id': _household,
+          'items': [
+            {
+              'id': 'i0',
+              'display_name': 'IMG_1.heic',
+              'group_id': null,
+              'media_type': 'image/heic',
+              'part': 'single',
+              'size': 40,
+            },
+          ],
+          'origin': 'share-extension',
+          'sign_in': 'sign-in-1',
+          'choices': {
+            'ack': null,
+            'album': null,
+            'cellular': false,
+            'role': null,
+          },
+        }),
+      );
+      expect(queueOf(alex).existsSync(), isFalse);
+      return inbox;
+    }
+
+    testWidgets(
+      'takes up what the iPhone extension confirmed for the account, though the account never shared before',
+      (tester) async {
+        await arrange(tester);
+        bridge.active = null;
+        final inbox = extensionShare();
+        final batch = Directory(
+          '${inbox.accountDirectory(scopeOf(alex)).path}/ext-1',
+        );
+
+        await start(tester, armed: setup(inbox: () async => inbox));
+        await until(
+          tester,
+          () => wire.where('POST', '/api/files/v1/files').isNotEmpty,
+          'the extension share to be linked',
+        );
+        await elapse(tester);
+
+        expect(wire.upload.uploadCount, 1);
+        expect(batch.existsSync(), isFalse, reason: 'moved out of the inbox');
+      },
+    );
+
+    testWidgets(
+      'the first share an install takes from the extension shows the Imports entry and the tray at once, with no restart',
+      (tester) async {
+        await arrange(tester);
+        bridge.active = null;
+        final inbox = extensionShare();
+        final release = wire.upload.holdForTheTest((s) => s.method == 'PATCH');
+
+        await start(tester, armed: setup(inbox: () async => inbox));
+        await until(
+          tester,
+          () => wire.upload.held?.isCompleted ?? false,
+          'the extension share to be on its way',
+        );
+        await elapse(tester);
+        expect(
+          find.byKey(const ValueKey('import-tray-row')),
+          findsOneWidget,
+          reason: 'the strip of shares in progress',
+        );
+        await tester.tap(find.byTooltip('Account'));
+        await tester.pumpAndSettle();
+        await until(
+          tester,
+          () =>
+              find.widgetWithText(TextButton, 'Imports').evaluate().isNotEmpty,
+          'the Imports entry',
+        );
+
+        release();
+        await elapse(tester);
       },
     );
 
