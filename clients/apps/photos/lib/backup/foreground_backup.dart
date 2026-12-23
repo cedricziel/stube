@@ -398,6 +398,7 @@ final class ForegroundBackup {
         },
       ),
       verifyFolder: target.verifyDeviceFolder,
+      networkWait: const Duration(minutes: 10),
       continuedFolder: chosen == null
           ? null
           : _continuedReader(

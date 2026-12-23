@@ -244,6 +244,7 @@ void main() {
         () => w.source.enumerationGate == null,
         'the count to read the library',
       );
+      expect(find.text('Checking for new photos…'), findsOneWidget);
       return gate;
     }
 
@@ -290,6 +291,12 @@ void main() {
         tester,
         find.text('Everything was backed up at the last backup'),
         'the careful words',
+      );
+      await untilShown(tester, _backUpNow, 'the page');
+      await until(
+        tester,
+        () => find.text('Checking for new photos…').evaluate().isEmpty,
+        'the count to give up',
       );
     });
   });

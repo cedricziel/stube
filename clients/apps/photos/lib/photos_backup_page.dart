@@ -69,6 +69,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
   BackupStart _start = const BackupStartUnknown();
   PhotosBackupSelection? _selection;
   int? _notRecorded;
+  var _counting = false;
   var _countRead = 0;
   String? _deviceId;
   var _keptOn = false;
@@ -97,7 +98,10 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) unawaited(_readSetup());
     // Away from the app, a run of its own may read the library: the count gives way.
-    if (state == AppLifecycleState.paused) _countRead++;
+    if (state == AppLifecycleState.paused) {
+      _countRead++;
+      _counting = false;
+    }
   }
 
   void _runChanged(FirstRunState state) {
@@ -133,10 +137,14 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
   /// Counts what no run has looked at. Nothing is claimed while it does.
   Future<void> _count() async {
     final read = ++_countRead;
-    if (_notRecorded != null) setState(() => _notRecorded = null);
     final ledger = _ledger;
     final deviceId = _deviceId;
-    if (ledger == null || deviceId == null) return;
+    final can = ledger != null && deviceId != null && widget.backup != null;
+    setState(() {
+      _notRecorded = null;
+      _counting = can;
+    });
+    if (!can) return;
     bool over() => !mounted || read != _countRead;
     final count = await widget.backup?.notRecorded(
       ledger,
@@ -144,7 +152,10 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
       cancelled: over,
     );
     if (over()) return;
-    setState(() => _notRecorded = count);
+    setState(() {
+      _notRecorded = count;
+      _counting = false;
+    });
   }
 
   Future<void> _look() async {
@@ -371,6 +382,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
         start: _start,
         selection: _selection,
         notRecorded: _notRecorded,
+        counting: _counting,
         bottom: backup == null
             ? null
             : _BackupBar(

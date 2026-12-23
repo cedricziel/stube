@@ -351,6 +351,7 @@ final class PhotosBackupStatus {
     required this.phase,
     this.progress,
     this.hold,
+    this.holdEnded = false,
     this.lastRun,
     this.retryNotBefore,
     int? waitingCount,
@@ -391,6 +392,9 @@ final class PhotosBackupStatus {
   /// Why the backup waits or is paused.
   final PhotosBackupHold? hold;
 
+  /// Whether the run that met [hold] has ended, so that nothing goes on by itself.
+  final bool holdEnded;
+
   /// When the last run finished, or null if none has.
   final DateTime? lastRun;
 
@@ -425,6 +429,7 @@ final class PhotosBackupStatus {
     phase: phase,
     progress: progress,
     hold: hold,
+    holdEnded: holdEnded,
     lastRun: lastRun,
     retryNotBefore: retryNotBefore,
     waitingCount: waitingCount,
@@ -444,6 +449,7 @@ final class PhotosBackupStatus {
     required PhotosBackupPhase phase,
     PhotosBackupProgress? progress,
     PhotosBackupHold? hold,
+    bool holdEnded = false,
     int? waitingCount,
     List<PhotosBackupWaitingItem>? waiting,
     bool lastRunError = false,
@@ -451,6 +457,7 @@ final class PhotosBackupStatus {
     phase: phase,
     progress: progress,
     hold: hold,
+    holdEnded: holdEnded,
     lastRun: lastRun,
     retryNotBefore: phase == PhotosBackupPhase.paused ? retryNotBefore : null,
     waitingCount: waitingCount ?? this.waitingCount,

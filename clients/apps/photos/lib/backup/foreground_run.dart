@@ -188,6 +188,7 @@ final class ForegroundRun {
     this.maxWaits = 3,
     this.maxInRunWait = const Duration(minutes: 2),
     this.maxServerWait = const Duration(minutes: 10),
+    this.networkWait = Duration.zero,
     this.presenceMaxAge = const Duration(minutes: 10),
     this.presenceBatchLimit = maxPresenceHashes,
     this.sweepOrphans = sweepStagingOrphans,
@@ -259,6 +260,10 @@ final class ForegroundRun {
   /// How long the server may keep asking the run to wait while nothing goes through, before
   /// the run ends with `server-busy`.
   final Duration maxServerWait;
+
+  /// How long a run the person started waits for a network that is gone (offline, roaming, or
+  /// no Wi-Fi where the policy needs it) before it ends. A scheduled run never waits.
+  final Duration networkWait;
 
   /// The longest wait this run sits out for one item. A longer one (a server's long
   /// `Retry-After`) leaves the item for a later run and is reported as
@@ -734,9 +739,61 @@ final class _Session {
   };
 
   // An iPhone may fetch an original from iCloud to read it, so the network rule holds here too.
-  Future<bool> _mayRead(String resource) async =>
-      run.policy.decide(resource, await run.conditions(), origin: origin) ==
-      BackupDecision.proceed;
+  Future<bool> _mayRead(String resource) async {
+    while (true) {
+      final conditions = await run.conditions();
+      final all = run.policy.decide('photo', conditions, origin: origin);
+      if (_networkLost(all) && await _sitOutNetwork(all)) continue;
+      return run.policy.decide(resource, conditions, origin: origin) ==
+          BackupDecision.proceed;
+    }
+  }
+
+  static const _networkPoll = Duration(seconds: 3);
+
+  // What the run waits out now, and for how long it has: one wait, shared by the pass and the
+  // uploads, and counted afresh after each return of the network.
+  String? _holding;
+  var _networkWaited = Duration.zero;
+  Future<void>? _networkTick;
+
+  // Whether [all], the decision that holds for every resource, is a lost network. With the
+  // network there, the next loss has its full time again. Answered at once, so a run with a
+  // network takes no extra turn of the event loop for it.
+  bool _networkLost(BackupDecision all) {
+    final lost =
+        all == BackupDecision.offline ||
+        all == BackupDecision.roaming ||
+        all == BackupDecision.waitingForWifi;
+    if (!lost) {
+      _networkWaited = Duration.zero;
+      if (_holding != null) {
+        _holding = null;
+        _emit();
+      }
+    }
+    return lost;
+  }
+
+  // True when a moment of the lost network [all] has been sat out, so the caller looks again.
+  Future<bool> _sitOutNetwork(BackupDecision all) async {
+    final sits =
+        !_halted &&
+        origin == RunOrigin.explicit &&
+        _networkWaited < run.networkWait;
+    final holding = sits ? _reasonOf(all) : null;
+    if (holding != _holding) {
+      _holding = holding;
+      _emit();
+    }
+    if (!sits) return false;
+    await (_networkTick ??= Future.any([run.sleep(_networkPoll), _halt.future])
+        .whenComplete(() {
+          _networkWaited += _networkPoll;
+          _networkTick = null;
+        }));
+    return !_halted;
+  }
 
   // Videos that cannot go now (left out, or mobile data for photos only) are not staged: they
   // would fill the lookahead and hold the photos behind them back. A later run takes them.
@@ -847,9 +904,12 @@ final class _Session {
       final next = _wake.next;
       final conditions = await run.conditions();
       if (_halted) return;
-      final everything = _reasonOf(
-        run.policy.decide('photo', conditions, origin: origin),
-      );
+      final all = run.policy.decide('photo', conditions, origin: origin);
+      // With nothing left to send, a network that goes now costs nobody a wait.
+      final left = !_producerDone || _queue.isNotEmpty || _active.isNotEmpty;
+      if (_networkLost(all) && left && await _sitOutNetwork(all)) continue;
+      if (_halted) return;
+      final everything = _reasonOf(all);
       if (everything != null) return _stopWith(everything);
 
       final now = run.clock();
@@ -1175,6 +1235,7 @@ final class _Session {
       itemsWaiting: _parked.length,
       itemsActive: _active.length,
       alreadyBackedUp: _discovered ? _already : null,
+      holding: last ? null : _holding,
       bytesDone: _bytes,
       bytesTotal: _discovered && _plannedUnknownSizes == 0
           ? _plannedBytes
