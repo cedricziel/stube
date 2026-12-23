@@ -86,6 +86,15 @@ enum PhotosBackupHold {
     shortMessage: 'Not enough free space on this phone',
   ),
 
+  /// The phone or iCloud could not hand out an item's bytes.
+  waitingForOriginal(
+    'waiting-for-original',
+    'Some items could not be read from this phone or iCloud, so they are not backed up yet. '
+        'Press “Back up now” to try again.',
+    needsPerson: true,
+    shortMessage: 'Some items could not be read',
+  ),
+
   /// The sign-in was rejected.
   signInRequired(
     'sign-in-required',

@@ -44,7 +44,7 @@ final class LibraryOriginalUnavailable implements Exception {
 /// * Android has the resources `photo` and `video`; a Live Photo's video or a
 ///   RAW alternate does not exist here ([LibraryOpenUnsupported]).
 /// * Failures carry only the runtime type of what was thrown.
-final class MediaStoreContent {
+final class MediaStoreContent implements LibraryContent {
   /// Content over [_bridge], read [chunkSize] bytes at a time.
   MediaStoreContent(this._bridge, {this.chunkSize = 256 * 1024})
     : assert(chunkSize > 0, 'chunkSize must be positive');
@@ -56,6 +56,7 @@ final class MediaStoreContent {
 
   /// The bytes of [resource] of the asset named [localId] (an
   /// [AndroidMediaIdentity.canonical]).
+  @override
   Stream<List<int>> open(String localId, String resource) async* {
     final handle = await _openHandle(localId, resource);
     try {

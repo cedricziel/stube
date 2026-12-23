@@ -1,0 +1,303 @@
+// The library source a real phone gets, over its method channel mocked at the
+// binary messenger: what it lists, it must be able to read.
+
+import 'dart:io';
+
+import 'package:drift/drift.dart';
+import 'package:drift/native.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:photo_manager/photo_manager.dart';
+import 'package:photos/backup/backup_ledger.dart';
+import 'package:photos/backup/backup_stage.dart';
+import 'package:photos/backup/foreground_backup.dart';
+import 'package:photos/backup/library_source.dart';
+import 'package:photos/backup/media_store_content.dart';
+import 'package:photos/backup/photo_kit_content.dart';
+
+const _plugin = MethodChannel('com.fluttercandies/photo_manager');
+
+List<int> _bytes(String text) => text.codeUnits;
+
+/// One item of the fake PhotoKit: its names and the bytes of each resource.
+final class _Item {
+  _Item(this.id, this.name, {this.video = false, this.live = false});
+
+  final String id;
+  final String name;
+  final bool video;
+  final bool live;
+
+  int modified = 1772409600;
+
+  /// The untouched resources.
+  String original = 'original';
+  String motion = 'motion';
+
+  /// The rendered edit, when there is one, and its file name.
+  String? edit;
+  String editName = 'FullSizeRender.jpg';
+}
+
+final kitCalls = <String>[];
+var exportFails = false;
+var unrendered = false;
+
+/// PhotoKit as the plugin serves it, over the same items as the channel.
+final class _Kit implements PhotoKit {
+  _Kit(this._library, this._export);
+
+  final List<_Item> Function() _library;
+  final File Function(String name, String content) _export;
+
+  _Item _item(AssetEntity entity) =>
+      _library().singleWhere((i) => i.id == entity.id);
+
+  @override
+  Future<bool> isEdited(AssetEntity entity) async => _item(entity).edit != null;
+
+  @override
+  Future<File?> originalFile(AssetEntity entity) async {
+    if (exportFails) throw PlatformException(code: 'iCloud');
+    final item = _item(entity);
+    return _export(item.name, item.original);
+  }
+
+  @override
+  Future<File?> currentFile(
+    AssetEntity entity, {
+    required bool pairedVideo,
+  }) async {
+    if (exportFails) throw PlatformException(code: 'iCloud');
+    final item = _item(entity);
+    if (pairedVideo) {
+      return item.edit == null
+          ? _export('IMG_1.MOV', item.motion)
+          : _export('FullSizeRender.mov', '${item.motion} ${item.edit}');
+    }
+    // What the plugin does when the rendered file cannot be written: it goes on to the
+    // untouched one.
+    if (unrendered) return _export(item.name, item.original);
+    return _export(item.editName, item.edit!);
+  }
+
+  @override
+  Future<String> currentName(
+    AssetEntity entity, {
+    required bool pairedVideo,
+  }) async => pairedVideo ? 'FullSizeRender.mov' : _item(entity).editName;
+
+  @override
+  Future<void> clearExports() async => kitCalls.add('clear');
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+
+  late Directory exports;
+  late List<_Item> library;
+
+  File export(String name, String content) =>
+      File('${exports.path}/asset_1772409600_o_$name')
+        ..writeAsBytesSync(_bytes(content));
+
+  setUp(() {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    exports = Directory.systemTemp.createTempSync('photokit');
+    library = [];
+    kitCalls.clear();
+    exportFails = false;
+    unrendered = false;
+    messenger.setMockMethodCallHandler(_plugin, (call) async {
+      final arguments = call.arguments is Map
+          ? call.arguments as Map
+          : const <Object?, Object?>{};
+      _Item item() => library.singleWhere((i) => i.id == arguments['id']);
+      Map<String, Object?> entity(_Item i) => {
+        'id': i.id,
+        'type': i.video ? 2 : 1,
+        'subtype': i.live ? 8 : 0,
+        'width': 4,
+        'height': 3,
+        'duration': 0,
+        'title': i.name,
+        'createDt': 1772323200,
+        'modifiedDt': i.modified,
+      };
+      switch (call.method) {
+        case 'getPermissionState':
+          return 3; // authorized
+        case 'getAssetPathList':
+          return {
+            'data': [
+              {'id': 'all', 'name': 'Recent', 'isAll': true, 'albumType': 1},
+            ],
+          };
+        case 'getAssetListPaged':
+          return {
+            'data': arguments['page'] == 0
+                ? library.map(entity).toList()
+                : <Object?>[],
+          };
+        case 'fetchEntityProperties':
+          return entity(item());
+      }
+      return null;
+    });
+  });
+
+  tearDown(() {
+    debugDefaultTargetPlatformOverride = null;
+    messenger.setMockMethodCallHandler(_plugin, null);
+    exports.deleteSync(recursive: true);
+  });
+
+  LibrarySource source() =>
+      deviceLibrarySource(kit: _Kit(() => library, export));
+
+  Future<List<LibraryAsset>> listed() => source().assets().toList();
+
+  Future<String> read(String id, String resource) async => String.fromCharCodes(
+    (await source().open(id, resource).toList()).expand((c) => c),
+  );
+
+  test(
+    'on_an_iphone_the_originals_of_photo_video_and_live_photo_are_read',
+    () async {
+      library = [
+        _Item('A/L0/001', 'IMG_1.HEIC', live: true),
+        _Item('B/L0/001', 'IMG_2.MOV', video: true)..original = 'film',
+      ];
+
+      final assets = await listed();
+
+      expect(assets.map((a) => resourcesOf(a).map((r) => r.fileName)), [
+        ['IMG_1.HEIC', 'IMG_1.MOV'],
+        ['IMG_2.MOV'],
+      ]);
+      expect(await read('A/L0/001', 'photo'), 'original');
+      expect(await read('A/L0/001', 'paired_video'), 'motion');
+      expect(await read('B/L0/001', 'video'), 'film');
+      expect(exports.listSync(), isEmpty, reason: 'no temporary copy stays');
+    },
+  );
+
+  test(
+    'an_edited_item_is_read_as_its_current_rendition_and_named_after_it',
+    () async {
+      library = [_Item('A/L0/001', 'IMG_1.HEIC', live: true)..edit = 'cropped'];
+
+      final asset = (await listed()).single;
+
+      expect(resourcesOf(asset).map((r) => r.fileName), [
+        'IMG_1.jpg',
+        'IMG_1.MOV',
+      ]);
+      expect(await read('A/L0/001', 'photo'), 'cropped');
+      expect(await read('A/L0/001', 'paired_video'), 'motion cropped');
+      expect(exports.listSync(), isEmpty);
+    },
+  );
+
+  test('an_edit_is_never_replaced_by_the_untouched_file', () async {
+    library = [_Item('A/L0/001', 'IMG_1.HEIC')..edit = 'cropped'];
+    unrendered = true;
+
+    await expectLater(
+      read('A/L0/001', 'photo'),
+      throwsA(isA<LibraryOriginalUnavailable>()),
+    );
+    expect(exports.listSync(), isEmpty);
+  });
+
+  test(
+    'an_item_that_cannot_be_fetched_waits_and_leaves_no_partial_export',
+    () async {
+      library = [_Item('A/L0/001', 'IMG_1.HEIC')];
+      exportFails = true;
+
+      await expectLater(
+        read('A/L0/001', 'photo'),
+        throwsA(isA<LibraryOriginalUnavailable>()),
+      );
+      expect(kitCalls.last, 'clear');
+    },
+  );
+
+  test('a_cancelled_read_deletes_its_temporary_copy', () async {
+    library = [_Item('A/L0/001', 'IMG_1.HEIC')..original = 'x' * 200000];
+
+    await source().open('A/L0/001', 'photo').first;
+
+    expect(exports.listSync(), isEmpty);
+  });
+
+  test(
+    'an_edit_after_the_backup_is_staged_once_under_the_dated_name',
+    () async {
+      final item = _Item('A/L0/001', 'IMG_1.HEIC');
+      library = [item];
+      final ledger = await BackupLedger.open(
+        NativeDatabase.memory(),
+        const AccountScope(server: 'https://home.example', account: 'ada'),
+      );
+      final staging = Directory.systemTemp.createTempSync('stage_ios');
+      addTearDown(() async {
+        await ledger.close();
+        staging.deleteSync(recursive: true);
+      });
+      await ledger.registerDevice(
+        id: 'dev-1',
+        owner: const AccountScope(
+          server: 'https://home.example',
+          account: 'ada',
+        ),
+        household: 'h1',
+        name: 'iPhone',
+        createdAt: DateTime.utc(2026, 3, 1),
+      );
+      final names = <String>[];
+      Future<void> pass() => stageBackup(
+        source: source(),
+        ledger: ledger,
+        deviceId: 'dev-1',
+        directory: staging,
+        freeBytes: () async => 1 << 40,
+        onStaged: (staged) async {
+          names.add(staged.uploadName);
+          await staged.staged.discard();
+        },
+      );
+      const key = AssetKey(
+        deviceId: 'dev-1',
+        localId: 'A/L0/001',
+        resource: 'photo',
+      );
+      Future<void> linked() async {
+        await ledger.markLinking(key);
+        await ledger.markDone(
+          key,
+          fileId: 'stube:files:file:1',
+          fileName: 'IMG_1.HEIC',
+        );
+      }
+
+      await pass();
+      expect(names, ['IMG_1.HEIC']);
+      await linked();
+
+      item
+        ..edit = 'cropped'
+        ..modified += 86400;
+      await pass();
+      await pass();
+
+      expect(names, hasLength(2));
+      expect(names.last, matches(r'^IMG_1 \(edited \d{4}-\d{2}-\d{2}\)\.jpg$'));
+    },
+  );
+}
