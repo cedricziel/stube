@@ -203,6 +203,52 @@ void main() {
     expect(position().pixels, offset);
   });
 
+  testWidgets('month_keeps_the_photo_in_view_when_a_row_is_added_above', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 800);
+    addTearDown(tester.view.reset);
+    var items = _assets(240);
+    Finder tile(PhotosTimelineBucketItem item) =>
+        find.byKey(ValueKey('photos-library-item-${item.id}'));
+    Future<void> show() async {
+      await tester.pumpWidget(
+        app(PhotosLibraryMonthGrid(bucketKey: '2026-04', items: items)),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await show();
+    final scroll = find.descendant(
+      of: find.byType(PhotosLibraryMonthGrid),
+      matching: find.byType(Scrollable),
+    );
+    ScrollPosition position() => tester.state<ScrollableState>(scroll).position;
+    final watched = items[30];
+
+    // At the top, a new row stays out of the way: the person sees it.
+    items = [for (var i = 0; i < 3; i++) _asset(1000 + i, _april10), ...items];
+    await show();
+    expect(position().pixels, 0);
+    items = items.sublist(3);
+    await show();
+
+    // Scrolled down, three new photos (one full row) must not push the
+    // photo being looked at.
+    position().jumpTo(position().pixels + 600);
+    await tester.pumpAndSettle();
+    final before = tester.getTopLeft(tile(watched)).dy;
+    items = [for (var i = 0; i < 3; i++) _asset(1000 + i, _april10), ...items];
+    await show();
+    expect(tester.getTopLeft(tile(watched)).dy, closeTo(before, 1));
+
+    // One photo (a partial row) shifts every later tile by one place.
+    items = [_asset(2000, _april10), ...items];
+    await show();
+    expect(tester.getTopLeft(tile(watched)).dy, closeTo(before, 1));
+  });
+
   testWidgets('library_month_reflows_with_content_width', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1100, 900);
@@ -1240,6 +1286,8 @@ PhotosTimelineBucketItem _badged(
   thumbV: 'v1',
   thumbhash: null,
 );
+
+const _april10 = '2026-04-10T12:59:00';
 
 String _assetId(int index) =>
     'stube:photos:asset:00000000-0000-7000-8000-${(index + 1).toRadixString(16).padLeft(12, '0')}';
