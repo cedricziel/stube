@@ -243,7 +243,33 @@ final class BackgroundUploader: NSObject, URLSessionTaskDelegate {
 
   /// The handler iOS gave to `application(_:handleEventsForBackgroundURLSession:completionHandler:)`;
   /// it is called once the session has delivered everything that happened while the app was away.
-  var backgroundCompletion: (() -> Void)?
+  var backgroundCompletion: (() -> Void)? {
+    get {
+      handlerLock.lock()
+      defer { handlerLock.unlock() }
+      return handler
+    }
+    set {
+      handlerLock.lock()
+      // The events may have come before anyone asked for them: they are not lost.
+      if eventsCame, let newValue {
+        eventsCame = false
+        handler = nil
+        handlerLock.unlock()
+        DispatchQueue.main.async(execute: newValue)
+        return
+      }
+      handler = newValue
+      handlerLock.unlock()
+    }
+  }
+  private let handlerLock = NSLock()
+  private var handler: (() -> Void)?
+  private var eventsCame = false
+
+  /// Called once the session has reported that it is invalid (after [invalidate]): only then may another
+  /// session be made with the same identifier.
+  var onInvalidated: (() -> Void)?
 
   /// [onResult] is told of each result after it is in the journal.
   init(
@@ -385,9 +411,20 @@ final class BackgroundUploader: NSObject, URLSessionTaskDelegate {
     finish(description: description, status: http?.statusCode, headers: headers, error: error as? URLError)
   }
 
-  func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
-    let completion = backgroundCompletion
-    backgroundCompletion = nil
-    DispatchQueue.main.async { completion?() }
+  func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) { eventsDelivered() }
+
+  /// The session has delivered what happened while the app was away: iOS's handler is called, now or as
+  /// soon as there is one.
+  func eventsDelivered() {
+    handlerLock.lock()
+    let completion = handler
+    handler = nil
+    if completion == nil { eventsCame = true }
+    handlerLock.unlock()
+    if let completion { DispatchQueue.main.async(execute: completion) }
+  }
+
+  func urlSession(_ session: URLSession, didBecomeInvalidWithError error: Error?) {
+    DispatchQueue.main.async { [weak self] in self?.onInvalidated?() }
   }
 }

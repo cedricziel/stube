@@ -126,7 +126,7 @@ struct BackgroundUploadServiceTests {
     }
     try await server.start()
     defer { server.stop() }
-    let service = BackgroundUploadService(root: root(), userInitiated: true)
+    let service = BackgroundUploadService(root: root())
     let id = account()
     defer { service.purge(account: id) }
     let sent = try chunk(service, name(id), bytes: 2048, url: server.url)
@@ -156,7 +156,7 @@ struct BackgroundUploadServiceTests {
       gate.signal()
       server.stop()
     }
-    let service = BackgroundUploadService(root: root(), userInitiated: true)
+    let service = BackgroundUploadService(root: root())
     let id = account()
     defer { service.purge(account: id) }
     let sent = try chunk(service, name(id), item: "slow", bytes: 4096, url: server.url)
@@ -373,5 +373,120 @@ struct BackgroundUploadServiceTests {
         "submit", ["accountKey": id, "policy": policy, "chunk": wire, "authorization": "Bearer t"],
         on: channel) as? FlutterError
     #expect(busy?.code == "busy")
+  }
+
+  // MARK: keys as Dart really makes them
+
+  private let realKey = "https://home.example.org:8443/|0198e5c0-aaaa-7bbb-8ccc-123456789abc|household/with slash"
+
+  @Test func theLimitsHoldForAnAccountKeyWithSlashesAndBars() throws {
+    let service = BackgroundUploadService(
+      root: root(), limits: BackgroundUploadLimits(maxChunks: 1, maxBytes: 1 << 20))
+    defer { service.purge(account: realKey) }
+    let one = try chunk(service, name(realKey), item: "a")
+    let two = try chunk(service, name(realKey, cellular), item: "b")
+    try service.submit(name(realKey), chunk: one, authorization: "Bearer t")
+    #expect(throws: BackgroundUploadError.busy) {
+      try service.submit(name(realKey, cellular), chunk: two, authorization: "Bearer t")
+    }
+    #expect(service.sessions(account: realKey).count == 2, "both sessions are found by the raw key")
+  }
+
+  @Test func aVeryLongKeyIsHashedSoTheFolderNameStaysShort() throws {
+    let long = String(repeating: "https://home.example.org/|x/", count: 40)
+    let session = name(long, cellular)
+    #expect(session.identifier.utf8.count < 128)
+    #expect(session.account.hasPrefix("~"), "a hash, which no file-safe form starts with")
+    #expect(UploadSessionName(identifier: session.identifier) == session)
+    #expect(name(long).account == name(long, cellular).account)
+    #expect(name(long + "y").account != name(long).account)
+
+    let service = BackgroundUploadService(root: root())
+    defer { service.purge(account: long) }
+    _ = try recorded(service, session)
+    #expect(service.sessions(account: long) == [session])
+  }
+
+  // MARK: files nobody owns
+
+  @Test func aFileThatNoJournalEntryNamesIsSweptOnceItIsOldEnoughAndNeverBefore() throws {
+    let service = BackgroundUploadService(root: root())
+    let id = account()
+    defer { service.purge(account: id) }
+    let kept = try recorded(service, name(id))
+    let directory = try service.chunksDirectory(name(id))
+    let stale = directory.appendingPathComponent("orphan-old")
+    let fresh = directory.appendingPathComponent("orphan-new")
+    try Data(count: 10).write(to: stale)
+    try Data(count: 10).write(to: fresh)
+    try FileManager.default.setAttributes(
+      [.modificationDate: Date().addingTimeInterval(-3600)], ofItemAtPath: stale.path)
+
+    service.sweepOrphans(minAge: 600)
+
+    #expect(!FileManager.default.fileExists(atPath: stale.path))
+    #expect(FileManager.default.fileExists(atPath: fresh.path), "it may be being written")
+    #expect(
+      FileManager.default.fileExists(atPath: directory.appendingPathComponent(kept.file).path),
+      "a file a journal entry names stays")
+  }
+
+  @Test func aChunkRefusedAsBusyHasItsFileDeleted() throws {
+    let service = BackgroundUploadService(
+      root: root(), limits: BackgroundUploadLimits(maxChunks: 0, maxBytes: 1))
+    let id = account()
+    defer { service.purge(account: id) }
+    let refused = try chunk(service, name(id))
+    let file = try service.uploader(name(id)).journal.chunkFileURL(refused.file)
+    #expect(throws: BackgroundUploadError.busy) {
+      try service.submit(name(id), chunk: refused, authorization: "Bearer t")
+    }
+    #expect(!FileManager.default.fileExists(atPath: file.path))
+  }
+
+  // MARK: threads and the wake
+
+  @Test func theChannelAnswersALaterResultOnTheMainThread() async throws {
+    let service = BackgroundUploadService(root: root())
+    let id = account()
+    defer { service.purge(account: id) }
+    let messenger = FakeMessenger()
+    BackgroundUploadChannel.register(messenger: messenger, service: service)
+    _ = await messenger.callLater("list", ["accountKey": id], on: BackgroundUploadChannel.name)
+    #expect(messenger.lastReplyWasOnMain)
+    _ = await messenger.callLater(
+      "stopAll", ["accountKey": id, "drop": true], on: BackgroundUploadChannel.name)
+    #expect(messenger.lastReplyWasOnMain)
+  }
+
+  @Test func eventsThatCameBeforeTheHandlerWasSetAreNotLost() async throws {
+    let service = BackgroundUploadService(root: root())
+    let id = account()
+    defer { service.purge(account: id) }
+    let target = try service.uploader(name(id))
+    target.eventsDelivered()  // iOS was quicker than the wake hook
+
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      target.backgroundCompletion = { continuation.resume() }
+    }
+  }
+
+  @Test func aSessionIsNotMadeAgainBeforeTheOldOneHasSaidItIsInvalid() async throws {
+    let service = BackgroundUploadService(root: root())
+    let id = account()
+    let first = try service.uploader(name(id))
+
+    service.purge(account: id)
+    #expect(throws: BackgroundUploadError.busy) { _ = try service.uploader(name(id)) }
+
+    var second: BackgroundUploader?
+    for _ in 0..<200 {
+      second = try? service.uploader(name(id))
+      if second != nil { break }
+      try await Task.sleep(nanoseconds: 50_000_000)
+    }
+    #expect(second != nil, "the old session reported it is invalid")
+    #expect(second !== first)
+    service.purge(account: id)
   }
 }

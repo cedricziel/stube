@@ -441,6 +441,8 @@ struct BackgroundTasksTests {
 
 final class FakeMessenger: NSObject, FlutterBinaryMessenger {
   var handlers: [String: FlutterBinaryMessageHandler] = [:]
+  /// Whether the last answer of [callLater] was given on the main thread.
+  private(set) var lastReplyWasOnMain = false
 
   func send(onChannel channel: String, message: Data?) {}
   func send(onChannel channel: String, message: Data?, binaryReply callback: FlutterBinaryReply? = nil) {}
@@ -471,6 +473,7 @@ final class FakeMessenger: NSObject, FlutterBinaryMessenger {
     let message = codec.encode(FlutterMethodCall(methodName: method, arguments: arguments))
     return await withCheckedContinuation { (continuation: CheckedContinuation<Any?, Never>) in
       handlers[channel]?(message) { data in
+        self.lastReplyWasOnMain = Thread.isMainThread
         let answer = data.flatMap { codec.decodeEnvelope($0) }
         continuation.resume(returning: answer is NSNull ? nil : answer)
       }

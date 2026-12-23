@@ -1,3 +1,4 @@
+import CryptoKit
 import Flutter
 import Foundation
 
@@ -34,8 +35,21 @@ struct UploadSessionName: Hashable {
   let account: String
   let policy: BackgroundTransferPolicy
 
+  /// The longest account part kept as it is; a key whose file-safe form is longer (a URL with slashes
+  /// and bars grows threefold) is replaced by a hash, so the folder name stays far below 255 bytes.
+  static let longestAccountPart = 64
+
+  /// The account part of a session name for the account key [key] as Dart knows it: the file-safe form of
+  /// the key, or `~` and a hash of it when that is too long. `~` is never in a file-safe form.
+  static func accountPart(_ key: String) -> String {
+    let safe = BackgroundJournal.safeName(key)
+    if safe.count <= longestAccountPart { return safe }
+    let digest = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
+    return "~" + digest.prefix(40)
+  }
+
   init(accountKey: String, policy: BackgroundTransferPolicy) {
-    account = BackgroundJournal.safeName(accountKey)
+    account = Self.accountPart(accountKey)
     self.policy = policy
   }
 
@@ -135,22 +149,26 @@ final class BackgroundUploadService {
   /// The folder of all journals, so a test can make a second service over it, as after a restart.
   var rootForTests: URL { root }
   private let limits: BackgroundUploadLimits
-  /// Whether the sessions are not left to the system's discretion: a person asked for the run (slice D).
-  /// A scheduled run is discretionary, so the system picks the moment.
-  private let userInitiated: Bool
+  /// Whether the sessions are left to the system's discretion (`isDiscretionary`). Off: the flags of the
+  /// session already keep the transfer on the person's network policy, and a discretionary session did not
+  /// send on the simulator. Whether iOS treats a transfer started from the background as discretionary
+  /// by itself is not in the SDK headers and is unproven.
+  private let discretionary: Bool
+  /// Sessions that were ended and have not yet said so: no session with their identifier may be made.
+  private var ending: Set<String> = []
   private let after: (TimeInterval, @escaping () -> Void) -> Void
   private let lock = NSLock()
   private var uploaders: [String: BackgroundUploader] = [:]
 
   init(
-    root: URL, limits: BackgroundUploadLimits = BackgroundUploadLimits(), userInitiated: Bool = false,
+    root: URL, limits: BackgroundUploadLimits = BackgroundUploadLimits(), discretionary: Bool = false,
     after: @escaping (TimeInterval, @escaping () -> Void) -> Void = { delay, work in
       DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
   ) {
     self.root = root
     self.limits = limits
-    self.userInitiated = userInitiated
+    self.discretionary = discretionary
     self.after = after
   }
 
@@ -164,11 +182,13 @@ final class BackgroundUploadService {
     lock.lock()
     defer { lock.unlock() }
     if let found = uploaders[name.identifier] { return found }
+    // The earlier session of this name is still ending: a new one now would be the same session.
+    if ending.contains(name.identifier) { throw BackgroundUploadError.busy }
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     let journal = try BackgroundJournal(directory: folder(name))
     let made = BackgroundUploader(
       configuration: BackgroundUploader.configuration(
-        identifier: name.identifier, policy: name.policy, userInitiated: userInitiated),
+        identifier: name.identifier, policy: name.policy, userInitiated: !discretionary),
       journal: journal)
     uploaders[name.identifier] = made
     return made
@@ -177,8 +197,12 @@ final class BackgroundUploadService {
   /// The names of the sessions that exist for [account] (an account key as Dart knows it): the folders
   /// on disk, which also covers a session of an earlier life of the process.
   func sessions(account key: String) -> [UploadSessionName] {
-    let account = BackgroundJournal.safeName(key)
-    return allSessions().filter { $0.account == account }
+    sessions(accountPart: UploadSessionName.accountPart(key))
+  }
+
+  /// The same for an account part that is already a session name's own.
+  private func sessions(accountPart: String) -> [UploadSessionName] {
+    allSessions().filter { $0.account == accountPart }
   }
 
   private func allSessions() -> [UploadSessionName] {
@@ -197,12 +221,14 @@ final class BackgroundUploadService {
     guard BackgroundJournal.isPlainFileName(chunk.file),
       FileManager.default.fileExists(atPath: target.journal.chunkFileURL(chunk.file).path)
     else { throw BackgroundUploadError.invalid }
-    let held = sessions(account: name.account).flatMap { (try? uploader($0).journal.chunks()) ?? [] }
+    let held = sessions(accountPart: name.account).flatMap { (try? uploader($0).journal.chunks()) ?? [] }
     let known = held.contains { $0.id == chunk.id }
     if !known
       && (held.count + 1 > limits.maxChunks
         || held.reduce(Int64(0)) { $0 + $1.length } + chunk.length > limits.maxBytes)
     {
+      // The caller wrote the file first; nobody else would ever delete it.
+      try? FileManager.default.removeItem(at: target.journal.chunkFileURL(chunk.file))
       throw BackgroundUploadError.busy
     }
     try target.submit(chunk, authorization: authorization)
@@ -311,7 +337,7 @@ final class BackgroundUploadService {
   /// Purges every account that is not in [keep] (account keys as Dart knows them): the app may have
   /// been killed during a sign-out.
   func retain(accounts keep: [String]) {
-    let kept = Set(keep.map(BackgroundJournal.safeName))
+    let kept = Set(keep.map(UploadSessionName.accountPart))
     purge(sessions: allSessions().filter { !kept.contains($0.account) })
   }
 
@@ -321,9 +347,35 @@ final class BackgroundUploadService {
       let target = try? uploader(name)
       lock.lock()
       uploaders.removeValue(forKey: name.identifier)
+      if target != nil { ending.insert(name.identifier) }
       lock.unlock()
+      target?.onInvalidated = { [weak self] in
+        self?.lock.lock()
+        self?.ending.remove(name.identifier)
+        self?.lock.unlock()
+      }
       target?.invalidate()
       try? FileManager.default.removeItem(at: folder(name))
+    }
+  }
+
+  /// Deletes chunk files that no journal entry names and that are older than [minAge] seconds: the app
+  /// was killed between writing a file and handing it over. A file that is just being written is newer
+  /// than that and stays.
+  func sweepOrphans(minAge: TimeInterval = 600) {
+    let manager = FileManager.default
+    for name in allSessions() {
+      let journal =
+        lock.withLockedValue { uploaders[name.identifier]?.journal }
+        ?? (try? BackgroundJournal(directory: folder(name)))
+      guard let journal else { continue }
+      let referenced = Set(journal.chunks().map(\.file))
+      let files = (try? manager.contentsOfDirectory(atPath: journal.chunksDirectory.path)) ?? []
+      for file in files where !referenced.contains(file) {
+        let url = journal.chunksDirectory.appendingPathComponent(file)
+        let modified = (try? manager.attributesOfItem(atPath: url.path)[.modificationDate]) as? Date
+        if let modified, Date().timeIntervalSince(modified) >= minAge { try? manager.removeItem(at: url) }
+      }
     }
   }
 
@@ -345,6 +397,14 @@ final class BackgroundUploadService {
     return UploadEventsWake(session: identifier) { success in
       if success { gate.dartDone() } else { gate.force() }
     }
+  }
+}
+
+extension NSLock {
+  func withLockedValue<T>(_ body: () -> T) -> T {
+    lock()
+    defer { unlock() }
+    return body()
   }
 }
 
@@ -374,6 +434,11 @@ extension BackgroundOutcome {
 enum BackgroundUploadChannel {
   static let name = "dev.stube.photos/background_upload"
 
+  /// Flutter wants every answer on the main thread; the work of a `Task` ends on another.
+  private static func reply(_ result: @escaping FlutterResult, _ value: Any?) {
+    DispatchQueue.main.async { result(value) }
+  }
+
   static func register(
     messenger: FlutterBinaryMessenger, service: BackgroundUploadService = .shared
   ) {
@@ -394,10 +459,14 @@ enum BackgroundUploadChannel {
       let invalid = FlutterError(code: "invalid", message: nil, details: nil)
       switch call.method {
       case "directory":
-        guard let name = sessionName(), let url = try? service.chunksDirectory(name) else {
-          return result(invalid)
+        guard let name = sessionName() else { return result(invalid) }
+        do {
+          result(try service.chunksDirectory(name).path)
+        } catch BackgroundUploadError.busy {
+          result(FlutterError(code: "busy", message: nil, details: nil))
+        } catch {
+          result(invalid)
         }
-        result(url.path)
       case "submit":
         guard let name = sessionName(), let map = args["chunk"] as? [String: Any],
           let chunk = BackgroundChunk(wire: map), let token = args["authorization"] as? String
@@ -412,7 +481,7 @@ enum BackgroundUploadChannel {
         }
       case "list":
         guard let key = args["accountKey"] as? String else { return result(invalid) }
-        Task { result(await service.list(account: key).map { $0.wire }) }
+        Task { reply(result, await service.list(account: key).map { $0.wire }) }
       case "acknowledge":
         service.acknowledge(
           session: args["session"] as? String ?? "", id: args["id"] as? String ?? "")
@@ -427,22 +496,25 @@ enum BackgroundUploadChannel {
           return result(invalid)
         }
         let timeout = args["timeoutSeconds"] as? Double ?? 10
-        Task { result(await service.quiesce(account: key, itemKey: item, timeout: timeout)) }
+        Task { reply(result, await service.quiesce(account: key, itemKey: item, timeout: timeout)) }
       case "stopAll":
         guard let key = args["accountKey"] as? String else { return result(invalid) }
         let drop = args["drop"] as? Bool ?? false
         Task {
           await service.stopAll(account: key, drop: drop)
-          result(nil)
+          reply(result, nil)
         }
       case "move":
         guard let target = sessionName(), let from = args["session"] as? String,
           let id = args["id"] as? String
         else { return result(invalid) }
-        Task { result(await service.move(id: id, from: from, to: target)) }
+        Task { reply(result, await service.move(id: id, from: from, to: target)) }
       case "purge":
         guard let key = args["accountKey"] as? String else { return result(invalid) }
         service.purge(account: key)
+        result(nil)
+      case "sweep":
+        service.sweepOrphans()
         result(nil)
       case "retain":
         service.retain(accounts: args["accountKeys"] as? [String] ?? [])
