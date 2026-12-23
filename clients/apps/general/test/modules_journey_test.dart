@@ -83,13 +83,18 @@ void main() {
         themeMode: ThemeMode.light,
       ),
     );
-    await settle(tester);
+    await settleOrFail(
+      tester,
+      done: () => find.byType(TextField).evaluate().isNotEmpty,
+      what: 'the connect page',
+    );
     await tester.enterText(find.byType(TextField), 'home.example.org');
     await tester.pump();
     await tester.tap(find.widgetWithText(FilledButton, 'Connect'));
-    await settle(
+    await settleOrFail(
       tester,
       done: () => find.text('Sign in').evaluate().isNotEmpty,
+      what: 'the sign-in page',
     );
     await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
     await settle(
@@ -379,9 +384,10 @@ void main() {
 
     server.modulesStatus = 200;
     await tester.tap(find.text('Retry'));
-    await settle(
+    await settleOrFail(
       tester,
       done: () => find.byType(NavigationBar).evaluate().isNotEmpty,
+      what: 'the signed-in shell',
     );
 
     expect(openButton('Files'), findsOneWidget);
