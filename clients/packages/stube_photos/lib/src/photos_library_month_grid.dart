@@ -1,3 +1,4 @@
+import 'dart:async' show unawaited;
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show mapEquals;
@@ -342,6 +343,8 @@ class _PhotosLibraryVisibilityViewportState
   late final PhotosLibraryPlace? Function() _capturePlaceCallback =
       _capturePlace;
 
+  late final bool Function() _backToTopCallback = _backToTop;
+
   /// Set once the person has scrolled this grid, so a place kept from the grid
   /// before it never moves a list they are already reading.
   bool _scrolledByPerson = false;
@@ -352,6 +355,7 @@ class _PhotosLibraryVisibilityViewportState
     final tileReturn = widget.tileReturn;
     tileReturn?.scrollTo = _scrollToCallback;
     tileReturn?.capturePlace = _capturePlaceCallback;
+    tileReturn?.backToTop = _backToTopCallback;
     final place = tileReturn?.place;
     if (place != null) {
       tileReturn!.place = null;
@@ -385,8 +389,12 @@ class _PhotosLibraryVisibilityViewportState
       )) {
         oldWidget.tileReturn?.capturePlace = null;
       }
+      if (identical(oldWidget.tileReturn?.backToTop, _backToTopCallback)) {
+        oldWidget.tileReturn?.backToTop = null;
+      }
       widget.tileReturn?.scrollTo = _scrollToCallback;
       widget.tileReturn?.capturePlace = _capturePlaceCallback;
+      widget.tileReturn?.backToTop = _backToTopCallback;
     }
   }
 
@@ -549,6 +557,31 @@ class _PhotosLibraryVisibilityViewportState
     return false;
   }
 
+  bool _backToTop() {
+    if (!_controller.hasClients) return true;
+    final position = _controller.position;
+    if (position.pixels <= position.minScrollExtent) {
+      return widget.onLoadNewer == null;
+    }
+    // From far down, start close to the top: scrolling through the whole month
+    // would load the thumbnails on the way.
+    final near = position.minScrollExtent + position.viewportDimension;
+    if (position.pixels > near) _controller.jumpTo(near);
+    final motion = Theme.of(context).extension<StubeTokens>()!.motion;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _controller.jumpTo(position.minScrollExtent);
+    } else {
+      unawaited(
+        _controller.animateTo(
+          position.minScrollExtent,
+          duration: motion.slow,
+          curve: motion.standard,
+        ),
+      );
+    }
+    return true;
+  }
+
   @override
   void dispose() {
     if (identical(widget.tileReturn?.scrollTo, _scrollToCallback)) {
@@ -556,6 +589,9 @@ class _PhotosLibraryVisibilityViewportState
     }
     if (identical(widget.tileReturn?.capturePlace, _capturePlaceCallback)) {
       widget.tileReturn?.capturePlace = null;
+    }
+    if (identical(widget.tileReturn?.backToTop, _backToTopCallback)) {
+      widget.tileReturn?.backToTop = null;
     }
     _controller.dispose();
     _visibilityChanges.dispose();

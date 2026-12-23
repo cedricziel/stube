@@ -38,3 +38,4 @@ Requires: photos-online-library group 2
 Requires: photos-online-library group 2
 
 - [x] 5.1 Open the next newer month at its end by scrolling up past the top or with **Newer**, and limit pull to refresh to months where that gesture has no newer month to open. Prove with the `photos_library_screen_newer` tests `scrolling_up_past_the_top_opens_it_at_its_end`, `its_button_opens_it_at_its_end_and_loads_it_when_needed`, `a_pull_refreshes_only_in_the_newest_month`, and `it_leaves_a_failed_older_month_behind` in `clients/apps/photos/test/photos_library_screen_test.dart`.
+- [x] 5.2 Let a tap on the shown Library tab go to the top of the month, then to the newest month. Prove with the `photos_library_screen_newer` tests `the_library_tab_goes_to_the_top_then_to_the_newest_month` and `the_library_tab_keeps_the_month_while_selecting` in `clients/apps/photos/test/photos_library_screen_test.dart`.

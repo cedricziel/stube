@@ -7,6 +7,7 @@ class PhotosLibraryVisibility extends InheritedWidget {
     required this.visible,
     required this.visibility,
     required super.child,
+    this.reselected,
     super.key,
   });
 
@@ -15,6 +16,9 @@ class PhotosLibraryVisibility extends InheritedWidget {
 
   /// Synchronously tracks whether Library is the selected destination.
   final ValueNotifier<bool> visibility;
+
+  /// Notifies when the person chooses Library while it is already shown.
+  final Listenable? reselected;
 
   /// Reads the nearest destination scope; standalone Library screens are visible.
   static bool of(BuildContext context) =>
@@ -28,8 +32,14 @@ class PhotosLibraryVisibility extends InheritedWidget {
       .dependOnInheritedWidgetOfExactType<PhotosLibraryVisibility>()
       ?.visibility;
 
+  /// Reads the nearest [reselected], null for a standalone Library screen.
+  static Listenable? reselectedOf(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<PhotosLibraryVisibility>()
+      ?.reselected;
+
   @override
   bool updateShouldNotify(PhotosLibraryVisibility oldWidget) =>
       visible != oldWidget.visible ||
-      !identical(visibility, oldWidget.visibility);
+      !identical(visibility, oldWidget.visibility) ||
+      !identical(reselected, oldWidget.reselected);
 }

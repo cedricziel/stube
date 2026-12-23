@@ -67,6 +67,11 @@ The Library SHALL order months newest first and load older months as the person 
 - **WHEN** the person scrolls up past the top of an older month, or activates **Newer** there
 - **THEN** the next newer month opens at its end, so scrolling up continues in reverse order; a pending or failed step to an older month is dropped, and the newest month offers no **Newer**
 
+#### Scenario: Tap the Library tab while Library is shown
+
+- **WHEN** the person taps the Library tab of the Photos app while Library is shown
+- **THEN** the month scrolls to its top; a tap at the top of an older month opens the newest month at its top, except while photos are being selected; neither starts a refresh
+
 #### Scenario: Retain a bounded month window
 
 - **WHEN** the person scrolls to another month

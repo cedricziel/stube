@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:photos/photos_library_navigation.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -115,7 +116,7 @@ void main() {
     );
   }
 
-  Widget app(PhotosLibraryScreen screen) => MaterialApp(
+  Widget app(Widget screen) => MaterialApp(
     theme: StubeTheme.light(),
     home: Scaffold(body: screen),
   );
@@ -1076,10 +1077,11 @@ void main() {
       WidgetTester tester, {
       List<String> keys = const ['2026-07', '2026-06'],
       Future<PhotosTimelineBucketContents> Function(String key)? read,
+      Widget Function(Widget library)? frame,
     }) async {
       final activeSession = await session(tester);
       await tester.pumpWidget(
-        app(
+        (frame ?? app)(
           PhotosLibraryScreen(
             session: activeSession,
             createLoader: (_) => months = PhotosLibraryMonthLoader(
@@ -1089,6 +1091,9 @@ void main() {
               refreshGeneration: () => refreshes,
             ),
             onRefreshStarted: () => refreshes++,
+            // Offers Select; no test here opens a photo.
+            createPreviewClient: ({required session, required isCurrent}) =>
+                throw UnimplementedError(),
             isSessionActive: (_) => true,
             createThumbnailLoader: (active, onReauthenticationRequired) =>
                 thumbnailLoader(
@@ -1174,6 +1179,63 @@ void main() {
       await settle(tester);
       expect(refreshes, before + 1);
       expect(months.activeMonthKey, '2026-07');
+    });
+
+    Widget tabs(Widget library) => app(
+      PhotosLibraryNavigation(
+        library: library,
+        albums: const Text('Albums slot'),
+        accountName: 'Alex',
+        onAccount: () {},
+      ),
+    );
+    Future<void> tapLibrary(WidgetTester tester) async {
+      await tester.tap(find.widgetWithText(NavigationDestination, 'Library'));
+      await settle(tester);
+    }
+
+    void phone(WidgetTester tester) {
+      tester.view.physicalSize = const Size(390, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+    }
+
+    testWidgets('the_library_tab_goes_to_the_top_then_to_the_newest_month', (
+      tester,
+    ) async {
+      phone(tester);
+      await mount(tester, keys: ['2026-07', '2026-06', '2026-04'], frame: tabs);
+      await openOlder(tester);
+      await openOlder(tester);
+      expect(months.activeMonthKey, '2026-04');
+      final before = refreshes;
+      position(tester).jumpTo(position(tester).maxScrollExtent);
+      await tester.pump();
+
+      await tapLibrary(tester);
+      expect(months.activeMonthKey, '2026-04');
+      expect(position(tester).pixels, 0);
+
+      await tapLibrary(tester);
+      expect(months.activeMonthKey, '2026-07');
+      expect(position(tester).pixels, 0);
+
+      await tapLibrary(tester);
+      expect(months.activeMonthKey, '2026-07');
+      expect(refreshes, before);
+    });
+
+    testWidgets('the_library_tab_keeps_the_month_while_selecting', (
+      tester,
+    ) async {
+      phone(tester);
+      await mount(tester, frame: tabs);
+      await openOlder(tester);
+      await tester.tap(find.text('Select'));
+      await settle(tester);
+      expect(find.byKey(newer), findsNothing);
+      await tapLibrary(tester);
+      expect(months.activeMonthKey, '2026-06');
     });
 
     testWidgets('it_leaves_a_failed_older_month_behind', (tester) async {
