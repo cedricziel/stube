@@ -16,6 +16,8 @@ class MainActivity : FlutterActivity() {
         flutterEngine.plugins.add(StagingSpacePlugin())
         flutterEngine.plugins.add(DeviceConditionsPlugin())
         flutterEngine.plugins.add(ShareIntakePlugin())
+        // The automatic backup's schedule, which Dart sets and takes back.
+        BackgroundBackup.register(this, flutterEngine.dartExecutor.binaryMessenger)
         // Dart asks for this only while a backup run goes and its screen is in front.
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.stube.photos/screen")
             .setMethodCallHandler { call, result ->
