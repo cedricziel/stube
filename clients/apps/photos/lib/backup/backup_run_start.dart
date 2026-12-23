@@ -68,6 +68,10 @@ enum BackupRunRefusal {
   /// (id or name), policy, start day or household. Found before the household was asked, the
   /// ledger opened or anything else was touched.
   continueBindingMismatch,
+
+  /// The caller's `cancel` completed while the run was being prepared (the household was still
+  /// being asked): nothing was opened, read or changed.
+  cancelled,
 }
 
 /// What a person confirmed for a Continue, in the engine's own types: the pending Continue a run
@@ -268,10 +272,15 @@ final class BackupRunStart {
 
   /// Checks everything and builds the run, or throws [BackupRunRefused]. The caller closes the
   /// result.
-  Future<PreparedBackup> prepare() => _prepare(continuing: false);
+  ///
+  /// With [cancel], the wait for the server's answer about the household ends when it completes
+  /// and the result is [BackupRunRefusal.cancelled].
+  Future<PreparedBackup> prepare({Future<void>? cancel}) =>
+      _prepare(continuing: false, cancel: cancel);
 
   /// Like [prepare], for the device of a pending Continue (see the class documentation).
-  Future<PreparedBackup> prepareContinuing() => _prepare(continuing: true);
+  Future<PreparedBackup> prepareContinuing({Future<void>? cancel}) =>
+      _prepare(continuing: true, cancel: cancel);
 
   /// Like [prepareContinuing], and the run it builds also finishes the setup record when it was
   /// a full success (see [continueLockSteps]); [PreparedBackup.completion] says what became of
@@ -284,12 +293,19 @@ final class BackupRunStart {
   /// opened or anything touched. There is no earlier read to race with.
   Future<PreparedBackup> prepareContinuingToComplete({
     ContinueBinding? binding,
-  }) => _prepare(continuing: true, completing: true, binding: binding);
+    Future<void>? cancel,
+  }) => _prepare(
+    continuing: true,
+    completing: true,
+    binding: binding,
+    cancel: cancel,
+  );
 
   Future<PreparedBackup> _prepare({
     required bool continuing,
     bool completing = false,
     ContinueBinding? binding,
+    Future<void>? cancel,
   }) async {
     var over = false;
     unawaited(
@@ -335,7 +351,9 @@ final class BackupRunStart {
 
     final String? served;
     try {
-      served = await currentHousehold();
+      served = await _unlessCancelled(currentHousehold(), cancel);
+    } on BackupRunRefused {
+      rethrow;
     } on Exception {
       requireActive();
       throw const BackupRunRefused(BackupRunRefusal.householdUnknown);
@@ -519,7 +537,10 @@ final class BackupRunStart {
     Future<void>? cancel,
     ContinueBinding? binding,
   }) async {
-    final prepared = await prepareContinuingToComplete(binding: binding);
+    final prepared = await prepareContinuingToComplete(
+      binding: binding,
+      cancel: cancel,
+    );
     try {
       final result = await prepared.backup.run(
         origin: origin,
@@ -533,12 +554,12 @@ final class BackupRunStart {
   }
 
   Future<ForegroundRunResult> _run(
-    Future<PreparedBackup> Function() prepare,
+    Future<PreparedBackup> Function({Future<void>? cancel}) prepare,
     RunOrigin origin,
     RunObserver? observer,
     Future<void>? cancel,
   ) async {
-    final prepared = await prepare();
+    final prepared = await prepare(cancel: cancel);
     try {
       return await prepared.backup.run(
         origin: origin,
@@ -561,4 +582,20 @@ final class ContinuedRun {
 
   /// [ContinueCompleted] or why the record is still pending.
   final ContinueCompletion completion;
+}
+
+/// [asking] unless [cancel] completes first: then [BackupRunRefused] with [BackupRunRefusal.cancelled]
+/// and the answer, whenever it comes, is dropped.
+Future<String?> _unlessCancelled(Future<String?> asking, Future<void>? cancel) {
+  if (cancel == null) return asking;
+  final stopped = Completer<String?>();
+  unawaited(
+    cancel.then(
+      (_) => stopped.complete(
+        Future.error(const BackupRunRefused(BackupRunRefusal.cancelled)),
+      ),
+      onError: (Object _) {},
+    ),
+  );
+  return Future.any([asking, stopped.future]);
 }

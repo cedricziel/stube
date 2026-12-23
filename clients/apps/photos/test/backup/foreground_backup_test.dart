@@ -436,12 +436,46 @@ void main() {
       );
     });
 
-    test('turning_automatic_backup_off_during_a_scheduled_run_stops_the_next_chunk', () async {
-      library.assetList = [photo(3), photo(2), photo(1)];
+    /// The first chunk is held at the system's door while the person turns the choice off. The
+    /// write is made only once [others] more chunks are with the system, so the order does not
+    /// depend on how fast the host is.
+    void turnOffWhileTheFirstChunkIsHeld({int others = 0}) {
+      var first = true;
       native.beforeSubmit = () async {
-        native.beforeSubmit = null;
+        if (!first) return;
+        first = false;
+        for (var i = 0; i < 500 && native.submitted.length < others; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
         await automatic.write(on: false);
       };
+    }
+
+    test('turning_automatic_backup_off_during_a_scheduled_run_stops_the_next_chunk', () async {
+      // One transfer at a time (mobile data): the next chunk is cut only after the first is with
+      // the system, which was after the choice was saved, so it is never handed over.
+      policy = const BackupPolicy(cellular: CellularUse.photos);
+      conditions = _cellular;
+      library.assetList = [photo(3), photo(2), photo(1)];
+      turnOffWhileTheFirstChunkIsHeld();
+
+      final ended = await assemble(
+        nativeUploads: native,
+      ).run(origin: RunOrigin.scheduled) as RunEnded;
+
+      expect(ended.stopReason, 'automatic-off');
+      expect(native.submitted.map((c) => c.itemKey), [
+        ItemKeyCodec.encode('p3', 'photo'),
+      ], reason: 'only the chunk that was already at the door');
+      expect(native.chunks, isEmpty, reason: 'and that one was dropped again');
+    });
+
+    test('turning_automatic_backup_off_while_several_chunks_are_in_flight_leaves_nothing_with_the_system', () async {
+      // Wi-Fi allows several transfers at once: a chunk may pass its last look before the choice is
+      // saved. The look after its submit finds the choice off and drops it, so what counts is that
+      // nothing stays, not that nothing was ever submitted.
+      library.assetList = [photo(3), photo(2), photo(1)];
+      turnOffWhileTheFirstChunkIsHeld(others: 2);
 
       final ended = await assemble(
         nativeUploads: native,
@@ -450,8 +484,14 @@ void main() {
       expect(ended.stopReason, 'automatic-off');
       expect(
         native.submitted.map((c) => c.itemKey),
-        isNot(contains(ItemKeyCodec.encode('p1', 'photo'))),
-        reason: 'the third photo was never handed over',
+        contains(ItemKeyCodec.encode('p1', 'photo')),
+        reason: 'the others passed their last look before the choice was saved',
+      );
+      expect(native.chunks, isEmpty);
+      expect(
+        native.stopped.any((s) => s.$2),
+        isTrue,
+        reason: 'stopped and dropped',
       );
     });
 

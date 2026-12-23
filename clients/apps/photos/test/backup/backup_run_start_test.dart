@@ -926,6 +926,71 @@ void main() {
       await expectZeroWork();
     });
 
+    test('a_stop_while_the_household_is_asked_ends_the_wait_at_once', () async {
+      await register();
+      final answer = Completer<String?>();
+      final asked = Completer<void>();
+      final stop = Completer<void>();
+      var opens = 0;
+      final running = refusalOf(
+        () => starter(
+          currentHousehold: () {
+            asked.complete();
+            return answer.future; // a request that never comes back
+          },
+          openLedger: (f, s) {
+            opens++;
+            return openExistingBackupLedger(f, s);
+          },
+        ).run(cancel: stop.future),
+      );
+      await asked.future;
+
+      stop.complete();
+      final refused = await running.timeout(const Duration(seconds: 5));
+
+      expect(refused.refusal, BackupRunRefusal.cancelled);
+      expect(opens, 0, reason: 'the ledger was not even opened');
+      await expectZeroWork();
+      answer.complete(household); // a late answer changes nothing
+      await Future<void>.delayed(Duration.zero);
+      await expectZeroWork();
+    });
+
+    test(
+      'a_stop_that_came_before_the_answer_is_not_a_refusal_of_the_setup',
+      () async {
+        await register();
+        final answer = Completer<String?>();
+        final stop = Completer<void>()..complete();
+
+        final refused = await refusalOf(
+          () =>
+              starter(currentHousehold: () => answer.future)
+                  .run(cancel: stop.future),
+        );
+
+        expect(refused.refusal, BackupRunRefusal.cancelled);
+        answer.completeError(
+          StateError('late failure'),
+        ); // is not an unhandled error
+        await Future<void>.delayed(Duration.zero);
+      },
+    );
+
+    test('an_answer_before_the_stop_runs_as_it_did', () async {
+      await register();
+      library.assetList = [_photo(1)];
+      claim([1]);
+      final stop = Completer<void>();
+
+      final result = await starter().run(cancel: stop.future) as RunEnded;
+
+      expect((result.uploaded, result.stopReason), (1, null));
+      stop.complete(); // after the run: nothing to unhandle
+      await Future<void>.delayed(Duration.zero);
+    });
+
     test('while_the_ledger_opens_it_is_closed_again', () async {
       await register();
       final gate = Completer<void>();
