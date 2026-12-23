@@ -40,7 +40,7 @@ A download by a caller without `library` is named from the time taken and the fi
 
 ### 5. When access ends
 
-Every request is checked, so a removed share, an unshared or deleted album or a removed photo answers 404 at the next request.
+Every request is checked, so a removed share, an unshared or deleted album or a removed photo answers 404 at the next request, unless another share or the viewer's library still gives the same photo.
 
 What a device already holds cannot be recalled:
 

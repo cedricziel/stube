@@ -114,12 +114,17 @@ A shared album SHALL show each identical photo once. What a viewer receives SHAL
 
 ### Requirement: Access ends at the next request
 
-After a share is removed, a viewer leaves it, a photo is removed, trashed or deleted, or the album is deleted, every request of the viewer for what that access covered SHALL answer 404 `urn:stube:problem:not-found`. Derivatives served to a caller who holds the photo only through an album SHALL NOT be cacheable without revalidation.
+After a share is removed, a viewer leaves it, a photo is removed, trashed or deleted, or the album is deleted, every request of the viewer for what only that access gave them SHALL answer 404 `urn:stube:problem:not-found`. A photo the viewer also holds through another shared album or their own library stays readable. Derivatives served to a caller who holds the photo only through an album SHALL NOT be cacheable without revalidation.
 
 #### Scenario: Unshare
 
 - **WHEN** A removes B's share and B's client asks for a thumbnail it showed before
 - **THEN** the answer is 404
+
+#### Scenario: Another album still gives the photo
+
+- **WHEN** B sees one photo in two albums shared with B, and the share of one is removed
+- **THEN** that album answers 404, and B still reads the photo through the other
 
 #### Scenario: Trash and restore
 
@@ -133,8 +138,13 @@ After a share is removed, a viewer leaves it, a photo is removed, trashed or del
 
 #### Scenario: A viewer leaves the household
 
-- **WHEN** viewer B is removed from the household
-- **THEN** B's share of the album is gone and does not return if B rejoins
+- **WHEN** viewer B, named by account in a share, is removed from the household
+- **THEN** that share is gone and does not return if B rejoins
+
+#### Scenario: Rejoining under an everyone share
+
+- **WHEN** an album is shared with everyone in the household, and B leaves and rejoins
+- **THEN** B sees the album again
 
 ### Requirement: A shared album is left behind without an owner
 
