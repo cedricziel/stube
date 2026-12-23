@@ -25,7 +25,7 @@ import 'package:photos/photos_backup_status_screen.dart';
 import 'package:photos/photos_pending_continue.dart';
 import 'package:stube_ui/stube_ui.dart';
 
-import 'support/app_fixture.dart' show settleOrFail;
+import 'support/app_fixture.dart' show platform, settleOrFail;
 import 'support/backup_world.dart';
 
 final _setUp = find.byKey(const ValueKey('photos-backup-set-up'));
@@ -569,13 +569,28 @@ void main() {
   });
 
   group('not set up', () {
-    pageTest('offers the opt-in, says it only runs while Photos is open, '
+    pageTest('on an iPhone says that backup only runs while Photos is open', (
+      tester,
+    ) async {
+      platform(TargetPlatform.iOS);
+      await show(tester, w.makeBackup());
+      await untilShown(
+        tester,
+        find.textContaining('only while Photos is open'),
+        'the words',
+      );
+    });
+
+    pageTest('offers the opt-in, says what leaving Photos does, '
         'and has read, asked and written nothing', (tester) async {
       final backup = w.makeBackup();
       await show(tester, backup);
       await untilShown(tester, _setUp, 'the opt-in');
 
-      expect(find.textContaining('only while Photos is open'), findsOneWidget);
+      expect(
+        find.textContaining('goes on when you leave Photos'),
+        findsOneWidget,
+      );
       expect(find.text('Set up backup'), findsOneWidget);
       expect(_backUpNow, findsNothing);
       expect(w.source.enumerations, 0);
@@ -627,7 +642,10 @@ void main() {
       await untilShown(tester, _finishSetup, 'Finish setup');
 
       expect(_backUpNow, findsNothing);
-      expect(find.textContaining('only while Photos is open'), findsOneWidget);
+      expect(
+        find.textContaining('goes on when you leave Photos'),
+        findsOneWidget,
+      );
       await tester.tap(_finishSetup);
       await untilShown(
         tester,
@@ -732,7 +750,10 @@ void main() {
     pageTest('Back up now runs once, is disabled while it goes and then '
         'is offered again', (tester) async {
       final backup = await enrolled(tester);
-      expect(find.textContaining('only while Photos is open'), findsOneWidget);
+      expect(
+        find.textContaining('goes on when you leave Photos'),
+        findsOneWidget,
+      );
       expect(
         tester.getSize(find.byType(CustomScrollView)).height,
         greaterThan(300),

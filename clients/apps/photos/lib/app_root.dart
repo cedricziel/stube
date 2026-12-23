@@ -1196,9 +1196,11 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // Backup works only while the app is open: going to the background ends a run, and nothing
+    // Unless the phone holds the run (Android), going to the background ends it, and nothing
     // resumes it by itself when the app comes back (the person presses "Back up now").
-    if (state == AppLifecycleState.paused) _backup?.stop();
+    if (state == AppLifecycleState.paused && !(_backup?.keptAlive ?? false)) {
+      _backup?.stop();
+    }
     // Nothing is asked of the server from the background; the return asks again.
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||

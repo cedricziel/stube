@@ -188,7 +188,80 @@ struct BackgroundTasksTests {
     calls.runAfterGrace()
     #expect(task.completions == [false])
     calls.runNextTurn()
+    #expect(calls.idle == 0, "Dart has not said it stopped: the engine is kept (see the next tests)")
+    center.finished(
+      identifier: "dev.stube.photos.backup", launch: calls.launches()[0], success: false)
+    calls.runNextTurn()
     #expect(calls.idle == 1)
+    #expect(task.completions == [false], "its answer does not complete the task a second time")
+  }
+
+  // MARK: the engine outlives a run Dart is still unwinding
+
+  @Test func theEngineIsNotLetGoOfWhileDartUnwindsARunTheSystemTookBack() {
+    let (center, calls) = center()
+    listen(center, calls)
+    let task = FakeTask("dev.stube.photos.backup")
+    center.handle(task)
+    task.expirationHandler?()
+    calls.runAfterGrace()  // the grace is over: the task is failed for the system
+    calls.runNextTurn()
+    #expect(task.completions == [false])
+    #expect(calls.idle == 0, "the run still holds the backup lock; destroying the engine would leave it behind")
+
+    center.finished(
+      identifier: "dev.stube.photos.backup", launch: calls.launches()[0], success: false)
+    #expect(calls.idle == 0, "not inside the call that finished it")
+    calls.runNextTurn()
+    #expect(calls.idle == 1, "the run released its locks before it answered")
+  }
+
+  @Test func aRunThatNeverAnswersDoesNotKeepTheEngineForEver() {
+    let (center, calls) = center()
+    listen(center, calls)
+    let task = FakeTask("dev.stube.photos.backup")
+    center.handle(task)
+    task.expirationHandler?()
+    calls.runAfterGrace()
+    calls.runNextTurn()
+    #expect(calls.idle == 0)
+
+    calls.runAfterGrace()  // the bound on the unwinding
+    calls.runNextTurn()
+    #expect(calls.idle == 1)
+  }
+
+  @Test func theEngineIsAlsoKeptForARunANewerStartOfTheSameSlotReplaced() {
+    let (center, calls) = center()
+    listen(center, calls)
+    let first = FakeTask("dev.stube.photos.backup")
+    let second = FakeTask("dev.stube.photos.backup")
+    center.handle(first)
+    center.handle(second)
+    let launches = calls.launches()
+    #expect(first.completions == [false])
+
+    center.finished(identifier: "dev.stube.photos.backup", launch: launches[1], success: true)
+    calls.runNextTurn()
+    #expect(calls.idle == 0, "the replaced run is still unwinding")
+    center.finished(identifier: "dev.stube.photos.backup", launch: launches[0], success: false)
+    calls.runNextTurn()
+    #expect(calls.idle == 1)
+    #expect(second.completions == [true] && first.completions == [false])
+  }
+
+  @Test func anEngineThatIsGoneTakesItsUnwindingRunsWithIt() {
+    let (center, calls) = center()
+    listen(center, calls)
+    let task = FakeTask("dev.stube.photos.backup")
+    center.handle(task)
+    task.expirationHandler?()
+    calls.runAfterGrace()
+    center.dartIsGone(owner: calls.owner)
+    center.finished(identifier: "dev.stube.photos.backup", launch: calls.launches()[0], success: false)
+    calls.runNextTurn()
+    calls.runAfterGrace()
+    #expect(calls.idle == 1, "nothing is waited for once the Dart side is gone, and the host is told once")
   }
 
   @Test func aTaskDartFinishedInTimeIsNotFailedByTheGraceAfterwards() {
