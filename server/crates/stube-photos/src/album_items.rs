@@ -177,11 +177,16 @@ pub(crate) async fn add(
         return Ok(outcome);
     }
 
-    let held: i64 = sqlx::query_scalar("SELECT count(*) FROM album_items WHERE album_id = $1")
-        .bind(album)
-        .fetch_one(tx.conn())
-        .await
-        .map_err(|error| Problem::internal(&error))?;
+    // A trashed photo's row takes no room: it shows again only if the photo is restored.
+    let held: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM album_items i JOIN assets a \
+           ON a.household_id = i.household_id AND a.id = i.asset_id \
+         WHERE i.album_id = $1 AND a.trashed_at IS NULL",
+    )
+    .bind(album)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
     let held = usize::try_from(held).unwrap_or(usize::MAX);
     // Every copy goes in, so that losing one file leaves the photo in the album.
     let rows: Vec<Uuid> = candidates
@@ -1030,6 +1035,20 @@ mod tests {
         let mut expected = vec![still, plain];
         expected.sort_unstable();
         assert_eq!(held, expected);
+    }
+
+    /// Rows of trashed photos come back with them, and until then take no room.
+    #[tokio::test]
+    async fn a_trashed_photo_takes_no_room() {
+        let w = world().await;
+        let album = w.album().await;
+        let (old, new) = (w.photo().await, w.photo().await);
+        w.add(album, &[old]).await.unwrap();
+        trash(&w, old).await;
+
+        let added = w.add_with(&w.owner, album, body(&[new]), 1).await.unwrap();
+
+        assert_eq!(added.added, [global_asset(new)]);
     }
 
     #[tokio::test]

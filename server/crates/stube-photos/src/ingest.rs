@@ -654,7 +654,7 @@ async fn handle_lifecycle(
             }
             Ok(())
         }
-        FILE_DELETED => delete_file(ctx, tx, scope, event).await,
+        FILE_DELETED => delete_file(ctx, tx, scope, event, false).await,
         FOLDER_UPDATED | FOLDER_MOVED => move_folder(tx, event).await,
         FOLDER_TRASHED | FOLDER_RESTORED => toggle_folder(ctx, tx, event).await,
         FOLDER_DELETED => {
@@ -674,12 +674,23 @@ async fn handle_lifecycle(
             .fetch_all(tx.conn())
             .await
             .map_err(|error| storage_error(&error))?;
+            // Everything that stays is handed to at once, not file by file.
+            let leaving: Vec<Uuid> = sqlx::query_scalar(
+                "SELECT id FROM m_photos.assets WHERE household_id = $1 AND file_id = ANY($2) \
+                   AND trashed_at IS NULL",
+            )
+            .bind(tx.household())
+            .bind(&files)
+            .fetch_all(tx.conn())
+            .await
+            .map_err(|error| storage_error(&error))?;
+            hand_over(ctx, tx, &leaving).await?;
             for file in files {
                 let subject = GlobalId::from_parts("files", "file", file)
                     .map_err(|_| error_code("invalid-id"))?;
                 let mut child = event.clone();
                 child.subject = subject;
-                delete_file(ctx, tx, scope, &child).await?;
+                delete_file(ctx, tx, scope, &child, true).await?;
             }
             sqlx::query("DELETE FROM m_photos.sidecar_files WHERE household_id = $1 AND space_id = $3 AND (folder_path = $2 OR left(folder_path, length($2) + 1) = $2 || '/')")
                 .bind(tx.household()).bind(path).bind(space).execute(tx.conn()).await.map_err(|error| storage_error(&error))?;
@@ -999,13 +1010,15 @@ async fn delete_file(
     tx: &mut HouseholdTx,
     scope: &stube_sdk::TxScope,
     event: &EventEnvelope,
+    handed_over: bool,
 ) -> Result<(), ErrorCode> {
     sidecar::lock_pairing(tx)
         .await
         .map_err(|error| storage_error(&error))?;
+    // `NO KEY`: an add holding an album this hands over to may be inserting this asset.
     let asset: Option<(Uuid, i64, bool)> = sqlx::query_as(
         "SELECT id, revision, trashed_at IS NOT NULL FROM m_photos.assets \
-         WHERE household_id = $1 AND file_id = $2 FOR UPDATE",
+         WHERE household_id = $1 AND file_id = $2 FOR NO KEY UPDATE",
     )
     .bind(tx.household())
     .bind(event.subject.uuid())
@@ -1023,7 +1036,7 @@ async fn delete_file(
     };
     // A trashed copy handed over when it was trashed; doing it again would undo what the
     // person has changed on the remaining copies since.
-    if !trashed {
+    if !trashed && !handed_over {
         hand_over(ctx, tx, &[asset]).await?;
     }
     sqlx::query("DELETE FROM m_photos.sidecar_files WHERE household_id = $1 AND (file_id = $2 OR asset_id = $3)")
@@ -1536,8 +1549,11 @@ pub(crate) mod tests {
 
     /// A handler whose context also logs changes, which handing album places on needs, and
     /// that can delete.
-    pub(crate) fn handler_with_albums(db: &stube_db::Db) -> Arc<dyn super::EventHandler> {
-        let (events, jobs) = (Arc::new(EventRecorder::default()), Arc::default());
+    pub(crate) fn handler_with_albums(
+        db: &stube_db::Db,
+        events: Arc<EventRecorder>,
+    ) -> Arc<dyn super::EventHandler> {
+        let jobs = Arc::default();
         let blobs: Arc<dyn Blobs> = Arc::new(ReferenceSet::default());
         let ctx = context_with_search(
             serde_json::Value::Null,

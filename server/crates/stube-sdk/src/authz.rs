@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::BoxFuture;
 use crate::contributions::Contribution;
-use crate::ids::{GlobalId, HouseholdId, IdError};
+use crate::ids::{AccountId, GlobalId, HouseholdId, IdError};
 use crate::module::Capability;
 use crate::principal::{Principal, Scopes};
 use crate::problem::{CoreProblem, FieldError, Problem};
@@ -709,6 +709,36 @@ pub trait Authz: Send + Sync {
         permission: &'a str,
         objects: &'a [ObjectRef],
     ) -> BoxFuture<'a, Result<Vec<bool>, AuthzError>>;
+
+    /// Of up to [`MAX_BATCH`] objects, in order, whether `account` holds `permission` on
+    /// each as a member of the transaction's household, as [`Authz::check`] would answer
+    /// for it, read for all the objects at once. For a job or event handler, which knows
+    /// an account but has no principal of it; a request checks its own principal. An
+    /// account that is no member holds nothing. The default denies every object.
+    fn check_batch_as<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        account: AccountId,
+        permission: &'a str,
+        objects: &'a [ObjectRef],
+    ) -> BoxFuture<'a, Result<Vec<bool>, AuthzError>> {
+        let _ = (tx, account, permission);
+        Box::pin(async move { Ok(vec![false; objects.len()]) })
+    }
+
+    /// [`Authz::check_batch_as`], also over what removed objects granted when they were
+    /// removed, as [`Authz::check_removed`] answers: for a handler asking who held an
+    /// object that is going away. The default denies every object.
+    fn check_removed_batch_as<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        account: AccountId,
+        permission: &'a str,
+        objects: &'a [ObjectRef],
+    ) -> BoxFuture<'a, Result<Vec<bool>, AuthzError>> {
+        let _ = (tx, account, permission);
+        Box::pin(async move { Ok(vec![false; objects.len()]) })
+    }
 
     /// Whether `p` holds `required` on `object`, and if not, whether it sees the object
     /// at all (the type's visibility permission).
