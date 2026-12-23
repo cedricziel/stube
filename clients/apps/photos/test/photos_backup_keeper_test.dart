@@ -1,0 +1,160 @@
+// A run on Android is held by the phone, so that leaving the app need not end it.
+
+import 'dart:async';
+
+import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:photos/backup/run_keeper.dart';
+import 'package:photos/photos_backup_composition.dart';
+
+import 'support/app_fixture.dart' show platform, settleOrFail;
+import 'support/backup_world.dart';
+
+final class _Keeper implements RunKeeper {
+  var answer = true;
+  Completer<bool>? later;
+  var holds = 0;
+  var releases = 0;
+  final shown = <(int, int?)>[];
+  VoidCallback? lost;
+
+  @override
+  Future<bool> hold() async {
+    holds++;
+    return later?.future ?? answer;
+  }
+
+  @override
+  Future<void> show({required int done, required int? total}) async =>
+      shown.add((done, total));
+
+  @override
+  Future<void> release() async => releases++;
+
+  @override
+  set onLost(VoidCallback? callback) => lost = callback;
+}
+
+void main() {
+  driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+  late BackupWorld w;
+  late _Keeper keeper;
+  setUp(() async {
+    w = await BackupWorld.create();
+    keeper = _Keeper();
+  });
+
+  /// A run that is under way, held at the read of its first item.
+  Future<(PhotosBackup, Completer<void>)> running(WidgetTester tester) async {
+    final backup = w.makeBackup(keeper: keeper);
+    await tester.runAsync(() => w.register(backup));
+    final read = w.source.hold = Completer<void>();
+    unawaited(backup.backUpNow());
+    await settleOrFail(
+      tester,
+      done: () => w.source.opened.isNotEmpty,
+      what: 'the run to read',
+    );
+    return (backup, read);
+  }
+
+  Future<void> finish(WidgetTester tester, Completer<void> read) async {
+    if (!read.isCompleted) read.complete();
+    var closed = false;
+    final closing = w.closeBackups().whenComplete(() => closed = true);
+    await settleOrFail(tester, done: () => closed, what: 'the backup to close');
+    await closing;
+    await tester.runAsync(w.deleteFolder);
+  }
+
+  testWidgets('a run is held while it goes, and let go when it ends', (
+    tester,
+  ) async {
+    final (backup, read) = await running(tester);
+
+    expect((keeper.holds, keeper.releases, backup.keptAlive), (1, 0, true));
+    read.complete();
+    await settleOrFail(
+      tester,
+      done: () => !backup.busy,
+      what: 'the run to end',
+    );
+    await tester.pump();
+
+    expect((keeper.releases, backup.keptAlive), (1, false));
+    expect(keeper.shown.last.$2, 2, reason: 'the notification counts');
+    await finish(tester, read);
+  });
+
+  testWidgets('a phone that will not hold it keeps nothing alive', (
+    tester,
+  ) async {
+    keeper.answer = false;
+    final (backup, read) = await running(tester);
+
+    expect(backup.keptAlive, isFalse);
+    await finish(tester, read);
+  });
+
+  testWidgets('a hold refused only after the app was left ends the run', (
+    tester,
+  ) async {
+    keeper.later = Completer<bool>();
+    final (backup, read) = await running(tester);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    keeper.later!.complete(false);
+    await tester.pump();
+    read.complete();
+    await settleOrFail(
+      tester,
+      done: () => !backup.busy,
+      what: 'the run to end',
+    );
+
+    expect(backup.stopCount, 1);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await finish(tester, read);
+  });
+
+  testWidgets('a hold taken back out of sight ends the run', (tester) async {
+    final (backup, read) = await running(tester);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    keeper.lost!();
+    read.complete();
+    await settleOrFail(
+      tester,
+      done: () => !backup.busy,
+      what: 'the run to end',
+    );
+
+    expect(backup.stopCount, 1);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await finish(tester, read);
+  });
+
+  testWidgets('the app\'s channel is asked on Android only', (tester) async {
+    final calls = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('dev.stube.photos/run'),
+      (call) async {
+        calls.add(call.method);
+        return true;
+      },
+    );
+
+    platform(TargetPlatform.iOS);
+    expect(await MethodChannelRunKeeper().hold(), isFalse);
+    expect(calls, isEmpty);
+
+    platform(TargetPlatform.android);
+    final android = MethodChannelRunKeeper();
+    expect(await android.hold(), isTrue);
+    await android.show(done: 1, total: 2);
+    await android.release();
+    expect(calls, ['hold', 'show', 'release']);
+  });
+}
