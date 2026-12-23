@@ -5,6 +5,10 @@
 //! statement adds to `reserved_bytes` only while used plus reserved plus the new bytes
 //! stay within the level's quota, so of two writers racing for the last bytes the row
 //! lock lets exactly one through.
+//!
+//! Lock order on `core.storage_usage`, against deadlocks: the household row first, then
+//! account rows by account ID. It holds within each call here; a caller's transaction
+//! that charges one account and then frees another's in a later call can still cross.
 
 use sqlx::{Acquire, PgConnection};
 use stube_sdk::{AccountId, BlobError, HouseholdId, QuotaScope};
@@ -151,16 +155,21 @@ pub async fn unreserve(
     account: Option<AccountId>,
     bytes: u64,
 ) -> Result<(), BlobError> {
-    sqlx::query(
-        "UPDATE core.storage_usage SET reserved_bytes = greatest(reserved_bytes - $3, 0) \
-         WHERE household_id = $1 AND (account_id IS NULL OR account_id = $2)",
-    )
-    .bind(household.uuid())
-    .bind(account.map(|a| a.uuid()))
-    .bind(i64::try_from(bytes).unwrap_or(i64::MAX))
-    .execute(conn)
-    .await
-    .map_err(backend)?;
+    let bytes = i64::try_from(bytes).unwrap_or(i64::MAX);
+    // One statement per level: a single one would lock the two rows in scan order.
+    let levels = std::iter::once(None).chain(account.map(|a| Some(a.uuid())));
+    for level in levels {
+        sqlx::query(
+            "UPDATE core.storage_usage SET reserved_bytes = greatest(reserved_bytes - $3, 0) \
+             WHERE household_id = $1 AND account_id IS NOT DISTINCT FROM $2",
+        )
+        .bind(household.uuid())
+        .bind(level)
+        .bind(bytes)
+        .execute(&mut *conn)
+        .await
+        .map_err(backend)?;
+    }
     Ok(())
 }
 

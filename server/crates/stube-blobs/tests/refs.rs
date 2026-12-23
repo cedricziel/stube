@@ -827,3 +827,63 @@ async fn a_purge_keeps_references_written_later_in_an_older_transaction() {
     owners.sort_unstable();
     assert_eq!(owners, [renewed.uuid(), added.uuid()]);
 }
+
+/// A release that frees several accounts' charges locks their usage rows by account ID,
+/// so two such releases cannot each hold the row the other waits for.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn release_locks_account_usage_in_account_order() {
+    let fx = Fixture::new().await;
+    // Version 7 IDs: `first` sorts before `second`. `second` uploads first, so its usage
+    // row also comes first in the table.
+    let (first, second) = (fx.member(), fx.member());
+    let theirs = fx.upload(&second, b"of the second").await;
+    let ours = fx.upload(&first, b"of the first").await;
+    let owner = file();
+    fx.reference(&second, &theirs, &owner, Grant::Claim)
+        .await
+        .unwrap();
+    fx.reference(&first, &ours, &owner, Grant::Claim)
+        .await
+        .unwrap();
+    let mut tx = common::tx(fx.db(), fx.household).await;
+    sqlx::query("UPDATE core.blob_claims SET expires_at = now() - interval '1 second'")
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let lock = "SELECT 1 FROM core.storage_usage WHERE account_id = $1 FOR NO KEY UPDATE NOWAIT";
+    let mut holder = common::tx(fx.db(), fx.household).await;
+    sqlx::query(lock)
+        .bind(first.account_id().unwrap().uuid())
+        .execute(holder.conn())
+        .await
+        .unwrap();
+    let (db, blobs, household) = (fx.db().clone(), fx.blobs("files"), fx.household);
+    let release = tokio::spawn(async move {
+        let mut tx = common::tx(&db, household).await;
+        let released = blobs.release(&mut tx, &owner, None).await.unwrap();
+        tx.commit().await.unwrap();
+        released
+    });
+    // Until the release waits for the row held above.
+    loop {
+        let waiting: i64 = fx
+            .scalar("SELECT count(*) FROM pg_locks WHERE NOT granted")
+            .await;
+        if waiting > 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+
+    // It must not hold the later account's row meanwhile.
+    let second_row = sqlx::query(lock)
+        .bind(second.account_id().unwrap().uuid())
+        .execute(holder.conn())
+        .await;
+    assert!(second_row.is_ok(), "{second_row:?}");
+    holder.commit().await.unwrap();
+    assert_eq!(release.await.unwrap(), 2);
+    assert_eq!((fx.used(&first).await, fx.used(&second).await), (0, 0));
+}

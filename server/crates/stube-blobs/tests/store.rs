@@ -468,3 +468,49 @@ async fn dropped_put_gives_back_its_reservation() {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
 }
+
+/// Many uploads of one account commit while others reserve: the commit, which charges the
+/// account and gives the reservation back, must lock the usage rows as `reserve` does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_puts_of_one_account_do_not_deadlock() {
+    let f = Fixture::new().await;
+    let h = common::household(f.db(), "H").await;
+    let account = stube_sdk::AccountId::new();
+    let principal = stube_sdk::Principal::mint(
+        stube_sdk::PrincipalKind::User,
+        stube_sdk::Jti::new("t"),
+        stube_sdk::Scopes::default(),
+    )
+    .with_account_id(account)
+    .with_household_id(h);
+    let blobs = f.store.for_module("files", common::Views::none());
+
+    let writers: Vec<_> = (0..16)
+        .map(|writer| {
+            let blobs = blobs.clone();
+            let scope = TxScope::from_principal(&principal).unwrap();
+            tokio::spawn(async move {
+                for upload in 0..12 {
+                    let data: &'static str = format!("{writer:02}-{upload:02}").leak();
+                    blobs.put(&scope, body(data.as_bytes()), None, None).await?;
+                }
+                Ok::<_, BlobError>(())
+            })
+        })
+        .collect();
+    for writer in writers {
+        writer.await.unwrap().unwrap();
+    }
+
+    // Every upload charged its five bytes once and kept nothing reserved.
+    let mut tx = common::tx(f.db(), h).await;
+    let rows: Vec<(bool, i64, i64)> = sqlx::query_as(
+        "SELECT account_id IS NULL, used_bytes, reserved_bytes FROM core.storage_usage \
+         ORDER BY account_id NULLS FIRST",
+    )
+    .fetch_all(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(rows, [(true, 16 * 12 * 5, 0), (false, 16 * 12 * 5, 0)]);
+}
