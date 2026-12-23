@@ -500,10 +500,20 @@ final class ImportSession {
   Future<void> _takeOverInbox(StagingArea area) async {
     final find = _inbox;
     if (find == null) return;
+    final ShareInbox? inbox;
     try {
-      final inbox = await find();
-      if (inbox == null) return;
+      inbox = await find();
+    } on Object {
+      return;
+    }
+    if (inbox == null) return;
+    // The sweep only tidies: whatever it cannot do must not keep a confirmed share from the take-over.
+    try {
       await inbox.sweep(ttl: _bounds.ttl);
+    } on Object {
+      // Stays for the next start.
+    }
+    try {
       final read = await _ledger.read(session.record.accountKey, hasData: true);
       await area.takeOver(inbox, endedSignIns: read.endedSignIns);
     } on Object {

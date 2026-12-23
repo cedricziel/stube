@@ -72,8 +72,8 @@ final class ShareInbox {
     final removed = <String>[];
     if (!_isDirectory(root.path)) return removed;
     final candidates = <Directory>[];
-    for (final entry in root.listSync(followLinks: false)) {
-      if (entry is! Directory) continue;
+    // A folder that cannot be listed is left for the next sweep; it never stops the others.
+    for (final entry in _directoriesIn(root)) {
       if (entry.uri.pathSegments.where((s) => s.isNotEmpty).last == 'pending') {
         candidates.addAll(_directoriesIn(entry));
       } else {
@@ -83,9 +83,15 @@ final class ShareInbox {
       }
     }
     for (final batch in candidates) {
-      if (_manifestOf(batch)?['phase'] == 'confirmed') continue;
-      if (clock.difference(_lastAlive(batch)) <= ttl) continue;
+      // A manifest that is there but cannot be read is not a manifest we can judge: the batch may
+      // be a confirmed one, so it stays. Only a batch with no manifest at all is a dead copy.
+      final manifest = _manifestOf(batch);
+      if (manifest?['phase'] == 'confirmed' ||
+          (manifest == null && _hasManifest(batch))) {
+        continue;
+      }
       try {
+        if (clock.difference(_lastAlive(batch)) <= ttl) continue;
         await batch.delete(recursive: true);
         removed.add(batch.path);
       } on Object {
@@ -95,10 +101,25 @@ final class ShareInbox {
     return removed;
   }
 
-  static List<Directory> _directoriesIn(Directory parent) => [
-    for (final entry in parent.listSync(followLinks: false))
-      if (entry is Directory) entry,
-  ];
+  static List<Directory> _directoriesIn(Directory parent) {
+    try {
+      return [
+        for (final entry in parent.listSync(followLinks: false))
+          if (entry is Directory) entry,
+      ];
+    } on Object {
+      return const [];
+    }
+  }
+
+  // Whether a manifest of any kind is there (a file, a link, anything): one that is, and that
+  // [_manifestOf] could not read, keeps its batch.
+  static bool _hasManifest(Directory batch) =>
+      FileSystemEntity.typeSync(
+        '${batch.path}/manifest.json',
+        followLinks: false,
+      ) !=
+      FileSystemEntityType.notFound;
 
   // The time of the last sign of life: the lease (milliseconds since the epoch, renewed while a
   // copy runs), else the folder's own modification time.

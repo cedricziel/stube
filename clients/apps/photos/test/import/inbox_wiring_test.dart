@@ -355,6 +355,20 @@ void main() {
     expect(await ended(), isEmpty, reason: 'only an explicit attempt speaks');
   });
 
+  test('an_inbox_folder_that_cannot_be_listed_does_not_keep_a_confirmed_share_from_being_taken', () async {
+    await shareedBefore();
+    final from = put('batch-1');
+    final pending = Directory('${inbox.root.path}/pending')
+      ..createSync(recursive: true);
+    Process.runSync('chmod', ['000', pending.path]);
+
+    final comp = (await make().open())!;
+    await comp.engine.whenIdle();
+
+    expect(from.existsSync(), isFalse);
+    expect(wire.upload.uploadCount, 1);
+  });
+
   test('a_session_without_an_inbox_leaves_everything_as_it_is', () async {
     await shareedBefore();
     final from = put('batch-1');

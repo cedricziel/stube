@@ -898,7 +898,11 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     if (!mounted || import == null || import.isEnded) return;
     // An import that is already made takes up what the iPhone extension confirmed meanwhile.
     if (import.composition != null) {
-      unawaited(import.resumeInbox());
+      unawaited(
+        import.resumeInbox().whenComplete(
+          () => _refreshImports(import.session),
+        ),
+      );
       return;
     }
     if (identical(_resuming, import)) return;
@@ -931,7 +935,11 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       await _owedPassOf(import.session);
       for (var tried = 0; ; tried++) {
         // An import that ended (the session moved or ended, the app went) answers closed.
-        if (await import.tryOpen() is! ImportHeldElsewhere) return;
+        final opening = await import.tryOpen();
+        // The open took up what an earlier run or the iPhone extension left, and made the queue
+        // file the Imports entry looks for: look again now, not at the next start.
+        if (opening is ImportOpened) _refreshImports(import.session);
+        if (opening is! ImportHeldElsewhere) return;
         if (tried >= setup.resumeRetries) return;
         await Future.any<void>([
           Future<void>.delayed(setup.resumeEvery),

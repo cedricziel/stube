@@ -14,6 +14,28 @@ final class SnapshotGateTests: XCTestCase {
     return SnapshotGate.read(groupDirectory: group, now: noon)
   }
 
+  /// The golden files are what the app's Dart codec writes (`share_snapshot_fixture_test.dart` holds
+  /// them to it), so this is the app's own file read by the extension's gate.
+  func golden(_ name: String) throws -> Data {
+    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .appendingPathComponent("Fixtures/\(name)")
+    return try Data(contentsOf: url)
+  }
+
+  func test_a_snapshot_the_apps_codec_wrote_is_usable_with_its_sign_in_and_albums() throws {
+    let reading = try reading(golden("share-snapshot-v1.json"))
+    guard case .usable(let snapshot) = reading else { return XCTFail("\(reading)") }
+    XCTAssertEqual(snapshot.generation, 7)
+    XCTAssertEqual(snapshot.active?.account, "ada")
+    XCTAssertEqual(snapshot.accounts.map(\.signIn), ["s1"])
+    XCTAssertEqual(snapshot.accounts[0].household, "h1")
+    XCTAssertEqual(snapshot.accounts[0].albums.map(\.name), ["Trip"])
+  }
+
+  func test_a_snapshot_the_apps_codec_wrote_with_no_sign_in_is_refused() throws {
+    XCTAssertEqual(try reading(golden("share-snapshot-no-sign-in.json")), .refused(.noHousehold))
+  }
+
   func test_a_fresh_snapshot_is_usable() throws {
     let reading = try reading(snapshotJSON(updated: noon.addingTimeInterval(-3600)))
     guard case .usable(let snapshot) = reading else { return XCTFail("\(reading)") }

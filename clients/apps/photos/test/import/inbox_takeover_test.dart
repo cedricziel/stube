@@ -334,5 +334,71 @@ void main() {
       expect(removed, isEmpty);
       expect(confirmed.existsSync(), isTrue);
     });
+
+    test(
+      'a_manifest_that_is_there_but_cannot_be_read_keeps_its_batch',
+      () async {
+        final old = now.subtract(const Duration(days: 90));
+        final broken = put(id: 'broken', modified: old);
+        File('${broken.path}/manifest.json')
+            .writeAsStringSync('{"phase": "conf');
+        final unreadable = put(id: 'unreadable', modified: old);
+        File('${unreadable.path}/manifest.json')
+          ..deleteSync()
+          ..createSync();
+        Process.runSync('chmod', ['000', '${unreadable.path}/manifest.json']);
+        addTearDown(
+          () => Process.runSync('chmod', [
+            '644',
+            '${unreadable.path}/manifest.json',
+          ]),
+        );
+        final missing = put(id: 'missing', phase: 'staging', modified: old);
+
+        final removed = await inbox.sweep(ttl: ttl, now: now);
+
+        expect(
+          broken.existsSync(),
+          isTrue,
+          reason: 'not a manifest we can judge',
+        );
+        expect(unreadable.existsSync(), isTrue);
+        expect(
+          missing.existsSync(),
+          isFalse,
+          reason: 'no manifest at all is a dead copy',
+        );
+        expect(removed, [missing.path]);
+      },
+    );
+
+    test('a_folder_the_sweep_cannot_list_does_not_stop_it', () async {
+      final old = now.subtract(const Duration(days: 90));
+      final stale = put(
+        id: 'stale',
+        phase: 'staging',
+        pending: true,
+        modified: old,
+      );
+      final other = put(
+        id: 'other',
+        phase: 'staging',
+        scope: const AccountScope(
+          server: 'https://home.example',
+          account: 'bea',
+        ),
+        modified: old,
+      );
+      final folder = other.parent.parent;
+      Process.runSync('chmod', ['000', other.parent.path]);
+      addTearDown(() => Process.runSync('chmod', ['755', other.parent.path]));
+
+      final removed = await inbox.sweep(ttl: ttl, now: now);
+
+      expect(folder.existsSync(), isTrue);
+      expect(removed, [
+        stale.path,
+      ], reason: 'the folder it could list was swept');
+    });
   });
 }
