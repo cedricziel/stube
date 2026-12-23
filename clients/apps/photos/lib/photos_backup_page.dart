@@ -43,6 +43,7 @@ class PhotosBackupPage extends StatefulWidget {
     required this.resolve,
     this.backup,
     this.now = DateTime.now,
+    this.overdueNotice,
     super.key,
     this.screen = const MethodChannelScreenAwake(),
   });
@@ -59,6 +60,9 @@ class PhotosBackupPage extends StatefulWidget {
 
   /// The current time.
   final DateTime Function() now;
+
+  /// What says that automatic backup is overdue, shown above "Back up now"; null for nothing.
+  final Widget? overdueNotice;
 
   @override
   State<PhotosBackupPage> createState() => _PhotosBackupPageState();
@@ -424,6 +428,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
                 onOpenSettings: _goToSettings,
                 screenStaysOn: staysOn,
                 endsWhenLeft: backup.endsWhenLeft.value,
+                overdueNotice: widget.overdueNotice,
               ),
         now: widget.now,
       );
@@ -607,6 +612,7 @@ class _BackupBar extends StatelessWidget {
     required this.onOpenSettings,
     required this.screenStaysOn,
     required this.endsWhenLeft,
+    required this.overdueNotice,
   });
 
   final bool pending;
@@ -617,6 +623,7 @@ class _BackupBar extends StatelessWidget {
   final VoidCallback onOpenSettings;
   final bool screenStaysOn;
   final bool endsWhenLeft;
+  final Widget? overdueNotice;
 
   @override
   Widget build(BuildContext context) {
@@ -637,6 +644,7 @@ class _BackupBar extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
+                  ?overdueNotice,
                   Text(
                     _leavingNote(
                       defaultTargetPlatform,

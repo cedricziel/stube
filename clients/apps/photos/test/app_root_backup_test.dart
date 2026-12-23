@@ -12,6 +12,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:jose_plus/jose.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:photos/backup/automatic_backup.dart';
 import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/backup/backup_ledger.dart';
 import 'package:photos/backup/first_run_launcher.dart';
@@ -317,6 +318,59 @@ void main() {
     alex = accounts[0];
     bea = accounts[1];
   }
+
+  /// Turns automatic backup on for [s], three days ago.
+  void automaticSinceDays(AccountSession s) {
+    final record = s.record;
+    ledgerOf(s).parent.createSync(recursive: true);
+    File('${ledgerOf(s).parent.path}/$automaticBackupFileName')
+      ..writeAsStringSync(
+        jsonEncode({
+          'version': 1,
+          'server': backupScopeFor(record.server, record.accountId).server,
+          'account': record.accountId,
+          'automatic': true,
+        }),
+      )
+      ..setLastModifiedSync(DateTime.now().subtract(const Duration(days: 3)));
+  }
+
+  final overdue = find.textContaining('Automatic backup has not finished');
+
+  testWidgets('overdue automatic backup shows on the Library and on Backup', (
+    tester,
+  ) async {
+    await arrange(tester);
+    await tester.runAsync(() => enrol(alex));
+    automaticSinceDays(alex);
+    await start(tester, silentNetwork());
+    await settleOrFail(
+      tester,
+      done: () => overdue.evaluate().isNotEmpty,
+      what: 'the notice on the Library',
+    );
+
+    await tester.tap(find.text('Open Backup'));
+    await settleOrFail(
+      tester,
+      done: () =>
+          find.byType(PhotosBackupPage).evaluate().isNotEmpty &&
+          overdue.evaluate().isNotEmpty,
+      what: 'the notice on the Backup screen',
+    );
+  });
+
+  testWidgets('the Library opens no ledger while automatic backup is off', (
+    tester,
+  ) async {
+    await arrange(tester);
+    await tester.runAsync(() => enrol(alex));
+    await start(tester, silentNetwork());
+    await real_(tester, const Duration(milliseconds: 300));
+
+    expect(overdue, findsNothing);
+    expect(opens.files, isEmpty);
+  });
 
   testWidgets(
     'a phone with no enrollment says it is not set up and writes nothing',
