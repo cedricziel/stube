@@ -13,7 +13,10 @@ import UIKit
     // exists gets a headless engine; the one the window has answers `schedule` and `cancel` only.
     let center = BackgroundTaskCenter.shared
     center.needsEngine = { [weak self] in
-      self?.backgroundEngine.start { GeneratedPluginRegistrant.register(with: $0) }
+      guard let self else { return }
+      if !self.backgroundEngine.start(register: { GeneratedPluginRegistrant.register(with: $0) }) {
+        center.engineFailed()
+      }
     }
     center.onIdle = { [weak self] in self?.backgroundEngine.stop() }
     center.registerHandlers()

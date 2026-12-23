@@ -24,13 +24,18 @@ enum BackgroundTaskKind {
   }
 }
 
-/// One task the system started and handed to Dart. [expired] completes when the system wants the
-/// task back: stop at once and [finish]. [finish] says how it went, once; a later call does nothing.
+/// One start of a task by the system, handed to Dart. [expired] completes when the system wants the
+/// task back, or started the same task again: stop at once and [finish]. [finish] says how it went,
+/// once; a later call does nothing, and an answer for a run the system already replaced is ignored
+/// by the platform.
 final class BackgroundLaunch {
-  BackgroundLaunch._(this.kind, this._finish);
+  BackgroundLaunch._(this.kind, this.number, this._finish);
 
   /// Which task it is.
   final BackgroundTaskKind kind;
+
+  /// The number the platform gave this start; new for every start.
+  final int number;
 
   /// Completes when the system's time for the task is over.
   Future<void> get expired => _expired.future;
@@ -59,7 +64,7 @@ final class BackgroundTasks {
 
   final MethodChannel _channel;
   final _launches = StreamController<BackgroundLaunch>.broadcast();
-  final _running = <BackgroundTaskKind, BackgroundLaunch>{};
+  final _running = <int, BackgroundLaunch>{};
   var _listening = false;
 
   /// Asks the system for the next refresh and backup runs, in place of the ones asked for before.
@@ -87,23 +92,25 @@ final class BackgroundTasks {
 
   Future<Object?> _handle(MethodCall call) async {
     final arguments = call.arguments;
-    final kind = arguments is Map
-        ? BackgroundTaskKind.of(arguments['identifier'] as String?)
-        : null;
-    if (kind == null) return null;
+    if (arguments is! Map) return null;
+    final kind = BackgroundTaskKind.of(arguments['identifier'] as String?);
+    final number = arguments['launch'];
+    if (kind == null || number is! int) return null;
     switch (call.method) {
       case 'launch':
         final launch = BackgroundLaunch._(
           kind,
+          number,
           (success) => _channel.invokeMethod<void>('finished', {
             'identifier': kind.identifier,
+            'launch': number,
             'success': success,
           }),
         );
-        _running[kind] = launch;
+        _running[number] = launch;
         _launches.add(launch);
       case 'expire':
-        final launch = _running[kind];
+        final launch = _running[number];
         if (launch != null && !launch._expired.isCompleted) {
           launch._expired.complete();
         }
@@ -119,8 +126,8 @@ typedef ScheduledBackupRun = Future<bool> Function(
   required Future<void> cancel,
 });
 
-/// Runs every task the system starts through [run], one at a time per task, and hands each back with
-/// the answer. A run that throws is a failed task, never a crash of the engine.
+/// Runs every start of a task through [run] and hands each back with the answer; a run the system
+/// replaced is told to stop through its `cancel`. A run that throws is a failed task, never a crash of the engine.
 ///
 /// It returns when [tasks]' launch stream ends; the headless engine never ends it, the system
 /// destroys the engine instead.

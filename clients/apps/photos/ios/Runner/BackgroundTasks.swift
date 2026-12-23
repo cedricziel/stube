@@ -44,34 +44,44 @@ extension BGTask: BackgroundTaskHandle {}
 /// What the center needs of `BGTaskScheduler`.
 protocol BackgroundTaskScheduling {
   func submit(_ request: BGTaskRequest) throws
-  func cancelAll()
+  func cancel(identifier: String)
 }
 
 extension BGTaskScheduler: BackgroundTaskScheduling {
-  func cancelAll() { cancelAllTaskRequests() }
+  func cancel(identifier: String) { cancel(taskRequestWithIdentifier: identifier) }
 }
 
 /// Holds the system's tasks while Dart works on them (D8). A task that the system starts reaches Dart as
 /// a `launch` call once Dart has said it is `ready`; Dart answers with `finished`; the system's
 /// expiry reaches Dart as `expire` and, after a short grace, completes the task as failed by itself.
-/// The center decides nothing about the backup: it carries three words between the system and Dart.
+/// Every call carries the identifier and a number that is new for each start, so an answer from an
+/// older run of the same identifier can never complete a newer task.
+///
+/// The center's state lives on the main thread; the system's expiry handler is moved there first.
 final class BackgroundTaskCenter {
   static let shared = BackgroundTaskCenter()
+
+  private struct Running {
+    let task: BackgroundTaskHandle
+    let launch: Int
+  }
 
   private let scheduler: BackgroundTaskScheduling
   private let graceSeconds: TimeInterval
   private let now: () -> Date
   private let after: (TimeInterval, @escaping () -> Void) -> Void
+  private let onMain: (@escaping () -> Void) -> Void
 
-  private var active: [String: BackgroundTaskHandle] = [:]
-  private var waiting: [String] = []
+  private var active: [String: Running] = [:]
+  private var waiting: [Running] = []
   private var dartReady = false
+  private var launches = 0
 
   /// Sends a call to Dart: set while a Dart side is listening.
   var sink: ((String, [String: Any]) -> Void)?
   /// Called when a task arrives and no Dart side is ready: the host starts one (a headless engine).
   var needsEngine: (() -> Void)?
-  /// Called when no task is left: the host lets its headless engine go.
+  /// Called on a later turn of the main queue when no task is left: the host lets its headless engine go.
   var onIdle: (() -> Void)?
 
   init(
@@ -79,12 +89,16 @@ final class BackgroundTaskCenter {
     now: @escaping () -> Date = Date.init,
     after: @escaping (TimeInterval, @escaping () -> Void) -> Void = { delay, work in
       DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    },
+    onMain: @escaping (@escaping () -> Void) -> Void = { work in
+      if Thread.isMainThread { work() } else { DispatchQueue.main.async(execute: work) }
     }
   ) {
     self.scheduler = scheduler
     self.graceSeconds = graceSeconds
     self.now = now
     self.after = after
+    self.onMain = onMain
   }
 
   /// Registers the system's handlers. The system requires it before the app finishes launching.
@@ -98,17 +112,24 @@ final class BackgroundTaskCenter {
 
   /// The system started [task].
   func handle(_ task: BackgroundTaskHandle) {
-    // A task of the same identifier that is still here is over for the system.
-    if let older = active[task.identifier] { older.setTaskCompleted(success: false) }
-    active[task.identifier] = task
+    launches += 1
+    let running = Running(task: task, launch: launches)
+    // A run of the same identifier that is still here is over for the system, and Dart is told to stop it.
+    if let older = active[task.identifier] {
+      waiting.removeAll { $0.launch == older.launch }
+      sink?("expire", payload(older))
+      older.task.setTaskCompleted(success: false)
+    }
+    active[task.identifier] = running
+    // Apple does not say on which queue the expiry handler is called, so it hops to main itself.
     task.expirationHandler = { [weak self, weak task] in
       guard let self, let task else { return }
-      self.expire(task)
+      self.onMain { self.expire(task, launch: running.launch) }
     }
     if dartReady {
-      send(task.identifier)
+      send(running)
     } else {
-      waiting.append(task.identifier)
+      waiting.append(running)
       needsEngine?()
     }
   }
@@ -118,7 +139,18 @@ final class BackgroundTaskCenter {
     dartReady = true
     let pending = waiting
     waiting = []
-    for identifier in pending where active[identifier] != nil { send(identifier) }
+    for running in pending where isCurrent(running) { send(running) }
+  }
+
+  /// No Dart side could be started: every task that waits for one is handed back as failed.
+  func engineFailed() {
+    let pending = waiting
+    waiting = []
+    for running in pending where isCurrent(running) {
+      active.removeValue(forKey: running.task.identifier)
+      running.task.setTaskCompleted(success: false)
+    }
+    idleSoon()
   }
 
   /// The Dart side is gone (its engine was destroyed): the next task starts another.
@@ -127,38 +159,57 @@ final class BackgroundTaskCenter {
     sink = nil
   }
 
-  /// Dart finished [identifier].
-  func finished(identifier: String, success: Bool) {
-    guard let task = active.removeValue(forKey: identifier) else { return }
-    waiting.removeAll { $0 == identifier }
-    task.setTaskCompleted(success: success)
-    if active.isEmpty { onIdle?() }
+  /// Dart finished run [launch] of [identifier]. An answer for an older run does nothing.
+  func finished(identifier: String, launch: Int, success: Bool) {
+    guard let running = active[identifier], running.launch == launch else { return }
+    active.removeValue(forKey: identifier)
+    waiting.removeAll { $0.launch == launch }
+    running.task.setTaskCompleted(success: success)
+    idleSoon()
   }
 
-  /// Asks the system for the next refresh and backup runs. A request that cannot be made (the
+  /// Asks the system for the next refresh and backup runs, in place of the ones asked for before. Only
+  /// these two requests are touched, never another task of the app. A request that cannot be made (the
   /// person turned Background App Refresh off) is not an error to the app: the system just will not run it.
   func schedule(requiresExternalPower: Bool) {
-    scheduler.cancelAll()
+    cancelScheduled()
     try? scheduler.submit(BackgroundTaskPlan.refresh(now: now()))
     try? scheduler.submit(BackgroundTaskPlan.backup(requiresExternalPower: requiresExternalPower))
   }
 
-  /// Takes the requests back (the person turned automatic backup off).
-  func cancelScheduled() { scheduler.cancelAll() }
-
-  private func send(_ identifier: String) {
-    sink?("launch", ["identifier": identifier])
+  /// Takes the two requests back (the person turned automatic backup off).
+  func cancelScheduled() {
+    for identifier in BackgroundTaskIdentifiers.all { scheduler.cancel(identifier: identifier) }
   }
 
-  private func expire(_ task: BackgroundTaskHandle) {
+  private func isCurrent(_ running: Running) -> Bool {
+    active[running.task.identifier]?.launch == running.launch
+  }
+
+  private func payload(_ running: Running) -> [String: Any] {
+    ["identifier": running.task.identifier, "launch": running.launch]
+  }
+
+  private func send(_ running: Running) { sink?("launch", payload(running)) }
+
+  private func expire(_ task: BackgroundTaskHandle, launch: Int) {
     let identifier = task.identifier
-    guard active[identifier] === task else { return }
-    sink?("expire", ["identifier": identifier])
+    guard let running = active[identifier], running.launch == launch else { return }
+    sink?("expire", payload(running))
     after(graceSeconds) { [weak self] in
-      guard let self, self.active[identifier] === task else { return }
+      guard let self, let now = self.active[identifier], now.launch == launch else { return }
       self.active.removeValue(forKey: identifier)
       task.setTaskCompleted(success: false)
-      if self.active.isEmpty { self.onIdle?() }
+      self.idleSoon()
+    }
+  }
+
+  /// The host is told on a later turn of the main queue, so a channel call that ended the last task has
+  /// been answered before an engine is destroyed, and only if no task came in the meantime.
+  private func idleSoon() {
+    after(0) { [weak self] in
+      guard let self, self.active.isEmpty else { return }
+      self.onIdle?()
     }
   }
 }
@@ -177,10 +228,12 @@ enum BackgroundTasksChannel {
         center.dartIsReady()
         result(nil)
       case "finished":
+        // Answer first: the engine that asked may be let go as a result.
+        result(nil)
         center.finished(
           identifier: arguments?["identifier"] as? String ?? "",
+          launch: arguments?["launch"] as? Int ?? -1,
           success: arguments?["success"] as? Bool ?? false)
-        result(nil)
       case "schedule":
         center.schedule(requiresExternalPower: arguments?["requiresExternalPower"] as? Bool ?? false)
         result(nil)
@@ -199,18 +252,21 @@ enum BackgroundTasksChannel {
 final class BackgroundEngineHost {
   private var engine: FlutterEngine?
 
-  /// Starts the engine if there is none. [register] puts the app's plugins on it.
-  func start(register: (FlutterEngine) -> Void) {
-    guard engine == nil else { return }
+  /// Starts the engine if there is none. [register] puts the app's plugins on it. False when Dart could
+  /// not start: the tasks waiting for it must then be handed back.
+  @discardableResult
+  func start(register: (FlutterEngine) -> Void) -> Bool {
+    guard engine == nil else { return true }
     let made = FlutterEngine(
       name: "dev.stube.photos.background", project: nil, allowHeadlessExecution: true)
     guard
       made.run(
-        withEntrypoint: "backgroundBackupMain", libraryURI: "package:photos/background_main.dart")
-    else { return }
+        withEntrypoint: "backgroundBackupMain", libraryURI: "package:photos/main.dart")
+    else { return false }
     register(made)
     BackgroundTasksChannel.register(messenger: made.binaryMessenger)
     engine = made
+    return true
   }
 
   func stop() {

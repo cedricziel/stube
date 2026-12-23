@@ -11,11 +11,10 @@ Future<bool> backgroundBackupNotWired(
   required Future<void> cancel,
 }) async => false;
 
-/// The Dart entry of the headless engine the iPhone starts for a task while no window exists
-/// (`BackgroundEngineHost` in `ios/Runner/BackgroundTasks.swift`). The annotation keeps it in a
-/// release build.
-@pragma('vm:entry-point')
-Future<void> backgroundBackupMain() async {
+/// What the headless engine runs: serves every task the system starts (mobile-apps 16.1). The entry
+/// itself is `backgroundBackupMain` in `main.dart`: a library that nothing else imports is not in a
+/// debug build's program, and the engine would find no entry.
+Future<void> runBackgroundBackup() async {
   WidgetsFlutterBinding.ensureInitialized();
   await serveBackgroundTasks(
     tasks: BackgroundTasks(),

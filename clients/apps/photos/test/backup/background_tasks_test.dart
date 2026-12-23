@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photos/background_main.dart';
 import 'package:photos/backup/background_tasks.dart';
+import 'package:photos/main.dart' show backgroundBackupMain;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -24,9 +25,13 @@ void main() {
   });
 
   /// What the platform does: a call from Swift into Dart.
-  Future<void> fromPlatform(String method, String identifier) async {
+  Future<void> fromPlatform(
+    String method,
+    String identifier, [
+    int launch = 1,
+  ]) async {
     final message = const StandardMethodCodec().encodeMethodCall(
-      MethodCall(method, {'identifier': identifier}),
+      MethodCall(method, {'identifier': identifier, 'launch': launch}),
     );
     await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .handlePlatformMessage(channel.name, message, (_) {});
@@ -57,6 +62,7 @@ void main() {
       expect(calls.map((c) => c.method), ['finished']);
       expect(calls.single.arguments, {
         'identifier': 'dev.stube.photos.backup',
+        'launch': 1,
         'success': true,
       });
       await sub.cancel();
@@ -67,14 +73,14 @@ void main() {
     final tasks = BackgroundTasks();
     final seen = <BackgroundLaunch>[];
     final sub = tasks.launches.listen(seen.add);
-    await fromPlatform('launch', 'dev.stube.photos.backup');
-    await fromPlatform('launch', 'dev.stube.photos.refresh');
+    await fromPlatform('launch', 'dev.stube.photos.backup', 1);
+    await fromPlatform('launch', 'dev.stube.photos.refresh', 2);
     var backupExpired = false;
     var refreshExpired = false;
     unawaited(seen[0].expired.then((_) => backupExpired = true));
     unawaited(seen[1].expired.then((_) => refreshExpired = true));
 
-    await fromPlatform('expire', 'dev.stube.photos.backup');
+    await fromPlatform('expire', 'dev.stube.photos.backup', 1);
     await Future<void>.delayed(Duration.zero);
     expect(backupExpired, isTrue);
     expect(refreshExpired, isFalse);
@@ -112,6 +118,7 @@ void main() {
         expect(calls.last.method, 'finished');
         expect(calls.last.arguments, {
           'identifier': 'dev.stube.photos.refresh',
+          'launch': 1,
           'success': true,
         });
         unawaited(served);
@@ -154,6 +161,57 @@ void main() {
       expect((calls.last.arguments as Map)['success'], false);
     });
   });
+
+  test('a_second_start_of_the_same_task_expires_only_the_older_run_and_each_answers_with_its_number', () async {
+    final tasks = BackgroundTasks();
+    final seen = <BackgroundLaunch>[];
+    final sub = tasks.launches.listen(seen.add);
+    await fromPlatform('launch', 'dev.stube.photos.backup', 7);
+    await fromPlatform('expire', 'dev.stube.photos.backup', 7);
+    await fromPlatform('launch', 'dev.stube.photos.backup', 8);
+    var olderExpired = false;
+    var newerExpired = false;
+    unawaited(seen[0].expired.then((_) => olderExpired = true));
+    unawaited(seen[1].expired.then((_) => newerExpired = true));
+    await Future<void>.delayed(Duration.zero);
+    expect(olderExpired, isTrue);
+    expect(newerExpired, isFalse);
+
+    await seen[0].finish(true);
+    expect((calls.single.arguments as Map)['launch'], 7);
+    await sub.cancel();
+  });
+
+  test('a_call_without_a_launch_number_is_ignored', () async {
+    final tasks = BackgroundTasks();
+    final seen = <BackgroundLaunch>[];
+    final sub = tasks.launches.listen(seen.add);
+    final message = const StandardMethodCodec().encodeMethodCall(
+      const MethodCall('launch', {'identifier': 'dev.stube.photos.backup'}),
+    );
+    await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .handlePlatformMessage(channel.name, message, (_) {});
+    expect(seen, isEmpty);
+    await sub.cancel();
+  });
+
+  test(
+    'the_engines_entry_says_ready_and_hands_a_task_back_as_not_done',
+    () async {
+      unawaited(backgroundBackupMain());
+      await Future<void>.delayed(Duration.zero);
+      expect(calls.map((c) => c.method), ['ready']);
+
+      await fromPlatform('launch', 'dev.stube.photos.backup', 3);
+      await Future<void>.delayed(Duration.zero);
+      expect(calls.last.method, 'finished');
+      expect(calls.last.arguments, {
+        'identifier': 'dev.stube.photos.backup',
+        'launch': 3,
+        'success': false,
+      });
+    },
+  );
 
   test('until_the_backup_is_wired_a_task_is_handed_back_as_not_done', () async {
     expect(
