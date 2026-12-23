@@ -284,6 +284,6 @@ Future<List<ImportItemLine>> readImportItemLines(
 // A file that waits for the person and has neither its Files entry nor an asset: its staged copy
 // is all there is to discard.
 bool _discardable(ImportItemRow r) =>
-    (r.state == 'held' || r.state == 'failed') &&
+    ImportReasons.canDiscard(r.state, r.reason) &&
     r.fileId == null &&
     r.assetId == null;

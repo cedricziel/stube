@@ -676,11 +676,20 @@ final class ForegroundImport {
   /// for a deadline or repeats by itself; the owner calls again.
   Future<Map<String, Submission>> resumePending() async {
     if (_signedOut) return const {};
+    await _signedInAgain();
     final adopted = await intake.resume(queue);
     final taken = {
       for (final e in adopted.entries) e.key: await _taken(e.key, e.value),
     };
     return {...taken, ...await _recover(except: taken.keys.toSet())};
+  }
+
+  // A step that waited for a sign-in waits until the queue is told one happened, and nothing else
+  // tells it. This engine is bound to a live session of the account, so it is told when the work
+  // is taken up (a session that opens, the person's Resume): a token the server still refuses
+  // parks the step again.
+  Future<void> _signedInAgain() async {
+    if (_bound) await queue.resumeAfterSignIn();
   }
 
   // The states in which an item still has work this engine drives.
@@ -800,6 +809,7 @@ final class ForegroundImport {
   Future<void> resume(String batchId) async {
     final run = _runs[batchId];
     if (run == null) return;
+    await _signedInAgain();
     // The person asked: the watch counts its own tries afresh.
     run.softTries = 0;
     run.softAt = Duration.zero;

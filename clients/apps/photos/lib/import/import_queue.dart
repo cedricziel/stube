@@ -6,6 +6,7 @@ import 'package:drift/drift.dart';
 import '../backup/account_scope.dart';
 import 'import_database.dart';
 import 'import_errors.dart';
+import 'import_reasons.dart';
 import 'send_gate.dart';
 
 export '../backup/account_scope.dart';
@@ -1038,7 +1039,8 @@ final class ImportQueue {
   });
 
   /// The person asked to retry [itemId]: an item that is `held` or `failed`
-  /// goes on from its own step. One the app could not confirm at the link
+  /// goes on from its own step; one that waits on its step for storage
+  /// (`insufficient_storage`) has the wait ended and is due at once. One the app could not confirm at the link
   /// (`unconfirmed`) takes a new create key once ([retryUnconfirmed]); any other
   /// goes back to `uploading` when it has its hash (the upload step finds out
   /// whether the server already holds the bytes), else to `staged`. An item
@@ -1050,10 +1052,22 @@ final class ImportQueue {
     if (_ended(await batch(row.batchId))) return false;
     // A file or an asset it already has is never made again: the item is
     // past the upload and the link, and an album hold is not a retry of them.
-    if (!const ['held', 'failed'].contains(row.state) ||
+    if (!ImportReasons.canDiscard(row.state, row.reason) ||
         row.fileId != null ||
         row.assetId != null) {
       return false;
+    }
+    if (ImportReasons.waitsForStorage(row.state, row.reason)) {
+      // The step stays where it is, its upload kept: only the wait ends, and the step is due now.
+      await _update(
+        itemId,
+        const ImportItemsCompanion(
+          reason: Value(null),
+          attempts: Value(0),
+          nextAttemptAt: Value(null),
+        ),
+      );
+      return true;
     }
     if (row.state == 'held' && _retryableByKey.contains(row.reason)) {
       await retryUnconfirmed(itemId);
@@ -1082,7 +1096,7 @@ final class ImportQueue {
         final row = await _itemOrNull(itemId);
         if (row == null || row.batchId != batchId) return null;
         if (_ended(await batch(batchId))) return null;
-        if (!const ['held', 'failed'].contains(row.state) ||
+        if (!ImportReasons.canDiscard(row.state, row.reason) ||
             row.fileId != null ||
             row.assetId != null) {
           return null;

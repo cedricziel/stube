@@ -11,6 +11,7 @@ import 'package:photos/import/import_progress_row.dart';
 import 'package:photos/import/import_queue.dart';
 
 import 'foreground_support.dart';
+import 'planner_support.dart' show blake3Of;
 
 void main() {
   late Harness h;
@@ -39,6 +40,41 @@ void main() {
     await h.engine.resumePending();
     await h.engine.whenIdle();
     expect(h.engine.current('b1')!.phase, ImportPhase.paused);
+    return h.rig.queue.items('b1');
+  }
+
+  // The share, adopted, with its first file on its way as the upload step leaves it when the
+  // server has no room (or the account has to sign in): still `uploading`, with its hash and the
+  // reason, and a wait far ahead when the reason has one. The other files are held for the
+  // person. The file is parked once the share has paused, or, with [beforeRun], before the share
+  // runs for the first time, as a session that opens after a restart finds it.
+  Future<List<ImportItemRow>> parkedWith(
+    String reason, {
+    required bool timed,
+    bool beforeRun = false,
+  }) async {
+    final share = await h.stage();
+    await h.intake.confirm(share);
+    final items = await h.rig.queue.items('b1');
+    final db = h.rig.queue.database;
+    Future<void> park() => db.customStatement(
+      "UPDATE import_item SET state = 'uploading', blake3 = '${blake3Of(shared(40))}', "
+      "reason = '$reason', next_attempt_at = "
+      "${timed ? DateTime.now().add(const Duration(hours: 6)).millisecondsSinceEpoch : 'NULL'} "
+      "WHERE id = '${items[0].id}'",
+    );
+    // The share needs a file to run, or it is not run at all: the last one goes through.
+    for (final i in beforeRun ? [1, 2] : [0, 1]) {
+      await db.customStatement(
+        "UPDATE import_item SET state = 'held', reason = 'unreadable' "
+        "WHERE id = '${items[i].id}'",
+      );
+    }
+    if (beforeRun) await park();
+    await h.engine.resumePending();
+    await h.engine.whenIdle();
+    expect(h.engine.current('b1')!.phase, ImportPhase.paused);
+    if (!beforeRun) await park();
     return h.rig.queue.items('b1');
   }
 
@@ -197,6 +233,65 @@ void main() {
     expect(await h.engine.discardItem('b1', items[0].id), isFalse);
     expect(await h.engine.retryItem('b1', items[0].id), isFalse);
     expect(stagedFile(items[0]).existsSync(), isTrue);
+  });
+
+  test('a_file_that_waits_for_storage_is_retried_now_or_discarded', () async {
+    final items = await parkedWith('insufficient_storage:account', timed: true);
+    final source = ImportRowSource.of(h.engine) as ImportItemSource;
+    final line = (await source.items('b1'))
+        .firstWhere((l) => l.id == items[0].id);
+    expect(line.reading.status, 'Needs you');
+    expect([line.canRetry, line.canDiscard], [true, true]);
+
+    expect(await h.engine.retryItem('b1', items[0].id), isTrue);
+    final moved = await h.rig.queue.item(items[0].id);
+    expect(moved!.reason, isNull, reason: 'the wait is over at once');
+    expect(moved.nextAttemptAt, isNull);
+    await h.engine.whenIdle();
+    expect((await h.rig.queue.item(items[0].id))!.state, 'done');
+  });
+
+  test('a_file_that_waits_for_storage_can_be_discarded', () async {
+    final items = await parkedWith('insufficient_storage', timed: true);
+
+    expect(await h.engine.discardItem('b1', items[0].id), isTrue);
+    final row = await h.rig.queue.item(items[0].id);
+    expect([row!.state, row.reason], ['skipped', 'discarded']);
+    expect(stagedFile(items[0]).existsSync(), isFalse);
+  });
+
+  test(
+    'a_file_that_waits_for_a_sign_in_has_no_button_that_could_help',
+    () async {
+      final items = await parkedWith(ImportQueue.signInWait, timed: false);
+      final source = ImportRowSource.of(h.engine) as ImportItemSource;
+      final line = (await source.items('b1'))
+          .firstWhere((l) => l.id == items[0].id);
+
+      expect(line.reading.status, 'Needs you');
+      expect([line.canRetry, line.canDiscard], [false, false]);
+      expect(await h.engine.retryItem('b1', items[0].id), isFalse);
+      expect(await h.engine.discardItem('b1', items[0].id), isFalse);
+    },
+  );
+
+  test('a_sign_in_wait_ends_when_a_session_opens_on_the_account', () async {
+    final items = await parkedWith(
+      ImportQueue.signInWait,
+      timed: false,
+      beforeRun: true,
+    );
+
+    expect((await h.rig.queue.item(items[0].id))!.state, 'done');
+  });
+
+  test('a_sign_in_wait_ends_when_the_person_resumes_the_share', () async {
+    final items = await parkedWith(ImportQueue.signInWait, timed: false);
+
+    await h.engine.resume('b1');
+    await h.engine.whenIdle();
+
+    expect((await h.rig.queue.item(items[0].id))!.state, 'done');
   });
 
   test('a_share_that_runs_is_left_alone', () async {

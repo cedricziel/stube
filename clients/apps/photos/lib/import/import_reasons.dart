@@ -182,13 +182,28 @@ abstract final class ImportReasons {
     'insufficient_storage',
   };
 
+  /// Whether a file in [state] with [reason] waits on its own step for storage the person has to
+  /// free: the upload and the link park such a file where it is (`uploading`, `linking`), with a
+  /// wait that is hours away, and nothing but the person (a retry now, or a discard) ends it.
+  static bool waitsForStorage(String state, String? reason) =>
+      (state == 'uploading' || state == 'linking') &&
+      reason != null &&
+      reason.split(':').first == 'insufficient_storage';
+
   /// Whether the person can retry a file that waits for them in [state] with [reason]: a failed
-  /// one, or a held one whose reason a retry can mend.
+  /// one, a held one whose reason a retry can mend, or one that waits for storage. A file that
+  /// waits for a sign-in is not one: a retry cannot sign anyone in, the sign-in ends the wait.
   static bool canRetry(String state, String? reason) =>
       state == 'failed' ||
+      waitsForStorage(state, reason) ||
       (state == 'held' &&
           reason != null &&
           _retryable.contains(reason.split(':').first));
+
+  /// Whether the person can discard a file in [state] with [reason]: one that waits for them,
+  /// held or failed, or that waits for storage.
+  static bool canDiscard(String state, String? reason) =>
+      state == 'held' || state == 'failed' || waitsForStorage(state, reason);
 
   /// The reason named [reason], or null when it is not one the app knows.
   static ImportReason? of(String? reason) {
