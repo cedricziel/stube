@@ -77,13 +77,17 @@ void main() {
     }
   }
 
+  /// A saved setup. Unless [keepConfirmed], it holds no confirmed access, as one written
+  /// before the access was saved, so the person is asked to consent once more.
   Future<void> prep({
     BackupPolicy policy = const BackupPolicy(),
     DateTime? since,
+    bool keepConfirmed = false,
   }) async {
     await t.runAsync(
       () => f.prepareContinue(anna, policy: policy, since: since),
     );
+    if (!keepConfirmed) f.rewrite((json) => json.remove('access'));
   }
 
   Future<void> open(WidgetTester tester) async {
@@ -195,7 +199,7 @@ void main() {
       await open(tester);
 
       expect(find.text('Photos/Anna'), findsOneWidget);
-      expect(find.text(anna.id), findsOneWidget);
+      expect(find.textContaining(anna.id), findsNothing);
       expect(find.text('Back up from: 3 Feb 2026'), findsOneWidget);
       expect(fake.calls, isEmpty, reason: 'no access read, no discovery');
       expect(finished, isEmpty);
@@ -261,6 +265,32 @@ void main() {
       expect(fake.registrations, isEmpty);
       expect(fake.calls, ['read', 'prepare', 'start-continue']);
       expect(f.record, saved, reason: 'the fake ports wrote nothing');
+    });
+
+    testWidgets('a confirmed setup needs no second consent', (tester) async {
+      t = tester;
+      await prep(keepConfirmed: true);
+      await open(tester);
+
+      await confirmSaved(LibraryAccess.full);
+
+      expect(fake.calls, ['read', 'prepare']);
+    });
+
+    testWidgets('a confirmed setup asks again once more can be read', (
+      tester,
+    ) async {
+      t = tester;
+      await prep(keepConfirmed: true);
+      f.rewrite(
+        (json) => json['access'] = {'media': 'limited', 'location': true},
+      );
+      await open(tester);
+
+      await confirmSaved(LibraryAccess.full);
+
+      expect(_start, findsOneWidget);
+      expect(fake.calls, ['read']);
     });
 
     testWidgets('a prepare-only caller leaves as pending', (tester) async {
@@ -576,8 +606,7 @@ void main() {
       await settle();
 
       expect(fake.prepares, isEmpty);
-      expect(find.text(other.id), findsOneWidget);
-      expect(find.text(anna.id), findsNothing);
+      expect(_confirmSaved, findsOneWidget, reason: 'shown again to confirm');
     });
 
     testWidgets('a record made unreadable', (tester) async {
@@ -1029,7 +1058,7 @@ void main() {
       await settle();
 
       expect(fake.prepares, hasLength(1));
-      expect(find.text(other.id), findsOneWidget);
+      expect(_confirmSaved, findsOneWidget, reason: 'shown again to confirm');
     });
 
     testWidgets('a changed policy after it is still refused', (tester) async {

@@ -373,6 +373,7 @@ void main() {
         0,
         reason: 'a wait is not a failure',
       );
+      expect((await row(key(primary, 1))).lastProblem, 'location-access');
     },
   );
 

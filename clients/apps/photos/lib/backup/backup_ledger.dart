@@ -337,6 +337,18 @@ final class BackupLedger {
     const AssetsCompanion(blake3: Value(null), size: Value(null)),
   );
 
+  /// Says why a `hashing` row's original is waited for, or with null that there is no reason
+  /// of its own. A wait is no attempt, so nothing else changes; a row in any other state is
+  /// left alone.
+  Future<void> noteWaiting(AssetKey key, String? problem) {
+    final code = problem == null ? null : requireProblemCode(problem);
+    return _tx(() async {
+      final row = await _require(key);
+      if (row.status != 'hashing') return;
+      await _update(key, AssetsCompanion(lastProblem: Value(code)));
+    });
+  }
+
   /// `hashing`, `uploading` or `linking` back to `pending` for a resource whose staged copy nobody holds
   /// any more (a handover that failed, a run that died after [recordHash] and before the copy
   /// was accepted, or an accepted copy that was lost): the fresh hash and size are dropped, no attempt is counted, and a stored

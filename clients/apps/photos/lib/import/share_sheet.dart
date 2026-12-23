@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import '../byte_size.dart';
 import 'album_guard.dart';
 import 'album_picker.dart';
 import 'destination_rules.dart';
@@ -611,7 +612,7 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        Text('Total size: ${_sizeLabel(_total)}'),
+        Text('Total size: ${byteSize(_total)}'),
         if (!widget.networkAllowed)
           SwitchListTile(
             key: const ValueKey('share-cellular'),
@@ -628,16 +629,4 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
   );
 
   int get _total => widget.items.fold(0, (sum, item) => sum + item.size);
-}
-
-/// A size in the largest binary unit that keeps it above one, with one decimal.
-String _sizeLabel(int bytes) {
-  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
-  var value = bytes.toDouble();
-  var unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit++;
-  }
-  return unit == 0 ? '$bytes B' : '${value.toStringAsFixed(1)} ${units[unit]}';
 }

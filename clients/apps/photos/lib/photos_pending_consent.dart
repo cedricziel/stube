@@ -19,8 +19,12 @@ class PhotosPendingConsent extends StatefulWidget {
     required this.confirmation,
     required this.onStart,
     required this.onLeave,
+    this.autoStart = false,
     super.key,
   });
+
+  /// Starts at once: the person confirmed this setup and can read no more than then.
+  final bool autoStart;
 
   /// What the person confirmed after the restart.
   final PendingContinueConfirmation confirmation;
@@ -38,6 +42,16 @@ class PhotosPendingConsent extends StatefulWidget {
 class _PhotosPendingConsentState extends State<PhotosPendingConsent> {
   var _busy = false;
   var _failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.autoStart) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_start());
+      });
+    }
+  }
 
   Future<void> _start() async {
     if (_busy) return;
@@ -76,7 +90,6 @@ class _PhotosPendingConsentState extends State<PhotosPendingConsent> {
           ),
           SizedBox(height: tokens.space4),
           Text('Photos/${folder.name}', style: text.bodyLarge),
-          Text(folder.id, style: text.bodySmall),
           SizedBox(height: tokens.space4),
           for (final line in pendingContinueLines(choice.policy, choice.since))
             Text(line),

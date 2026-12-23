@@ -310,11 +310,11 @@ void main() {
       expect(find.text('Backup is not set up on this phone'), findsOneWidget);
       expect(
         find.text('Set up backup'),
-        findsNothing,
-        reason: 'the production backup is the iPhone\'s only; elsewhere it is read-only',
+        findsOneWidget,
+        reason: 'an Android phone can set up a backup',
       );
       expect(find.text('Back up now'), findsNothing);
-      expect(find.textContaining('only while Photos is open'), findsNothing);
+      expect(find.textContaining('only while Photos is open'), findsOneWidget);
       expect(find.textContaining('up to date'), findsNothing);
       expect(opens.files, isEmpty);
       expect(ledgerOf(alex).existsSync(), isFalse);

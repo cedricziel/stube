@@ -132,14 +132,4 @@ void main() {
     source.gate!.complete();
     await tester.pump();
   });
-
-  group('the_size_words', () {
-    test('say_decimal_units', () {
-      expect(MobileDataWords.size(512), '512 B');
-      expect(MobileDataWords.size(3200), '3.2 kB');
-      expect(MobileDataWords.size(3200000), '3.2 MB');
-      expect(MobileDataWords.size(120000000), '120 MB');
-      expect(MobileDataWords.size(2500000000), '2.5 GB');
-    });
-  });
 }

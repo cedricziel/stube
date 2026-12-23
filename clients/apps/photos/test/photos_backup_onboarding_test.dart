@@ -1,6 +1,7 @@
 // The permission and setup flow around the setup form (mobile-apps 17.1). Every port is a fake:
 // no library is read, nothing is registered, uploaded or scanned.
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/account_scope.dart';
@@ -119,6 +120,29 @@ void main() {
   });
 
   group('asking for access', () {
+    testWidgets(
+      'Android says what refusing the location means',
+      (tester) async {
+        await open(tester, LibraryAccess.notDetermined);
+
+        for (final words in [
+          'where photos were taken. Please allow it',
+          'only your videos are backed up and your photos wait',
+        ]) {
+          expect(
+            find.textContaining(words),
+            defaultTargetPlatform == TargetPlatform.android
+                ? findsOneWidget
+                : findsNothing,
+          );
+        }
+      },
+      variant: const TargetPlatformVariant({
+        TargetPlatform.android,
+        TargetPlatform.iOS,
+      }),
+    );
+
     testWidgets('explains first and asks only when the person agrees, once', (
       tester,
     ) async {
@@ -167,7 +191,7 @@ void main() {
 
       expect(_settings, findsOneWidget);
       expect(fake.counts, isEmpty);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
   });
 
   group('denied and restricted', () {
@@ -187,7 +211,7 @@ void main() {
         findsNothing,
       );
       expect(fake.calls, ['read', 'settings']);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
     testWidgets('settings that cannot be opened say so, with the way on', (
       tester,
@@ -213,7 +237,7 @@ void main() {
       expect(fake.settingsOpened, 2);
       expect(find.textContaining('could not be opened'), findsNothing);
       expect(finished, isEmpty);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
     testWidgets('a press while the settings open does nothing', (tester) async {
       await open(tester, LibraryAccess.denied);
@@ -230,7 +254,7 @@ void main() {
       fake.settingsReplies.single.complete();
       await tester.pump();
       expect(tester.widget<FilledButton>(_settings).onPressed, isNotNull);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
     testWidgets(
       'two presses before the screen rebuilds open the settings once',
@@ -245,6 +269,7 @@ void main() {
 
         expect(fake.settingsOpened, 1);
       },
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
     );
 
     testWidgets('checking again drops an earlier settings failure', (
@@ -262,7 +287,7 @@ void main() {
 
       expect(find.textContaining('could not be opened'), findsNothing);
       expect(_settings, findsOneWidget);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
     testWidgets('a failure answered after the account changed is dropped, '
         'and the new account can open its settings', (tester) async {
@@ -286,7 +311,7 @@ void main() {
       await tester.tap(_settings);
       await tester.pump();
       expect(fake.settingsOpened, 2);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
     testWidgets('settings opened after skipping change nothing', (
       tester,
@@ -302,7 +327,7 @@ void main() {
 
       expect(finished, [BackupOnboardingOutcome.skipped]);
       expect(find.textContaining('could not be opened'), findsNothing);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
     testWidgets('checking again after the settings reads the access again', (
       tester,
@@ -316,7 +341,7 @@ void main() {
       await tester.pump();
 
       expect(find.byKey(const ValueKey('photos-backup-setup-name')), findsOne);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
     testWidgets('a device policy has no settings link, only the words', (
       tester,
@@ -629,7 +654,7 @@ void main() {
         await tester.pump();
         expect(_submit, findsOneWidget);
         expect(fake.reads, hasLength(2));
-      });
+      }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
     }
 
     testWidgets('try again after a failed read does the same', (tester) async {
@@ -658,7 +683,7 @@ void main() {
 
       expect(_allow, findsNothing);
       expect(fake.requests, isEmpty);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
     testWidgets('a check answered after an account change is dropped', (
       tester,
@@ -677,7 +702,7 @@ void main() {
       await tester.pump();
       expect(_settings, findsOneWidget);
       expect(fake.readScopes.last, _bea);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
   });
 
   group('one outcome', () {
@@ -688,7 +713,7 @@ void main() {
       await tester.tap(_skip);
 
       expect(finished, [BackupOnboardingOutcome.skipped]);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
     testWidgets('a late answer after skipping changes and finishes nothing', (
       tester,
@@ -708,7 +733,7 @@ void main() {
 
       expect(finished, [BackupOnboardingOutcome.skipped]);
       expect(fake.requests, isEmpty);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
     testWidgets('a finished set-up is not followed by a skip', (tester) async {
       await open(tester, LibraryAccess.full);
@@ -768,7 +793,7 @@ void main() {
       fake.reads.last.complete(access(LibraryAccess.denied));
       await tester.pump();
       expect(_settings, findsOneWidget);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
     testWidgets('a late permission answer of the previous account is ignored', (
       tester,
@@ -899,5 +924,5 @@ void main() {
     for (final button in [_settings, _again, _skip]) {
       expect(screen.contains(tester.getCenter(button)), isTrue);
     }
-  });
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 }

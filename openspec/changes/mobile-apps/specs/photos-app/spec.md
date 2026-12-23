@@ -30,19 +30,26 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 - **WHEN** the person chooses "Continue backup of Anna's iPhone"
 - **THEN** the setup form shows that folder's name without a field to edit, keeps the network, power, video and start-day choices, and confirming binds only that folder; if it was renamed, moved, replaced or shared before anything was saved the person is sent back to choose again, and if the pending setup was already saved the person is told it is kept for that folder and can only retry it with the network, power, video and start-day choices they made; either way nothing is bound to another folder, no backup starts, and the setup stays pending until the ledger is reconciled
 
+#### Scenario: A confirmed Continue needs only a run
+
+- **WHEN** the person confirmed a Continue and the phone is bound to the folder, but no run has matched the whole folder yet, such as when one item never reads, also after a restart
+- **THEN** the Backup screen offers "Back up now", never "Finish setup", and one press runs the continuing run as confirmed; the record stays pending so that the run keeps matching the folder and files nothing twice
+- **AND** when more of the library can be read than was confirmed, the press asks for confirmation again
+- **AND** whatever needs a set-up phone treats a confirmed Continue as set up
+
 #### Scenario: Pending Continue after a restart
 
-- **WHEN** the app starts with a saved setup that is a pending Continue and the same account, household and session are still current
-- **THEN** the person sees that setup again with the exact folder name and Files id, the network, power and video choices and the start day, and nothing runs until they confirm it again; the saved setup is read again right before the choice is handed back, and a changed, replaced, finished, unreadable or other-household record, a folder with the same name but another id, or a session that is no longer current hands nothing back and says so; leaving keeps the setup pending; a finished setup, a new device's setup or no setup shows nothing, and nothing is registered, bound, deleted or started by looking
+- **WHEN** the person finishes a saved setup that is a pending Continue, interrupted before the phone was bound to the folder or with more of the library readable than was confirmed, and the same account, household and session are still current
+- **THEN** the person sees that setup again with the folder name (never its Files id), the network, power and video choices and the start day, and nothing runs until they confirm it again; the saved setup is read again right before the choice is handed back, and a changed, replaced, finished, unreadable or other-household record, a folder with the same name but another id, or a session that is no longer current hands nothing back and says so; leaving keeps the setup pending; a finished setup, a new device's setup or no setup shows nothing, and nothing is registered, bound, deleted or started by looking
 
 #### Scenario: Resuming a pending Continue in onboarding
 
 - **WHEN** the person confirms the saved pending Continue after a restart
-- **THEN** the library access is read fresh and asked for if it is not yet decided, the person then consents once more to that exact folder, network, power and video choices and start day under the access just read, and only then are the saved setup, the session and the household looked at again and the existing prepare and start path run once with that folder id, policy and start day; leaving at any step keeps the setup pending; a saved setup that changed, cannot be read, belongs to another household or whose session is no longer current starts nothing and is shown again for a new confirmation, never replaced by a new device or another folder; broader access or a folder that cannot be continued asks again for the same folder; a saved setup that is gone or finished after the person began resuming it is told and never becomes the ordinary onboarding; with no saved pending setup at the first look the ordinary onboarding runs unchanged
+- **THEN** the library access is read fresh and asked for if it is not yet decided, the person consents once more to that exact folder, network, power and video choices and start day only if more can be read than they confirmed, and then are the saved setup, the session and the household looked at again and the existing prepare and start path run once with that folder id, policy and start day; leaving at any step keeps the setup pending; a saved setup that changed, cannot be read, belongs to another household or whose session is no longer current starts nothing and is shown again for a new confirmation, never replaced by a new device or another folder; broader access or a folder that cannot be continued asks again for the same folder; a saved setup that is gone or finished after the person began resuming it is told and never becomes the ordinary onboarding; with no saved pending setup at the first look the ordinary onboarding runs unchanged
 
 #### Scenario: Backup is set up and started only from the Backup screen
 
-(On the iPhone; on other platforms the Backup screen stays a read-only status.)
+(On an iPhone and on Android; on other platforms the Backup screen stays a read-only status.)
 
 - **WHEN** a person signed in to an account that has no backup on this phone opens Backup
 - **THEN** the screen says that backup works only while Photos is open and offers "Set up backup" (or "Finish setup" when a Continue was saved and not finished); nothing is read, asked, written or sent until they use it, and the sign-in itself never starts the setup
@@ -67,11 +74,38 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 - **WHEN** a run backs up an iPhone's photo, video or Live Photo
 - **THEN** an unedited item arrives byte for byte as the library holds it, the Live Photo's video with it, and an edited item arrives as its current rendition named with the original stem and the rendition's extension; the untouched original of an item edited before its first backup is not saved, an edited Live Photo sends its rendered video, an item edited after its backup arrives once more under its dated edited name while the first file stays, and no temporary copy stays on the phone after the run or a cancelled read
 
+#### Scenario: Back up now on Android
+
+- **WHEN** an Android owner opens Account and Backup, sets the backup up and presses "Back up now"
+- **THEN** the same setup, run and status as on an iPhone apply, the explanation also says that without access to the location of photos only videos are backed up and photos wait, and while a run goes and the Backup screen is in front the screen stays on and the page says so; it may turn off again when the run ends or the person leaves the page
+
+#### Scenario: A phone that was never asked is asked
+
+- **WHEN** access to photos is off on Android, which reports access that was never requested the same way as refused access
+- **THEN** the setup explains and offers "Allow access", which asks; only a request that comes back refused offers the phone's settings
+
+#### Scenario: Photos waiting only for their location
+
+- **WHEN** a run ends with nothing waiting to be read but images whose location Android would remove
+- **THEN** the headline says the photos wait until access to their location is allowed in the phone's settings, and to press "Back up now" then
+
+#### Scenario: A selection is never called up to date
+
+- **WHEN** the app may read only the items the person selected and nothing is left to send
+- **THEN** the headline names those items with their number, never "Backup is up to date", and says below that the other photos are not backed up
+- **AND** when what may be read cannot be told, or access is off, the screen claims no completeness either
+
+#### Scenario: A waiting item says why
+
+- **WHEN** an item waits because Android would hand it out without its location, or because the phone or iCloud did not hand out its bytes
+- **THEN** its row says which, also after a restart, and Android names no iCloud
+
 #### Scenario: A server that asks to slow down is waited for
 
 - **WHEN** the server answers a backup request with 429 or 503 and a `Retry-After`
-- **THEN** the run waits that long and goes on by itself, however often it is asked, the check of the backup folder at its start included, and leaving the app or cancelling still stops it
+- **THEN** the run waits that long and goes on by itself, however often it is asked, the check of the backup folder and the listing of a continued folder's files at its start included, and leaving the app or cancelling still stops it
 - **AND** when the run has spent ten minutes waiting with nothing going through (time spent sending does not count), or one wait is too long to sit out, the run ends and the Backup screen says that the server is busy and to press "Back up now", not that the items wait for their turn
+- **AND** with no run going, also after a restart, no item's row says that the app asks again by itself or gives a time for a next try; a held-back item is "Still waiting. “Back up now” continues."
 
 #### Scenario: An item that cannot be read waits
 
