@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:stube_api/stube_api.dart';
@@ -120,6 +121,99 @@ void main() {
     final result = await run(uploader());
     expect((result as UploadFailed).kind, UploadFailureKind.forbidden);
   });
+
+  for (final kind in [
+    UploadFailureKind.network,
+    UploadFailureKind.timedOut,
+    UploadFailureKind.offsetMismatch,
+    UploadFailureKind.busy,
+  ]) {
+    test('a_handoff_answer_of_${kind.name}_is_final_for_the_call', () async {
+      answer = UploadFailed(kind);
+
+      final result = await run(uploader());
+
+      expect((result as UploadFailed).kind, kind);
+      expect(handed, hasLength(1), reason: 'the handoff is never asked twice');
+      expect(creations(), hasLength(1));
+      expect(server.requests('HEAD'), isEmpty);
+    });
+  }
+
+  test('a_handoff_that_says_the_upload_is_gone_ends_the_call_and_the_next_one_starts_anew', () async {
+    answer = const UploadFailed(UploadFailureKind.uploadGone);
+
+    final result = await run(uploader());
+
+    expect((result as UploadFailed).kind, UploadFailureKind.uploadGone);
+    expect(handed, hasLength(1), reason: 'no start over inside the call');
+    expect(creations(), hasLength(1), reason: 'no new upload inside the call');
+    expect(
+      await store.load('item'),
+      isNull,
+      reason: 'the saved upload is forgotten',
+    );
+
+    answer = const UploadFailed(UploadFailureKind.busy);
+    await run(uploader());
+
+    expect(
+      creations(),
+      hasLength(2),
+      reason: 'the next call creates a new upload',
+    );
+    expect(handed, hasLength(2));
+  });
+
+  test('a_cancel_before_the_offer_hands_nothing_over', () async {
+    final result = await uploader().upload(
+      itemKey: 'item',
+      blake3: _hash,
+      size: 10,
+      source: source,
+      cancel: Future<void>.value(),
+    );
+
+    expect((result as UploadFailed).kind, UploadFailureKind.cancelled);
+    expect(handed, isEmpty);
+    expect(server.requests('PATCH'), isEmpty);
+  });
+
+  test(
+    'a_cancel_while_the_handoff_works_ends_the_call_as_cancelled_not_busy',
+    () async {
+      final cancel = Completer<void>();
+      final slow = Completer<UploadFailure>();
+      final u = ResumableUploader(
+        client: StubeClient(
+          baseUrl: Uri.parse('https://home.example.org'),
+          bearerToken: () => 'tok',
+          httpClient: AbortAwareClient(server.client),
+        ),
+        store: store,
+        chunkBytes: 4,
+        newIdempotencyKey: () => 'key-1',
+        handoff: (chunk) {
+          handed.add(chunk);
+          cancel.complete();
+          return slow.future;
+        },
+      );
+
+      final result = await u.upload(
+        itemKey: 'item',
+        blake3: _hash,
+        size: 10,
+        source: source,
+        cancel: cancel.future,
+      );
+
+      expect((result as UploadFailed).kind, UploadFailureKind.cancelled);
+      expect(handed, hasLength(1));
+      expect(await store.load('item'), isNotNull, reason: 'nothing is cleared');
+      slow.complete(const UploadFailed(UploadFailureKind.busy));
+    },
+  );
 
   test('a_handoff_that_throws_is_busy_and_nothing_is_cleared', () async {
     thrown = StateError('journal not writable');

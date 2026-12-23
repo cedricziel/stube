@@ -17,7 +17,11 @@ String? _scopeOf(Object? value) => value is String ? value : null;
 /// A failure on its way out of the uploader.
 final class UploadStop implements Exception {
   /// Stops with [failure]; [unauthenticated] marks a `401` the server gave for a token.
-  const UploadStop(this.failure, {this.unauthenticated = false});
+  const UploadStop(
+    this.failure, {
+    this.unauthenticated = false,
+    this.fromHandoff = false,
+  });
 
   /// What to report.
   final UploadFailure failure;
@@ -25,6 +29,10 @@ final class UploadStop implements Exception {
   /// Whether the server refused the token (a `401 unauthenticated`), the only failure
   /// that asks the session probe whether the account is still signed in.
   final bool unauthenticated;
+
+  /// Whether a [ChunkHandoff] ended the call with [failure]. It is the transport's own word,
+  /// not an HTTP answer, so the call never retries or starts over because of it.
+  final bool fromHandoff;
 }
 
 UploadStop _stop(UploadFailureKind kind) => UploadStop(UploadFailed(kind));
