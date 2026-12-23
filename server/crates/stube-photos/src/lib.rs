@@ -6,6 +6,7 @@ mod album_delete;
 mod album_edit;
 mod album_items;
 mod album_listing;
+mod album_viewer;
 mod albums;
 mod albums_mcp;
 mod albums_rest;

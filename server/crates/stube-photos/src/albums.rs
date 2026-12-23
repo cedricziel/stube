@@ -20,6 +20,8 @@ use stube_sdk::{IdempotencyCompletion, Page, PageRequest, StoredResponse, query_
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::album_items::readable_album;
+use crate::album_viewer;
 use crate::copies::Listed;
 use crate::library::{LIBRARY_TOO_LARGE, ensure_library_size, library_ids};
 
@@ -58,8 +60,12 @@ pub(crate) struct Album {
     pub(crate) sort: String,
     /// Counts every change to the album.
     pub(crate) revision: i64,
-    /// The caller's role; `owner` while albums are owner-only.
+    /// The caller's role: `owner`, or `viewer` of an album shared with them.
     pub(crate) role: &'static str,
+    /// The owner, `stube:core:account:<uuid>`; their name is in the household's member list.
+    pub(crate) owner: String,
+    /// For the owner of a shared album, how many of its photos others do not see.
+    pub(crate) not_shown_to_others: Option<i64>,
     #[serde(with = "stube_sdk::time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub(crate) created_at: OffsetDateTime,
@@ -224,13 +230,15 @@ pub(crate) async fn create(
         sort: "taken_desc".to_owned(),
         revision: 1,
         role: "owner",
+        owner: account_id(account)?,
+        not_shown_to_others: None,
         created_at,
         updated_at,
     })
 }
 
-/// The album `id` as its owner sees it. Every other caller, and an unknown id, gets the
-/// same `404`: a reader needs a non-guest household role, album `view` and the owner row.
+/// The album `id` as the caller may see it: their own, or one shared with them. Anyone else,
+/// and an unknown id, gets the same `404`.
 pub(crate) async fn get(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
@@ -241,24 +249,22 @@ pub(crate) async fn get(
     if !holds_role(principal) {
         return Err(not_found());
     }
-    let object = ObjectRef::new("photos/album", id);
-    if !ctx.authz()?.check(tx, principal, "view", &object).await? {
-        return Err(not_found());
-    }
-    let row: Option<AlbumRow> = sqlx::query_as(
-        "SELECT owner_account, title, description, sort, revision, created_at, updated_at \
+    let readable = readable_album(ctx, tx, principal, id, false).await?;
+    let row: AlbumRow = sqlx::query_as(
+        "SELECT title, description, sort, revision, created_at, updated_at \
          FROM albums WHERE id = $1",
     )
     .bind(id)
-    .fetch_optional(tx.conn())
+    .fetch_one(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    let row = row.ok_or_else(not_found)?;
-    // Only the owner holds `view` in this phase; a row that names someone else is a fault.
-    if principal.account_id().map(|account| account.uuid()) != Some(row.owner_account) {
-        return Err(not_found());
-    }
-    let cover = cover_of(ctx, tx, principal, id).await?;
+    let (cover, not_shown_to_others) = if readable.mine() {
+        let not_shown = not_shown(ctx, tx, principal, id, readable.owner).await?;
+        (cover_of(ctx, tx, principal, id).await?, not_shown)
+    } else {
+        let granted = album_viewer::granted(tx, id).await?;
+        (album_viewer::visible(tx, id, &granted).await?.cover(), None)
+    };
     Ok(Album {
         id: global_id(id)?.to_string(),
         title: row.title,
@@ -266,10 +272,54 @@ pub(crate) async fn get(
         cover: cover.map(asset_id).transpose()?,
         sort: row.sort,
         revision: row.revision,
-        role: "owner",
+        role: role(readable.mine()),
+        owner: account_id(readable.owner)?,
+        not_shown_to_others,
         created_at: row.created_at,
         updated_at: row.updated_at,
     })
+}
+
+fn role(mine: bool) -> &'static str {
+    if mine { "owner" } else { "viewer" }
+}
+
+fn account_id(account: Uuid) -> Result<String, Problem> {
+    GlobalId::from_parts("core", "account", account)
+        .map(|id| id.to_string())
+        .map_err(|error| Problem::internal(&error))
+}
+
+/// How many photos the owner of a shared album sees that its viewers do not, worked out from
+/// their rights now rather than the grants the curation check has written so far. Nothing for
+/// an album nobody else can see, or a library too large to list.
+async fn not_shown(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    album: Uuid,
+    owner: Uuid,
+) -> Result<Option<i64>, Problem> {
+    let authz = ctx.authz()?;
+    if !crate::curation::shared(tx, authz, album, owner).await? {
+        return Ok(None);
+    }
+    let library = match library_ids(tx, authz, principal, library_limit(ctx)?).await {
+        Ok(library) => library,
+        Err(problem) if problem.type_uri() == LIBRARY_TOO_LARGE => return Ok(None),
+        Err(problem) => return Err(problem),
+    };
+    let listed = crate::copies::listed(tx, authz, principal, &library).await?;
+    let own = held_items(tx, &[album], &listed)
+        .await?
+        .remove(&album)
+        .map_or(0, |held| held.count);
+    let passed: Vec<Uuid> = crate::curation::passed_on(tx, authz, album, owner)
+        .await?
+        .into_iter()
+        .collect();
+    let seen = album_viewer::visible(tx, album, &passed).await?.count();
+    Ok(Some((own - seen).max(0)))
 }
 
 /// How many of an album's items `get` checks one at a time before it lists the library.
@@ -365,8 +415,7 @@ async fn cover_of(
     }
 }
 
-/// Which albums a list shows. Albums are owner-only, so `shared` is empty and `all` is
-/// `owned`; sharing gives `shared` its rows.
+/// Which albums a list shows: the caller's own, those shared with them, or both.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AlbumFilter {
     Owned,
@@ -416,9 +465,11 @@ pub(crate) struct PhotosAlbumSummary {
     pub(crate) count: i64,
     /// The global id of the cover asset; see [`held_items`].
     pub(crate) cover: Option<String>,
-    /// The caller's role; `owner` while albums are owner-only.
+    /// The caller's role: `owner`, or `viewer`.
     pub(crate) role: &'static str,
-    /// Whether the album is shared; always `false` while albums are owner-only.
+    /// The owner, `stube:core:account:<uuid>`.
+    pub(crate) owner: String,
+    /// Whether anyone but the owner can see the album.
     pub(crate) shared: bool,
     #[serde(with = "stube_sdk::time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
@@ -447,10 +498,11 @@ pub(crate) async fn list_albums(
     Ok(page)
 }
 
-/// The caller's own albums, newest change first, with the live count and cover of each.
+/// The caller's albums and those shared with them, as `filter` asks, newest change first, with
+/// the count and cover the caller sees of each.
 ///
-/// A reader needs a non-guest household role, album `view` (the ids come from
-/// `list_objects`) and the owner row. A caller without the role gets an empty page before
+/// A reader needs a non-guest household role and, for another's album, album `view` (the ids
+/// come from `list_objects`). A caller without the role gets an empty page before
 /// any query, so no title, count or cover reaches them. `max_set` caps both the viewable
 /// albums and the library, and past it the answer is `503 library-too-large`.
 pub(crate) async fn list(
@@ -469,7 +521,7 @@ pub(crate) async fn list(
     let Some(account) = principal.account_id().map(|account| account.uuid()) else {
         return Ok(empty());
     };
-    if !holds_role(principal) || filter == AlbumFilter::Shared {
+    if !holds_role(principal) {
         return Ok(empty());
     }
     let fingerprint = query_fingerprint(&serde_json::json!({ "filter": filter.name() }))?;
@@ -489,8 +541,9 @@ pub(crate) async fn list(
     let limit = i64::from(query.page.limit());
     let viewable = viewable_albums(tx, ctx.authz()?, principal, max_set).await?;
     let mut rows: Vec<ListRow> = sqlx::query_as(
-        "SELECT id, title, description, updated_at FROM albums \
-         WHERE owner_account = $1 AND ($2::uuid[] IS NULL OR id = ANY($2)) \
+        "SELECT id, owner_account, title, description, updated_at FROM albums \
+         WHERE ((owner_account = $1 AND $6 AND ($2::uuid[] IS NULL OR id = ANY($2))) \
+             OR (owner_account <> $1 AND $7 AND id = ANY($2))) \
            AND ($3::timestamptz IS NULL OR (updated_at, id) < ($3, $4)) \
          ORDER BY updated_at DESC, id DESC LIMIT $5",
     )
@@ -499,6 +552,8 @@ pub(crate) async fn list(
     .bind(after.as_ref().map(|after| after.updated_at))
     .bind(after.as_ref().map(|after| after.id))
     .bind(limit + 1)
+    .bind(filter != AlbumFilter::Shared)
+    .bind(filter != AlbumFilter::Owned)
     .fetch_all(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
@@ -523,26 +578,47 @@ pub(crate) async fn list(
     if rows.is_empty() {
         return Ok(empty());
     }
-    let library = library_ids(tx, ctx.authz()?, principal, max_set).await?;
-    let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
-    let listed = crate::copies::listed(tx, ctx.authz()?, principal, &library).await?;
-    let mut held = held_items(tx, &ids, &listed).await?;
-    let items = rows
-        .into_iter()
-        .map(|row| {
+    let own: Vec<Uuid> = rows
+        .iter()
+        .filter(|row| row.owner_account == account)
+        .map(|row| row.id)
+        .collect();
+    let mut held = if own.is_empty() {
+        HashMap::new()
+    } else {
+        let library = library_ids(tx, ctx.authz()?, principal, max_set).await?;
+        let listed = crate::copies::listed(tx, ctx.authz()?, principal, &library).await?;
+        held_items(tx, &own, &listed).await?
+    };
+    let mut items = Vec::with_capacity(rows.len());
+    for row in rows {
+        let mine = row.owner_account == account;
+        let (held, shared) = if mine {
             let held = held.remove(&row.id).unwrap_or_default();
-            Ok(PhotosAlbumSummary {
-                id: global_id(row.id)?.to_string(),
-                title: row.title,
-                description: row.description,
-                count: held.count,
-                cover: held.cover.map(asset_id).transpose()?,
-                role: "owner",
-                shared: false,
-                updated_at: row.updated_at,
-            })
-        })
-        .collect::<Result<Vec<_>, Problem>>()?;
+            let shared =
+                crate::curation::shared(tx, ctx.authz()?, row.id, row.owner_account).await?;
+            (held, shared)
+        } else {
+            let granted = album_viewer::granted(tx, row.id).await?;
+            let visible = album_viewer::visible(tx, row.id, &granted).await?;
+            let held = Held {
+                count: visible.count(),
+                cover: visible.cover(),
+            };
+            (held, true)
+        };
+        items.push(PhotosAlbumSummary {
+            id: global_id(row.id)?.to_string(),
+            title: row.title,
+            description: row.description,
+            count: held.count,
+            cover: held.cover.map(asset_id).transpose()?,
+            role: role(mine),
+            owner: account_id(row.owner_account)?,
+            shared,
+            updated_at: row.updated_at,
+        });
+    }
     Ok(Page { items, next_cursor })
 }
 
@@ -583,6 +659,7 @@ async fn viewable_albums(
 #[derive(sqlx::FromRow)]
 struct ListRow {
     id: Uuid,
+    owner_account: Uuid,
     title: String,
     description: String,
     updated_at: OffsetDateTime,
@@ -710,7 +787,6 @@ fn library_limit(ctx: &ModuleCtx) -> Result<u32, Problem> {
 
 #[derive(sqlx::FromRow)]
 struct AlbumRow {
-    owner_account: Uuid,
     title: String,
     description: String,
     sort: String,
@@ -2601,5 +2677,316 @@ pub(crate) mod tests {
         assert_eq!(listed.items[0].count, 0);
         assert_eq!(listed.items[0].cover, None);
         assert_eq!(got.cover, None);
+    }
+
+    use stube_sdk::PageRequest;
+    use stube_sdk::scope::TxScope;
+
+    /// Shares `album` of `owner` with `friend` and grants `passed`, as the share route and the
+    /// curation check do.
+    pub(crate) async fn share_album(
+        tx: &mut HouseholdTx,
+        owner: &Principal,
+        album: Uuid,
+        friend: &Principal,
+        passed: &[Uuid],
+    ) {
+        let account = SubjectRef::new("core/account", friend.account_id().unwrap().uuid());
+        let mut add = vec![TupleWrite::permanent(TupleKey::new(
+            ObjectRef::new("photos/album", album),
+            "viewer",
+            account,
+        ))];
+        for asset in passed {
+            sqlx::query(
+                "INSERT INTO m_photos.album_grants (household_id, album_id, asset_id) \
+                 VALUES (core.current_household(), $1, $2) ON CONFLICT DO NOTHING",
+            )
+            .bind(album)
+            .bind(asset)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            add.push(TupleWrite::permanent(TupleKey::new(
+                ObjectRef::new("photos/asset", *asset),
+                "in_album",
+                SubjectRef::new("photos/album", album),
+            )));
+        }
+        crate::test_support::engine()
+            .write(tx, owner, &add, &[])
+            .await
+            .unwrap();
+    }
+
+    async fn content_of(tx: &mut HouseholdTx, ids: &[Uuid]) {
+        sqlx::query(
+            "UPDATE m_photos.assets SET content_blake3 = decode(repeat('ab', 32), 'hex') \
+             WHERE id = ANY($1)",
+        )
+        .bind(ids)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    }
+
+    async fn shown(h: &Harness, tx: &mut HouseholdTx, who: &Principal, album: Uuid) -> Vec<String> {
+        crate::album_listing::list_assets(&h.ctx, tx, who, album, &PageRequest::default(), MAX_SET)
+            .await
+            .unwrap()
+            .items
+            .into_iter()
+            .map(|item| item.id)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn viewer_sees_passed_on_photos_only() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let bob = member(db, home, "member").await;
+        let h = harness(db);
+        let mut tx = begin(db, home).await;
+        let album = album_of(&h, &mut tx, &owner, "Trip").await;
+        let passed = held(&mut tx, album, &owner, "2026-07-12 10:00:00").await;
+        let kept = held(&mut tx, album, &owner, "2026-07-12 11:00:00").await;
+        share_album(&mut tx, &owner, album, &bob, &[passed]).await;
+        // Holding the other photo through their own library adds nothing to the album.
+        let file: Uuid = sqlx::query_scalar("SELECT file_id FROM m_photos.assets WHERE id = $1")
+            .bind(kept)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+        crate::test_support::engine()
+            .write(
+                &mut tx,
+                &owner,
+                &[TupleWrite::permanent(TupleKey::new(
+                    ObjectRef::new("files/file", file),
+                    "viewer",
+                    SubjectRef::new("core/account", bob.account_id().unwrap().uuid()),
+                ))],
+                &[],
+            )
+            .await
+            .unwrap();
+
+        let page = list(&h.ctx, &mut tx, &bob, &query(Some("shared")), MAX_SET)
+            .await
+            .unwrap();
+        let summary = &page.items[0];
+        assert_eq!(
+            (summary.count, summary.role, summary.shared),
+            (1, "viewer", true)
+        );
+        assert_eq!(summary.cover, Some(global_asset(passed)));
+        assert_eq!(
+            summary.owner,
+            format!("stube:core:account:{}", owner.account_id().unwrap().uuid())
+        );
+        let seen = get(&h.ctx, &mut tx, &bob, album).await.unwrap();
+        assert_eq!((seen.role, seen.not_shown_to_others), ("viewer", None));
+        assert_eq!(seen.cover, Some(global_asset(passed)));
+        assert_eq!(
+            shown(&h, &mut tx, &bob, album).await,
+            [global_asset(passed)]
+        );
+        assert!(titles(&h, &mut tx, &bob, None).await.is_empty());
+        assert_eq!(titles(&h, &mut tx, &bob, Some("all")).await, ["Trip"]);
+        assert!(titles(&h, &mut tx, &owner, Some("shared")).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn member_without_share_gets_not_found() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let carol = member(db, home, "admin").await;
+        let guest = member(db, home, "guest").await;
+        let h = harness(db);
+        let mut tx = begin(db, home).await;
+        let album = album_of(&h, &mut tx, &owner, "Private").await;
+        let photo = held(&mut tx, album, &owner, "2026-07-12 10:00:00").await;
+        share_album(&mut tx, &owner, album, &guest, &[photo]).await;
+
+        for who in [&carol, &guest] {
+            assert_eq!(
+                status(&get(&h.ctx, &mut tx, who, album).await.unwrap_err()),
+                404
+            );
+            let listed = crate::album_listing::list_assets(
+                &h.ctx,
+                &mut tx,
+                who,
+                album,
+                &PageRequest::default(),
+                MAX_SET,
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(status(&listed), 404);
+            assert!(titles(&h, &mut tx, who, Some("shared")).await.is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn own_copy_changes_nothing() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let bob = member(db, home, "member").await;
+        let carol = member(db, home, "member").await;
+        let h = harness(db);
+        let mut tx = begin(db, home).await;
+        let album = album_of(&h, &mut tx, &owner, "Trip").await;
+        let photo = held(&mut tx, album, &owner, "2026-07-12 10:00:00").await;
+        share_album(&mut tx, &owner, album, &bob, &[photo]).await;
+        share_album(&mut tx, &owner, album, &carol, &[]).await;
+        let copy = asset(&mut tx, &bob, Uuid::now_v7(), "2026-07-12 10:00:00").await;
+        content_of(&mut tx, &[photo, copy]).await;
+
+        let mine = get(&h.ctx, &mut tx, &bob, album).await.unwrap();
+        let theirs = get(&h.ctx, &mut tx, &carol, album).await.unwrap();
+
+        assert_eq!(mine.etag_text(), theirs.etag_text());
+        assert_eq!(mine.cover, theirs.cover);
+        assert_eq!(shown(&h, &mut tx, &bob, album).await, [global_asset(photo)]);
+        assert_eq!(
+            shown(&h, &mut tx, &carol, album).await,
+            [global_asset(photo)]
+        );
+    }
+
+    #[tokio::test]
+    async fn viewer_cannot_change() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let bob = member(db, home, "member").await;
+        let h = harness(db);
+        let mut tx = begin(db, home).await;
+        let album = album_of(&h, &mut tx, &owner, "Trip").await;
+        let photo = held(&mut tx, album, &owner, "2026-07-12 10:00:00").await;
+        share_album(&mut tx, &owner, album, &bob, &[photo]).await;
+        tx.commit().await.unwrap();
+        let scope = TxScope::for_job(home, "test");
+
+        let request = serde_json::json!({"assets": [global_asset(photo)], "favourite": true});
+        let request = crate::state::parse(&serde_json::to_vec(&request).unwrap()).unwrap();
+        let state = crate::state::set_state(&h.ctx, &scope, &bob, &request)
+            .await
+            .unwrap();
+        let mut tx = begin(db, home).await;
+        let removed = crate::album_items::remove(
+            &h.ctx,
+            &mut tx,
+            &bob,
+            album,
+            crate::album_items::PhotosRemoveAssets {
+                assets: vec![global_asset(photo)],
+            },
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(
+            serde_json::to_value(&state).unwrap()["results"][0]["status"],
+            "not-found"
+        );
+        assert_eq!(status(&removed), 404);
+    }
+
+    #[tokio::test]
+    async fn rest_and_mcp_agree() {
+        struct Call(Principal, TxScope);
+        impl stube_sdk::mcp::ToolCallCtx for Call {
+            fn principal(&self) -> &Principal {
+                &self.0
+            }
+            fn scope(&self) -> &TxScope {
+                &self.1
+            }
+            fn progress(&self, _: f64, _: Option<f64>, _: Option<&str>) {}
+            fn is_cancelled(&self) -> bool {
+                false
+            }
+        }
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let bob = member(db, home, "member").await;
+        let carol = member(db, home, "member").await;
+        let h = harness(db);
+        let mut tx = begin(db, home).await;
+        let album = album_of(&h, &mut tx, &owner, "Trip").await;
+        let photo = held(&mut tx, album, &owner, "2026-07-12 10:00:00").await;
+        share_album(&mut tx, &owner, album, &bob, &[photo]).await;
+        tx.commit().await.unwrap();
+        let scope = TxScope::for_job(home, "test");
+        let call = |who: &Principal| Call(who.clone(), TxScope::for_job(home, "test"));
+        let id = serde_json::json!({ "id": format!("stube:photos:album:{album}") });
+
+        let rest = super::get_album(&h.ctx, &scope, &bob, album).await.unwrap();
+        let tool = crate::albums_mcp::call_tool(&h.ctx, &call(&bob), "get_album", id.clone())
+            .await
+            .unwrap();
+        assert_eq!(tool, serde_json::to_value(&rest).unwrap());
+        let items =
+            crate::albums_mcp::call_tool(&h.ctx, &call(&bob), "list_album_assets", id.clone())
+                .await
+                .unwrap();
+        assert_eq!(items["items"][0]["id"], global_asset(photo));
+        for action in ["get_album", "list_album_assets"] {
+            let denied = crate::albums_mcp::call_tool(&h.ctx, &call(&carol), action, id.clone())
+                .await
+                .unwrap_err();
+            assert_eq!(status(&denied), 404);
+        }
+    }
+
+    #[tokio::test]
+    async fn owner_learns_how_many_others_do_not_see() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let bob = member(db, home, "member").await;
+        let h = harness(db);
+        let mut tx = begin(db, home).await;
+        let album = album_of(&h, &mut tx, &owner, "Trip").await;
+        let edited = held(&mut tx, album, &owner, "2026-07-12 10:00:00").await;
+        // The owner may only view this one.
+        held(&mut tx, album, &owner, "2026-07-12 11:00:00").await;
+        let file: Uuid = sqlx::query_scalar("SELECT file_id FROM m_photos.assets WHERE id = $1")
+            .bind(edited)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+        crate::test_support::engine()
+            .write(
+                &mut tx,
+                &owner,
+                &[TupleWrite::permanent(TupleKey::new(
+                    ObjectRef::new("files/file", file),
+                    "editor",
+                    SubjectRef::new("core/account", owner.account_id().unwrap().uuid()),
+                ))],
+                &[],
+            )
+            .await
+            .unwrap();
+        let unshared = get(&h.ctx, &mut tx, &owner, album).await.unwrap();
+        share_album(&mut tx, &owner, album, &bob, &[]).await;
+
+        let shared = get(&h.ctx, &mut tx, &owner, album).await.unwrap();
+
+        assert_eq!(unshared.not_shown_to_others, None);
+        assert_eq!(shared.not_shown_to_others, Some(1));
     }
 }

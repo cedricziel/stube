@@ -414,7 +414,7 @@ pub(crate) struct OriginalSource {
     pub(crate) file: Uuid,
     /// The strong entity tag of the extracted version; the bytes must still carry it.
     pub(crate) etag: Option<String>,
-    /// The file's name, for the download.
+    /// The name to download it as: the file's own only for someone who holds it.
     pub(crate) name: String,
 }
 
@@ -426,13 +426,51 @@ pub(crate) async fn original_source(
     id: Uuid,
     include_hidden: bool,
 ) -> Result<OriginalSource, Problem> {
-    let (tx, row) = visible_asset(ctx, scope, principal, id, include_hidden).await?;
+    let (mut tx, row) = visible_asset(ctx, scope, principal, id, include_hidden).await?;
+    let library = ctx
+        .authz()?
+        .check(
+            &mut tx,
+            principal,
+            "library",
+            &ObjectRef::new("photos/asset", id),
+        )
+        .await?;
     tx.rollback().await?;
+    let name = if library {
+        row.file_name
+    } else {
+        download_name(row.taken_local, &row.file_name)
+    };
     Ok(OriginalSource {
         file: row.file_id,
         etag: row.file_etag,
-        name: row.file_name,
+        name,
     })
+}
+
+/// `YYYY-MM-DD_HHMMSS.ext`, the name of a photo for someone who may see it but not know what
+/// its owner called it. The extension is kept only when it is plainly one.
+fn download_name(taken: time::PrimitiveDateTime, file_name: &str) -> String {
+    let stem = format!(
+        "{:04}-{:02}-{:02}_{:02}{:02}{:02}",
+        taken.year(),
+        u8::from(taken.month()),
+        taken.day(),
+        taken.hour(),
+        taken.minute(),
+        taken.second()
+    );
+    let extension = file_name.rsplit_once('.').map(|(_, extension)| extension);
+    match extension {
+        Some(extension)
+            if (1..=8).contains(&extension.len())
+                && extension.bytes().all(|byte| byte.is_ascii_alphanumeric()) =>
+        {
+            format!("{stem}.{}", extension.to_ascii_lowercase())
+        }
+        _ => stem,
+    }
 }
 
 fn view(
@@ -476,12 +514,18 @@ fn view(
     } else {
         None
     };
+    // A link is someone the owner hands the one file to; an album viewer is not told its name.
+    let file_name = if library || is_link {
+        row.file_name
+    } else {
+        download_name(row.taken_local, &row.file_name)
+    };
     Ok(PhotosAsset {
         id: global("photos", "asset", id)?,
         kind: row.kind,
         media_type: row.media_type,
         size: row.size,
-        file_name: row.file_name,
+        file_name,
         state: row.state,
         width: row.width,
         height: row.height,

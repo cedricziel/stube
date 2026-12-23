@@ -13,7 +13,7 @@ The owner of an album SHALL share it with accounts of household members or with 
 #### Scenario: Share with a member
 
 - **WHEN** owner A shares an album with member B as `viewer`
-- **THEN** the response is 201 and B finds the album under `filter=shared` with A's name and `role` `viewer`
+- **THEN** the response is 201 and B finds the album under `filter=shared` with A's account id as `owner` (the name is in the household's member list) and `role` `viewer`
 
 #### Scenario: A later member sees it
 

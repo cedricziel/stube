@@ -72,7 +72,7 @@ pub(crate) fn tools() -> Result<[ToolSpec; 7], IncompleteTool> {
         "list_albums",
         "List albums",
         "Lists the caller's own albums, newest change first, a page at a time. `filter` is \
-         `owned` (the default), `shared` or `all`; while albums are owner-only `shared` is empty \
+         `owned` (the default), `shared` or `all`; `shared` holds the albums others share with the caller \
          and `all` is the same as `owned`. `count` is the photos in the album that the caller \
          holds and that are not in the trash; `cover` is the chosen cover while it is one of \
          them, otherwise the newest of them. Pass `next_cursor` as `cursor` for the next page.",
