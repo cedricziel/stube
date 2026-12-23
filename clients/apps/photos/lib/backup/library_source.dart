@@ -165,6 +165,39 @@ abstract interface class LibraryListingSource implements LibrarySource {
   Future<LibraryAsset?> named(String localId);
 }
 
+/// An album of the phone's library: an iPhone's own or system album, a folder of an Android's
+/// media.
+final class LibraryAlbum {
+  /// The album [id] called [name], with [count] photos and videos.
+  const LibraryAlbum({
+    required this.id,
+    required this.name,
+    required this.count,
+    this.coverId,
+  });
+
+  /// The platform's album id, which stays the same across runs.
+  final String id;
+
+  /// The name the phone shows.
+  final String name;
+
+  /// How many photos and videos it holds, as far as the app may see.
+  final int count;
+
+  /// The local id of the asset shown for it, when it has one.
+  final String? coverId;
+}
+
+/// A source that knows the phone's albums.
+abstract interface class LibraryAlbumSource implements LibraryListingSource {
+  /// The albums that hold anything the app may see. It never prompts.
+  Future<List<LibraryAlbum>> albums();
+
+  /// The local ids of the assets in any of [albumIds]; an unknown id adds nothing.
+  Future<Set<String>> assetsInAlbums(Set<String> albumIds);
+}
+
 /// The listing of any source.
 extension LibraryListings on LibrarySource {
   /// The assets as listed: without names where the source can, else from [LibrarySource.assets].
@@ -282,6 +315,16 @@ final class LibraryPlatformFailed implements Exception {
 
   @override
   String toString() => 'LibraryPlatformFailed';
+}
+
+/// This platform cannot say which albums the library has. Nothing falls back to the whole
+/// library.
+final class LibraryAlbumsUnsupported implements Exception {
+  /// The fixed-code refusal.
+  const LibraryAlbumsUnsupported();
+
+  @override
+  String toString() => 'LibraryAlbumsUnsupported';
 }
 
 /// A source cannot read content yet (mobile-apps 12.2).
