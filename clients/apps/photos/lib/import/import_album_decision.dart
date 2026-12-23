@@ -27,35 +27,35 @@ abstract interface class ImportAlbumSource {
   Future<bool> skipAlbum(String batchId);
 }
 
-/// "Add anyway": shows the audience of the album the share names as the list says now and returns
-/// that listing when the person confirms it, or null.
+/// "Add anyway": shows the audience of the album the share names, as the list says now, and returns
+/// that listing when the person confirms it, or null. When the list cannot be read it says so, and
+/// only an album the list was read without says it is not there.
 Future<AlbumListing?> askAddAnyway(
   BuildContext context,
   ImportAlbumSource source,
   AlbumHold hold,
 ) async {
-  final DestinationOffer? offer;
+  DestinationOffer? offer;
   try {
     offer = await source.ownAlbums();
   } on Object {
-    if (!context.mounted) return null;
-    return _unavailable(context, "Albums can't be listed right now.");
+    offer = null;
   }
   if (!context.mounted) return null;
   final chosen = offer?.choose(hold.albumId);
   if (chosen == null) {
-    return _unavailable(
-      context,
-      offer == null
-          ? "Albums can't be listed right now."
-          : "This album isn't available any more. Choose another album or "
-                'skip the album.',
-    );
+    return _unavailable(context, switch (offer?.listState) {
+      AlbumListState.listed =>
+        "This album isn't available any more. Choose another album or skip "
+            'the album.',
+      AlbumListState.denied => "Albums can't be listed for this account.",
+      _ => "Albums can't be listed right now.",
+    });
   }
   return showDialog<AlbumListing>(
     context: context,
     builder: (dialog) => AlertDialog(
-      title: const Text('Add to this album anyway?'),
+      title: Text('Add to ${chosen.listing.name ?? 'this album'} anyway?'),
       content: StubeMessageBlock.info(message: chosen.warning.text),
       actions: <Widget>[
         TextButton(
@@ -138,21 +138,28 @@ class _AnotherAlbumState extends State<_AnotherAlbum> {
   @override
   Widget build(BuildContext context) {
     final chosen = _chosen;
+    final offer = _offer;
+    final noOther =
+        offer != null &&
+        offer.listState == AlbumListState.listed &&
+        offer.albums.every((a) => a.id == widget.failed);
     return AlertDialog(
       title: const Text('Choose another album'),
       content: SingleChildScrollView(
-        child: AlbumPicker(
-          offer: _offer,
-          broken: _broken,
-          destination: chosen,
-          acknowledged: _acknowledged,
-          without: widget.failed,
-          onChoose: (d) => setState(() {
-            _chosen = d;
-            _acknowledged = false;
-          }),
-          onAcknowledged: (v) => setState(() => _acknowledged = v),
-        ),
+        child: noOther
+            ? const Text('There is no other album to add to.')
+            : AlbumPicker(
+                offer: _offer,
+                broken: _broken,
+                destination: chosen,
+                acknowledged: _acknowledged,
+                without: widget.failed,
+                onChoose: (d) => setState(() {
+                  _chosen = d;
+                  _acknowledged = false;
+                }),
+                onAcknowledged: (v) => setState(() => _acknowledged = v),
+              ),
       ),
       actions: <Widget>[
         TextButton(

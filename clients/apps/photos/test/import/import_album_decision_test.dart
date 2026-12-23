@@ -1,6 +1,8 @@
 // What the row of a share paused at the album step offers (design A25): Add anyway, Choose another
 // album and Skip the album, each after the words the person needs, and each reaching the engine once.
 
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/import/album_guard.dart';
@@ -8,9 +10,19 @@ import 'package:photos/import/destination_rules.dart';
 import 'package:photos/import/foreground_import.dart';
 import 'package:photos/import/import_album_decision.dart';
 import 'package:photos/import/import_progress_row.dart';
+import 'package:photos/import/remote_access.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'row_source_support.dart';
+
+final class _Unreadable implements AlbumList {
+  _Unreadable(this.error);
+
+  final Object error;
+
+  @override
+  Future<List<AlbumListing>> list() async => throw error;
+}
 
 final class AlbumSource extends ScriptedSource implements ImportAlbumSource {
   AlbumSource(super.reading);
@@ -22,28 +34,36 @@ final class AlbumSource extends ScriptedSource implements ImportAlbumSource {
   ]);
 
   @override
-  Future<AlbumHold?> albumHold(String batchId) async => albumState;
+  Future<AlbumHold?> albumHold(String batchId) {
+    holdReads++;
+    return readHold?.call() ?? Future.value(albumState);
+  }
 
   @override
   Future<DestinationOffer?> ownAlbums() async => offer;
 
-  @override
-  Future<bool> addAnyway(String batchId, AlbumListing shown) async {
-    calls.add('addAnyway:${shown.id}:${shown.role}:${shown.shared}');
-    return true;
+  /// What the three decisions answer; `fails` throws instead.
+  bool answer = true;
+  bool fails = false;
+  int holdReads = 0;
+  Future<AlbumHold?> Function()? readHold;
+
+  Future<bool> _decided(String call) async {
+    calls.add(call);
+    if (fails) throw StateError('no');
+    return answer;
   }
 
   @override
-  Future<bool> chooseAlbum(String batchId, AlbumListing album) async {
-    calls.add('chooseAlbum:${album.id}:${album.shared}');
-    return true;
-  }
+  Future<bool> addAnyway(String batchId, AlbumListing shown) =>
+      _decided('addAnyway:${shown.id}:${shown.role}:${shown.shared}');
 
   @override
-  Future<bool> skipAlbum(String batchId) async {
-    calls.add('skipAlbum');
-    return true;
-  }
+  Future<bool> chooseAlbum(String batchId, AlbumListing album) =>
+      _decided('chooseAlbum:${album.id}:${album.shared}');
+
+  @override
+  Future<bool> skipAlbum(String batchId) => _decided('skipAlbum');
 }
 
 Widget host(ImportRowSource source) => MaterialApp(
@@ -248,5 +268,136 @@ void main() {
     expect(find.bySemanticsLabel('Choose another album'), findsOneWidget);
     expect(find.bySemanticsLabel('Skip the album'), findsOneWidget);
     handle.dispose();
+  });
+
+  testWidgets(
+    'add_anyway_without_a_connection_does_not_say_the_album_is_gone',
+    (tester) async {
+      final source = paused();
+      source.offer = await DestinationOffer.read(
+        _Unreadable(const RemoteFailure()),
+      );
+      addTearDown(source.close);
+      await tester.pumpWidget(host(source));
+      await tester.pump();
+
+      await tester.tap(addAnyway);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining("Albums can't be listed right now"),
+        findsOneWidget,
+      );
+      expect(find.textContaining("isn't available any more"), findsNothing);
+      expect(find.textContaining('skip the album'), findsNothing);
+    },
+  );
+
+  testWidgets('add_anyway_for_a_denied_list_says_so', (tester) async {
+    final source = paused();
+    source.offer = await DestinationOffer.read(
+      _Unreadable(const RemoteAccessDenied()),
+    );
+    addTearDown(source.close);
+    await tester.pumpWidget(host(source));
+    await tester.pump();
+
+    await tester.tap(addAnyway);
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining("Albums can't be listed for this account"),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('add_anyway_names_the_album', (tester) async {
+    final source = paused();
+    addTearDown(source.close);
+    await tester.pumpWidget(host(source));
+    await tester.pump();
+
+    await tester.tap(addAnyway);
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Holiday'), findsOneWidget);
+  });
+
+  testWidgets('a_refused_add_anyway_says_the_album_changed', (tester) async {
+    final source = paused()..answer = false;
+    addTearDown(source.close);
+    await tester.pumpWidget(host(source));
+    await tester.pump();
+
+    await tester.tap(addAnyway);
+    await tester.pumpAndSettle();
+    await tester.tap(inDialog('Add anyway'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('The album changed'), findsOneWidget);
+    expect(find.textContaining('Try again'), findsNothing);
+    expect([addAnyway, choose, skip].map(tester.any), everyElement(isTrue));
+  });
+
+  testWidgets('a_failed_decision_says_so_and_can_be_tried_again', (
+    tester,
+  ) async {
+    final source = paused()..fails = true;
+    addTearDown(source.close);
+    await tester.pumpWidget(host(source));
+    await tester.pump();
+
+    await tester.tap(skip);
+    await tester.pumpAndSettle();
+    await tester.tap(inDialog('Skip the album'));
+    await tester.pumpAndSettle();
+    tester.takeException();
+
+    expect(find.text("Couldn't do that. Try again."), findsOneWidget);
+    expect(tester.widget<TextButton>(skip).onPressed, isNotNull);
+  });
+
+  testWidgets('choose_another_album_with_no_other_album_says_so', (
+    tester,
+  ) async {
+    final source = paused();
+    source.offer = DestinationOffer.of(const [
+      AlbumListing(id: 'album-1', role: 'owner', name: 'Holiday'),
+    ]);
+    addTearDown(source.close);
+    await tester.pumpWidget(host(source));
+    await tester.pump();
+
+    await tester.tap(choose);
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('no other album'), findsOneWidget);
+    expect(
+      tester.widget<TextButton>(inDialog('Use this album')).onPressed,
+      isNull,
+    );
+  });
+
+  testWidgets('an_older_read_of_the_hold_never_overwrites_a_newer_one', (
+    tester,
+  ) async {
+    final source = paused();
+    final first = Completer<AlbumHold?>();
+    source.readHold = () => first.future;
+    addTearDown(source.close);
+    await tester.pumpWidget(host(source));
+    await tester.pump();
+    // A newer reading arrives and its read answers at once: no hold any more.
+    source.readHold = () => Future.value(null);
+    source.changes.add(
+      at(ImportPhase.paused, pausedFor: 'album_changed', settled: 1),
+    );
+    await tester.pump();
+    expect(choose, findsNothing);
+
+    first.complete(const AlbumHold(albumId: 'album-1', audience: true));
+    await tester.pumpAndSettle();
+
+    expect(choose, findsNothing, reason: 'the old answer is dropped');
   });
 }
