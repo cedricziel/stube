@@ -740,11 +740,19 @@ final class ForegroundImport {
       final batch = await queue.batch(listed.id);
       if (batch == null || batch.state != 'staged') continue;
       final items = await queue.items(batch.id);
-      if (!items.any((i) => _wanted(i.state))) continue;
+      final wanted = items.any((i) => _wanted(i.state));
+      // Nothing to run, but every open file waits for the person's Retry or Discard.
+      final onlyHeld = !wanted && _onlyFilesWait(items);
+      if (!wanted && !onlyHeld) continue;
       final block = await queue.sendBlockFor(batch.id);
       if (!await _scopeLive()) break;
       if (sessionBlocks.contains(block)) {
-        out[batch.id] = Submission.parked;
+        if (wanted) out[batch.id] = Submission.parked;
+        continue;
+      }
+      if (onlyHeld) {
+        // No await from here to the run's entry in [_runs].
+        if (_runs[batch.id] == null) await _adoptHeld(batch, items);
         continue;
       }
       // No await from here to the run's entry in [_runs].
@@ -753,6 +761,32 @@ final class ForegroundImport {
       if (joined == null || _active(joined)) out[batch.id] = Submission.queued;
     }
     return out;
+  }
+
+  // Every file still open waits for the person (held, or waiting on their storage or sign-in).
+  static bool _onlyFilesWait(List<ImportItemRow> items) {
+    final open = items.where((r) => !settledStates.contains(r.state)).toList();
+    return open.isNotEmpty &&
+        open.every((r) => ImportReasons.canDiscard(r.state, r.reason));
+  }
+
+  // A share a restart found with only such files has nothing to run, but the buttons of its files
+  // act through a run: it is taken up paused, sending nothing, with the reason of its first file.
+  Future<void> _adoptHeld(
+    ImportBatchRow batch,
+    List<ImportItemRow> items,
+  ) async {
+    final run = _runs[batch.id] = _Run(
+      batch.id,
+      items.length,
+      batchTime(batch),
+    );
+    final reason = items
+        .where((r) => !settledStates.contains(r.state))
+        .map((r) => r.reason)
+        .whereType<String>()
+        .firstOrNull;
+    await _pause(run, reason);
   }
 
   // A run that is waiting its turn or going on, not one that stopped.
@@ -780,18 +814,34 @@ final class ForegroundImport {
   }
 
   /// The person retries every file of the paused share [batchId] that waits for them: each goes on
-  /// from its own step and the share runs once. Returns how many were moved.
+  /// from its own step and the share runs once. Returns how many were moved. When the queue fails
+  /// after some files were moved, those are still counted and run, and the failure is rethrown.
   Future<int> retryAll(String batchId) async {
     final run = _askable(batchId);
     if (run == null) return 0;
     var moved = 0;
-    for (final item in await queue.items(batchId)) {
-      if (ImportReasons.canRetry(item.state, item.reason) &&
-          await queue.retryPart(item.id)) {
-        moved++;
+    Object? failure;
+    StackTrace? trace;
+    try {
+      for (final item in await queue.items(batchId)) {
+        if (ImportReasons.canRetry(item.state, item.reason) &&
+            await queue.retryPart(item.id)) {
+          moved++;
+        }
       }
+    } on Object catch (e, st) {
+      failure = e;
+      trace = st;
     }
-    if (moved > 0) await resume(batchId);
+    if (moved > 0) {
+      try {
+        await _count(run);
+      } on Object {
+        // The run's own pass counts again.
+      }
+      await resume(batchId);
+    }
+    if (failure != null) Error.throwWithStackTrace(failure, trace!);
     return moved;
   }
 
@@ -1193,10 +1243,7 @@ final class ForegroundImport {
       rows.where((r) => settledStates.contains(r.state)).length,
     );
     run.leftOut = max(run.leftOut, rows.where(isLeftOut).length);
-    final open = rows.where((r) => !settledStates.contains(r.state)).toList();
-    run.onlyFilesWait =
-        open.isNotEmpty &&
-        open.every((r) => ImportReasons.canDiscard(r.state, r.reason));
+    run.onlyFilesWait = _onlyFilesWait(rows);
     run.bytesTotal = rows.fold(0, (a, r) => a + r.size);
     for (final r in rows.where(_isUp)) {
       _raise(run, r.id, r.size);

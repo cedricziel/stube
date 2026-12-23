@@ -357,6 +357,7 @@ final class _Rows implements ImportRowSource, ImportItemSource {
       _engine?.itemBytes(batchId) ?? const {},
       ImportItemWords.whyNotRunning(current(batchId)),
       _engine?.current(batchId)?.phase == ImportPhase.paused,
+      ImportItemWords.whyWaiting(current(batchId)),
     );
     await _check(batchId);
     return lines;

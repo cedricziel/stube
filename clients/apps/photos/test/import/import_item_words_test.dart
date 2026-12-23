@@ -11,12 +11,14 @@ ImportItemReading read(
   int size = 1000,
   int sent = 0,
   String? notRunning,
+  String? waiting,
 }) => ImportItemWords.of(
   state: state,
   reason: reason,
   hasFile: hasFile,
   hasAsset: hasAsset,
   notRunning: notRunning,
+  waiting: waiting,
   albumAdded: albumAdded,
   size: size,
   sent: sent,
@@ -270,6 +272,41 @@ void main() {
         }
       },
     );
+
+    test(
+      'a_file_in_a_share_that_goes_on_by_itself_waits_with_the_share_s_words',
+      () {
+        const words =
+            'The folder for shares could not be checked yet. Trying again.';
+        for (final s in ['hashing', 'uploading', 'linking']) {
+          final r = read(s, sent: 250, waiting: words);
+          expect(r.status, 'Waiting', reason: s);
+          expect(r.detail, words, reason: '$s: no percentage');
+          expect(r.waits, isTrue, reason: '$s: it goes on by itself');
+          expect(r.needsPerson, isFalse, reason: s);
+        }
+      },
+    );
+
+    test('a_wait_of_the_file_s_own_is_kept_under_a_share_that_waits', () {
+      final r = read(
+        'uploading',
+        reason: 'waiting_for_wifi',
+        waiting:
+            'The folder for shares could not be checked yet. Trying again.',
+      );
+      expect(r.status, 'Waiting');
+      expect(r.detail, ImportReasons.of('waiting_for_wifi')!.words);
+    });
+
+    test('what_is_over_is_still_over_under_a_share_that_waits', () {
+      const words = 'Trying again.';
+      expect(read('done', hasFile: true, waiting: words).status, 'Added');
+      expect(
+        read('held', reason: 'unreadable', waiting: words).status,
+        'Needs you',
+      );
+    });
 
     test('what is over is still over', () {
       const why = 'Sign in again to continue.';
