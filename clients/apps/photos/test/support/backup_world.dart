@@ -11,12 +11,14 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:photos/backup/account_scope.dart';
+import 'package:photos/backup/backup_access.dart';
 import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/backup/backup_registration.dart';
 import 'package:photos/backup/existing_device_folders.dart'
     show ExistingDeviceFolder;
 import 'package:photos/backup/library_source.dart';
+import 'package:photos/backup/media_store_content.dart';
 import 'package:photos/backup/run_progress.dart';
 import 'package:photos/backup/staging_space.dart';
 import 'package:photos/photos_backup_composition.dart';
@@ -66,6 +68,9 @@ final class WorldLibrary implements LibrarySource {
   var active = 0;
   var mostActive = 0;
   final opened = <String>[];
+
+  /// Items whose bytes never come, as an original that does not download from iCloud.
+  final unreadable = <String>{};
   Completer<void>? hold;
   Completer<void>? reached;
 
@@ -100,6 +105,7 @@ final class WorldLibrary implements LibrarySource {
       if (reached != null && !reached!.isCompleted) reached!.complete();
       await gate.future;
     }
+    if (unreadable.contains(localId)) throw const LibraryOriginalUnavailable();
     yield backupWorldBytes(localId);
   }
 }
@@ -313,7 +319,13 @@ final class BackupWorld {
 
   /// Leaves a Continue of an earlier device folder pending, as a restart in the middle of the
   /// setup would: the real registration writes the record, nothing is started.
-  Future<void> pendContinue({String folder = 'Anna'}) async {
+  Future<void> pendContinue({
+    String folder = 'Anna',
+    BackupAccess access = const BackupAccess(
+      media: LibraryAccess.full,
+      location: true,
+    ),
+  }) async {
     final photos =
         files.folderAt('Photos') ??
         files.addFolder('Photos', parent: files.root.id);
@@ -331,6 +343,7 @@ final class BackupWorld {
         folder: ExistingDeviceFolder(id: node.id, name: node.name),
         policy: const BackupPolicy(),
         since: null,
+        access: access,
       ),
     );
   }

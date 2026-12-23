@@ -55,8 +55,8 @@ Future<PendingContinueRead> readPendingContinue(
 
 /// Whether [later] is [earlier] prepared again by the registration: the same Continue in
 /// every field (device, household, policy, start day, folder id and name) except the
-/// confirmation time, which a resumed preparation stamps anew and never earlier. Anything else is
-/// another record.
+/// confirmation time, which a resumed preparation stamps anew and never earlier, and the access
+/// it was confirmed under, which it writes as it reads then. Anything else is another record.
 bool isRepreparedSetup(BackupSetup earlier, BackupSetup later) =>
     !later.confirmedAt.isBefore(earlier.confirmedAt) &&
     earlier.matches(
@@ -69,5 +69,6 @@ bool isRepreparedSetup(BackupSetup earlier, BackupSetup later) =>
         since: later.since,
         confirmedAt: earlier.confirmedAt,
         continueFolder: later.continueFolder,
+        confirmedAccess: earlier.confirmedAccess,
       ),
     );

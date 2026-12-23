@@ -8,10 +8,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:photos/backup/account_scope.dart';
+import 'package:photos/backup/backup_access.dart';
 import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/backup/backup_registration.dart';
 import 'package:photos/backup/existing_device_folders.dart';
+import 'package:photos/backup/library_source.dart';
 import 'package:stube_core/stube_core.dart';
 
 import '../../support/app_fixture.dart' show FakeSecrets;
@@ -179,6 +181,7 @@ final class PendingContinueFixture {
         folder: folder,
         policy: policy,
         since: since,
+        access: const BackupAccess(media: LibraryAccess.full, location: true),
       ),
     );
   }

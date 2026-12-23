@@ -175,7 +175,32 @@ class PhotosBackupStatusController {
       composed = _ended(run, base);
     }
     if (composed == null) return null;
+    if (run == null || run.isFinal) composed = _withoutPromises(composed);
     return composed.withRetryState(retrying: _retrying, error: _retryError);
+  }
+
+  // With no run going nothing asks the server again by itself, so no row may say it does or
+  // name a time for it.
+  PhotosBackupStatus _withoutPromises(PhotosBackupStatus status) {
+    if (status.waiting.every((i) => i.hold != PhotosBackupHold.serverBusy)) {
+      return status;
+    }
+    return status.withRun(
+      phase: status.phase,
+      hold: status.hold,
+      lastRunError: status.lastRunError,
+      waiting: [
+        for (final item in status.waiting)
+          if (item.hold == PhotosBackupHold.serverBusy)
+            PhotosBackupWaitingItem(
+              id: item.id,
+              name: item.name,
+              hold: PhotosBackupHold.stillWaiting,
+            )
+          else
+            item,
+      ],
+    );
   }
 
   PhotosBackupStatus _live(RunProgress run, PhotosBackupStatus base) {

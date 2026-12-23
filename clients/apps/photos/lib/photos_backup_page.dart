@@ -7,6 +7,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'backup/backup_enrollment.dart';
 import 'backup/backup_ledger.dart';
+import 'backup/backup_registration.dart';
 import 'backup/backup_run_start.dart';
 import 'backup/backup_start.dart';
 import 'backup/first_run_launcher.dart';
@@ -72,7 +73,8 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
   BackupLedger? _ledger;
   var _generation = 0;
   StreamSubscription<FirstRunState>? _runStates;
-  var _pending = false;
+  // The saved setup of a Continue that no run has finished, if there is one.
+  BackupSetup? _pending;
   var _setupRead = 0;
   var _starting = false;
   _Notice? _notice;
@@ -168,14 +170,17 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     await _close(old);
   }
 
-  /// Whether a Continue was saved and not finished; what cannot be read is not offered as one.
-  Future<bool> _pendingSetup() async {
+  /// The Continue that was saved and not finished; what cannot be read is not offered as one.
+  Future<BackupSetup?> _pendingSetup() async {
     final backup = widget.backup;
-    if (backup == null) return false;
+    if (backup == null) return null;
     try {
-      return await backup.pendingContinue() is PendingContinueFound;
+      return switch (await backup.pendingContinue()) {
+        PendingContinueFound(:final setup) => setup,
+        _ => null,
+      };
     } on Object {
-      return false;
+      return null;
     }
   }
 
@@ -212,6 +217,11 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     _Notice? notice;
     try {
       await backup.backUpNow();
+    } on OnboardingAccessBroadened {
+      // More can be read than the person confirmed: they are asked again.
+      if (!mounted) return;
+      setState(() => _starting = false);
+      return _openSetup();
     } on Object catch (error) {
       notice = _launchNotice(error);
     }
@@ -338,7 +348,8 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
         bottom: backup == null
             ? null
             : _BackupBar(
-                pending: _pending,
+                // Enrolled and confirmed, a saved Continue needs only a run.
+                pending: _pending != null && !_pending!.isConfirmed,
                 busy: backup.busy || _starting,
                 notice: _notice,
                 onBackUpNow: _backUpNow,
@@ -367,12 +378,14 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
               children: <Widget>[
                 FilledButton(
                   key: ValueKey(
-                    _pending
+                    _pending != null
                         ? 'photos-backup-finish-setup'
                         : 'photos-backup-set-up',
                   ),
                   onPressed: _openSetup,
-                  child: Text(_pending ? 'Finish setup' : 'Set up backup'),
+                  child: Text(
+                    _pending != null ? 'Finish setup' : 'Set up backup',
+                  ),
                 ),
                 _lookAgainButton(),
               ],

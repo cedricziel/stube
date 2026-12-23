@@ -578,36 +578,43 @@ final class _Session {
     _stopWith('error');
   }
 
-  // The continued folder's files, read under the lock once the gates allowed the run. Anything
-  // but a whole list ends the run with its reason before a resource is read.
+  // The continued folder's files, read under the lock once the gates allowed the run. A server
+  // that asks to wait is waited for, then the list is read again; anything else but a whole
+  // list ends the run with its reason before a resource is read.
   Future<void> _readContinuedFolder() async {
     final read = run.continuedFolder;
     if (read == null) return;
-    final answer = await read();
-    switch (answer) {
-      case DeviceFolderHashesRead(:final folder, :final entries):
-        _continued = ContinuedFolder(
-          folderId: folder.id,
-          knownFile: (blake3) async {
-            final file = entries[blake3];
-            return file == null
-                ? null
-                : KnownFile(fileId: file.id, name: file.name);
-          },
-        );
-      case DeviceFolderHashesUnknown(:final problem):
-        _stopWith(switch (problem) {
-          DeviceFoldersProblem.unavailable => 'files-unreachable',
-          DeviceFoldersProblem.unverified => 'backup-folder-unverified',
-          DeviceFoldersProblem.shared => 'backup-folder-shared',
-          DeviceFoldersProblem.changed => 'folder-changed',
-          DeviceFoldersProblem.sessionChanged => 'account-switched',
-        });
+    while (true) {
+      final answer = await read();
+      switch (answer) {
+        case DeviceFolderHashesRead(:final folder, :final entries):
+          _continued = ContinuedFolder(
+            folderId: folder.id,
+            knownFile: (blake3) async {
+              final file = entries[blake3];
+              return file == null
+                  ? null
+                  : KnownFile(fileId: file.id, name: file.name);
+            },
+          );
+          return;
+        case DeviceFolderHashesUnknown(:final problem, :final wait):
+          if (wait != null) {
+            if (_halted || !await _sitOut(wait)) return;
+            continue;
+          }
+          return _stopWith(switch (problem) {
+            DeviceFoldersProblem.unavailable => 'files-unreachable',
+            DeviceFoldersProblem.unverified => 'backup-folder-unverified',
+            DeviceFoldersProblem.shared => 'backup-folder-shared',
+            DeviceFoldersProblem.changed => 'folder-changed',
+            DeviceFoldersProblem.sessionChanged => 'account-switched',
+          });
+      }
     }
   }
 
-  // The folder check, asked again while the server asks to wait, within the same limits as an
-  // item's request.
+  // The folder check, asked again while the server asks to wait.
   Future<void> _verify() async {
     while (true) {
       final folder = await run.verifyFolder();
@@ -617,17 +624,24 @@ final class _Session {
           return;
         case DeviceFolderBlocked(:final reason):
           return _stopWith(reason);
-        case DeviceFolderLater(:var wait):
+        case DeviceFolderLater(:final wait):
           if (wait == null) return _stopWith('files-unreachable');
-          wait = _atLeastASecond(wait);
-          final now = run.clock();
-          if (wait > run.maxInRunWait || _overBudget(now, now.add(wait))) {
-            return _stopWith('server-busy');
-          }
-          await Future.any([run.sleep(wait), _halt.future]);
-          if (_halted) return;
+          if (!await _sitOut(wait)) return;
       }
     }
+  }
+
+  // A wait the server asked for before any item's turn, within the same limits as an item's
+  // request. False if the run is over instead: too long a wait, or a signal during it.
+  Future<bool> _sitOut(Duration asked) async {
+    final wait = _atLeastASecond(asked);
+    final now = run.clock();
+    if (wait > run.maxInRunWait || _overBudget(now, now.add(wait))) {
+      _stopWith('server-busy');
+      return false;
+    }
+    await Future.any([run.sleep(wait), _halt.future]);
+    return !_halted;
   }
 
   // Under the lock, before anything is staged, the copies a dead run left half written (named

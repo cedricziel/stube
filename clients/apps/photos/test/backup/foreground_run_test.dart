@@ -3587,6 +3587,37 @@ void main() {
       expect(await status('p1'), 'uploading');
     });
 
+    DeviceFolderHashes busy() => const DeviceFolderHashesUnknown(
+      DeviceFoldersProblem.unavailable,
+      wait: Duration(seconds: 30),
+    );
+
+    test('a_busy_folder_listing_is_waited_for', () async {
+      library.assetList = [photo(1)];
+
+      final ended = await runOnce(
+        with_: runner(
+          continuedFolder: reading(() => reads < 3 ? busy() : holding([1])),
+        ),
+      );
+
+      expect((ended.alreadyBackedUp, ended.stopReason), (1, null));
+      expect(sleeps, List.filled(2, const Duration(seconds: 30)));
+    });
+
+    test('a_folder_listing_busy_for_too_long_says_so', () async {
+      library.assetList = [photo(1)];
+      final started = clock;
+
+      final ended = await runOnce(
+        with_: runner(continuedFolder: reading(busy)),
+      );
+
+      expect(ended.stopReason, 'server-busy');
+      expect(clock.difference(started), const Duration(minutes: 10));
+      expect(library.opened, isEmpty);
+    });
+
     test('every run reads the list again', () async {
       library.assetList = [photo(2), photo(1)];
       final first = await runOnce(

@@ -43,6 +43,13 @@ enum PhotosBackupHold {
     shortMessage: 'The server is busy',
   ),
 
+  /// The server asked the app to wait and no run is going, so nothing asks again by itself.
+  stillWaiting(
+    'still-waiting',
+    'Still waiting. “Back up now” continues.',
+    needsPerson: true,
+  ),
+
   /// The item has not had its turn yet. Not a reason to worry; it is what "not backed up"
   /// means for most of a new library.
   queued('queued', 'Waiting for its turn', needsPerson: false),

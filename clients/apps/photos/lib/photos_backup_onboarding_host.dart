@@ -263,6 +263,16 @@ final class PhotosBackupOnboardingHost {
   Future<void> launchContinue(BackupContinueSubmission submission) =>
       launcher.launchContinue(submission);
 
+  /// Runs a Continue the person confirmed earlier, as its saved record says, in [household].
+  /// The launcher's own look at the library still refuses access that grew.
+  Future<void> resumeContinue(
+    BackupContinueSubmission submission, {
+    required String household,
+  }) {
+    _pin = (key: _pinKey(submission), household: household);
+    return launcher.launchContinue(submission);
+  }
+
   /// Stops a preparation or run that goes, waits for its ledger to be closed, and refuses what
   /// comes after. Safe to call again.
   Future<void> close() {

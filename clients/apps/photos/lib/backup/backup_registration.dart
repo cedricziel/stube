@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:http/http.dart' as http;
 import 'package:stube_core/stube_core.dart';
 
+import 'backup_access.dart';
 import 'backup_enrollment.dart';
 import 'backup_ledger.dart';
 import 'backup_policy.dart';
@@ -14,6 +15,7 @@ import 'existing_device_folders.dart';
 import 'files_target.dart';
 import 'foreground_backup.dart' show backupLockFile;
 import 'ledger_file.dart';
+import 'library_source.dart';
 
 /// The setup record's file name inside an account's durable folder.
 const backupSetupFileName = 'backup-setup.json';
@@ -158,6 +160,7 @@ final class BackupContinueRequest {
     required this.folder,
     required this.policy,
     required this.since,
+    required this.access,
   });
 
   /// The account the device is set up for.
@@ -171,6 +174,9 @@ final class BackupContinueRequest {
 
   /// Back up from this day on, or `null` for all time.
   final DateTime? since;
+
+  /// What the app could read of the library when the person confirmed.
+  final BackupAccess access;
 }
 
 /// A device that is bound to the folder the person chose, and whose setup is still pending: the
@@ -223,7 +229,19 @@ final class BackupSetup {
     required this.since,
     required this.confirmedAt,
     this.continueFolder,
+    this.confirmedAccess,
   });
+
+  /// What the app could read when the person confirmed this Continue; `null` for a new device
+  /// and for a record written before this was kept.
+  final BackupAccess? confirmedAccess;
+
+  /// Whether the person's part is over: a finished setup, or a Continue they confirmed, which
+  /// stays pending until one clean run has matched the folder. Ask this, not [state], for
+  /// anything that needs a set-up phone, so one item that never reads holds nothing back.
+  bool get isConfirmed =>
+      state == BackupSetupState.complete ||
+      (continueFolder != null && confirmedAccess != null);
 
   /// The folder the person chose to continue, or `null` for a new device. A Continue is
   /// recorded in a record of its own version, which a build that does not know it cannot read, so
@@ -265,7 +283,9 @@ final class BackupSetup {
       since == other.since &&
       confirmedAt == other.confirmedAt &&
       continueFolder?.id == other.continueFolder?.id &&
-      continueFolder?.name == other.continueFolder?.name;
+      continueFolder?.name == other.continueFolder?.name &&
+      confirmedAccess?.media == other.confirmedAccess?.media &&
+      confirmedAccess?.location == other.confirmedAccess?.location;
 }
 
 /// The setup record is not the pending Continue that was captured: it was changed, replaced or
@@ -376,7 +396,18 @@ BackupSetup _parseSetup(Object? json, AccountScope scope) {
       json.containsKey('continueFolderName')) {
     throw const BackupSetupUnreadable();
   }
+  BackupAccess? confirmed;
+  if (isContinue && json.containsKey('access')) {
+    final access = field<Map<String, Object?>>('access');
+    final media = LibraryAccess.values.asNameMap()[access['media']];
+    final location = access['location'];
+    if (media == null || location is! bool) {
+      throw const BackupSetupUnreadable();
+    }
+    confirmed = BackupAccess(media: media, location: location);
+  }
   return BackupSetup(
+    confirmedAccess: confirmed,
     continueFolder: target,
     state: state,
     deviceId: deviceId,
@@ -841,6 +872,7 @@ final class BackupRegistrar {
         policy: request.policy,
         since: request.since,
         continueFolder: folder,
+        confirmedAccess: request.access,
         requireActive: requireActive,
       );
       kept = true;
@@ -1068,6 +1100,7 @@ final class BackupRegistrar {
     required DateTime? since,
     required void Function() requireActive,
     ExistingDeviceFolder? continueFolder,
+    BackupAccess? confirmedAccess,
   }) async {
     final path = '${durable.path}/$backupSetupFileName';
     final record = _setupRecord(
@@ -1080,6 +1113,7 @@ final class BackupRegistrar {
       since: since,
       confirmedAt: clock(),
       continueFolder: continueFolder,
+      confirmedAccess: confirmedAccess,
     );
     await _replaceSetupFile(path, record, temporaryToken(), requireActive);
   }
@@ -1107,6 +1141,7 @@ Map<String, Object?> _setupRecord(
   required DateTime? since,
   required DateTime confirmedAt,
   required ExistingDeviceFolder? continueFolder,
+  BackupAccess? confirmedAccess,
 }) => <String, Object?>{
   'version': continueFolder == null ? _setupVersion : _continueSetupVersion,
   if (continueFolder != null) ...{
@@ -1127,6 +1162,11 @@ Map<String, Object?> _setupRecord(
     'includeVideos': policy.includeVideos,
   },
   'since': since?.toUtc().millisecondsSinceEpoch,
+  if (confirmedAccess != null)
+    'access': {
+      'media': confirmedAccess.media.name,
+      'location': confirmedAccess.location,
+    },
   'confirmedAt': confirmedAt.toUtc().millisecondsSinceEpoch,
 };
 
@@ -1204,6 +1244,7 @@ Future<void> finishContinueSetup(
     since: expected.since,
     confirmedAt: expected.confirmedAt,
     continueFolder: folder,
+    confirmedAccess: expected.confirmedAccess,
   );
   await _replaceSetupFile(
     '${durable.path}/$backupSetupFileName',
