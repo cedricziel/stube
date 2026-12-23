@@ -64,6 +64,9 @@ final class WorldLibrary implements LibrarySource {
 
   /// Reading the access fails.
   bool accessFails = false;
+
+  /// Reading through the library fails.
+  bool enumerationFails = false;
   var enumerations = 0;
   var active = 0;
   var mostActive = 0;
@@ -91,6 +94,7 @@ final class WorldLibrary implements LibrarySource {
     active++;
     if (active > mostActive) mostActive = active;
     try {
+      if (enumerationFails) throw const LibraryPlatformFailed('StateError');
       yield* Stream.fromIterable(items);
     } finally {
       active--;

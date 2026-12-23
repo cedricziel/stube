@@ -44,6 +44,81 @@ void main() {
       ),
   ];
 
+  group('items no run has looked at', () {
+    Future<void> showClean(
+      WidgetTester tester,
+      int? notRecorded, {
+      PhotosBackupStatus? shown,
+      PhotosBackupSelection? selection,
+    }) async {
+      status.value = shown ?? PhotosBackupStatus(phase: PhotosBackupPhase.idle);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          home: PhotosBackupStatusScreen(
+            status: status,
+            onRetryFailed: () => retries++,
+            now: () => _now,
+            selection: selection,
+            notRecorded: notRecorded,
+          ),
+        ),
+      );
+    }
+
+    testWidgets('are named with their number, never up to date', (
+      tester,
+    ) async {
+      for (final (count, words) in [
+        (53, '53 items are not backed up yet. Press “Back up now”.'),
+        (1, '1 item is not backed up yet. Press “Back up now”.'),
+      ]) {
+        await showClean(tester, count);
+
+        expect(find.text(words), findsOneWidget);
+        expect(find.textContaining('up to date'), findsNothing);
+      }
+    });
+
+    testWidgets('are named beside a selection too', (tester) async {
+      await showClean(tester, 2, selection: const PhotosBackupSelection(5));
+
+      expect(
+        find.text('2 items are not backed up yet. Press “Back up now”.'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('you selected are backed up'), findsNothing);
+    });
+
+    testWidgets('are named below what else is not backed up', (tester) async {
+      await showClean(
+        tester,
+        3,
+        shown: PhotosBackupStatus(
+          phase: PhotosBackupPhase.idle,
+          waitingCount: 2,
+        ),
+      );
+
+      expect(
+        find.text('3 items are not backed up yet. Press “Back up now”.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('uncounted, only the last backup is vouched for', (
+      tester,
+    ) async {
+      await showClean(tester, null);
+
+      expect(
+        find.text('Everything was backed up at the last backup'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('up to date'), findsNothing);
+    });
+  });
+
   group('only some photos may be read', () {
     Future<void> showSelection(
       WidgetTester tester,

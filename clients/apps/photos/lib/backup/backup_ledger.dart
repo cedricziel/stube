@@ -320,6 +320,26 @@ final class BackupLedger {
     return ScanSummary(added: added, changed: changed, unchanged: unchanged);
   });
 
+  /// The modification each recorded resource of [deviceId] had, by local id and resource.
+  Future<Map<(String, String), int>> recordedVersions(String deviceId) =>
+      _read(() async {
+        await _requireDevice(deviceId);
+        final rows =
+            await (_db.selectOnly(_db.assets)
+                  ..addColumns([
+                    _db.assets.localId,
+                    _db.assets.resource,
+                    _db.assets.modifiedAt,
+                  ])
+                  ..where(_db.assets.deviceId.equals(deviceId)))
+                .get();
+        return {
+          for (final row in rows)
+            (row.read(_db.assets.localId)!, row.read(_db.assets.resource)!): row
+                .read(_db.assets.modifiedAt)!,
+        };
+      });
+
   /// The row for [key], or null; an unregistered device throws
   /// [LedgerUnknownDevice] like every other access.
   Future<AssetRow?> asset(AssetKey key) => _read(() async {

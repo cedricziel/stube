@@ -145,3 +145,25 @@ Future<ScanOutcome> scanLibrary(
     );
   }
 }
+
+/// How many items of [source] the ledger does not hold as they are now: what a run would take
+/// up and no run has, because the app may read more since, the item is new or changed, or the
+/// last run ended early. It reads no content and writes nothing.
+Future<int> countNotRecorded(
+  LibrarySource source,
+  BackupLedger ledger,
+  String deviceId, {
+  required bool includeVideos,
+}) async {
+  final recorded = await ledger.recordedVersions(deviceId);
+  var count = 0;
+  await for (final asset in source.assets()) {
+    if (!includeVideos && asset.kind == LibraryKind.video) continue;
+    final modified = asset.modifiedAt.toUtc().millisecondsSinceEpoch;
+    if (resourcesOf(asset)
+        .any((r) => recorded[(asset.localId, r.resource)] != modified)) {
+      count++;
+    }
+  }
+  return count;
+}

@@ -158,6 +158,79 @@ void main() {
     });
   });
 
+  group('what the last run did not see', () {
+    LibraryAsset newPhoto(String id) => LibraryAsset(
+      localId: id,
+      kind: LibraryKind.photo,
+      originalName: '$id.jpg',
+      modifiedAt: DateTime(2027, 2, 1),
+      takenAt: DateTime(2027, 2, 1),
+    );
+
+    /// A finished backup, the page left, [change], and the page opened again.
+    Future<void> backUpThen(
+      WidgetTester tester,
+      String backedUp,
+      void Function() change,
+    ) async {
+      final backup = w.makeBackup();
+      await tester.runAsync(() => w.register(backup));
+      await show(tester, backup);
+      await untilShown(tester, _backUpNow, 'the status');
+      await tester.tap(_backUpNow);
+      await untilShown(tester, find.text(backedUp), 'the finished run');
+      await tester.pumpWidget(const SizedBox());
+      change();
+      await show(tester, backup);
+      await untilShown(tester, _backUpNow, 'the status again');
+    }
+
+    pageTest('new photos are counted, not called up to date', (tester) async {
+      await backUpThen(tester, 'Backup is up to date', () {
+        w.source.items = [...w.source.items, newPhoto('c'), newPhoto('d')];
+      });
+
+      await untilShown(
+        tester,
+        find.text('2 items are not backed up yet. Press “Back up now”.'),
+        'the count of new items',
+      );
+      expect(find.text('Backup is up to date'), findsNothing);
+    });
+
+    pageTest('access widened from a selection is counted', (tester) async {
+      final all = w.source.items;
+      w.source
+        ..level = LibraryAccess.limited
+        ..items = all.sublist(0, 1);
+      await backUpThen(tester, 'The item you selected is backed up', () {
+        w.source
+          ..level = LibraryAccess.full
+          ..items = all;
+      });
+
+      await untilShown(
+        tester,
+        find.text('1 item is not backed up yet. Press “Back up now”.'),
+        'the count of what can now be read',
+      );
+    });
+
+    pageTest('a phone that cannot be read through vouches for nothing new', (
+      tester,
+    ) async {
+      await backUpThen(tester, 'Backup is up to date', () {
+        w.source.enumerationFails = true;
+      });
+
+      await untilShown(
+        tester,
+        find.text('Everything was backed up at the last backup'),
+        'the careful words',
+      );
+    });
+  });
+
   group('access that cannot be told or is gone', () {
     for (final (name, lose) in <(String, void Function(BackupWorld))>[
       ('a failed read', (w) => w.source.accessFails = true),
