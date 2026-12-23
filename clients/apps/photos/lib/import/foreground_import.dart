@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import 'album_adder.dart';
+import 'album_guard.dart' show AlbumListing;
 import 'import_cancellation.dart';
 import 'import_linker.dart';
 import 'import_planner.dart';
@@ -859,6 +860,64 @@ final class ForegroundImport {
     } on Object {
       // The copy goes with the share's staging when it ends.
     }
+    await _count(run);
+    await resume(batchId);
+    return true;
+  }
+
+  /// The person chose "Add anyway" for the audience of the paused share [batchId]'s album, as the
+  /// list showed it ([shown]: id, role and whether it is shared). It records that acknowledgement
+  /// and nothing else, and the share runs again: the live check still reads the list before every
+  /// add, so a list that changed since the warning (shared now, another role) holds the files
+  /// again, and an album that is gone or not writable is never added to. False when nothing was
+  /// recorded: no such paused share here, or [shown] is not the album the share names.
+  Future<bool> addAnyway(String batchId, AlbumListing shown) async {
+    final run = _askable(batchId);
+    if (run == null) return false;
+    final batch = await queue.batch(batchId);
+    if (batch == null ||
+        batch.albumId != shown.id ||
+        batch.albumRole != shown.role) {
+      return false;
+    }
+    await queue.acknowledgeAudience(
+      batchId,
+      albumId: shown.id,
+      role: shown.role,
+      shared: shown.shared,
+      now: _now(),
+    );
+    await resume(batchId);
+    return true;
+  }
+
+  /// The person chose [album] for the paused share [batchId] after being shown its audience
+  /// warning ([album] carries what the list said). The share moves to that album with new add keys
+  /// and the acknowledgement of this album only; files already in the first album stay there and
+  /// nothing is uploaded or linked again. The live check still decides: a new album that is not
+  /// writable holds the files again. False when there is no such paused share here.
+  Future<bool> chooseAlbum(String batchId, AlbumListing album) async {
+    final run = _askable(batchId);
+    if (run == null) return false;
+    await queue.chooseAlbum(batchId, albumId: album.id, role: album.role);
+    await queue.acknowledgeAudience(
+      batchId,
+      albumId: album.id,
+      role: album.role,
+      shared: album.shared,
+      now: _now(),
+    );
+    await resume(batchId);
+    return true;
+  }
+
+  /// The person skipped the album of the paused share [batchId]: the files stay in the library,
+  /// the album step ends ([ImportQueue.skipAlbum]) and the share can finish. False when there is
+  /// no such paused share here.
+  Future<bool> skipAlbum(String batchId) async {
+    final run = _askable(batchId);
+    if (run == null) return false;
+    await queue.skipAlbum(batchId);
     await _count(run);
     await resume(batchId);
     return true;

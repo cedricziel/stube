@@ -8,6 +8,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photos/backup/backup_policy.dart';
+import 'package:photos/import/album_guard.dart' show AlbumVerdict;
 import 'package:photos/import/import_progress_row.dart';
 import 'package:photos/import/import_queue.dart' show ImportQueue;
 import 'package:photos/import/import_reasons.dart';
@@ -134,6 +135,34 @@ void main() {
         isEmpty,
         reason: 'add words for each to ImportReasons (import_reasons.dart)',
       );
+    });
+
+    test('the_reasons_the_queue_and_the_album_guard_name_have_words', () {
+      // Taken from the code that gives them, not from a list kept here: a new verdict or a new
+      // hold of the queue fails this until it has words.
+      final named = <String>{
+        ...ImportQueue.albumReasons,
+        ...ImportQueue.audienceReasons,
+        ...ImportQueue.landingFolderHolds,
+        for (final verdict in AlbumVerdict.values)
+          if (verdict.reason != null) verdict.reason!,
+      };
+      expect(
+        named,
+        containsAll(['album_changed', 'audience_changed', 'folder_shared']),
+        reason: 'the sets are read from the code',
+      );
+
+      final missing = named.where((r) => ImportReasons.of(r) == null);
+
+      expect(missing, isEmpty, reason: 'add words for each to ImportReasons');
+      for (final r in named) {
+        expect(
+          ImportReasons.of(r)!.byItself,
+          r == 'unavailable' || r == 'folder_unknown',
+          reason: '$r waits for the person unless the engine tries it again',
+        );
+      }
     });
 
     test('every_failure_of_an_upload_maps_to_a_known_reason', () {
