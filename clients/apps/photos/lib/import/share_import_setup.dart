@@ -5,7 +5,15 @@ import 'package:stube_core/stube_core.dart' show AccountSession;
 
 import '../backup/backup_policy.dart' show DeviceConditions;
 import 'import_session.dart' show OpenImportWriter;
-import 'share_intake.dart' show MethodChannelShareIntake, ShareIntakeBridge;
+import 'inbox_takeover.dart' show ShareInboxOf, shareInboxOnDevice;
+import 'share_intake.dart'
+    show
+        MethodChannelShareIntake,
+        NativeCopy,
+        NativeItemInfo,
+        NativeShare,
+        ShareEvent,
+        ShareIntakeBridge;
 import 'staging_area.dart' show StagingBounds;
 
 /// What arms the share intake of the app (photos-share-import 4.2 and 4.3).
@@ -18,6 +26,7 @@ final class ShareImportSetup {
   const ShareImportSetup({
     required this.bridge,
     required this.photosModuleOn,
+    this.inbox,
     this.conditions,
     this.freeSpace,
     this.openWriter,
@@ -42,6 +51,10 @@ final class ShareImportSetup {
   /// default: discovery carries no per-session module flag, and a module no
   /// one can vouch for is off.
   final bool Function(AccountSession session) photosModuleOn;
+
+  /// Where the iPhone Share extension keeps what the person confirmed; null where there is none
+  /// (task 5.4).
+  final ShareInboxOf? inbox;
 
   /// The phone's network and battery now; the device channel when null.
   final Future<DeviceConditions> Function()? conditions;
@@ -93,13 +106,58 @@ final class ShareImportSetup {
 }
 
 /// What the shipped app arms on [platform]: on Android the share intake over its platform channel,
-/// with the Photos module on for a session only when its server lists the module (an unknown or
-/// missing module is off, and the answer is asked per session, so it follows the session that is
-/// shown). Every other platform is not armed: iOS has its own extension, activated separately.
-ShareImportSetup? shareImportFor(TargetPlatform platform) =>
-    platform == TargetPlatform.android
-    ? ShareImportSetup(
-        bridge: MethodChannelShareIntake(),
-        photosModuleOn: (session) => session.server.info.hasModule('photos'),
-      )
-    : null;
+/// on iOS the import over the App Group inbox of the Share extension (the extension does the
+/// copying, so the app has no intake of its own), each with the Photos module on for a session
+/// only when its server lists the module (an unknown or missing module is off, and the answer is
+/// asked per session, so it follows the session that is shown). Every other platform is not armed.
+ShareImportSetup? shareImportFor(TargetPlatform platform) => switch (platform) {
+  TargetPlatform.android => ShareImportSetup(
+    bridge: MethodChannelShareIntake(),
+    photosModuleOn: (session) => session.server.info.hasModule('photos'),
+  ),
+  TargetPlatform.iOS => ShareImportSetup(
+    bridge: const NoShareIntake(),
+    photosModuleOn: (session) => session.server.info.hasModule('photos'),
+    inbox: shareInboxOnDevice(),
+  ),
+  _ => null,
+};
+
+/// The intake of a platform whose shares are copied by someone else (the iPhone Share extension):
+/// it holds no share and starts no copy.
+final class NoShareIntake implements ShareIntakeBridge {
+  /// The intake that holds nothing.
+  const NoShareIntake();
+
+  @override
+  Stream<ShareEvent> get events => const Stream<ShareEvent>.empty();
+
+  @override
+  Future<NativeShare?> activeShare() async => null;
+
+  @override
+  Future<int> markEligible(int shareId) async => 0;
+
+  @override
+  Future<List<NativeItemInfo>> describe(int shareId) async => const [];
+
+  @override
+  Future<NativeCopy> copyItem({
+    required int shareId,
+    required int index,
+    required String directory,
+    required String name,
+    required int capRoom,
+    required int spaceRoom,
+    required int declaredSize,
+  }) => throw UnsupportedError('this platform holds no share to copy');
+
+  @override
+  Future<void> cancel(int shareId) async {}
+
+  @override
+  Future<void> finish(int shareId) async {}
+
+  @override
+  Future<bool> release(int shareId) async => true;
+}

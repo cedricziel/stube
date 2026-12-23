@@ -1,6 +1,6 @@
-// What arms the share intake in the shipped app (photos-share-import 4.2, final activation): Android
-// only, over the platform channel, and the Photos module on only where the session's server says it
-// is loaded. iOS stays unarmed until its own extension is activated.
+// What arms the share intake in the shipped app (photos-share-import 4.2, final activation, and 5.4):
+// Android over the platform channel, iPhone over the App Group inbox of its extension (no intake of
+// its own), and the Photos module on only where the session's server says it is loaded.
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -20,9 +20,26 @@ void main() {
     expect(setup!.bridge, isA<MethodChannelShareIntake>());
   });
 
+  test(
+    'the_iphone_is_armed_over_the_inbox_and_holds_no_share_of_its_own',
+    () async {
+      final setup = shareImportFor(TargetPlatform.iOS);
+
+      expect(setup, isNotNull);
+      expect(setup!.inbox, isNotNull);
+      expect(setup.bridge, isA<NoShareIntake>());
+      expect(await setup.bridge.activeShare(), isNull);
+      expect(await setup.bridge.release(1), isTrue);
+      expect(shareImportFor(TargetPlatform.android)!.inbox, isNull);
+    },
+  );
+
   test('every_other_platform_is_not_armed', () {
     for (final platform in TargetPlatform.values) {
-      if (platform == TargetPlatform.android) continue;
+      if (platform == TargetPlatform.android ||
+          platform == TargetPlatform.iOS) {
+        continue;
+      }
       expect(shareImportFor(platform), isNull, reason: '$platform');
     }
   });
