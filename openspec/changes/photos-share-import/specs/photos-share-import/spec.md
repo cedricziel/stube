@@ -375,6 +375,11 @@ A batch SHALL be bound at confirmation to one server, account and household, and
 - **WHEN** the person signs the account out
 - **THEN** its queued batches are cancelled, in-flight uploads are aborted, and its staging and the extension's snapshot entries are deleted
 
+#### Scenario: The sign-out dialog says what happens to a share
+
+- **WHEN** the person is asked to confirm signing out
+- **THEN** the dialog says that anything shared to Photos that is still being added stops, that the originals stay where they are, and that files already added stay in the library (`signed_in_library_sign_out_dialog_says_what_happens_to_a_share_that_is_still_being_added`)
+
 #### Scenario: A second engine of the same app
 
 - **WHEN** a second app engine (isolate or process) tries to import, clean up or sign out an account whose import another engine owns

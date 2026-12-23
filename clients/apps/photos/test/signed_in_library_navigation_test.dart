@@ -2350,6 +2350,37 @@ void main() {
     client.close();
   });
 
+  testWidgets(
+    'signed_in_library_sign_out_dialog_says_what_happens_to_a_share_that_is_still_being_added',
+    (tester) async {
+      platform(TargetPlatform.android);
+      final fixture = await _phone(tester);
+      final client = MockClient((_) async => http.Response('{}', 404));
+      await _start(
+        tester,
+        fixture,
+        client,
+        libraryContentBuilder: _library,
+        sessions: [fixture.alex],
+      );
+
+      await tester.tap(find.byTooltip('Account'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, 'Sign out'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          'Anything you shared to Photos that is still being added stops. '
+          'The originals stay where they are, and files already added stay '
+          'in your library.',
+        ),
+        findsOneWidget,
+      );
+      client.close();
+    },
+  );
+
   testWidgets('signed_in_library_announces_failed_account_switch_once', (
     tester,
   ) async {
