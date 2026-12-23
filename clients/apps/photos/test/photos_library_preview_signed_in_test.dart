@@ -2261,6 +2261,7 @@ void main() {
 
         if (switchAccount) {
           current.value = screenFor(second);
+          tester.takeAnnouncements();
           tile = await _showJune(tester);
           await tester.tap(tile);
           await _visibleDecodedPreview(tester);

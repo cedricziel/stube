@@ -587,7 +587,9 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   }
 
   void _replaceLoader() {
-    _tileReturn.place = null;
+    _tileReturn
+      ..place = null
+      ..shownMonth = null;
     ++_loadGeneration;
     _previewOwnership.invalidate();
     _retryTimer?.cancel();
