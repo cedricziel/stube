@@ -115,7 +115,8 @@ void main() {
     for (final route in routes) {
       for (final where in wheres) {
         test(
-          'a cursor with no item at $route on the $where is shared',
+          'a cursor with no item at $route on the $where is not private and is '
+          'never acknowledged',
           () async {
             await answerAt(route, where, {
               'items': <Object>[],
@@ -125,7 +126,9 @@ void main() {
             final outcome = await t.landing().prepare('b1');
 
             expect(outcome.isReady, isFalse);
-            expect(outcome.reason, 'folder_shared');
+            // Shared, but not readable to the last page: unknown, never acknowledgeable.
+            expect(outcome.reason, 'folder_unknown');
+            expect(outcome.importAnywayOffered, isFalse);
           },
         );
       }

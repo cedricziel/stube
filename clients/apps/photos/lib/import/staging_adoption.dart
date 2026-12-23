@@ -50,6 +50,7 @@ final class SweepReport {
     required this.deleted,
     required this.pendingAdoption,
     required this.unreadable,
+    this.failed = const [],
   });
 
   /// Batches whose directories were deleted.
@@ -61,6 +62,9 @@ final class SweepReport {
   /// Directories left alone because their manifest could not be read or does
   /// not describe them.
   final List<String> unreadable;
+
+  /// Batches that should have been deleted and could not be; the next sweep finds them again.
+  final List<String> failed;
 }
 
 /// Adoption of confirmed batches and the expiry sweep (design D12).
@@ -189,8 +193,21 @@ extension StagingAdoption on StagingArea {
   /// describe it (reported as unreadable), and every batch in
   /// [batchIdsWithRows]: the batches the queue holds a row for, which the
   /// engine owns. It never follows a link.
-  Future<SweepReport> sweep({Set<String> batchIdsWithRows = const {}}) async {
-    final deleted = <String>[], pending = <String>[], unreadable = <String>[];
+  ///
+  /// A lease counts as fresh for [bounds]'s TTL. A caller that is the only copier of this account
+  /// ([ownsAccount]: the start of the import, which holds the account's owner) takes every
+  /// `staging` or `unconfirmed` batch that has no row and that this isolate did not make for the
+  /// dead copy of an earlier engine, however young its lease: the copies of another engine run
+  /// only under the account's owner, and this isolate's own copies and sheets are [madeHere].
+  /// Their files count against the cap, so they go at once and not after the TTL.
+  Future<SweepReport> sweep({
+    Set<String> batchIdsWithRows = const {},
+    bool ownsAccount = false,
+  }) async {
+    final deleted = <String>[],
+        pending = <String>[],
+        unreadable = <String>[],
+        failed = <String>[];
     for (final id in _batchIds()) {
       final StagingBatch staged;
       try {
@@ -205,12 +222,26 @@ extension StagingAdoption on StagingArea {
       final leased =
           phase == StagingPhase.staging || phase == StagingPhase.unconfirmed;
       final owned = batchIdsWithRows.contains(id);
-      final fresh = leased && now().difference(staged.leaseTime) <= bounds.ttl;
       if (phase == StagingPhase.confirmed && !owned) pending.add(id);
-      if (leased && !owned && !fresh) {
-        await deleteBatch(id);
-        deleted.add(id);
-      } else if (!fresh) {
+      if (leased && !owned && _expired(staged, id, ownsAccount)) {
+        try {
+          // Alone on the batch, and read again inside: a confirm or a discard that ran since the
+          // look above has decided it, and a lease that was renewed makes it a copy again.
+          final decided = await exclusive<bool?>(id, () async {
+            final again = await batch(id);
+            if (again == null) return null;
+            final p = again.manifest.phase;
+            final still =
+                p == StagingPhase.staging || p == StagingPhase.unconfirmed;
+            if (!still || !_expired(again, id, ownsAccount)) return null;
+            await deleteBatch(id);
+            return true;
+          });
+          if (decided == true) deleted.add(id);
+        } on Object {
+          failed.add(id);
+        }
+      } else if (!_fresh(staged, id, ownsAccount)) {
         _sweepTemporaryFiles(staged.directory);
       }
     }
@@ -218,8 +249,23 @@ extension StagingAdoption on StagingArea {
       deleted: deleted,
       pendingAdoption: pending,
       unreadable: unreadable,
+      failed: failed,
     );
   }
+
+  // Whether the batch's lease still protects it. For the owner of the account only a batch this
+  // isolate made does: no other copy of the account runs.
+  bool _fresh(StagingBatch staged, String id, bool ownsAccount) {
+    final leased =
+        staged.manifest.phase == StagingPhase.staging ||
+        staged.manifest.phase == StagingPhase.unconfirmed;
+    if (!leased) return false;
+    if (ownsAccount) return madeHere(id);
+    return now().difference(staged.leaseTime) <= bounds.ttl;
+  }
+
+  bool _expired(StagingBatch staged, String id, bool ownsAccount) =>
+      !_fresh(staged, id, ownsAccount);
 
   void _sweepTemporaryFiles(Directory directory) {
     for (final entity in directory.listSync(followLinks: false)) {

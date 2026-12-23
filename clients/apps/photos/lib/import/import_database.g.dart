@@ -2863,6 +2863,39 @@ class $LandingFoldersTable extends LandingFolders
     type: DriftSqlType.int,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _audienceSeenMeta = const VerificationMeta(
+    'audienceSeen',
+  );
+  @override
+  late final GeneratedColumn<String> audienceSeen = GeneratedColumn<String>(
+    'audience_seen',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _audienceAckMeta = const VerificationMeta(
+    'audienceAck',
+  );
+  @override
+  late final GeneratedColumn<String> audienceAck = GeneratedColumn<String>(
+    'audience_ack',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _audienceAckAtMeta = const VerificationMeta(
+    'audienceAckAt',
+  );
+  @override
+  late final GeneratedColumn<int> audienceAckAt = GeneratedColumn<int>(
+    'audience_ack_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -2873,6 +2906,9 @@ class $LandingFoldersTable extends LandingFolders
     name,
     createdAt,
     verifiedAt,
+    audienceSeen,
+    audienceAck,
+    audienceAckAt,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -2946,6 +2982,33 @@ class $LandingFoldersTable extends LandingFolders
         verifiedAt.isAcceptableOrUnknown(data['verified_at']!, _verifiedAtMeta),
       );
     }
+    if (data.containsKey('audience_seen')) {
+      context.handle(
+        _audienceSeenMeta,
+        audienceSeen.isAcceptableOrUnknown(
+          data['audience_seen']!,
+          _audienceSeenMeta,
+        ),
+      );
+    }
+    if (data.containsKey('audience_ack')) {
+      context.handle(
+        _audienceAckMeta,
+        audienceAck.isAcceptableOrUnknown(
+          data['audience_ack']!,
+          _audienceAckMeta,
+        ),
+      );
+    }
+    if (data.containsKey('audience_ack_at')) {
+      context.handle(
+        _audienceAckAtMeta,
+        audienceAckAt.isAcceptableOrUnknown(
+          data['audience_ack_at']!,
+          _audienceAckAtMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -2991,6 +3054,18 @@ class $LandingFoldersTable extends LandingFolders
         DriftSqlType.int,
         data['${effectivePrefix}verified_at'],
       ),
+      audienceSeen: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}audience_seen'],
+      ),
+      audienceAck: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}audience_ack'],
+      ),
+      audienceAckAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}audience_ack_at'],
+      ),
     );
   }
 
@@ -3025,6 +3100,18 @@ class LandingFolderRow extends DataClass
 
   /// When the folder was last verified at execution time.
   final int? verifiedAt;
+
+  /// What the last check of the folder found shared (a hash of the shares and links on the
+  /// folder and its ancestors, no names), written when it held a batch for `folder_shared`.
+  /// What "Import anyway" acknowledges is exactly this. Null: nothing found shared.
+  final String? audienceSeen;
+
+  /// The hash the person acknowledged with "Import anyway"; a later check passes while the folder
+  /// is this one and what it finds is exactly this. Null: nothing acknowledged.
+  final String? audienceAck;
+
+  /// When [audienceAck] was written (milliseconds since the Unix epoch).
+  final int? audienceAckAt;
   const LandingFolderRow({
     required this.id,
     required this.server,
@@ -3034,6 +3121,9 @@ class LandingFolderRow extends DataClass
     required this.name,
     required this.createdAt,
     this.verifiedAt,
+    this.audienceSeen,
+    this.audienceAck,
+    this.audienceAckAt,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -3047,6 +3137,15 @@ class LandingFolderRow extends DataClass
     map['created_at'] = Variable<int>(createdAt);
     if (!nullToAbsent || verifiedAt != null) {
       map['verified_at'] = Variable<int>(verifiedAt);
+    }
+    if (!nullToAbsent || audienceSeen != null) {
+      map['audience_seen'] = Variable<String>(audienceSeen);
+    }
+    if (!nullToAbsent || audienceAck != null) {
+      map['audience_ack'] = Variable<String>(audienceAck);
+    }
+    if (!nullToAbsent || audienceAckAt != null) {
+      map['audience_ack_at'] = Variable<int>(audienceAckAt);
     }
     return map;
   }
@@ -3063,6 +3162,15 @@ class LandingFolderRow extends DataClass
       verifiedAt: verifiedAt == null && nullToAbsent
           ? const Value.absent()
           : Value(verifiedAt),
+      audienceSeen: audienceSeen == null && nullToAbsent
+          ? const Value.absent()
+          : Value(audienceSeen),
+      audienceAck: audienceAck == null && nullToAbsent
+          ? const Value.absent()
+          : Value(audienceAck),
+      audienceAckAt: audienceAckAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(audienceAckAt),
     );
   }
 
@@ -3080,6 +3188,9 @@ class LandingFolderRow extends DataClass
       name: serializer.fromJson<String>(json['name']),
       createdAt: serializer.fromJson<int>(json['createdAt']),
       verifiedAt: serializer.fromJson<int?>(json['verifiedAt']),
+      audienceSeen: serializer.fromJson<String?>(json['audienceSeen']),
+      audienceAck: serializer.fromJson<String?>(json['audienceAck']),
+      audienceAckAt: serializer.fromJson<int?>(json['audienceAckAt']),
     );
   }
   @override
@@ -3094,6 +3205,9 @@ class LandingFolderRow extends DataClass
       'name': serializer.toJson<String>(name),
       'createdAt': serializer.toJson<int>(createdAt),
       'verifiedAt': serializer.toJson<int?>(verifiedAt),
+      'audienceSeen': serializer.toJson<String?>(audienceSeen),
+      'audienceAck': serializer.toJson<String?>(audienceAck),
+      'audienceAckAt': serializer.toJson<int?>(audienceAckAt),
     };
   }
 
@@ -3106,6 +3220,9 @@ class LandingFolderRow extends DataClass
     String? name,
     int? createdAt,
     Value<int?> verifiedAt = const Value.absent(),
+    Value<String?> audienceSeen = const Value.absent(),
+    Value<String?> audienceAck = const Value.absent(),
+    Value<int?> audienceAckAt = const Value.absent(),
   }) => LandingFolderRow(
     id: id ?? this.id,
     server: server ?? this.server,
@@ -3115,6 +3232,11 @@ class LandingFolderRow extends DataClass
     name: name ?? this.name,
     createdAt: createdAt ?? this.createdAt,
     verifiedAt: verifiedAt.present ? verifiedAt.value : this.verifiedAt,
+    audienceSeen: audienceSeen.present ? audienceSeen.value : this.audienceSeen,
+    audienceAck: audienceAck.present ? audienceAck.value : this.audienceAck,
+    audienceAckAt: audienceAckAt.present
+        ? audienceAckAt.value
+        : this.audienceAckAt,
   );
   LandingFolderRow copyWithCompanion(LandingFoldersCompanion data) {
     return LandingFolderRow(
@@ -3130,6 +3252,15 @@ class LandingFolderRow extends DataClass
       verifiedAt: data.verifiedAt.present
           ? data.verifiedAt.value
           : this.verifiedAt,
+      audienceSeen: data.audienceSeen.present
+          ? data.audienceSeen.value
+          : this.audienceSeen,
+      audienceAck: data.audienceAck.present
+          ? data.audienceAck.value
+          : this.audienceAck,
+      audienceAckAt: data.audienceAckAt.present
+          ? data.audienceAckAt.value
+          : this.audienceAckAt,
     );
   }
 
@@ -3143,7 +3274,10 @@ class LandingFolderRow extends DataClass
           ..write('folderId: $folderId, ')
           ..write('name: $name, ')
           ..write('createdAt: $createdAt, ')
-          ..write('verifiedAt: $verifiedAt')
+          ..write('verifiedAt: $verifiedAt, ')
+          ..write('audienceSeen: $audienceSeen, ')
+          ..write('audienceAck: $audienceAck, ')
+          ..write('audienceAckAt: $audienceAckAt')
           ..write(')'))
         .toString();
   }
@@ -3158,6 +3292,9 @@ class LandingFolderRow extends DataClass
     name,
     createdAt,
     verifiedAt,
+    audienceSeen,
+    audienceAck,
+    audienceAckAt,
   );
   @override
   bool operator ==(Object other) =>
@@ -3170,7 +3307,10 @@ class LandingFolderRow extends DataClass
           other.folderId == this.folderId &&
           other.name == this.name &&
           other.createdAt == this.createdAt &&
-          other.verifiedAt == this.verifiedAt);
+          other.verifiedAt == this.verifiedAt &&
+          other.audienceSeen == this.audienceSeen &&
+          other.audienceAck == this.audienceAck &&
+          other.audienceAckAt == this.audienceAckAt);
 }
 
 class LandingFoldersCompanion extends UpdateCompanion<LandingFolderRow> {
@@ -3182,6 +3322,9 @@ class LandingFoldersCompanion extends UpdateCompanion<LandingFolderRow> {
   final Value<String> name;
   final Value<int> createdAt;
   final Value<int?> verifiedAt;
+  final Value<String?> audienceSeen;
+  final Value<String?> audienceAck;
+  final Value<int?> audienceAckAt;
   const LandingFoldersCompanion({
     this.id = const Value.absent(),
     this.server = const Value.absent(),
@@ -3191,6 +3334,9 @@ class LandingFoldersCompanion extends UpdateCompanion<LandingFolderRow> {
     this.name = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.verifiedAt = const Value.absent(),
+    this.audienceSeen = const Value.absent(),
+    this.audienceAck = const Value.absent(),
+    this.audienceAckAt = const Value.absent(),
   });
   LandingFoldersCompanion.insert({
     this.id = const Value.absent(),
@@ -3201,6 +3347,9 @@ class LandingFoldersCompanion extends UpdateCompanion<LandingFolderRow> {
     required String name,
     required int createdAt,
     this.verifiedAt = const Value.absent(),
+    this.audienceSeen = const Value.absent(),
+    this.audienceAck = const Value.absent(),
+    this.audienceAckAt = const Value.absent(),
   }) : server = Value(server),
        account = Value(account),
        householdId = Value(householdId),
@@ -3216,6 +3365,9 @@ class LandingFoldersCompanion extends UpdateCompanion<LandingFolderRow> {
     Expression<String>? name,
     Expression<int>? createdAt,
     Expression<int>? verifiedAt,
+    Expression<String>? audienceSeen,
+    Expression<String>? audienceAck,
+    Expression<int>? audienceAckAt,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -3226,6 +3378,9 @@ class LandingFoldersCompanion extends UpdateCompanion<LandingFolderRow> {
       if (name != null) 'name': name,
       if (createdAt != null) 'created_at': createdAt,
       if (verifiedAt != null) 'verified_at': verifiedAt,
+      if (audienceSeen != null) 'audience_seen': audienceSeen,
+      if (audienceAck != null) 'audience_ack': audienceAck,
+      if (audienceAckAt != null) 'audience_ack_at': audienceAckAt,
     });
   }
 
@@ -3238,6 +3393,9 @@ class LandingFoldersCompanion extends UpdateCompanion<LandingFolderRow> {
     Value<String>? name,
     Value<int>? createdAt,
     Value<int?>? verifiedAt,
+    Value<String?>? audienceSeen,
+    Value<String?>? audienceAck,
+    Value<int?>? audienceAckAt,
   }) {
     return LandingFoldersCompanion(
       id: id ?? this.id,
@@ -3248,6 +3406,9 @@ class LandingFoldersCompanion extends UpdateCompanion<LandingFolderRow> {
       name: name ?? this.name,
       createdAt: createdAt ?? this.createdAt,
       verifiedAt: verifiedAt ?? this.verifiedAt,
+      audienceSeen: audienceSeen ?? this.audienceSeen,
+      audienceAck: audienceAck ?? this.audienceAck,
+      audienceAckAt: audienceAckAt ?? this.audienceAckAt,
     );
   }
 
@@ -3278,6 +3439,15 @@ class LandingFoldersCompanion extends UpdateCompanion<LandingFolderRow> {
     if (verifiedAt.present) {
       map['verified_at'] = Variable<int>(verifiedAt.value);
     }
+    if (audienceSeen.present) {
+      map['audience_seen'] = Variable<String>(audienceSeen.value);
+    }
+    if (audienceAck.present) {
+      map['audience_ack'] = Variable<String>(audienceAck.value);
+    }
+    if (audienceAckAt.present) {
+      map['audience_ack_at'] = Variable<int>(audienceAckAt.value);
+    }
     return map;
   }
 
@@ -3291,7 +3461,10 @@ class LandingFoldersCompanion extends UpdateCompanion<LandingFolderRow> {
           ..write('folderId: $folderId, ')
           ..write('name: $name, ')
           ..write('createdAt: $createdAt, ')
-          ..write('verifiedAt: $verifiedAt')
+          ..write('verifiedAt: $verifiedAt, ')
+          ..write('audienceSeen: $audienceSeen, ')
+          ..write('audienceAck: $audienceAck, ')
+          ..write('audienceAckAt: $audienceAckAt')
           ..write(')'))
         .toString();
   }
@@ -4582,6 +4755,9 @@ typedef $$LandingFoldersTableCreateCompanionBuilder =
       required String name,
       required int createdAt,
       Value<int?> verifiedAt,
+      Value<String?> audienceSeen,
+      Value<String?> audienceAck,
+      Value<int?> audienceAckAt,
     });
 typedef $$LandingFoldersTableUpdateCompanionBuilder =
     LandingFoldersCompanion Function({
@@ -4593,6 +4769,9 @@ typedef $$LandingFoldersTableUpdateCompanionBuilder =
       Value<String> name,
       Value<int> createdAt,
       Value<int?> verifiedAt,
+      Value<String?> audienceSeen,
+      Value<String?> audienceAck,
+      Value<int?> audienceAckAt,
     });
 
 class $$LandingFoldersTableFilterComposer
@@ -4641,6 +4820,21 @@ class $$LandingFoldersTableFilterComposer
 
   ColumnFilters<int> get verifiedAt => $composableBuilder(
     column: $table.verifiedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get audienceSeen => $composableBuilder(
+    column: $table.audienceSeen,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get audienceAck => $composableBuilder(
+    column: $table.audienceAck,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get audienceAckAt => $composableBuilder(
+    column: $table.audienceAckAt,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -4693,6 +4887,21 @@ class $$LandingFoldersTableOrderingComposer
     column: $table.verifiedAt,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get audienceSeen => $composableBuilder(
+    column: $table.audienceSeen,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get audienceAck => $composableBuilder(
+    column: $table.audienceAck,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get audienceAckAt => $composableBuilder(
+    column: $table.audienceAckAt,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$LandingFoldersTableAnnotationComposer
@@ -4729,6 +4938,21 @@ class $$LandingFoldersTableAnnotationComposer
 
   GeneratedColumn<int> get verifiedAt => $composableBuilder(
     column: $table.verifiedAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get audienceSeen => $composableBuilder(
+    column: $table.audienceSeen,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get audienceAck => $composableBuilder(
+    column: $table.audienceAck,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get audienceAckAt => $composableBuilder(
+    column: $table.audienceAckAt,
     builder: (column) => column,
   );
 }
@@ -4778,6 +5002,9 @@ class $$LandingFoldersTableTableManager
                 Value<String> name = const Value.absent(),
                 Value<int> createdAt = const Value.absent(),
                 Value<int?> verifiedAt = const Value.absent(),
+                Value<String?> audienceSeen = const Value.absent(),
+                Value<String?> audienceAck = const Value.absent(),
+                Value<int?> audienceAckAt = const Value.absent(),
               }) => LandingFoldersCompanion(
                 id: id,
                 server: server,
@@ -4787,6 +5014,9 @@ class $$LandingFoldersTableTableManager
                 name: name,
                 createdAt: createdAt,
                 verifiedAt: verifiedAt,
+                audienceSeen: audienceSeen,
+                audienceAck: audienceAck,
+                audienceAckAt: audienceAckAt,
               ),
           createCompanionCallback:
               ({
@@ -4798,6 +5028,9 @@ class $$LandingFoldersTableTableManager
                 required String name,
                 required int createdAt,
                 Value<int?> verifiedAt = const Value.absent(),
+                Value<String?> audienceSeen = const Value.absent(),
+                Value<String?> audienceAck = const Value.absent(),
+                Value<int?> audienceAckAt = const Value.absent(),
               }) => LandingFoldersCompanion.insert(
                 id: id,
                 server: server,
@@ -4807,6 +5040,9 @@ class $$LandingFoldersTableTableManager
                 name: name,
                 createdAt: createdAt,
                 verifiedAt: verifiedAt,
+                audienceSeen: audienceSeen,
+                audienceAck: audienceAck,
+                audienceAckAt: audienceAckAt,
               ),
           withReferenceMapper: (p0) => p0
               .map(

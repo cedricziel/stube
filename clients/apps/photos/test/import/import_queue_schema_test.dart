@@ -16,7 +16,7 @@ Future<List<String>> _columns(ImportQueue q, String table) async => [
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
 
-  test('schema_v1_creates_batch_item_and_landing_folder', () async {
+  test('schema_v2_creates_batch_item_and_landing_folder', () async {
     final q = await openQueue();
     addTearDown(q.close);
     final tables = await select(
@@ -30,7 +30,7 @@ void main() {
         'import_batch', 'import_item', 'import_scope', 'landing_folder', //
       ],
     );
-    expect((await select(q, 'PRAGMA user_version')).single['user_version'], 1);
+    expect((await select(q, 'PRAGMA user_version')).single['user_version'], 2);
     expect(await _columns(q, 'import_batch'), [
       'id', 'created_at', 'confirmed_at', 'server', 'account', 'household_id',
       'album_id', 'album_role', 'album_ack', 'landing_folder', 'cellular_ok',
@@ -61,7 +61,8 @@ void main() {
     ]);
     expect(await _columns(q, 'landing_folder'), [
       'id', 'server', 'account', 'household_id', 'folder_id', 'name',
-      'created_at', 'verified_at', //
+      'created_at', 'verified_at', 'audience_seen', 'audience_ack',
+      'audience_ack_at', //
     ]);
   });
 
@@ -85,13 +86,13 @@ void main() {
   });
 
   test('newer_schema_is_refused', () async {
-    final newer = sqlite3.openInMemory()..execute('PRAGMA user_version = 2');
+    final newer = sqlite3.openInMemory()..execute('PRAGMA user_version = 3');
     await expectLater(
       openQueue(executor: NativeDatabase.opened(newer)),
       throwsA(
         isA<ImportSchemaTooNew>()
-            .having((e) => e.found, 'found', 2)
-            .having((e) => e.supported, 'supported', 1),
+            .having((e) => e.found, 'found', 3)
+            .having((e) => e.supported, 'supported', 2),
       ),
     );
   });

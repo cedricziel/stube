@@ -32,6 +32,7 @@ final class ClaimingUploads implements BlobUploads {
     required int size,
     required UploadSource source,
     Future<void>? cancel,
+    void Function(int bytes)? onProgress,
   }) async {
     final result = await inner.upload(
       itemKey: itemKey,
@@ -39,6 +40,7 @@ final class ClaimingUploads implements BlobUploads {
       size: size,
       source: source,
       cancel: cancel,
+      onProgress: onProgress,
     );
     if (result is UploadCompleted || result is UploadAlreadyPresent) {
       onStored(blake3);
@@ -77,6 +79,13 @@ final class Harness {
   late final ImportUploader uploader;
   final List<ImportProgress> events = [];
 
+  /// The batches the engine said the library has new photos for.
+  final List<String> libraryChanges = [];
+
+  /// The server stores the bytes of an upload but the household holds no claim on them (the blob
+  /// was lost after the upload said it was there): a create then answers 404.
+  bool loseClaims = false;
+
   /// Lets the held server answer go; set by a test that holds one.
   late void Function() release;
   int _batches = 0;
@@ -93,6 +102,7 @@ final class Harness {
     bool albumStep = false,
     Future<void> Function()? refreshConditions,
     Duration networkRetryEvery = const Duration(seconds: 5),
+    List<Duration>? libraryLooks,
   }) async {
     final h = Harness._(
       await Rig.open(
@@ -133,7 +143,9 @@ final class Harness {
             chunkBytes: 8,
           ),
         ),
-        h.rig.files.claims.add,
+        (blake3) {
+          if (!h.loseClaims) h.rig.files.claims.add(blake3);
+        },
       ),
       sources: h.files,
       now: () => h.rig.clock,
@@ -156,8 +168,10 @@ final class Harness {
       beforeRecover: beforeRecover,
       beforeJoin: beforeJoin,
       albumAdder: albumStep ? h.rig.adder : null,
+      libraryLooks: libraryLooks ?? const [],
     );
     h.engine.progress.listen(h.events.add);
+    h.engine.libraryChanged.listen(h.libraryChanges.add);
     return h;
   }
 

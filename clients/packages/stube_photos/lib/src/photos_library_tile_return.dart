@@ -17,9 +17,28 @@ class PhotosLibraryTileReturn {
   /// is true. Returns whether the tile was already fully visible.
   bool Function(String key, {required bool jump})? scrollTo;
 
+  /// Reads where the photo at the top of the grid sits, or null when the grid is
+  /// not on screen or its top is still the month heading.
+  PhotosLibraryPlace? Function()? capturePlace;
+
+  /// Where the grid was read before a refresh took it out of the tree. The next
+  /// grid of the same month puts that photo back and clears it; the screen
+  /// clears it when the person, the month or the outcome changes.
+  PhotosLibraryPlace? place;
+
+  /// Remembers the place of the grid on screen, if there is one, before the
+  /// screen clears it. A grid that is not on screen leaves an earlier place alone.
+  void keepPlace() {
+    final capture = capturePlace;
+    if (capture != null) place = capture();
+  }
+
   /// The key one tile registers under.
   static String keyOf(PhotosTimelineBucketItem item) =>
       '${item.id}|${item.thumbV}';
+
+  /// The photo id in a [keyOf] key, which changes with its thumbnail version.
+  static String idOf(String key) => key.substring(0, key.lastIndexOf('|'));
 
   /// Scrolls [item] into view after the next frame, and again once a tile that was not built has
   /// been laid out. The focus stays where it is.
@@ -64,4 +83,28 @@ class PhotosLibraryTileReturn {
     }
     return false;
   }
+}
+
+/// The photo at the top of a Library grid and how far its row is scrolled, kept
+/// across a refresh. It holds an id and an offset, no picture data.
+class PhotosLibraryPlace {
+  /// Creates a place for the photo [id] in [bucketKey].
+  const PhotosLibraryPlace({
+    required this.id,
+    required this.rowOffset,
+    required this.bucketKey,
+    required this.scrollIdentity,
+  });
+
+  /// The photo's id.
+  final String id;
+
+  /// How far the top edge of the screen is below the top of the photo's row.
+  final double rowOffset;
+
+  /// The month the grid showed.
+  final String bucketKey;
+
+  /// The month navigation the grid belonged to.
+  final int scrollIdentity;
 }

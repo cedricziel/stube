@@ -57,6 +57,14 @@ final class FakeFilesLinks implements FilesLinks {
   /// Answers handed out first, before the server's own logic (and not stored).
   final List<LinkResponse> script = [];
 
+  /// Whether a create the server turned away (404 for no claim on the blob, 403 for no right) is
+  /// stored and replayed for the same key, as the real server does for every answer it gave
+  /// that is not a 5xx: only a new key finds out what the world holds now.
+  bool replaysRefusals = true;
+
+  /// Every create is refused for the rights of the caller (403), until it is cleared.
+  bool forbidCreates = false;
+
   /// The next create is carried out and stored, but its answer is lost.
   bool loseNextAnswer = false;
 
@@ -125,7 +133,9 @@ final class FakeFilesLinks implements FilesLinks {
           : problem(422, 'idempotency-key-reused');
     }
     final LinkResponse response;
-    if (!claims.contains(request.blob)) {
+    if (forbidCreates) {
+      response = problem(403, 'forbidden');
+    } else if (!claims.contains(request.blob)) {
       response = problem(404, 'not-found');
     } else {
       final taker = _taker(request.parent, request.name);
@@ -141,9 +151,10 @@ final class FakeFilesLinks implements FilesLinks {
         response = LinkCreated(id);
       }
     }
-    // Only a request that was carried out is stored; an error that stopped it
-    // before (no claim on the blob) is not, so a later retry can succeed.
-    if (response is! LinkRejected) {
+    // A request that was carried out is stored, and so is the 404 of one that found no claim on
+    // its blob; another error that stopped it before is not, so a later retry can succeed.
+    if (response is! LinkRejected ||
+        (replaysRefusals && _isRefusal(response))) {
       stored[idempotencyKey] = (body: body, response: response);
     }
     await afterCall?.call('create');
@@ -153,6 +164,10 @@ final class FakeFilesLinks implements FilesLinks {
     }
     return response;
   }
+
+  static bool _isRefusal(LinkRejected r) =>
+      r.failure is UploadServerFailure &&
+      const {403, 404}.contains((r.failure as UploadServerFailure).status);
 
   @override
   Future<LinkedNode?> node(String id) async {

@@ -249,10 +249,15 @@ mod tests {
         let id = Uuid::now_v7();
         insert(&mut tx, id, &READY).await;
 
-        let found = summaries_in(&mut tx, Uuid::now_v7(), &[gid(id)])
+        let mut found = summaries_in(&mut tx, Uuid::now_v7(), &[gid(id)])
             .await
             .unwrap();
 
+        // A random id and the time of writing can hold a canary's digits by chance.
+        for summary in &mut found {
+            summary.id = gid(Uuid::from_u128(0x7000_8000_0000_0000_0000));
+            summary.updated_at = OffsetDateTime::UNIX_EPOCH;
+        }
         let text = format!("{found:?}");
         for canary in [
             "FolderCanary",

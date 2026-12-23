@@ -3,7 +3,15 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import '../when_words.dart';
+import 'album_guard.dart' show AlbumListing;
+import 'destination_rules.dart' show DestinationOffer;
 import 'foreground_import.dart';
+import 'import_album_decision.dart';
+import 'import_folder_decision.dart';
+import 'import_item_list.dart';
+import 'import_item_words.dart';
+import 'import_reasons.dart';
 
 /// What the progress row needs of the foreground import (photos-share-import
 /// task 4.3h): the engine's own readings and its own cancel, resume and cleanup.
@@ -41,7 +49,12 @@ abstract interface class ImportRowSource {
   Future<void> retryCleanup(String batchId);
 }
 
-final class _EngineSource implements ImportRowSource {
+final class _EngineSource
+    implements
+        ImportRowSource,
+        ImportItemSource,
+        ImportAlbumSource,
+        ImportFolderSource {
   _EngineSource(this._engine);
 
   final ForegroundImport _engine;
@@ -55,7 +68,7 @@ final class _EngineSource implements ImportRowSource {
   @override
   bool canCancel(String batchId) => true;
   @override
-  bool canResume(String batchId) => true;
+  bool canResume(String batchId) => _engine.canResume(batchId);
   @override
   Future<void> cancel(String batchId) => _engine.cancel(batchId);
   @override
@@ -63,6 +76,43 @@ final class _EngineSource implements ImportRowSource {
   @override
   Future<void> retryCleanup(String batchId) =>
       _engine.retryCleanup(batchId: batchId);
+  @override
+  Future<List<ImportItemLine>> items(String batchId) => readImportItemLines(
+    _engine.queue,
+    batchId,
+    _engine.itemBytes(batchId),
+    ImportItemWords.whyNotRunning(_engine.current(batchId)),
+    _engine.current(batchId)?.phase == ImportPhase.paused,
+    ImportItemWords.whyWaiting(_engine.current(batchId)),
+  );
+  @override
+  Future<bool> retryItem(String batchId, String itemId) =>
+      _engine.retryItem(batchId, itemId);
+  @override
+  Future<int> retryAll(String batchId) => _engine.retryAll(batchId);
+  @override
+  Future<bool> discardItem(String batchId, String itemId) =>
+      _engine.discardItem(batchId, itemId);
+  @override
+  Future<AlbumHold?> albumHold(String batchId) => _engine.albumHold(batchId);
+  @override
+  Future<DestinationOffer?> ownAlbums() => _engine.ownAlbums();
+  @override
+  Future<bool> addAnyway(String batchId, AlbumListing shown) =>
+      _engine.addAnyway(batchId, shown);
+  @override
+  Future<bool> chooseAlbum(String batchId, AlbumListing album) =>
+      _engine.chooseAlbum(batchId, album);
+  @override
+  Future<bool> skipAlbum(String batchId) => _engine.skipAlbum(batchId);
+  @override
+  Future<FolderHold?> folderHold(String batchId) => _engine.folderHold(batchId);
+  @override
+  Future<FolderAnswer> importAnyway(String batchId, String shown) =>
+      _engine.importAnyway(batchId, shown);
+  @override
+  Future<FolderAnswer> chooseNewFolder(String batchId) =>
+      _engine.chooseNewFolder(batchId);
 
   // One engine is one source: a parent that rebuilds with a new wrapper of the
   // same engine does not reset a row that is in the middle of a cancel.
@@ -76,24 +126,10 @@ final class _EngineSource implements ImportRowSource {
 
 /// The fixed words of the row: never a file name, a path, a batch id or an error.
 abstract final class ImportRowWords {
-  /// Why a batch is paused, from the engine's own reason.
-  static String pause(String? reason) => switch (reason) {
-    'offline' => 'Waiting for a connection.',
-    'waiting_for_wifi' => 'Waiting for Wi-Fi.',
-    'roaming' ||
-    'no_conditions' ||
-    'conditions_unavailable' => 'Waiting for a connection that is allowed.',
-    'account_mismatch' ||
-    'household_mismatch' => 'Waiting for the account this was shared for.',
-    'access' || 'auth_retry' => 'Sign in again to continue.',
-    'unavailable' => 'The server could not be reached.',
-    'unreadable' => 'A file could not be read.',
-    'not_running' => 'Not running right now.',
-    'waiting_asset' ||
-    'not_added_to_album' ||
-    'adding_to_album' => 'The files are uploaded; the album step is waiting.',
-    _ => 'Resume to try again.',
-  };
+  /// Why a batch is paused, from the engine's own reason ([ImportReasons]); [byItself] is the
+  /// engine's own word that it goes on without the person.
+  static String pause(String? reason, {bool byItself = false}) =>
+      ImportReasons.words(reason, byItself: byItself);
 
   /// What was really added, left out and what is still open.
   static String counts(ImportProgress p) {
@@ -118,8 +154,12 @@ class ImportProgressRow extends StatefulWidget {
   const ImportProgressRow({
     required this.source,
     required this.batchId,
+    this.now = DateTime.now,
     super.key,
   });
+
+  /// The time now, for the time of the share; a test sets it.
+  final DateTime Function() now;
 
   /// The engine, as the row sees it.
   final ImportRowSource source;
@@ -131,12 +171,36 @@ class ImportProgressRow extends StatefulWidget {
   State<ImportProgressRow> createState() => _ImportProgressRowState();
 }
 
+const _albumChanged =
+    'The album changed. Choose another album or skip the album.';
+const _folderChanged =
+    'Who can see the folder changed. Look at it again before you import.';
+const _folderUnreadable =
+    "Couldn't check the folder just now. Nothing was imported.";
+const _noPrivateFolder =
+    'A folder above it is shared, so a new folder here would be shared too. '
+    'Nothing was made.';
+const _notWaiting = 'This share is not waiting for a decision any more.';
+
 class _ImportProgressRowState extends State<ImportProgressRow> {
   StreamSubscription<ImportProgress>? _sub;
   ImportProgress? _reading;
   bool _cancelling = false;
   bool _cancelFailed = false;
   bool _busy = false;
+  bool _showFiles = false;
+
+  /// What may be decided at the album step, for a paused share whose source can decide it.
+  AlbumHold? _hold;
+
+  /// What may be decided for a paused share held because its landing folder is shared.
+  FolderHold? _folder;
+
+  /// Counts the reads of [_hold]: an older answer never overwrites a newer one.
+  int _holdReads = 0;
+
+  /// What the last album or folder decision could not do, said in words.
+  String? _note;
 
   /// Counts the batches this state has shown: an answer to a call made for an
   /// earlier one is dropped, so nothing of it (an error, a busy flag) is kept.
@@ -158,7 +222,10 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
 
   void _attach() {
     _shown++;
-    _busy = _cancelling = _cancelFailed = false;
+    _busy = _cancelling = _cancelFailed = _showFiles = false;
+    _hold = _folder = null;
+    _note = null;
+    _holdReads++;
     unawaited(_sub?.cancel());
     final batch = widget.batchId;
     // Listen first, then read: a change between the two is never missed.
@@ -166,11 +233,16 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
       if (p.batchId != batch || !mounted) return;
       setState(() {
         // The state moved on: an old failure to cancel is not shown beside it.
-        if (!_same(_reading, p)) _cancelFailed = false;
+        if (!_same(_reading, p)) {
+          _cancelFailed = false;
+          _note = null;
+        }
         _reading = p;
       });
+      _readHold();
     });
     _reading = widget.source.current(batch);
+    _readHold();
   }
 
   static bool _same(ImportProgress? a, ImportProgress b) =>
@@ -178,7 +250,10 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
       a.phase == b.phase &&
       a.settled == b.settled &&
       a.leftOut == b.leftOut &&
-      a.pausedFor == b.pausedFor;
+      a.bytesDone == b.bytesDone &&
+      a.bytesTotal == b.bytesTotal &&
+      a.pausedFor == b.pausedFor &&
+      a.goesOnByItself == b.goesOnByItself;
 
   @override
   void dispose() {
@@ -209,7 +284,116 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
   }
 
   void _act(Future<void> Function() act) {
-    if (!_busy) unawaited(_run(act));
+    if (!_busy) unawaited(_run(act).then((_) => _readHold()));
+  }
+
+  // The album and folder decisions of a paused share, read again whenever the share moved or the
+  // person acted; a share that is not paused, or a source that cannot decide, has none.
+  void _readHold() {
+    final ImportAlbumSource? albums = switch (widget.source) {
+      final ImportAlbumSource decides => decides,
+      _ => null,
+    };
+    final ImportFolderSource? folders = switch (widget.source) {
+      final ImportFolderSource decides => decides,
+      _ => null,
+    };
+    if (albums == null && folders == null) return;
+    final read = ++_holdReads;
+    if (_reading?.phase != ImportPhase.paused) {
+      if ((_hold != null || _folder != null || _note != null) && mounted) {
+        setState(() {
+          _hold = _folder = null;
+          _note = null;
+        });
+      }
+      return;
+    }
+    unawaited(() async {
+      AlbumHold? hold;
+      FolderHold? folder;
+      try {
+        hold = await albums?.albumHold(widget.batchId);
+      } on Object {
+        hold = null;
+      }
+      try {
+        folder = await folders?.folderHold(widget.batchId);
+      } on Object {
+        folder = null;
+      }
+      if (!mounted || read != _holdReads) return;
+      setState(() {
+        _hold = hold;
+        _folder = folder;
+      });
+    }());
+  }
+
+  // One album or folder decision: [decide] asks the person, then the engine, and answers false when
+  // the engine refused (the share, the album or the folder is not what the person was shown). A
+  // failure says "Couldn't do that. Try again."; a refusal says [refused], since for an album that
+  // changed trying again cannot help.
+  Future<void> _decide(Future<bool> Function() decide, String refused) async {
+    if (_busy) return;
+    final shown = _shown;
+    setState(() => _note = null);
+    var applied = true;
+    final ok = await _run(() async => applied = await decide());
+    if (!mounted || shown != _shown) return;
+    setState(
+      () => _note = !ok
+          ? "Couldn't do that. Try again."
+          : applied
+          ? null
+          : refused,
+    );
+    _readHold();
+  }
+
+  Future<void> _decideAlbum(
+    Future<bool> Function(ImportAlbumSource source, AlbumHold hold) decide,
+    String refused,
+  ) {
+    final ImportAlbumSource? source = switch (widget.source) {
+      final ImportAlbumSource decides => decides,
+      _ => null,
+    };
+    final hold = _hold;
+    if (source == null || hold == null) return Future<void>.value();
+    return _decide(() => decide(source, hold), refused);
+  }
+
+  // A folder decision: [decide] asks the person and then the engine, and answers null when the
+  // person said no, else what came of it. What it says stays after the hold is gone: a folder
+  // that could not be checked has no buttons, and its words must not go with them.
+  Future<void> _decideFolder(
+    Future<FolderAnswer?> Function(ImportFolderSource source, FolderHold hold)
+    decide,
+  ) async {
+    final ImportFolderSource? source = switch (widget.source) {
+      final ImportFolderSource decides => decides,
+      _ => null,
+    };
+    final hold = _folder;
+    if (source == null || hold == null || _busy) return;
+    final shown = _shown;
+    setState(() => _note = null);
+    FolderAnswer? answer;
+    final ok = await _run(() async => answer = await decide(source, hold));
+    if (!mounted || shown != _shown) return;
+    setState(
+      () => _note = !ok
+          ? "Couldn't do that. Try again."
+          : switch (answer) {
+              null || FolderAnswer.done => null,
+              FolderAnswer.changed => _folderChanged,
+              FolderAnswer.couldNotCheck => _folderUnreadable,
+              FolderAnswer.parentShared => _noPrivateFolder,
+              FolderAnswer.notNow => _notWaiting,
+            },
+    );
+    _readHold();
   }
 
   void _cancel() {
@@ -239,6 +423,10 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
     final over =
         p.phase == ImportPhase.done || p.phase == ImportPhase.cancelled;
     final (status, detail) = _words(p);
+    final ImportItemSource? items = switch (widget.source) {
+      final ImportItemSource readable => readable,
+      _ => null,
+    };
     return Padding(
       padding: EdgeInsets.symmetric(vertical: tokens?.space2 ?? 0),
       child: Column(
@@ -249,11 +437,20 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
             container: true,
             child: StubeProgressRow(
               label: status,
-              done: p.settled,
-              total: p.total,
+              done: p.bytesTotal > 0 ? p.bytesDone : p.settled,
+              total: p.bytesTotal > 0 ? p.bytesTotal : p.total,
               detail: detail,
             ),
           ),
+          if (p.createdAt != null)
+            Padding(
+              padding: EdgeInsets.symmetric(horizontal: tokens?.space4 ?? 0),
+              child: Text(
+                'Shared ${whenWords(context, p.createdAt!, widget.now())}',
+                key: const ValueKey('import-time'),
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
           if (_cancelFailed && !over)
             Semantics(
               liveRegion: true,
@@ -272,9 +469,25 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
                 message: "Couldn't remove temporary copies.",
               ),
             ),
+          if (_note != null && p.phase == ImportPhase.paused)
+            Semantics(
+              liveRegion: true,
+              container: true,
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: tokens?.space4 ?? 0),
+                child: StubeMessageBlock.error(message: _note!),
+              ),
+            ),
           Wrap(
             alignment: WrapAlignment.end,
             children: <Widget>[
+              if (items != null && p.total > 0)
+                TextButton(
+                  key: const ValueKey('import-files'),
+                  style: touchTarget(),
+                  onPressed: () => setState(() => _showFiles = !_showFiles),
+                  child: Text(_showFiles ? 'Hide files' : 'Show files'),
+                ),
               if (owed)
                 TextButton(
                   key: const ValueKey('import-retry'),
@@ -286,6 +499,84 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
                         ),
                   child: const Text('Remove temporary copies'),
                 ),
+              if (_hold case final hold?) ...[
+                if (hold.audience)
+                  TextButton(
+                    key: const ValueKey('import-album-add-anyway'),
+                    style: touchTarget(),
+                    onPressed: _busy
+                        ? null
+                        : () => _decideAlbum((source, hold) async {
+                            final shown = await askAddAnyway(
+                              context,
+                              source,
+                              hold,
+                            );
+                            return shown == null ||
+                                await source.addAnyway(widget.batchId, shown);
+                          }, _albumChanged),
+                    child: const Text('Add anyway'),
+                  ),
+                TextButton(
+                  key: const ValueKey('import-album-choose'),
+                  style: touchTarget(),
+                  onPressed: _busy
+                      ? null
+                      : () => _decideAlbum((source, hold) async {
+                          final album = await askAnotherAlbum(
+                            context,
+                            source,
+                            hold,
+                          );
+                          return album == null ||
+                              await source.chooseAlbum(widget.batchId, album);
+                        }, _notWaiting),
+                  child: const Text('Choose another album'),
+                ),
+                TextButton(
+                  key: const ValueKey('import-album-skip'),
+                  style: touchTarget(),
+                  onPressed: _busy
+                      ? null
+                      : () => _decideAlbum((source, hold) async {
+                          return !await askSkipAlbum(context) ||
+                              await source.skipAlbum(widget.batchId);
+                        }, _notWaiting),
+                  child: const Text('Skip the album'),
+                ),
+              ],
+              if (_folder case final folder?) ...[
+                if (folder.importAnyway)
+                  TextButton(
+                    key: const ValueKey('import-folder-import-anyway'),
+                    style: touchTarget(),
+                    onPressed: _busy
+                        ? null
+                        : () => _decideFolder((source, hold) async {
+                            if (!await askImportAnyway(context, hold.name)) {
+                              return null;
+                            }
+                            return source.importAnyway(
+                              widget.batchId,
+                              hold.seen ?? '',
+                            );
+                          }),
+                    child: const Text('Import anyway'),
+                  ),
+                TextButton(
+                  key: const ValueKey('import-folder-new'),
+                  style: touchTarget(),
+                  onPressed: _busy
+                      ? null
+                      : () => _decideFolder((source, hold) async {
+                          if (!await askNewFolder(context, hold.name)) {
+                            return null;
+                          }
+                          return source.chooseNewFolder(widget.batchId);
+                        }),
+                  child: const Text('Choose a new private folder'),
+                ),
+              ],
               if (p.phase == ImportPhase.paused &&
                   widget.source.canResume(widget.batchId))
                 TextButton(
@@ -305,6 +596,12 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
                 ),
             ],
           ),
+          if (items != null && _showFiles)
+            ImportItemList(
+              items: items,
+              changes: widget.source.progress,
+              batchId: widget.batchId,
+            ),
         ],
       ),
     );
@@ -324,7 +621,7 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
       ),
       ImportPhase.sending => ('Uploading', ImportRowWords.counts(p)),
       ImportPhase.paused => (
-        'Paused. ${ImportRowWords.pause(p.pausedFor)}',
+        'Paused. ${ImportRowWords.pause(p.pausedFor, byItself: p.goesOnByItself)}',
         ImportRowWords.counts(p),
       ),
       ImportPhase.done => ('Done', ImportRowWords.counts(p)),

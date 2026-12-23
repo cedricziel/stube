@@ -1,3 +1,7 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart' show sha256;
+
 import 'import_queue.dart';
 import 'remote_access.dart';
 
@@ -61,6 +65,11 @@ abstract interface class LandingFiles {
 
   /// How many share links exist on folder [folderId] (`GET /share-links?...`).
   Future<int> linkCount(String folderId);
+
+  /// Every share and share link on folder [folderId] itself, each as one line that changes when
+  /// who it is for, what it allows or when it ends changes: the whole of what "Import anyway"
+  /// acknowledges. Read only for a folder the counts found shared.
+  Future<List<String>> audience(String folderId);
 }
 
 /// What [LandingFolders] decided.
@@ -69,22 +78,58 @@ final class LandingOutcome {
     required this.folderId,
     required this.reason,
     required this.importAnywayOffered,
+    this.seen,
+    this.acknowledge,
+    this.notApplied = false,
   });
 
   const LandingOutcome._ready(String folderId)
     : this._(folderId: folderId, reason: null, importAnywayOffered: false);
 
-  const LandingOutcome._held(String reason, {bool importAnywayOffered = false})
+  const LandingOutcome._held(
+    String reason, {
+    bool importAnywayOffered = false,
+    String? seen,
+  }) : this._(
+         folderId: null,
+         reason: reason,
+         importAnywayOffered: importAnywayOffered,
+         seen: seen,
+       );
+
+  /// A folder that is shared and whose audience the person acknowledged: [acknowledge] is what
+  /// they saw, written in the transaction that lifts the hold.
+  const LandingOutcome._readyAcknowledged(String folderId, String acknowledge)
     : this._(
-        folderId: null,
-        reason: reason,
-        importAnywayOffered: importAnywayOffered,
+        folderId: folderId,
+        reason: null,
+        importAnywayOffered: false,
+        acknowledge: acknowledge,
       );
 
   /// A check that was not applied: the batch is held for a reason of its own,
   /// or the folder it checked is no longer the recorded one.
   const LandingOutcome._notApplied(String reason)
-    : this._(folderId: null, reason: reason, importAnywayOffered: false);
+    : this._(
+        folderId: null,
+        reason: reason,
+        importAnywayOffered: false,
+        notApplied: true,
+      );
+
+  /// The answer to "a new private folder" while the home root is shared: no folder is made. It
+  /// is an answer only, never a reason a batch is held for.
+  static const parentShared = 'parent_shared';
+
+  /// Set for an outcome that is only an answer: nothing of it is ever written to the queue, so a
+  /// reason that is not a hold (`parent_shared`, a send block) cannot become the batch's own.
+  final bool notApplied;
+
+  /// The hash of what a `folder_shared` check found, recorded with the hold.
+  final String? seen;
+
+  /// The hash to record as acknowledged when the batch is let through.
+  final String? acknowledge;
 
   /// The checked folder, when the batch may import into it.
   final String? folderId;
@@ -144,19 +189,66 @@ final class LandingFolders {
   Future<LandingOutcome> prepare(String batchId, {ItemGuard? onlyFor}) async {
     final batch =
         await queue.batch(batchId) ?? (throw const ImportUnknownBatch());
-    return _guarded(batch, onlyFor: onlyFor, (checked, gate) async {
+    return _guarded(
+      batch,
+      onlyFor: onlyFor,
+      (checked, gate) => _verify(batch, checked, gate),
+    );
+  }
+
+  Future<LandingOutcome> _verify(
+    ImportBatchRow batch,
+    _Checked checked,
+    _Gate gate, {
+    String? acknowledging,
+  }) async {
+    await gate.pass();
+    final root = await files.homeRoot();
+    final recorded = checked.folderId;
+    if (recorded != null) {
       await gate.pass();
-      final root = await files.homeRoot();
-      final recorded = checked.folderId;
-      if (recorded != null) {
-        await gate.pass();
-        final info = await files.folder(recorded);
-        if (info != null) {
-          return _check(batch, recorded, root, gate);
-        }
+      final info = await files.folder(recorded);
+      if (info != null) {
+        return _check(
+          batch,
+          recorded,
+          root,
+          gate,
+          acknowledging: acknowledging,
+        );
       }
-      return _createAndCheck(batch, root, checked, gate);
-    });
+    }
+    return _createAndCheck(batch, root, checked, gate);
+  }
+
+  /// The person chose "Import anyway" for the folder a `folder_shared` hold named, having been
+  /// shown the audience whose hash is [shown]. The folder is checked again now, and what it finds
+  /// shared is acknowledged only if it is exactly [shown] and what the record last saw; the
+  /// acknowledgement is written in the transaction that lifts the hold. Anything else (another
+  /// share's check recorded another audience since, the folder is shared with more, a new link,
+  /// the folder was replaced, a hold for another reason, a check that cannot be completed) holds
+  /// again and acknowledges nothing, and the person is asked about what is there now.
+  Future<LandingOutcome> importAnyway(
+    String batchId, {
+    required String shown,
+  }) async {
+    final batch =
+        await queue.batch(batchId) ?? (throw const ImportUnknownBatch());
+    if (batch.state != 'held' || batch.reason != 'folder_shared') {
+      return LandingOutcome._notApplied(
+        batch.state == 'held' ? batch.reason ?? 'held' : 'not_held',
+      );
+    }
+    final seen = (await queue.landingFolder(batch.householdId))?.audienceSeen;
+    if (seen == null || seen != shown) {
+      // What the person was shown is not what the hold says now: nothing is read or written, and
+      // the row shows the hold as it is.
+      return const LandingOutcome._notApplied('folder_shared');
+    }
+    return _guarded(
+      batch,
+      (checked, gate) => _verify(batch, checked, gate, acknowledging: shown),
+    );
   }
 
   /// The person chose a new private folder: creates the next free name, records
@@ -166,7 +258,13 @@ final class LandingFolders {
         await queue.batch(batchId) ?? (throw const ImportUnknownBatch());
     return _guarded(batch, (checked, gate) async {
       await gate.pass();
-      return _createAndCheck(batch, await files.homeRoot(), checked, gate);
+      final root = await files.homeRoot();
+      // A folder made under a shared home root is shared with it: no folder is made then, so
+      // that each try does not leave an empty one behind that can never be private.
+      if (await _isShared(root, gate)) {
+        return const LandingOutcome._notApplied(LandingOutcome.parentShared);
+      }
+      return _createAndCheck(batch, root, checked, gate);
     });
   }
 
@@ -207,6 +305,7 @@ final class LandingFolders {
     }
     final late = await gate.reason();
     if (late != null) return LandingOutcome._notApplied(late);
+    if (outcome.notApplied) return outcome;
     // The queue rechecks both conditions inside the write, because either may
     // have changed while the check was reading.
     final applied = outcome.isReady
@@ -214,6 +313,7 @@ final class LandingFolders {
             batch.id,
             folderId: outcome.folderId!,
             verifiedAt: _now(),
+            acknowledge: outcome.acknowledge,
           )
         : await queue.holdForLandingFolder(
             batch.id,
@@ -221,6 +321,7 @@ final class LandingFolders {
             reason: outcome.reason!,
             now: _now(),
             onlyFor: onlyFor,
+            audienceSeen: outcome.seen,
           );
     if (applied) return outcome;
     return await _otherHold(batch.id) ??
@@ -276,6 +377,15 @@ final class LandingFolders {
     return const LandingOutcome._held('folder_unknown');
   }
 
+  // Whether [node] carries a share or a link; a read that fails throws, as in the check.
+  Future<bool> _isShared(String node, _Gate gate) async {
+    for (final count in [files.shareCount, files.linkCount]) {
+      await gate.pass();
+      if (await count(node) > 0) return true;
+    }
+    return false;
+  }
+
   // Every node from the home root to [id] must answer both share routes with
   // nothing. Anything that cannot be answered counts as unknown, ahead of a
   // found share: a share can be acknowledged, an unknown cannot.
@@ -283,20 +393,22 @@ final class LandingFolders {
     ImportBatchRow batch,
     String id,
     String root,
-    _Gate gate,
-  ) async {
+    _Gate gate, {
+    String? acknowledging,
+  }) async {
     await gate.pass();
     final chain = await files.chain(id);
     if (chain.isEmpty || chain.first != root || chain.last != id) {
       return const LandingOutcome._held('folder_unknown');
     }
-    var shared = false;
+    final sharedNodes = <String>[];
     String? unreadable;
     for (final node in chain) {
+      var nodeShared = false;
       for (final count in [files.shareCount, files.linkCount]) {
         await gate.pass();
         try {
-          if (await count(node) > 0) shared = true;
+          if (await count(node) > 0) nodeShared = true;
         } on RemoteAccessDenied {
           unreadable = 'access';
         } on RemoteFailure catch (failure) {
@@ -304,15 +416,50 @@ final class LandingFolders {
           unreadable ??= 'folder_unknown';
         }
       }
+      if (nodeShared) sharedNodes.add(node);
     }
     if (unreadable != null) return LandingOutcome._held(unreadable);
-    if (shared) {
-      return const LandingOutcome._held(
-        'folder_shared',
-        importAnywayOffered: true,
-      );
+    if (sharedNodes.isEmpty) return LandingOutcome._ready(id);
+    // Something is shared: what exactly decides whether the person's earlier answer still holds.
+    final String found;
+    try {
+      found = await _fingerprint(sharedNodes, gate);
+    } on RemoteFailure catch (failure) {
+      if (failure.kind == RemoteFailureKind.rateLimited) rethrow;
+      // Shared, but the whole of it could not be read: nothing can be acknowledged, so this is
+      // an unknown that tries again, never a `folder_shared` with a partial hash.
+      return const LandingOutcome._held('folder_unknown');
     }
-    return LandingOutcome._ready(id);
+    final recorded = await queue.landingFolder(batch.householdId);
+    if (recorded?.folderId == id && recorded?.audienceAck == found) {
+      return LandingOutcome._ready(id);
+    }
+    if (acknowledging != null && acknowledging == found) {
+      return LandingOutcome._readyAcknowledged(id, found);
+    }
+    return LandingOutcome._held(
+      'folder_shared',
+      importAnywayOffered: true,
+      seen: found,
+    );
+  }
+
+  // A hash of every share and link on the nodes the counts found shared, and of which node each is
+  // on. It holds no name or id in the clear, and is the same for the same audience only.
+  Future<String> _fingerprint(List<String> nodes, _Gate gate) async {
+    final lines = <String>[];
+    for (final node in nodes) {
+      await gate.pass();
+      for (final entry in await files.audience(node)) {
+        lines.add('$node|$entry');
+      }
+    }
+    lines.sort();
+    // The version names the fields of a line: a later change of them asks again instead of
+    // matching by accident.
+    return sha256
+        .convert(utf8.encode('audience-v1\n${lines.join('\n')}'))
+        .toString();
   }
 }
 

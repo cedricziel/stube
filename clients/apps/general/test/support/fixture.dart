@@ -169,6 +169,28 @@ Future<void> settle(WidgetTester tester, {bool Function()? done}) async {
   }
 }
 
+/// Like [settle], but a wait on a real signal that fails loudly: it keeps waiting, in real time,
+/// for [done] and, if [timeout] passes first, fails naming [what] it waited for, never returns
+/// quietly with the signal missing. Use it where the test then asserts on what it waited for.
+Future<void> settleOrFail(
+  WidgetTester tester, {
+  required bool Function() done,
+  required String what,
+  Duration timeout = const Duration(seconds: 20),
+}) async {
+  final clock = Stopwatch()..start();
+  while (!done()) {
+    if (clock.elapsed > timeout) {
+      fail('timed out after ${timeout.inSeconds} s waiting for $what');
+    }
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 25)),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+  await tester.pump(const Duration(milliseconds: 400));
+}
+
 String _base64Url(List<int> bytes) =>
     base64UrlEncode(bytes).replaceAll('=', '');
 

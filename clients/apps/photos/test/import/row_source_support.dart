@@ -12,7 +12,7 @@ import 'package:photos/import/import_composition.dart' show ImportSessionStamp;
 import 'package:photos/import/import_progress_row.dart';
 import 'package:photos/import/import_queue_screen.dart';
 
-final class ScriptedSource implements ImportRowSource {
+class ScriptedSource implements ImportRowSource {
   ScriptedSource(this.reading);
 
   ImportProgress? reading;
@@ -63,15 +63,21 @@ ImportProgress at(
   int total = 3,
   int settled = 0,
   int leftOut = 0,
+  int bytesDone = 0,
+  int bytesTotal = 0,
   String? pausedFor,
   String batch = 'b1',
+  DateTime? createdAt,
 }) => ImportProgress(
   batchId: batch,
   phase: phase,
   total: total,
   settled: settled,
   leftOut: leftOut,
+  bytesDone: bytesDone,
+  bytesTotal: bytesTotal,
   pausedFor: pausedFor,
+  createdAt: createdAt,
 );
 
 final cancel = find.byKey(const ValueKey('import-cancel'));

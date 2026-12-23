@@ -39,6 +39,7 @@ class SignedInScreen extends StatefulWidget {
     this.onBackup,
     this.importsOffered,
     this.onImports,
+    this.shareTray,
     this.recoveryOffered,
     this.onRecoverImports,
     this.busy = false,
@@ -99,6 +100,9 @@ class SignedInScreen extends StatefulWidget {
 
   /// Opens the Imports screen for [session]; null offers none.
   final void Function(AccountSession session)? onImports;
+
+  /// The one row for the shares that run, drawn above the Library's navigation; null for none.
+  final Widget? shareTray;
 
   /// The session the app offers to remove unfinished import copies for (an account whose import
   /// is closed because what a sign-out left is unknown); null, or a listenable holding null or
@@ -276,6 +280,7 @@ class _SignedInScreenState extends State<SignedInScreen> {
           onLibraryWillHide: () =>
               widget.onLibraryWillHide?.call(renderedSession),
           notice: notice,
+          aboveNavigation: widget.shareTray,
           searchOffered: widget.searchOffered?.call(renderedSession),
           onFindAlbum: () => _albumFinds.value++,
           onSearch: widget.onSearch == null
@@ -438,11 +443,28 @@ class _SignedInScreenState extends State<SignedInScreen> {
       builder: (_) => AlertDialog(
         scrollable: true,
         title: const Text('Sign out of Photos?'),
-        content: const Text(
-          'Photos will end this phone’s session and ask the server to revoke it '
-          'when reachable. This removes the sign-in and cached media from this '
-          'phone. Your backup history stays, so signing in again will not '
-          'upload the same photos again.',
+        content: Builder(
+          builder: (context) {
+            final tokens = Theme.of(context).extension<StubeTokens>();
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Photos will end this phone’s session and ask the server to '
+                  'revoke it when reachable. This removes the sign-in and '
+                  'cached media from this phone. Your backup history stays, so '
+                  'signing in again will not upload the same photos again.',
+                ),
+                SizedBox(height: tokens?.space3 ?? 0),
+                const Text(
+                  'Anything you shared to Photos that is still being added '
+                  'stops. The originals stay where they are, and files already '
+                  'added stay in your library.',
+                ),
+              ],
+            );
+          },
         ),
         actions: [
           TextButton(

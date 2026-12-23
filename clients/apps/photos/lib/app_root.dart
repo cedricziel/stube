@@ -16,8 +16,10 @@ import 'backup/backup_enrollment.dart';
 import 'backup/device_conditions.dart' show deviceConditionsFrom;
 import 'backup/ledger_file.dart' show openExistingBackupLedger;
 import 'backup/staging_space.dart' show freeBytesOf;
+import 'import/foreground_import.dart' show ForegroundImport;
 import 'import/import_binding.dart';
-import 'import/import_composition.dart' show ImportSessionStamp;
+import 'import/import_composition.dart'
+    show ImportComposition, ImportSessionStamp;
 import 'import/import_gate.dart';
 import 'import/import_queue_file.dart';
 import 'import/import_queue_holder.dart';
@@ -25,6 +27,7 @@ import 'import/import_queue_screen.dart';
 import 'import/import_queue_source.dart';
 import 'import/import_session.dart';
 import 'import/import_sign_out.dart';
+import 'import/import_tray.dart';
 import 'import/imports_live_source.dart';
 import 'import/imports_offer.dart';
 import 'import/share_flow.dart';
@@ -189,12 +192,70 @@ class _SignedIn extends _Page {
   final String? notice;
 }
 
+/// The notice that tells a held share to wait for an account. A snack bar can be closed only
+/// while it is the one shown (a queued one, or one that already went, cannot be closed through its
+/// controller), so a notice that is not shown yet is closed the moment it would be, and one that is
+/// gone is left alone: whatever else is shown then is not ours.
+final class _SignInNotice {
+  _SignInNotice(this.messenger);
+
+  final ScaffoldMessengerState messenger;
+  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? controller;
+  bool visible = false;
+  bool _dropped = false;
+
+  void becameVisible() {
+    visible = true;
+    // It is the one shown now; it was dropped while it waited, so it goes without being seen.
+    if (_dropped) messenger.removeCurrentSnackBar();
+  }
+
+  void drop() {
+    _dropped = true;
+    if (visible) controller?.close();
+  }
+}
+
 /// Whether a confirmation still refers to the exact session shown before the dialog opened.
 @visibleForTesting
 bool isCurrentSignOutSession(
   AccountSession confirmed,
   AccountSession? active,
 ) => identical(confirmed, active);
+
+/// How long to wait before asking again for the token that gives a cold start its household, after
+/// a refresh that gave none; null when asking again would not help or would do harm.
+///
+/// No answer at all (offline) is cheap to ask again, every [every]. An answer that is not a token
+/// (an error, 401, 403, 5xx) and a request that timed out wait twice as long each time, up to
+/// [longest]: a server that is failing is not helped by being asked every few seconds. (A timed
+/// out request may have been answered and the token rotated, and the server accepts the old token
+/// no more, so the next try can sign the person out whenever it comes; waiting longer does not
+/// change that, see design A12.) A refresh token the server declared dead, or none
+/// stored, is not asked again: the sign-in is over.
+@visibleForTesting
+Duration? bindingRetryDelay({
+  required RefreshFailure failure,
+  required int failures,
+  required Duration every,
+  required Duration longest,
+}) {
+  switch (failure) {
+    case RefreshFailure.revoked:
+    case RefreshFailure.noToken:
+      return null;
+    case RefreshFailure.unreachable:
+      return every;
+    case RefreshFailure.timedOut:
+    case RefreshFailure.refused:
+    case RefreshFailure.busy:
+      var wait = every;
+      for (var i = 0; i < failures && wait < longest; i++) {
+        wait *= 2;
+      }
+      return wait < longest ? wait : longest;
+  }
+}
 
 /// The app's start: open the private folder, read the saved servers, restore the saved accounts
 /// and show the screen that fits (mobile-apps group 17).
@@ -240,6 +301,8 @@ class AppRoot extends StatefulWidget {
     this.backupBuilder,
     this.openImportQueue,
     this.importStamp,
+    this.bindingRetryEvery = const Duration(seconds: 20),
+    this.bindingRetryLongest = const Duration(minutes: 5),
     this.shareImport,
     this.backupOnboarding,
     super.key,
@@ -325,6 +388,13 @@ class AppRoot extends StatefulWidget {
   /// none. Without it (production) the binding is the app's own: the household of the session's
   /// live token, hidden while it is blank, signed out or revoked, with no network refresh.
   final ImportSessionStamp? Function(AccountSession session)? importStamp;
+
+  /// How often a session that shows with no household (no token yet, offline) asks for its token
+  /// again.
+  final Duration bindingRetryEvery;
+
+  /// The longest wait between two asks for the token while the server answers but gives none.
+  final Duration bindingRetryLongest;
 
   /// Arms the share intake (photos-share-import 4.2 and 4.3): the platform bridge and the
   /// answers it needs. None in production: nothing is constructed or listened to and the app is
@@ -509,24 +579,82 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   /// A cold start knows no household until the first token exists, and nothing else says when it
   /// does: a session that shows with no binding is given its token once (a refresh the library
   /// makes shares it), and the import is looked at again when it answers, whatever it says. Asked
-  /// again on every return to the front.
+  /// again on every return to the front, and, while the app is in front, when the failure is one
+  /// that can pass (see [bindingRetryDelay]).
   void _awaitBinding(AccountSession session) {
     if (identical(_bindingAwaited, session)) return;
     if (!_isActiveSession(session)) return;
+    // A request that starts now is the one that counts: a retry still waiting is not a second one.
+    _bindingRetry?.cancel();
     _bindingAwaited = session;
+    // What failed for one account says nothing of another's.
+    if (!identical(_bindingFailuresOf, session)) {
+      _bindingFailuresOf = session;
+      _bindingFailures = 0;
+    }
+    final turn = ++_bindingTurn;
     unawaited(() async {
+      RefreshFailure? failure;
       try {
-        await session.tokens.accessTokenFor();
+        final token = await session.tokens.accessTokenFor();
+        failure = token == null
+            ? session.tokens.lastRefreshFailure ?? RefreshFailure.refused
+            : null;
       } on Object {
-        // No token (offline, signed out): the binding stays absent until the next return.
+        // Not an answer of the server (the keystore, say): treated as one that may pass.
+        failure = RefreshFailure.refused;
       }
       final page = _page;
-      if (!mounted || page is! _SignedIn || !identical(page.session, session)) {
+      // A newer request (the return to the front asked while this one was out) says what is next.
+      if (turn != _bindingTurn ||
+          !mounted ||
+          page is! _SignedIn ||
+          !identical(page.session, session)) {
         return;
       }
       _reevaluateShareImport(poll: false);
       _reevaluateImports();
+      if (failure == null) {
+        _bindingFailures = 0;
+        // The server answers again after a failure: a Library that shows its saved copy or its
+        // failure for want of the server looks again; one that shows the server's own answer does
+        // not (it would only scroll and flicker for nothing).
+        if (_bindingFailed) _lookAgainIfCutOff(session);
+        _bindingFailed = false;
+      } else {
+        _bindingFailed = true;
+        _retryBinding(session, failure);
+      }
     }());
+  }
+
+  Timer? _bindingRetry;
+  int _bindingFailures = 0;
+  bool _bindingFailed = false;
+  AccountSession? _bindingFailuresOf;
+  int _bindingTurn = 0;
+  bool _inBackground = false;
+
+  // A cold start that is offline gets its household when the network returns, not only when the
+  // person leaves the app and comes back (design A12). Not in the background: the return asks.
+  void _retryBinding(AccountSession session, RefreshFailure failure) {
+    _bindingRetry?.cancel();
+    _bindingFailures = failure == RefreshFailure.unreachable
+        ? 0
+        : _bindingFailures + 1;
+    final wait = bindingRetryDelay(
+      failure: failure,
+      failures: _bindingFailures,
+      every: widget.bindingRetryEvery,
+      longest: widget.bindingRetryLongest,
+    );
+    if (wait == null) return;
+    if (_inBackground) return;
+    _bindingRetry = Timer(wait, () {
+      if (!mounted || !identical(_bindingAwaited, session)) return;
+      _bindingAwaited = null;
+      _awaitBinding(session);
+    });
   }
 
   /// What the Imports entry offers for [session]: its own holder, replaced (and the old one
@@ -587,6 +715,10 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
 
   ShareFlow? _shareFlow;
   ImportSession? _shareImport;
+  // The composition of `_shareImport` while it is published, for the tray above the navigation; it
+  // follows the import's own `published` and is only ever set outside a build.
+  final _shareComposition = ValueNotifier<ImportComposition?>(null);
+  VoidCallback? _shareCompositionRelay;
   AccountSession? _shareImportSession;
   ImportSessionStamp? _shareImportBound;
   // The import (one per session and binding) the platform was last asked for a share for; a poll
@@ -638,8 +770,53 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     _shareImport = made;
     _shareImportSession = session;
     _shareImportBound = now;
+    _relayShareComposition(made);
     return made;
   }
+
+  void _relayShareComposition(ImportSession made) {
+    void relay() {
+      if (identical(_shareImport, made)) {
+        _shareComposition.value = made.published.value;
+        _watchLibraryOf(made);
+      }
+    }
+
+    _shareCompositionRelay = relay;
+    made.published.addListener(relay);
+  }
+
+  // The share import's engine says the library holds assets of a finished share: the Library looks
+  // again, by the path of a return to it (the same one that keeps its scroll position).
+  StreamSubscription<String>? _libraryChanges;
+  ImportComposition? _libraryWatched;
+
+  void _watchLibraryOf(ImportSession made) {
+    final composition = made.published.value;
+    if (composition == null || identical(composition, _libraryWatched)) return;
+    _libraryWatched = composition;
+    unawaited(_libraryChanges?.cancel());
+    _libraryChanges = composition.engine.libraryChanged.listen((_) {
+      final session = _shareImportSession;
+      if (mounted && identical(_shareImport, made) && session != null) {
+        _onLibraryReturned(session);
+      }
+    });
+  }
+
+  void _stopWatchingLibrary() {
+    unawaited(_libraryChanges?.cancel());
+    _libraryChanges = null;
+    _libraryWatched = null;
+  }
+
+  /// The engine of the share import, for tests.
+  @visibleForTesting
+  ForegroundImport? get shareEngine => _shareImport?.composition?.engine;
+
+  /// How many times the Library was asked to look again, for tests.
+  @visibleForTesting
+  int get libraryRefreshRequests => _libraryRefreshRequest;
 
   /// Ends the writable import and takes its screens away.
   void _endShareImport() => unawaited(_endShareImportNow());
@@ -653,6 +830,15 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     _shareImportBound = null;
     _shareFlow?.sessionEnded(ended);
     _retireShareProgress();
+    final relay = _shareCompositionRelay;
+    _shareCompositionRelay = null;
+    _stopWatchingLibrary();
+    // The tray goes with the import, but not inside a build: this runs from one when another
+    // session shows.
+    scheduleMicrotask(() {
+      if (relay != null) ended.published.removeListener(relay);
+      if (mounted) _shareComposition.value = _shareImport?.published.value;
+    });
     return ended.end();
   }
 
@@ -670,6 +856,9 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     if (!mounted || page is! _SignedIn) {
       _endShareImport();
       _polledImport = null;
+      // A share held while nobody is signed in is looked at on a return to the front, to tell the
+      // person to sign in.
+      if (poll) _shareFlow?.poll();
       return;
     }
     final import = _shareImportOf(page.session);
@@ -747,10 +936,34 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     );
   }
 
+  // The notice that tells a held share to wait for an account; it goes when one opens.
+  _SignInNotice? _signInNotice;
+
   void _tellShare(String words) {
     if (!mounted) return;
-    ScaffoldMessenger.maybeOf(context)
-        ?.showSnackBar(SnackBar(content: Text(words)));
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    if (words != signInFirstWords && words != openOrSignInWords) {
+      messenger.showSnackBar(SnackBar(content: Text(words)));
+      return;
+    }
+    final notice = _SignInNotice(messenger);
+    _signInNotice = notice;
+    notice.controller = messenger.showSnackBar(
+      SnackBar(content: Text(words), onVisible: notice.becameVisible),
+    );
+    unawaited(
+      notice.controller!.closed.then((_) {
+        notice.visible = false;
+        if (identical(_signInNotice, notice)) _signInNotice = null;
+      }),
+    );
+  }
+
+  void _hideSignInNotice() {
+    final notice = _signInNotice;
+    _signInNotice = null;
+    notice?.drop();
   }
 
   void _retireShareProgress() {
@@ -805,6 +1018,12 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         _refreshImports(import.session);
       }),
     );
+  }
+
+  /// The tray's tap: the progress screen of the running import, the one shown right after Add.
+  void _openShareProgress() {
+    final import = _shareImport;
+    if (import != null && !import.isEnded) _showShareProgress(import);
   }
 
   /// Asks the Imports holder of [session] to look for the queue again (it never makes one).
@@ -889,6 +1108,11 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           accountOf: _shareAccountOf,
           tell: _tellShare,
           showProgress: _showShareProgress,
+          signInWords: () {
+            final page = _page;
+            if (page is! _Connect && page is! _SignIn) return null;
+            return page.openable.isEmpty ? signInFirstWords : openOrSignInWords;
+          },
         ),
       );
     }
@@ -897,6 +1121,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _bindingRetry?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     // The coordinator has no dispose; unbinding abandons the round in flight, so no late reply is
     // applied and nothing is left to send.
@@ -907,6 +1132,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     _shareFlow?.dispose();
     _shareFlow = null;
     _endShareImport();
+    _stopWatchingLibrary();
+    _shareComposition.dispose();
     final live = _importsLive;
     _retireImportsRoute();
     live?.dispose();
@@ -928,8 +1155,18 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     // Backup works only while the app is open: going to the background ends a run, and nothing
     // resumes it by itself when the app comes back (the person presses "Back up now").
     if (state == AppLifecycleState.paused) _backup?.stop();
+    // Nothing is asked of the server from the background; the return asks again.
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      _inBackground = true;
+      _bindingRetry?.cancel();
+    }
     if (state == AppLifecycleState.resumed) {
+      _inBackground = false;
       _bindingAwaited = null;
+      // The person is here again: the next try is a first one.
+      _bindingFailures = 0;
       _reevaluateImports();
       _reevaluateShareImport(poll: true);
       _lookAgainAtOwedImport();
@@ -1416,6 +1653,11 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   void _show(int turn, _Page page) {
     if (mounted && turn == _choice) {
       setState(() => _page = page);
+      if (page is _SignedIn) _hideSignInNotice();
+      // The sign-in or server screen: a share that is held is told to the person.
+      if (page is _Connect || page is _SignIn) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _shareFlow?.poll());
+      }
     }
   }
 
@@ -2180,6 +2422,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         if (account.accountKey != session.record.accountKey) account,
     ];
     setState(() => _page = _signedIn(session));
+    _hideSignInNotice();
     final store = _services!.selection;
     var saved = true;
     try {
@@ -2428,6 +2671,14 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     // inherited visibility update reaches the retained screen. The return
     // callback advances freshness together with its one refresh request.
     if (!visible) _libraryRequestGeneration++;
+  }
+
+  void _lookAgainIfCutOff(AccountSession session) {
+    final saved = _savedLibrary;
+    if (saved == null || !identical(saved.$1, session) || !saved.$2.needsLook) {
+      return;
+    }
+    _onLibraryReturned(session);
   }
 
   void _onLibraryReturned(AccountSession session) {
@@ -3502,6 +3753,12 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
             return _importsOffer;
           },
           onImports: _openImports,
+          shareTray: widget.shareImport == null
+              ? null
+              : ImportTray(
+                  composition: _shareComposition,
+                  onOpen: _openShareProgress,
+                ),
           recoveryOffered: _recoveryOffer,
           onRecoverImports: _recoverImports,
         ),

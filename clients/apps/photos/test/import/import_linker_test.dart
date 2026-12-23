@@ -343,7 +343,82 @@ void main() {
       final second = await linker.link('i1');
 
       expect(second.result, LinkResult.linked);
-      expect(server.sent.map((s) => s.key).toSet(), hasLength(1));
+      expect(
+        server.sent.map((s) => s.key).toSet(),
+        hasLength(2),
+        reason: 'the 404 said nothing was created, and the server replays it for the same key',
+      );
+    });
+  });
+
+  group('an answer that is definite is not asked again under its key', () {
+    test(
+      'a_404_of_the_server_replaces_the_key_of_the_body_that_got_it',
+      () async {
+        server.claims.clear();
+        final before = await row();
+
+        await linker.link('i1');
+
+        final after = await row();
+        expect(after.createKey, isNot(before.createKey));
+        expect(after.createKeyRename, isNull);
+      },
+    );
+
+    test('a_404_of_the_rename_body_replaces_only_that_key', () async {
+      final taken = server.addFile('IMG_i1.jpg', blake3: 'f' * 64);
+      server.script
+        ..add(LinkConflict(taken))
+        ..add(problem(404, 'not-found'));
+      final before = await row();
+
+      await linker.link('i1');
+
+      final after = await row();
+      expect(
+        after.createKey,
+        before.createKey,
+        reason: 'the fail body was answered',
+      );
+      expect(after.createKeyRename, isNotNull);
+      expect(after.state, 'uploading');
+      expect(
+        after.createKeyRename,
+        isNot(server.sent.last.key),
+        reason: 'the key the rename body 404 answered is not used again',
+      );
+    });
+
+    test('a_404_that_is_not_the_servers_own_keeps_the_key', () async {
+      server.script.add(
+        LinkRejected(
+          UploadServerFailure(status: 404, problemType: 'about:blank'),
+        ),
+      );
+      final before = await row();
+
+      await linker.link('i1');
+
+      final after = await row();
+      expect(
+        after.createKey,
+        before.createKey,
+        reason: 'a proxy said it, not the server',
+      );
+      expect(after.state, isNot('uploading'));
+    });
+
+    test('a_403_of_the_create_replaces_the_key_and_holds_for_access', () async {
+      server.script.add(problem(403, 'forbidden'));
+      final before = await row();
+
+      final outcome = await linker.link('i1');
+
+      expect(outcome.reason, 'access');
+      final after = await row();
+      expect(after.state, 'held');
+      expect(after.createKey, isNot(before.createKey));
     });
   });
 

@@ -77,6 +77,7 @@ final class FakeUploads implements BlobUploads {
     required int size,
     required UploadSource source,
     Future<void>? cancel,
+    void Function(int bytes)? onProgress,
   }) async {
     var state = await _store.load(itemKey);
     final found = state;

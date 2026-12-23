@@ -334,6 +334,10 @@ void main() {
         'per tap and clears once the copies are gone', (tester) async {
       await scenario(tester, (p) async {
         final release = await p.holdUpload();
+        final owed = find.textContaining("Couldn't remove temporary copies");
+        bool retryReady() => tester
+            .widgetList<TextButton>(retry)
+            .any((b) => b.onPressed != null);
         var deletes = 0;
         p.h.rig.beforeStagingDelete = (_) async => deletes++;
         p.h.rig.stagingDeleteFails = true;
@@ -344,34 +348,28 @@ void main() {
         await p.tap(cancel);
         await release();
         await p.idle();
-        await p.frames();
+        // The cancel's cleanup runs on after the engine is idle: wait for what
+        // it ends in, not for a fixed number of frames.
+        await p.waitFor(() => owed.evaluate().isNotEmpty && retryReady());
 
         expect(find.textContaining('Cancelled'), findsOneWidget);
-        expect(
-          find.textContaining("Couldn't remove temporary copies"),
-          findsOneWidget,
-        );
+        expect(owed, findsOneWidget);
         expect(retry, findsOneWidget);
         expect(await p.io(p.h.rig.area.stagedBytes), greaterThan(0));
         final before = deletes;
 
         await p.tap(retry);
+        await p.waitFor(() => deletes == before + 1 && retryReady());
         expect(deletes, before + 1);
-        expect(
-          find.textContaining("Couldn't remove temporary copies"),
-          findsOneWidget,
-        );
+        expect(owed, findsOneWidget);
         expect(retry, findsOneWidget, reason: 'still failing: still offered');
 
         p.h.rig.stagingDeleteFails = false;
         await p.tapAll(retry, 2);
-        await p.frames();
+        await p.waitFor(() => owed.evaluate().isEmpty);
 
         expect(deletes, before + 2, reason: 'a double tap is one attempt');
-        expect(
-          find.textContaining("Couldn't remove temporary copies"),
-          findsNothing,
-        );
+        expect(owed, findsNothing);
         expect(retry, findsNothing);
         expect(find.textContaining('Cancelled'), findsOneWidget);
         expect(await p.io(p.h.rig.area.stagedBytes), 0);
@@ -386,7 +384,15 @@ void main() {
         await p.show(['b1']);
         await p.share();
         await p.idle();
-        await p.frames();
+        // The copies are removed (or not) in real IO after the engine is idle: wait for the row.
+        await p.waitFor(
+          () =>
+              find
+                  .textContaining("Couldn't remove temporary copies")
+                  .evaluate()
+                  .isNotEmpty &&
+              retry.evaluate().isNotEmpty,
+        );
 
         expect(find.textContaining('Done'), findsOneWidget);
         expect(
@@ -397,6 +403,7 @@ void main() {
 
         p.h.rig.stagingDeleteFails = false;
         await p.tap(retry);
+        await p.waitFor(() => retry.evaluate().isEmpty);
 
         expect(retry, findsNothing);
         expect(find.textContaining('Done'), findsOneWidget);
@@ -427,6 +434,9 @@ void main() {
 
         p.h.rig.stagingDeleteFails = false;
         await p.tap(inRow('b1', retry));
+        // The removal is real IO: wait for it instead of a fixed number of frames.
+        await p.waitFor(() => !p.h.engine.cleanupOwed('b1'));
+        await p.frames();
 
         expect(p.h.engine.cleanupOwed('b1'), isFalse);
         expect(p.h.engine.cleanupOwed('b2'), isTrue);
@@ -435,10 +445,13 @@ void main() {
 
         p.h.rig.stagingDeleteFails = true;
         await p.tap(inRow('b2', retry));
+        await p.frames();
         expect(inRow('b2', pending), findsOneWidget, reason: 'still owed');
 
         p.h.rig.stagingDeleteFails = false;
         await p.tap(inRow('b2', retry));
+        await p.waitFor(() => !p.h.engine.cleanupOwed('b2'));
+        await p.frames();
         expect(pending, findsNothing);
         expect(await p.io(p.h.rig.area.stagedBytes), 0);
       });

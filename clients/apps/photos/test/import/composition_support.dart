@@ -259,6 +259,7 @@ final class Composed {
       session: session,
       queue: rig.queue,
       area: rig.area,
+      durable: Directory('${rig.stagingWorld.root.path}/account-durable'),
       read: reader.call,
       bridge: bridge,
       httpClient: wire.via('http'),
