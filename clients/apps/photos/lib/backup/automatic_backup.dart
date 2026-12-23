@@ -107,7 +107,9 @@ final class AutomaticBackupControl {
     return apply();
   }
 
-  /// Applies what is saved now: the switch and the policy.
+  /// Applies what is saved now: the switch and the policy. The setting is saved before this lists
+  /// the system's chunks, so a chunk handed over by a run that read the setting earlier is either in
+  /// that list or is found by the handoff's own look after its submit (`NativeChunkHandoff`).
   Future<SettingApplied> apply() async {
     final native = uploads;
     if (native == null) return const SettingApplied();

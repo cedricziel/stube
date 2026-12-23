@@ -292,6 +292,9 @@ final class BackgroundUploader: NSObject, URLSessionTaskDelegate {
     session = URLSession(configuration: configuration, delegate: self, delegateQueue: queue)
   }
 
+  /// For tests: runs in [resubmit] after the new attempt is recorded and before its task starts.
+  var betweenRecordAndStartForTests: (() -> Void)?
+
   /// Hands [chunk] to the session with [authorization] as its `Authorization` header. The chunk is
   /// in the journal before the task starts, and the header is not. The chunk file must already be
   /// in [BackgroundJournal.chunksDirectory].
@@ -320,6 +323,7 @@ final class BackgroundUploader: NSObject, URLSessionTaskDelegate {
     guard (try? journal.record(chunk)) != nil else { return false }
     journal.dropResult(id)
     forgetEarlyEvents()
+    betweenRecordAndStartForTests?()
     return (try? start(chunk, authorization: authorization)) != nil
   }
 

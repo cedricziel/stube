@@ -269,7 +269,13 @@ final class NativeChunkHandoff {
       );
       if (stopped != null) return _Done(stopped);
       if (await uploads.resubmit(home, 'Bearer $token')) {
-        return const _Done(_taken);
+        final settled = await _settledAfterHandover(
+          request.itemKey,
+          home.id,
+          transfer,
+          ItemKeyCodec.decode(request.itemKey).resource,
+        );
+        return _Done(settled ?? _taken);
       }
     }
     // Refused when its task runs now: it is not ours to drop.
@@ -387,6 +393,17 @@ final class NativeChunkHandoff {
         authorization: 'Bearer $token',
       );
       submitted = true;
+      // The system has the chunk: a setting changed while it was handed over (its stop-and-drop
+      // may have listed the system's chunks before this one was in) is dealt with now. The change
+      // is saved before its stop-and-drop lists the chunks, and these reads come after the submit,
+      // so either the change saw this chunk or this look sees the change.
+      final settled = await _settledAfterHandover(
+        request.itemKey,
+        id,
+        transfer,
+        resource,
+      );
+      if (settled != null) return settled;
       final String? after;
       try {
         after = await accessToken();
@@ -430,6 +447,34 @@ final class NativeChunkHandoff {
       return _taken;
     }
     return null;
+  }
+
+  /// The look after a chunk is with the system, for a setting that changed while it was handed over:
+  /// null when nothing did. Backup turned off: everything of the account stops and goes, as turning it
+  /// off does. A network rule stricter than the chunk's session: the item's task stops and the chunk
+  /// is dropped, for a later run to cut again. A policy that cannot be read leaves the chunk, which
+  /// went by a rule that held when it was handed over.
+  Future<UploadFailure?> _settledAfterHandover(
+    String itemKey,
+    String id,
+    NativeTransferPolicy transfer,
+    String resource,
+  ) async {
+    if (!await automatic()) {
+      await uploads.stopAll(accountKey, drop: true);
+      return _switchedOff;
+    }
+    final saved = await policy();
+    if (saved == null ||
+        !transfer.exceeds(NativeTransferPolicy.forResource(saved, resource))) {
+      return null;
+    }
+    if (await uploads.quiesce(accountKey, itemKey)) {
+      for (final chunk in await _chunksOf(itemKey)) {
+        if (chunk.id == id) await uploads.acknowledge(chunk);
+      }
+    }
+    return _taken;
   }
 
   Future<_Read> _write(

@@ -1,10 +1,13 @@
 // What the handoff of a scheduled run does with the system's journal: which chunk is cut, sent
 // again, kept or dropped for the offset the server reports now, and what it refuses to do.
 
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:photos/backup/account_scope.dart';
+import 'package:photos/backup/automatic_backup.dart';
 import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/backup/ledger_upload_state_store.dart';
 import 'package:photos/backup/native_chunk_handoff.dart';
@@ -600,6 +603,116 @@ void main() {
       signedOut: signedOut ?? () async => true,
       held: held,
     );
+
+    group('a setting turned while the chunk is being handed over', () {
+      late AutomaticBackupSwitch switchFile;
+      late AutomaticBackupControl control;
+      const key = 'https://home.example.org|acct';
+
+      late Directory durable;
+      tearDown(() => durable.deleteSync(recursive: true));
+
+      setUp(() async {
+        durable = Directory.systemTemp.createTempSync('durable');
+        switchFile = AutomaticBackupSwitch(
+          durable,
+          const AccountScope(
+            server: 'https://home.example.org',
+            account: 'ada',
+          ),
+        );
+        await switchFile.write(on: true);
+        control = AutomaticBackupControl(
+          switchFile: switchFile,
+          uploads: uploads,
+          accountKey: key,
+          policy: () async => policy,
+          wanted: (_) async => true,
+        );
+      });
+
+      NativeChunkHandoff watching({Future<BackupPolicy?> Function()? saved}) =>
+          live(automatic: switchFile.isOn, saved: saved);
+
+      test('backup_turned_off_between_the_switch_read_and_the_policy_read_leaves_no_chunk', () async {
+        final hold = Completer<void>();
+        var reads = 0;
+        final h = watching(
+          saved: () async {
+            // The first read starts the call; the second is the last look before the submit.
+            if (++reads == 2) await hold.future;
+            return policy;
+          },
+        );
+
+        final pending = h.call(request());
+        while (reads < 2) {
+          await Future<void>.delayed(Duration.zero);
+        }
+        await control.setAutomatic(on: false);
+        expect(uploads.chunks, isEmpty, reason: 'nothing to drop yet');
+        hold.complete();
+        final answer = await pending;
+
+        expect((answer as UploadFailed).handoffStop, 'automatic-off');
+        expect(uploads.chunks, isEmpty, reason: 'the chunk did not stay');
+        expect(files(), isEmpty);
+      });
+
+      test('backup_turned_off_at_the_submit_itself_leaves_no_chunk', () async {
+        uploads.beforeSubmit = () => control.setAutomatic(on: false);
+
+        final answer = await watching().call(request());
+
+        expect((answer as UploadFailed).handoffStop, 'automatic-off');
+        expect(uploads.chunks, isEmpty);
+        expect(files(), isEmpty);
+      });
+
+      test('backup_turned_off_while_a_resubmit_goes_leaves_no_chunk', () async {
+        await watching().call(request());
+        await uploads.finish(uploads.chunks.single, const NativeNetwork(-1005));
+        final hold = Completer<void>();
+        var reads = 0;
+        final h = watching(
+          saved: () async {
+            if (++reads == 2) await hold.future;
+            return policy;
+          },
+        );
+
+        final pending = h.call(request());
+        while (reads < 2) {
+          await Future<void>.delayed(Duration.zero);
+        }
+        // Saved, and its stop-and-drop has not listed this chunk (yet, or it listed before the
+        // resubmit started a task): only the handoff's own look after the resubmit can see it.
+        await switchFile.write(on: false);
+        expect(uploads.chunks, hasLength(1));
+        hold.complete();
+        await pending;
+        expect(uploads.resubmits, 1);
+        expect(uploads.chunks, isEmpty);
+      });
+
+      test(
+        'a_rule_turned_to_wifi_only_at_the_submit_drops_the_chunk',
+        () async {
+          policy = const BackupPolicy(cellular: CellularUse.photos);
+          uploads.beforeSubmit = () async => policy = const BackupPolicy();
+
+          final answer = await watching().call(request());
+
+          expect(answer.kind, UploadFailureKind.handedOver);
+          expect(
+            uploads.chunks,
+            isEmpty,
+            reason: 'it was made for mobile data',
+          );
+          expect(files(), isEmpty);
+        },
+      );
+    });
 
     test('a_policy_that_is_gone_hands_nothing_new_over', () async {
       final h = live(saved: () async => null);

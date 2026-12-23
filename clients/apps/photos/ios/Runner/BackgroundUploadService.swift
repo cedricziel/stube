@@ -272,10 +272,26 @@ final class BackgroundUploadService {
     guard let name = UploadSessionName(identifier: identifier), let target = try? uploader(name) else {
       return true
     }
-    guard let seen = target.journal.chunk(id) else { return true }
+    guard let seen = snapshot(target, id) else { return true }
     let running = await target.runningDescriptions()
     await afterTaskListForTests?()
     return dropIfIdle(target, id: id, attempt: seen.attempt, running: running)
+  }
+
+  /// The journal's chunk [id] as it is when no submit or resubmit is half done: taken under
+  /// [chunkLock], which a resubmit holds from recording its attempt to starting its task. A look
+  /// taken without it could see the new attempt before its task exists, and the task list read
+  /// afterwards would not show it.
+  private func snapshot(_ target: BackgroundUploader, _ id: String) -> BackgroundChunk? {
+    chunkLock.lock()
+    defer { chunkLock.unlock() }
+    return target.journal.chunk(id)
+  }
+
+  private func snapshot(_ target: BackgroundUploader) -> [BackgroundChunk] {
+    chunkLock.lock()
+    defer { chunkLock.unlock() }
+    return target.journal.chunks()
   }
 
   /// Drops the chunk [id] if it is still the attempt that was seen and that attempt had no task in
@@ -344,7 +360,7 @@ final class BackgroundUploadService {
       // that sends a chunk the journal no longer knows.
       // The chunks as they are before the task list is read: an attempt started after it is not
       // in the list and is not to be dropped.
-      let seen = target.journal.chunks()
+      let seen = snapshot(target)
       let running = await target.runningDescriptions()
       await afterTaskListForTests?()
       for chunk in seen {
@@ -358,7 +374,7 @@ final class BackgroundUploadService {
   func move(id: String, from identifier: String, to name: UploadSessionName) async -> Bool {
     guard let source = UploadSessionName(identifier: identifier), source.account == name.account,
       source != name, let origin = try? uploader(source), let target = try? uploader(name),
-      let chunk = origin.journal.chunk(id), BackgroundJournal.isPlainFileName(chunk.file)
+      let chunk = snapshot(origin, id), BackgroundJournal.isPlainFileName(chunk.file)
     else { return false }
     let running = await origin.runningDescriptions()
     await afterTaskListForTests?()
