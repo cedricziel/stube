@@ -2482,6 +2482,27 @@ void main() {
         }
       }
 
+      // Lets fake time pass until the server is asked once more than [before] times, and fails when
+      // that takes longer than [within]. A fixed span can end before the answer to the last request
+      // was handled in real time (the next wait is armed only then); a limit below the unreset wait
+      // still tells a restarted wait from one that kept doubling.
+      Future<void> askedAgain(
+        WidgetTester tester,
+        List<int> asked,
+        int before, {
+        required Duration within,
+      }) async {
+        const step = Duration(seconds: 1);
+        for (var left = within; asked.length <= before; left -= step) {
+          if (left <= Duration.zero) {
+            fail(
+              'not asked again within ${within.inSeconds} s: the waits did not start again',
+            );
+          }
+          await passFakeTime(tester, step);
+        }
+      }
+
       testWidgets(
         'a server that answers with an error is asked again after twice the wait, not after the first',
         (tester) async {
@@ -2541,8 +2562,12 @@ void main() {
         expect(afterReturn, greaterThan(3), reason: 'the return asks');
 
         // The first wait again is 10 s; the next one would have been 40 s.
-        await passFakeTime(tester, const Duration(seconds: 14));
-        expect(asked.length, greaterThan(afterReturn));
+        await askedAgain(
+          tester,
+          asked,
+          afterReturn,
+          within: const Duration(seconds: 30),
+        );
       });
 
       testWidgets(
@@ -2569,8 +2594,12 @@ void main() {
           final afterSwitch = asked.length;
           expect(afterSwitch, greaterThan(3), reason: 'the other account asks');
 
-          await passFakeTime(tester, const Duration(seconds: 14));
-          expect(asked.length, greaterThan(afterSwitch));
+          await askedAgain(
+            tester,
+            asked,
+            afterSwitch,
+            within: const Duration(seconds: 30),
+          );
         },
       );
 
