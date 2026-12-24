@@ -637,4 +637,16 @@ class CoreApi {
 
   /// updateMe
   Future<void> updateMe() => _client.patch<void>('/api/v1/me');
+
+  /// updateShare
+  Future<ShareItem> updateShare({
+    required String id,
+    String? ifMatch,
+    required ShareUpdate body,
+  }) => _client.patch<ShareItem>(
+    '/api/v1/shares/${id}',
+    body: body.toJson(),
+    ifMatch: ifMatch,
+    decode: (json) => ShareItem.fromJson(json as Map<String, dynamic>),
+  );
 }

@@ -13,9 +13,9 @@ use std::collections::BTreeMap;
 use axum::Extension;
 use axum::Json;
 use axum::extract::{Path, Query, State};
-use axum::http::{Method, StatusCode};
+use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::IntoResponse;
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, patch, post};
 use serde::{Deserialize, Serialize};
 use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey};
 use stube_sdk::http::{HouseholdPrincipal, Json as Body};
@@ -28,8 +28,8 @@ use stube_sdk::scope::HouseholdTx;
 use stube_sdk::time::OffsetDateTime;
 use stube_sdk::time::format_description::well_known::Rfc3339;
 use stube_sdk::{
-    AccountId, BoxFuture, CoreProblem, FieldError, GlobalId, HouseholdId, ModuleCtx, PageRequest,
-    Principal, PrincipalKind, Problem, RouteMeta, RouteSpec, ScopeLevel, TxScope,
+    AccountId, BoxFuture, CoreProblem, ETag, FieldError, GlobalId, HouseholdId, IfMatch, ModuleCtx,
+    PageRequest, Principal, PrincipalKind, Problem, RouteMeta, RouteSpec, ScopeLevel, TxScope,
 };
 use uuid::Uuid;
 
@@ -37,6 +37,9 @@ use crate::engine::Engine;
 use crate::events;
 use crate::http::Api;
 use crate::write;
+
+mod update;
+pub use update::{Expiry, ShareUpdate, update};
 
 /// The operation share cursors are sealed for (R30).
 const SHARES_OP: &str = "authz.shares";
@@ -114,6 +117,10 @@ pub struct ObjectDto {
 pub struct ShareItem {
     /// The share id, `stube:core:share:<tuple uuid>`.
     pub id: String,
+    /// The version of the share, to send as `If-Match` with a change. A server without it
+    /// has no `PATCH /shares/{id}`.
+    #[schema(required = false)]
+    pub etag: String,
     /// The shared object.
     pub object: ObjectDto,
     /// The subject's global ID.
@@ -245,8 +252,15 @@ pub async fn create(
     )
     .await?;
     let created_by = principal.account_id();
+    let version = update::etag(
+        written.id,
+        &role.relation,
+        subject.as_ref(household).relation.as_deref(),
+        expires_at,
+    );
     let dto = ShareItem {
         id: share_id(written.id),
+        etag: quoted(&version),
         object: ObjectDto::from(summary),
         subject: request.subject.clone(),
         audience: subject.audience(),
@@ -541,6 +555,7 @@ fn share_item(
         let audience = audience(&row);
         Ok(ShareItem {
             id: share_id(row.id),
+            etag: quoted(&row.etag()),
             object: ObjectDto::from(summary.clone()),
             subject: ObjectRef::new(row.subject_type, row.subject_id).to_string(),
             audience,
@@ -795,6 +810,11 @@ fn parse_share_id(raw: &str) -> Option<Uuid> {
     (id.module() == "core" && id.type_name() == "share").then_some(id.uuid())
 }
 
+/// An entity tag as the header and the body carry it, with its quotes.
+fn quoted(etag: &ETag) -> String {
+    format!("\"{}\"", etag.opaque())
+}
+
 /// The share id of a tuple.
 fn share_id(id: Uuid) -> String {
     ObjectRef::new("core/share", id).to_string()
@@ -875,6 +895,22 @@ async fn revoke_route(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// `PATCH /shares/{id}`.
+async fn update_route(
+    State(ctx): State<ModuleCtx>,
+    Extension(api): Extension<crate::http::ApiHandle>,
+    principal: HouseholdPrincipal,
+    Path(id): Path<String>,
+    if_match: IfMatch,
+    headers: HeaderMap,
+    Body(request): Body<ShareUpdate>,
+) -> Result<impl IntoResponse, Problem> {
+    update::require_if_match(&headers)?;
+    let item = update(&ctx, api.get()?, &principal, &id, &if_match, &request).await?;
+    let version = ETag::new(item.etag.trim_matches('"'));
+    Ok((version, Json(item)))
+}
+
 /// The share routes of `/api/v1`.
 #[must_use]
 pub fn routes(handle: &crate::http::ApiHandle) -> Vec<RouteSpec> {
@@ -916,6 +952,7 @@ pub fn routes(handle: &crate::http::ApiHandle) -> Vec<RouteSpec> {
     id.required = Required::True;
     id.description = Some("The share id".to_owned());
     id.schema = Some(Schema::Object(ObjectBuilder::new().schema_type(Type::String).build()).into());
+    let update_op = update::operation(id.clone());
     let revoke_op = OperationBuilder::new()
         .operation_id(Some("revokeShare"))
         .tag("shares")
@@ -943,6 +980,14 @@ pub fn routes(handle: &crate::http::ApiHandle) -> Vec<RouteSpec> {
             list_op,
         )
         .with_meta(RouteMeta::rest(&Method::GET).with_scope(ScopeLevel::Read))
+        .with_components(components.clone()),
+        RouteSpec::new(
+            1,
+            Method::PATCH,
+            "/shares/{id}",
+            patch(update_route).layer(Extension(handle.clone())),
+            update_op,
+        )
         .with_components(components.clone()),
         RouteSpec::new(
             1,
@@ -987,6 +1032,7 @@ fn components() -> Components {
     let mut components = Components::new();
     for (name, schema) in [
         ("ShareRequest", ShareRequest::schema()),
+        ("ShareUpdate", ShareUpdate::schema()),
         ("ShareItem", ShareItem::schema()),
         ("SharesPage", SharesPage::schema()),
         ("ObjectDto", ObjectDto::schema()),
@@ -1098,6 +1144,20 @@ pub(crate) mod tests {
             role: role.to_owned(),
             expires_at: None,
         }
+    }
+
+    /// The `If-Match` header with `etag`.
+    pub(crate) async fn if_match(etag: &str) -> stube_sdk::IfMatch {
+        use axum::extract::FromRequestParts as _;
+
+        let (mut parts, ()) = axum::http::Request::builder()
+            .header("if-match", etag)
+            .body(())
+            .unwrap()
+            .into_parts();
+        stube_sdk::IfMatch::from_request_parts(&mut parts, &())
+            .await
+            .unwrap()
     }
 
     pub(crate) fn account(principal: &Principal) -> String {

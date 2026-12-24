@@ -76,6 +76,44 @@ Sharing an object with a subject that already holds a share role on it SHALL rep
 - **WHEN** Y holds `viewer` on F and X shares F with Y as `editor`
 - **THEN** Y holds only `editor` on F, the share `id` is unchanged, and the audit log shows the `viewer` removal and the `editor` addition
 
+### Requirement: Change a share that exists
+
+`PATCH /api/v1/shares/{id}` SHALL change the `role`, `expires_at` or, for a share with the household, `audience` of that share and SHALL return 200 with it. What the request leaves out SHALL stay as it is; `expires_at` `null` SHALL make the share permanent. The share SHALL keep its id, creation time and creator. A change SHALL need the same permissions as sharing and SHALL never create a share.
+
+#### Scenario: Change the role
+
+- **WHEN** Y holds `viewer` on F until a date, and X changes the share to `editor` with the `etag` X read
+- **THEN** the response is 200, Y holds only `editor` on F until the same date, the share `id` is unchanged and one `dev.stube.core.share.updated` event is written
+
+#### Scenario: The share was removed meanwhile
+
+- **WHEN** X reads the share of F with Y, another device of X removes it, and X changes the share's role
+- **THEN** the response is 404 with problem type `urn:stube:problem:not-found` and Y has no access to F
+
+#### Scenario: Change without the right to share
+
+- **WHEN** account Y, who may view F but not share it, changes the role of a share on F, or X changes it to a role whose permission X does not hold
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden` and the share is unchanged
+
+#### Scenario: Another household's share
+
+- **WHEN** an account of household B changes a share of household A
+- **THEN** the response is 404 with problem type `urn:stube:problem:not-found` and the share is unchanged
+
+#### Scenario: The new audience has a share of its own
+
+- **WHEN** F is shared with the household as `members` and as `everyone`, and X changes the audience of one share to that of the other
+- **THEN** the response is 409 with problem type `urn:stube:problem:conflict` and both shares are unchanged
+
+### Requirement: A change names the version it was read with
+
+Every returned share SHALL carry an `etag` that differs whenever its role, audience or expiry does. A change SHALL carry it in `If-Match`.
+
+#### Scenario: The share was changed meanwhile
+
+- **WHEN** X changes a share with an `etag` read before another change to it, or without `If-Match`
+- **THEN** the response is 412 with problem type `urn:stube:problem:precondition-failed` and the share stays as the other change left it
+
 ### Requirement: Shares may expire
 
 A share request MAY include `expires_at` in the future; the grant SHALL stop at that time. A request without `expires_at` SHALL make the share permanent.
@@ -334,7 +372,7 @@ Creating, changing or deleting a share, creating or revoking a link, and creatin
 
 ### Requirement: Sharing over MCP matches REST
 
-The MCP tools `core_share`, `core_unshare`, `core_list_shares` and `core_revoke_share_link` SHALL call the same service functions as the REST endpoints and return the same results and errors for the same principal.
+The MCP tools `core_share`, `core_update_share`, `core_unshare`, `core_list_shares` and `core_revoke_share_link` SHALL call the same service functions as the REST endpoints and return the same results and errors for the same principal.
 
 #### Scenario: Same shares on both paths
 
@@ -348,7 +386,7 @@ The MCP tools `core_share`, `core_unshare`, `core_list_shares` and `core_revoke_
 
 ### Requirement: Exposing tools require confirmation
 
-`core_share`, `core_unshare` and `core_revoke_share_link` SHALL be annotated destructive, SHALL require an `idempotency_key` and user confirmation, and SHALL NOT place user-controlled text in the confirmation message. Confirmation protects honest clients from model mistakes, not against a malicious client.
+`core_share`, `core_update_share`, `core_unshare` and `core_revoke_share_link` SHALL be annotated destructive, SHALL require an `idempotency_key` and user confirmation, and SHALL NOT place user-controlled text in the confirmation message. Confirmation protects honest clients from model mistakes, not against a malicious client.
 
 #### Scenario: Share awaits confirmation
 
