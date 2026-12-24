@@ -62,12 +62,21 @@ Directory backupStagingDirectory(Directory durable, String deviceId) {
 ///
 /// Android lists through the media-store channel, because its reader needs the volume and
 /// version of an item, which `photo_manager`'s ids do not carry.
-LibrarySource deviceLibrarySource({PhotoKit kit = const PhotoKit()}) {
+///
+/// A run [withoutScreen] reads the permission in a way that needs no activity.
+LibrarySource deviceLibrarySource({
+  PhotoKit kit = const PhotoKit(),
+  bool withoutScreen = false,
+}) {
   const bridge = MethodChannelMediaStoreBridge();
   final photos = PhotoManagerPlatform(kit: kit);
   return PhotoManagerLibrarySource(
     defaultTargetPlatform == TargetPlatform.android
-        ? MediaStorePlatform(bridge, permissionSource: photos)
+        ? MediaStorePlatform(
+            bridge,
+            permissionSource: photos,
+            access: withoutScreen ? bridge.access : null,
+          )
         : photos,
     content: defaultTargetPlatform == TargetPlatform.iOS
         ? PhotoKitContent(kit: kit)

@@ -2,9 +2,13 @@
 // the answer, at the binary messenger, the way photo_manager_platform_test.dart
 // does for the plugin. What MediaStore then returns is a device check.
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:photos/backup/foreground_backup.dart';
+import 'package:photos/backup/library_source.dart';
 import 'package:photos/backup/media_store_bridge.dart';
+import 'package:photos/backup/photo_library_platform.dart';
 
 const _channel = MethodChannel('dev.stube.photos/media_store');
 
@@ -331,4 +335,40 @@ void main() {
     expect(calls.single.method, 'close');
     expect(calls.single.arguments, {'handle': 5});
   });
+
+  test('the_access_is_read_without_a_screen', () async {
+    for (final (reply, access) in [
+      ('all', PlatformPermission.authorized),
+      ('some', PlatformPermission.limited),
+      ('none', PlatformPermission.denied),
+    ]) {
+      answer = (_) async => reply;
+      expect(await bridge.access(), access, reason: reply);
+    }
+    expect(calls.map((c) => c.method), everyElement('access'));
+
+    answer = (_) async => null;
+    await expectLater(bridge.access(), throwsA(isA<MediaStoreBridgeFailure>()));
+  });
+
+  test(
+    'a_run_without_a_screen_never_asks_photo_manager_for_the_access',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      const plugin = MethodChannel('com.fluttercandies/photo_manager');
+      // What it does on a phone when no activity is there.
+      messenger.setMockMethodCallHandler(
+        plugin,
+        (call) => throw PlatformException(code: 'error', message: call.method),
+      );
+      addTearDown(() => messenger.setMockMethodCallHandler(plugin, null));
+      answer = (_) async => 'some';
+
+      expect(
+        await deviceLibrarySource(withoutScreen: true).access(),
+        LibraryAccess.limited,
+      );
+    },
+  );
 }
