@@ -7,7 +7,7 @@ bring edits home without overwriting another person's work.
 
 ### Requirement: Take directions offline
 
-Signed-in Files in a web browser SHALL offer a folder ZIP from Details for an available managed
+Signed-in Files in a browser without a directory picker SHALL offer a folder ZIP from Details for an available managed
 folder. Extraction SHALL preserve readable Markdown bytes and the relative
 names and bytes of authorized attachments.
 

@@ -19,9 +19,10 @@ afterEach(async () => {
   for (const off of cleanup.splice(0)) await off();
   document.body.replaceChildren();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
-async function download(response: Response) {
+async function detailsFor(response: Response) {
   const saved: string[] = [];
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
     this: HTMLAnchorElement,
@@ -43,7 +44,19 @@ async function download(response: Response) {
   const ui = within(el);
   const details = await ui.findByRole("button", { name: "Details" });
   if (details.getAttribute("aria-pressed") !== "true") fireEvent.click(details);
-  fireEvent.click(await ui.findByRole("button", { name: "Download folder" }));
+  await ui.findByRole("button", { name: "Copy link" });
+  return { ui, saved, ctx };
+}
+
+it("leaves_directory_export_to_browsers_with_a_picker", async () => {
+  vi.stubGlobal("showDirectoryPicker", vi.fn());
+  const { ui } = await detailsFor(new Response("PK"));
+  expect(ui.queryByRole("button", { name: "Download ZIP" })).toBeNull();
+});
+
+async function download(response: Response) {
+  const { ui, saved, ctx } = await detailsFor(response);
+  fireEvent.click(await ui.findByRole("button", { name: "Download ZIP" }));
   return { saved, ctx };
 }
 

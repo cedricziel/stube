@@ -10,7 +10,7 @@ saved the edit under another name.
 
 ## What Changes
 
-- Offer Download folder from signed-in Files details. Extract the ZIP and open
+- Offer Download ZIP from signed-in Files details on browsers without a directory picker. Extract the ZIP and open
   the note and map on a phone without contacting Stube.
 - Upload the edited note on reconnect. Show the saved name so the family can
   find both the other person's directions and the returned edit.

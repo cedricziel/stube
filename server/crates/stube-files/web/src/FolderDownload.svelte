@@ -8,7 +8,13 @@
     ctx,
     folder,
     label,
-  }: { ctx: ModuleContext; folder: FileNode; label: string } = $props();
+    action = "Download folder",
+  }: {
+    ctx: ModuleContext;
+    folder: FileNode;
+    label: string;
+    action?: string;
+  } = $props();
   let downloading = $state(false);
 
   async function download(): Promise<void> {
@@ -28,5 +34,5 @@
 </script>
 
 <Button loading={downloading} onclick={() => void download()}>
-  Download folder
+  {action}
 </Button>

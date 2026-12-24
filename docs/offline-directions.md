@@ -1,6 +1,6 @@
 # Take directions offline
 
-Use a phone browser that can download a ZIP, a file manager that extracts it
+Use a phone browser without a directory picker that can download a ZIP, a file manager that extracts it
 and a text editor that can save UTF-8 Markdown. Try this before leaving coverage.
 
 1. In Files, create a small folder called **Trip**. Give the other traveler
@@ -15,7 +15,7 @@ and a text editor that can save UTF-8 Markdown. Try this before leaving coverage
    ```
 
 3. Open **Trip** in Files. With no file selected, open **Details**, check
-   the folder name and choose **Download folder**. The ZIP can include
+   the folder name and choose **Download ZIP**. The ZIP can include
    other readable files in this folder and its subfolders, even hidden files.
 4. Extract the ZIP into a new folder on your own device. Turn on airplane
    mode. Open `directions.md` in your text editor and `map.png` in your
