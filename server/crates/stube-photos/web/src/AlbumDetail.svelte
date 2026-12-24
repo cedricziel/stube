@@ -236,6 +236,7 @@
           id={album.id}
           title={album.title}
           notShown={album.not_shown_to_others}
+          adding={album.audience != null}
           onopen={() => {
             void reread();
           }}

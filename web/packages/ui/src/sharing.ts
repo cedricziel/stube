@@ -207,7 +207,10 @@ export const listMembers = (
 ): Promise<Member[]> =>
   listAll<Member>(api, "/api/v1/household/members", signal);
 
-/** Grants `role` on `object` to `subject`; a household subject names which of its people. */
+/**
+ * Grants `role` on `object` to `subject`; a household subject names which of its people. A subject
+ * that has a share already keeps it, with this role and this expiry: none makes it permanent.
+ */
 export async function share(
   api: ApiAccess,
   object: string,
@@ -215,13 +218,18 @@ export async function share(
   role: string,
   signal: AbortSignal,
   audience?: "members" | "everyone",
+  expiresAt?: string | null,
 ): Promise<void> {
   await post(
     api,
     "/api/v1/shares",
-    audience === undefined
-      ? { object, subject, role }
-      : { object, subject, role, audience },
+    {
+      object,
+      subject,
+      role,
+      ...(audience ? { audience } : {}),
+      ...(expiresAt ? { expires_at: expiresAt } : {}),
+    },
     signal,
   );
 }

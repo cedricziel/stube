@@ -212,6 +212,14 @@ export const countLabel = (count: number): string =>
 export const ownCaption = (album: AlbumSummary): string =>
   album.shared ? `${countLabel(album.count)} · Shared` : countLabel(album.count);
 
+/** Who can view an album, as it tells a person who may add photos to it. */
+export interface AlbumAudience {
+  /** Everyone in the household can, guests aside, people who join later included. */
+  readonly everyone: boolean;
+  /** The account ids of the people who can, when it is not everyone. */
+  readonly accounts: readonly string[];
+}
+
 /** One album as `GET /albums/{id}` answers it. It carries no count: the list's is the only one. */
 export interface AlbumDetail {
   /** The global album id, `stube:photos:album:<uuid>`. */
@@ -228,6 +236,8 @@ export interface AlbumDetail {
   readonly owner?: string | null;
   /** For the owner of a shared album: how many of its photos others do not see. */
   readonly not_shown_to_others?: number | null;
+  /** For a person who may add photos; a server that does not let anyone but the owner add has none. */
+  readonly audience?: AlbumAudience | null;
   readonly updated_at: string;
 }
 
@@ -719,5 +729,10 @@ export function notShownLabel(count: number | null | undefined): string | null {
   return `${n} photos are not shown to others. ${NOT_SHOWN_WHY}`;
 }
 
-/** The roles an album is shared as: looking only. */
-export const ALBUM_ROLES_SHARED: Readonly<Record<string, string>> = { viewer: "Can view" };
+/** The roles an album is shared as where the server offers no other: looking only. */
+export const LOOKING: Readonly<Record<string, string>> = { viewer: "Can view" };
+/** The roles of an album people may be let add to; each gives more than the one before it. */
+export const LOOKING_AND_ADDING: Readonly<Record<string, string>> = {
+  ...LOOKING,
+  contributor: "Can view and add",
+};
