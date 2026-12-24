@@ -33,6 +33,7 @@ class OwnerAlbumsSection extends StatefulWidget {
     this.onReauthenticate,
     this.addAssetIds,
     this.addsVideo = false,
+    this.pickerBack,
     this.openAlbumId,
     this.findRequests,
     this.copies,
@@ -70,6 +71,9 @@ class OwnerAlbumsSection extends StatefulWidget {
 
   /// Whether a video is among [addAssetIds].
   final bool addsVideo;
+
+  /// Lets the host of the picker close the name editor before the picker.
+  final AlbumInnerBack? pickerBack;
 
   /// The album a link names. It opens first, with the list behind its Back button.
   final String? openAlbumId;
@@ -191,6 +195,13 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     widget.onBack?.call();
   }
 
+  /// The picker's step back: out of the name editor, which waits while it saves.
+  bool _closePickerEditor() {
+    if (!mounted || widget.addAssetIds == null || !_creating) return false;
+    _leaveEditor();
+    return true;
+  }
+
   void _leaveEditor() {
     if (_confirmDelete) return _keepAlbum();
     if (_canCloseEditor) _closeEditor();
@@ -241,6 +252,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
   @override
   void initState() {
     super.initState();
+    widget.pickerBack?.step = _closePickerEditor;
     widget.findRequests?.addListener(_findAlbum);
     WidgetsBinding.instance.addObserver(this);
   }

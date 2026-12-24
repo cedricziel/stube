@@ -22,6 +22,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'album_removal_question.dart';
 
+import 'owner_album_contents_view.dart' show AlbumInnerBack;
 import 'owner_albums_section.dart';
 import 'photo_capture_time.dart';
 import 'photo_zoom_pivot.dart';
@@ -1368,10 +1369,15 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     ),
   );
 
+  final _pickerBack = AlbumInnerBack();
+
   Widget _albumPicker() {
     final generation = _generation;
     bool current() => _choosingAlbum && _isCurrent(generation);
-    void back() => setState(() => _choosingAlbum = false);
+    void back() {
+      if (!_pickerBack.close()) setState(() => _choosingAlbum = false);
+    }
+
     final client = widget.createClient(
       session: widget.session,
       isCurrent: current,
@@ -1381,6 +1387,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       back,
       OwnerAlbumsSection(
         addAssetIds: [widget.item.id],
+        pickerBack: _pickerBack,
         session: widget.session,
         httpClient: client.httpClient,
         isSessionActive: (session) =>

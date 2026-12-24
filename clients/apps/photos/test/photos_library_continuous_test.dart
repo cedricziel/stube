@@ -194,6 +194,52 @@ void main() {
     expect(picker.addsVideo, isTrue);
   });
 
+  for (final from in ['selection', 'photo']) {
+    testWidgets('back_leaves_only_the_new_album_editor_from_a_$from', (
+      tester,
+    ) async {
+      final rig = await open(tester, months: {'2026-07': 3});
+      if (from == 'selection') {
+        await tester.tap(find.text('Select').first);
+        await rig.settle();
+        await tester.tap(find.byKey(rig.tile('2026-07', 0)));
+        await rig.settle();
+        await tester.tap(find.text('Add to album'));
+      } else {
+        await tester.tap(find.byKey(rig.tile('2026-07', 0)));
+        await rig.settle();
+        await tester.tap(find.byTooltip('Add to album'));
+      }
+      await rig.settle();
+      final picker = find.byType(OwnerAlbumsSection);
+      Future<void> back() async {
+        await tester.binding.handlePopRoute();
+        await rig.settle();
+      }
+
+      for (final leave in ['system', 'button']) {
+        await tester.tap(find.text('New album'));
+        await rig.settle();
+        await tester.enterText(find.byType(TextField).first, 'Hillside');
+        if (leave == 'system') {
+          await back();
+        } else {
+          await tester.tap(
+            from == 'selection'
+                ? find.widgetWithText(TextButton, 'Back').first
+                : find.byTooltip('Back').first,
+          );
+          await rig.settle();
+        }
+        expect(picker, findsOneWidget, reason: leave);
+        expect(find.text('No albums yet'), findsOneWidget, reason: leave);
+      }
+
+      await back();
+      expect(picker, findsNothing);
+    });
+  }
+
   testWidgets('selected_months_stay_loaded', (tester) async {
     final rig = await open(
       tester,
@@ -666,6 +712,9 @@ class _Rig {
             {'count': value, 'etag': '$key-$value', 'key': key},
         ],
       });
+    }
+    if (path.endsWith('/albums')) {
+      return _json({'items': <Object>[], 'next_cursor': null});
     }
     final month = path.split('/').last;
     await monthHeld[month]?.future;
