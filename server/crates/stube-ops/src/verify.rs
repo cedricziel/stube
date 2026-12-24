@@ -170,8 +170,27 @@ pub(super) async fn load(
     invariants::check_schema(&db)
         .await
         .map_err(|_| Error::Integrity)?;
+    // Only the offline owner reads restored data. The exclusive locks and
+    // FORCE changes disappear together on rollback, including on errors.
+    let mut inventory = db.pool().begin().await?;
+    let forced: Vec<String> = sqlx::query_scalar(
+        "SELECT format('%I.%I', nspname, relname) FROM pg_class
+         JOIN pg_namespace ON pg_namespace.oid = relnamespace
+         WHERE relforcerowsecurity AND (nspname='core' OR starts_with(nspname,'m_'))",
+    )
+    .fetch_all(&mut *inventory)
+    .await?;
+    for table in forced {
+        inventory
+            .execute(AssertSqlSafe(format!(
+                "ALTER TABLE ONLY {table} NO FORCE ROW LEVEL SECURITY"
+            )))
+            .await?;
+    }
+    let rows = counts(&mut inventory).await?;
+    inventory.rollback().await?;
     db.pool().close().await;
-    if counts(admin).await? != manifest.rows {
+    if rows != manifest.rows {
         return Err(Error::Integrity);
     }
     Ok(())
@@ -190,16 +209,44 @@ pub(super) async fn verify(path: &str, deep: bool) -> Result<PathBuf> {
         let (mut app, mut admin) = credentials()?;
         let mut conn = PgConnection::connect(admin.as_str()).await?;
         let db = format!("stube_drill_{}", Uuid::now_v7().simple());
+        app.set_username(&db).map_err(|()| Error::Config)?;
         app.set_path(&db);
         admin.set_path(&db);
         conn.execute(AssertSqlSafe(format!("CREATE DATABASE {db}")))
             .await?;
+        let mut created = false;
         let result = async {
-            conn.execute(AssertSqlSafe(format!("REVOKE TEMP ON DATABASE {db} FROM PUBLIC; GRANT CONNECT, CREATE ON DATABASE {db} TO stube"))).await?;
+            // Generate the short-lived password inside PostgreSQL so it
+            // never appears in a client SQL statement or process arguments.
+            conn.execute(AssertSqlSafe(format!(
+                "DO $$ DECLARE pw text := gen_random_uuid()::text;
+                 BEGIN
+                   EXECUTE format('CREATE ROLE {db} LOGIN PASSWORD %L', pw);
+                   PERFORM set_config('stube.drill_password', pw, false);
+                 END $$"
+            )))
+            .await?;
+            created = true;
+            let password: String =
+                sqlx::query_scalar("SELECT current_setting('stube.drill_password')")
+                    .fetch_one(&mut conn)
+                    .await?;
+            app.set_password(Some(&password))
+                .map_err(|()| Error::Config)?;
+            conn.execute(AssertSqlSafe(format!(
+                "REVOKE ALL ON DATABASE {db} FROM PUBLIC;
+                 GRANT CONNECT, CREATE ON DATABASE {db} TO {db}"
+            )))
+            .await?;
             scratch(set, &m, &app, &admin).await
-        }.await;
+        }
+        .await;
         conn.execute(AssertSqlSafe(format!("DROP DATABASE {db} WITH (FORCE)")))
             .await?;
+        if created {
+            conn.execute(AssertSqlSafe(format!("DROP ROLE {db}")))
+                .await?;
+        }
         result?;
     }
     Ok(set.to_owned())
