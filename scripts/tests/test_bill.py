@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from scripts import bill
 
@@ -63,8 +63,12 @@ class HomeTest(unittest.TestCase):
                 self.home.save(self.scan)
             self.assertEqual(self.http.request.call_count, 1)
         self.http.reset_mock()
-        self.http.getresponse.side_effect = [self.response, self.response]
         self.response.status = 201
+        self.http.getresponse.side_effect = [Mock(status=201, read=lambda _: b""), Mock(status=412)]
+        with self.assertRaisesRegex(bill.Stop, "412"):
+            self.home.save(self.scan)
+        self.http.reset_mock()
+        self.http.getresponse.side_effect = None
         self.http.request.side_effect = [None, TimeoutError()]
         with self.assertRaisesRegex(bill.Stop, "Bill-"):
             self.home.save(self.scan)
@@ -74,3 +78,28 @@ class HomeTest(unittest.TestCase):
         for url in ("http://stube", "https://user@other", "https://host/share", "https://"):
             with self.assertRaises(bill.Stop):
                 bill.Home(url, "member", "secret")
+
+    def test_find_in_own_home(self):
+        folder = "Bill-" + "0" * 32
+        listing = f"""<multistatus xmlns="DAV:">
+            <response><href>/dav/files/home/{folder}/</href></response>
+            <response><href>https://elsewhere/{folder}/</href></response>
+            <response><href>/dav/files/spaces/other/{folder}/</href></response>
+            <response><href>/dav/files/home/Personal/</href></response>
+        </multistatus>"""
+        self.http.getresponse.side_effect = [
+            Mock(status=207, read=lambda _: listing.encode()),
+            Mock(status=200, read=lambda _: b"Supplier: Water\n\nMeter service\ncharge"),
+            Mock(status=207, read=lambda _: b'<multistatus xmlns="DAV:"/>'),
+        ]
+        self.assertEqual(list(self.home.find("meter SERVICE charge")), [(folder, "Water")])
+        self.assertEqual(list(self.home.find("meter SERVICE charge")), [])
+        listing, transcript, other = self.http.request.call_args_list
+        self.assertEqual(listing.args[:2], ("PROPFIND", "/dav/files/home/"))
+        self.assertEqual(transcript.args[:2], ("GET", f"/dav/files/home/{folder}/bill.txt"))
+        self.assertEqual(other.args, listing.args)
+
+    def test_denied_listing_cannot_return_cached_results(self):
+        self.response.status = 403
+        with self.assertRaisesRegex(bill.Stop, "403"):
+            list(self.home.find("meter"))

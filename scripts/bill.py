@@ -4,6 +4,8 @@ import argparse
 from base64 import b64encode
 from getpass import GetPassWarning, getpass
 import warnings
+import re
+import xml.etree.ElementTree as ET
 from http.client import HTTPException, HTTPSConnection
 from secrets import token_hex
 from urllib.parse import urlsplit
@@ -120,6 +122,31 @@ class Home:
         return folder
 
 
+    def find(self, phrase: str):
+        query = " ".join(phrase.casefold().split())
+        if not query:
+            raise Stop("Enter a phrase from the bill.")
+        _, listing = self.request("PROPFIND", "", {207}, headers={"Depth": "1"},
+                                  limit=4 * 1024 * 1024)
+        try:
+            root = ET.fromstring(listing)
+        except ET.ParseError as error:
+            raise Stop("Cannot read the Home listing.") from error
+        for href in root.findall("{DAV:}response/{DAV:}href"):
+            match = re.fullmatch(r"/dav/files/home/(Bill-[a-f0-9]{32})/", href.text or "")
+            if not match:
+                continue
+            folder = match[1]
+            status, data = self.request("GET", folder + "/bill.txt", {200, 404},
+                                        limit=MAX_TEXT)
+            if status == 404:
+                continue
+            text = data.decode("utf-8", errors="replace")
+            supplier, _, body = text.partition("\n")
+            if supplier.startswith("Supplier: ") and query in " ".join(body.casefold().split()):
+                yield folder, printable(supplier.removeprefix("Supplier: "))
+
+
 def connect(origin):
     username = input("Stube username: ").strip()
     with warnings.catch_warnings():
@@ -134,10 +161,20 @@ def connect(origin):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("origin", help="Stube HTTPS origin")
-    parser.add_argument("image", type=Path)
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument("--scan", type=Path, help="review and file a JPEG or PNG")
+    action.add_argument("--find", action="store_true", help="find a printed phrase")
     args = parser.parse_args()
+    if args.find:
+        phrase = input("Printed phrase: ")
+        matches = list(connect(args.origin).find(phrase))
+        for folder, supplier in matches:
+            print(f"{supplier} — Home/{folder}")
+        if not matches:
+            print("No matching bills in Home.")
+        return
     try:
-        with args.image.open("rb") as source:
+        with args.scan.open("rb") as source:
             image = source.read(MAX_IMAGE + 1)
     except OSError as error:
         raise Stop("Cannot read the image.") from error
