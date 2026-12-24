@@ -417,7 +417,7 @@ pub async fn create_in(
         .parent
         .as_deref()
         .ok_or_else(|| Problem::validation([stube_sdk::FieldError::new("/parent", "required")]))
-        .and_then(crate::nodes::node_id)?;
+        .and_then(|raw| crate::nodes::creation_parent(raw, request.private_home_only))?;
     let name = Name::parse(
         request.name.as_deref().ok_or_else(|| {
             Problem::validation([stube_sdk::FieldError::new("/name", "required")])

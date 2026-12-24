@@ -88,6 +88,17 @@ pub(crate) async fn item_in(
     Ok(item.with_parent(path.parent().map(|p| global_id(p.kind, p.id))))
 }
 
+pub(crate) fn creation_parent(raw: &str, private: bool) -> Result<Uuid, Problem> {
+    let id = node_id(raw)?;
+    if private && raw != global_id(Kind::Folder, id) {
+        return Err(Problem::validation([FieldError::new(
+            "/parent",
+            "expected a Files folder ID",
+        )]));
+    }
+    Ok(id)
+}
+
 /// Record a guarded creation on the same connection as its node and reference.
 pub(crate) async fn save_creation(
     tx: &mut HouseholdTx,
