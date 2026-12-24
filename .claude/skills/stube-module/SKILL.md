@@ -88,3 +88,11 @@ The server must repeat the check in the create transaction. An empty
 `Authz::write` batch takes the household revision lock before reading the
 Home root and expanding `view` subjects. Keep the lock through commit.
 A successful preflight alone cannot protect a write racing a share.
+
+### Retrying MCP writes
+
+The host publishes and strips `idempotency_key` for mutating tools.
+Leave it out of module input schemas. A destructive tool requires it.
+The host checks the approved tool and scopes before replay, prefers
+`_meta["dev.stube/idempotencyKey"]`, and seals stored results using the
+gateway store. Mark a transient refusal with `Problem::not_replayable()`.

@@ -26,7 +26,7 @@ use stube_sdk::{CoreProblem, Principal, Problem};
 use crate::audit::{Audit, Entry};
 use crate::catalog::{Catalog, Enablement, TTL_MS, View};
 use crate::config::McpConfig;
-use crate::pipeline::{CallCtx, Dispatch, Pipeline, settle};
+use crate::pipeline::{CallCtx, Dispatch, Pipeline};
 
 /// The server's `name` in `initialize`, which `Mcp-Name` must echo.
 pub const SERVER_NAME: &str = "stube";
@@ -169,8 +169,16 @@ impl ServerHandler for StubeMcp {
         );
         let arguments_hmac = self.audit.arguments_hmac(&args);
         let started = Instant::now();
-        let call = self.pipeline.call(&request.name, &view, &ctx, args);
-        let (result, verdict) = settle(call).await;
+        let (result, verdict) = crate::replay::Call {
+            pipeline: &self.pipeline,
+            name: &request.name,
+            view: &view,
+            ctx: &ctx,
+            audit: &self.audit,
+            request: &context,
+        }
+        .run(args)
+        .await;
         if let Some(verdict) = verdict {
             let verdict = verdict.or_cancelled(context.ct.is_cancelled());
             self.audit
@@ -230,7 +238,19 @@ fn request_parts(
 
 /// One catalog entry as MCP describes it, with all four hints (design D3).
 fn tool(name: &str, spec: &stube_sdk::mcp::ToolSpec) -> Tool {
-    let input_schema = spec.input_schema.as_object().cloned().unwrap_or_default();
+    let mut schema = spec.input_schema.clone();
+    if !spec.annotations.read_only {
+        schema["properties"]["idempotency_key"] =
+            serde_json::json!({"type":"string","minLength":1,"maxLength":255});
+        if spec.annotations.destructive {
+            if let Some(required) = schema["required"].as_array_mut() {
+                required.push(serde_json::json!("idempotency_key"));
+            } else {
+                schema["required"] = serde_json::json!(["idempotency_key"]);
+            }
+        }
+    }
+    let input_schema = schema.as_object().cloned().unwrap_or_default();
     let mut tool = Tool::new(name.to_owned(), spec.description.clone(), input_schema)
         .with_title(spec.title.clone())
         .with_annotations(ToolAnnotations::from_raw(

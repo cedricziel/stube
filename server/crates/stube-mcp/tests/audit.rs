@@ -121,6 +121,7 @@ impl Harness {
                 stube_db::core_migrations(),
                 stube_identity::migrations(),
                 stube_mcp::migrations(),
+                stube_gateway::migrations(),
             ],
         )
         .await
@@ -142,10 +143,21 @@ impl Harness {
             .annotations(ToolAnnotations::new(true, false, true, false))
             .build()
             .unwrap();
+        let write = ToolSpec::builder("create", "Create", "Creates an item")
+            .input_schema(json!({"type":"object", "properties":{"name":{"type":"string"}}, "additionalProperties":false}))
+            .output_schema(json!({"type":"object"}))
+            .annotations(ToolAnnotations::new(false, false, false, false))
+            .build().unwrap();
+        let store: Arc<dyn stube_sdk::Idempotency> = Arc::new(
+            stube_gateway::PgIdempotency::new(test_db.db().clone(), Arc::new(sealer)).unwrap(),
+        );
         let app = endpoint::router(
             config,
             ORIGIN,
-            Arc::new(Catalog::new([("demo_get".to_owned(), tool)])),
+            Arc::new(Catalog::new([
+                ("demo_get".to_owned(), tool),
+                ("demo_create".to_owned(), write),
+            ])),
             Arc::new(Enablement::new(Arc::new(DemoOn))),
             Arc::new(Answer {
                 db: test_db.db().clone(),
@@ -154,7 +166,8 @@ impl Harness {
                 dispatched: Arc::clone(&dispatched),
             }),
             Arc::clone(&audit),
-        );
+        )
+        .layer(axum::Extension(store));
         Self {
             audit,
             dispatched,
@@ -186,21 +199,38 @@ impl Harness {
 
     /// Calls `demo_get` as `principal`, which the bearer layer would have verified.
     async fn call_as(&self, arguments: &str, principal: Principal) -> (StatusCode, Value) {
+        self.tool_as("demo_get", arguments, principal, None).await
+    }
+
+    async fn tool_as(
+        &self,
+        tool: &str,
+        arguments: &str,
+        principal: Principal,
+        retry: Option<&str>,
+    ) -> (StatusCode, Value) {
         let body = format!(
-            r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"demo_get","arguments":{arguments},"_meta":{{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{{}}}}}}}}"#
+            r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"{tool}","arguments":{arguments},"_meta":{{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{{}}}}}}}}"#
         );
+        let body = if let Some(key) = retry {
+            let mut value: Value = serde_json::from_str(&body).unwrap();
+            value["params"]["_meta"]["dev.stube/idempotencyKey"] = json!(key);
+            value.to_string()
+        } else {
+            body
+        };
         let mut request = Request::post("/mcp")
             .header(header::HOST, "127.0.0.1:8080")
             .header(header::CONTENT_TYPE, "application/json")
             .header(header::ACCEPT, "application/json, text/event-stream")
             .header("mcp-protocol-version", "2026-07-28")
             .header("mcp-method", "tools/call")
-            .header("mcp-name", "demo_get")
+            .header("mcp-name", tool)
             .body(Body::from(body))
             .unwrap();
         request.extensions_mut().insert(principal);
         request.extensions_mut().insert(Approved(Arc::new(Approval {
-            tool_snapshot: vec!["demo_get".to_owned()],
+            tool_snapshot: vec![tool.to_owned()],
             scopes: vec!["demo:read".to_owned()],
             unattended_writes: false,
             version: 1,
@@ -417,5 +447,93 @@ async fn call_without_client_identity_does_not_dispatch() {
             .await
             .is_empty(),
         "a call that never ran was audited"
+    );
+}
+
+#[tokio::test]
+async fn keyed_tool_replays_once() {
+    let harness = Harness::new(Ok(json!({"id":"private"})), false).await;
+    let principal = Principal::mint(
+        PrincipalKind::Agent,
+        Jti::new("t"),
+        Scopes::from_iter(["demo:write"]),
+    )
+    .with_household_id(harness.household)
+    .with_account_id(harness.account)
+    .with_client_id(ClientId::new("agent"));
+    let request = |args| harness.tool_as("demo_create", args, principal.clone(), None);
+    let first = request(r#"{"name":"Box","idempotency_key":"trial"}"#)
+        .await
+        .1;
+    assert_eq!(
+        first["result"]["structuredContent"]["id"], "private",
+        "{first}"
+    );
+    assert_eq!(
+        request(r#"{"idempotency_key":"trial","name":"Box"}"#)
+            .await
+            .1,
+        first
+    );
+    let retry = harness
+        .tool_as(
+            "demo_create",
+            r#"{"idempotency_key":"ignored","name":"Box"}"#,
+            principal.clone(),
+            Some("trial"),
+        )
+        .await
+        .1;
+    assert_eq!(retry, first);
+    let mismatch = request(r#"{"name":"Other","idempotency_key":"trial"}"#)
+        .await
+        .1;
+    assert_eq!(
+        mismatch["result"]["_meta"]["dev.stube/problem"]["status"], 422,
+        "{mismatch}"
+    );
+    assert_eq!(harness.dispatched.load(Ordering::SeqCst), 1);
+    let rows = harness
+        .rows("SELECT sealed FROM core.idempotency_keys")
+        .await;
+    assert!(rows[0].get::<bool, _>("sealed"));
+}
+
+#[tokio::test]
+async fn non_replayable_refusal_releases_the_key() {
+    let harness = Harness::new(
+        Err(Problem::core(CoreProblem::Conflict).not_replayable()),
+        false,
+    )
+    .await;
+    let principal = Principal::mint(
+        PrincipalKind::Agent,
+        Jti::new("t"),
+        Scopes::from_iter(["demo:write"]),
+    )
+    .with_household_id(harness.household)
+    .with_account_id(harness.account)
+    .with_client_id(ClientId::new("agent"));
+    for _ in 0..2 {
+        let reply = harness
+            .tool_as(
+                "demo_create",
+                r#"{"name":"Box"}"#,
+                principal.clone(),
+                Some("same"),
+            )
+            .await
+            .1;
+        assert_eq!(
+            reply["result"]["_meta"]["dev.stube/problem"]["status"], 409,
+            "{reply}"
+        );
+    }
+    assert_eq!(harness.dispatched.load(Ordering::SeqCst), 2);
+    assert!(
+        harness
+            .rows("SELECT sealed FROM core.idempotency_keys")
+            .await
+            .is_empty()
     );
 }
