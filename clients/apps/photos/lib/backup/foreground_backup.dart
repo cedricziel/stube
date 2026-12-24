@@ -149,6 +149,8 @@ final class ForegroundBackup {
     required this.policy,
     this.savedPolicy,
     this.since = _allTime,
+    this.albums = _allPhotos,
+    this.savedChoiceHolds,
     required this.isCurrent,
     required this.sessionEnded,
     required this.onAuthenticationFailure,
@@ -214,7 +216,15 @@ final class ForegroundBackup {
   /// [policy]. What is dated before it is not scanned, staged or sent.
   final DateTime? Function() since;
 
+  /// The ids of the albums to back up, or `null` for all photos; read once per run.
+  final Set<String>? Function() albums;
+
+  /// Whether what is saved still asks for the albums a run started with; a run asks before it
+  /// starts anything new. Null where nothing can change them.
+  final Future<bool> Function(Set<String>? albums)? savedChoiceHolds;
+
   static DateTime? _allTime() => null;
+  static Set<String>? _allPhotos() => null;
 
   /// Whether [session] is still the active one.
   final bool Function() isCurrent;
@@ -328,30 +338,36 @@ final class ForegroundBackup {
       backupScopeFor(session.record.server, session.record.accountId),
     );
     NativeChunkHandoff? handoff;
+    final automatic = AutomaticBackupSwitch(
+      durable,
+      backupScopeFor(session.record.server, session.record.accountId),
+    );
+    Future<bool> wanted(String itemKey) =>
+        _stillUploading(ledger, deviceId, itemKey);
+    final reconcile = native == null
+        ? null
+        : NativeReconcile(uploads: native, accountKey: accountKey);
     var chunkBytes = defaultUploadChunkBytes;
-    if (native != null && origin == RunOrigin.scheduled) {
-      final automatic = AutomaticBackupSwitch(
-        durable,
-        backupScopeFor(session.record.server, session.record.accountId),
-      );
-      Future<bool> wanted(String itemKey) =>
-          _stillUploading(ledger, deviceId, itemKey);
-      final reconcile = NativeReconcile(
-        uploads: native,
-        accountKey: accountKey,
-      );
+    if (origin == RunOrigin.scheduled) {
+      // Nothing runs by itself that the person did not turn on, whoever sends the bytes.
       if (!await automatic.isOn()) {
         // Off: everything the system holds stops and goes, and this run hands nothing over.
-        await reconcile.run(automatic: false, policy: policy(), wanted: wanted);
+        await reconcile?.run(
+          automatic: false,
+          policy: policy(),
+          wanted: wanted,
+        );
         return const RunNotStarted();
       }
+    }
+    if (native != null && origin == RunOrigin.scheduled) {
       final now = await conditions();
       requireActive();
       chunkBytes = nativeChunkBytesFor(now);
       // What the system holds is brought in line with the person's choices before it gets more.
       // What could not be (a task that does not stop, a move that failed) is left as it is and gets
       // nothing new in this run; with no readable journal the run hands nothing over at all.
-      final reconciled = await reconcile.run(
+      final reconciled = await reconcile!.run(
         automatic: true,
         policy: policy(),
         wanted: wanted,
@@ -369,6 +385,8 @@ final class ForegroundBackup {
         held: reconciled.held,
       );
     }
+    final picked = albums();
+    final holds = savedChoiceHolds;
     return ForegroundRun(
       ledger: ledger,
       deviceId: deviceId,
@@ -419,6 +437,8 @@ final class ForegroundBackup {
             ),
       policy: policy(),
       since: since(),
+      albums: picked,
+      stillChosen: holds == null ? () async => true : () => holds(picked),
       conditions: conditions,
       lockFile: backupLockFile(durable),
       freeBytes: freeBytesOf(

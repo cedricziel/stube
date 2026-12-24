@@ -2301,7 +2301,15 @@ void main() {
       expect(find.text('Library for Bea'), findsOneWidget);
       expect(find.text('Home album 21'), findsNothing);
       expect(
-        tester.state<ScrollableState>(find.byType(Scrollable)).position.pixels,
+        tester
+            .state<ScrollableState>(
+              find.descendant(
+                of: find.byKey(const ValueKey('photos-library-scroll')),
+                matching: find.byType(Scrollable),
+              ),
+            )
+            .position
+            .pixels,
         0,
       );
       await _selectDestination(tester, 'Albums');

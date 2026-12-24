@@ -83,10 +83,12 @@ void main() {
   Future<void> prep({
     BackupPolicy policy = const BackupPolicy(),
     DateTime? since,
+    Set<String>? albums,
     bool keepConfirmed = false,
   }) async {
     await t.runAsync(
-      () => f.prepareContinue(anna, policy: policy, since: since),
+      () =>
+          f.prepareContinue(anna, policy: policy, since: since, albums: albums),
     );
     if (!keepConfirmed) f.rewrite((json) => json.remove('access'));
   }
@@ -261,6 +263,38 @@ void main() {
       await settle();
 
       expect(fake.prepares.single.choice.automatic, isFalse);
+    });
+
+    for (final asked in <bool>[false, true]) {
+      testWidgets('the picked albums of a saved setup are kept when confirmed '
+          '(${asked ? 'automatic choice asked' : 'automatic choice saved'})', (
+        tester,
+      ) async {
+        t = tester;
+        fake.automaticPhone = 'iPhone';
+        if (!asked) savedAutomatic = true;
+        await prep(albums: {'album-1', 'album-2'});
+        await open(tester);
+        await confirmSaved(LibraryAccess.full);
+
+        await tester.tap(_start);
+        await settle();
+
+        expect(fake.prepares.single.choice.albums, {'album-1', 'album-2'});
+      });
+    }
+
+    testWidgets('a saved setup of all photos stays all photos', (tester) async {
+      t = tester;
+      fake.automaticPhone = 'iPhone';
+      await prep();
+      await open(tester);
+      await confirmSaved(LibraryAccess.full);
+
+      await tester.tap(_start);
+      await settle();
+
+      expect(fake.prepares.single.choice.albums, isNull);
     });
 
     testWidgets('where the choice is not offered, it is neither asked nor '
