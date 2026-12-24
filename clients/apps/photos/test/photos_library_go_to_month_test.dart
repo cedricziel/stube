@@ -33,6 +33,25 @@ void main() {
     return rig;
   }
 
+  testWidgets('the_button_is_only_on_the_library_tab', (tester) async {
+    await open(tester, {
+      '2026-07': 3,
+      '2026-06': 0,
+      '2025-03': 3,
+      '2019-11': 3,
+    });
+
+    expect(find.byTooltip('Go to month'), findsOneWidget);
+
+    await tester.tap(find.text('Albums'));
+    await tester.pump();
+    expect(find.byTooltip('Go to month'), findsNothing);
+
+    await tester.tap(find.text('Library').last);
+    await tester.pump();
+    expect(find.byTooltip('Go to month'), findsOneWidget);
+  });
+
   testWidgets('offers_only_months_with_photos', (tester) async {
     final rig = await open(tester, {
       '2026-07': 3,
