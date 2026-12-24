@@ -311,8 +311,8 @@ The system SHALL find stored objects that have no blob row and staging files tha
 
 #### Scenario: Orphaned object
 
-- **WHEN** an object without a row is older than the grace and `gc_delete` is set
-- **THEN** it is removed
+- **WHEN** an object without a row is older than the grace, `gc_delete` is set and a whole pass has counted few orphans
+- **THEN** the next pass removes it
 
 #### Scenario: Unknown household
 
@@ -323,6 +323,15 @@ The system SHALL find stored objects that have no blob row and staging files tha
 
 - **WHEN** a directory in the store or staging is a link to a directory elsewhere
 - **THEN** nothing behind the link is read or removed
+
+### Requirement: Orphan removal waits for a count
+
+Removing orphans SHALL require that a whole pass has finished since the server started, and that neither it nor the current pass saw more than 100 objects without a row, of any age.
+
+#### Scenario: Restored database
+
+- **WHEN** the database is restored to before 101 uploads and `gc_delete` is set
+- **THEN** none of their objects is removed, after several passes or a restart
 
 ### Requirement: Periodic integrity scrubbing
 

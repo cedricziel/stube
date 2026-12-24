@@ -2,6 +2,9 @@
 //! and staging files that have no upload, both older than `blobs.gc_grace`.
 //!
 //! Unless `blobs.gc_delete` is set it only counts, logs and exposes what it would free.
+//! Even then the first whole pass after a start only counts, and nothing is removed
+//! while more than [`MOST_ORPHANS`] objects have no row: crashes leave few, a restored or
+//! copied database many.
 //! It looks only under the store's `v1` and the staging directory, and never follows a
 //! link. A file it cannot place in a household this database knows is kept: that also
 //! covers a database that is empty or belongs to another store.
@@ -33,6 +36,11 @@ pub const ORPHANS_JOB: &str = "core.blobs.gc-orphans";
 /// The most files one run removes; the rest follow in the next one.
 const PER_RUN: i64 = 500;
 
+/// The most objects without a row, of any age, that are still taken for crash leftovers.
+/// The young ones count too, or the uploads a restored database has lost would age past
+/// the grace a few at a time.
+const MOST_ORPHANS: i64 = 100;
+
 /// How many listed objects are looked up at once.
 const BATCH: usize = 500;
 
@@ -62,10 +70,16 @@ pub(crate) struct State {
     found: Gauge<i64, AtomicI64>,
     found_bytes: Gauge<i64, AtomicI64>,
     unrecognized: Gauge<i64, AtomicI64>,
+    unaccounted: Gauge<i64, AtomicI64>,
+    blocked: Gauge<i64, AtomicI64>,
 }
 
 #[derive(Debug, Default)]
 struct Pass {
+    /// The objects without a row the last whole pass saw; `None` until one has finished.
+    last_unaccounted: Option<i64>,
+    /// The objects without a row, young ones included.
+    unaccounted: i64,
     /// The last object key handled; `None` between passes.
     after: Option<String>,
     found: i64,
@@ -77,6 +91,31 @@ struct Pass {
 impl State {
     fn pass(&self) -> MutexGuard<'_, Pass> {
         self.pass.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Forgets the current pass, not what the last whole one found.
+    fn start_pass(&self) {
+        let mut pass = self.pass();
+        *pass = Pass {
+            last_unaccounted: pass.last_unaccounted,
+            ..Pass::default()
+        };
+    }
+
+    /// Adds objects without a row to the current pass.
+    fn count_unaccounted(&self, objects: i64) {
+        let mut pass = self.pass();
+        pass.unaccounted += objects;
+        if pass.unaccounted > MOST_ORPHANS {
+            self.blocked.set(1);
+        }
+    }
+
+    /// Whether the current pass may remove: a whole pass has counted, and neither it nor
+    /// this one found too many.
+    fn may_remove(&self) -> bool {
+        let pass = self.pass();
+        pass.last_unaccounted.is_some_and(|n| n <= MOST_ORPHANS) && pass.unaccounted <= MOST_ORPHANS
     }
 
     pub(crate) fn register(&self, metrics: &SharedMetrics) {
@@ -95,6 +134,16 @@ impl State {
                 "stube_blobs_gc_unrecognized_files",
                 "Files in the store or staging it cannot place and keeps",
                 &self.unrecognized,
+            ),
+            (
+                "stube_blobs_gc_unaccounted_objects",
+                "Stored objects without a row at the last whole pass, young ones included",
+                &self.unaccounted,
+            ),
+            (
+                "stube_blobs_gc_orphan_removal_blocked",
+                "1 while too many objects have no row for any to be removed",
+                &self.blocked,
             ),
         ] {
             metrics.register(stube_sdk::CORE_ID, name, help, gauge.clone());
@@ -282,6 +331,17 @@ enum Object {
     Unknown,
 }
 
+fn row(household: HouseholdId, hash: &BlobHash) -> (Uuid, Vec<u8>) {
+    (household.uuid(), hash.as_bytes().to_vec())
+}
+
+impl Object {
+    /// Whether this is a blob's object that has no row among `known`.
+    fn unaccounted(&self, known: &HashSet<(Uuid, Vec<u8>)>) -> bool {
+        matches!(self, Self::Blob(household, hash) if !known.contains(&row(*household, hash)))
+    }
+}
+
 fn object(key: &str, households: &HashMap<String, HouseholdId>) -> Object {
     let parts: Vec<&str> = key.split('/').collect();
     match parts.as_slice() {
@@ -395,7 +455,7 @@ impl BlobStore {
         let after = self.orphan_state().pass().after.clone();
         // Staging holds few files, so each pass looks at all of them when it starts.
         if after.is_none() {
-            *self.orphan_state().pass() = Pass::default();
+            self.orphan_state().start_pass();
             self.staging_orphans(&mut run, &households).await?;
         }
         if self.object_orphans(&mut run, &households, after).await? {
@@ -426,7 +486,7 @@ impl BlobStore {
                 continue;
             }
             run.found(size);
-            if !self.settings().gc_delete {
+            if !self.may_delete() {
                 continue;
             }
             // Looked at again: the walk may be minutes old.
@@ -464,17 +524,26 @@ impl BlobStore {
                 return Ok(true);
             }
             let known = self.with_rows(&batch).await?;
+            // Counted before any of the batch goes.
+            let unaccounted = batch
+                .iter()
+                .filter(|(entry, object)| entry.file.is_some() && object.unaccounted(&known))
+                .count();
+            let mut counted = i64::try_from(unaccounted).unwrap_or(i64::MAX);
+            self.orphan_state().count_unaccounted(counted);
             for (entry, object) in batch {
                 if run.over() {
+                    // The next run counts the rest of the batch again.
+                    self.orphan_state().pass().unaccounted -= counted;
                     return Ok(false);
                 }
+                counted -= i64::from(entry.file.is_some() && object.unaccounted(&known));
                 match (object, entry.file) {
                     (Object::Description, Some(_)) => {}
                     (Object::Blob(household, hash), Some((size, modified))) => {
-                        let row = (household.uuid(), hash.as_bytes().to_vec());
-                        if !known.contains(&row) && older(modified, grace) {
+                        if !known.contains(&row(household, &hash)) && older(modified, grace) {
                             run.found(size);
-                            if self.settings().gc_delete {
+                            if self.may_delete() {
                                 run.removed(self.remove_orphan(household, &hash, grace).await);
                             }
                         }
@@ -484,6 +553,10 @@ impl BlobStore {
                 self.orphan_state().pass().after = Some(entry.key);
             }
         }
+    }
+
+    fn may_delete(&self) -> bool {
+        self.settings().gc_delete && self.orphan_state().may_remove()
     }
 
     fn listing(&self, after: Option<String>) -> Listing {
@@ -502,6 +575,19 @@ impl BlobStore {
         let mut pass = state.pass();
         pass.after = None;
         pass.finished = Some(Instant::now());
+        pass.last_unaccounted = Some(pass.unaccounted);
+        state.unaccounted.set(pass.unaccounted);
+        state
+            .blocked
+            .set(i64::from(pass.unaccounted > MOST_ORPHANS));
+        if pass.unaccounted > MOST_ORPHANS {
+            tracing::warn!(
+                objects = pass.unaccounted,
+                limit = MOST_ORPHANS,
+                "removing no orphaned files: too many stored objects have no database \
+                 entry, which a restored or copied database causes"
+            );
+        }
         state.found.set(pass.found);
         state.found_bytes.set(pass.found_bytes);
         state.unrecognized.set(pass.unrecognized);
@@ -668,6 +754,22 @@ mod tests {
         store.collect_orphans(&|| false).await.unwrap()
     }
 
+    /// The second pass over the store, which is the first that may remove.
+    async fn count_then_run(store: &BlobStore) -> Orphans {
+        assert_eq!(run(store).await.removed, 0, "the first pass only counts");
+        run(store).await
+    }
+
+    /// `count` objects without a row, `age` old.
+    fn leftovers(data: &Path, household: HouseholdId, count: usize, age: Duration) -> Vec<PathBuf> {
+        (0..count)
+            .map(|i| {
+                let content = format!("{age:?} {i}");
+                file(&object(data, household, &content), age)
+            })
+            .collect()
+    }
+
     async fn uploaded(fx: &Fixture) {
         let id = fx.open(fx.household, 6, b"").await;
         let status = fx.finish_upload(id, Body::from("photo!")).await;
@@ -684,7 +786,7 @@ mod tests {
         let young = file(&object(data.path(), fx.household, "young"), 6 * DAY);
         let known = file(&object(data.path(), fx.household, "photo!"), 8 * DAY);
 
-        let orphans = run(&store).await;
+        let orphans = count_then_run(&store).await;
 
         assert_eq!(
             orphans,
@@ -697,6 +799,56 @@ mod tests {
         );
         assert!(!orphan.exists());
         assert!(young.exists() && known.exists());
+    }
+
+    /// A backup restored from before many uploads: most are still younger than the grace,
+    /// and would otherwise age into orphans a few at a time.
+    #[tokio::test]
+    async fn a_restored_database_removes_nothing() {
+        let fx = Fixture::new().await;
+        let data = tempfile::tempdir().unwrap();
+        let store = local(&fx, data.path(), true).await;
+        let mut newer = leftovers(data.path(), fx.household, 30, 8 * DAY);
+        newer.extend(leftovers(data.path(), fx.household, 71, DAY));
+
+        for _ in 0..3 {
+            assert_eq!(run(&store).await.removed, 0);
+        }
+        let restarted = local(&fx, data.path(), true).await;
+        for _ in 0..3 {
+            assert_eq!(run(&restarted).await.removed, 0);
+        }
+
+        assert!(newer.iter().all(|path| path.exists()));
+    }
+
+    #[tokio::test]
+    async fn a_restart_counts_a_whole_pass_again() {
+        let fx = Fixture::new().await;
+        let data = tempfile::tempdir().unwrap();
+        let store = local(&fx, data.path(), true).await;
+        let left = leftovers(data.path(), fx.household, 3, 8 * DAY);
+        run(&store).await;
+
+        let restarted = local(&fx, data.path(), true).await;
+        assert_eq!(run(&restarted).await.removed, 0);
+        assert!(left.iter().all(|path| path.exists()));
+
+        assert_eq!(run(&restarted).await.removed, 3);
+    }
+
+    #[tokio::test]
+    async fn a_removing_pass_that_finds_too_many_removes_none() {
+        let fx = Fixture::new().await;
+        let data = tempfile::tempdir().unwrap();
+        let store = local(&fx, data.path(), true).await;
+        leftovers(data.path(), fx.household, 1, 8 * DAY);
+        run(&store).await;
+        let many = leftovers(data.path(), fx.household, 101, 9 * DAY);
+
+        assert_eq!(run(&store).await.removed, 0);
+
+        assert!(many.iter().all(|path| path.exists()));
     }
 
     #[tokio::test]
@@ -741,7 +893,7 @@ mod tests {
         ]
         .map(|path| file(&path, 8 * DAY));
 
-        let orphans = run(&store).await;
+        let orphans = count_then_run(&store).await;
 
         assert_eq!((orphans.found, orphans.removed), (0, 0));
         // All but the file outside `v1`, which the listing never reaches.
@@ -777,7 +929,7 @@ mod tests {
         .unwrap();
         symlink(outside.path(), data.path().join("staging").join(&household)).unwrap();
 
-        let orphans = run(&store).await;
+        let orphans = count_then_run(&store).await;
 
         assert_eq!((orphans.found, orphans.removed), (0, 0));
         assert!(theirs.exists() && part.exists());
@@ -793,7 +945,7 @@ mod tests {
         let left = file(&staged(data.path(), fx.household, Uuid::now_v7()), 8 * DAY);
         let young = file(&staged(data.path(), fx.household, Uuid::now_v7()), 6 * DAY);
 
-        let orphans = run(&store).await;
+        let orphans = count_then_run(&store).await;
 
         assert_eq!((orphans.found, orphans.removed), (1, 1));
         assert!(!left.exists());
@@ -861,6 +1013,7 @@ mod tests {
         for key in &keys {
             put(&fx, key).await;
         }
+        run(&store).await;
         let asked = AtomicUsize::new(0);
 
         // One object, then stop.
