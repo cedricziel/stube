@@ -87,7 +87,7 @@ impl ModuleBlobs {
         let settings = self.store.settings();
         let store = self.store.clone();
         let (writer, _lease, mut reservation) =
-            tokio::task::spawn_blocking(move || begin_put(store, household, account))
+            tokio::task::spawn_blocking(move || begin_put(&store, household, account))
                 .await
                 .map_err(|e| BlobError::Backend(e.to_string()))?
                 .map_err(|e| stage(StageError::Disk(e)))?;
@@ -107,7 +107,7 @@ impl ModuleBlobs {
 /// Module puts have no upload row. Keep the locked descriptor alive through
 /// publication, even after the writer has finished and closed its copy.
 fn begin_put(
-    store: BlobStore,
+    store: &BlobStore,
     household: HouseholdId,
     account: Option<AccountId>,
 ) -> std::io::Result<(StagedWriter, std::fs::File, Reservation)> {
