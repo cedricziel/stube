@@ -186,8 +186,10 @@ verification remains **PENDING**.
 
 ## Automatic camera backup on physical phones ([#1599](https://github.com/cedricziel/stube/issues/1599))
 
-**Pending on both platforms.** Run each row separately on a dedicated iPhone
-and Android phone with an empty, local-only library. Stop if personal media
+**Pending on both platforms.** Run the steps in order on a dedicated iPhone
+and again on a dedicated Android phone. Start with an empty, local-only
+library. Keep the same library, account and server state between steps on
+that phone. Stop if personal media
 or a synced account is present. Use a throwaway server and fresh test account
 per phone, a private device folder and a second account with no shares.
 Keep the source files until comparison is complete. A host test, a simulator
@@ -227,11 +229,13 @@ fixtures first. A converted input invalidates the comparison.
 2. **Interruption and lock.** With Photos in the background import the short
    clip. Observe upload progress on the test server. Throttle test Wi-Fi if
    necessary. Cut connectivity mid-transfer, lock the phone and restore Wi-Fi
-   after two minutes while still locked. Record progress before unlocking,
-   after unlocking and after opening Photos. Check for an incomplete or
-   duplicate file and a false completion at each step. If no automatic run
-   starts within a day, record the failure separately and repeat with
-   **Back up now** to diagnose foreground recovery.
+   after two minutes while still locked. Leave it locked for 30 more minutes,
+   then unlock for five minutes before opening Photos. Record when progress
+   resumes and when the file arrives, including whether either required
+   unlocking or reopening. Check for incomplete or duplicate files and false
+   completion at each step. If no run starts within a day of import or the
+   transfer remains incomplete a day after reconnecting, record that outcome
+   before trying **Back up now** to diagnose foreground recovery.
 3. **Stale and recovered.** After a completed run, block only the test server
    and import green. Leave automatic backup enabled and the clock unchanged.
    Reopen Backup just before and after 24 hours since completion. Expect the
