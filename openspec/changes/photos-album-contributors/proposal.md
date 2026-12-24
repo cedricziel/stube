@@ -43,7 +43,7 @@ None.
 
 ## Impact
 
-- **REST:** `POST /api/v1/shares` accepts `contributor` for `photos/album`. `POST /api/photos/v1/albums/{id}/assets` and `.../assets/remove` answer a person who may add. Album summaries and reads answer `role: contributor`; album items gain `added_by`.
+- **REST:** `POST /api/v1/shares` accepts `contributor` for `photos/album`. `POST /api/photos/v1/albums/{id}/assets` and `.../assets/remove` answer a person who may add. Album summaries and reads answer `role: contributor`; album items gain `added_by`; the album read gains `audience` for a person who may add.
 - **MCP:** `photos_add_to_album`, `photos_remove_from_album`, `photos_get_album`, `photos_list_albums` and `photos_list_album_assets` behave as their REST routes do.
 - **Standards:** RFC 9457 problems, CloudEvents, the existing share API.
 - **Clients:** web and Photos app. The shared web share panel gains a way to change a share's role, which Files gets too.

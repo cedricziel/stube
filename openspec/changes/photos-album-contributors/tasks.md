@@ -16,7 +16,7 @@ One group, one PR, about 500 changed lines, in order. Nobody can be given the ro
 
 ## 3. Reading
 
-- [ ] 3.1 One read for owner, contributor and viewer, with `added_by`, `role: contributor` and each adder's count of photos not shown, over REST and MCP; prove with `albums::tests::everyone_sees_contributed_photos_with_their_adder`, `contributor_sees_what_they_added_and_hold`, `rest_and_mcp_agree_for_a_contributor` and the existing `own_copy_changes_nothing`.
+- [ ] 3.1 One read for owner, contributor and viewer, with `added_by`, `role: contributor`, `audience` for those who may add and each adder's count of photos not shown, over REST and MCP; prove with `albums::tests::everyone_sees_contributed_photos_with_their_adder`, `only_those_who_may_add_learn_the_audience`, `contributor_sees_what_they_added_and_hold`, `rest_and_mcp_agree_for_a_contributor` and the existing `own_copy_changes_nothing`.
 
 ## 4. The role can be given
 
@@ -25,19 +25,19 @@ One group, one PR, about 500 changed lines, in order. Nobody can be given the ro
 
 ## 5. Web: the owner chooses
 
-- [ ] 5.1 The shared share panel changes a share's role on its row, keeping expiry and audience, and says when the household share gives more; albums offer "Can view" and "Can view and add"; prove with `share-panel.test.ts::changes_a_role_without_removing_the_share`, `keeps_the_expiry_when_the_role_changes` and `share-album.test.ts::offers_view_and_add`. Update the `ui-components` skill.
+- [ ] 5.1 The shared share panel changes a share's role on its row, keeping expiry and audience, and says when the household share gives more; albums offer "Can view" and "Can view and add"; prove with `share-panel.test.ts::changes_a_role_without_removing_the_share`, `says_when_the_household_gives_more`, `keeps_the_expiry_when_the_role_changes` and `share-album.test.ts::offers_view_and_add`. Update the `ui-components` skill.
 
 ## 6. Web: adding
 
-- [ ] 6.1 "Add photos" in a shared album and shared albums in the "Add to album" picker for those who may add, naming the audience and saying that location goes with originals; prove with `contributor-album.test.ts::contributor_adds_photos` and `picker_lists_albums_one_may_add_to`.
+- [ ] 6.1 "Add photos" in a shared album and shared albums in the "Add to album" picker for those who may add, naming the audience, saying that more people can be added later and that location goes with originals; prove with `contributor-album.test.ts::contributor_adds_photos`, `the_add_screen_names_who_sees_them` and `picker_lists_albums_one_may_add_to`.
 - [ ] 6.2 Who added each photo, removal of one's own, the owner's removal of any, and the warning on leaving; prove with `contributor-album.test.ts::removes_only_own_photos`, `names_who_added_a_photo` and `leaving_says_what_others_lose`.
 
 ## 7. Photos app: the owner chooses
 
-- [ ] 7.1 Choose and change the role in the share screen; prove with widget test `album_share_view_test.dart::changes_who_may_add`. Update the guide.
+- [ ] 7.1 Choose and change the role in the share screen, and say when the household share gives a person more; prove with widget tests `album_share_view_test.dart::changes_who_may_add` and `says_when_the_household_gives_more`. Update the guide.
 
 ## 8. Photos app: adding
 
-- [ ] 8.1 Add from a shared album and from the picker, naming the audience; prove with `shared_album_add_test.dart::contributor_adds_photos` and `picker_lists_albums_one_may_add_to`.
+- [ ] 8.1 Add from a shared album and from the picker, naming the audience and saying that more people can be added later; prove with `shared_album_add_test.dart::contributor_adds_photos`, `the_add_screen_names_who_sees_them` and `picker_lists_albums_one_may_add_to`.
 - [ ] 8.2 Who added each photo, removal and the warning on leaving; prove with `shared_album_add_test.dart::removes_only_own_photos` and `names_who_added_a_photo`.
 - [ ] 8.3 Run the focused checks for what changed and the `verify` skill; all required CI checks pass.

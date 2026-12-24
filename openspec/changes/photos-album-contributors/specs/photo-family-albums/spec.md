@@ -25,6 +25,11 @@ The owner SHALL share an album with an account or with everyone in the household
 - **WHEN** A shares with everyone in the household as `contributor`, and B also has a `viewer` share by name
 - **THEN** B may add
 
+#### Scenario: The share screen says when the household gives more
+
+- **WHEN** B has a `viewer` share by name and everyone in the household has a `contributor` share
+- **THEN** B's row in the owner's share screen says that B can also add, through "Everyone in the household"
+
 #### Scenario: A contributor cannot manage the album
 
 - **WHEN** contributor B renames or deletes the album, changes its order or cover, or posts or lists its shares
@@ -88,6 +93,30 @@ A person with `add` SHALL add photos from their own library that they may pass o
 
 - **WHEN** B adds, lists and removes over MCP, and the same is done over REST
 - **THEN** the answers, the added ids, the skip reasons and `added_by` are the same, and viewer C is refused both ways
+
+### Requirement: Adding names who will see the photos
+
+The album read SHALL tell a person who may add, and no viewer, who can view the album. Before a contributor adds photos, the screen SHALL name who can see the album now, say that the owner can share it with more people later, and say that originals carry their location. The owner widening the audience SHALL NOT ask contributors again.
+
+#### Scenario: The add screen
+
+- **WHEN** contributor B starts to add photos to A's album, shared with B and C
+- **THEN** the screen names the owner and the others who can see it now, or "Everyone in the household", and says that A can share it with more people later
+
+#### Scenario: The audience in the album read
+
+- **WHEN** contributor B and viewer C read the album over REST and over MCP
+- **THEN** B's answers name the same audience on both, and C's answers have none
+
+#### Scenario: Shared with more people later
+
+- **WHEN** A shares the album with D after B added photos
+- **THEN** D sees B's photos without any step by B, and B can still remove them
+
+#### Scenario: Someone who may not add
+
+- **WHEN** viewer C opens the album
+- **THEN** C is offered no add screen
 
 ### Requirement: An added photo follows the person who added it
 

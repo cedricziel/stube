@@ -23,7 +23,7 @@ The `editor` relation is not used: `edit` renames the album and removes anyone's
 
 The engine already keeps one share role for each subject of an object, so posting a share for the same subject with the other role changes it and keeps its id. `viewer` stays the default. Links are refused as today, because neither relation accepts a link.
 
-A person can be covered twice, by name and through "Everyone in the household". The permissions add up, so the more generous share wins. The share screen says so on the person's row.
+A person can be covered twice, by name and through "Everyone in the household". The permissions add up, so the more generous share wins (decision 4). The share screen says so on the person's row.
 
 ### 2. One rule for every photo
 
@@ -97,6 +97,10 @@ The add, remove, get, list and item tools call the services of the routes, so th
 
 An older build treats any role but `owner` as a shared, read-only album, so a contributor there looks and cannot add. It ignores `added_by`. An older owner's app lists other people's photos; actions that need the photo in the owner's library fail as they do for any photo seen through a grant, and removal works. An older share screen shows a "Can view and add" share as a share, and its "Remove" works. An older web panel shows the word `contributor`. The app never turns an existing share into another role without the person choosing it.
 
+### 10. Naming the audience
+
+A contributor cannot list an album's shares, yet must be told who will see their photos. The album read gains `audience` for a caller who holds `add`: `everyone` (the household, guests aside) and the account ids that hold `view`, told apart with `Authz::has_subject` and `list_subjects` as the left-behind list does. A viewer's read has no `audience`. It adds no access: a contributor learns who else sees an album they publish into.
+
 ## Schema, events and portability
 
 - `m_photos.album_items`: the primary key becomes `(household_id, album_id, asset_id, added_by)`, so two people who hold the same photo each keep their own row, and an index on `(household_id, added_by)` finds a person's albums. No row is written or deleted. Existing rows name the owner.
@@ -112,14 +116,10 @@ An older build treats any role but `owner` as a shared, read-only album, so a co
 - Originals carry their location, and everyone in the audience can download them. The add screens say so.
 - A person who may add can fill the album up to its limit. The owner removes photos or sets the person to "Can view".
 
-## Product questions
+## Decisions of 2026-12-24
 
-The design above follows the recommendation for each. They are for the product owner to decide.
-
-| # | Question | Recommendation | Alternative |
-|---|---|---|---|
-| P1 | A contributor no longer sees the album (share removed, left, guest): what happens to their photos? | Hide them, and bring them back with access | They stay, although their adder can no longer see or remove them |
-| P2 | A contributor is set to "Can view": what happens to their photos? | They stay, and the person can still remove them | Hide them |
-| P3 | The owner leaves: what of other people's photos? | They stay in the left-behind album | Only the owner's home photos stay, as for a photo from a shared space |
-| P4 | A person has "Can view" by name and everyone has "Can view and add" | The more generous wins | A share by name overrides the household share, which needs a deny rule in the engine |
-| P5 | The owner widens the audience after others added photos | No approval; contributors can remove their photos | Ask contributors again before their photos reach new people |
+1. **A contributor who no longer sees the album** (share removed, left, guest): their photos are hidden, and return with access. Rejected: keeping them shown when their adder can no longer see or remove them.
+2. **Set back to "Can view":** the photos stay, and the person can still remove them.
+3. **The owner leaves:** other people's photos stay in the left-behind album.
+4. **Two shares cover one person:** the more generous wins, and the person's row in the share screen says so. Rejected: a share by name that overrides the household share, which needs a deny rule in the engine.
+5. **The owner widens the audience after others added photos:** no new approval. The add screen says who can see the album now and that the owner can share it with more people later.
