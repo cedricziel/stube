@@ -46,6 +46,7 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
       return pending.completer.future;
     }
 
+    _paused = false;
     final generation = ++_generation;
     _contextGeneration = generation;
     _contextRefreshGeneration = refresh;
@@ -165,6 +166,40 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
       return Future<void>.value();
     }
     return _requestMonth(key, generation, refresh);
+  }
+
+  /// Keeps these months loaded wherever the view goes, such as the month with
+  /// selected or open photos.
+  set keptMonths(Set<String> keys) {
+    if (_disposed || setEquals(keys, _kept)) return;
+    _kept = keys;
+    final held = _loadedMonths.length + _monthErrors.length;
+    final pending = _pendingByKey.length;
+    _pruneRetainedData();
+    if (held != _loadedMonths.length + _monthErrors.length ||
+        pending != _pendingByKey.length) {
+      _notify();
+    }
+  }
+
+  /// Sends no month request until [resumeMonthReads] or [loadLatest], for a
+  /// server that asked to wait. Requests not sent yet are dropped.
+  void pauseMonthReads() {
+    _paused = true;
+    for (final request in _pendingByKey.values.toList()) {
+      if (!request.dispatched) _retireRequest(request);
+    }
+  }
+
+  /// Sends month requests again, starting with the months in view.
+  void resumeMonthReads() {
+    if (_disposed || !_paused) return;
+    _paused = false;
+    final newest = _activeMonthKey;
+    final oldest = _oldestMonthInView;
+    if (newest != null && oldest != null) {
+      unawaited(showMonths(newest, oldest));
+    }
   }
 
   /// Requests the next older month after [key], without changing the active
@@ -372,6 +407,9 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
   /// Current server-ordered month keys.
   List<String> get monthKeys => List.unmodifiable(_monthKeys);
 
+  /// How many photos the month index counts for [key].
+  int countOf(String key) => _counts[key] ?? 0;
+
   /// Loaded item bodies keyed in the server's month order.
   Map<String, List<PhotosTimelineBucketItem>> get loadedMonths {
     final ordered = <String, List<PhotosTimelineBucketItem>>{};
@@ -416,6 +454,9 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
   final int Function() refreshGeneration;
 
   List<String> _monthKeys = [];
+  final _counts = <String, int>{};
+  Set<String> _kept = const {};
+  bool _paused = false;
   final _loadedMonths = <String, List<PhotosTimelineBucketItem>>{};
   final _acceptedMonths = <String, PhotosLibraryAcceptedMonth>{};
   final _acceptedRenditionCounts =
@@ -440,11 +481,19 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
       final result = await readBuckets();
       if (!_ownsCurrentIndexRequest(request)) return;
       final previousActive = _activeMonthKey;
+      final buckets = (result.toJson()['buckets']! as List<dynamic>)
+          .cast<Map<String, dynamic>>();
       _monthKeys = List.unmodifiable(
-        (result.toJson()['buckets']! as List<dynamic>).map(
-          (bucket) => (bucket as Map<String, dynamic>)['key']! as String,
-        ),
+        buckets.map((bucket) => bucket['key']! as String),
       );
+      _counts
+        ..clear()
+        ..addEntries(
+          buckets.map(
+            (bucket) =>
+                MapEntry(bucket['key']! as String, bucket['count']! as int),
+          ),
+        );
       _activeMonthKey = _monthKeys.isEmpty
           ? null
           : _containsMonth(previousActive)
@@ -506,7 +555,7 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
     int refresh, {
     bool force = false,
   }) {
-    if (!_isCurrent(generation, refresh) || !_isRetained(key)) {
+    if (!_isCurrent(generation, refresh) || !_isRetained(key) || _paused) {
       return Future<void>.value();
     }
     if (!force &&
@@ -657,6 +706,7 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
   }
 
   bool _isRetained(String key) {
+    if (_kept.contains(key) && _containsMonth(key)) return true;
     final active = _activeMonthKey;
     final oldest = _oldestMonthInView;
     if (active == null || oldest == null) return false;
@@ -715,6 +765,9 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
     _invalidateMonthAttempts();
     _completeIndexRequest();
     _monthKeys = [];
+    _counts.clear();
+    _kept = const {};
+    _paused = false;
     _loadedMonths.clear();
     _acceptedMonths.clear();
     _acceptedRenditionCounts.clear();

@@ -166,8 +166,13 @@ The Library SHALL distinguish a disabled Photos module, denied access, an empty 
 
 #### Scenario: Library is empty
 
-- **WHEN** the bucket list succeeds with no months, or a month contains no visible items
+- **WHEN** the bucket list succeeds with no months, or every listed month is read and contains no items
 - **THEN** the Library shows its empty state without offering an inactive backup or import action
+
+#### Scenario: One month is empty
+
+- **WHEN** a month contains no items and another month does, or is not read yet
+- **THEN** the empty month keeps its heading with a count of no items and the list shows the other months
 
 #### Scenario: Retry a transient failure
 

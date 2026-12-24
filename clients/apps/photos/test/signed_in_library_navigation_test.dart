@@ -269,10 +269,6 @@ void main() {
       );
 
       final libraryState = tester.state(find.byType(PhotosLibraryScreen));
-      final older = find.byKey(
-        const ValueKey<String>('photos-library-older-action'),
-      );
-      await tester.tap(older);
       await settle(
         tester,
         done: () => tester
@@ -469,7 +465,7 @@ void main() {
   );
 
   testWidgets(
-    'signed_in_library_bounds_empty_discovery_then_loads_older_available_month',
+    'signed_in_library_shows_an_older_month_past_empty_ones_without_a_step',
     (tester) async {
       platform(TargetPlatform.android);
       _size(tester);
@@ -538,37 +534,18 @@ void main() {
 
       await settle(
         tester,
-        done: () =>
-            indexReads == 4 &&
-            find.text('No photos in this month').evaluate().isNotEmpty &&
-            find.text('Older').evaluate().isNotEmpty,
-      );
-      expect(find.text('No photos in this month'), findsOneWidget);
-      expect(
-        indexReads,
-        4,
-        reason: 'initial read plus three bounded empty rechecks',
-      );
-
-      await tester.tap(find.text('Older'));
-      await settle(
-        tester,
         done: () => tester
             .widgetList<StubeMediaTile>(find.byType(StubeMediaTile))
             .any((tile) => tile.item.id == marchAsset),
       );
       expect(
-        monthReads['2026-03'],
-        1,
-        reason: 'older request counts: $monthReads',
-      );
-      expect(
         tester
             .widgetList<StubeMediaTile>(find.byType(StubeMediaTile))
-            .any((tile) => tile.item.id == marchAsset),
-        isTrue,
+            .map((tile) => tile.item.id),
+        contains(marchAsset),
       );
-      expect(indexReads, 4, reason: 'Older uses the accepted bounded index');
+      expect(monthReads.values, everyElement(1), reason: '$monthReads');
+      expect(indexReads, 1, reason: 'an empty month is not a reason to reread');
       client.close();
     },
   );

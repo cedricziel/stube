@@ -194,8 +194,11 @@ void main() {
     w.dispose();
   });
 
-  group('month grid', () {
+  group('the one list', () {
     final items = [for (var i = 0; i < 300; i++) _item(i)];
+    final months = [
+      PhotosLibraryTimelineMonth('2026-01', count: items.length, items: items),
+    ];
     final retry = find.widgetWithText(FilledButton, 'Retry');
 
     Future<void> mount(WidgetTester tester, _World w) async {
@@ -206,9 +209,8 @@ void main() {
         MaterialApp(
           theme: StubeTheme.light(),
           home: Scaffold(
-            body: PhotosLibraryMonthThumbnails(
-              bucketKey: '2026-01',
-              items: items,
+            body: PhotosLibraryTimelineThumbnails(
+              months: months,
               loader: w.loader,
             ),
           ),
@@ -225,7 +227,7 @@ void main() {
       }
     }
 
-    testWidgets('month_thumbnails_reload_themselves_after_a_rate_limit', (
+    testWidgets('timeline_thumbnails_reload_themselves_after_a_rate_limit', (
       tester,
     ) async {
       final w = _World();
@@ -246,7 +248,7 @@ void main() {
       w.dispose();
     });
 
-    testWidgets('month_thumbnails_scrolled_past_send_no_request', (
+    testWidgets('timeline_thumbnails_scrolled_past_send_no_request', (
       tester,
     ) async {
       final w = _World();
@@ -283,7 +285,7 @@ void main() {
       w.dispose();
     });
 
-    testWidgets('month_thumbnails_unmounted_while_held_send_no_request', (
+    testWidgets('timeline_thumbnails_unmounted_while_held_send_no_request', (
       tester,
     ) async {
       final w = _World();

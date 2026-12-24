@@ -55,7 +55,7 @@ void main() {
 
       await _pump(tester, const Size(320, 800), items);
       final theme = Theme.of(
-        tester.element(find.byType(PhotosLibraryMonthGrid)),
+        tester.element(find.byType(PhotosLibraryTimelineGrid)),
       ).textTheme;
       expect(_headingStyle(tester), theme.headlineSmall);
 
@@ -101,7 +101,7 @@ void main() {
         find.descendant(of: bar, matching: find.text('Library')),
       );
       await tester.pumpAndSettle();
-      expect(find.byType(PhotosLibraryMonthGrid), findsOneWidget);
+      expect(find.byType(PhotosLibraryTimelineGrid), findsOneWidget);
       expect(tester.takeException(), isNull);
       semantics.dispose();
     },
@@ -114,7 +114,7 @@ void main() {
     await _pump(tester, const Size(320, 480), items);
 
     final scrollable = find.descendant(
-      of: find.byType(PhotosLibraryMonthGrid),
+      of: find.byType(PhotosLibraryTimelineGrid),
       matching: find.byType(Scrollable),
     );
     final position = tester.state<ScrollableState>(scrollable.first).position;
@@ -222,10 +222,7 @@ void main() {
               child: child!,
             ),
             home: PhotosLibraryNavigation(
-              library: PhotosLibraryMonthGrid(
-                bucketKey: '2026-04',
-                items: items,
-              ),
+              library: _grid(bucketKey: '2026-04', items: items),
               albums: const Center(child: Text('Albums slot')),
               accountName: 'Alex',
               onAccount: () {},
@@ -311,7 +308,7 @@ void main() {
                   child: child!,
                 ),
                 home: PhotosLibraryNavigation(
-                  library: PhotosLibraryMonthGrid(
+                  library: _grid(
                     bucketKey: '2026-04',
                     items: [
                       for (var i = 0; i < 6; i++)
@@ -421,8 +418,6 @@ void main() {
     final july = _thumb(tester, 7);
     expect(_decoded(july), isTrue);
 
-    await tester.tap(find.byKey(const ValueKey('photos-library-older-action')));
-    await _settle(tester);
     final june = _thumb(tester, 6);
     expect(_tiles(tester), contains(_id(6)));
     expect(_decoded(june), isTrue);
@@ -639,8 +634,6 @@ void main() {
     final image = _thumb(tester, 1);
     expect(_decoded(image), isTrue);
 
-    await tester.tap(find.byKey(const ValueKey('photos-library-older-action')));
-    await _settle(tester);
     expect(lib.reads('$_index/2026-06'), 1);
     expect(lateBody.isCompleted, isFalse);
     expect(_tiles(tester), {_id(1)});
@@ -821,6 +814,15 @@ bool _decoded(ImageProvider? image) =>
     image is MemoryImage &&
     PaintingBinding.instance.imageCache.statusForKey(image).tracked;
 
+PhotosLibraryTimelineGrid _grid({
+  required String bucketKey,
+  required List<PhotosTimelineBucketItem> items,
+}) => PhotosLibraryTimelineGrid(
+  months: [
+    PhotosLibraryTimelineMonth(bucketKey, count: items.length, items: items),
+  ],
+);
+
 Future<void> _pump(
   WidgetTester tester,
   Size size,
@@ -836,7 +838,7 @@ Future<void> _pump(
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       supportedLocales: const [Locale('en', 'GB')],
       home: PhotosLibraryNavigation(
-        library: PhotosLibraryMonthGrid(bucketKey: '2026-04', items: items),
+        library: _grid(bucketKey: '2026-04', items: items),
         albums: const Center(child: Text('Albums slot')),
         accountName: 'Alex',
         onAccount: () {},

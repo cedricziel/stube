@@ -217,7 +217,7 @@ void main() {
         .state<ScrollableState>(
           find
               .descendant(
-                of: find.byType(PhotosLibraryMonthGrid),
+                of: find.byType(PhotosLibraryTimelineGrid),
                 matching: find.byType(Scrollable),
               )
               .first,

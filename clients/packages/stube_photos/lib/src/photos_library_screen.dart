@@ -1,41 +1,29 @@
 import 'dart:async';
 import 'dart:math' show max, min;
 
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
 import 'package:flutter/rendering.dart' show RenderProxyBox;
 import 'package:flutter/scheduler.dart' show SchedulerPhase;
 import 'package:flutter/semantics.dart' show SemanticsService;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'owner_albums_section.dart';
 import 'photos_library_failure.dart';
-import 'photos_library_month_grid.dart' show photosLibraryRenderedStills;
 import 'photos_library_month_loader.dart';
-import 'photos_library_month_thumbnails.dart';
 import 'photos_library_read_signal.dart';
 import 'photos_library_status.dart';
 import 'photos_library_still_preview.dart';
 import 'photos_library_thumbnail_loader.dart';
 import 'photos_library_tile_return.dart';
+import 'photos_library_timeline_grid.dart';
+import 'photos_library_timeline_thumbnails.dart';
 import 'photos_library_visibility.dart';
 import 'photos_send_copy.dart' show PhotosSendCopyService;
 import 'photos_video_page.dart';
-
-/// Builds the currently accepted month from server-ordered items.
-///
-/// The renderer receives only a month body accepted by the active session's
-/// loader. It may call [loadOlderMonth] when its viewport reaches the end.
-/// It must return a vertical scrollable using
-/// [AlwaysScrollableScrollPhysics] so pull-to-refresh works for short months.
-typedef PhotosLibraryMonthRenderer = Widget Function(
-  BuildContext context,
-  String bucketKey,
-  List<PhotosTimelineBucketItem> items,
-  VoidCallback loadOlderMonth,
-);
 
 /// Builds one memory-only loader for a signed-in session.
 typedef PhotosLibraryLoaderFactory = PhotosLibraryMonthLoader Function(
@@ -180,40 +168,6 @@ class _RenderWidthReader extends RenderProxyBox {
   }
 }
 
-class _PhotosLibraryEmptyTraversal {
-  _PhotosLibraryEmptyTraversal({
-    required this.loader,
-    required this.session,
-    required this.discovery,
-    required this.refreshGeneration,
-  });
-
-  final PhotosLibraryMonthLoader loader;
-  final AccountSession session;
-  final bool discovery;
-  int refreshGeneration;
-  final visitedMonths = <String>{};
-  final recheckedMonths = <String>{};
-  String? candidateMonth;
-  var busy = false;
-  var advancing = false;
-}
-
-typedef _PhotosLibraryIndexContinuation = ({
-  Object ticket,
-  int issuedGeneration,
-  int issuedRefreshGeneration,
-  PhotosLibraryMonthLoader loader,
-  AccountSession session,
-  String? olderSourceKey,
-  String? retryMonth,
-  String? retrySourceKey,
-  String? olderAdvanceToken,
-  bool preserveMissingMonthRetry,
-  _PhotosLibraryEmptyTraversal? emptyTraversal,
-  String? emptyMonth,
-});
-
 /// Presents the online Library for one active account session.
 ///
 /// This body owns and disposes its month loader and optional thumbnail loader.
@@ -224,8 +178,7 @@ class PhotosLibraryScreen extends StatefulWidget {
     required this.session,
     required this.createLoader,
     required this.isSessionActive,
-    this.renderMonth,
-    this.createThumbnailLoader,
+    required this.createThumbnailLoader,
     this.createPreviewClient,
     this.openSourceFile,
     this.sendCopy,
@@ -240,7 +193,7 @@ class PhotosLibraryScreen extends StatefulWidget {
     this.offline,
     this.onOpenBackup,
     super.key,
-  }) : assert(renderMonth != null || createThumbnailLoader != null);
+  });
 
   /// The account that owns all of the loader's requests and visible items.
   final AccountSession session;
@@ -251,13 +204,8 @@ class PhotosLibraryScreen extends StatefulWidget {
   /// Confirms that [session] is still the active app account.
   final bool Function(AccountSession session) isSessionActive;
 
-  /// Renders the accepted month without taking over request or cache ownership.
-  /// Optional custom month renderer, retained for composition and tests.
-  final PhotosLibraryMonthRenderer? renderMonth;
-
   /// Creates the memory-only authenticated thumbnail loader for [session].
-  /// When omitted, [renderMonth] must provide the month body.
-  final PhotosLibraryThumbnailLoaderFactory? createThumbnailLoader;
+  final PhotosLibraryThumbnailLoaderFactory createThumbnailLoader;
 
   /// Builds the same account-bound client used by album still previews.
   /// The client must use Library policy and must not end the active session.
@@ -308,10 +256,35 @@ class PhotosLibraryScreen extends StatefulWidget {
   State<PhotosLibraryScreen> createState() => _PhotosLibraryScreenState();
 }
 
+/// What selection holds: photos of one accepted month.
+class _Selection {
+  _Selection(this.accepted);
+
+  final PhotosLibraryAcceptedMonth accepted;
+  final photos = <String, PhotosTimelineBucketItem>{};
+
+  /// Whether the album picker is open.
+  var choosing = false;
+
+  /// Whether a photo of another month was just tapped.
+  var otherMonth = false;
+}
+
+/// One month as the list last showed it, with everything its row depends on.
+typedef _MonthInput = ({
+  String key,
+  int count,
+  PhotosLibraryAcceptedMonth? accepted,
+  List<PhotosTimelineBucketItem>? items,
+  String? note,
+  bool retry,
+  bool waiting,
+});
+
 class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     with WidgetsBindingObserver {
   late PhotosLibraryMonthLoader _loader;
-  PhotosLibraryThumbnailLoader? _thumbnailLoader;
+  late PhotosLibraryThumbnailLoader _thumbnailLoader;
   final _previewOwnership = _PhotosLibraryPreviewOwnership();
 
   /// The grid's own focus scope, replaced after an automatic dismissal so the
@@ -325,7 +298,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   final _tileReturn = PhotosLibraryTileReturn();
   var _gridScopesDisposed = false;
 
-  /// The safe targets of an automatic dismissal: the month heading, and the
+  /// The safe targets of an automatic dismissal: a month heading, and the
   /// Library region around the status. Neither is a tab stop.
   final _headingFocus = FocusNode(
     debugLabel: 'photos-library-month-heading',
@@ -335,7 +308,10 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     debugLabel: 'photos-library-region',
     skipTraversal: true,
   );
-  var _monthBodyShown = false;
+  var _monthsShown = false;
+
+  /// The month of the last photo opened, whose heading is the safe target.
+  String? _safeMonth;
 
   /// The still preview that is open, wherever it is shown.
   _OpenStill? _still;
@@ -368,70 +344,78 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
 
   var _clearing = false;
   var _reauthenticationRequired = false;
-  var _retryIndex = false;
-  String? _retryMonth;
-  String? _retryMonthSourceKey;
   PhotosLibraryStatus? _status;
   PhotosLibraryStatus? _retryIntentInFlight;
-  final _revalidatedMissingMonths = <String>{};
-  Object? _handledError;
-  PhotosLibraryRequest? _handledRequest;
-  String? _handledMonth;
+
+  /// Months that answered not-found and already made the index be read again.
+  final _missingMonths = <String>{};
+  Object? _handledIndexError;
+  final _handledMonthErrors = <String, Object>{};
   int _loadGeneration = 0;
   int _failureGeneration = 0;
   int? _requestRefreshGeneration;
   int? _latestOwnerGeneration;
-  String? _selectedMonthKey;
-  int _monthScrollIdentity = 0;
-  int? _autoSkipEmptyMonthGeneration;
   bool _loadingLatest = false;
   bool _refreshAfterLoad = false;
   bool _resetRetriesAfterLoad = false;
-  bool _autoSkipEmptyAfterLoad = false;
   final _refreshWaiters = <Completer<void>>[];
   bool _wasInactive = false;
   var _destinationVisible = true;
   ValueNotifier<bool>? _destinationVisibility;
   Listenable? _reselected;
-  String? _olderAdvanceToken;
-  var _olderAdvanceSerial = 0;
+
+  /// No request goes out before this, as the server asked.
   DateTime? _retryNotBefore;
   Timer? _retryTimer;
-  bool _deferredIndexRefresh = false;
-  String? _deferredOlderSourceKey;
-  String? _deferredRetryMonth;
-  String? _deferredRetrySourceKey;
-  int? _deferredRefreshGeneration;
-  int? _deferredOperationGeneration;
-  bool _deferredExplicitRetry = false;
-  PhotosLibraryMonthLoader? _deferredLoader;
-  AccountSession? _deferredSession;
-  _PhotosLibraryIndexContinuation? _pendingIndexContinuation;
-  _PhotosLibraryEmptyTraversal? _emptyTraversal;
+
+  /// Whether the index is to be read again once the wait is over.
+  var _refreshDue = false;
   VoidCallback? _loaderListener;
   VoidCallback? _thumbnailListener;
+
+  /// The months of the last accepted index, so that the list keeps its shape,
+  /// and the person their place, while the index is read again. Names and
+  /// counts only.
+  List<(String, int)> _shape = const [];
+
+  /// The newest and oldest month on screen, as the list last said.
+  (String, String)? _inView;
+
+  List<PhotosLibraryTimelineMonth> _months = const [];
+  List<_MonthInput> _monthInputs = const [];
+  Map<PhotosTimelineBucketItem, PhotosLibraryAcceptedMonth> _monthOf =
+      Map.identity();
+
+  /// The month, and rendition, each asset's thumbnail is requested under: the
+  /// first that lists it. The loader holds one request per asset, so two
+  /// renditions on screen would replace each other without end.
+  Map<String, ({String thumbV, PhotosLibraryAcceptedMonth month})>
+  _thumbnailScopes = const {};
+
+  _Selection? _selection;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    widget.offline?.addListener(_publishRead);
+    widget.offline?.addListener(_offlineChanged);
     _createLoader();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        unawaited(
-          _loadLatest(resetMissingMonthRetries: true, autoSkipEmptyMonth: true),
-        );
-      }
+      if (mounted) unawaited(_loadLatest(resetMissingMonthRetries: true));
     });
+  }
+
+  void _offlineChanged() {
+    _publishRead();
+    if (mounted) setState(() {});
   }
 
   @override
   void didUpdateWidget(PhotosLibraryScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.offline, widget.offline)) {
-      oldWidget.offline?.removeListener(_publishRead);
-      widget.offline?.addListener(_publishRead);
+      oldWidget.offline?.removeListener(_offlineChanged);
+      widget.offline?.addListener(_offlineChanged);
     }
     if (!identical(oldWidget.session, widget.session)) {
       _previewRetryDeadlines.clear();
@@ -528,16 +512,16 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     _reselected?.removeListener(_backToTop);
     _previewOwnership.invalidate();
     WidgetsBinding.instance.removeObserver(this);
-    widget.offline?.removeListener(_publishRead);
+    widget.offline?.removeListener(_offlineChanged);
     _retryTimer?.cancel();
     final listener = _loaderListener;
     if (listener != null) _loader.removeListener(listener);
     final thumbnailListener = _thumbnailListener;
     if (thumbnailListener != null) {
-      _thumbnailLoader?.removeListener(thumbnailListener);
+      _thumbnailLoader.removeListener(thumbnailListener);
     }
     _loader.dispose();
-    _thumbnailLoader?.dispose();
+    _thumbnailLoader.dispose();
     _previewOwnership.dispose();
     _gridScopesDisposed = true;
     _headingFocus.dispose();
@@ -550,9 +534,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     final still = _still;
     _still = null;
     if (still?.route == null) still?.dispose();
-    for (final waiter in _refreshWaiters) {
-      if (!waiter.isCompleted) waiter.complete();
-    }
+    _settleRefreshWaiters();
     super.dispose();
   }
 
@@ -562,83 +544,69 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     final session = widget.session;
     // The request's typed 401 is delivered through the thumbnail loader so it
     // can be checked against the exact accepted month and screen generation.
-    _thumbnailLoader = widget.createThumbnailLoader?.call(
+    final thumbnails = _thumbnailLoader = widget.createThumbnailLoader(
       session,
       (_) async {},
     );
-    final thumbnails = _thumbnailLoader;
-    if (thumbnails != null) {
-      thumbnails.bindScopeGuard(
-        (month, item, generation) =>
-            mounted &&
-            identical(owner, _loader) &&
-            identical(session, widget.session) &&
-            generation == _loadGeneration &&
-            _isCurrentSession() &&
-            _isDestinationVisible &&
-            owner.containsAcceptedItem(month, item),
-      );
-      _thumbnailListener = () =>
-          _onThumbnailChanged(thumbnails, owner, session);
-      thumbnails.addListener(_thumbnailListener!);
-    }
+    thumbnails.bindScopeGuard(
+      (month, item, generation) =>
+          mounted &&
+          identical(owner, _loader) &&
+          identical(session, widget.session) &&
+          generation == _loadGeneration &&
+          _isCurrentSession() &&
+          _isDestinationVisible &&
+          owner.containsAcceptedItem(month, item),
+    );
+    _thumbnailListener = () => _onThumbnailChanged(thumbnails, owner, session);
+    thumbnails.addListener(_thumbnailListener!);
     _loaderListener = () => _onLoaderChanged(owner);
     owner.addListener(_loaderListener!);
   }
 
   void _replaceLoader() {
-    _tileReturn
-      ..place = null
-      ..shownMonth = null;
     ++_loadGeneration;
     _previewOwnership.invalidate();
-    _retryTimer?.cancel();
-    _retryTimer = null;
+    _cancelWait();
     final listener = _loaderListener;
     if (listener != null) _loader.removeListener(listener);
     final thumbnailListener = _thumbnailListener;
     if (thumbnailListener != null) {
-      _thumbnailLoader?.removeListener(thumbnailListener);
+      _thumbnailLoader.removeListener(thumbnailListener);
     }
     _loader.dispose();
-    _thumbnailLoader?.dispose();
-    _thumbnailLoader = null;
+    _thumbnailLoader.dispose();
     setState(() {
       _indexAccepted = false;
       _reauthenticationRequired = false;
-      _retryIndex = false;
-      _retryMonth = null;
-      _retryMonthSourceKey = null;
       _status = null;
-      _revalidatedMissingMonths.clear();
-      _handledError = null;
-      _handledRequest = null;
-      _handledMonth = null;
+      _missingMonths.clear();
+      _handledIndexError = null;
+      _handledMonthErrors.clear();
       _loadingLatest = false;
       _refreshAfterLoad = false;
       _resetRetriesAfterLoad = false;
       _requestRefreshGeneration = null;
       _latestOwnerGeneration = null;
-      _olderAdvanceToken = null;
-      _retryNotBefore = null;
-      _emptyTraversal = null;
-      _selectMonth(null);
-      _autoSkipEmptyMonthGeneration = null;
-      _clearDeferredRetryIntent();
-      _pendingIndexContinuation = null;
+      _inView = null;
+      _safeMonth = null;
+      _selection = null;
+      _forgetMonths();
     });
-    for (final waiter in _refreshWaiters) {
-      if (!waiter.isCompleted) waiter.complete();
-    }
-    _refreshWaiters.clear();
+    _settleRefreshWaiters();
     _createLoader();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        unawaited(
-          _loadLatest(resetMissingMonthRetries: true, autoSkipEmptyMonth: true),
-        );
-      }
+      if (mounted) unawaited(_loadLatest(resetMissingMonthRetries: true));
     });
+  }
+
+  /// Drops every month the list showed, with what was read from it.
+  void _forgetMonths() {
+    _shape = const [];
+    _months = const [];
+    _monthInputs = const [];
+    _monthOf = Map.identity();
+    _thumbnailScopes = const {};
   }
 
   /// Waits for the eligible moment of an automatic dismissal, then focuses the
@@ -670,25 +638,33 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         ModalRoute.of(context)?.isCurrent == false) {
       return;
     }
+    void next() {
+      WidgetsBinding.instance
+        ..addPostFrameCallback(
+          (_) => _focusSafeTarget(frame: frame + 1, announce: announce),
+        )
+        ..ensureVisualUpdate();
+    }
+
     final heading = _headingFocus;
     final headingContext = heading.context;
     // A detached node keeps its last context, and asking it for focus would
     // queue the request until it is next attached, so it is judged attached.
-    if (_monthBodyShown &&
-        !_reauthenticationRequired &&
+    final attached =
         headingContext != null &&
         headingContext.mounted &&
-        heading.parent != null) {
-      if (!identical(heading.enclosingScope, _gridScope) && frame < 4) {
-        // Still under the retired scope: wait for the replacement.
-        WidgetsBinding.instance
-          ..addPostFrameCallback(
-            (_) => _focusSafeTarget(frame: frame + 1, announce: announce),
-          )
-          ..ensureVisualUpdate();
-        return;
+        heading.parent != null;
+    if (_monthsShown && !_reauthenticationRequired) {
+      // Still under the retired scope: wait for the replacement. A heading far
+      // from what is on screen is not built until the list is there.
+      if (frame < 4 &&
+          (!attached || !identical(heading.enclosingScope, _gridScope))) {
+        final month = _headingMonth;
+        if (!attached && month != null) _tileReturn.showMonth?.call(month);
+        return next();
       }
-      if (identical(heading.enclosingScope, _gridScope) &&
+      if (attached &&
+          identical(heading.enclosingScope, _gridScope) &&
           heading.canRequestFocus) {
         heading.requestFocus();
         if (announce) _announceClosed();
@@ -706,6 +682,13 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       region.requestFocus();
       if (announce) _announceClosed();
     }
+  }
+
+  String? get _headingMonth {
+    bool listed(String? key) => _shape.any((month) => month.$1 == key);
+    if (listed(_safeMonth)) return _safeMonth;
+    if (listed(_inView?.$1)) return _inView!.$1;
+    return _shape.firstOrNull?.$1;
   }
 
   /// The one neutral announcement, naming no asset. After a 401 the
@@ -796,92 +779,6 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     }
   }
 
-  void _selectMonth(String? key) {
-    if (_selectedMonthKey != key) {
-      _selectedMonthKey = key;
-      _monthScrollIdentity++;
-    }
-  }
-
-  bool _ownsEmptyTraversal(_PhotosLibraryEmptyTraversal traversal) =>
-      mounted &&
-      identical(_emptyTraversal, traversal) &&
-      identical(traversal.loader, _loader) &&
-      identical(traversal.session, widget.session) &&
-      traversal.refreshGeneration == traversal.loader.refreshGeneration() &&
-      _isCurrentSession();
-
-  _PhotosLibraryEmptyTraversal _startEmptyTraversal({required bool discovery}) {
-    final traversal = _PhotosLibraryEmptyTraversal(
-      loader: _loader,
-      session: widget.session,
-      discovery: discovery,
-      refreshGeneration: _loader.refreshGeneration(),
-    );
-    _emptyTraversal = traversal;
-    return traversal;
-  }
-
-  _PhotosLibraryEmptyTraversal _ensureDiscoveryTraversal() {
-    final existing = _emptyTraversal;
-    if (existing != null &&
-        existing.discovery &&
-        identical(existing.loader, _loader) &&
-        identical(existing.session, widget.session) &&
-        existing.refreshGeneration == _loader.refreshGeneration()) {
-      return existing;
-    }
-    return _startEmptyTraversal(discovery: true);
-  }
-
-  void _discardStaleIndexContinuation(PhotosLibraryMonthLoader loader) {
-    final continuation = _pendingIndexContinuation;
-    if (continuation == null ||
-        !identical(continuation.loader, loader) ||
-        continuation.issuedRefreshGeneration == loader.refreshGeneration()) {
-      return;
-    }
-    _pendingIndexContinuation = null;
-    final traversal = continuation.emptyTraversal;
-    if (traversal != null && identical(_emptyTraversal, traversal)) {
-      _retireEmptyTraversal(traversal);
-    }
-  }
-
-  void _retireEmptyTraversal(_PhotosLibraryEmptyTraversal traversal) {
-    if (identical(_emptyTraversal, traversal)) {
-      _emptyTraversal = null;
-      if (traversal.discovery) _autoSkipEmptyMonthGeneration = null;
-    }
-    if (identical(_pendingIndexContinuation?.emptyTraversal, traversal)) {
-      _pendingIndexContinuation = null;
-    }
-  }
-
-  void _publishCurrentLibraryState(
-    PhotosLibraryMonthLoader loader,
-    AccountSession session,
-    int generation,
-  ) {
-    if (!mounted ||
-        !identical(loader, _loader) ||
-        !identical(session, widget.session) ||
-        generation != _loadGeneration ||
-        !_isCurrentSession()) {
-      return;
-    }
-    setState(() {});
-  }
-
-  void _discardStaleEmptyTraversal(PhotosLibraryMonthLoader loader) {
-    final traversal = _emptyTraversal;
-    if (traversal != null &&
-        identical(traversal.loader, loader) &&
-        traversal.refreshGeneration != loader.refreshGeneration()) {
-      _retireEmptyTraversal(traversal);
-    }
-  }
-
   DateTime get _now => widget.now?.call() ?? DateTime.now();
 
   bool get _retryIsBlocked {
@@ -889,546 +786,142 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     return deadline != null && _now.isBefore(deadline);
   }
 
-  bool get _hasDeferredRetryIntent =>
-      _deferredIndexRefresh ||
-      _deferredOlderSourceKey != null ||
-      _deferredRetryMonth != null ||
-      _deferredRetrySourceKey != null;
+  /// Holds every request until the server's [wait] is over.
+  void _holdRequests(Duration? wait) {
+    if (wait == null) return;
+    final until = _now.add(wait);
+    if (_retryNotBefore?.isAfter(until) == true) return;
+    _retryNotBefore = until;
+    _loader.pauseMonthReads();
+    _armRetryTimer();
+  }
 
-  void _scheduleRetryAtDeadline({
-    bool refreshIndex = false,
-    String? olderSourceKey,
-    String? retryMonth,
-    String? retrySourceKey,
-    bool explicitRetry = false,
-  }) {
-    final deadline = _retryNotBefore;
-    if (deadline == null) return;
-    if (_hasDeferredRetryIntent &&
-        (!identical(_deferredLoader, _loader) ||
-            !identical(_deferredSession, widget.session) ||
-            _deferredRefreshGeneration != _loader.refreshGeneration() ||
-            _deferredOperationGeneration != _loadGeneration)) {
-      _clearDeferredRetryIntent();
-    }
-    if (!_hasDeferredRetryIntent) {
-      _deferredLoader = _loader;
-      _deferredSession = widget.session;
-      _deferredRefreshGeneration = _loader.refreshGeneration();
-      _deferredOperationGeneration = _loadGeneration;
-    }
-    _deferredIndexRefresh |= refreshIndex;
-    _deferredOlderSourceKey ??= olderSourceKey;
-    _deferredRetryMonth ??= retryMonth;
-    _deferredRetrySourceKey ??= retrySourceKey;
-    _deferredExplicitRetry |= explicitRetry;
+  void _cancelWait() {
     _retryTimer?.cancel();
+    _retryTimer = null;
+    _retryNotBefore = null;
+    _refreshDue = false;
+  }
+
+  void _armRetryTimer() {
+    _retryTimer?.cancel();
+    final deadline = _retryNotBefore!;
     final loader = _loader;
     final session = widget.session;
     final generation = _loadGeneration;
     final refreshGeneration = loader.refreshGeneration();
     final remaining = deadline.difference(_now);
-    late final Timer timer;
-    timer = Timer(remaining.isNegative ? Duration.zero : remaining, () {
-      if (!identical(_retryTimer, timer)) return;
-      _retryTimer = null;
+    _retryTimer = Timer(remaining.isNegative ? Duration.zero : remaining, () {
       if (!mounted ||
           !identical(loader, _loader) ||
           !identical(session, widget.session) ||
-          generation != _loadGeneration ||
-          refreshGeneration != loader.refreshGeneration() ||
-          _deferredRefreshGeneration != refreshGeneration ||
-          _retryNotBefore != deadline) {
-        _clearDeferredRetryIntent();
+          generation != _loadGeneration) {
         return;
       }
-      if (_now.isBefore(deadline)) {
-        _scheduleRetryAtDeadline();
+      if (_retryIsBlocked) return _armRetryTimer();
+      _retryTimer = null;
+      if (refreshGeneration != loader.refreshGeneration()) {
+        _refreshDue = false;
         return;
       }
       if (!_isCurrentSession()) {
         _clearForSessionLoss();
-        return;
-      }
-      final intent = _takeDeferredRetryIntent(expectedDeadline: deadline);
-      if (intent == null) {
+      } else if (_refreshDue) {
         unawaited(_loadLatest(resetMissingMonthRetries: true));
       } else {
-        unawaited(_runDeferredRetryIntent(intent, loader, session));
+        // Failed months stay as they are: their Retry is offered now.
+        loader.resumeMonthReads();
+        setState(() {});
       }
     });
-    _retryTimer = timer;
   }
 
-  ({
-    bool refreshIndex,
-    String? olderSourceKey,
-    String? retryMonth,
-    String? retrySourceKey,
-  })?
-  _takeDeferredRetryIntent({DateTime? expectedDeadline}) {
-    final deadline = _retryNotBefore;
-    if (deadline == null ||
-        _now.isBefore(deadline) ||
-        (expectedDeadline != null && deadline != expectedDeadline) ||
-        !_hasDeferredRetryIntent) {
-      return null;
-    }
-    if (!identical(_deferredLoader, _loader) ||
-        !identical(_deferredSession, widget.session) ||
-        _deferredRefreshGeneration != _loader.refreshGeneration() ||
-        _deferredOperationGeneration != _loadGeneration ||
-        !_isCurrentSession()) {
-      _clearDeferredRetryIntent();
-      return null;
-    }
-    final intent = (
-      refreshIndex: _deferredIndexRefresh,
-      olderSourceKey: _deferredOlderSourceKey,
-      retryMonth: _deferredRetryMonth,
-      retrySourceKey: _deferredRetrySourceKey,
-    );
-    _retryTimer?.cancel();
-    _retryTimer = null;
-    _clearDeferredRetryIntent();
-    return intent;
-  }
-
-  Future<void> _runDeferredRetryIntent(
-    ({
-      bool refreshIndex,
-      String? olderSourceKey,
-      String? retryMonth,
-      String? retrySourceKey,
-    })
-    intent,
-    PhotosLibraryMonthLoader loader,
-    AccountSession session,
-  ) async {
-    if (!mounted ||
-        !identical(loader, _loader) ||
-        !identical(session, widget.session)) {
-      return;
-    }
+  Future<void> _loadLatest({required bool resetMissingMonthRetries}) async {
     if (!_isCurrentSession()) {
       _clearForSessionLoss();
       return;
     }
-    if (intent.refreshIndex) {
-      await _refreshIndexThenRetryTarget(
-        loader,
-        session,
-        intent.olderSourceKey,
-        intent.retryMonth,
-        intent.retrySourceKey,
-      );
-    } else if (intent.retryMonth != null) {
-      await _retryMonthRequest(
-        intent.retryMonth!,
-        loader,
-        session,
-        _loadGeneration,
-        sourceKey: intent.retrySourceKey,
-      );
-    } else {
-      await _loadLatest(resetMissingMonthRetries: true);
-    }
-  }
-
-  ({
-    bool refreshIndex,
-    String? olderSourceKey,
-    String? retryMonth,
-    String? retrySourceKey,
-  })
-  _withIndexRefresh(
-    ({
-      bool refreshIndex,
-      String? olderSourceKey,
-      String? retryMonth,
-      String? retrySourceKey,
-    })
-    intent, {
-    String? olderSourceKey,
-    String? retryMonth,
-    String? retrySourceKey,
-  }) => (
-    refreshIndex: true,
-    olderSourceKey: olderSourceKey ?? intent.olderSourceKey,
-    retryMonth: retryMonth ?? intent.retryMonth,
-    retrySourceKey: retrySourceKey ?? intent.retrySourceKey,
-  );
-
-  void _clearDeferredRetryIntent() {
-    _deferredIndexRefresh = false;
-    _deferredOlderSourceKey = null;
-    _deferredRetryMonth = null;
-    _deferredRetrySourceKey = null;
-    _deferredExplicitRetry = false;
-    _deferredRefreshGeneration = null;
-    _deferredOperationGeneration = null;
-    _deferredLoader = null;
-    _deferredSession = null;
-  }
-
-  Future<void> _refreshIndexThenRetryTarget(
-    PhotosLibraryMonthLoader loader,
-    AccountSession session,
-    String? olderSourceKey,
-    String? retryMonth,
-    String? retrySourceKey, {
-    bool resetMissingMonthRetries = true,
-  }) async {
-    final sourceKey = olderSourceKey ?? retrySourceKey;
-    var traversal = _emptyTraversal;
-    if (traversal != null &&
-        traversal.refreshGeneration != loader.refreshGeneration()) {
-      _retireEmptyTraversal(traversal);
-      traversal = null;
-    }
-    final olderAdvanceToken = _olderAdvanceToken;
-    final refresh = _loadLatest(
-      resetMissingMonthRetries: resetMissingMonthRetries,
-      preservePendingContinuation: traversal != null,
-    );
-    if (traversal != null && !_ownsEmptyTraversal(traversal)) {
-      traversal = null;
-    }
-    final issuedRefreshGeneration = loader.refreshGeneration();
-    final issuedGeneration = _loadGeneration;
-    if (sourceKey != null || retryMonth != null) {
-      _pendingIndexContinuation = (
-        ticket: Object(),
-        issuedGeneration: issuedGeneration,
-        issuedRefreshGeneration: issuedRefreshGeneration,
-        loader: loader,
-        session: session,
-        olderSourceKey: olderSourceKey ?? sourceKey,
-        retryMonth: retryMonth,
-        retrySourceKey: retrySourceKey,
-        olderAdvanceToken: olderAdvanceToken,
-        preserveMissingMonthRetry: !resetMissingMonthRetries,
-        emptyTraversal: traversal,
-        emptyMonth: null,
-      );
-    }
-    await refresh;
-  }
-
-  Future<void> _resumeIndexContinuation(
-    _PhotosLibraryIndexContinuation continuation,
-    int generation,
-  ) async {
-    if (identical(continuation.ticket, _pendingIndexContinuation?.ticket) &&
-        continuation.issuedRefreshGeneration !=
-            continuation.loader.refreshGeneration()) {
-      _pendingIndexContinuation = null;
-      final traversal = continuation.emptyTraversal;
-      if (traversal != null && identical(_emptyTraversal, traversal)) {
-        _retireEmptyTraversal(traversal);
-      }
+    // Inside a wait nothing is invalidated: what is shown stays authorized,
+    // and the index is read when the wait is over.
+    if (_retryIsBlocked) {
+      _refreshDue = true;
+      _armRetryTimer();
       return;
     }
-    if (!identical(continuation.ticket, _pendingIndexContinuation?.ticket) ||
-        !mounted ||
-        !identical(continuation.loader, _loader) ||
-        !identical(continuation.session, widget.session) ||
-        continuation.issuedRefreshGeneration !=
-            continuation.loader.refreshGeneration() ||
-        generation != _loadGeneration ||
-        !_isCurrentSession() ||
-        continuation.issuedGeneration != generation ||
-        !_indexAccepted ||
-        _status != null ||
-        _reauthenticationRequired ||
-        _retryIsBlocked) {
-      return;
-    }
-    final emptyTraversal = continuation.emptyTraversal;
-    final emptyMonth = continuation.emptyMonth;
-    if (emptyTraversal != null && emptyMonth != null) {
-      _pendingIndexContinuation = null;
-      emptyTraversal.busy = false;
-      emptyTraversal.advancing = false;
-      await _continueEmptyTraversal(
-        continuation.loader,
-        continuation.session,
-        generation,
-        emptyTraversal,
-        emptyMonth,
-      );
-      return;
-    }
-    final sourceKey =
-        continuation.olderSourceKey ?? continuation.retrySourceKey;
-    if (sourceKey != null) {
-      if (_selectedMonthKey != sourceKey) {
-        _pendingIndexContinuation = null;
-        return;
-      }
-      final keys = continuation.loader.monthKeys;
-      final index = keys.indexOf(sourceKey);
-      if (index < 0 || index + 1 >= keys.length) {
-        _pendingIndexContinuation = null;
-        return;
-      }
-      final target = keys[index + 1];
-      if (continuation.retryMonth != null &&
-          target != continuation.retryMonth) {
-        _pendingIndexContinuation = null;
-        return;
-      }
-      _pendingIndexContinuation = null;
-      if (continuation.loader.activeMonthKey == sourceKey) {
-        await _loadOlderMonth(
-          continuation.loader,
-          continuation.session,
-          generation,
-          sourceKey,
-          traversal: continuation.emptyTraversal,
-          advanceToken: continuation.olderAdvanceToken,
-        );
-      } else {
-        _selectMonth(target);
-        await continuation.loader.activateMonth(target);
-      }
-      return;
-    }
-    final month = continuation.retryMonth;
-    if (month == null || !continuation.loader.monthKeys.contains(month)) {
-      _pendingIndexContinuation = null;
-      return;
-    }
-    _pendingIndexContinuation = null;
-    await _retryMonthRequest(
-      month,
-      continuation.loader,
-      continuation.session,
-      generation,
-      sourceKey: continuation.retrySourceKey,
-    );
-  }
-
-  Future<void> _loadLatest({
-    required bool resetMissingMonthRetries,
-    bool autoSkipEmptyMonth = false,
-    bool preservePendingContinuation = false,
-    bool preserveDeferredRetryIntent = false,
-  }) async {
-    if (!_isCurrentSession()) {
-      _clearForSessionLoss();
-      return;
-    }
-    if (preserveDeferredRetryIntent && _retryIsBlocked) {
-      // A pull inside a cooldown invalidates nothing: the visible month stays
-      // authorized, and the deadline rechecks the index and then retries the
-      // Older month that was queued.
-      final queuedMonth = _hasDeferredRetryIntent ? null : _retryMonth;
-      final queuedSource = queuedMonth == null ? null : _retryMonthSourceKey;
-      _scheduleRetryAtDeadline(
-        refreshIndex: true,
-        olderSourceKey: queuedSource,
-        retryMonth: queuedMonth,
-        retrySourceKey: queuedSource,
-      );
-      return;
-    }
-    final generationBeforeRefresh = _loader.refreshGeneration();
     widget.onRefreshStarted?.call();
-    final requestRefreshGeneration = _loader.refreshGeneration();
     // Publish the accepted generation before loadLatest synchronously notifies
     // listeners. Otherwise _onLoaderChanged can interpret this intentional
     // refresh as stale and launch a duplicate replacement request.
-    _requestRefreshGeneration = requestRefreshGeneration;
-    final previousTraversal = _emptyTraversal;
-    final previousContinuation = _pendingIndexContinuation;
-    if (preservePendingContinuation) {
-      // Only a bump this call made may carry intent forward; one that was
-      // already pending made that intent stale.
-      if (previousTraversal != null &&
-          identical(previousTraversal.loader, _loader) &&
-          identical(previousTraversal.session, widget.session) &&
-          previousTraversal.refreshGeneration == generationBeforeRefresh) {
-        previousTraversal.refreshGeneration = requestRefreshGeneration;
-      }
-      if (previousContinuation != null &&
-          identical(previousContinuation.loader, _loader) &&
-          identical(previousContinuation.session, widget.session) &&
-          previousContinuation.issuedRefreshGeneration ==
-              generationBeforeRefresh) {
-        _rebindIndexContinuation(
-          previousContinuation.issuedGeneration,
-          requestRefreshGeneration,
-        );
-      }
-    }
-    if (preserveDeferredRetryIntent &&
-        _hasDeferredRetryIntent &&
-        _deferredRefreshGeneration == generationBeforeRefresh) {
-      _deferredRefreshGeneration = requestRefreshGeneration;
-    }
-    _discardStaleIndexContinuation(_loader);
-    _discardStaleEmptyTraversal(_loader);
-    if ((previousTraversal != null &&
-            !identical(_emptyTraversal, previousTraversal)) ||
-        (previousContinuation != null &&
-            !identical(_pendingIndexContinuation, previousContinuation))) {
-      autoSkipEmptyMonth = false;
-    }
-    if (!preservePendingContinuation) _pendingIndexContinuation = null;
-    final continuingEmptyTraversal =
-        preservePendingContinuation &&
-        (_pendingIndexContinuation?.emptyTraversal != null ||
-            _emptyTraversal != null);
-    if (!autoSkipEmptyMonth && !continuingEmptyTraversal) {
-      _emptyTraversal = null;
-    }
-    if (!preserveDeferredRetryIntent && _deferredExplicitRetry) {
-      _deferredIndexRefresh = true;
-      _deferredOlderSourceKey = null;
-    } else if (!preserveDeferredRetryIntent) {
-      _clearDeferredRetryIntent();
-    }
-    if (_retryIsBlocked) {
-      _scheduleRetryAtDeadline(refreshIndex: true);
-      return;
-    }
-    final deferred = _takeDeferredRetryIntent();
-    if (deferred != null) {
-      await _runDeferredRetryIntent(
-        deferred.refreshIndex ? deferred : _withIndexRefresh(deferred),
-        _loader,
-        widget.session,
-      );
-      return;
-    }
-    final resetRetries =
-        resetMissingMonthRetries &&
-        !(_pendingIndexContinuation?.preserveMissingMonthRetry ?? false);
+    _requestRefreshGeneration = _loader.refreshGeneration();
+    final generation = ++_loadGeneration;
     if (_loadingLatest) {
-      final generation = ++_loadGeneration;
-      if (preservePendingContinuation) {
-        _rebindIndexContinuation(generation, requestRefreshGeneration);
-      }
       _refreshAfterLoad = true;
-      _resetRetriesAfterLoad |= resetRetries;
-      _autoSkipEmptyAfterLoad = autoSkipEmptyMonth;
+      _resetRetriesAfterLoad |= resetMissingMonthRetries;
       final waiter = Completer<void>();
       _refreshWaiters.add(waiter);
       _invalidateForRefresh();
       return waiter.future;
     }
-    final generation = ++_loadGeneration;
-    if (preservePendingContinuation) {
-      _rebindIndexContinuation(generation, requestRefreshGeneration);
-    }
-    return _runLatest(generation, resetRetries, autoSkipEmptyMonth);
-  }
-
-  void _rebindIndexContinuation(int generation, int refreshGeneration) {
-    final continuation = _pendingIndexContinuation;
-    if (continuation == null) return;
-    _pendingIndexContinuation = (
-      ticket: continuation.ticket,
-      issuedGeneration: generation,
-      issuedRefreshGeneration: refreshGeneration,
-      loader: continuation.loader,
-      session: continuation.session,
-      olderSourceKey: continuation.olderSourceKey,
-      retryMonth: continuation.retryMonth,
-      retrySourceKey: continuation.retrySourceKey,
-      olderAdvanceToken: continuation.olderAdvanceToken,
-      preserveMissingMonthRetry: continuation.preserveMissingMonthRetry,
-      emptyTraversal: continuation.emptyTraversal,
-      emptyMonth: continuation.emptyMonth,
-    );
+    return _runLatest(generation, resetMissingMonthRetries);
   }
 
   void _invalidateForRefresh() {
-    _tileReturn.keepPlace();
     _previewOwnership.invalidate();
     _clearing = true;
     _loader.clear();
     _clearing = false;
-    _thumbnailLoader?.clear();
+    _thumbnailLoader.clear();
     if (!mounted) return;
     setState(() {
       _indexAccepted = false;
       _reauthenticationRequired = false;
-      _retryIndex = false;
-      _retryMonth = null;
-      _retryMonthSourceKey = null;
       _status = null;
-      _retryNotBefore = null;
+      _selection = null;
+      _cancelWait();
     });
   }
 
-  Future<void> _runLatest(
-    int generation,
-    bool resetMissingMonthRetries,
-    bool autoSkipEmptyMonth,
-  ) async {
+  Future<void> _runLatest(int generation, bool resetMissingMonthRetries) async {
     final loader = _loader;
-    _tileReturn.keepPlace();
     _previewOwnership.invalidate();
     final refreshRequest = widget.refreshRequest;
-    _autoSkipEmptyMonthGeneration = autoSkipEmptyMonth ? generation : null;
-    if (autoSkipEmptyMonth) _ensureDiscoveryTraversal();
-    _retryTimer?.cancel();
-    _retryTimer = null;
+    _cancelWait();
     _loadingLatest = true;
     _latestOwnerGeneration = generation;
-    _thumbnailLoader?.clear();
+    _thumbnailLoader.clear();
     final failureGeneration = _failureGeneration;
     final requestRefreshGeneration = loader.refreshGeneration();
     _requestRefreshGeneration = requestRefreshGeneration;
-    if (resetMissingMonthRetries) {
-      _revalidatedMissingMonths.clear();
-      final continuingEmptyTraversal =
-          _pendingIndexContinuation?.emptyTraversal != null ||
-          _emptyTraversal != null;
-      if (!autoSkipEmptyMonth && !continuingEmptyTraversal) {
-        _emptyTraversal = null;
-      }
-    }
+    if (resetMissingMonthRetries) _missingMonths.clear();
     setState(() {
       _indexAccepted = false;
       _reauthenticationRequired = false;
-      _retryIndex = false;
-      _retryMonth = null;
-      _retryMonthSourceKey = null;
       _status = null;
-      _retryNotBefore = null;
-      _handledError = null;
-      _handledRequest = null;
-      _handledMonth = null;
+      _selection = null;
+      _handledIndexError = null;
+      _handledMonthErrors.clear();
     });
     try {
-      await loader.loadLatest();
+      final load = loader.loadLatest();
+      // Only now: the loader no longer counts the old index as current.
+      _keepMonths();
+      await load;
     } finally {
       if (identical(loader, _loader) && _latestOwnerGeneration == generation) {
         _loadingLatest = false;
       }
     }
     if (!mounted || !identical(loader, _loader)) return;
-    _discardStaleIndexContinuation(loader);
-    _discardStaleEmptyTraversal(loader);
     if (_refreshAfterLoad) {
       final resetRetries = _resetRetriesAfterLoad;
-      final autoSkipEmpty = _autoSkipEmptyAfterLoad;
       final waiters = List<Completer<void>>.of(_refreshWaiters);
       _refreshWaiters.clear();
       _refreshAfterLoad = false;
       _resetRetriesAfterLoad = false;
-      _autoSkipEmptyAfterLoad = false;
-      if (!_isDestinationVisible) {
-        for (final waiter in waiters) {
-          if (!waiter.isCompleted) waiter.complete();
-        }
-        return;
-      }
       try {
-        await _runLatest(_loadGeneration, resetRetries, autoSkipEmpty);
+        if (_isDestinationVisible) {
+          await _runLatest(_loadGeneration, resetRetries);
+        }
       } finally {
         for (final waiter in waiters) {
           if (!waiter.isCompleted) waiter.complete();
@@ -1446,410 +939,8 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       _clearForSessionLoss();
       return;
     }
-    setState(() => _indexAccepted = loader.indexError == null);
+    if (loader.indexError == null && !_indexAccepted) _acceptIndex();
     _onLoaderChanged(loader);
-    if (generation == _loadGeneration) {
-      final continuation = _pendingIndexContinuation;
-      if (continuation != null) {
-        await _resumeIndexContinuation(continuation, generation);
-      }
-    }
-  }
-
-  bool _ownsOlderAdvance(
-    PhotosLibraryMonthLoader loader,
-    AccountSession session,
-    int generation,
-    String sourceKey,
-    String token,
-  ) =>
-      mounted &&
-      identical(loader, _loader) &&
-      identical(session, widget.session) &&
-      generation == _loadGeneration &&
-      _olderAdvanceToken == token &&
-      _isCurrentSession() &&
-      loader.activeMonthKey == sourceKey;
-
-  Future<void> _loadOlderMonth(
-    PhotosLibraryMonthLoader loader,
-    AccountSession session,
-    int generation,
-    String sourceKey, {
-    _PhotosLibraryEmptyTraversal? traversal,
-    String? advanceToken,
-  }) async {
-    if (!_isCurrentSession()) {
-      _clearForSessionLoss();
-      return;
-    }
-    if (!_ownsOlderCallback(loader, session, generation, sourceKey)) return;
-    final token =
-        advanceToken ?? '$generation:$sourceKey:${++_olderAdvanceSerial}';
-    final inheritedToken =
-        advanceToken != null && _olderAdvanceToken == advanceToken;
-    if ((_olderAdvanceToken != null && !inheritedToken) ||
-        (_retryIsBlocked &&
-            _deferredOlderSourceKey == sourceKey &&
-            !inheritedToken)) {
-      return;
-    }
-    if (!inheritedToken) _olderAdvanceToken = token;
-    final failureGeneration = _failureGeneration;
-    final operation = traversal ?? _startEmptyTraversal(discovery: false);
-    try {
-      if (!_ownsEmptyTraversal(operation) || operation.discovery) return;
-      _autoSkipEmptyMonthGeneration = null;
-      final deferred = _takeDeferredRetryIntent();
-      if (deferred != null) {
-        await _runDeferredRetryIntent(
-          _withIndexRefresh(deferred, olderSourceKey: sourceKey),
-          loader,
-          session,
-        );
-        return;
-      }
-      if (_retryIsBlocked) {
-        _scheduleRetryAtDeadline(refreshIndex: true, olderSourceKey: sourceKey);
-        return;
-      }
-      if (!_ownsOlderAdvance(loader, session, generation, sourceKey, token)) {
-        return;
-      }
-      final keys = loader.monthKeys;
-      final index = keys.indexOf(sourceKey);
-      if (index < 0 || index + 1 >= keys.length) {
-        _retireEmptyTraversal(operation);
-        return;
-      }
-      final older = keys[index + 1];
-      operation.candidateMonth = older;
-      if (!loader.loadedMonths.containsKey(older)) {
-        await loader.loadOlderThan(sourceKey);
-      }
-      if (!_ownsOlderAdvance(loader, session, generation, sourceKey, token)) {
-        return;
-      }
-      final currentKeys = loader.monthKeys;
-      final currentIndex = currentKeys.indexOf(sourceKey);
-      if (currentIndex < 0 ||
-          currentIndex + 1 >= currentKeys.length ||
-          currentKeys[currentIndex + 1] != older) {
-        return;
-      }
-      if (loader.loadedMonths.containsKey(older) ||
-          loader.monthErrors.containsKey(older)) {
-        final error = loader.monthErrors[older];
-        if (error != null) {
-          _handleFailure(
-            error,
-            PhotosLibraryRequest.month,
-            month: older,
-            sourceMonth: sourceKey,
-          );
-        } else {
-          _selectMonth(older);
-          operation.candidateMonth = older;
-          await loader.activateMonth(older);
-          if (!_ownsEmptyTraversal(operation) ||
-              generation != _loadGeneration ||
-              _olderAdvanceToken != token ||
-              loader.activeMonthKey != older) {
-            return;
-          }
-          final acceptedKeys = loader.monthKeys;
-          final acceptedIndex = acceptedKeys.indexOf(sourceKey);
-          if (acceptedIndex < 0 ||
-              acceptedIndex + 1 >= acceptedKeys.length ||
-              acceptedKeys[acceptedIndex + 1] != older) {
-            return;
-          }
-          _clearRecoveredOlderRetry(
-            loader,
-            session,
-            generation,
-            failureGeneration,
-            sourceKey,
-            older,
-          );
-          if (loader.loadedMonths[older]?.isEmpty == true &&
-              loader.isServerEmptyMonth(older)) {
-            await _refreshIndexThenAdvanceOlder(
-              loader,
-              session,
-              generation,
-              older,
-              operation,
-            );
-          } else {
-            _emptyTraversal = null;
-          }
-        }
-      }
-    } finally {
-      if (!inheritedToken && _olderAdvanceToken == token) {
-        _olderAdvanceToken = null;
-      }
-    }
-  }
-
-  /// Answers a tap on the Library destination while it is shown: to the top of
-  /// the month, and from there to the newest month.
-  void _backToTop() {
-    if (!mounted || ModalRoute.isCurrentOf(context) == false) return;
-    if (_tileReturn.backToTop?.call() ?? false) return;
-    final active = _loader.activeMonthKey;
-    if (active == null) return;
-    unawaited(
-      _loadNewerMonth(
-        _loader,
-        widget.session,
-        _loadGeneration,
-        active,
-        newest: true,
-      ),
-    );
-  }
-
-  /// Opens the month after [sourceKey] at its end, where scrolling up from
-  /// [sourceKey] leads, or the [newest] month at its top. The loader usually
-  /// still holds the month after [sourceKey].
-  Future<void> _loadNewerMonth(
-    PhotosLibraryMonthLoader loader,
-    AccountSession session,
-    int generation,
-    String sourceKey, {
-    bool newest = false,
-  }) async {
-    if (!_isCurrentSession()) {
-      _clearForSessionLoss();
-      return;
-    }
-    if (!_ownsOlderCallback(loader, session, generation, sourceKey)) return;
-    final keys = loader.monthKeys;
-    final index = keys.indexOf(sourceKey);
-    if (index <= 0) return;
-    final newer = keys[newest ? 0 : index - 1];
-    if (_retryIsBlocked && !loader.loadedMonths.containsKey(newer)) return;
-    _abandonOlderMonth();
-    _selectMonth(newer);
-    _tileReturn.place = newest
-        ? null
-        : PhotosLibraryPlace.end(
-            bucketKey: newer,
-            scrollIdentity: _monthScrollIdentity,
-          );
-    await loader.activateMonth(newer);
-  }
-
-  /// Drops a pending or failed step to an older month, because the person went
-  /// the other way.
-  void _abandonOlderMonth() {
-    _olderAdvanceToken = null;
-    _emptyTraversal = null;
-    _pendingIndexContinuation = null;
-    _autoSkipEmptyMonthGeneration = null;
-    if (_retryMonth == null) return;
-    _clearDeferredRetryIntent();
-    setState(() {
-      _status = null;
-      _retryMonth = null;
-      _retryMonthSourceKey = null;
-      _handledError = null;
-      _handledRequest = null;
-      _handledMonth = null;
-    });
-  }
-
-  bool _ownsOlderCallback(
-    PhotosLibraryMonthLoader loader,
-    AccountSession session,
-    int generation,
-    String sourceKey,
-  ) =>
-      mounted &&
-      identical(loader, _loader) &&
-      identical(session, widget.session) &&
-      generation == _loadGeneration &&
-      _isCurrentSession() &&
-      loader.activeMonthKey == sourceKey;
-
-  bool _clearRecoveredOlderRetry(
-    PhotosLibraryMonthLoader loader,
-    AccountSession session,
-    int generation,
-    int failureGeneration,
-    String sourceKey,
-    String olderMonth,
-  ) {
-    if (!mounted ||
-        !identical(loader, _loader) ||
-        !identical(session, widget.session) ||
-        generation != _loadGeneration ||
-        !_isCurrentSession() ||
-        loader.activeMonthKey != olderMonth ||
-        failureGeneration != _failureGeneration ||
-        _retryMonth != olderMonth ||
-        _retryMonthSourceKey != sourceKey ||
-        _status is! PhotosLibraryRetryable) {
-      return false;
-    }
-    setState(() {
-      _status = null;
-      _retryMonth = null;
-      _retryMonthSourceKey = null;
-      _retryNotBefore = null;
-      _handledError = null;
-      _handledRequest = null;
-      _handledMonth = null;
-    });
-    return true;
-  }
-
-  Future<void> _refreshIndexThenAdvanceOlder(
-    PhotosLibraryMonthLoader loader,
-    AccountSession session,
-    int generation,
-    String emptyMonth,
-    _PhotosLibraryEmptyTraversal traversal,
-  ) async {
-    if (!_ownsEmptyTraversal(traversal) ||
-        !identical(loader, traversal.loader) ||
-        !identical(session, traversal.session) ||
-        generation != _loadGeneration ||
-        traversal.busy) {
-      return;
-    }
-    traversal.busy = true;
-    traversal.candidateMonth = emptyMonth;
-    traversal.recheckedMonths.add(emptyMonth);
-    final refresh = _loadLatest(
-      resetMissingMonthRetries: false,
-      autoSkipEmptyMonth: traversal.discovery,
-      preservePendingContinuation: true,
-    );
-    if (!_ownsEmptyTraversal(traversal)) {
-      await refresh;
-      return;
-    }
-    final refreshGeneration = _loadGeneration;
-    final issuedRefreshGeneration = loader.refreshGeneration();
-    _pendingIndexContinuation = (
-      ticket: Object(),
-      issuedGeneration: refreshGeneration,
-      issuedRefreshGeneration: issuedRefreshGeneration,
-      loader: loader,
-      session: session,
-      olderSourceKey: emptyMonth,
-      retryMonth: null,
-      retrySourceKey: null,
-      olderAdvanceToken: null,
-      preserveMissingMonthRetry: true,
-      emptyTraversal: traversal,
-      emptyMonth: emptyMonth,
-    );
-    try {
-      await refresh;
-    } finally {
-      if (_ownsEmptyTraversal(traversal)) traversal.busy = false;
-    }
-  }
-
-  Future<void> _continueEmptyTraversal(
-    PhotosLibraryMonthLoader loader,
-    AccountSession session,
-    int generation,
-    _PhotosLibraryEmptyTraversal traversal,
-    String emptyMonth,
-  ) async {
-    if (!_ownsEmptyTraversal(traversal) ||
-        !identical(loader, traversal.loader) ||
-        !identical(session, traversal.session) ||
-        generation != _loadGeneration ||
-        traversal.advancing ||
-        _retryIsBlocked ||
-        !_indexAccepted ||
-        _status != null ||
-        _reauthenticationRequired) {
-      return;
-    }
-    traversal.advancing = true;
-    try {
-      final keys = loader.monthKeys;
-      final index = keys.indexOf(emptyMonth);
-      if (index < 0) {
-        _retireEmptyTraversal(traversal);
-        _publishCurrentLibraryState(loader, session, generation);
-        return;
-      }
-      if (loader.activeMonthKey != emptyMonth) {
-        _selectMonth(emptyMonth);
-        await loader.activateMonth(emptyMonth);
-        if (!_ownsEmptyTraversal(traversal) ||
-            generation != _loadGeneration ||
-            _status != null ||
-            _reauthenticationRequired) {
-          return;
-        }
-      }
-      final selectedItems = loader.loadedMonths[emptyMonth];
-      if (selectedItems == null) return;
-      if (selectedItems.isNotEmpty || !loader.isServerEmptyMonth(emptyMonth)) {
-        _retireEmptyTraversal(traversal);
-        _publishCurrentLibraryState(loader, session, generation);
-        return;
-      }
-      if (!traversal.visitedMonths.contains(emptyMonth) &&
-          traversal.visitedMonths.length >= 3) {
-        _retireEmptyTraversal(traversal);
-        _publishCurrentLibraryState(loader, session, generation);
-        return;
-      }
-      traversal.visitedMonths.add(emptyMonth);
-      if (index + 1 >= keys.length) {
-        _retireEmptyTraversal(traversal);
-        _publishCurrentLibraryState(loader, session, generation);
-        return;
-      }
-      final next = keys[index + 1];
-      if (traversal.visitedMonths.contains(next)) {
-        _retireEmptyTraversal(traversal);
-        _publishCurrentLibraryState(loader, session, generation);
-        return;
-      }
-      traversal.candidateMonth = next;
-      _selectMonth(next);
-      await loader.activateMonth(next);
-      if (!_ownsEmptyTraversal(traversal) ||
-          generation != _loadGeneration ||
-          _retryIsBlocked ||
-          !_indexAccepted ||
-          _status != null ||
-          _reauthenticationRequired) {
-        return;
-      }
-      final nextItems = loader.loadedMonths[next];
-      if (nextItems == null) return;
-      if (nextItems.isEmpty && loader.isServerEmptyMonth(next)) {
-        if (traversal.visitedMonths.length >= 3) {
-          _retireEmptyTraversal(traversal);
-          _publishCurrentLibraryState(loader, session, generation);
-          return;
-        }
-        await _refreshIndexThenAdvanceOlder(
-          loader,
-          session,
-          generation,
-          next,
-          traversal,
-        );
-      } else {
-        _retireEmptyTraversal(traversal);
-        _publishCurrentLibraryState(loader, session, generation);
-      }
-    } finally {
-      if (_ownsEmptyTraversal(traversal)) traversal.advancing = false;
-    }
   }
 
   /// Lets the open still preview re-read its order, after the frame when a
@@ -1877,12 +968,11 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       _clearForSessionLoss();
       return;
     }
-    _thumbnailLoader?.retainAcceptedMonths(
+    _thumbnailLoader.retainAcceptedMonths(
       owner.acceptedMonths,
       ownerGeneration: _loadGeneration,
     );
-    _discardStaleIndexContinuation(owner);
-    _discardStaleEmptyTraversal(owner);
+    _dropStaleSelection();
     if (_status != null || _reauthenticationRequired) {
       setState(() {});
       return;
@@ -1890,19 +980,13 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     final requestedRefresh = _requestRefreshGeneration;
     if (requestedRefresh != null &&
         requestedRefresh != _loader.refreshGeneration()) {
-      _pendingIndexContinuation = null;
-      final traversal = _emptyTraversal;
-      if (traversal != null) _retireEmptyTraversal(traversal);
       _clearing = true;
       _loader.clear();
       _clearing = false;
-      _thumbnailLoader?.clear();
+      _thumbnailLoader.clear();
       setState(() {
         _indexAccepted = false;
-        _status = null;
-        _reauthenticationRequired = false;
-        _retryMonth = null;
-        _retryMonthSourceKey = null;
+        _selection = null;
       });
       if (_parentRefreshRequest != widget.refreshRequest) {
         // Navigation already owns the return refresh; didUpdateWidget will
@@ -1922,80 +1006,118 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         // not cause another index read until the person returns to Library.
         _refreshAfterLoad = false;
         _resetRetriesAfterLoad = false;
-        _autoSkipEmptyAfterLoad = false;
       }
       return;
     }
     final indexError = _loader.indexError;
     if (indexError != null) {
-      _handleFailure(indexError, PhotosLibraryRequest.bucketIndex);
+      if (!identical(indexError, _handledIndexError)) {
+        _handledIndexError = indexError;
+        _handleFailure(indexError, PhotosLibraryRequest.bucketIndex);
+      }
       return;
     }
     if (_loader.isLoadingIndex) return;
-    if (!_indexAccepted) setState(() => _indexAccepted = true);
-    final active = _loader.activeMonthKey;
-    final selected = _selectedMonthKey;
-    if (selected != null && !_loader.monthKeys.contains(selected)) {
-      _selectMonth(active);
-    } else if (selected != null && active != selected) {
-      unawaited(_loader.activateMonth(selected));
-      return;
-    } else if (active != null) {
-      _selectMonth(active);
-    } else {
-      _selectMonth(null);
-    }
-    final monthError = active == null ? null : _loader.monthErrors[active];
-    if (monthError != null) {
-      _handleFailure(monthError, PhotosLibraryRequest.month, month: active);
-      return;
-    }
-    final activeItems = active == null ? null : _loader.loadedMonths[active];
-    final traversal = _emptyTraversal;
-    final pendingTraversal = _pendingIndexContinuation;
-    if (active != null &&
-        activeItems != null &&
-        activeItems.isEmpty &&
-        _loader.isServerEmptyMonth(active) &&
-        _autoSkipEmptyMonthGeneration == _loadGeneration &&
-        traversal != null &&
-        traversal.discovery &&
-        _ownsEmptyTraversal(traversal)) {
-      if (traversal.busy || traversal.advancing) return;
-      if (pendingTraversal?.emptyTraversal == traversal &&
-          pendingTraversal?.issuedGeneration == _loadGeneration &&
-          identical(pendingTraversal?.loader, owner) &&
-          identical(pendingTraversal?.session, widget.session) &&
-          pendingTraversal?.issuedRefreshGeneration ==
-              owner.refreshGeneration()) {
-        return;
-      }
-      if (traversal.recheckedMonths.add(active)) {
-        unawaited(
-          _refreshIndexThenAdvanceOlder(
-            _loader,
-            widget.session,
-            _loadGeneration,
-            active,
-            traversal,
-          ),
-        );
-      } else {
-        unawaited(
-          _continueEmptyTraversal(
-            _loader,
-            widget.session,
-            _loadGeneration,
-            traversal,
-            active,
-          ),
-        );
-      }
-      return;
-    }
+    if (!_indexAccepted) _acceptIndex();
+    _handleMonthErrors(owner);
     // A loader notification from an older body request cannot clear a newer
     // terminal or retryable status. Explicit refresh/retry clears status.
-    setState(() {});
+    if (mounted) setState(() {});
+  }
+
+  /// Shows the new index, and asks for the months the list has on screen,
+  /// which need not be the newest.
+  void _acceptIndex() {
+    setState(() => _indexAccepted = true);
+    _showMonthsInView();
+  }
+
+  void _showMonthsInView() {
+    final inView = _inView;
+    if (inView == null) return;
+    final keys = _loader.monthKeys;
+    if (!keys.contains(inView.$1) || !keys.contains(inView.$2)) return;
+    unawaited(_loader.showMonths(inView.$1, inView.$2));
+  }
+
+  void _monthsInView(String newest, String oldest) {
+    if (!mounted) return;
+    _inView = (newest, oldest);
+    if (_indexAccepted && _status == null && _isCurrentSession()) {
+      _showMonthsInView();
+    }
+  }
+
+  /// Acts once on each month read that failed. A month that can be tried again
+  /// says so in its place; see [_noteFor].
+  void _handleMonthErrors(PhotosLibraryMonthLoader owner) {
+    final errors = owner.monthErrors;
+    _handledMonthErrors.removeWhere((key, e) => !identical(errors[key], e));
+    for (final MapEntry(key: month, value: error) in errors.entries) {
+      if (identical(_handledMonthErrors[month], error)) continue;
+      _handledMonthErrors[month] = error;
+      switch (photosLibraryFailure(
+        error,
+        request: PhotosLibraryRequest.month,
+      )) {
+        case PhotosLibraryIgnore():
+          break;
+        case PhotosLibraryRefreshIndex():
+          if (_missingMonths.add(month)) {
+            unawaited(_loadLatest(resetMissingMonthRetries: false));
+            return;
+          }
+        case PhotosLibraryShowStatus(
+          status: PhotosLibraryRetryable(:final problem),
+        ):
+          _holdRequests(problem.retryAfter);
+        case PhotosLibraryShowStatus() || PhotosLibraryReauthenticate():
+          _handleFailure(error, PhotosLibraryRequest.month);
+          return;
+      }
+    }
+  }
+
+  /// What a month that could not be read says in its place.
+  String? _noteFor(Object error) => switch (photosLibraryFailure(
+    error,
+    request: PhotosLibraryRequest.month,
+  )) {
+    PhotosLibraryRefreshIndex() => 'Month no longer available',
+    PhotosLibraryShowStatus(status: PhotosLibraryRetryable(:final problem)) =>
+      error is http.ClientException ||
+              error is TimeoutException ||
+              (widget.offline?.value == true &&
+                  problem.type == 'urn:stube:problem:unavailable')
+          ? 'Its photos need the server'
+          : problem.title,
+    _ => null,
+  };
+
+  void _retryMonth(PhotosLibraryMonthLoader owner, String month) {
+    if (!mounted || !identical(owner, _loader)) return;
+    if (!_isCurrentSession()) {
+      _clearForSessionLoss();
+      return;
+    }
+    if (_retryIsBlocked) {
+      setState(() {});
+      return;
+    }
+    if (_refreshDue) {
+      unawaited(_loadLatest(resetMissingMonthRetries: true));
+      return;
+    }
+    if (!_indexAccepted || !owner.monthKeys.contains(month)) return;
+    final error = owner.monthErrors[month];
+    if (error == null) return;
+    owner.resumeMonthReads();
+    if (photosLibraryFailure(error, request: PhotosLibraryRequest.month)
+        is PhotosLibraryRefreshIndex) {
+      unawaited(_loadLatest(resetMissingMonthRetries: true));
+    } else {
+      unawaited(owner.loadMonth(month));
+    }
   }
 
   int get _parentRefreshRequest =>
@@ -2019,107 +1141,27 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     });
   }
 
-  void _handleFailure(
-    Object error,
-    PhotosLibraryRequest request, {
-    String? month,
-    String? sourceMonth,
-  }) {
-    if (identical(error, _handledError) &&
-        request == _handledRequest &&
-        month == _handledMonth) {
-      return;
-    }
-    _handledError = error;
-    _handledRequest = request;
-    _handledMonth = month;
+  /// Shows what a failed request means for the whole Library.
+  void _handleFailure(Object error, PhotosLibraryRequest request) {
     _failureGeneration++;
-    final failure = photosLibraryFailure(error, request: request);
-    switch (failure) {
-      case PhotosLibraryIgnore():
+    switch (photosLibraryFailure(error, request: request)) {
+      case PhotosLibraryIgnore() || PhotosLibraryRefreshIndex():
         return;
       case PhotosLibraryReauthenticate():
         _clearBeforeStatus(() {
           _reauthenticationRequired = true;
           _status = null;
-          _retryIndex = false;
-          _retryMonth = null;
-          _retryMonthSourceKey = null;
         });
-      case PhotosLibraryRefreshIndex():
-        if (month != null && _revalidatedMissingMonths.add(month)) {
-          final sourceKey = sourceMonth;
-          final traversal = _emptyTraversal;
-          if (sourceKey == null &&
-              traversal != null &&
-              traversal.candidateMonth == month) {
-            traversal.busy = false;
-            traversal.advancing = false;
-            unawaited(
-              _refreshIndexThenRetryTarget(
-                _loader,
-                widget.session,
-                null,
-                month,
-                null,
-                resetMissingMonthRetries: false,
-              ),
-            );
-          } else if (sourceKey == null) {
-            final autoSkipEmpty =
-                _autoSkipEmptyMonthGeneration == _loadGeneration;
-            unawaited(
-              _loadLatest(
-                resetMissingMonthRetries: false,
-                autoSkipEmptyMonth: autoSkipEmpty,
-              ),
-            );
-          } else {
-            unawaited(
-              _refreshIndexThenRetryTarget(
-                _loader,
-                widget.session,
-                sourceKey,
-                month,
-                sourceKey,
-                resetMissingMonthRetries: false,
-              ),
-            );
-          }
-          return;
-        }
-        _setStatus(
-          PhotosLibraryRetryable(
-            const StubeProblem(
-              type: 'about:blank',
-              title: 'Month no longer available',
-              status: 404,
-              detail: 'Refresh your library to try again.',
-            ),
-          ),
-          retryIndex: true,
-        );
       case PhotosLibraryShowStatus(:final status, :final clearsLibrary):
-        _retryNotBefore =
-            status is PhotosLibraryRetryable &&
-                status.problem.retryAfter != null
-            ? _now.add(status.problem.retryAfter!)
-            : null;
         _clearBeforeStatus(() {
           _status = status;
           _reauthenticationRequired = false;
-          _retryIndex =
-              !clearsLibrary &&
-              request == PhotosLibraryRequest.bucketIndex &&
-              status is PhotosLibraryRetryable;
-          _retryMonth =
-              !clearsLibrary &&
-                  request == PhotosLibraryRequest.month &&
-                  status is PhotosLibraryRetryable
-              ? month
-              : null;
-          _retryMonthSourceKey = _retryMonth == null ? null : sourceMonth;
+          _selection = null;
+          _forgetMonths();
         }, clearLibrary: clearsLibrary);
+        if (status is PhotosLibraryRetryable) {
+          _holdRequests(status.problem.retryAfter);
+        }
     }
   }
 
@@ -2130,26 +1172,13 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     _retryTimer = null;
     _settleRefreshWaiters();
     if (!mounted || alreadyInactive) return;
-    _clearDeferredRetryIntent();
-    _pendingIndexContinuation = null;
-    _emptyTraversal = null;
     ++_loadGeneration;
     _refreshAfterLoad = false;
     _resetRetriesAfterLoad = false;
-    _olderAdvanceToken = null;
-    _previewOwnership.invalidate();
-    _clearing = true;
-    _loader.clear();
-    _clearing = false;
-    _thumbnailLoader?.clear();
     _clearBeforeStatus(() {
-      _indexAccepted = false;
       _reauthenticationRequired = true;
       _status = null;
-      _retryIndex = false;
-      _retryMonth = null;
-      _retryMonthSourceKey = null;
-    }, clearLibrary: false);
+    });
   }
 
   void _settleRefreshWaiters() {
@@ -2163,33 +1192,24 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   void _clearBeforeStatus(VoidCallback update, {bool clearLibrary = true}) {
     if (clearLibrary) {
       _previewOwnership.invalidate();
+      // The server's wait still holds; only what was due after it is dropped.
       _retryTimer?.cancel();
       _retryTimer = null;
-      _clearDeferredRetryIntent();
-      _pendingIndexContinuation = null;
-      final traversal = _emptyTraversal;
-      if (traversal != null) _retireEmptyTraversal(traversal);
-      _olderAdvanceToken = null;
+      _refreshDue = false;
       _clearing = true;
       _loader.clear();
       _clearing = false;
-      _thumbnailLoader?.clear();
+      _thumbnailLoader.clear();
     }
     if (!mounted) return;
     setState(() {
-      if (clearLibrary) _indexAccepted = false;
+      if (clearLibrary) {
+        _indexAccepted = false;
+        _selection = null;
+        _inView = null;
+        _forgetMonths();
+      }
       update();
-    });
-  }
-
-  void _setStatus(PhotosLibraryStatus status, {bool retryIndex = false}) {
-    if (!mounted) return;
-    setState(() {
-      _status = status;
-      _reauthenticationRequired = false;
-      _retryIndex = retryIndex;
-      _retryMonth = null;
-      _retryMonthSourceKey = null;
     });
   }
 
@@ -2206,48 +1226,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     }
     _retryIntentInFlight = renderedStatus;
     try {
-      if (_retryIsBlocked) {
-        final continuation = _pendingIndexContinuation;
-        _scheduleRetryAtDeadline(
-          refreshIndex: _retryIndex || _retryMonth == null,
-          olderSourceKey: continuation?.olderSourceKey,
-          retryMonth: _retryMonth ?? continuation?.retryMonth,
-          retrySourceKey: _retryMonthSourceKey ?? continuation?.retrySourceKey,
-          explicitRetry: true,
-        );
-        return;
-      }
-      final deferred = _takeDeferredRetryIntent();
-      if (deferred != null) {
-        final retryTarget = _retryMonth;
-        final retrySource = _retryMonthSourceKey;
-        final intent = deferred.refreshIndex && retryTarget != null
-            ? (
-                refreshIndex: deferred.refreshIndex,
-                olderSourceKey: deferred.olderSourceKey,
-                retryMonth: deferred.retryMonth ?? retryTarget,
-                retrySourceKey: deferred.retrySourceKey ?? retrySource,
-              )
-            : deferred;
-        await _runDeferredRetryIntent(intent, _loader, widget.session);
-        return;
-      }
-      if (_retryIndex || _retryMonth == null) {
-        await _loadLatest(
-          resetMissingMonthRetries: true,
-          autoSkipEmptyMonth: _autoSkipEmptyMonthGeneration == _loadGeneration,
-          preservePendingContinuation: true,
-        );
-        return;
-      }
-      final month = _retryMonth!;
-      await _retryMonthRequest(
-        month,
-        _loader,
-        widget.session,
-        _loadGeneration,
-        sourceKey: _retryMonthSourceKey,
-      );
+      await _loadLatest(resetMissingMonthRetries: true);
     } finally {
       if (identical(_retryIntentInFlight, renderedStatus)) {
         _retryIntentInFlight = null;
@@ -2255,108 +1234,75 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     }
   }
 
-  Future<void> _retryMonthRequest(
-    String month,
-    PhotosLibraryMonthLoader loader,
-    AccountSession session,
-    int generation, {
-    String? sourceKey,
-  }) async {
-    final traversal = _emptyTraversal;
-    final resumesTraversalCandidate =
-        traversal != null &&
-        _ownsEmptyTraversal(traversal) &&
-        (sourceKey != null || traversal.candidateMonth == month);
+  /// Answers a tap on the Library destination while it is shown.
+  void _backToTop() {
     if (!mounted ||
-        !identical(loader, _loader) ||
-        !identical(session, widget.session) ||
-        generation != _loadGeneration ||
-        !_isCurrentSession()) {
+        ModalRoute.isCurrentOf(context) == false ||
+        _selection != null) {
       return;
     }
-    if (resumesTraversalCandidate) _pendingIndexContinuation = null;
-    if (sourceKey != null) _autoSkipEmptyMonthGeneration = null;
-    if (sourceKey != null) {
-      final index = loader.monthKeys.indexOf(sourceKey);
-      if (loader.activeMonthKey != sourceKey ||
-          index < 0 ||
-          index + 1 >= loader.monthKeys.length ||
-          loader.monthKeys[index + 1] != month) {
-        unawaited(_loadLatest(resetMissingMonthRetries: true));
-        return;
-      }
-    } else if (!loader.monthKeys.contains(month)) {
-      unawaited(_loadLatest(resetMissingMonthRetries: true));
+    _tileReturn.backToTop?.call();
+  }
+
+  /// Keeps the months with selected and open photos loaded wherever the list
+  /// is scrolled.
+  void _keepMonths() {
+    final selection = _selection;
+    final still = _still;
+    _loader.keptMonths = {
+      if (selection != null) selection.accepted.key,
+      if (still != null && !still.closed && !still.retired) still.accepted.key,
+    };
+  }
+
+  /// Ends a selection whose month was replaced, and drops photos that left it.
+  void _dropStaleSelection() {
+    final selection = _selection;
+    if (selection == null) return;
+    if (!_loader.isAcceptedMonth(selection.accepted)) {
+      _selection = null;
+      _keepMonths();
       return;
     }
-    _retryTimer?.cancel();
-    _retryTimer = null;
+    final count = selection.photos.length;
+    selection.photos.removeWhere(
+      (_, item) => !_loader.containsAcceptedItem(selection.accepted, item),
+    );
+    if (selection.photos.length != count) selection.choosing = false;
+  }
+
+  void _startSelection(String month) {
+    final accepted = _loader.captureAcceptedMonth(month);
+    if (accepted == null) return;
+    setState(() => _selection = _Selection(accepted));
+    _keepMonths();
+  }
+
+  void _toggleSelected(PhotosTimelineBucketItem item) {
+    final selection = _selection;
+    if (selection == null) return;
     setState(() {
-      _status = null;
-      _retryMonth = null;
-      _retryMonthSourceKey = null;
-      _handledError = null;
-      _retryNotBefore = null;
+      selection.otherMonth = !identical(_monthOf[item], selection.accepted);
+      if (selection.otherMonth) return;
+      final photos = selection.photos;
+      if (photos.remove(item.id) == null && photos.length < 500) {
+        photos[item.id] = item;
+      }
     });
-    if (resumesTraversalCandidate) {
-      traversal.advancing = true;
-    }
-    try {
-      await loader.loadMonth(month);
-      if (!mounted ||
-          !identical(loader, _loader) ||
-          !identical(session, widget.session) ||
-          generation != _loadGeneration ||
-          !_isCurrentSession()) {
-        return;
+  }
+
+  /// Back from the album picker, or out of selection.
+  void _closeSelection() {
+    final selection = _selection;
+    if (selection == null) return;
+    setState(() {
+      if (selection.choosing) {
+        selection.choosing = false;
+      } else {
+        _selection = null;
       }
-      final error = loader.monthErrors[month];
-      if (error != null) {
-        _handleFailure(
-          error,
-          PhotosLibraryRequest.month,
-          month: month,
-          sourceMonth: sourceKey,
-        );
-      } else if (loader.loadedMonths.containsKey(month)) {
-        _selectMonth(month);
-        await loader.activateMonth(month);
-        if (!mounted ||
-            !identical(loader, _loader) ||
-            !identical(session, widget.session) ||
-            generation != _loadGeneration ||
-            !_isCurrentSession()) {
-          return;
-        }
-        if (resumesTraversalCandidate &&
-            loader.loadedMonths[month]?.isEmpty == true) {
-          if (loader.isServerEmptyMonth(month)) {
-            if (traversal.visitedMonths.length >= 3) {
-              _retireEmptyTraversal(traversal);
-              _publishCurrentLibraryState(loader, session, generation);
-            } else {
-              traversal.advancing = false;
-              await _refreshIndexThenAdvanceOlder(
-                loader,
-                session,
-                generation,
-                month,
-                traversal,
-              );
-            }
-          } else {
-            _retireEmptyTraversal(traversal);
-            _publishCurrentLibraryState(loader, session, generation);
-          }
-        } else if (resumesTraversalCandidate) {
-          _retireEmptyTraversal(traversal);
-        }
-      }
-    } finally {
-      if (resumesTraversalCandidate && _ownsEmptyTraversal(traversal)) {
-        traversal.advancing = false;
-      }
-    }
+    });
+    _keepMonths();
   }
 
   Widget _withOfflineBanner(Widget content) {
@@ -2404,113 +1350,252 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     ),
   );
 
-  Widget _emptyMonthMessage({
-    required bool olderAvailable,
-    required bool serverWasEmpty,
-    required VoidCallback? loadOlder,
-    required VoidCallback? loadNewer,
-  }) => _scrollableStatus(
-    Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (loadNewer != null)
-          TextButton(onPressed: loadNewer, child: const Text('Newer')),
-        StubeEmptyState(
-          title: serverWasEmpty
-              ? 'No photos in this month'
-              : 'No accessible photos in this month',
-          icon: 'photos',
-          description: !serverWasEmpty
-              ? 'Photos in this month are not currently accessible.'
-              : olderAvailable
-              ? 'There are no photos in this month. Browse older months for more.'
-              : 'There are no photos in this month.',
-        ),
-        if (olderAvailable)
-          TextButton(onPressed: loadOlder, child: const Text('Older')),
-      ],
-    ),
-  );
-
-  @override
-  Widget build(BuildContext context) {
-    final active = _loader.activeMonthKey;
-    final activeIndex = active == null ? -1 : _loader.monthKeys.indexOf(active);
-    final olderAvailable =
-        activeIndex >= 0 && activeIndex + 1 < _loader.monthKeys.length;
+  /// The months of the list. The same list as long as nothing shown in it
+  /// changed, so that the grid cuts its rows again only then.
+  List<PhotosLibraryTimelineMonth> _timelineMonths() {
     final loader = _loader;
+    final loaded = _indexAccepted
+        ? loader.loadedMonths
+        : const <String, List<PhotosTimelineBucketItem>>{};
+    final errors = _indexAccepted
+        ? loader.monthErrors
+        : const <String, Object>{};
+    final waiting = _retryIsBlocked;
+    final inputs = <_MonthInput>[];
+    for (final (key, count) in _shape) {
+      final accepted = loaded.containsKey(key)
+          ? loader.captureAcceptedMonth(key)
+          : null;
+      final items = accepted == null ? null : loaded[key];
+      final error = errors[key];
+      var note = error == null ? null : _noteFor(error);
+      final retry = note != null;
+      if (items != null && items.isEmpty && !loader.isServerEmptyMonth(key)) {
+        note = 'No accessible photos in this month';
+      }
+      inputs.add((
+        key: key,
+        count: count,
+        accepted: accepted,
+        items: items,
+        note: note,
+        retry: retry,
+        waiting: retry && waiting,
+      ));
+    }
+    if (listEquals(inputs, _monthInputs)) {
+      return _months;
+    }
+    _monthInputs = inputs;
+    final monthOf =
+        Map<PhotosTimelineBucketItem, PhotosLibraryAcceptedMonth>.identity();
+    final scopes =
+        <String, ({String thumbV, PhotosLibraryAcceptedMonth month})>{};
+    for (final month in inputs) {
+      final accepted = month.accepted;
+      if (accepted == null) continue;
+      for (final item in month.items!) {
+        monthOf[item] = accepted;
+        scopes.putIfAbsent(
+          item.id,
+          () => (thumbV: item.thumbV, month: accepted),
+        );
+      }
+    }
+    _monthOf = monthOf;
+    _thumbnailScopes = scopes;
+    return _months = [
+      for (final month in inputs)
+        PhotosLibraryTimelineMonth(
+          month.key,
+          count: month.count,
+          items: month.items,
+          note: month.note,
+          retryWaiting: month.waiting,
+          onRetry: month.retry && !month.waiting
+              ? () => _retryMonth(loader, month.key)
+              : null,
+          selectable:
+              month.items
+                  ?.where((item) => item.kind == 'photo')
+                  .take(2)
+                  .length ==
+              2,
+        ),
+    ];
+  }
+
+  PhotosLibraryAcceptedMonth? _thumbnailScope(PhotosTimelineBucketItem item) {
+    final held = _thumbnailScopes[item.id];
+    return held?.thumbV == item.thumbV ? held?.month : null;
+  }
+
+  /// Whether every month was read and holds nothing.
+  bool get _libraryIsEmpty {
+    final loaded = _loader.loadedMonths;
+    return _indexAccepted &&
+        _loader.monthKeys.every(
+          (key) =>
+              loaded[key]?.isEmpty == true && _loader.isServerEmptyMonth(key),
+        );
+  }
+
+  Widget _list(List<PhotosLibraryTimelineMonth> months) {
+    final owner = _loader;
     final session = widget.session;
     final generation = _loadGeneration;
-    final accepted = active == null
-        ? null
-        : loader.captureAcceptedMonth(active);
-    final items = active == null || accepted == null
-        ? null
-        : loader.loadedMonths[active];
-    final loadOlder = active == null
-        ? null
-        : () => unawaited(_loadOlderMonth(loader, session, generation, active));
-    final loadNewer = active == null || activeIndex <= 0
-        ? null
-        : () => unawaited(_loadNewerMonth(loader, session, generation, active));
-    // The scope wraps the month body only; the status, Retry and the
-    // reauthentication notice stay outside it, so they can always take focus.
-    _monthBodyShown = false;
-    Widget body() {
-      _monthBodyShown = true;
-      return FocusScope.withExternalFocusNode(
-        focusScopeNode: _gridScope,
-        child: _renderMonthBody(
-          context,
-          active!,
-          items!,
-          loadOlder!,
-          loadNewer,
-          loader,
-          generation,
-          accepted,
-        ),
-      );
-    }
-
-    // A place kept across a refresh is for the same person and a good outcome.
-    if (_status != null || _reauthenticationRequired || !_isCurrentSession()) {
-      _tileReturn.place = null;
-    }
-    final Widget content;
-    if (!_isCurrentSession()) {
-      content = _reauthenticationMessage();
-    } else if (_reauthenticationRequired) {
-      content = _reauthenticationMessage();
-    } else if (_status != null &&
-        _retryMonth != null &&
-        active != null &&
-        items != null &&
-        _indexAccepted) {
-      content = Column(
+    final selection = _selection;
+    final canOpen = widget.createPreviewClient != null;
+    final grid = PhotosLibraryTimelineThumbnails(
+      key: ObjectKey(owner),
+      months: months,
+      loader: _thumbnailLoader,
+      scopeOf: _thumbnailScope,
+      ownerGeneration: generation,
+      onMonthsInView: _monthsInView,
+      selectedIds: selection?.photos.keys.toSet(),
+      onSelect: !canOpen || selection != null ? null : _startSelection,
+      onOpen: !canOpen
+          ? null
+          : selection != null
+          ? _toggleSelected
+          : (item) => _openStillPreview(
+              owner: owner,
+              accepted: _monthOf[item],
+              session: session,
+              generation: generation,
+              item: item,
+            ),
+      onOpenVideo: !canOpen || selection != null
+          ? null
+          : (item) => _openVideo(
+              owner: owner,
+              accepted: _monthOf[item],
+              session: session,
+              generation: generation,
+              item: item,
+            ),
+      semanticsEpoch: _gridEpoch,
+      tileReturn: _tileReturn,
+      headingFocus: _headingFocus,
+      headingMonth: _headingMonth,
+      isVisible: _isDestinationVisible,
+      now: widget.now,
+    );
+    final choosing = selection != null && selection.choosing;
+    // A system Back closes a photo beside the grid first.
+    final ownsBack = _onScreen && _stillBeside == null && selection != null;
+    return PopScope(
+      canPop: !ownsBack,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && ownsBack) _closeSelection();
+      },
+      child: Column(
         children: [
+          if (selection == null)
+            const SizedBox.shrink()
+          else
+            _selectionBar(selection),
           Expanded(
-            child: items.isEmpty
-                ? _emptyMonthMessage(
-                    olderAvailable: olderAvailable,
-                    serverWasEmpty: loader.isServerEmptyMonth(active),
-                    loadOlder: loadOlder,
-                    loadNewer: loadNewer,
-                  )
-                : body(),
-          ),
-          SizedBox(
-            height: 180,
-            child: _scrollableStatus(
-              PhotosLibraryStatusView(
-                status: _status!,
-                onRetry: _retryCallbackFor(_status!),
-                now: widget.now,
-              ),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                // The list stays, and with it the person's place.
+                ExcludeFocus(
+                  excluding: choosing,
+                  child: Offstage(offstage: choosing, child: grid),
+                ),
+                if (choosing)
+                  SingleChildScrollView(
+                    key: ObjectKey(selection),
+                    child: _albumPicker(selection, owner, session, generation),
+                  ),
+              ],
             ),
           ),
         ],
-      );
+      ),
+    );
+  }
+
+  Widget _selectionBar(_Selection selection) {
+    final count = selection.photos.length;
+    final month = _monthLabel(context, selection.accepted);
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        TextButton(
+          onPressed: _closeSelection,
+          child: Text(selection.choosing ? 'Back' : 'Cancel'),
+        ),
+        Semantics(
+          liveRegion: true,
+          child: Text(
+            count == 500 ? '500 selected (limit)' : '$count selected',
+          ),
+        ),
+        if (!selection.choosing)
+          TextButton(
+            onPressed: count == 0
+                ? null
+                : () => setState(() => selection.choosing = true),
+            child: const Text('Add to album'),
+          ),
+        if (selection.otherMonth)
+          Semantics(
+            liveRegion: true,
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: Theme.of(context).extension<StubeTokens>()!.space4,
+              ),
+              child: Text('Only photos from $month can be selected now.'),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _albumPicker(
+    _Selection selection,
+    PhotosLibraryMonthLoader owner,
+    AccountSession session,
+    int generation,
+  ) {
+    final factory = widget.createPreviewClient!;
+    final photos = selection.photos.values.toList();
+    bool current() =>
+        _isCurrentSession() &&
+        identical(session, widget.session) &&
+        generation == _loadGeneration &&
+        identical(owner, _loader) &&
+        photos.every(
+          (item) => owner.containsAcceptedItem(selection.accepted, item),
+        );
+    return OwnerAlbumsSection(
+      session: session,
+      addAssetIds: [for (final item in photos) item.id],
+      httpClient: factory(session: session, isCurrent: current).httpClient,
+      isSessionActive: (_) => current(),
+      onAuthenticationFailure: (_) async {
+        if (current()) _clearForSessionLoss();
+      },
+      retryDeadline: (_) => _albumDeadline,
+      onRetryAfter: (_, deadline) => _albumDeadline = deadline,
+      now: widget.now,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    _monthsShown = false;
+    if (_indexAccepted && _status == null) {
+      _shape = [
+        for (final key in _loader.monthKeys) (key, _loader.countOf(key)),
+      ];
+    }
+    Widget content;
+    if (!_isCurrentSession() || _reauthenticationRequired) {
+      content = _reauthenticationMessage();
     } else if (_status case final status?) {
       content = _scrollableStatus(
         PhotosLibraryStatusView(
@@ -2521,7 +1606,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
           now: widget.now,
         ),
       );
-    } else if (_indexAccepted && _loader.monthKeys.isEmpty) {
+    } else if (_libraryIsEmpty) {
       content = _scrollableStatus(
         PhotosLibraryStatusView(
           status: const PhotosLibraryEmpty(),
@@ -2529,32 +1614,24 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         ),
       );
     } else {
-      if (active != null && items != null && _indexAccepted) {
-        content = items.isEmpty
-            ? _emptyMonthMessage(
-                olderAvailable: olderAvailable,
-                serverWasEmpty: loader.isServerEmptyMonth(active),
-                loadOlder: loadOlder,
-                loadNewer: loadNewer,
-              )
-            : body();
-      } else {
+      final months = _timelineMonths();
+      if (months.isEmpty) {
         content = _scrollableStatus(
           const PhotosLibraryStatusView(status: PhotosLibraryLoading()),
+        );
+      } else {
+        _monthsShown = _indexAccepted;
+        // The scope wraps the list only; the status, Retry and the
+        // reauthentication notice stay outside it, so they can always take
+        // focus.
+        content = FocusScope.withExternalFocusNode(
+          focusScopeNode: _gridScope,
+          child: _list(months),
         );
       }
     }
     final library = RefreshIndicator(
-      // Pulling at the top of an older month opens the newer one instead.
-      notificationPredicate: (notification) =>
-          defaultScrollNotificationPredicate(notification) &&
-          (loadNewer == null ||
-              widget.renderMonth != null ||
-              notification.metrics.maxScrollExtent <= 0),
-      onRefresh: () => _loadLatest(
-        resetMissingMonthRetries: true,
-        preserveDeferredRetryIntent: true,
-      ),
+      onRefresh: () => _loadLatest(resetMissingMonthRetries: true),
       child: Focus(
         focusNode: _regionFocus,
         includeSemantics: false,
@@ -2646,105 +1723,6 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     } else {
       setState(() => _pushStill(still, atOnce: true));
     }
-  }
-
-  Widget _renderMonthBody(
-    BuildContext context,
-    String key,
-    List<PhotosTimelineBucketItem> items,
-    VoidCallback loadOlder,
-    VoidCallback? loadNewer,
-    PhotosLibraryMonthLoader owner,
-    int generation,
-    PhotosLibraryAcceptedMonth? accepted,
-  ) {
-    final renderer = widget.renderMonth;
-    if (renderer != null) return renderer(context, key, items, loadOlder);
-    final thumbnails = _thumbnailLoader;
-    if (thumbnails == null || accepted == null) {
-      return _scrollableStatus(
-        const PhotosLibraryStatusView(status: PhotosLibraryLoading()),
-      );
-    }
-    Widget grid(
-      VoidCallback? onSelect,
-      Set<String>? selected,
-      ValueChanged<PhotosTimelineBucketItem>? toggle,
-    ) => PhotosLibraryMonthThumbnails(
-      onSelect: onSelect,
-      selectedIds: selected,
-      bucketKey: key,
-      items: items,
-      loader: thumbnails,
-      acceptedMonth: accepted,
-      ownerGeneration: generation,
-      scrollIdentity: _monthScrollIdentity,
-      headingFocus: _headingFocus,
-      semanticsEpoch: _gridEpoch,
-      tileReturn: _tileReturn,
-      onLoadOlder:
-          selected == null &&
-              owner.monthKeys.indexOf(key) + 1 < owner.monthKeys.length
-          ? loadOlder
-          : null,
-      onLoadNewer: selected == null ? loadNewer : null,
-      onOpen: widget.createPreviewClient == null
-          ? null
-          : toggle ??
-                (item) => _openStillPreview(
-                  owner: owner,
-                  accepted: accepted,
-                  session: widget.session,
-                  generation: generation,
-                  item: item,
-                ),
-      onOpenVideo: widget.createPreviewClient == null || selected != null
-          ? null
-          : (item) => _openVideo(
-              owner: owner,
-              accepted: accepted,
-              session: widget.session,
-              generation: generation,
-              item: item,
-            ),
-      isVisible: _isDestinationVisible,
-      now: widget.now,
-    );
-    final factory = widget.createPreviewClient;
-    if (factory == null ||
-        items.where((item) => item.kind == 'photo').take(2).length < 2) {
-      return grid(null, null, null);
-    }
-    final session = widget.session;
-    return _MonthSelection(
-      key: ObjectKey(accepted),
-      // A system Back closes a photo beside the grid first.
-      visible: _onScreen && _stillBeside == null,
-      grid: grid,
-      items: items,
-      picker: (selection) {
-        bool current() =>
-            _isCurrentSession() &&
-            identical(session, widget.session) &&
-            generation == _loadGeneration &&
-            identical(owner, _loader) &&
-            selection.every(
-              (item) => owner.containsAcceptedItem(accepted, item),
-            );
-        return OwnerAlbumsSection(
-          session: session,
-          addAssetIds: [for (final item in selection) item.id],
-          httpClient: factory(session: session, isCurrent: current).httpClient,
-          isSessionActive: (_) => current(),
-          onAuthenticationFailure: (_) async {
-            if (current()) _clearForSessionLoss();
-          },
-          retryDeadline: (_) => _albumDeadline,
-          onRetryAfter: (_, deadline) => _albumDeadline = deadline,
-          now: widget.now,
-        );
-      },
-    );
   }
 
   DateTime? _albumDeadline;
@@ -2849,6 +1827,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     }
     final epoch = _gridEpoch;
     final still = _OpenStill(accepted, item);
+    _safeMonth = accepted.key;
     final openedAt = _tileReturn.viewportRevision;
     var moves = 0;
     PhotosLibraryStillOrder? readOrder() =>
@@ -2939,9 +1918,11 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     widget.stillPreviewDriver?.attach(move, readOrder);
     if (_bothFit) {
       setState(() => _still = still);
+      _keepMonths();
       _revealBeside(still);
     } else {
       _still = still;
+      _keepMonths();
       _pushStill(still);
     }
   }
@@ -2959,7 +1940,10 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       onDispose: () {
         // Beside the grid now, or on a later page: it is still open.
         if (!identical(still.route, route)) return;
-        if (identical(_still, still)) _still = null;
+        if (identical(_still, still)) {
+          _still = null;
+          if (mounted && !_disposedForPreview) _keepMonths();
+        }
         still.dispose();
       },
     );
@@ -2994,7 +1978,10 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   /// Takes [still] out of the pane.
   void _endStill(_OpenStill still) {
     still.closed = true;
-    if (mounted && identical(_still, still)) setState(() => _still = null);
+    if (mounted && identical(_still, still)) {
+      setState(() => _still = null);
+      _keepMonths();
+    }
     // The viewer listens until the next frame unmounts it.
     WidgetsBinding.instance
       ..addPostFrameCallback((_) => still.dispose())
@@ -3123,7 +2110,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
           return;
         }
         if (owner.removeAcceptedItem(accepted, item)) {
-          _thumbnailLoader?.evict(item.id);
+          _thumbnailLoader.evict(item.id);
         }
       },
       onReauthenticationRequired: () {
@@ -3146,118 +2133,8 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       return;
     }
     _clearBeforeStatus(() {
-      _indexAccepted = false;
       _reauthenticationRequired = true;
       _status = null;
-      _retryIndex = false;
-      _retryMonth = null;
-      _retryMonthSourceKey = null;
     });
-  }
-}
-
-/// The accepted month's identity bounds both selection and the open picker.
-class _MonthSelection extends StatefulWidget {
-  const _MonthSelection({
-    required super.key,
-    required this.grid,
-    required this.visible,
-    required this.items,
-    required this.picker,
-  });
-
-  final bool visible;
-  final Widget Function(
-    VoidCallback?,
-    Set<String>?,
-    ValueChanged<PhotosTimelineBucketItem>?,
-  )
-  grid;
-  final List<PhotosTimelineBucketItem> items;
-  final Widget Function(Iterable<PhotosTimelineBucketItem>) picker;
-
-  @override
-  State<_MonthSelection> createState() => _MonthSelectionState();
-}
-
-class _MonthSelectionState extends State<_MonthSelection> {
-  final _selected = <String, PhotosTimelineBucketItem>{};
-  bool _selecting = false;
-  bool _choosing = false;
-
-  @override
-  void didUpdateWidget(_MonthSelection oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (_selected.isEmpty || identical(widget.items, oldWidget.items)) return;
-    final retained = widget.items.toSet();
-    final count = _selected.length;
-    _selected.removeWhere((_, item) => !retained.contains(item));
-    if (_selected.length != count) _choosing = false;
-  }
-
-  void _toggle(PhotosTimelineBucketItem item) {
-    setState(() {
-      if (_selected.remove(item.id) == null && _selected.length < 500) {
-        _selected[item.id] = item;
-      }
-    });
-  }
-
-  void _close() => setState(() {
-    if (_choosing) {
-      _choosing = false;
-    } else {
-      _selecting = false;
-      _selected.clear();
-    }
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final count = _selected.length;
-    return PopScope(
-      canPop: !widget.visible || !_selecting,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && widget.visible && _selecting) _close();
-      },
-      child: Column(
-        children: [
-          if (_selecting)
-            Wrap(
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                TextButton(
-                  onPressed: _close,
-                  child: Text(_choosing ? 'Back' : 'Cancel'),
-                ),
-                Semantics(
-                  liveRegion: true,
-                  child: Text(
-                    count == 500 ? '500 selected (limit)' : '$count selected',
-                  ),
-                ),
-                if (!_choosing)
-                  TextButton(
-                    onPressed: count == 0
-                        ? null
-                        : () => setState(() => _choosing = true),
-                    child: const Text('Add to album'),
-                  ),
-              ],
-            ),
-          Expanded(
-            child: _choosing
-                ? SingleChildScrollView(
-                    child: widget.picker(_selected.values.toList()),
-                  )
-                : widget.grid(
-                    _selecting ? null : () => setState(() => _selecting = true),
-                    _selecting ? _selected.keys.toSet() : null,
-                    _selecting ? _toggle : null,
-                  ),
-          ),
-        ],
-      ),
-    );
   }
 }
