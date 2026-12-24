@@ -22,6 +22,9 @@ import UIKit
     }
     center.onIdle = { [weak self] in self?.backgroundEngine.stop() }
     center.registerHandlers()
+    #if DEBUG
+      BackgroundTaskDebug.startIfRequested(center)
+    #endif
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 

@@ -1,6 +1,24 @@
 import BackgroundTasks
 import Flutter
 import Foundation
+import os
+
+/// One log line per step of the background tasks, for the person who tests them on a simulator or a
+/// phone attached to Xcode (`log stream --predicate 'subsystem == "dev.stube.photos"'`). Debug
+/// builds only: in a release build the call does nothing and its text is never made. A line names
+/// the step, the task's identifier and its start number, and a result; never an account, server,
+/// item or file.
+enum BackgroundLog {
+  #if DEBUG
+    private static let logger = Logger(subsystem: "dev.stube.photos", category: "background-tasks")
+    static func line(_ message: @autoclosure () -> String) {
+      let text = message()
+      logger.info("\(text, privacy: .public)")
+    }
+  #else
+    @inline(__always) static func line(_ message: @autoclosure () -> String) {}
+  #endif
+}
 
 /// The two task identifiers of the backup (mobile-apps D8, task 16.1). Both are in the Info.plist's
 /// `BGTaskSchedulerPermittedIdentifiers`; no other background mode is used.
@@ -249,6 +267,7 @@ final class BackgroundTaskCenter {
   /// Dart finished run [launch] of [identifier]. An answer for an older run does nothing.
   func finished(identifier: String, launch: Int, success: Bool) {
     if unwinding[launch] == identifier {
+      BackgroundLog.line("finished \(identifier) #\(launch) after the task was taken back")
       unwinding.removeValue(forKey: launch)
       idleSoon()
       return
@@ -256,6 +275,7 @@ final class BackgroundTaskCenter {
     guard let running = active.values.first(where: { $0.launch == launch }),
       running.task.identifier == identifier
     else { return }
+    BackgroundLog.line("finished \(identifier) #\(launch) success=\(success)")
     active.removeValue(forKey: Self.slot(running.task))
     waiting.removeAll { $0.launch == launch }
     running.task.setTaskCompleted(success: success)
@@ -266,6 +286,7 @@ final class BackgroundTaskCenter {
   /// these two requests are touched, never another task of the app. A request that cannot be made (the
   /// person turned Background App Refresh off) is not an error to the app: the system just will not run it.
   func schedule(requiresExternalPower: Bool) {
+    BackgroundLog.line("schedule requiresExternalPower=\(requiresExternalPower)")
     cancelScheduled()
     try? scheduler.submit(BackgroundTaskPlan.refresh(now: now()))
     try? scheduler.submit(BackgroundTaskPlan.backup(requiresExternalPower: requiresExternalPower))
@@ -273,6 +294,7 @@ final class BackgroundTaskCenter {
 
   /// Takes the two requests back (the person turned automatic backup off).
   func cancelScheduled() {
+    BackgroundLog.line("cancel")
     for identifier in BackgroundTaskIdentifiers.all { scheduler.cancel(identifier: identifier) }
   }
 
@@ -293,14 +315,19 @@ final class BackgroundTaskCenter {
     return payload
   }
 
-  private func send(_ running: Running) { sink?("launch", payload(running)) }
+  private func send(_ running: Running) {
+    BackgroundLog.line("launch \(running.task.identifier) #\(running.launch)")
+    sink?("launch", payload(running))
+  }
 
   private func expire(_ task: BackgroundTaskHandle, launch: Int) {
     let slot = Self.slot(task)
     guard let running = active[slot], running.launch == launch else { return }
+    BackgroundLog.line("expire \(task.identifier) #\(launch)")
     sink?("expire", payload(running))
     after(graceSeconds) { [weak self] in
       guard let self, let now = self.active[slot], now.launch == launch else { return }
+      BackgroundLog.line("completed \(task.identifier) #\(launch) as failed after the grace")
       self.active.removeValue(forKey: slot)
       self.keepUntilAnswered(now)
       task.setTaskCompleted(success: false)
@@ -329,6 +356,67 @@ final class BackgroundTaskCenter {
     }
   }
 }
+
+#if DEBUG
+  /// A task the system did not start: a debug build started with `-stubeDebugTask backup|refresh`
+  /// hands one to the center after `-stubeDebugTaskDelay <seconds>` (default 0), and expires it
+  /// after `-stubeDebugTaskExpire <seconds>` more when that is given, so a whole run of the headless
+  /// engine (the engine, the account, the hand-off, `finished`) can be tried on a simulator, where
+  /// `BGTaskScheduler` does not run anything. It is not compiled into a release build.
+  enum BackgroundTaskDebug {
+    struct Request: Equatable {
+      let identifier: String
+      let delay: TimeInterval
+      let expireAfter: TimeInterval?
+    }
+
+    /// The request in [arguments] (a process's launch arguments), or nil when there is none or it
+    /// names something else than the refresh and the backup.
+    static func request(from arguments: [String]) -> Request? {
+      func value(_ name: String) -> String? {
+        guard let at = arguments.firstIndex(of: name), at + 1 < arguments.count else { return nil }
+        return arguments[at + 1]
+      }
+      let identifier: String
+      switch value("-stubeDebugTask") {
+      case "backup": identifier = BackgroundTaskIdentifiers.backup
+      case "refresh": identifier = BackgroundTaskIdentifiers.refresh
+      default: return nil
+      }
+      let delay = value("-stubeDebugTaskDelay").flatMap(TimeInterval.init) ?? 0
+      let expire = value("-stubeDebugTaskExpire").flatMap(TimeInterval.init)
+      guard delay >= 0, (expire ?? 0) >= 0 else { return nil }
+      return Request(identifier: identifier, delay: delay, expireAfter: expire)
+    }
+
+    /// Starts the request in the process's own launch arguments, if there is one.
+    static func startIfRequested(
+      _ center: BackgroundTaskCenter, arguments: [String] = ProcessInfo.processInfo.arguments
+    ) {
+      guard let request = request(from: arguments) else { return }
+      BackgroundLog.line("debug task \(request.identifier) in \(request.delay)s")
+      DispatchQueue.main.asyncAfter(deadline: .now() + request.delay) {
+        let task = DebugBackgroundTask(identifier: request.identifier)
+        center.handle(task)
+        guard let after = request.expireAfter else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + after) {
+          BackgroundLog.line("debug expiry of \(request.identifier)")
+          task.expirationHandler?()
+        }
+      }
+    }
+  }
+
+  /// The fake task: it only says how it ended.
+  final class DebugBackgroundTask: BackgroundTaskHandle {
+    let identifier: String
+    var expirationHandler: (() -> Void)?
+    init(identifier: String) { self.identifier = identifier }
+    func setTaskCompleted(success: Bool) {
+      BackgroundLog.line("system told \(identifier) completed success=\(success)")
+    }
+  }
+#endif
 
 /// The channel Dart reaches the center through, on any engine. Only the engine that [serves] tasks may
 /// say `ready`: the window's Dart schedules and cancels, and the headless engine runs what the system
