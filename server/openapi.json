@@ -1551,6 +1551,59 @@
         ],
         "type": "object"
       },
+      "HouseholdMember": {
+        "additionalProperties": false,
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "username",
+          "display_name",
+          "email",
+          "role"
+        ],
+        "type": "object"
+      },
+      "HouseholdMembers": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/HouseholdMember"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "type": "object"
+      },
       "JobItem": {
         "description": "A safe job summary. The payload is intentionally absent.",
         "properties": {
@@ -10304,6 +10357,16 @@
       "get": {
         "operationId": "listHouseholdMembers",
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HouseholdMembers"
+                }
+              }
+            },
+            "description": "The household's members"
+          },
           "401": {
             "content": {
               "application/problem+json": {
