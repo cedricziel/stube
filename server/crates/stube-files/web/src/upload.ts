@@ -58,7 +58,6 @@ export interface UploadItem {
 export interface UploadHost {
   readonly api: ApiAccess;
   progress(taskId: string, state: ProgressState | null): void;
-  completed?(parent: string): void;
 }
 
 export interface UploadOptions {
@@ -76,11 +75,11 @@ export interface UploadOptions {
   readonly now?: () => number;
 }
 
-type UploadCompletion = (parent: string, renamedTo?: string) => void;
+type UploadCompletion = (parent: string, renamedTo?: string) => boolean;
 
 interface Item {
   /** The window that picked the files can differ from the current upload host. */
-  readonly completed: UploadCompletion | undefined;
+  readonly source: symbol | undefined;
   readonly id: string;
   readonly request: UploadRequest | ClaimRequest;
   sent: number;
@@ -172,6 +171,7 @@ export class UploadQueue {
   /** Folders created for the current batch, by `<parent>/<name>`. */
   #folders = new Map<string, Promise<string>>();
   #view: readonly UploadItem[] | null = null;
+  readonly #windows = new Map<symbol, UploadCompletion>();
   readonly #listeners = new Set<() => void>();
   #idle: (() => void)[] = [];
 
@@ -206,10 +206,16 @@ export class UploadQueue {
     return () => this.#listeners.delete(cb);
   }
 
+  /** A closed window leaves its pending uploads to another open Files window. */
+  onCompleted(source: symbol, notify: UploadCompletion): () => void {
+    this.#windows.set(source, notify);
+    return () => this.#windows.delete(source);
+  }
+
   /** Queues `requests`; answers the id of each item, in order. */
   add(
     requests: readonly (UploadRequest | ClaimRequest)[],
-    completed?: UploadCompletion,
+    source?: symbol,
   ): string[] {
     const ids: string[] = [];
     for (const request of requests) {
@@ -217,7 +223,7 @@ export class UploadQueue {
       const item: Item = {
         id: `upload-${String(this.#next)}`,
         request,
-        completed,
+        source,
         sent: 0,
         state: "queued",
         error: null,
@@ -439,10 +445,10 @@ export class UploadQueue {
   #done(item: Item, parent: string, saved?: string): void {
     if (item.state !== "uploading") return;
     item.state = "done";
-    if (item.completed) {
-      item.completed(parent, saved === nameOf(item.request) ? undefined : saved);
-    } else {
-      this.#host?.completed?.(parent);
+    const renamedTo = saved === nameOf(item.request) ? undefined : saved;
+    if (item.source && this.#windows.get(item.source)?.(parent, renamedTo)) return;
+    for (const [source, notify] of this.#windows) {
+      if (source !== item.source && notify(parent, renamedTo)) break;
     }
   }
 
