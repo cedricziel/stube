@@ -145,6 +145,41 @@ void main() {
     });
   });
 
+  group('backup settings', () {
+    pageTest('a set-up phone changes what it backs up', (tester) async {
+      w.source.members = {
+        'camera': {'a'},
+      };
+      final backup = w.makeBackup();
+      await tester.runAsync(() => w.register(backup));
+      await show(tester, backup);
+      await untilShown(tester, _backUpNow, 'the status');
+
+      await tester.tap(find.byKey(const ValueKey('photos-backup-settings')));
+      await untilShown(tester, find.text('Selected albums'), 'the settings');
+      await tester.tap(find.text('Selected albums'));
+      await untilShown(tester, find.text('camera'), 'the albums');
+      await tester.tap(find.text('camera'));
+      await tester.pump();
+      await tester.tap(
+        find.byKey(const ValueKey('photos-backup-settings-save')),
+      );
+      await untilShown(
+        tester,
+        find.text('Saved. Nothing was deleted.'),
+        'the save',
+      );
+
+      final setup = await tester.runAsync(
+        () => readBackupSetup(
+          w.directories.durableFor(backupWorldOrigin, backupWorldAccount),
+          w.scope,
+        ),
+      );
+      expect(setup!.albums, {'camera'});
+    });
+  });
+
   group('a backup from a day on', () {
     pageTest('never claims that older items are backed up', (tester) async {
       final backup = w.makeBackup();

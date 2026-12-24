@@ -87,13 +87,14 @@ void main() {
           if ((call.arguments as Map)['onlyAll'] == false) {
             return {
               'data': [
-                for (final MapEntry(:key, :value) in albums.entries)
+                for (final key in albums.keys)
                   {
                     'id': key,
                     'name': 'Album $key',
                     'isAll': false,
                     'albumType': 1,
-                    'assetCount': value.length,
+                    // As on an iPhone: no count unless modification dates are asked for, and
+                    // the plugin drops a listed path only when it says 0.
                   },
               ],
             };
@@ -151,7 +152,7 @@ void main() {
         PhotoManagerLibrarySource(const PhotoManagerPlatform(), pageSize: 2);
 
     test(
-      'albums_have_name_cover_and_count_and_empty_ones_are_left_out',
+      'albums_have_name_cover_and_count_and_empty_ones_are_listed_as_such',
       () async {
         albums = {
           'a': [_asset('1'), _asset('2')],
@@ -160,10 +161,11 @@ void main() {
 
         final found = await source().albums();
 
-        expect(found.single.id, 'a');
-        expect(found.single.name, 'Album a');
-        expect(found.single.count, 2);
-        expect(found.single.coverId, '1');
+        expect([for (final a in found) a.id], ['a', 'empty']);
+        expect(found.first.name, 'Album a');
+        expect(found.first.count, 2);
+        expect(found.first.coverId, '1');
+        expect((found.last.count, found.last.coverId), (0, null));
       },
     );
 

@@ -89,8 +89,9 @@ abstract interface class ListingPhotoLibraryPlatform
 /// A platform that knows the albums of the library. Both calls are for an app that may read it.
 abstract interface class AlbumPhotoLibraryPlatform
     implements PhotoLibraryPlatform {
-  /// The albums that hold anything the app may see, without the one that holds everything and
-  /// without what is not the person's own library (cloud-shared and hidden).
+  /// The albums, without the one that holds everything and without what is not the person's own
+  /// library (cloud-shared and hidden). Where the phone knows of empty albums they are listed
+  /// with a count of 0.
   Future<List<LibraryAlbum>> albums();
 
   /// The ids of the assets in any of [albumIds], read [size] at a time; an unknown id adds

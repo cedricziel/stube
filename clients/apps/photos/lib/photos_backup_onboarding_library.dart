@@ -1,4 +1,4 @@
-import 'dart:typed_data';
+import 'package:flutter/foundation.dart';
 
 import 'backup/account_scope.dart';
 import 'backup/album_cover.dart';
@@ -102,6 +102,7 @@ final class PhotosBackupOnboardingLibrary {
         ? (scope) => BackupSetupAlbums(
             list: () => listAlbums(scope),
             cover: _albumCover,
+            knowsEmpty: defaultTargetPlatform != TargetPlatform.android,
           )
         : null,
     suggestedDeviceName: suggestedDeviceName,
