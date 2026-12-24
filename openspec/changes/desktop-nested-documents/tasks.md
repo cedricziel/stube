@@ -1,6 +1,6 @@
 ## 1. Receive nested documents
 
-- [x] 1.1 Fail `nested_download_requires_opt_in`, `linked_ancestor_never_receives_download`, `missing_known_path_pauses_discovery` and `denied_subfolder_stops_before_transfer`. Let a member opt into receiving new managed documents, including nested edits and comparison.
+- [x] 1.1 Fail `moved_conflict_stays_missing`, `local_only_is_reported`, `nested_download_requires_opt_in`, `linked_ancestor_never_receives_download`, `missing_known_path_pauses_discovery` and `denied_subfolder_stops_before_transfer`. Let a member opt into receiving new managed documents, including nested edits and comparison.
 
 ## 2. Publish new documents
 

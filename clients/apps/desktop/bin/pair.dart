@@ -107,8 +107,8 @@ final class Pair {
   }
 
   /// Reauthorize before examining any local edit.
-  Future<void> check() async {
-    if (_data['folders'] != null) return _treeCheck();
+  Future<void> check({void Function(String)? report}) async {
+    if (_data['folders'] != null) return _treeCheck(report ?? stdout.writeln);
     final items = await children(FilesBackupClient(client), folder!);
     await _receive(items);
   }
@@ -155,7 +155,8 @@ final class Pair {
       return _publish(entry, node, bytes, dir);
     }
     if (bytes == null) {
-      if (baseline != null ||
+      if (entry['pending'] != null ||
+          baseline != null ||
           FileSystemEntity.typeSync('${dir.path}/$name', followLinks: false) !=
               FileSystemEntityType.notFound) {
         return 'Missing, moved, linked or too large locally';

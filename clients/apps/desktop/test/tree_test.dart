@@ -27,6 +27,9 @@ void main() {
     final client = StubeClient(
       baseUrl: Uri.https('home.example'),
       httpClient: MockClient((request) async {
+        if (request.url.path.endsWith('/check')) {
+          return http.Response('{}', 429);
+        }
         if (request.url.path.endsWith('/content')) {
           downloads++;
           return http.Response('train', 200);
@@ -99,5 +102,26 @@ void main() {
     pair.includeTree();
     await expectLater(pair.check(), throwsA(isA<StubeProblem>()));
     expect(downloads, 0);
+  });
+
+  test('moved_conflict_stays_missing', () async {
+    final file = File('${pair.local.path}/Plans/Trip.txt')
+      ..createSync(recursive: true)
+      ..writeAsStringSync('local');
+    pair.includeTree();
+    await pair.check();
+    await pair.compare('Plans/Trip.txt');
+    expect(await pair.confirm('Plans/Trip.txt'), 'Upload pending');
+    file.renameSync('${pair.local.path}/Moved.txt');
+    await pair.check();
+    expect(downloads, 1);
+    expect(file.existsSync(), isFalse);
+  });
+  test('local_only_is_reported', () async {
+    File('${pair.local.path}/local.txt').writeAsStringSync('mine');
+    pair.includeTree();
+    final notices = <String>[];
+    await pair.check(report: notices.add);
+    expect(notices.single, contains('local.txt'));
   });
 }

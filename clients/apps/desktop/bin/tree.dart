@@ -36,7 +36,28 @@ extension Tree on Pair {
     return nodes;
   }
 
-  Future<void> _treeCheck() async {
+  Iterable<String> _localOnly(Map<String, FilesNode> remote) sync* {
+    for (final prefix in [
+      '',
+      for (final e in remote.entries)
+        if (e.value.kind == 'folder') '${e.key}/',
+    ]) {
+      final names = _pinned(
+        Directory('${local.path}/$prefix'),
+        (fd, arena) =>
+            Directory('/proc/self/fd/$fd')
+                .listSync(followLinks: false)
+                .map((file) => file.path.split('/').last)
+                .toList(),
+      );
+      for (final name in names) {
+        final path = '$prefix$name';
+        if (!remote.containsKey(path)) yield path;
+      }
+    }
+  }
+
+  Future<void> _treeCheck(void Function(String) report) async {
     final remote = await _remoteTree();
     final folders = (_data['folders'] as List<dynamic>).cast<_Json>();
     final known = {
@@ -48,9 +69,13 @@ extension Tree on Pair {
       final kind = node?.kind == 'folder'
           ? FileSystemEntityType.directory
           : FileSystemEntityType.file;
-      if (node?.id != known[path] ||
-          _kind(path) != kind && (_entries[path] as _Json?)?['hash'] != null ||
-          node?.kind == 'folder' && _kind(path) != kind) {
+      final entry = _entries[path] as _Json?;
+      final observed =
+          entry == null ||
+          entry['hash'] != null ||
+          entry['pending'] != null ||
+          entry['conflict'] == true;
+      if (node?.id != known[path] || observed && _kind(path) != kind) {
         stdout.writeln(
           'Rename or deletion unsupported. Restore ${jsonEncode(path)}',
         );
@@ -88,6 +113,10 @@ extension Tree on Pair {
       final result = await _sync(_entries[path] as _Json, node, dir);
       if (result != null) complete = false;
       stdout.writeln('${result ?? "Verified"} ${jsonEncode(path)}');
+    }
+    for (final path in _localOnly(remote)) {
+      report('Outside pairing locally ${jsonEncode(path)}');
+      complete = false;
     }
     if (complete) {
       _data['checked'] = DateTime.now().toUtc().toIso8601String();
