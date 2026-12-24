@@ -17,6 +17,7 @@ void main() {
   late Directory home;
   late StubeClient client;
   late Pair a, b;
+  var transfers = 0;
   var lost = false;
   void Function()? during;
   var taken = false;
@@ -50,6 +51,7 @@ void main() {
             'next_cursor': null,
           });
         }
+        transfers++;
         if (path.endsWith('/check')) {
           final digest =
               (jsonDecode(request.body) as Map<String, dynamic>)['hashes']
@@ -169,6 +171,15 @@ void main() {
     };
     await a.check();
     expect(nodes.length, 2);
+  });
+  test('unsupported_local_descendant_stops_before_transfer', () async {
+    save(b, 'remote', 'b');
+    await b.check();
+    save(a, 'ready', 'a');
+    save(a, 'Plans/More/\u0378.txt', 'a');
+    transfers = 0;
+    await expectLater(a.check(), throwsStateError);
+    expect(transfers, 0);
   });
   test('unsafe_unicode_names_are_not_created', () async {
     save(a, 'Cafe\u0301', 'a');

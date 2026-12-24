@@ -38,6 +38,22 @@ extension Tree on Pair {
           'Ambiguous sibling names. Check ${jsonEncode(prefix)}',
         );
       }
+      if (_data['create'] == true) {
+        final remoteNames = items.map((item) => item.name).toSet();
+        final pending = [
+          for (final name in localNames)
+            if (!remoteNames.contains(name)) '$prefix$name',
+        ];
+        while (pending.isNotEmpty) {
+          final path = pending.removeLast();
+          final name = path.split('/').last;
+          if (!safeName(name) || name != _unicode(name)) continue;
+          if (_kind(path) == FileSystemEntityType.directory) {
+            final dir = Directory('${local.path}/$path');
+            pending.addAll(_names(dir).map((child) => '$path/$child'));
+          }
+        }
+      }
       final names = <String>{};
       for (final node in items) {
         final path = '$prefix${node.name}';

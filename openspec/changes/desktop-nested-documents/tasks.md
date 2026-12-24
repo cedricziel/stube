@@ -4,5 +4,5 @@
 
 ## 2. Publish new documents
 
-- [x] 2.1 Fail `move_during_download_stops_creation`, `unsafe_unicode_names_are_not_created`, `create_409_retains_draft`, `offline_nested_creations_converge`, `new_name_conflict_keeps_both`, `denied_create_preserves_local` and `lost_create_reuses_request`. Create folders and files safely and document platform support and limits.
+- [x] 2.1 Fail `unsupported_local_descendant_stops_before_transfer`, `move_during_download_stops_creation`, `unsafe_unicode_names_are_not_created`, `create_409_retains_draft`, `offline_nested_creations_converge`, `new_name_conflict_keeps_both`, `denied_create_preserves_local` and `lost_create_reuses_request`. Create folders and files safely and document platform support and limits.
 - [ ] 2.2 Verify the two-client outcome on Linux, run focused Dart checks, spec-check, the verify skill and applicable PR checks.
