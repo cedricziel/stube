@@ -112,7 +112,7 @@ async function listAll<T>(
 ): Promise<T[]> {
   const join = path.includes("?") ? "&" : "?";
   const items: T[] = [];
-  for (let cursor: string | null = null; ; ) {
+  for (let cursor: string | null = null; ;) {
     const url: string = `${path}${join}limit=200${cursor === null ? "" : `&cursor=${encodeURIComponent(cursor)}`}`;
     const page = (await (await send(api, url, { signal })).json()) as Paged<T>;
     items.push(...page.items);
