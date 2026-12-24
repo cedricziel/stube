@@ -120,10 +120,11 @@ async function shared(ctx: ModuleContext, signal: AbortSignal): Promise<Listing>
   // theirs to show.
   const byObject = new Map<string, Share>();
   for (const share of await listSharedWithMe(ctx.api, signal)) {
-    if (!share.object.startsWith("stube:files:")) continue;
-    const seen = byObject.get(share.object);
+    const object = share.object.id;
+    if (!object.startsWith("stube:files:")) continue;
+    const seen = byObject.get(object);
     if (!seen || (share.role === "editor" && seen.role !== "editor"))
-      byObject.set(share.object, share);
+      byObject.set(object, share);
   }
   const shares = [...byObject.values()];
   const sharerOf = (share: Share): string | null =>
@@ -135,7 +136,7 @@ async function shared(ctx: ModuleContext, signal: AbortSignal): Promise<Listing>
   const [refs, sharers] = await Promise.all([
     resolve(
       ctx,
-      shares.map((share) => share.object),
+      shares.map((share) => share.object.id),
     ),
     // Names are a nicety; the list stands without them.
     resolve(
@@ -149,7 +150,7 @@ async function shared(ctx: ModuleContext, signal: AbortSignal): Promise<Listing>
   return {
     // A share the caller can no longer resolve, such as a trashed file, is left out.
     entries: shares.flatMap((share) => {
-      const ref = refs.get(share.object);
+      const ref = refs.get(share.object.id);
       if (!ref) return [];
       const sharer = sharers.get(sharerOf(share) ?? "")?.title;
       return {
