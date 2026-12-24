@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { fireEvent, screen, waitFor } from "@testing-library/svelte";
 import { polyfillDialog } from "./dialog-polyfill.ts";
-import { album, detailOf, json, open, problem } from "./albums-helpers.ts";
+import { album, detailOf, json, open, photoLabel, problem } from "./albums-helpers.ts";
 
 beforeAll(polyfillDialog);
 
@@ -31,7 +31,7 @@ describe("The canonical asset route", () => {
   it("canonical_asset_route_opens_the_viewer", async () => {
     const app = open(`/asset/${encodeURIComponent(ASSET)}`, { other: asset(details) });
 
-    expect(await screen.findByRole("dialog", { name: `photo from ${taken}` })).not.toBeNull();
+    expect(await screen.findByRole("dialog", { name: photoLabel(taken) })).not.toBeNull();
 
     expect(reads(app, ASSET_PATH)).toEqual([ASSET_PATH]);
     expect(screen.getByRole("button", { name: /^Info/ })).not.toBeNull();
@@ -41,7 +41,7 @@ describe("The canonical asset route", () => {
 
   it("closing_the_asset_route_returns_to_the_timeline", async () => {
     const app = open(`/asset/${encodeURIComponent(ASSET)}`, { other: asset(details) });
-    const dialog = await screen.findByRole("dialog", { name: `photo from ${taken}` });
+    const dialog = await screen.findByRole("dialog", { name: photoLabel(taken) });
 
     await fireEvent.keyDown(dialog, { key: "Escape" });
 
@@ -68,7 +68,7 @@ describe("The canonical asset route", () => {
 
     await fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
 
-    expect(await screen.findByRole("dialog", { name: `photo from ${taken}` })).not.toBeNull();
+    expect(await screen.findByRole("dialog", { name: photoLabel(taken) })).not.toBeNull();
     expect(reads(app, ASSET_PATH)).toHaveLength(2);
   });
 

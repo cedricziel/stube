@@ -1,12 +1,12 @@
 import { fireEvent, screen, within } from "@testing-library/svelte";
 import { albumPath } from "../src/albums.ts";
-import { album, asset, detailOf, json, open, pageOf, photo } from "./albums-helpers.ts";
+import { album, asset, detailOf, json, open, pageOf, photo, photoLabel } from "./albums-helpers.ts";
 
 export const A = album(1).id;
 export const UUID = A.slice(A.lastIndexOf(":") + 1);
 export const REMOVE = `/api/photos/v1/albums/${UUID}/assets/remove`;
 export const day = (n: number) => photo(n, { taken_local: `2026-07-${String(10 + n)} 10:00:00.0` });
-export const label = (n: number) => `photo from 2026-07-${String(10 + n)} 10:00:00.0`;
+export const label = (n: number) => photoLabel(`2026-07-${String(10 + n)} 10:00:00.0`);
 export const grid = () => screen.findByRole("listbox", { name: "Photos in this album" });
 export const dialog = () => screen.queryByRole("dialog");
 export const settle = async (): Promise<void> => {

@@ -1,3 +1,4 @@
+import { assetLabel, type TimelineAsset } from "../src/timeline.ts";
 import { afterEach } from "vitest";
 import { createTestContext } from "@stube/sdk/testing";
 import type { TestContext } from "@stube/sdk/testing";
@@ -28,6 +29,10 @@ export const detailOf = (n: number, extra: Record<string, unknown> = {}) => ({
   updated_at: "2026-07-12T10:00:00Z",
   ...extra,
 });
+
+/** What the screens call a photo taken at `taken`. */
+export const photoLabel = (taken: string, kind = "photo"): string =>
+  assetLabel({ kind, taken_local: taken } as TimelineAsset);
 
 /** A photo as the album's photo list and the timeline carry it. */
 export const photo = (n: number, extra: Record<string, unknown> = {}) => ({
