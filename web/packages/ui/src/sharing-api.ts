@@ -11,3 +11,20 @@ const sharing = () => import("./sharing.ts");
 export const allowed = async (
   ...args: Parameters<typeof Sharing.allowed>
 ): ReturnType<typeof Sharing.allowed> => (await sharing()).allowed(...args);
+
+/** Every share that names the caller, a group of theirs or their household. */
+export const sharesWithMe = async (
+  ...args: Parameters<typeof Sharing.sharesWithMe>
+): ReturnType<typeof Sharing.sharesWithMe> =>
+  (await sharing()).sharesWithMe(...args);
+
+/** The household's members. */
+export const listMembers = async (
+  ...args: Parameters<typeof Sharing.listMembers>
+): ReturnType<typeof Sharing.listMembers> =>
+  (await sharing()).listMembers(...args);
+
+/** Removes a share or revokes a link. */
+export const unshare = async (
+  ...args: Parameters<typeof Sharing.unshare>
+): ReturnType<typeof Sharing.unshare> => (await sharing()).unshare(...args);
