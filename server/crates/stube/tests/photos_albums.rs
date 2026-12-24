@@ -856,3 +856,65 @@ async fn rejoined_member_gets_home_and_albums_back() {
     assert_eq!(home_and_albums(&f, leaver), before);
     f.stop().await;
 }
+
+/// Family albums: a household owner sees that a shared album was left behind, and can end it.
+#[tokio::test(flavor = "multi_thread")]
+async fn household_owner_ends_a_left_behind_album_over_rest() {
+    let f = fixture().await;
+    let leaver = member(&f, "member").await;
+    let viewer = member(&f, "member").await;
+    let made = f.rest(
+        &token(&f, leaver),
+        "POST",
+        "/api/photos/v1/albums",
+        Some(json!({"title": "Summer"})),
+    );
+    assert_eq!(made.status, 201, "{}", made.text);
+    let album: GlobalId = made.body["id"].as_str().unwrap().parse().unwrap();
+    let share = TupleKey::new(
+        ObjectRef::new("photos/album", album.uuid()),
+        "viewer",
+        SubjectRef::new("core/account", viewer.uuid()),
+    );
+    let mut tx = tx(&f).await;
+    let owner = principal(leaver, &f, Role::Member);
+    engine()
+        .write(&mut tx, &owner, &[TupleWrite::permanent(share)], &[])
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let accounts = stube_identity::accounts::Accounts::new(f.db().clone());
+    accounts
+        .remove_member(f.home, leaver, leaver)
+        .await
+        .unwrap();
+    // The membership event marks the album; the test does not wait for its delivery.
+    let mut tx = self::tx(&f).await;
+    sqlx::query(
+        "INSERT INTO m_photos.left_albums (household_id, album_id) \
+         VALUES (core.current_household(), $1) ON CONFLICT DO NOTHING",
+    )
+    .bind(album.uuid())
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let list = "/api/photos/v1/albums/left-behind";
+    let listed = f.rest(&token(&f, f.account), "GET", list, None);
+    assert_eq!(listed.status, 200, "{}", listed.text);
+    assert_eq!(listed.body["items"][0]["title"], "Summer");
+    assert_eq!(listed.body["items"][0]["people"], 1);
+    assert_eq!(f.rest(&token(&f, viewer), "GET", list, None).status, 403);
+
+    let path = format!("{list}/{}", album.uuid());
+    let owner = token(&f, f.account);
+    let deleted = f.rest_with_idempotency(&owner, "DELETE", &path, None, "end-summer");
+    assert_eq!(deleted.status, 204, "{}", deleted.text);
+    let again = f.rest_with_idempotency(&owner, "DELETE", &path, None, "end-summer");
+    assert_eq!(again.status, 204, "{}", again.text);
+    assert!(again.idempotency_replayed());
+    let gone = f.rest(&token(&f, viewer), "GET", &album_path(&made.body), None);
+    assert_eq!(gone.status, 404, "{}", gone.text);
+    f.stop().await;
+}

@@ -39,6 +39,7 @@ use crate::albums::{self, Album, AlbumsQuery, NewAlbum, PhotosAlbumSummary};
 use crate::http::{
     PhotosTimelineBucketItem, json_response, problem_response, query_parameter, string_schema,
 };
+use crate::left_behind::{self, PhotosLeftBehindAlbum};
 
 /// The album routes of `/api/photos/v1`.
 #[must_use]
@@ -56,6 +57,24 @@ pub(crate) fn routes() -> Vec<RouteSpec> {
         RouteSpec::new(1, Method::GET, "/albums", get(list_route), list_operation())
             .with_components(components())
             .with_meta(RouteMeta::rest(&Method::GET).with_scope(ScopeLevel::Read)),
+        RouteSpec::new(
+            1,
+            Method::GET,
+            "/albums/left-behind",
+            get(list_left_behind_route),
+            list_left_behind_operation(),
+        )
+        .with_components(components())
+        .with_meta(RouteMeta::rest(&Method::GET).with_scope(ScopeLevel::Read)),
+        RouteSpec::new(
+            1,
+            Method::DELETE,
+            "/albums/left-behind/{id}",
+            delete(delete_left_behind_route),
+            delete_left_behind_operation(),
+        )
+        .with_components(components())
+        .with_meta(RouteMeta::rest(&Method::DELETE).with_scope(ScopeLevel::Write)),
         RouteSpec::new(
             1,
             Method::GET,
@@ -122,6 +141,8 @@ pub(crate) fn components() -> Components {
         ("PhotosUpdateAlbum", PhotosUpdateAlbum::schema()),
         ("PhotosAlbumSummary", PhotosAlbumSummary::schema()),
         ("PhotosAlbumPage", PhotosAlbumPage::schema()),
+        ("PhotosLeftBehindAlbum", PhotosLeftBehindAlbum::schema()),
+        ("PhotosLeftBehindPage", PhotosLeftBehindPage::schema()),
         ("PhotosAlbumAssetPage", PhotosAlbumAssetPage::schema()),
         (
             "PhotosTimelineBucketItem",
@@ -208,6 +229,98 @@ impl From<Page<PhotosAlbumSummary>> for PhotosAlbumPage {
             next_cursor: page.next_cursor,
         }
     }
+}
+
+/// One page of the shared albums whose owner left.
+#[derive(Debug, serde::Serialize, ToSchema)]
+pub(crate) struct PhotosLeftBehindPage {
+    /// The albums, longest left first.
+    items: Vec<PhotosLeftBehindAlbum>,
+    /// The cursor of the next page; `null` on the last page.
+    next_cursor: Option<String>,
+}
+
+fn list_left_behind_operation() -> stube_sdk::openapi::openapi::path::Operation {
+    let mut limit = query_parameter("limit", "The page size, 1 to 200 (default 50)");
+    limit.schema =
+        Some(Schema::Object(ObjectBuilder::new().schema_type(Type::Integer).build()).into());
+    OperationBuilder::new()
+        .operation_id(Some("listLeftBehindAlbums"))
+        .tag("photos")
+        .description(Some(
+            "For household owners: the shared albums whose owner left the household, with the \
+             title, who left and how many people see each, and nothing of what they show. A page \
+             may hold fewer than `limit` albums and still have a next one.",
+        ))
+        .parameter(query_parameter(
+            "cursor",
+            "`next_cursor` of the previous page",
+        ))
+        .parameter(limit)
+        .response(
+            "200",
+            json_response("The left-behind albums", "PhotosLeftBehindPage"),
+        )
+        .response(
+            "403",
+            problem_response("`forbidden`: the caller is not an owner of the household"),
+        )
+        .build()
+}
+
+fn delete_left_behind_operation() -> stube_sdk::openapi::openapi::path::Operation {
+    let mut id = Parameter::new("id");
+    id.parameter_in = ParameterIn::Path;
+    id.required = Required::True;
+    id.description = Some("The local Photos album UUID".to_owned());
+    id.schema = Some(string_schema());
+    OperationBuilder::new()
+        .operation_id(Some("deleteLeftBehindAlbum"))
+        .tag("photos")
+        .description(Some(
+            "Ends a left-behind album for everyone, as a household owner. No photo or file is \
+             deleted. Retried with the same `Idempotency-Key` it replays.",
+        ))
+        .parameter(id)
+        .response("204", ApiResponse::new("The album is deleted"))
+        .response(
+            "403",
+            problem_response("`forbidden`: someone who sees the album but owns no household"),
+        )
+        .response(
+            "404",
+            problem_response("`not-found`: there is no such left-behind album for the caller"),
+        )
+        .build()
+}
+
+async fn list_left_behind_route(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    Query(page): Query<PageRequest>,
+) -> Result<Json<PhotosLeftBehindPage>, Problem> {
+    let scope = TxScope::from_principal(&principal)?;
+    left_behind::list_left_behind(&ctx, &scope, &principal, &page)
+        .await
+        .map(|page| {
+            Json(PhotosLeftBehindPage {
+                items: page.items,
+                next_cursor: page.next_cursor,
+            })
+        })
+}
+
+async fn delete_left_behind_route(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    completion: Option<Extension<IdempotencyCompletion>>,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, Problem> {
+    let scope = TxScope::from_principal(&principal)?;
+    let completion = completion.map(|Extension(completion)| completion);
+    left_behind::delete_left_behind(&ctx, &scope, &principal, id, completion.as_ref())
+        .await
+        .map(|()| StatusCode::NO_CONTENT)
 }
 
 /// One page of the photos of an album.

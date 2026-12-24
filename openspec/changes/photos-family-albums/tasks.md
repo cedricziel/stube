@@ -8,10 +8,10 @@ One group, one PR. Land them in the order 1, 3, 4, 2, 5, 7, 6: sharing from the 
 
 ## 2. Core and Photos: an owner who leaves
 
-- [ ] 2.1 Publish `dev.stube.core.membership.updated|removed` (`identity` task 27.1, membership part); prove with `tests/events.rs::account_deletion_emits_removed_per_household` and `rolled_back_removal_emits_nothing`.
-- [ ] 2.2 Show the rejoin bug (issue #1447) with `rejoined_member_gets_home_and_albums_back`, and fix it.
-- [ ] 2.3 Add the account of a home space to Files event data and record it in Photos for the space; prove with `events::tests::home_file_event_names_its_account`.
-- [ ] 2.4 Leave shared albums behind: withdraw other people's photos, the household owners' list and delete over REST, the return of a rejoining owner and the delete with an account; prove with `members::tests::left_behind_album_keeps_its_audience_and_has_no_owner`, `third_party_photo_is_withdrawn`, `household_owner_lists_and_deletes_without_photos`, `member_cannot_list_left_behind_albums`, `rejoined_owner_gets_the_album_back` and `deleted_account_takes_its_albums`.
+- [x] 2.1 Publish `dev.stube.core.membership.updated|removed` (`identity` task 27.1, membership part); prove with `tests/events.rs::account_deletion_emits_removed_per_household` and `rolled_back_removal_emits_nothing`.
+- [x] 2.2 Show the rejoin bug (issue #1447) with `rejoined_member_gets_home_and_albums_back`, and fix it.
+- [x] 2.3 Add the account of a home space to Files event data and record it in Photos for the space; prove with `events::tests::home_file_event_names_its_account`.
+- [x] 2.4 Leave shared albums behind: withdraw other people's photos, the household owners' list and delete over REST, the return of a rejoining owner and the delete with an account; prove with `members::tests::left_behind_album_keeps_its_audience_and_has_no_owner`, `third_party_photo_is_withdrawn`, `household_owner_lists_and_deletes_without_photos`, `member_cannot_list_left_behind_albums`, `rejoined_owner_gets_the_album_back` and `deleted_account_takes_its_albums`.
 
 ## 3. Photos: grants
 

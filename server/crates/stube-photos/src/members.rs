@@ -227,11 +227,15 @@ impl EventHandler for Members {
     ) -> BoxFuture<'a, Result<(), ErrorCode>> {
         Box::pin(async move {
             let ctx = self.0.get().ok_or_else(|| code("not-ready"))?;
-            if !ctx
-                .household_modules()
-                .is_enabled(event.household, crate::MODULE_ID)
-                .await
-                .map_err(|_| code("module-state"))?
+            // A deletion is followed even with Photos off: it comes once, and no later
+            // check could tell a deleted account from one that left.
+            let deleted = event.type_ == ACCOUNT_DELETED;
+            if !deleted
+                && !ctx
+                    .household_modules()
+                    .is_enabled(event.household, crate::MODULE_ID)
+                    .await
+                    .map_err(|_| code("module-state"))?
             {
                 return Ok(());
             }
@@ -247,7 +251,7 @@ impl EventHandler for Members {
                 .cloned()
                 .ok_or_else(|| code("wrong-scope"))?;
             let tx = delivery.household_tx().ok_or_else(|| code("wrong-scope"))?;
-            let done = if event.type_ == ACCOUNT_DELETED {
+            let done = if deleted {
                 forget(ctx, tx, &scope, account).await
             } else {
                 recheck(ctx, tx, &scope, account).await
@@ -267,7 +271,8 @@ fn code(code: &'static str) -> ErrorCode {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
-    use stube_sdk::authz::{TupleKey, TupleWrite};
+    use stube_sdk::PageRequest;
+    use stube_sdk::authz::{SubjectRef, TupleKey, TupleWrite};
     use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
     use stube_sdk::events::{EventId, Events};
     use stube_sdk::jobs::{JobCtx, JobHandler, JobId, Jobs};
@@ -278,7 +283,7 @@ mod tests {
     use crate::albums::tests::ChangesRecorder;
     use crate::extract::tests::JobControl;
     use crate::http::tests::{account, asset};
-    use crate::ingest::tests::{EventRecorder, JobsRecorder};
+    use crate::ingest::tests::{EventRecorder, JobsRecorder, TestModules};
     use crate::test_support::{
         begin, begin_event, engine, household, member, migrated, wait_for_lock_waiter,
     };
@@ -304,6 +309,11 @@ mod tests {
 
     impl World {
         async fn new() -> Self {
+            Self::with_photos(true).await
+        }
+
+        /// The world of a household that has Photos switched on or off.
+        async fn with_photos(on: bool) -> Self {
             let db = migrated().await;
             let home = household(db.db(), "A").await;
             let boss = member(db.db(), home, "owner").await;
@@ -331,7 +341,7 @@ mod tests {
                 .service(Capability::Authz, authz)
                 .changes(Arc::new(ChangesRecorder::default()))
                 .sealer(Arc::new(stube_testkit::fakes::NoSealer))
-                .household_modules(Arc::new(stube_testkit::fakes::AllModulesOn))
+                .household_modules(Arc::new(TestModules(on)))
                 .cursors(Arc::new(stube_testkit::fakes::NoCursors))
                 .build()
                 .unwrap();
@@ -740,5 +750,121 @@ mod tests {
         assert_eq!(world.bob_sees([theirs]).await, [false]);
         world.check().await;
         assert_eq!(world.bob_sees([theirs]).await, [false]);
+    }
+
+    async fn list_as(world: &World, who: &Principal) -> Result<Vec<serde_json::Value>, Problem> {
+        let mut tx = world.begin().await;
+        let ctx = world.context.get().unwrap();
+        let page = crate::left_behind::list(ctx, &mut tx, who, &PageRequest::default()).await?;
+        tx.commit().await.unwrap();
+        Ok(page
+            .items
+            .iter()
+            .map(|item| serde_json::to_value(item).unwrap())
+            .collect())
+    }
+
+    async fn delete_as(world: &World, who: &Principal, album: Uuid) -> Result<(), u16> {
+        let mut tx = world.begin().await;
+        let ctx = world.context.get().unwrap();
+        crate::left_behind::delete(ctx, &mut tx, who, album)
+            .await
+            .map_err(|problem| problem.status().as_u16())?;
+        tx.commit().await.unwrap();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn household_owner_lists_and_deletes_without_photos() {
+        let world = World::new().await;
+        world.home_is_known().await;
+        let mine = world.own_photo().await;
+        world.new_album(Uuid::now_v7(), false).await;
+        world.check().await;
+        let before = list_as(&world, &world.boss).await.unwrap();
+        assert_eq!(before, Vec::<serde_json::Value>::new());
+        world.leaves().await;
+
+        let listed = list_as(&world, &world.boss).await.unwrap();
+
+        let album = world.album;
+        assert_eq!(
+            listed,
+            [json!({
+                "id": format!("stube:photos:album:{album}"),
+                "title": "Trip",
+                "left_by": format!("stube:core:account:{}", uuid(&world.alice)),
+                "everyone_in_household": false,
+                "people": 1,
+            })]
+        );
+        delete_as(&world, &world.boss, album).await.unwrap();
+        assert_eq!(world.bob_sees([mine]).await, [false]);
+        assert!(!world.can(&world.bob, "view", album_object(album)).await);
+        assert_eq!(world.count("SELECT count(*) FROM m_photos.assets").await, 1);
+    }
+
+    #[tokio::test]
+    async fn everyone_in_the_household_is_said_not_counted() {
+        let world = World::new().await;
+        let mut tx = world.begin().await;
+        let everyone = SubjectRef::new("core/household", world.home.uuid()).with_relation("edit");
+        let viewer = TupleKey::new(album_object(world.album), "viewer", everyone);
+        engine()
+            .write(&mut tx, &world.alice, &[TupleWrite::permanent(viewer)], &[])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        world.leaves().await;
+
+        let listed = list_as(&world, &world.boss).await.unwrap();
+
+        assert_eq!(listed[0]["everyone_in_household"], true);
+        assert_eq!(listed[0]["people"], serde_json::Value::Null);
+    }
+
+    #[tokio::test]
+    async fn member_cannot_list_left_behind_albums() {
+        let world = World::new().await;
+        let private = Uuid::now_v7();
+        world.new_album(private, false).await;
+        // An album with an owner is not left behind, whoever asks.
+        assert_eq!(delete_as(&world, &world.boss, world.album).await, Err(404));
+        world.leaves().await;
+
+        for who in [&world.bob, &world.carol] {
+            let refused = list_as(&world, who).await.unwrap_err();
+            assert_eq!(refused.status().as_u16(), 403);
+        }
+        assert_eq!(delete_as(&world, &world.bob, world.album).await, Err(403));
+        assert_eq!(delete_as(&world, &world.carol, world.album).await, Err(404));
+        // An album nobody sees stays nobody's, the household owner included.
+        assert_eq!(delete_as(&world, &world.boss, private).await, Err(404));
+    }
+
+    /// Its lane hands a core event to a switched-off module too, and moves past it, so this
+    /// is the only chance to follow a deletion.
+    #[tokio::test]
+    async fn deleted_account_takes_its_albums_while_photos_is_off() {
+        let world = World::with_photos(false).await;
+        world.home_is_known().await;
+        world.remove(&world.alice).await;
+        world
+            .statement(
+                "DELETE FROM core.accounts WHERE id = $1",
+                uuid(&world.alice),
+            )
+            .await;
+
+        world
+            .deliver("dev.stube.core.account.deleted", &world.alice)
+            .await;
+
+        for statement in [
+            "SELECT count(*) FROM m_photos.albums",
+            "SELECT count(*) FROM m_photos.home_spaces",
+        ] {
+            assert_eq!(world.count(statement).await, 0, "{statement}");
+        }
     }
 }
