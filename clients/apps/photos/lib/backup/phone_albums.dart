@@ -209,12 +209,14 @@ final class PhoneAlbumSync {
   final String deviceName;
 
   /// Brings [albums] up to date with what is backed up: [uploaded] maps the phone's id of each
-  /// backed-up item to the hash of its bytes.
-  Future<void> sync(
+  /// backed-up item to the hash of its bytes. Returns the phone's ids of what belongs into an
+  /// album and the server does not have yet, as far as it got.
+  Future<Set<String>> sync(
     List<PhoneAlbumContents> albums,
     Map<String, String> uploaded,
   ) async {
     final entries = await record._read();
+    final missing = <String>{};
     Set<String>? taken;
     for (final album in albums) {
       var entry = entries[album.id];
@@ -226,11 +228,12 @@ final class PhoneAlbumSync {
       ];
       for (var at = 0; at < due.length; at += _batch) {
         final part = due.sublist(at, min(at + _batch, due.length));
-        if (!await wanted()) return;
+        if (!await wanted()) return missing;
         final found = await remote.lookup([
           for (final id in part) uploaded[id]!,
         ]);
         final assets = {for (final id in part) id: ?found[uploaded[id]]};
+        missing.addAll(part.where((id) => !assets.containsKey(id)));
         if (assets.isEmpty) continue;
         // A copy of what was added before is handled, not sent: the person may have taken it
         // out.
@@ -245,7 +248,7 @@ final class PhoneAlbumSync {
           if (assets.isEmpty) continue;
         }
         if (entry == null) {
-          if (!await wanted()) return;
+          if (!await wanted()) return missing;
           taken ??= await remote.ownedTitles();
           entry = _Entry(
             key: _newKey(),
@@ -261,12 +264,12 @@ final class PhoneAlbumSync {
           await record._write(entries);
         }
         if (entry.albumId == null) {
-          if (!await wanted()) return;
+          if (!await wanted()) return missing;
           entry.albumId = await remote.create(entry.title, key: entry.key);
           taken?.add(entry.title);
           await record._write(entries);
         }
-        if (!await wanted()) return;
+        if (!await wanted()) return missing;
         final inAlbum = await remote.add(
           entry.albumId!,
           assets.values.toSet().toList(),
@@ -284,6 +287,7 @@ final class PhoneAlbumSync {
         await record._write(entries);
       }
     }
+    return missing;
   }
 
   // A name somebody else's album has gets the device; a second album of this phone with one

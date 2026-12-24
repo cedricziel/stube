@@ -517,6 +517,7 @@ base class PhotosBackup {
       },
       save: (choices) async {
         requireCurrent();
+        launcher.stopLooking();
         final running = await endRun();
         final before = await setup();
         var tidied = true;
@@ -573,6 +574,7 @@ base class PhotosBackup {
       },
       turnOff: () async {
         requireCurrent();
+        launcher.stopLooking();
         // Before "off" is saved: the run may read it and end at once.
         _endedByTurnOff = true;
         final before = await setup();
