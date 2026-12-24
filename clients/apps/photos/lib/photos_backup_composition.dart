@@ -10,6 +10,7 @@ import 'backup/automatic_backup.dart';
 import 'backup/background_tasks.dart';
 import 'backup/backup_access.dart';
 import 'backup/backup_access_request.dart';
+import 'backup/backup_choice.dart';
 import 'backup/backup_enrollment.dart';
 import 'backup/backup_ledger.dart';
 import 'backup/backup_policy.dart';
@@ -21,7 +22,12 @@ import 'backup/covered_library.dart';
 import 'backup/current_household.dart';
 import 'backup/device_conditions.dart';
 import 'backup/first_run_launcher.dart';
-import 'backup/foreground_backup.dart' show backupLockFile, deviceLibrarySource;
+import 'backup/foreground_backup.dart'
+    show
+        ForegroundBackup,
+        backupLockFile,
+        backupStagingDirectory,
+        deviceLibrarySource;
 import 'backup/ledger_file.dart';
 import 'backup/library_scan.dart';
 import 'backup/library_source.dart';
@@ -29,10 +35,12 @@ import 'backup/native_uploads.dart';
 import 'backup/pending_continue.dart';
 import 'backup/run_keeper.dart';
 import 'backup/run_progress.dart';
+import 'backup/staged_copies.dart';
 import 'backup/staging_space.dart';
 import 'photos_backup_onboarding.dart';
 import 'photos_backup_onboarding_host.dart';
 import 'photos_backup_onboarding_library.dart';
+import 'photos_backup_settings_page.dart';
 import 'photos_backup_setup_form.dart'
     show BackupSetupChoice, BackupSetupCountRequest;
 import 'photos_backup_status.dart';
@@ -412,6 +420,66 @@ base class PhotosBackup {
       unawaited(_keeper.show(done: shown.$1, total: shown.$2));
     }
     _attached?.call(progress);
+  }
+
+  /// The album choice of this phone's backup, for its settings, or null where there is none to
+  /// offer. [ledger] and [deviceId] are those of the enrolled device; the caller keeps the
+  /// ledger.
+  PhotosBackupAlbumSettings? albumSettings(
+    BackupLedger ledger,
+    String deviceId,
+  ) {
+    final albums = ports.albums?.call(scope);
+    if (albums == null) return null;
+    final durable = directories.durableFor(
+      session.record.server,
+      session.record.accountId,
+    );
+    return PhotosBackupAlbumSettings(
+      albums: albums,
+      read: () async {
+        final setup = await readBackupSetup(durable, scope);
+        if (setup == null) throw const BackupSetupChanged();
+        return setup.albums;
+      },
+      save: (picked) async {
+        if (_closed || !_isCurrent()) throw const OnboardingSessionChanged();
+        final copies = StagedCopies(
+          backupStagingDirectory(durable, deviceId),
+          deviceId: deviceId,
+        );
+        final tidied = await saveAlbumChoice(
+          durable: durable,
+          scope: scope,
+          albums: picked,
+          ledger: ledger,
+          assetsOfAlbums: (ids) => assetsOfAlbums(_source, ids),
+          discard: (row) async {
+            final blake3 = row.blake3;
+            if (blake3 == null) return;
+            await copies.discard(
+              AssetKey(
+                deviceId: deviceId,
+                localId: row.localId,
+                resource: row.resource,
+              ),
+              blake3,
+            );
+          },
+        );
+        // What the system holds of dropped items is stopped now, not at the next run.
+        final applied = await AutomaticBackupControl(
+          switchFile: AutomaticBackupSwitch(durable, scope),
+          uploads: _nativeUploads,
+          accountKey: nativeAccountKey(scope),
+          policy: () async =>
+              (await savedBackupPolicy(durable, scope)) ?? const BackupPolicy(),
+          wanted: (itemKey) =>
+              ForegroundBackup.stillUploading(ledger, deviceId, itemKey),
+        ).apply();
+        return tidied && applied.inEffect;
+      },
+    );
   }
 
   /// What a press on "Back up now" waits for before its run can start, or waited for in vain;

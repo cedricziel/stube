@@ -684,8 +684,32 @@ void main() {
           ),
         );
 
-        expect(ended.stopReason, 'cancelled');
+        // Its own reason: nothing was stopped because the person left.
+        expect(ended.stopReason, 'choice-changed');
         expect(ended.uploaded, lessThan(3));
+      });
+
+      test('an_album_added_later_is_sent_whatever_earlier_runs_saw', () async {
+        library.assetList = [photo(3), photo(2), photo(1)];
+        library.members = {
+          'a': {'p3'},
+          'b': {'p2', 'p1'},
+        };
+        // A run of everything sees B and leaves it unfinished, then only A is chosen.
+        library.unavailable = {'p2', 'p1'};
+        await runOnce();
+        await ledger.dropUnfinished('dev-1', keep: (id) => id == 'p3');
+        expect(await ledger.asset(key('p2')), isNull);
+        library.unavailable = {};
+        final first = await runOnce(with_: runner(albums: {'a'}));
+        expect(first.stopReason, isNull);
+        expect(linkedNames(), ['IMG_3.jpg']);
+        linker.requests.clear();
+
+        final second = await runOnce(with_: runner(albums: {'a', 'b'}));
+
+        expect((second.uploaded, second.stopReason), (2, null));
+        expect(linkedNames().toSet(), {'IMG_2.jpg', 'IMG_1.jpg'});
       });
 
       test('albums_that_cannot_be_read_send_nothing', () async {

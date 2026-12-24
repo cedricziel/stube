@@ -352,7 +352,7 @@ final class ForegroundBackup {
       backupScopeFor(session.record.server, session.record.accountId),
     );
     Future<bool> wanted(String itemKey) =>
-        _stillUploading(ledger, deviceId, itemKey);
+        stillUploading(ledger, deviceId, itemKey);
     final reconcile = native == null
         ? null
         : NativeReconcile(uploads: native, accountKey: accountKey);
@@ -464,7 +464,7 @@ final class ForegroundBackup {
 
   /// Whether the ledger still has [itemKey] as an item being uploaded: a chunk of anything else is a
   /// second copy of a photo nobody asks to back up.
-  static Future<bool> _stillUploading(
+  static Future<bool> stillUploading(
     BackupLedger ledger,
     String deviceId,
     String itemKey,
