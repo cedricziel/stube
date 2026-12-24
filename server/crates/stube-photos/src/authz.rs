@@ -38,8 +38,7 @@ pub fn types() -> [AuthzTypeDef; 2] {
             // or link sees an album.
             .relation("viewer", [S::ACCOUNT, S::HOUSEHOLD_EDIT])
             .members_only_relation("viewer")
-            // Adds their own photos, and nothing else `editor` could. No share role gives
-            // it yet.
+            // Adds their own photos, and nothing else `editor` could.
             .relation("contributor", [S::ACCOUNT, S::HOUSEHOLD_EDIT])
             .members_only_relation("contributor")
             .permission("edit", ["owner", "editor"])
@@ -49,7 +48,8 @@ pub fn types() -> [AuthzTypeDef; 2] {
             .permission("share", ["owner"])
             .visibility("view")
             // No `editor` share role: nobody but the owner edits an album yet.
-            .share_role("viewer", "view"),
+            .share_role("viewer", "view")
+            .share_role("contributor", "add"),
     ]
 }
 

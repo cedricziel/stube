@@ -35,7 +35,7 @@ use crate::album_items::{
     PhotosRemoveSkipped, PhotosRemovedAssets, PhotosSkipReason, PhotosSkippedAsset,
 };
 use crate::album_listing;
-use crate::albums::{self, Album, AlbumsQuery, NewAlbum, PhotosAlbumSummary};
+use crate::albums::{self, Album, AlbumsQuery, NewAlbum, PhotosAlbumAudience, PhotosAlbumSummary};
 use crate::http::{
     PhotosTimelineBucketItem, json_response, problem_response, query_parameter, string_schema,
 };
@@ -137,6 +137,7 @@ pub(crate) fn components() -> Components {
     let mut components = Components::new();
     for (name, schema) in [
         ("PhotosAlbum", Album::schema()),
+        ("PhotosAlbumAudience", PhotosAlbumAudience::schema()),
         ("PhotosNewAlbum", NewAlbum::schema()),
         ("PhotosUpdateAlbum", PhotosUpdateAlbum::schema()),
         ("PhotosAlbumSummary", PhotosAlbumSummary::schema()),
