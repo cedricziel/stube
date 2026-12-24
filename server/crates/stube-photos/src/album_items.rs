@@ -191,7 +191,7 @@ pub(crate) async fn add(
     // Every copy goes in, so that losing one file leaves the photo in the album.
     let rows: Vec<Uuid> = candidates
         .iter()
-        .flat_map(|(_, copies)| copies.iter().copied())
+        .flat_map(|candidate| candidate.copies.iter().copied())
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
@@ -204,8 +204,8 @@ pub(crate) async fn add(
         ));
     }
     let inserted = insert_items(tx, album, &rows, account).await?;
-    for (id, _) in candidates {
-        if inserted.contains(&id) {
+    for Candidate { id, shown, .. } in candidates {
+        if inserted.contains(&id) && !shown {
             outcome.added.push(asset_id(id)?);
         } else {
             outcome.skipped.push(PhotosSkippedAsset {
@@ -452,6 +452,45 @@ async fn withheld_clips(
     Ok(withheld)
 }
 
+/// A photo to add.
+struct Candidate {
+    id: Uuid,
+    copies: Vec<Uuid>,
+    /// The album shows it already, as someone else's: the caller's row is stored, so that it
+    /// stays when theirs goes, and nothing new appears.
+    shown: bool,
+}
+
+/// The candidates whose photo the album shows to its audience.
+async fn already_shown(
+    tx: &mut HouseholdTx,
+    album: Uuid,
+    candidates: &[Candidate],
+) -> Result<HashSet<Uuid>, Problem> {
+    let ids: Vec<Uuid> = candidates.iter().map(|candidate| candidate.id).collect();
+    let granted: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT g.asset_id FROM album_grants g \
+           JOIN assets a ON a.household_id = g.household_id AND a.id = g.asset_id \
+          WHERE g.album_id = $1 AND a.content_blake3 IN ( \
+            SELECT content_blake3 FROM assets WHERE id = ANY($2))",
+    )
+    .bind(album)
+    .bind(&ids)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    if granted.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let every: Vec<Uuid> = ids.iter().chain(&granted).copied().collect();
+    let content = crate::curation::content_of(tx, &every).await?;
+    let shown: HashSet<_> = granted.iter().filter_map(|id| content.get(id)).collect();
+    Ok(ids
+        .into_iter()
+        .filter(|id| content.get(id).is_some_and(|own| shown.contains(own)))
+        .collect())
+}
+
 /// Sorts `ids` into the ones to add and the ones to skip, each skipped with the reason the
 /// caller may learn (see [`add`]).
 async fn classify(
@@ -461,7 +500,7 @@ async fn classify(
     album: Uuid,
     account: Uuid,
     ids: Vec<Uuid>,
-) -> Result<(PhotosAddedAssets, Vec<(Uuid, Vec<Uuid>)>), Problem> {
+) -> Result<(PhotosAddedAssets, Vec<Candidate>), Problem> {
     let authz = ctx.authz()?;
     let live: HashSet<Uuid> =
         sqlx::query_scalar("SELECT id FROM assets WHERE id = ANY($1) AND trashed_at IS NULL")
@@ -477,11 +516,15 @@ async fn classify(
     let hidden = hidden_among(tx, account, &copies).await?;
     let withheld = withheld_clips(ctx, tx, principal, &ids).await?;
     let every: Vec<Uuid> = copies.values().flatten().copied().collect();
+    // Only the caller's own rows: someone else's must not keep theirs out, or tell them
+    // about a photo the album does not show.
     let present: HashSet<Uuid> = sqlx::query_scalar(
-        "SELECT asset_id FROM album_items WHERE album_id = $1 AND asset_id = ANY($2)",
+        "SELECT asset_id FROM album_items \
+          WHERE album_id = $1 AND asset_id = ANY($2) AND added_by = $3",
     )
     .bind(album)
     .bind(&every)
+    .bind(account)
     .fetch_all(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?
@@ -509,8 +552,16 @@ async fn classify(
                 id: asset_id(id)?,
                 reason,
             }),
-            None => candidates.push((id, copies)),
+            None => candidates.push(Candidate {
+                id,
+                copies,
+                shown: false,
+            }),
         }
+    }
+    let shown = already_shown(tx, album, &candidates).await?;
+    for candidate in &mut candidates {
+        candidate.shown = shown.contains(&candidate.id);
     }
     Ok((outcome, candidates))
 }
@@ -986,6 +1037,127 @@ mod tests {
             .unwrap();
         tx.commit().await.unwrap();
         (theirs, file)
+    }
+
+    /// Puts `photo` in `album` as `who`'s, granted to the audience when `shown`.
+    async fn row_of(w: &World, album: Uuid, photo: Uuid, who: &Principal, shown: bool) {
+        let mut tx = begin(w.db(), w.home).await;
+        crate::albums::tests::item(&mut tx, album, photo, who).await;
+        if shown {
+            sqlx::query(
+                "INSERT INTO album_grants (household_id, album_id, asset_id) \
+                 VALUES (core.current_household(), $1, $2)",
+            )
+            .bind(album)
+            .bind(photo)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        }
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_visible_copy_is_stored_and_answers_already_present() {
+        let w = world().await;
+        let album = w.album().await;
+        let mine = w.photo().await;
+        let (theirs, _) = stranger_twin(&w, mine, 7).await;
+        let other = member(w.db(), w.home, "member").await;
+        row_of(&w, album, theirs, &other, true).await;
+
+        for _ in 0..2 {
+            let added = w.add(album, &[mine]).await.unwrap();
+
+            assert_eq!(
+                added.skipped,
+                [skipped(mine, PhotosSkipReason::AlreadyPresent)]
+            );
+            assert_eq!(w.rows(album).await, 2);
+        }
+        assert_eq!(w.revision(album).await, 1);
+    }
+
+    #[tokio::test]
+    async fn unseen_copy_is_not_revealed() {
+        let w = world().await;
+        let album = w.album().await;
+        let mine = w.photo().await;
+        let (theirs, _) = stranger_twin(&w, mine, 7).await;
+        let other = member(w.db(), w.home, "member").await;
+        row_of(&w, album, theirs, &other, false).await;
+        // The very asset, in the album as someone else's and not shown.
+        let second = w.photo().await;
+        row_of(&w, album, second, &other, false).await;
+
+        let added = w.add(album, &[mine, second]).await.unwrap();
+
+        assert_eq!(added.added, [global_asset(mine), global_asset(second)]);
+        assert_eq!(w.rows(album).await, 4);
+    }
+
+    #[tokio::test]
+    async fn each_adder_keeps_their_row_when_a_copy_leaves() {
+        let w = world().await;
+        let (first, second) = (w.album().await, w.album().await);
+        let bob = member(w.db(), w.home, "member").await;
+        let carol = member(w.db(), w.home, "member").await;
+        let (leaving, file_x) = w.photo_of(&w.owner).await;
+        let (staying, file_y) = w.photo_of(&w.owner).await;
+        let mut tx = begin(w.db(), w.home).await;
+        sqlx::query("UPDATE assets SET content_blake3 = $2, space_id = $3 WHERE id = ANY($1)")
+            .bind(vec![leaving, staying])
+            .bind(vec![9u8; 32])
+            .bind(Uuid::now_v7())
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        let viewers: Vec<TupleWrite> = [file_x, file_y]
+            .iter()
+            .flat_map(|file| {
+                [&bob, &carol].map(|who| {
+                    TupleWrite::permanent(TupleKey::new(
+                        ObjectRef::new("files/file", *file),
+                        "viewer",
+                        SubjectRef::new("core/account", who.account_id().unwrap().uuid()),
+                    ))
+                })
+            })
+            .collect();
+        crate::test_support::engine()
+            .write(&mut tx, &w.owner, &viewers, &[])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        // In the second album Bob holds the staying copy already, and Carol does not.
+        for album in [first, second] {
+            row_of(&w, album, leaving, &bob, false).await;
+            row_of(&w, album, leaving, &carol, false).await;
+        }
+        row_of(&w, second, staying, &bob, false).await;
+        trash(&w, leaving).await;
+
+        let mut tx = begin(w.db(), w.home).await;
+        crate::handover::hand_over(&w.h.ctx, &mut tx, &[leaving])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        let mut both = [bob, carol].map(|who| who.account_id().unwrap().uuid());
+        both.sort_unstable();
+        for album in [first, second] {
+            let mut tx = begin(w.db(), w.home).await;
+            let adders: Vec<Uuid> = sqlx::query_scalar(
+                "SELECT added_by FROM album_items WHERE album_id = $1 AND asset_id = $2 \
+                 ORDER BY added_by",
+            )
+            .bind(album)
+            .bind(staying)
+            .fetch_all(tx.conn())
+            .await
+            .unwrap();
+            assert_eq!(adders, both);
+        }
     }
 
     #[tokio::test]

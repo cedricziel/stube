@@ -654,7 +654,7 @@ async fn clips_of(
 
 /// What makes two of `ids` the same photo: the content, and for a Live Photo both halves.
 /// An asset whose content is not read yet is the same as no other.
-async fn content_of(
+pub(crate) async fn content_of(
     tx: &mut HouseholdTx,
     ids: &[Uuid],
 ) -> Result<HashMap<Uuid, (Vec<u8>, Option<Vec<u8>>)>, Problem> {
