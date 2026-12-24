@@ -138,6 +138,14 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 - **AND** a `502`, a `504`, or a `503` with neither a `Retry-After` nor a problem type counts as no answer, because a proxy sends those for a server that is stopped or restarting
 - **AND** any other error answer, and a request to sign in again, are handled as before
 
+#### Scenario: Back up now waits for a home server that cannot be reached
+
+- **WHEN** the person presses "Back up now" and the server gives no answer, or a proxy in front of it answers with a gateway error
+- **THEN** within a few seconds the screen says it is waiting for the home server, or for a network connection when the phone has none, and the run starts by itself when the server answers, with the setup and photo access as they are then
+- **AND** while it waits, no photo is read, no record is opened for a run and no lock is held
+- **AND** after 10 minutes without an answer the press is over, nothing starts later, and the screen says to press "Back up now" to carry on
+- **AND** leaving the app, signing out or switching the account ends the wait, and a server that answers but refuses is not waited for
+
 #### Scenario: A run that cannot start because another one goes says so
 
 - **WHEN** the person presses "Back up now" while another backup holds the phone's lock

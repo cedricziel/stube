@@ -236,11 +236,11 @@ fn list_operation() -> stube_sdk::openapi::openapi::path::Operation {
         .operation_id(Some("listAlbums"))
         .tag("photos")
         .description(Some(
-            "Lists the caller's own albums, newest change first. `filter` is `owned` (the \
-             default), `shared` or `all`: while albums are owner-only `shared` is empty and \
-             `all` is the same as `owned`. `count` is the photos in the album that the caller \
-             holds and that are not in the trash; `cover` is the chosen cover while it is one of \
-             them, otherwise the newest of them. A guest gets an empty page.",
+            "Lists albums, newest change first. `filter` is `owned` (the default, the caller's \
+             own), `shared` (albums others share with the caller) or `all`. In the caller's own \
+             album `count` is the photos the caller holds that are not in the trash; in a shared \
+             one it is the photos the caller may see. `cover` is the chosen cover while it is \
+             one of those, otherwise the newest of them. A guest gets an empty page.",
         ))
         .parameter(query_parameter(
             "filter",
@@ -287,7 +287,7 @@ fn get_operation() -> stube_sdk::openapi::openapi::path::Operation {
         .response(
             "200",
             with_etag(json_response(
-                "The album, with its cover only while the caller holds it",
+                "The album; its cover is a photo the caller may see",
                 "PhotosAlbum",
             )),
         )
@@ -298,7 +298,7 @@ fn get_operation() -> stube_sdk::openapi::openapi::path::Operation {
         .response(
             "404",
             problem_response(
-                "`not-found`: the album is unknown or not the caller's, whatever the reason",
+                "`not-found`: the album is unknown, or neither the caller's nor shared with them",
             ),
         )
         .build()
@@ -317,9 +317,10 @@ fn list_assets_operation() -> stube_sdk::openapi::openapi::path::Operation {
         .operation_id(Some("listAlbumAssets"))
         .tag("photos")
         .description(Some(
-            "Lists the photos of the caller's own album in the album's `sort`. It lists only \
-             photos the caller holds in their library that are not in the trash and that they \
-             have not hidden; a clip that belongs to a listed still is not an entry of its own.",
+            "Lists an album's photos in the album's `sort`. In the caller's own album these are \
+             the photos they hold that are not in the trash and that they have not hidden; in one \
+             shared with them, the photos they may see. A clip that belongs to a listed still is \
+             not an entry of its own.",
         ))
         .parameter(id)
         .parameter(query_parameter(
@@ -345,7 +346,7 @@ fn list_assets_operation() -> stube_sdk::openapi::openapi::path::Operation {
         .response(
             "404",
             problem_response(
-                "`not-found`: the album is unknown or not the caller's, whatever the reason",
+                "`not-found`: the album is unknown, or neither the caller's nor shared with them",
             ),
         )
         .response(
@@ -416,7 +417,7 @@ fn update_operation() -> stube_sdk::openapi::openapi::path::Operation {
         .response(
             "404",
             problem_response(
-                "`not-found`: the album is unknown or not the caller's, whatever the reason",
+                "`not-found`: the album is unknown, or neither the caller's nor shared with them",
             ),
         )
         .response(
@@ -483,7 +484,7 @@ fn add_operation() -> stube_sdk::openapi::openapi::path::Operation {
         .response(
             "404",
             problem_response(
-                "`not-found`: the album is unknown or not the caller's, whatever the reason",
+                "`not-found`: the album is unknown, or neither the caller's nor shared with them",
             ),
         )
         .response(
@@ -551,7 +552,7 @@ fn remove_operation() -> stube_sdk::openapi::openapi::path::Operation {
         .response(
             "404",
             problem_response(
-                "`not-found`: the album is unknown or not the caller's, whatever the reason",
+                "`not-found`: the album is unknown, or neither the caller's nor shared with them",
             ),
         )
         .response(
@@ -594,7 +595,7 @@ fn delete_operation() -> stube_sdk::openapi::openapi::path::Operation {
         .response(
             "404",
             problem_response(
-                "`not-found`: the album is unknown or not the caller's, whatever the reason",
+                "`not-found`: the album is unknown, or neither the caller's nor shared with them",
             ),
         )
         .response(
