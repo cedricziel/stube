@@ -33,6 +33,7 @@ class OwnerAlbumsSection extends StatefulWidget {
     this.findRequests,
     this.canShare = false,
     this.copies,
+    this.fillsPage = false,
     this.now,
     super.key,
   });
@@ -74,6 +75,10 @@ class OwnerAlbumsSection extends StatefulWidget {
 
   /// Saves an opened photo to the device. Without it, or without its saver, saving is not offered.
   final PhotosSendCopyService? copies;
+
+  /// Whether the host gives the section the height of a page. It then scrolls on its own, and an
+  /// open album draws its own bar, which it tells the host with a [StubePageBarNotification].
+  final bool fillsPage;
 
   /// Clock used by retry countdowns; apps use wall time.
   final DateTime Function()? now;
@@ -145,6 +150,19 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
   /// Whether it was on screen before, so a link is opened once only.
   bool _wasShown = false;
   Timer? _deadlineTimer;
+
+  bool _coversBar = false;
+
+  // The host has to drop or bring back its bar in the frame that shows the change, so it is told
+  // here and not from build.
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    final covers = _openAlbum != null && _editing == null && !_creating;
+    if (!widget.fillsPage || covers == _coversBar) return;
+    _coversBar = covers;
+    StubePageBarNotification(covers: covers).dispatch(context);
+  }
 
   DateTime get _now => widget.now?.call() ?? DateTime.now();
   DateTime? get _activeDeadline => widget.retryDeadline(widget.session);
@@ -1174,7 +1192,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       child: Focus(
         focusNode: _sectionFocus,
         skipTraversal: true,
-        child: _body(),
+        child: _page(),
       ),
     ),
   );
@@ -1193,6 +1211,15 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       details.join(' · '),
       maxLines: 2,
       overflow: TextOverflow.ellipsis,
+    );
+  }
+
+  Widget _page() {
+    if (!widget.fillsPage || _coversBar) return _body();
+    return SingleChildScrollView(
+      key: const PageStorageKey<String>('owner-albums-scroll'),
+      primary: true,
+      child: _body(),
     );
   }
 
@@ -1216,6 +1243,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
         onLeft: _leftAlbum,
         canShare: widget.canShare,
         copies: widget.copies,
+        fillsPage: widget.fillsPage,
         focusBackOnOpen:
             _sectionFocus.hasFocus &&
             FocusManager.instance.highlightMode ==

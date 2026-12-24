@@ -90,6 +90,9 @@ class StubeMediaGrid extends StatelessWidget {
     this.onItemShown,
     this.onRetry,
     this.focusableTiles = false,
+    this.margin,
+    this.header,
+    this.footer,
     super.key,
   });
 
@@ -128,6 +131,15 @@ class StubeMediaGrid extends StatelessWidget {
   /// it has and is a button only where it already was one; Enter and Space do what a tap does.
   final bool focusableTiles;
 
+  /// The space at both sides of the pictures; the gap between two of them when left out.
+  final double? margin;
+
+  /// What scrolls with the pictures, above them.
+  final Widget? header;
+
+  /// What scrolls with the pictures, below them.
+  final Widget? footer;
+
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>();
@@ -136,6 +148,7 @@ class StubeMediaGrid extends StatelessWidget {
       initialColumns: columns,
       builder: (columns) => CustomScrollView(
         slivers: <Widget>[
+          if (header case final header?) SliverToBoxAdapter(child: header),
           for (final section in sections) ...<Widget>[
             if (section.title.isNotEmpty)
               SliverPersistentHeader(
@@ -143,7 +156,7 @@ class StubeMediaGrid extends StatelessWidget {
                 delegate: _SectionHeader(title: section.title),
               ),
             SliverPadding(
-              padding: EdgeInsets.symmetric(horizontal: gap),
+              padding: EdgeInsets.symmetric(horizontal: margin ?? gap),
               sliver: SliverGrid(
                 gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                   crossAxisCount: columns,
@@ -182,6 +195,7 @@ class StubeMediaGrid extends StatelessWidget {
               ),
             ),
           ],
+          if (footer case final footer?) SliverToBoxAdapter(child: footer),
         ],
       ),
     );
@@ -197,7 +211,16 @@ class StubeMediaGridDensity extends StatefulWidget {
     super.key,
   });
 
-  /// Three, five or seven columns, or two on a narrow Library pane.
+  /// The column count that keeps pictures a comfortable size in a pane [width] wide.
+  // The compact grid's 360 dp budget holds three columns.
+  static int columnsFor(double width) => switch (width / 120) {
+    < 3 => 2,
+    < 5 => 3,
+    < 7 => 5,
+    _ => 7,
+  };
+
+  /// Three, five or seven columns, or two on a narrow pane.
   final int initialColumns;
 
   /// Builds the scrollable grid at the current column count.

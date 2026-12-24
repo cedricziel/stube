@@ -52,6 +52,34 @@ void main() {
     expect(find.text('Page 4'), findsOneWidget);
   });
 
+  testWidgets('scaffold_gives_its_bar_up_without_remounting_the_page', (
+    tester,
+  ) async {
+    final page = GlobalKey();
+    Widget scaffold({required bool showBar}) => app(
+      StubeScaffold(
+        showBar: showBar,
+        onSelected: (_) {},
+        destinations: [
+          StubeDestination(
+            label: 'Albums',
+            icon: 'grid',
+            page: SizedBox.expand(key: page),
+          ),
+          ...destinations(1),
+        ],
+      ),
+    );
+    await tester.pumpWidget(scaffold(showBar: true));
+    expect(find.byType(AppBar), findsOneWidget);
+    final before = page.currentContext;
+
+    await tester.pumpWidget(scaffold(showBar: false));
+    expect(find.byType(AppBar), findsNothing);
+    expect(page.currentContext, same(before));
+    expect(tester.getTopLeft(find.byKey(page)).dy, 0);
+  });
+
   testWidgets('scaffold_shows_every_destination_up_to_four', (tester) async {
     tester.view.physicalSize = const Size(400, 800);
     tester.view.devicePixelRatio = 1;

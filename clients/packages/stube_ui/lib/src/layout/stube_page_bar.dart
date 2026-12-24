@@ -1,0 +1,194 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../theme/tokens.dart';
+
+/// Tells the frame around a page that the page now draws its own [StubePageBar] ([covers]), or no
+/// longer does, so that there is only ever one bar.
+class StubePageBarNotification extends Notification {
+  /// Creates the notice.
+  const StubePageBarNotification({required this.covers});
+
+  /// Whether the page draws the bar.
+  final bool covers;
+}
+
+/// One action of a [StubePageBar].
+@immutable
+class StubeBarAction {
+  /// Creates an action.
+  const StubeBarAction({
+    required this.label,
+    required this.icon,
+    required this.onPressed,
+    this.selectedIcon,
+    this.selected,
+    this.focusNode,
+  });
+
+  /// What it does, as its tooltip and its words in the overflow menu.
+  final String label;
+
+  /// Its icon.
+  final Widget icon;
+
+  /// The icon while [selected].
+  final Widget? selectedIcon;
+
+  /// Whether a two-state action is on; null for an ordinary one.
+  final bool? selected;
+
+  /// Runs the action; null shows it as off.
+  final VoidCallback? onPressed;
+
+  /// Focus of its button while it is in the bar.
+  final FocusNode? focusNode;
+}
+
+/// The bar of a page opened from another one: a back arrow, what the page shows with a quiet
+/// second line, and its actions. Actions that do not fit beside a readable title move behind
+/// "More actions", last ones first.
+class StubePageBar extends StatelessWidget implements PreferredSizeWidget {
+  /// Creates the bar.
+  const StubePageBar({
+    required this.title,
+    required this.backLabel,
+    required this.onBack,
+    this.subtitle,
+    this.backFocus,
+    this.autofocusBack = false,
+    this.actions = const <StubeBarAction>[],
+    this.primary = true,
+    super.key,
+  });
+
+  /// What the page shows.
+  final String title;
+
+  /// A quiet second line, such as a count.
+  final String? subtitle;
+
+  /// Where the back arrow leads, for its tooltip and screen readers.
+  final String backLabel;
+
+  /// Leaves the page; null while it cannot be left.
+  final VoidCallback? onBack;
+
+  /// Focus of the back arrow.
+  final FocusNode? backFocus;
+
+  /// Whether the back arrow takes focus when the page opens.
+  final bool autofocusBack;
+
+  /// The actions, most used first.
+  final List<StubeBarAction> actions;
+
+  /// Whether the bar is at the top of the window and keeps clear of the status bar.
+  final bool primary;
+
+  /// The least width that keeps a title readable, in touch targets.
+  static const _titleSlots = 3;
+
+  @override
+  Size get preferredSize => const Size.fromHeight(kToolbarHeight);
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>();
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // The arrow and the title come first; the rest is for actions.
+        final slots =
+            (constraints.maxWidth / kMinInteractiveDimension).floor() -
+            1 -
+            _titleSlots;
+        final shown = actions.length <= slots
+            ? actions.length
+            : (slots - 1).clamp(0, actions.length);
+        return AppBar(
+          primary: primary,
+          automaticallyImplyLeading: false,
+          leading: IconButton(
+            focusNode: backFocus,
+            autofocus: autofocusBack,
+            tooltip: backLabel,
+            onPressed: onBack,
+            icon: const Icon(Icons.arrow_back),
+          ),
+          titleSpacing: tokens?.space1,
+          title: StubeBarTitle(title: title, subtitle: subtitle),
+          actions: <Widget>[
+            for (final action in actions.take(shown))
+              IconButton(
+                focusNode: action.focusNode,
+                tooltip: action.label,
+                isSelected: action.selected,
+                icon: action.icon,
+                selectedIcon: action.selectedIcon,
+                onPressed: action.onPressed,
+              ),
+            if (shown < actions.length)
+              PopupMenuButton<VoidCallback>(
+                tooltip: 'More actions',
+                onSelected: (run) => run(),
+                itemBuilder: (context) => <PopupMenuEntry<VoidCallback>>[
+                  for (final action in actions.skip(shown))
+                    PopupMenuItem<VoidCallback>(
+                      value: action.onPressed,
+                      enabled: action.onPressed != null,
+                      child: Text(action.label),
+                    ),
+                ],
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// A bar's title with a quiet [subtitle] under it while there is one, in the bar's fixed height.
+/// A long title ends in an ellipsis; screen readers get all of it.
+class StubeBarTitle extends StatelessWidget {
+  /// Creates the title.
+  const StubeBarTitle({required this.title, this.subtitle, super.key});
+
+  /// What the page shows.
+  final String title;
+
+  /// The second line.
+  final String? subtitle;
+
+  @override
+  Widget build(BuildContext context) {
+    final subtitle = this.subtitle;
+    if (subtitle == null) return Text(title);
+    final text = Theme.of(context).textTheme;
+    return LayoutBuilder(
+      builder: (context, constraints) => FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: AlignmentDirectional.centerStart,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: constraints.maxWidth),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: text.titleMedium,
+              ),
+              Text(
+                subtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: text.bodySmall,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -10,6 +10,8 @@ From `clients/`, choose a screen and an explicit destination. This command regen
 PHOTOS_SCREEN_EXPORT_DIR=/tmp/photos-screen-exports "${FLUTTER_BIN:-flutter}" test apps/photos/test/screen_export_test.dart --dart-define=PHOTOS_SCREEN=albums-empty
 ```
 
+The album screens also take a window and a text size: `--dart-define=PHOTOS_SCREEN_SIZE=320x568 --dart-define=PHOTOS_SCREEN_TEXT=2`.
+
 Use a Flutter SDK with its Material Icons font cached and `FLUTTER_ROOT` set (the `flutter` command does this). If `flutter` is not on `PATH`, set `FLUTTER_BIN` to that SDK's `bin/flutter` executable before running the command.
 
 ## Library captures

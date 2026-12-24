@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'album_page.dart';
+
 /// What the share screen shows, read together so names, shares and the count agree.
 typedef _Sharing = ({
   List<HouseholdMember> members,
@@ -29,6 +31,7 @@ class AlbumShareView extends StatefulWidget {
     required this.onChanged,
     required this.onBack,
     this.enabled = true,
+    this.fillsPage = false,
     super.key,
   });
 
@@ -58,6 +61,9 @@ class AlbumShareView extends StatefulWidget {
 
   /// Whether requests may be sent now.
   final bool enabled;
+
+  /// Whether the view has the height of a page to itself; see [AlbumPage.fills].
+  final bool fillsPage;
 
   @override
   State<AlbumShareView> createState() => _AlbumShareViewState();
@@ -182,37 +188,41 @@ class _AlbumShareViewState extends State<AlbumShareView> {
   @override
   Widget build(BuildContext context) {
     final sharing = _sharing;
+    final inset = _inset;
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.escape): widget.onBack,
       },
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      child: AlbumPage(
+        fills: widget.fillsPage,
+        bar: StubePageBar(
+          primary: widget.fillsPage,
+          title: 'Share “${widget.album.title}”',
+          backLabel: 'Back to album',
+          backFocus: _back,
+          autofocusBack: true,
+          onBack: widget.onBack,
+        ),
         children: [
-          TextButton.icon(
-            focusNode: _back,
-            autofocus: true,
-            onPressed: widget.onBack,
-            icon: const Icon(Icons.arrow_back),
-            label: const Text('Back to album'),
-          ),
-          Text(
-            'Share “${widget.album.title}”',
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
-          Text(
-            'People you share with can look at the photos and videos. They '
-            'cannot add, change or remove any.',
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
+          Padding(
+            padding: inset,
+            child: Text(
+              'People you share with can look at the photos and videos. They '
+              'cannot add, change or remove any.',
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
             ),
           ),
           if (_notice case final notice?)
-            Semantics(
-              liveRegion: true,
-              child: _failed
-                  ? StubeMessageBlock.error(message: notice)
-                  : StubeMessageBlock.info(message: notice),
+            Padding(
+              padding: inset,
+              child: Semantics(
+                liveRegion: true,
+                child: _failed
+                    ? StubeMessageBlock.error(message: notice)
+                    : StubeMessageBlock.info(message: notice),
+              ),
             ),
           if (_busy) const StubeLoading(label: 'Updating who can see it'),
           if (sharing != null)
@@ -228,6 +238,11 @@ class _AlbumShareViewState extends State<AlbumShareView> {
       ),
     );
   }
+
+  /// The side margin of the rows, for everything between them.
+  EdgeInsets get _inset => EdgeInsets.symmetric(
+    horizontal: Theme.of(context).extension<StubeTokens>()!.space4,
+  );
 
   List<Widget> _people(_Sharing sharing) {
     final household = widget.session.tokens.household;
@@ -260,7 +275,10 @@ class _AlbumShareViewState extends State<AlbumShareView> {
         ],
       ),
       if (sharing.shares.isNotEmpty)
-        StubeMessageBlock.info(message: _notShown(sharing.notShown)),
+        Padding(
+          padding: _inset,
+          child: StubeMessageBlock.info(message: _notShown(sharing.notShown)),
+        ),
       if (!withEveryone && (household != null || others.isNotEmpty))
         StubeSettingsGroup(
           title: 'Share with',

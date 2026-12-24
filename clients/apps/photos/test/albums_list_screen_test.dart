@@ -221,7 +221,7 @@ void main() {
     submit('family');
     await tester.pumpAndSettle();
     expect(find.text('Family trip'), findsOneWidget);
-    expect(find.text('Back to Albums'), findsNothing);
+    expect(find.byTooltip('Back to Albums'), findsNothing);
     expect(requests, hasLength(2));
   });
 

@@ -9,6 +9,7 @@ export 'src/account/sign_in_step.dart';
 export 'src/layout/stube_action_page.dart';
 export 'src/layout/stube_choice_sheet.dart';
 export 'src/layout/stube_filter_field.dart';
+export 'src/layout/stube_page_bar.dart';
 export 'src/layout/stube_progress_row.dart';
 export 'src/layout/stube_progress_tray.dart';
 export 'src/layout/stube_scaffold.dart';
