@@ -4,17 +4,31 @@
  */
 import { type ApiAccess, ProblemError } from "@stube/sdk";
 
+/** The object a share or a link is about, as the core describes it (`ObjectDto`). */
+export interface SharedObject {
+  /** The object's global id, of any module. */
+  readonly id: string;
+  /** Its object type, such as `files/folder`. */
+  readonly type: string;
+  readonly title: string;
+  readonly icon: string;
+  readonly updated_at: string;
+  /** The client route that opens it. */
+  readonly deep_link: string;
+}
+
 /** A share naming the caller, a group of theirs or their household (spec `sharing`). */
 export interface Share {
   readonly id: string;
-  /** The shared object's global id, of any module. */
-  readonly object: string;
+  /** The shared object; `object.id` is its global id. */
+  readonly object: SharedObject;
   /** An account, group or household audience (authorization spec `sharing`). */
   readonly subject?: string;
   /** For a household subject: `members` leaves guests out, `everyone` includes them. */
   readonly audience?: "members" | "everyone";
   readonly role: string;
   readonly expires_at: string | null;
+  readonly created_at: string;
   /** The sharer's account id; null for the system. */
   readonly created_by: string | null;
 }
@@ -22,6 +36,8 @@ export interface Share {
 /** A share link as listed; the token is never listed again after creation. */
 export interface ShareLink {
   readonly id: string;
+  /** The object the link opens. */
+  readonly object: SharedObject;
   readonly role: string;
   readonly expires_at: string | null;
   readonly has_password: boolean;

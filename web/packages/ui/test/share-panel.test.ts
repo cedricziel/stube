@@ -14,10 +14,18 @@ const formats = { date: (iso: string) => iso };
 
 const share = {
   id: `stube:core:share:${SHARE}`,
-  object: OBJECT,
+  object: {
+    id: OBJECT,
+    type: "files/file",
+    title: "Plan.txt",
+    icon: "file",
+    updated_at: "2026-12-01T10:00:00Z",
+    deep_link: `/app/files/${OBJECT}`,
+  },
   subject: GRACE,
   role: "editor",
   expires_at: null,
+  created_at: "2026-12-01T10:00:00Z",
   created_by: GRACE,
 };
 

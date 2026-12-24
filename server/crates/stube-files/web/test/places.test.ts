@@ -10,6 +10,8 @@ import {
   folder,
   folderId,
   node,
+  objectDto,
+  shareItem,
 } from "./fixtures.ts";
 
 const GRACE = "stube:core:account:0190aa00-0000-7000-8000-000000000009";
@@ -72,32 +74,33 @@ describe("Files places", () => {
     const { el, ctx } = open("/shared", {
       [SHARED]: {
         items: [
-          {
+          shareItem({
             id: "stube:core:share:0190aa00-0000-7000-8000-000000000041",
-            object: TRIPS.id,
+            object: objectDto(TRIPS.id, "files/folder", "Trips"),
             subject: "stube:core:account:00000000-0000-7000-8000-000000000001",
             role: "viewer",
-            expires_at: null,
             created_by: GRACE,
-          },
+          }),
           // The same folder through the household, as editor, with a bare sharer uuid.
-          {
+          shareItem({
             id: "stube:core:share:0190aa00-0000-7000-8000-000000000044",
-            object: TRIPS.id,
+            object: objectDto(TRIPS.id, "files/folder", "Trips"),
             subject:
               "stube:core:household:00000000-0000-7000-8000-000000000002",
             role: "editor",
-            expires_at: null,
             created_by: GRACE.slice("stube:core:account:".length),
-          },
-          {
+          }),
+          shareItem({
             id: "stube:core:share:0190aa00-0000-7000-8000-000000000042",
-            object: "stube:photos:album:0190aa00-0000-7000-8000-000000000043",
+            object: objectDto(
+              "stube:photos:album:0190aa00-0000-7000-8000-000000000043",
+              "photos/album",
+              "Hillside",
+            ),
             subject: "stube:core:account:00000000-0000-7000-8000-000000000001",
             role: "viewer",
-            expires_at: null,
             created_by: GRACE,
-          },
+          }),
         ],
         next_cursor: null,
       },
