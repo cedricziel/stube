@@ -11,7 +11,7 @@
 
 ## 2. Let the owner inspect and reverse a save
 
-- [ ] 2.1 Start with `versions_rest_mcp_owner_only`. Return identical history to the owner and deny shared editors, links and foreign households. Regenerate with `make api-client` and verify `make api-check`.
+- [x] 2.1 Start with `versions_rest_mcp_owner_only`. Return identical history to the owner and deny shared editors, links and foreign households. Regenerate with `make api-client` and verify `make api-check`.
 - [ ] 2.2 Start with `restore_rest_mcp_swaps_once` and `restore_rechecks_access_and_tag`. Implement conditional restore, response replay and one update event. Regenerate with `make api-client` and verify `make api-check`.
 
 ## 3. Recover from file details
