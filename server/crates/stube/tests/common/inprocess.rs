@@ -45,6 +45,7 @@ impl Running {
     /// Waits until the server at `addr` is ready.
     ///
     /// Fails at once if the server ends first, with its error.
+    #[expect(clippy::panic, reason = "tests fail by panicking")]
     pub(crate) async fn wait_ready(&self, addr: &str) {
         let addr = addr.to_owned();
         let (done, ready) = oneshot::channel();
