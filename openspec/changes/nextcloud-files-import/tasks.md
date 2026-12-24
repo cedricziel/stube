@@ -2,8 +2,8 @@
 
 ## 1. Decide whether to copy
 
-- [ ] 1.1 Start with `preview_stays_inside_selected_folder` and `denied_source_never_exposes_credentials`. Let a member connect on their computer and inspect one folder using read-only requests.
-- [ ] 1.2 Start with `cancel_leaves_both_libraries_intact` and `preview_marks_unknown_space_and_unreadable_subtrees`. Show the intended destination, size, exclusions, name collisions and gaps before confirmation.
+- [x] 1.1 Start with `preview_stays_inside_selected_folder` and `denied_source_never_exposes_credentials`. Let a member connect on their computer and inspect one folder using read-only requests.
+- [x] 1.2 Start with `cancel_leaves_both_libraries_intact` and `preview_marks_unknown_space_and_unreadable_subtrees`. Show the intended destination, size, exclusions, name collisions and gaps before confirmation.
 
 ## 2. Open a verified copy in Files
 
