@@ -1,5 +1,6 @@
 //! Offline Compose operations. No HTTP or MCP surface.
 mod pg;
+mod restore;
 mod snapshot;
 mod verify;
 
@@ -19,6 +20,9 @@ type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug)]
 enum Error {
     Config,
+    Key,
+    Busy(i64),
+    Occupied,
     Database,
     Storage(io::Error),
     Integrity,
@@ -42,6 +46,8 @@ pub async fn run(args: &[OsString]) -> ExitCode {
         .map(|a| a.to_str().unwrap_or_default())
         .collect();
     let result = match args.as_slice() {
+        ["restore", "--from", set] => restore::restore(set, None).await,
+        ["restore", "--from", set, "--key-file", file] => restore::restore(set, Some(file)).await,
         ["backup", "verify", set] => verify::verify(set, false).await,
         ["backup", "verify", set, "--deep"] => verify::verify(set, true).await,
         ["backup", "create", "--with-blobs"] => snapshot::create("manual").await,
@@ -54,9 +60,12 @@ pub async fn run(args: &[OsString]) -> ExitCode {
         }
         Err(error) => {
             let (code, message) = match error {
+                Error::Key => (2, "server.master_key_file missing or mismatched; supply the matching separate key with --key-file only on an empty target".into()),
+                Error::Busy(n) => (2,format!("stop Stube and its workers before restore ({n} application sessions)")),
+                Error::Occupied => (2,"restore requires an empty database and a fresh data volume".into()),
                 Error::Config => (
                     2,
-                    "expected backup create --with-blobs and a read-only BYPASSRLS backup login"
+                    "check command and credentials: backup create --with-blobs needs a read-only BYPASSRLS login, deep verification and restore need provisioning credentials"
                         .to_owned(),
                 ),
                 Error::Database => (

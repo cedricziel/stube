@@ -686,3 +686,11 @@ uses the administrator only to create, provision and remove a uniquely
 named scratch database and compare its restored inventory. Do not execute
 archive statements as an administrator. Only restore trusted sets. Checksums
 detect damage, not malicious replacements of both dump and manifest.
+
+For the first clean replacement, provision a blank Compose database with
+the upgrade one-shot before running restore. Refuse all replacement flags.
+Stage verified blobs on the destination filesystem, restore the dump in a
+single transaction and check its inventory against the manifest before
+publishing the blob tree and installing the separately saved key. If a
+post-commit check fails, keep the replacement offline and retry on new
+empty storage. Never delete or overwrite an existing instance.
