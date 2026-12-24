@@ -24,6 +24,7 @@ const EXTRACT_RECOVERY_SUBSCRIBER: &str = "photos.extract.recovery.v2";
 const PAIRING_RECOVERY_SUBSCRIBER: &str = "photos.sidecar.pairing.recovery.v1";
 const IDENTIFY_RECOVERY_SUBSCRIBER: &str = "photos.identify.recovery.v1";
 const ETAG_RECOVERY_SUBSCRIBER: &str = "photos.etag.recovery.v1";
+const HOME_SPACE_SUBSCRIBER: &str = "photos.space.accounts.v1";
 const SPACE_HYDRATION_SUBSCRIBER: &str = "photos.space.hydration.v1";
 const SPACE_HYDRATION_RESTORE_SUBSCRIBER: &str = "photos.space.hydration.restore.v1";
 const ASSET_CREATED: &str = "dev.stube.photos.asset.created";
@@ -52,6 +53,7 @@ pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLoc
     contributions.add(identify_recovery_subscriber(Arc::clone(&context)));
     contributions.add(etag_recovery_subscriber(Arc::clone(&context)));
     contributions.add(space_hydration_subscriber(Arc::clone(&context)));
+    contributions.add(home_space_subscriber(Arc::clone(&context)));
     contributions.add(space_hydration_restore_subscriber(Arc::clone(&context)));
     contributions.add(live_file_subscriber(context));
 }
@@ -177,6 +179,70 @@ fn space_hydration_subscriber(context: Arc<OnceLock<ModuleCtx>>) -> EventSubscri
         Arc::new(SpaceHydration(context)),
     )
     .backfill()
+}
+
+/// Learns the homes of the files already there, by replaying their snapshot; later changes
+/// arrive through [`FilesEvents`].
+fn home_space_subscriber(context: Arc<OnceLock<ModuleCtx>>) -> EventSubscriber {
+    EventSubscriber::new(
+        HOME_SPACE_SUBSCRIBER,
+        ["dev.stube.files.file.snapshot"],
+        Arc::new(HomeSpaces(context)),
+    )
+    .backfill()
+}
+
+#[derive(Debug)]
+struct HomeSpaces(Arc<OnceLock<ModuleCtx>>);
+
+impl EventHandler for HomeSpaces {
+    fn handle<'a>(
+        &'a self,
+        delivery: &'a mut DeliveryTx,
+        event: &'a EventEnvelope,
+    ) -> BoxFuture<'a, Result<(), ErrorCode>> {
+        Box::pin(async move {
+            let Some(ctx) = self.0.get() else {
+                return Err(error_code("not-ready"));
+            };
+            if !ctx
+                .household_modules()
+                .is_enabled(event.household, crate::MODULE_ID)
+                .await
+                .map_err(|_| error_code("module-state"))?
+            {
+                return Ok(());
+            }
+            let Some(tx) = delivery.household_tx() else {
+                return Err(error_code("wrong-scope"));
+            };
+            record_home(tx, event)
+                .await
+                .map_err(|error| storage_error(&error))
+        })
+    }
+}
+
+/// Records whose home the space of a Files event is, when it is one. A home stays its
+/// account's, so the first record stands.
+async fn record_home(tx: &mut HouseholdTx, event: &EventEnvelope) -> Result<(), sqlx::Error> {
+    let data = |name: &str| event.data.get(name).and_then(serde_json::Value::as_str);
+    let Some(account) = data("account").and_then(|id| id.parse::<GlobalId>().ok()) else {
+        return Ok(());
+    };
+    let Some(space) = data("space").and_then(|id| Uuid::parse_str(id).ok()) else {
+        return Ok(());
+    };
+    sqlx::query(
+        "INSERT INTO m_photos.home_spaces (household_id, space_id, account_id) \
+         VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+    )
+    .bind(tx.household())
+    .bind(space)
+    .bind(account.uuid())
+    .execute(tx.conn())
+    .await?;
+    Ok(())
 }
 
 /// Live companion to `space_hydration_subscriber`: handles `file.restored` for assets
@@ -468,6 +534,9 @@ impl EventHandler for FilesEvents {
             let Some(tx) = delivery.household_tx() else {
                 return Err(error_code("wrong-scope"));
             };
+            record_home(tx, event)
+                .await
+                .map_err(|error| storage_error(&error))?;
             if event.type_ != "dev.stube.files.file.created"
                 && event.type_ != "dev.stube.files.file.snapshot"
             {
@@ -1674,6 +1743,49 @@ pub(crate) mod tests {
             }),
             OffsetDateTime::now_utc(),
         )
+    }
+
+    /// What 2.4 asks when an owner leaves: whose home the space of a file is.
+    #[tokio::test]
+    async fn files_events_record_whose_home_a_space_is() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Home").await;
+        let (space, account) = (Uuid::now_v7(), Uuid::now_v7());
+        let context = Arc::new(OnceLock::new());
+        context
+            .set(test_context(
+                true,
+                Arc::new(EventRecorder::default()),
+                Arc::default(),
+            ))
+            .unwrap();
+        let handler = super::home_space_subscriber(context).handler;
+        let file = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+        let mut event = file_event(
+            home,
+            &file,
+            "text/plain",
+            "managed",
+            "dev.stube.files.file.snapshot",
+        );
+        event.data["space"] = json!(space);
+        event.data["account"] = json!(format!("stube:core:account:{account}"));
+
+        deliver(db, &*handler, &event).await;
+        // A redelivery and a space that is no home add nothing.
+        deliver(db, &*handler, &event).await;
+        event.data["space"] = json!(Uuid::now_v7());
+        event.data["account"] = serde_json::Value::Null;
+        deliver(db, &*handler, &event).await;
+
+        let mut tx = begin(db, home).await;
+        let recorded: Vec<(Uuid, Uuid)> =
+            sqlx::query_as("SELECT space_id, account_id FROM m_photos.home_spaces")
+                .fetch_all(tx.conn())
+                .await
+                .unwrap();
+        assert_eq!(recorded, [(space, account)]);
     }
 
     fn sidecar_event(household: stube_sdk::HouseholdId, file: &GlobalId) -> EventEnvelope {

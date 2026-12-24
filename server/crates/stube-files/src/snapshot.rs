@@ -81,6 +81,7 @@ type SnapshotRow = (
     i64,
     String,
     Uuid,
+    Option<Uuid>,
 );
 
 /// Reads the live files with an id above `after`, `limit + 1` of them so a full page knows
@@ -109,7 +110,10 @@ async fn page_rows(
             WHERE t.depth <= $3) \
          SELECT t.id, t.space_id, t.parent_id, t.name, t.size, t.media_type, t.modified_at, \
                 t.origin, t.blob_hash, t.mount_id, t.content_version, t.version, t.path, \
-                t.root_id \
+                t.root_id, \
+                (SELECT s.account_id FROM m_files.spaces s \
+                  WHERE s.household_id = core.current_household() AND s.id = t.space_id \
+                    AND s.kind = 'home') \
            FROM tree t \
           WHERE t.kind = 'file' AND NOT t.trashed AND t.id > $1 \
           ORDER BY t.id LIMIT $2",
@@ -140,12 +144,14 @@ fn record(row: SnapshotRow) -> Result<SnapshotRecord, Problem> {
         version,
         path,
         root,
+        account,
     ) = row;
     let data = NodeData {
         id,
         kind: Kind::File,
         root,
         space,
+        account,
         parent,
         name,
         path,
