@@ -75,19 +75,29 @@ pub(crate) async fn settle(
 }
 
 /// What the left-behind `album` of `owner` shows: what it showed, as far as it is in their
-/// home.
+/// home. The clip of a Live Photo that is no item of its own stays only while its pair holds
+/// with a still that stays.
 pub(crate) async fn kept(
     tx: &mut HouseholdTx,
     album: Uuid,
     owner: Uuid,
 ) -> Result<BTreeSet<Uuid>, Problem> {
-    let ids: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT k.asset_id FROM m_photos.left_album_photos k \
-           JOIN m_photos.assets a ON a.household_id = k.household_id AND a.id = k.asset_id \
-           JOIN m_photos.home_spaces h \
-             ON h.household_id = a.household_id AND h.space_id = a.space_id \
-          WHERE k.album_id = $1 AND h.account_id = $2",
-    )
+    let ids: Vec<Uuid> = sqlx::query_scalar(concat!(
+        "WITH home AS ( \
+           SELECT a.* FROM m_photos.left_album_photos k \
+             JOIN m_photos.assets a ON a.household_id = k.household_id AND a.id = k.asset_id \
+             JOIN m_photos.home_spaces h \
+               ON h.household_id = a.household_id AND h.space_id = a.space_id \
+            WHERE k.album_id = $1 AND h.account_id = $2), \
+         items AS (SELECT asset_id FROM m_photos.album_items WHERE album_id = $1) \
+         SELECT c.id FROM home c \
+          WHERE c.id IN (SELECT asset_id FROM items) \
+             OR EXISTS (SELECT 1 FROM home s \
+                  WHERE s.id = c.motion_of AND s.id IN (SELECT asset_id FROM items) \
+                    AND c.trashed_at IS NULL AND ",
+        crate::timeline::pair_holds!("c", "s"),
+        ")"
+    ))
     .bind(album)
     .bind(owner)
     .fetch_all(tx.conn())
@@ -866,5 +876,50 @@ mod tests {
         ] {
             assert_eq!(world.count(statement).await, 0, "{statement}");
         }
+    }
+
+    /// A still and the clip of its Live Photo, shown by the album, which holds the still only.
+    async fn live_photo(world: &World) -> [Uuid; 2] {
+        let still = world.own_photo().await;
+        let clip = world.own_photo().await;
+        let mut tx = world.begin().await;
+        sqlx::query(
+            "UPDATE m_photos.assets SET kind = 'video', motion_of = $1, file_etag = 'e' \
+             WHERE id = $2",
+        )
+        .bind(still)
+        .bind(clip)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        sqlx::query("DELETE FROM m_photos.album_items WHERE asset_id = $1")
+            .bind(clip)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        [still, clip]
+    }
+
+    #[tokio::test]
+    async fn left_behind_album_keeps_a_clip_while_its_pair_holds() {
+        let world = World::new().await;
+        world.home_is_known().await;
+        let [still, clip] = live_photo(&world).await;
+        world.check().await;
+        world.leaves().await;
+        world.check().await;
+        assert_eq!(world.bob_sees([still, clip]).await, [true, true]);
+
+        let mut tx = world.begin().await;
+        sqlx::query("UPDATE m_photos.assets SET motion_of = NULL WHERE id = $1")
+            .bind(clip)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        world.check().await;
+
+        assert_eq!(world.bob_sees([still, clip]).await, [true, false]);
     }
 }
