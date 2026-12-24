@@ -19,9 +19,13 @@ void main() {
   var interrupted = false;
   var body = 'train';
   var name = 'Trip.txt';
+  var size = 0;
   var transfers = 0;
   late StubeClient client;
+  void Function()? during;
+  File draft() => File('${pair.local.path}/Trip.txt');
   setUp(() {
+    during = null;
     home = Directory.systemTemp.createTempSync();
     addTearDown(() => home.deleteSync(recursive: true));
     denied = false;
@@ -35,6 +39,7 @@ void main() {
         if (request.url.path.endsWith('/content')) {
           transfers++;
           if (interrupted) return http.Response('bad', 200);
+          during?.call();
           return http.Response(body, 200);
         }
         return http.Response(
@@ -43,6 +48,7 @@ void main() {
               {
                 'id': id,
                 'kind': 'file',
+                'size': size,
                 'origin': 'managed',
                 'name': name,
                 'blake3': digest(utf8.encode(body)),
@@ -70,7 +76,7 @@ void main() {
     await expectLater(pair.start(folder), throwsStateError);
     interrupted = false;
     final restart = Pair(home, client, owner);
-    await restart.resume();
+    await restart.check();
     expect(File('${restart.local.path}/Trip.txt').readAsStringSync(), 'train');
   });
   test('installed_before_crash_reuses_verified_bytes', () async {
@@ -78,7 +84,7 @@ void main() {
     await expectLater(pair.start(folder), throwsStateError);
     interrupted = false;
     File('${pair.local.path}/Trip.txt').writeAsStringSync('train');
-    await Pair(home, client, owner).resume();
+    await Pair(home, client, owner).check();
     expect(transfers, 1);
   });
   test('hidden_folder_creates_no_pairing', () async {
@@ -105,5 +111,71 @@ void main() {
     expect(() => install(pair.local, 'Trip.txt', [1]), throwsStateError);
     expect(link.existsSync(), isTrue);
     expect(File('${home.path}/victim').existsSync(), isFalse);
+  });
+
+  test('remote_edit_reaches_unchanged_laptop', () async {
+    await pair.start(folder);
+    body = 'bike';
+    await pair.check();
+    expect(draft().readAsStringSync(), 'bike');
+  });
+  test('interrupted_download_preserves_original', () async {
+    await pair.start(folder);
+    body = 'bike';
+    during = () {
+      body = 'truncated';
+    };
+    await expectLater(pair.check(), throwsStateError);
+    expect(draft().readAsStringSync(), 'train');
+  });
+  test('edit_during_download_survives', () async {
+    await pair.start(folder);
+    body = 'bike';
+    during = () {
+      draft().writeAsStringSync('car');
+    };
+    await pair.check();
+    expect(draft().readAsStringSync(), 'car');
+  });
+  test('removed_document_never_deletes_other_copy', () async {
+    await pair.start(folder);
+    name = 'Moved';
+    await pair.check();
+    expect(draft().readAsStringSync(), 'train');
+    expect(transfers, 1);
+  });
+  test('revoked_access_stops_reconciliation', () async {
+    await pair.start(folder);
+    denied = true;
+    body = 'private';
+    await expectLater(pair.check(), throwsA(isA<StubeProblem>()));
+    expect(transfers, 1);
+    expect(draft().readAsStringSync(), 'train');
+  });
+
+  test('late_write_to_displaced_inode_remains_readable', () async {
+    await pair.start(folder);
+    final open = draft().openSync(mode: FileMode.append);
+    body = 'bike';
+    await pair.check();
+    open.writeStringSync(' late');
+    open.closeSync();
+    expect(draft().readAsStringSync(), 'bike');
+    expect(
+      home
+          .listSync(recursive: true)
+          .whereType<File>()
+          .where((f) => f.path.endsWith('Trip.txt'))
+          .map((f) => f.readAsStringSync()),
+      contains('train late'),
+    );
+  });
+  test('oversized_remote_edit_pauses_only_that_item', () async {
+    await pair.start(folder);
+    size = 17000000;
+    body = 'large';
+    await pair.check();
+    expect(transfers, 1);
+    expect(draft().readAsStringSync(), 'train');
   });
 }
