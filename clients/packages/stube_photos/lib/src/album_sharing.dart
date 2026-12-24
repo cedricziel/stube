@@ -1,0 +1,93 @@
+import 'package:stube_core/stube_core.dart';
+
+/// What a share of an album allows.
+enum AlbumRole {
+  /// Look at and save the photos.
+  view('viewer', 'Can view'),
+
+  /// Also add their own photos.
+  add('contributor', 'Can view and add');
+
+  const AlbumRole(this.api, this.label);
+
+  /// The role's name in the share API.
+  final String api;
+
+  /// The role in words.
+  final String label;
+
+  /// The role named [api] in the share API, or null for one albums do not offer.
+  static AlbumRole? fromApi(String api) =>
+      values.where((role) => role.api == api).firstOrNull;
+}
+
+/// One share of an album. [role] is null when it was not read or is not one albums offer.
+typedef AlbumShare = ({String id, String subject, AlbumRole? role});
+
+/// What the owner's album read tells the share screen. [offersAdding] is whether it names an
+/// `audience`, which only a server that lets others add sends.
+typedef SharedAlbumFacts = ({int? notShown, bool offersAdding});
+
+/// Who an album is shared with, and how its owner changes that.
+abstract interface class AlbumSharing {
+  /// Reads [album]. Without [SharedAlbumFacts.offersAdding] no role is shown or chosen.
+  Future<SharedAlbumFacts> album(String album);
+
+  /// Every share of [album].
+  Future<List<AlbumShare>> shares(String album);
+
+  /// Shares [album] with [subject], an account or the household.
+  Future<void> share(
+    String album, {
+    required String subject,
+    required AlbumRole role,
+  });
+
+  /// Gives [share] another role without removing it.
+  Future<void> setRole(String album, AlbumShare share, AlbumRole role);
+
+  /// Ends the share [id].
+  Future<void> end(String id);
+}
+
+/// [AlbumSharing] over the generated client, which does not know `audience` yet and so never
+/// offers adding.
+final class CoreAlbumSharing implements AlbumSharing {
+  /// Sharing through [client], reading the album through [contents].
+  const CoreAlbumSharing(this.client, this.contents);
+
+  /// The core's sharing routes.
+  final SharingClient client;
+
+  /// The album routes.
+  final OwnerAlbumContentsClient contents;
+
+  @override
+  Future<SharedAlbumFacts> album(String album) async => (
+    notShown: (await contents.album(album)).notShownToOthers,
+    offersAdding: false,
+  );
+
+  @override
+  Future<List<AlbumShare>> shares(String album) async => [
+    for (final share in await client.shares(album))
+      (id: share.id, subject: share.subject, role: null),
+  ];
+
+  @override
+  Future<void> share(
+    String album, {
+    required String subject,
+    required AlbumRole role,
+  }) {
+    if (role != AlbumRole.view) throw UnsupportedError('adding');
+    return client.shareToView(album, subject: subject);
+  }
+
+  @override
+  Future<void> setRole(String album, AlbumShare share, AlbumRole role) =>
+      throw UnsupportedError('roles');
+
+  @override
+  Future<void> end(String id) => client.end(id);
+}
