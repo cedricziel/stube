@@ -62,6 +62,8 @@ async fn setup() -> (TestDb, ModuleCtx) {
         db.db(),
         &[
             stube_db::core_migrations(),
+            stube_identity::migrations(),
+            stube_authz::migrations(),
             MigrationSource::module("contacts", Contacts.migrations()),
         ],
     )
