@@ -13,3 +13,15 @@ kind = "module"
 
 [lints]
 workspace = true
+
+[dependencies]
+stube-sdk.workspace = true
+sqlx = { workspace = true, features = ["postgres", "uuid"] }
+uuid = { workspace = true, features = ["v7"] }
+
+[dev-dependencies]
+stube-authz.workspace = true
+stube-db = { workspace = true, features = ["testing"] }
+stube-sdk = { workspace = true, features = ["core-mint"] }
+stube-testkit.workspace = true
+tokio = { workspace = true, features = ["macros", "rt"] }
