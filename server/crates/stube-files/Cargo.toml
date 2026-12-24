@@ -49,6 +49,7 @@ notify = { workspace = true }
 stube-web-embed.workspace = true
 
 [dev-dependencies]
+stube-mcp.workspace = true
 base64.workspace = true
 stube-authz.workspace = true
 stube-blobs = { workspace = true, features = ["testing"] }

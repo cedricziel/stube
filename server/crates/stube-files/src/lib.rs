@@ -27,6 +27,7 @@ pub mod subtree;
 pub mod trash;
 pub mod tree;
 pub mod uploads;
+mod versions;
 pub mod watch;
 
 use std::sync::Arc;
@@ -110,6 +111,7 @@ impl Module for Files {
                 Capability::Events,
                 Capability::Jobs,
                 Capability::Search,
+                Capability::Mcp,
             ])
             .protocols(&["webdav"])
     }
@@ -150,6 +152,8 @@ impl Module for Files {
         for route in purge::routes() {
             contributions.add(route);
         }
+        contributions.add(versions::route());
+        contributions.add(versions::tool().map_err(|error| ModuleError(error.to_string()))?);
         for route in uploads::routes() {
             contributions.add(route);
         }
@@ -214,6 +218,21 @@ impl Module for Files {
 
     fn migrations(&self) -> &'static [Migration] {
         MIGRATIONS
+    }
+
+    fn call_tool<'a>(
+        &'a self,
+        ctx: &'a dyn stube_sdk::mcp::ToolCallCtx,
+        action: &'a str,
+        args: serde_json::Value,
+    ) -> BoxFuture<'a, Result<serde_json::Value, stube_sdk::Problem>> {
+        Box::pin(async move {
+            let module = self
+                .context
+                .get()
+                .ok_or_else(|| stube_sdk::Problem::core(stube_sdk::CoreProblem::Internal))?;
+            versions::call(module, ctx.principal(), action, args).await
+        })
     }
 
     fn validate_config(&self, section: &serde_json::Value) -> Result<(), ModuleError> {
@@ -302,6 +321,7 @@ mod tests {
                 Capability::Events,
                 Capability::Jobs,
                 Capability::Search,
+                Capability::Mcp,
             ]
         );
     }

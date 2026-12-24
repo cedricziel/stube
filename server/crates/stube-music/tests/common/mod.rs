@@ -429,6 +429,9 @@ fn world_with_file_module(
     let order = registry.resolve(&ModulesConfig::default()).unwrap();
     let mut validators = stube_sdk::contributions::Validators::new();
     stube_gateway::register_validators(&mut validators);
+    validators
+        .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
+        .unwrap();
     stube_authz::validator::AuthzTypeValidator::register(&mut validators).unwrap();
     if production_files {
         stube_web::WebBundleValidator::register(&mut validators).unwrap();

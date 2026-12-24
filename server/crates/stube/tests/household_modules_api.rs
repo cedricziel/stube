@@ -1742,6 +1742,7 @@ async fn files_listing() -> (
     registry.provide(stube_sdk::Capability::Jobs);
     registry.provide(stube_sdk::Capability::Events);
     registry.provide(stube_sdk::Capability::Search);
+    registry.provide(stube_sdk::Capability::Mcp);
     registry
         .register_core(Box::new(Core(handle.clone(), jobs_handle)))
         .unwrap();
@@ -1750,6 +1751,9 @@ async fn files_listing() -> (
     let order = registry.resolve(&ModulesConfig::default()).unwrap();
     let mut validators = Validators::new();
     stube_gateway::register_validators(&mut validators);
+    validators
+        .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
+        .unwrap();
     stube_authz::AuthzTypeValidator::register(&mut validators).unwrap();
     stube_web::WebBundleValidator::register(&mut validators).unwrap();
     let collected = collect(&order, &validators).unwrap();

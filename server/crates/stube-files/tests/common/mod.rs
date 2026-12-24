@@ -1060,6 +1060,7 @@ pub fn app_with_authenticators(
     registry.provide(Capability::Events);
     registry.provide(Capability::Jobs);
     registry.provide(Capability::Search);
+    registry.provide(Capability::Mcp);
     registry.register_core(Box::new(Core)).unwrap();
     registry
         .register(Box::new(stube_files::Files::default()))
@@ -1069,6 +1070,9 @@ pub fn app_with_authenticators(
         .unwrap();
     let mut validators = stube_sdk::Validators::new();
     stube_gateway::register_validators(&mut validators);
+    validators
+        .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
+        .unwrap();
     stube_authz::validator::AuthzTypeValidator::register(&mut validators).unwrap();
     stube_web::WebBundleValidator::register(&mut validators).unwrap();
     let collected = stube_sdk::contributions::collect(&order, &validators).unwrap();
@@ -1153,6 +1157,7 @@ pub fn contributions() -> stube_sdk::AllContributions {
     registry.provide(Capability::Events);
     registry.provide(Capability::Jobs);
     registry.provide(Capability::Search);
+    registry.provide(Capability::Mcp);
     registry.register_core(Box::new(Core)).unwrap();
     registry
         .register(Box::new(stube_files::Files::default()))
@@ -1162,6 +1167,9 @@ pub fn contributions() -> stube_sdk::AllContributions {
         .unwrap();
     let mut validators = stube_sdk::Validators::new();
     stube_gateway::register_validators(&mut validators);
+    validators
+        .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
+        .unwrap();
     stube_authz::validator::AuthzTypeValidator::register(&mut validators).unwrap();
     stube_web::WebBundleValidator::register(&mut validators).unwrap();
     stube_sdk::contributions::collect(&order, &validators)
