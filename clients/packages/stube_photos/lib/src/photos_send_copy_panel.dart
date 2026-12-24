@@ -395,10 +395,15 @@ class PhotosSendCopyPanel extends StatelessWidget {
     },
   );
 
+  /// What a save does with the motion, for the device it runs on.
+  String get _motionText => controller.service.saver?.pairsLivePhotos ?? false
+      ? 'Its motion is saved with it, as a Live Photo.'
+      : 'Its motion is saved beside it as a video.';
+
   String get _questionText => controller.action == PhotosCopyAction.save
       ? 'This adds the original file, unchanged, to your Photos library on '
             'this device. It can include where and when the photo was taken. '
-            '${controller.hasMotion ? 'It takes the photo\'s motion along: a Live Photo on an iPhone, the photo and a video elsewhere. ' : ''}'
+            '${controller.hasMotion ? '$_motionText ' : ''}'
             '${controller.savedBefore ? 'You saved this photo already, so this adds another copy. ' : ''}'
             'Nothing is sent to anyone.'
       : controller.preview

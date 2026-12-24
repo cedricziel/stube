@@ -5,8 +5,10 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_photos/stube_photos.dart';
+import 'package:stube_ui/stube_ui.dart';
 
 import 'support/send_copy_fixture.dart';
 
@@ -251,6 +253,37 @@ void main() {
       expect(saver.saved.single.motion, isNull);
       expect(requests, hasLength(1));
     });
+
+    for (final (pairs, words) in [
+      (true, 'Its motion is saved with it, as a Live Photo.'),
+      (false, 'Its motion is saved beside it as a video.'),
+    ]) {
+      testWidgets(
+        'the_question_says_what_this_device_does_with_the_motion_$pairs',
+        (tester) async {
+          saver.pairsLivePhotos = pairs;
+          controller.ask(action: PhotosCopyAction.save, hasMotion: true);
+
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: StubeTheme.light(),
+              home: Scaffold(
+                body: PhotosSendCopyPanel(
+                  controller: controller,
+                  onConfirm: () {},
+                ),
+              ),
+            ),
+          );
+
+          expect(find.textContaining(words), findsOneWidget);
+          controller.dismiss();
+          controller.ask(action: PhotosCopyAction.save);
+          await tester.pump();
+          expect(find.textContaining('Its motion is saved'), findsNothing);
+        },
+      );
+    }
 
     test('says_what_the_device_did_instead', () async {
       saver.landed = PhotosCopySaved.photoAndVideo;

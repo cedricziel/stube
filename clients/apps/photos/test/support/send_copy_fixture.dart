@@ -53,6 +53,9 @@ class FakeSaver implements PhotosCopySaver {
         })
       >[];
 
+  @override
+  var pairsLivePhotos = true;
+
   /// What a save with a motion clip answers with.
   var landed = PhotosCopySaved.livePhoto;
 

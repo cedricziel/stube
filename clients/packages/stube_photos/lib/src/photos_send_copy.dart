@@ -202,6 +202,10 @@ abstract interface class PhotosCopySaver {
   /// which. A photo that landed but whose clip did not is [PhotosCopySaved.photoOnly]; a photo
   /// that did not land throws.
   Future<PhotosCopySaved> save(PhotosCopyFile file, {PhotosCopyFile? motion});
+
+  /// Whether this device keeps a photo and its motion clip as one Live Photo. Where it does
+  /// not, a motion clip is saved beside the photo as a video.
+  bool get pairsLivePhotos;
 }
 
 /// How a saved photo landed in the library.
@@ -234,14 +238,16 @@ class PlatformCopySaver implements PhotosCopySaver {
   /// the clip is stored as a video beside the photo.
   const PlatformCopySaver({
     this.channel = photosSaveChannel,
-    this.pairsLivePhotos,
+    this._pairsLivePhotos,
   });
 
   /// The channel to the native code.
   final MethodChannel channel;
 
-  /// Whether this device can store a photo and a clip as one Live Photo; null asks the platform.
-  final bool? pairsLivePhotos;
+  final bool? _pairsLivePhotos;
+
+  @override
+  bool get pairsLivePhotos => _pairsLivePhotos ?? Platform.isIOS;
 
   @override
   Future<bool> requestAccess() async {
@@ -263,7 +269,7 @@ class PlatformCopySaver implements PhotosCopySaver {
       await _store(file);
       return PhotosCopySaved.photo;
     }
-    if (pairsLivePhotos ?? Platform.isIOS) {
+    if (pairsLivePhotos) {
       try {
         await _store(file, motion: motion);
         return PhotosCopySaved.livePhoto;
