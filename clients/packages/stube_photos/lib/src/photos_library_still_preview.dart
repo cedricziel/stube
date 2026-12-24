@@ -48,8 +48,9 @@ class PhotosLibraryStillOrder {
   PhotosLibraryStillOrder(
     List<PhotosTimelineBucketItem> stills,
     PhotosTimelineBucketItem current, {
-    this.newerMonth = false,
-    this.olderMonth = false,
+    this.moreBefore = false,
+    this.moreAfter = false,
+    this.totalKnown = true,
   }) : stills = List.unmodifiable(stills),
        index = stills.indexWhere(
          (still) => still.id == current.id && still.thumbV == current.thumbV,
@@ -61,26 +62,30 @@ class PhotosLibraryStillOrder {
   /// Position of the current still, or -1 once it left the month.
   final int index;
 
-  /// Whether a newer month may hold a still.
-  final bool newerMonth;
+  /// Whether stills before these exist outside them: a newer month's.
+  final bool moreBefore;
 
-  /// Whether an older month may hold a still.
-  final bool olderMonth;
+  /// Whether stills after these exist outside them: an older month's, or more of
+  /// an album still to be loaded. Moving next from the last one asks for them.
+  final bool moreAfter;
+
+  /// Whether [count] is all there is to say "of" about.
+  final bool totalKnown;
 
   /// How many stills the month shows.
   int get count => stills.length;
 
   /// Whether a still precedes the current one, in this month or a newer one.
-  bool get hasPrevious => index > 0 || (index == 0 && newerMonth);
+  bool get hasPrevious => index > 0 || (index == 0 && moreBefore);
 
-  /// Whether a still follows the current one, in this month or an older one.
-  bool get hasNext => index >= 0 && (index < count - 1 || olderMonth);
+  /// Whether a still follows the current one, among these or beyond them.
+  bool get hasNext => index >= 0 && (moreAfter || index < count - 1);
 
   /// The still before the current one in this month, if any.
   PhotosTimelineBucketItem? get previous =>
       index > 0 ? stills[index - 1] : null;
 
-  /// The still after the current one in this month, if any.
+  /// The still after the current one among [stills], if any.
   PhotosTimelineBucketItem? get next =>
       index >= 0 && index < count - 1 ? stills[index + 1] : null;
 }
@@ -108,6 +113,10 @@ class PhotosLibraryStillPreviewDriver {
   @visibleForTesting
   PhotosLibraryStillOrder? debugStillOrder() => _order?.call();
 }
+
+/// Takes the open photo out of the album it was opened from, once the person agreed to [question].
+/// [run] answers with why it failed; after a removal the viewer's owner closes it.
+typedef AlbumPhotoRemoval = ({String question, Future<String?> Function() run});
 
 /// Creates the account-bound client used to read a Library still preview.
 typedef PhotosLibraryPreviewClientFactory = OwnerAlbumContentsClient Function({
@@ -246,7 +255,11 @@ class PhotosLibraryStillPreview extends StatefulWidget {
     this.onAutomaticRetire = _noRetireHook,
     this.order,
     this.monthLabel = '',
-    this.monthNotice,
+    this.place = 'this month',
+    this.backLabel = 'Back to Library',
+    this.viewOnly = false,
+    this.removal,
+    this.notice,
     this.onMove,
     this.onClose,
     this.beside = false,
@@ -311,8 +324,21 @@ class PhotosLibraryStillPreview extends StatefulWidget {
   /// The month heading the position is exposed with.
   final String monthLabel;
 
-  /// Says that a neighboring month is being read, or why it was not.
-  final String? monthNotice;
+  /// What [order] covers, for the words at its first and last photo.
+  final String place;
+
+  /// Names the arrow by where it leads.
+  final String backLabel;
+
+  /// Whether the photo is shared with the person, who may look at it and save it but not change
+  /// or pass it on.
+  final bool viewOnly;
+
+  /// Offers "Remove from album" when set.
+  final AlbumPhotoRemoval? removal;
+
+  /// A short word from the viewer's owner over the photo, such as that more photos are loading.
+  final String? notice;
 
   /// Moves to the adjacent still, the one path Previous, Next and a swipe call.
   final bool Function(PhotosLibraryStillDirection direction)? onMove;
@@ -355,12 +381,14 @@ enum _Original { none, loading, shown, failed, unshowable }
 typedef _Zoom = ({double scale, Alignment pivot});
 const _fit = (scale: 1.0, pivot: Alignment.center);
 
-/// "Photo 3 of 42" within the month, or null when [order] offers no navigation:
-/// the shown still has left its month or is the only one to show.
+/// "Photo 3 of 42", "Photo 3" while the total is unknown, or null when [order]
+/// offers no navigation: the shown still has left its set or is the only one.
 String? _positionOf(PhotosLibraryStillOrder? order) =>
     order == null || !(order.hasPrevious || order.hasNext)
     ? null
-    : 'Photo ${order.index + 1} of ${order.count}';
+    : order.totalKnown
+    ? 'Photo ${order.index + 1} of ${order.count}'
+    : 'Photo ${order.index + 1}';
 
 void _noHold(DateTime _) {}
 
@@ -382,6 +410,12 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   final _albumFocus = FocusNode(debugLabel: 'add to album');
   bool _choosingAlbum = false;
   DateTime? _albumRetryAfter;
+  final _pageFocus = FocusNode(debugLabel: 'photo', skipTraversal: true);
+  final _moreFocus = FocusNode(debugLabel: 'more actions');
+  final _keepFocus = FocusNode(debugLabel: 'keep in album');
+  bool _askingRemoval = false;
+  bool _removing = false;
+  String? _removalError;
   final _sendFocus = FocusNode(debugLabel: 'send copy');
   final _saveFocus = FocusNode(debugLabel: 'save to device');
   final _sendKey = GlobalKey();
@@ -487,10 +521,11 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     if (order == null || position == null) return;
     final edge = !moved || newMonth
         ? null
-        : order.next == null
-        ? 'Last photo in this month'
+        // An unknown total with nothing loaded ahead is not the end.
+        : order.next == null && (order.totalKnown || !order.moreAfter)
+        ? 'Last photo in ${widget.place}'
         : order.previous == null
-        ? 'First photo in this month'
+        ? 'First photo in ${widget.place}'
         : null;
     final message = newMonth
         ? '$position, ${widget.monthLabel}'
@@ -533,7 +568,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   void _back() => unawaited(Navigator.of(context).maybePop());
 
   void _move(PhotosLibraryStillDirection direction) {
-    if (_closed || _retired) return;
+    if (_closed || _retired || _askingRemoval) return;
     widget.onMove?.call(direction);
   }
 
@@ -737,6 +772,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   void _moveToCurrentItem() {
     _clearInfo();
     _choosingAlbum = false;
+    _askingRemoval = false;
     ++_generation;
     _cancelRequest();
     _dropOriginal();
@@ -1088,6 +1124,8 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   void _onPopInvoked(bool didPop) {
     if (didPop) {
       _close();
+    } else if (_askingRemoval) {
+      _keepInAlbum();
     } else if (widget.beside && widget.visible) {
       widget.onClose?.call();
     }
@@ -1157,6 +1195,9 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       _resetFocus,
       _infoFocus,
       _albumFocus,
+      _pageFocus,
+      _moreFocus,
+      _keepFocus,
       _sendFocus,
       _saveFocus,
       _positionFocus,
@@ -1185,8 +1226,89 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   @override
   Widget build(BuildContext context) => CallbackShortcuts(
     bindings: {const SingleActivator(LogicalKeyboardKey.escape): _back},
-    child: Focus(autofocus: true, skipTraversal: true, child: _page(context)),
+    child: Focus(
+      focusNode: _pageFocus,
+      autofocus: true,
+      // The photo takes its keys as soon as it opens, before anything else is focused.
+      onKeyEvent: _onKey,
+      child: _page(context),
+    ),
   );
+
+  void _askRemoval() {
+    if (!_isCurrent(_generation)) return;
+    setState(() {
+      _askingRemoval = true;
+      _removalError = null;
+    });
+    _focusOnceBuilt(_keepFocus);
+  }
+
+  void _keepInAlbum() {
+    if (_removing) return;
+    setState(() => _askingRemoval = false);
+    _focusOnceBuilt(_moreFocus);
+  }
+
+  void _focusOnceBuilt(FocusNode node) =>
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && node.context != null) node.requestFocus();
+      });
+
+  Future<void> _remove(AlbumPhotoRemoval removal) async {
+    if (_removing || !_isCurrent(_generation)) return;
+    // The buttons leave while the request runs, and the person may move on meanwhile.
+    _pageFocus.requestFocus();
+    setState(() {
+      _removing = true;
+      _removalError = null;
+    });
+    final failure = await removal.run();
+    if (!mounted) return;
+    setState(() {
+      _removing = false;
+      _removalError = failure;
+    });
+    if (failure != null && _pageFocus.hasPrimaryFocus) {
+      _focusOnceBuilt(_keepFocus);
+    }
+  }
+
+  Widget _removalQuestion(StubeTokens tokens, AlbumPhotoRemoval removal) =>
+      SafeArea(
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: tokens.space5,
+            vertical: tokens.space2,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(removal.question),
+              if (_removalError case final error?)
+                Semantics(liveRegion: true, child: Text(error)),
+              if (_removing)
+                const StubeLoading(label: 'Removing from album')
+              else
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  children: [
+                    TextButton(
+                      focusNode: _keepFocus,
+                      onPressed: _keepInAlbum,
+                      child: const Text('Cancel'),
+                    ),
+                    TextButton(
+                      onPressed: () => _remove(removal),
+                      child: const Text('Remove'),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+        ),
+      );
 
   void _playMotion() {
     final generation = _generation;
@@ -1218,7 +1340,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
         onPressed: (_sendCopy?.busy ?? false) ? null : _readInfo,
         icon: const Icon(Icons.info_outline),
       ),
-      _albumButton(tokens),
+      if (widget.removal == null) _albumButton(tokens),
     ],
   );
 
@@ -1226,14 +1348,44 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     tokens,
     focusNode: _albumFocus,
     tooltip: 'Add to album',
-    onPressed: (_sendCopy?.busy ?? false)
-        ? null
-        : () {
-            if (_isCurrent(_generation)) {
-              setState(() => _choosingAlbum = true);
-            }
-          },
+    onPressed: (_sendCopy?.busy ?? false) ? null : _chooseAlbum,
     icon: const Icon(Icons.playlist_add),
+  );
+
+  void _chooseAlbum() {
+    if (_isCurrent(_generation)) setState(() => _choosingAlbum = true);
+  }
+
+  /// What does not fit beside the title on a small phone once a photo can leave its album.
+  Widget _moreActions(StubeTokens tokens) => _focusRing(
+    tokens,
+    _moreFocus,
+    tokens.radiusFull,
+    MenuAnchor(
+      childFocusNode: _moreFocus,
+      menuChildren: [
+        MenuItemButton(
+          onPressed: _chooseAlbum,
+          child: const Text('Add to album'),
+        ),
+        MenuItemButton(
+          onPressed: _askRemoval,
+          child: const Text('Remove from album'),
+        ),
+      ],
+      builder: (context, menu, _) => IconButton(
+        focusNode: _moreFocus,
+        tooltip: 'More actions',
+        iconSize: tokens.targetMin,
+        style: IconButton.styleFrom(
+          minimumSize: Size.square(tokens.touchTarget),
+        ),
+        onPressed: _askingRemoval || (_sendCopy?.busy ?? false)
+            ? null
+            : () => menu.isOpen ? menu.close() : menu.open(),
+        icon: const Icon(Icons.more_vert),
+      ),
+    ),
   );
 
   Widget _albumPicker() {
@@ -1295,6 +1447,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     }
     final order = canRender ? _shownOrder(widget.order) : null;
     final showImage = canRender && !_loading && _image != null;
+    final removal = showImage && _askingRemoval ? widget.removal : null;
     if (showImage && _infoRequest != null) {
       return _panel('Photo info', _closeInfo, _infoPanel(context));
     }
@@ -1304,15 +1457,15 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final beside = widget.beside;
     return PopScope<void>(
-      canPop: !beside || !widget.visible,
+      canPop: !_askingRemoval && (!beside || !widget.visible),
       onPopInvokedWithResult: (didPop, _) => _onPopInvoked(didPop),
       child: Scaffold(
         appBar: AppBar(
           leading: _control(
             tokens,
             focusNode: _backFocus,
-            tooltip: beside ? 'Close photo' : 'Back to Library',
-            onPressed: _back,
+            tooltip: beside ? 'Close photo' : widget.backLabel,
+            onPressed: _removing ? null : _back,
             icon: Icon(beside ? Icons.close : Icons.arrow_back),
           ),
           titleSpacing: tokens.space1,
@@ -1321,7 +1474,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
             child: PhotoTakenTitle(widget.item.takenLocal),
           ),
           actions: [
-            if (showImage)
+            if (showImage && !widget.viewOnly)
               if (_sendCopy == null)
                 _photoActions(tokens)
               else
@@ -1329,7 +1482,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
                   listenable: _sendCopy!,
                   builder: (context, _) => _photoActions(tokens),
                 ),
-            if (showImage && _sendCopy != null)
+            if (showImage && !widget.viewOnly && _sendCopy != null)
               ListenableBuilder(
                 listenable: _sendCopy!,
                 builder: (context, _) => KeyedSubtree(
@@ -1367,6 +1520,14 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
                   icon: StubeIcon('download', size: tokens.targetMin),
                 ),
               ),
+            if (showImage && widget.removal != null)
+              if (_sendCopy case final copy?)
+                ListenableBuilder(
+                  listenable: copy,
+                  builder: (context, _) => _moreActions(tokens),
+                )
+              else
+                _moreActions(tokens),
           ],
         ),
         // The bar holds its space whenever an image is shown, so Reset appearing
@@ -1375,7 +1536,9 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
             ? null
             : PhotosLibraryPreviewPaintGate(
                 revocation: _paintRevocation,
-                child: order == null
+                child: removal != null
+                    ? _removalQuestion(tokens, removal)
+                    : order == null
                     ? _resetBar(tokens, showReset)
                     : _navigationBar(context, order, showReset),
               ),
@@ -1447,14 +1610,10 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
                   ),
                 ),
               ),
-            if (canRender && widget.monthNotice != null ||
-                showImage && _originalNotice != null)
+            if (canRender && (widget.notice ?? _originalNotice) != null)
               Align(
                 alignment: Alignment.topCenter,
-                child: _noticeOf(
-                  tokens,
-                  widget.monthNotice ?? _originalNotice!,
-                ),
+                child: _noticeOf(tokens, widget.notice ?? _originalNotice!),
               ),
             if (canRender && _sendCopy != null)
               Align(
@@ -1563,67 +1722,69 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   Widget _imageStop(StubeTokens tokens, Widget child) => Focus(
     key: const ValueKey('photos-library-still-image'),
     focusNode: _imageFocus,
-    onKeyEvent: (node, event) {
-      if (!node.hasPrimaryFocus ||
-          !_canZoom ||
-          !_isCurrent(_generation) ||
-          (_sendCopy?.busy ?? false)) {
-        return KeyEventResult.ignored;
-      }
-      final key = event.logicalKey;
-      if (!_zoomed &&
-          (key == LogicalKeyboardKey.home || key == LogicalKeyboardKey.end) &&
-          SingleActivator(key).accepts(event, HardwareKeyboard.instance)) {
-        final order = _shownOrder(widget.order);
-        final first = key == LogicalKeyboardKey.home;
-        if (event is! KeyRepeatEvent &&
-            order != null &&
-            (first ? order.previous : order.next) != null) {
-          _move(
-            first
-                ? PhotosLibraryStillDirection.first
-                : PhotosLibraryStillDirection.last,
-          );
-        }
-        return KeyEventResult.handled;
-      }
-      final zoom = switch (event.character) {
-        '+' || '=' => 1.5,
-        '-' => 1 / 1.5,
-        _ => null,
-      };
-      if (zoom != null) {
-        _stepZoom(zoom);
-        return KeyEventResult.handled;
-      }
-      final direction = switch (key) {
-        LogicalKeyboardKey.arrowLeft => const Offset(-1, 0),
-        LogicalKeyboardKey.arrowRight => const Offset(1, 0),
-        LogicalKeyboardKey.arrowUp => const Offset(0, -1),
-        LogicalKeyboardKey.arrowDown => const Offset(0, 1),
-        _ => null,
-      };
-      if (direction != null &&
-          (_zoomed || direction.dx != 0) &&
-          SingleActivator(key).accepts(event, HardwareKeyboard.instance)) {
-        if (_zoomed || event is! KeyRepeatEvent) _arrow(direction);
-        return KeyEventResult.handled;
-      }
-      if (const SingleActivator(
-            LogicalKeyboardKey.enter,
-            includeRepeats: false,
-          ).accepts(event, HardwareKeyboard.instance) ||
-          const SingleActivator(
-            LogicalKeyboardKey.space,
-            includeRepeats: false,
-          ).accepts(event, HardwareKeyboard.instance)) {
-        _toggleCenteredZoom();
-        return KeyEventResult.handled;
-      }
-      return KeyEventResult.ignored;
-    },
+    onKeyEvent: _onKey,
     child: _focusRing(tokens, _imageFocus, tokens.radiusSm, child),
   );
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (!node.hasPrimaryFocus ||
+        !_canZoom ||
+        !_isCurrent(_generation) ||
+        (_sendCopy?.busy ?? false)) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    if (!_zoomed &&
+        (key == LogicalKeyboardKey.home || key == LogicalKeyboardKey.end) &&
+        SingleActivator(key).accepts(event, HardwareKeyboard.instance)) {
+      final order = _shownOrder(widget.order);
+      final first = key == LogicalKeyboardKey.home;
+      if (event is! KeyRepeatEvent &&
+          order != null &&
+          (first ? order.previous : order.next) != null) {
+        _move(
+          first
+              ? PhotosLibraryStillDirection.first
+              : PhotosLibraryStillDirection.last,
+        );
+      }
+      return KeyEventResult.handled;
+    }
+    final zoom = switch (event.character) {
+      '+' || '=' => 1.5,
+      '-' => 1 / 1.5,
+      _ => null,
+    };
+    if (zoom != null) {
+      _stepZoom(zoom);
+      return KeyEventResult.handled;
+    }
+    final direction = switch (key) {
+      LogicalKeyboardKey.arrowLeft => const Offset(-1, 0),
+      LogicalKeyboardKey.arrowRight => const Offset(1, 0),
+      LogicalKeyboardKey.arrowUp => const Offset(0, -1),
+      LogicalKeyboardKey.arrowDown => const Offset(0, 1),
+      _ => null,
+    };
+    if (direction != null &&
+        (_zoomed || direction.dx != 0) &&
+        SingleActivator(key).accepts(event, HardwareKeyboard.instance)) {
+      if (_zoomed || event is! KeyRepeatEvent) _arrow(direction);
+      return KeyEventResult.handled;
+    }
+    if (const SingleActivator(
+          LogicalKeyboardKey.enter,
+          includeRepeats: false,
+        ).accepts(event, HardwareKeyboard.instance) ||
+        const SingleActivator(
+          LogicalKeyboardKey.space,
+          includeRepeats: false,
+        ).accepts(event, HardwareKeyboard.instance)) {
+      _toggleCenteredZoom();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
 
   /// Draws the token focus ring over [child] while [node] has focus.
   Widget _focusRing(
