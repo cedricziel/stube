@@ -4,7 +4,8 @@ import 'dart:math' show max, min;
 import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
 import 'package:flutter/rendering.dart' show RenderProxyBox;
 import 'package:flutter/scheduler.dart' show SchedulerPhase;
-import 'package:flutter/semantics.dart' show SemanticsService;
+import 'package:flutter/semantics.dart'
+    show FocusSemanticEvent, SemanticsService;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
@@ -13,6 +14,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'owner_albums_section.dart';
 import 'photos_library_failure.dart';
+import 'photos_library_go_to_month.dart';
 import 'photos_library_month_loader.dart';
 import 'photos_library_read_signal.dart';
 import 'photos_library_status.dart';
@@ -394,6 +396,22 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
 
   _Selection? _selection;
 
+  /// The host's side of the Library, which offers **Go to month**.
+  PhotosLibraryMonthName? _host;
+
+  /// The sheet that asks for a month, which lists the months of this account.
+  ModalRoute<Object?>? _monthSheet;
+
+  late final _listKeys = <ShortcutActivator, VoidCallback>{
+    for (final (key, views) in [
+      (LogicalKeyboardKey.pageUp, -1.0),
+      (LogicalKeyboardKey.pageDown, 1.0),
+      (LogicalKeyboardKey.home, -double.infinity),
+      (LogicalKeyboardKey.end, double.infinity),
+    ])
+      SingleActivator(key): () => _tileReturn.scrollByViews?.call(views),
+  };
+
   @override
   void initState() {
     super.initState();
@@ -441,6 +459,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _host = PhotosLibraryMonthTitle.maybeOf(context);
     _destinationVisibility = PhotosLibraryVisibility.listenableOf(context);
     final reselected = PhotosLibraryVisibility.reselectedOf(context);
     if (!identical(_reselected, reselected)) {
@@ -522,6 +541,14 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     }
     _loader.dispose();
     _thumbnailLoader.dispose();
+    _closeMonthSheet();
+    final host = _host;
+    final offered = _openMonthChooser;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (host?.goToMonth.value == offered) {
+        host!.goToMonth.value = null;
+      }
+    });
     _previewOwnership.dispose();
     _gridScopesDisposed = true;
     _headingFocus.dispose();
@@ -602,11 +629,62 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
 
   /// Drops every month the list showed, with what was read from it.
   void _forgetMonths() {
+    _closeMonthSheet();
     _shape = const [];
     _months = const [];
     _monthInputs = const [];
     _monthOf = Map.identity();
     _thumbnailScopes = const {};
+  }
+
+  /// Offers **Go to month** to the host after this frame: its bar is built
+  /// before the Library.
+  void _offerGoToMonth(bool offered) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _host?.goToMonth.value = offered ? _openMonthChooser : null;
+      }
+    });
+  }
+
+  void _openMonthChooser() => unawaited(_goToMonth());
+
+  Future<void> _goToMonth() async {
+    if (_monthSheet?.isActive ?? false) return;
+    final owner = _loader;
+    bool current() =>
+        mounted && identical(owner, _loader) && _isCurrentSession();
+    final key = await choosePhotosLibraryMonth(context, [
+      for (final (key, count) in _shape)
+        if (count > 0) key,
+    ], onSheet: (route) => _monthSheet = route);
+    final sheet = _monthSheet;
+    if (key == null || !current() || !_shape.any((m) => m.$1 == key)) return;
+    // Its heading takes [_headingFocus].
+    setState(() => _safeMonth = key);
+    _tileReturn.showMonth?.call(key);
+    // Until the sheet is gone, it hides the list from a screen reader.
+    await sheet?.completed;
+    // It goes at the end of a frame, and the list is back after the next one.
+    await WidgetsBinding.instance.endOfFrame;
+    if (!current()) return;
+    _headingFocus.requestFocus();
+    // Moves the screen reader there, which reads the name. An announcement
+    // as well would say it twice.
+    _headingFocus.context?.findRenderObject()?.sendSemanticsEvent(
+      const FocusSemanticEvent(),
+    );
+  }
+
+  void _closeMonthSheet() {
+    final sheet = _monthSheet;
+    _monthSheet = null;
+    if (sheet == null) return;
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        if (sheet.isActive) sheet.navigator?.removeRoute(sheet);
+      })
+      ..ensureVisualUpdate();
   }
 
   /// Waits for the eligible moment of an automatic dismissal, then focuses the
@@ -1596,6 +1674,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   @override
   Widget build(BuildContext context) {
     _monthsShown = false;
+    var listShown = false;
     if (_indexAccepted && _status == null) {
       _shape = [
         for (final key in _loader.monthKeys) (key, _loader.countOf(key)),
@@ -1629,15 +1708,22 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         );
       } else {
         _monthsShown = _indexAccepted;
+        listShown = _selection?.choosing != true;
         // The scope wraps the list only; the status, Retry and the
         // reauthentication notice stay outside it, so they can always take
         // focus.
-        content = FocusScope.withExternalFocusNode(
-          focusScopeNode: _gridScope,
-          child: _list(months),
+        // The keys are outside it: a tile scrolled away leaves its focus to
+        // the scope.
+        content = CallbackShortcuts(
+          bindings: listShown ? _listKeys : const {},
+          child: FocusScope.withExternalFocusNode(
+            focusScopeNode: _gridScope,
+            child: _list(months),
+          ),
         );
       }
     }
+    _offerGoToMonth(listShown);
     final library = RefreshIndicator(
       onRefresh: () => _loadLatest(resetMissingMonthRetries: true),
       child: Focus(

@@ -23,6 +23,9 @@ class PhotosLibraryTileReturn {
   /// Scrolls the list to the heading of the month with this bucket key.
   ValueChanged<String>? showMonth;
 
+  /// Scrolls the list by this many views; infinity reaches an end of it.
+  ValueChanged<double>? scrollByViews;
+
   /// The key one tile registers under.
   static String keyOf(PhotosTimelineBucketItem item) =>
       '${item.id}|${item.thumbV}';
