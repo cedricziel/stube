@@ -89,7 +89,7 @@ The Library SHALL show every month in one list, newest first, each with its mont
 
 ### Requirement: Library finds a month quickly
 
-The Library SHALL offer a handle at the edge of the list that can be dragged to any month, and a **Go to month** choice that reaches the same months without dragging. Both SHALL take month names and order from the bucket list, never from loaded photos.
+The Library SHALL offer a handle at the edge of the list that can be dragged to any month, shown while a list of more than two screens scrolls and shortly after, and a **Go to month** choice that reaches the same months without dragging. Both SHALL take month names and order from the bucket list, never from loaded photos.
 
 #### Scenario: Drag the handle
 

@@ -20,6 +20,7 @@ class PhotosLibraryTimelineThumbnails extends StatefulWidget {
     this.scopeOf,
     this.ownerGeneration = 0,
     this.onMonthsInView,
+    this.onHandleMoving,
     this.selectedIds,
     this.onSelect,
     this.onOpen,
@@ -49,6 +50,9 @@ class PhotosLibraryTimelineThumbnails extends StatefulWidget {
 
   /// See [PhotosLibraryTimelineGrid.onMonthsInView].
   final void Function(String newest, String oldest)? onMonthsInView;
+
+  /// See [PhotosLibraryTimelineGrid.onHandleMoving].
+  final ValueChanged<bool>? onHandleMoving;
 
   /// Checked photos, or null outside selection mode.
   final Set<String>? selectedIds;
@@ -154,6 +158,7 @@ class _PhotosLibraryTimelineThumbnailsState
         return PhotosLibraryTimelineGrid(
           months: widget.months,
           onMonthsInView: widget.onMonthsInView,
+          onHandleMoving: widget.onHandleMoving,
           selectedIds: widget.selectedIds,
           onSelect: widget.onSelect,
           onOpen: widget.onOpen,

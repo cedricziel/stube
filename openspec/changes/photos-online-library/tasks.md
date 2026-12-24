@@ -68,7 +68,7 @@ Requires: photos-online-library group 7
 
 Requires: photos-online-library group 8
 
-- [ ] 9.1 Add the drag handle with its month and year label. Prove with the `photos_library_handle_test.dart` tests `dragging_names_months_from_the_bucket_list`, `nothing_is_requested_while_it_moves`, and `release_loads_what_is_in_view`.
+- [x] 9.1 Add the drag handle with its month and year label. Prove with the `photos_library_handle_test.dart` tests `dragging_names_months_from_the_bucket_list`, `nothing_is_requested_while_it_moves`, and `release_loads_what_is_in_view`.
 
 ## 10. One list: Go to month and guide (scope `app-photos`)
 
