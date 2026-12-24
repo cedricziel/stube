@@ -97,3 +97,8 @@ The importer SHALL stop before continuing into a shared destination, even when t
 
 - **WHEN** a private folder or file gains a reader after creation and the owner retries its key
 - **THEN** both REST and MCP SHALL refuse the retry without disclosing the stored result
+
+#### Scenario: Another change advances the row before settlement
+
+- **WHEN** a subtree update bumps the row version before a guarded creation finishes
+- **THEN** the original retry SHALL still publish metadata once and an ordinary request SHALL NOT settle the unfinished file

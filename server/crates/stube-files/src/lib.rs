@@ -82,6 +82,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "exclusive_dav_locks",
         sql: include_str!("../migrations/0007_exclusive_dav_locks.sql"),
     },
+    Migration {
+        version: 8,
+        name: "guarded_pending",
+        sql: include_str!("../migrations/0008_guarded_pending.sql"),
+    },
 ];
 
 /// The Files module.
