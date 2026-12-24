@@ -86,7 +86,7 @@ If automatic backup is on and no backup has finished for 24 hours, the Library a
 
 The sample images are host captures at 393 × 852 logical pixels, 3× pixel ratio, light theme and 1× text scale. They use macOS system Arial mapped to Stube's text family and the active Flutter SDK's cached Material Icons font. Run on macOS with Arial installed; run `flutter precache --material` if the Material Icons font is missing. `flutter` sets `FLUTTER_ROOT`; set `FLUTTER_BIN` if the SDK's `bin/flutter` is not on `PATH`.
 
-From `clients/`, choose a screen and an explicit output directory. This command regenerates the empty owned-albums sample; replace `albums-empty` with `find-your-stube`, `connected-sign-in`, `albums`, `album-contents`, `album-still-preview`, `shared-albums`, or `shared-album` for another screen. Add `--dart-define=PHOTOS_SCREEN_DARK=true` to render an album screen in the dark theme:
+From `clients/`, choose a screen and an explicit output directory. This command regenerates the empty owned-albums sample; replace `albums-empty` with `find-your-stube`, `connected-sign-in`, `albums`, `album-contents`, `album-still-preview`, `shared-albums`, `shared-album`, `album-share`, or `album-save` for another screen. Add `--dart-define=PHOTOS_SCREEN_DARK=true` to render an album screen in the dark theme:
 
 ```sh
 PHOTOS_SCREEN_EXPORT_DIR=/tmp/photos-screen-exports "${FLUTTER_BIN:-flutter}" test apps/photos/test/screen_export_test.dart --dart-define=PHOTOS_SCREEN=albums-empty

@@ -274,6 +274,20 @@ void main() {
     expect(changes(), isEmpty);
   });
 
+  testWidgets('the_owner_stays_quieter_than_the_title', (tester) async {
+    await openShared(tester);
+    final owner = find.text('Shared by Alex');
+    final theme = Theme.of(tester.element(owner));
+    final style = tester.widget<Text>(owner).style!;
+    expect(style.color, theme.colorScheme.onSurfaceVariant);
+    expect(style.fontSize, theme.textTheme.bodyMedium!.fontSize);
+    expect(
+      tester.getTopLeft(find.byType(StubeMediaGrid)).dy -
+          tester.getBottomLeft(owner).dy,
+      greaterThanOrEqualTo(8),
+    );
+  });
+
   Future<void> openPhoto(WidgetTester tester, {PhotosCopySaver? saver}) async {
     await openShared(
       tester,

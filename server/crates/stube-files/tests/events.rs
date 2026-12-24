@@ -723,3 +723,80 @@ async fn snapshot_pages_are_stable_under_concurrent_inserts() {
         );
     }
 }
+
+/// Photos must know whose home a file is in; the event names the space, so it also names
+/// the account a home space belongs to (family albums, design "Decisions of 2026-12-23").
+#[tokio::test]
+async fn home_file_event_names_its_account() {
+    let world = World::new().await;
+    let (_, home_root) = common::home(&world.ctx, &world.alice).await;
+    let account = format!(
+        "stube:core:account:{}",
+        world.alice.account_id().unwrap().uuid()
+    );
+    let hash = world.storage.upload(&world.alice, b"at home", None).await;
+    let at_home = world.upload_with("at-home.txt", &hash, home_root).await;
+    // A space that is no home: the fixture's own is one.
+    let (space, root) = (Uuid::now_v7(), Uuid::now_v7());
+    let mut tx = begin(world.db.db(), world.household).await;
+    for statement in [
+        "INSERT INTO m_files.spaces (household_id, id, kind, name, name_key, root_id) \
+         VALUES (core.current_household(), $1, 'shared', 'Family', 'family', $2)",
+        "INSERT INTO m_files.nodes (household_id, id, kind, space_id, name, name_key, origin) \
+         VALUES (core.current_household(), $2, 'folder', $1, 'Family', 'family', 'managed')",
+    ] {
+        sqlx::query(statement)
+            .bind(space)
+            .bind(root)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+    }
+    common::grant(
+        &mut tx,
+        &world.alice,
+        vec![(folder_object(root), "owner", account_of(&world.alice))],
+    )
+    .await;
+    tx.commit().await.unwrap();
+    let hash = world.storage.upload(&world.alice, b"for all", None).await;
+    let shared = world.upload_with("shared.txt", &hash, root).await;
+
+    let account_of_event = |id: Uuid| {
+        let subject = format!("stube:files:file:{id}");
+        let published = world.events.published();
+        let event = published
+            .iter()
+            .find(|event| event.subject.to_string() == subject)
+            .unwrap();
+        serde_json::from_str::<Value>(&event.data).unwrap()["account"].clone()
+    };
+    assert_eq!(account_of_event(at_home), Value::String(account.clone()));
+    assert_eq!(account_of_event(shared), Value::Null);
+
+    // The backfill's records say the same.
+    let mut tx = begin(world.db.db(), world.household).await;
+    let page = FilesSnapshot
+        .page(&world.ctx, &mut tx, None, 10)
+        .await
+        .unwrap();
+    let mut accounts: Vec<(String, Value)> = page
+        .records
+        .iter()
+        .map(|record| {
+            let data = record.data.clone();
+            (
+                data["name"].as_str().unwrap().to_owned(),
+                data["account"].clone(),
+            )
+        })
+        .collect();
+    accounts.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        accounts,
+        [
+            ("at-home.txt".to_owned(), Value::String(account)),
+            ("shared.txt".to_owned(), Value::Null),
+        ]
+    );
+}

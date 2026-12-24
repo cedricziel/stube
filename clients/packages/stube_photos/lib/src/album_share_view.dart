@@ -200,9 +200,12 @@ class _AlbumShareViewState extends State<AlbumShareView> {
             'Share “${widget.album.title}”',
             style: Theme.of(context).textTheme.titleMedium,
           ),
-          const Text(
+          Text(
             'People you share with can look at the photos and videos. They '
             'cannot add, change or remove any.',
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
           ),
           if (_notice case final notice?)
             Semantics(
@@ -262,18 +265,18 @@ class _AlbumShareViewState extends State<AlbumShareView> {
         StubeSettingsGroup(
           title: 'Share with',
           children: [
+            for (final member in others)
+              _row(
+                name: member.displayName,
+                action: 'Share',
+                onPressed: (name) => _share(member.id, name),
+              ),
             if (household != null)
               _row(
                 name: _everyone,
                 everyone: true,
                 action: 'Share',
                 onPressed: (name) => _share(household, name),
-              ),
-            for (final member in others)
-              _row(
-                name: member.displayName,
-                action: 'Share',
-                onPressed: (name) => _share(member.id, name),
               ),
           ],
         ),
