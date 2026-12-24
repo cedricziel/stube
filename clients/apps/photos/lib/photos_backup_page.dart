@@ -98,6 +98,9 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     widget.backup?.startWait.addListener(_startWaitChanged);
     widget.backup?.endsWhenLeft.addListener(_leavingChanged);
     if (_endedByLeaving(widget.backup?.launcher.state)) _notice = _leftNotice;
+    if (_endedByNewChoice(widget.backup?.launcher.state)) {
+      _notice = _choiceNotice;
+    }
     WidgetsBinding.instance.addObserver(this);
     unawaited(_look());
   }
@@ -122,7 +125,13 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
           'Press “Back up now” once it has finished.',
         );
       }
+      // A run that goes again answers the notice about the one that ended.
+      if (state.phase == FirstRunPhase.running &&
+          (_notice == _choiceNotice || _notice == _leftNotice)) {
+        _notice = null;
+      }
       if (_endedByLeaving(state)) _notice ??= _leftNotice;
+      if (_endedByNewChoice(state)) _notice ??= _choiceNotice;
       if (state.phase == FirstRunPhase.failed &&
           !_isUnreachable(state.error) &&
           _notice == null) {
@@ -568,6 +577,16 @@ bool _endedByLeaving(FirstRunState? state) => switch (state?.result) {
 
 const _leftNotice = _Notice(
   'The backup stopped when you left Photos. Press “Back up now” to carry on.',
+);
+
+bool _endedByNewChoice(FirstRunState? state) => switch (state?.result) {
+  RunEnded(stopReason: 'choice-changed') => true,
+  _ => false,
+};
+
+const _choiceNotice = _Notice(
+  'The backup stopped because what to back up changed. Press “Back up now” '
+  'to carry on.',
 );
 
 bool _isUnreachable(Object? error) =>
