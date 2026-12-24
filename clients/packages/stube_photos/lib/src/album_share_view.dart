@@ -148,11 +148,11 @@ class _AlbumShareViewState extends State<AlbumShareView> {
   }
 
   /// Runs [change] and reads the sharing again, so the screen only ever shows what the server
-  /// says.
+  /// says. [done] is worded after that reading.
   Future<void> _run(
     Future<void> Function() change, {
     required String failure,
-    String? done,
+    String Function()? done,
     String? row,
   }) async {
     if (_busy || !widget.enabled) return;
@@ -171,7 +171,7 @@ class _AlbumShareViewState extends State<AlbumShareView> {
       final sharing = await _read();
       if (!_current) return;
       _sharing = sharing;
-      _notice = done;
+      _notice = done?.call();
       _failed = false;
     } on Object catch (error) {
       if (!_current) return;
@@ -218,7 +218,7 @@ class _AlbumShareViewState extends State<AlbumShareView> {
           _picked.remove(subject);
         },
         failure: 'Could not share the album.',
-        done: role == AlbumRole.add
+        done: () => role == AlbumRole.add
             ? '$name can see this album and add to it now.'
             : '$name can see this album now.',
       ),
@@ -229,11 +229,14 @@ class _AlbumShareViewState extends State<AlbumShareView> {
     _run(
       () => _repository.end(share.id),
       failure: 'Could not remove access.',
-      done: _stillCovered(share.subject)
-          ? '$name can still see this album through “$_everyone”.'
-          : 'The album is no longer shared with $name.',
+      done: () => _removed(share.subject, name),
     ),
   );
+
+  /// What to say once the share with [subject] is gone.
+  String _removed(String subject, String name) => _stillCovered(subject)
+      ? '$name can still see this album through “$_everyone”.'
+      : 'The album is no longer shared with $name.';
 
   /// Whether the household's share reaches [subject], a person who is not a guest.
   bool _stillCovered(String subject) =>
@@ -266,10 +269,15 @@ class _AlbumShareViewState extends State<AlbumShareView> {
     final current = share.role!;
     final role = await _chooseRole(name, current);
     if (!_current || role == null || role == current) return;
+    var ended = false;
     await _run(
-      () => _repository.setRole(widget.album.id, share, role),
+      () async {
+        ended = !await _repository.setRole(widget.album.id, share, role);
+      },
       failure: 'The access for $name could not be changed.',
-      done: '$name is set to “${role.label}”.',
+      done: () => ended
+          ? _removed(share.subject, name)
+          : '$name is set to “${role.label}”.',
       row: share.id,
     );
   }

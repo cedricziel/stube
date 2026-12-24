@@ -46,12 +46,14 @@ class _Roles implements AlbumSharing {
   }
 
   @override
-  Future<void> setRole(String album, AlbumShare share, AlbumRole role) async {
+  Future<bool> setRole(String album, AlbumShare share, AlbumRole role) async {
     sent.add('role ${share.id} ${role.api}');
     await hold?.future;
     if (failure case final error?) throw error;
     final at = list.indexWhere((other) => other.id == share.id);
+    if (at < 0) return false;
     list[at] = (id: share.id, subject: share.subject, role: role);
+    return true;
   }
 
   @override
@@ -267,6 +269,26 @@ void main() {
     });
   }
 
+  for (final (covered, notice) in [
+    (false, 'The album is no longer shared with Bea.'),
+    (true, 'Bea can still see this album through “$_everyone”.'),
+  ]) {
+    testWidgets('a_role_change_for_an_ended_share_covered_$covered', (
+      tester,
+    ) async {
+      roles.list.addAll([
+        if (covered) (id: 'h', subject: _household, role: AlbumRole.view),
+        (id: 'b', subject: _bea, role: AlbumRole.view),
+      ]);
+      await open(tester, sharing: roles);
+      roles.list.removeWhere((share) => share.id == 'b');
+      await choose(tester, 'Bea', AlbumRole.view, AlbumRole.add);
+      expect(find.text(notice), findsOneWidget);
+      expect(find.textContaining('Try again'), findsNothing);
+      expect(find.bySemanticsLabel('Remove: Bea'), findsNothing);
+    });
+  }
+
   testWidgets('a_person_can_add_while_everyone_only_views', (tester) async {
     roles.list.add((id: 'h', subject: _household, role: AlbumRole.view));
     await open(tester, sharing: roles);
@@ -400,8 +422,7 @@ void main() {
 
     Future<Object?> change() => tester.runAsync<Object?>(() async {
       try {
-        await sharing.setRole(_album, share, AlbumRole.add);
-        return null;
+        return await sharing.setRole(_album, share, AlbumRole.add);
       } catch (error) {
         return error;
       }
@@ -417,7 +438,7 @@ void main() {
     });
 
     live.clear();
-    expect(await change(), isA<StateError>());
+    expect(await change(), isFalse);
     expect(posted, hasLength(1));
   });
 }
