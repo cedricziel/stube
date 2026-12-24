@@ -44,7 +44,7 @@ If the list says **No albums yet**, the account has no albums that it owns. This
 
 ![Signed-in screen with no owned albums](images/photos-getting-started/albums-empty.png)
 
-On an iPhone or an Android phone, choose **Account**, then **Backup**, to reach the Backup screen. Backup never starts by itself: on a phone with no backup the screen offers **Set up backup**, which explains and asks for photo access, lets you choose the device name, the network and power rules and the start day, and only then starts the first backup. The start is **All photos and videos** (**All photos** when videos are left out) unless you choose **From today**. Afterwards **Back up now** starts a run whenever you press it.
+On an iPhone or an Android phone, choose **Account**, then **Backup**, to reach the Backup screen. Backup never starts by itself: on a phone with no backup the screen offers **Set up backup**, which explains and asks for photo access, lets you choose the device name, what to back up, the network and power rules and the start day, and only then starts the first backup. **All photos** is selected. Choose **Selected albums** to back up only the albums you pick: your own and the system albums on an iPhone, the folders of your photos on Android. The start is **All time** unless you choose **From today**. Afterwards **Back up now** starts a run whenever you press it.
 
 If you start the backup from a day, older photos and videos on the phone are not backed up, and the Backup screen says from which day it is up to date. When you open the screen, it also counts what on the phone no backup has looked at yet, such as new photos or photos you have since allowed it to read, and says how many are not backed up.
 

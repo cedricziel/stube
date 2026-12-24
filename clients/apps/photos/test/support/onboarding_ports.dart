@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:photos/backup/account_scope.dart';
 import 'package:photos/backup/backup_access.dart';
 import 'package:photos/backup/existing_device_folders.dart';
-import 'package:photos/backup/library_source.dart' show LibraryAccess;
+import 'package:photos/backup/library_source.dart'
+    show LibraryAccess, LibraryAlbum;
+import 'package:photos/photos_backup_album_choice.dart';
 import 'package:photos/photos_backup_onboarding.dart';
 import 'package:photos/photos_backup_setup_form.dart';
 
@@ -33,6 +35,9 @@ class FakePorts {
   var holdSettings = false;
   final settingsReplies = <Completer<void>>[];
   var deviceName = 'Pixel 8';
+
+  /// The phone's albums, offered when set before [ports] is first read.
+  List<LibraryAlbum>? albums;
 
   /// The Continue ports, present only when [withContinuing] is set before [ports] is first read.
   bool withContinuing = false;
@@ -103,6 +108,12 @@ class FakePorts {
       }
       if (settingsFailure case final failure?) throw failure;
     },
+    albums: albums == null
+        ? null
+        : (scope) => BackupSetupAlbums(
+            list: () async => albums!,
+            cover: (_) async => null,
+          ),
     countItems: (request) {
       calls.add('count');
       counts.add(request);
