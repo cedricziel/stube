@@ -320,6 +320,30 @@ void main() {
     expect(w.filed(), isEmpty);
   });
 
+  test('an album added in the settings sends its older photos', () async {
+    final (backup, settings) = await setUpPhone();
+    w.source.members = {
+      'camera': {'a'},
+      'trips': {'b'},
+    };
+    // A run of everything looks at b and does not get its bytes.
+    w.source.unreadable.add('b');
+    await backup.backUpNow();
+    await ends(backup);
+    expect(w.filed(), ['a.jpg']);
+    await settings.save(const PhotosBackupChoices(albums: {'camera'}));
+    w.source.unreadable.clear();
+    await backup.backUpNow();
+    await ends(backup);
+    expect(w.filed(), ['a.jpg'], reason: 'b is not chosen');
+
+    await settings.save(const PhotosBackupChoices(albums: {'camera', 'trips'}));
+    await backup.backUpNow();
+    await ends(backup);
+
+    expect(w.filed(), ['a.jpg', 'b.jpg']);
+  });
+
   test('turn_off_cancels_held_chunks', () async {
     final native = await holding('a');
     final (_, settings) = await setUpPhone(native: native);
