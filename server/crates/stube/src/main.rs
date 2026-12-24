@@ -97,3 +97,21 @@ fn openapi() -> ExitCode {
 fn report_startup_error(error: &dyn std::fmt::Display) {
     eprintln!("stube: {error}");
 }
+
+#[cfg(all(test, feature = "contacts"))]
+#[test]
+fn contacts_discovery_when_enabled() {
+    let installed = modules();
+    assert!(installed.iter().any(|module| {
+        let manifest = module.manifest();
+        manifest.id == "contacts" && manifest.protocols == ["carddav"]
+    }));
+    let contributions = server::contributions_for(installed).unwrap();
+    assert!(
+        contributions
+            .get::<stube_sdk::WellKnownClaim>()
+            .any(|(id, claim)| id == "contacts"
+                && claim.name() == "carddav"
+                && claim.target() == "/dav/contacts/")
+    );
+}
