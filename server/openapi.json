@@ -5914,6 +5914,7 @@
         "operationId": "submitFile",
         "parameters": [
           {
+            "description": "The destination folder’s module-local UUID",
             "in": "path",
             "name": "id",
             "required": true,
@@ -5922,6 +5923,7 @@
             }
           },
           {
+            "description": "The filename, renamed automatically on conflict",
             "in": "query",
             "name": "name",
             "required": true,
