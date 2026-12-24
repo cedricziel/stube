@@ -47,11 +47,15 @@ extension _Publication on Pair {
           source: _Snapshot(bytes),
         );
     if (result is UploadFailure) {
-      if (!result.retryable ||
-          result is UploadServerFailure && result.status < 500) {
+      if (result.kind == UploadFailureKind.signInRequired ||
+          result.kind == UploadFailureKind.authRetry ||
+          result is UploadServerFailure &&
+              [401, 403, 404].contains(result.status)) {
         throw SignedOut();
       }
-      return 'Upload pending';
+      return result.retryable
+          ? 'Upload pending'
+          : 'Upload paused. Check file size and quota';
     }
     FilesNode confirmed;
     try {
@@ -63,18 +67,20 @@ extension _Publication on Pair {
       );
       confirmed = FilesNode.parse(response, 'replace');
     } on StubeProblem catch (e) {
+      if ([408, 409, 429].contains(e.status)) return 'Publication pending';
       if (e.status != 412) rethrow;
       final latest = await FilesBackupClient(client).getNode(node.id);
       if (latest.parent != node.parent || latest.name != node.name) {
         return 'Moved in Files';
       }
       if (latest.blake3 != hash) {
-        if (digest(current) != hash) {
-          return 'Earlier draft retained after conflict';
-        }
+        final rejected = home.createTempSync('Unsent-');
+        install(rejected, node.name, bytes);
+        entry['conflict'] = true;
+        entry['unsent'] = rejected.path;
         entry.remove('pending');
         _save();
-        return 'Files changed. Review before publishing';
+        return 'Files changed. Unsent draft in ${rejected.path}';
       }
       confirmed = latest;
     }

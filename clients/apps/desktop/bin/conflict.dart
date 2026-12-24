@@ -27,6 +27,9 @@ extension Resolution on Pair {
       entry['conflict'] = true;
       _save();
     }
+    if (entry['unsent'] != null) {
+      stdout.writeln('Earlier draft in ${entry["unsent"]}');
+    }
     return 'Conflict. Both drafts kept. Stop and run compare for';
   }
 
