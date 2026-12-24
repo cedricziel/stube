@@ -82,7 +82,7 @@
       />
     </div>
   {:else}
-    <AlbumGrid {api} {items} {onopen} caption={(album) => sharedCaption(album, names)} />
+    <AlbumGrid {api} {items} {onopen} caption={(album: AlbumSummary) => sharedCaption(album, names)} />
     {#if more === "error" && moreProblem}
       <p class="more-problem">{moreProblem.title}</p>
     {/if}

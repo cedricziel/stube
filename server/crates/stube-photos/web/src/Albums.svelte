@@ -436,7 +436,7 @@
     <SharedAlbums
       {api}
       signal={controller.signal}
-      onopen={(id) => {
+      onopen={(id: string) => {
         onnavigate(albumPath(id));
       }}
     />
@@ -457,10 +457,10 @@
     <AlbumGrid
       {api}
       {items}
-      onopen={(id) => {
+      onopen={(id: string) => {
         onnavigate(albumPath(id));
       }}
-      caption={(album) =>
+      caption={(album: AlbumSummary) =>
         unavailable.has(album.id) && !pending.has(album.id)
           ? "Count unavailable"
           : dirty.has(album.id) || pending.has(album.id)

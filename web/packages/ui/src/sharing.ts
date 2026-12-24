@@ -111,10 +111,13 @@ async function listAll<T>(
   signal: AbortSignal,
 ): Promise<T[]> {
   const join = path.includes("?") ? "&" : "?";
+  const pageUrl = (cursor: string | null): string =>
+    `${path}${join}limit=200${cursor === null ? "" : `&cursor=${encodeURIComponent(cursor)}`}`;
   const items: T[] = [];
   for (let cursor: string | null = null; ;) {
-    const url: string = `${path}${join}limit=200${cursor === null ? "" : `&cursor=${encodeURIComponent(cursor)}`}`;
-    const page = (await (await send(api, url, { signal })).json()) as Paged<T>;
+    const page = (await (
+      await send(api, pageUrl(cursor), { signal })
+    ).json()) as Paged<T>;
     items.push(...page.items);
     if (page.next_cursor === null) return items;
     cursor = page.next_cursor;
