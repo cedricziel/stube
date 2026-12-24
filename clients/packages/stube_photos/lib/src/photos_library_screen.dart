@@ -281,7 +281,7 @@ class _Selection {
         ({PhotosTimelineBucketItem item, PhotosLibraryAcceptedMonth month})
       >{};
 
-  /// Whether the album picker is open.
+  /// Whether the album picker is open. A refresh closes it.
   var choosing = false;
 
   /// Whether one photo more than [limit] was just tapped.
@@ -970,7 +970,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       _indexAccepted = false;
       _reauthenticationRequired = false;
       _status = null;
-      _selection = null;
+      _selection?.choosing = false;
       _cancelWait();
     });
   }
@@ -991,7 +991,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       _indexAccepted = false;
       _reauthenticationRequired = false;
       _status = null;
-      _selection = null;
+      _selection?.choosing = false;
       _handledIndexError = null;
       _handledMonthErrors.clear();
     });
@@ -1066,7 +1066,6 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       owner.acceptedMonths,
       ownerGeneration: _loadGeneration,
     );
-    _dropStaleSelection();
     if (_status != null || _reauthenticationRequired) {
       setState(() {});
       return;
@@ -1080,7 +1079,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       _thumbnailLoader.clear();
       setState(() {
         _indexAccepted = false;
-        _selection = null;
+        _selection?.choosing = false;
       });
       if (_parentRefreshRequest != widget.refreshRequest) {
         // Navigation already owns the return refresh; didUpdateWidget will
@@ -1114,6 +1113,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     if (_loader.isLoadingIndex) return;
     if (!_indexAccepted) _acceptIndex();
     _handleMonthErrors(owner);
+    _reconcileSelection();
     // A loader notification from an older body request cannot clear a newer
     // terminal or retryable status. Explicit refresh/retry clears status.
     if (mounted) setState(() {});
@@ -1261,7 +1261,12 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         _clearBeforeStatus(() {
           _status = status;
           _reauthenticationRequired = false;
-          _selection = null;
+          // It comes back with the list once a retry reads it.
+          if (status is PhotosLibraryRetryable) {
+            _selection?.choosing = false;
+          } else {
+            _selection = null;
+          }
           _forgetMonths();
         }, clearLibrary: clearsLibrary);
         if (status is PhotosLibraryRetryable) {
@@ -1364,26 +1369,57 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     };
   }
 
-  /// Ends a selection when a month it holds photos of was replaced, and drops
-  /// photos that left their month.
-  void _dropStaleSelection() {
+  /// Binds the selection to the month bodies accepted now, drops what they no
+  /// longer hold, and reads the selected months that are still to be read.
+  void _reconcileSelection() {
     final selection = _selection;
-    if (selection == null) return;
+    // Without an accepted index, an unlisted month says nothing.
+    if (selection == null || !_indexAccepted) return;
     final photos = selection.photos;
-    if (photos.values.any((p) => !_loader.isAcceptedMonth(p.month))) {
-      _selection = null;
-      _keepMonths();
-      return;
-    }
+    final loaded = _loader.loadedMonths;
+    final listed = _loader.monthKeys.toSet();
+    final unread = <String>{};
     final count = photos.length;
-    photos.removeWhere(
-      (_, p) => !_loader.containsAcceptedItem(p.month, p.item),
-    );
-    if (photos.length == count) return;
-    selection.choosing = false;
-    selection.overLimit = false;
+    for (final MapEntry(key: id, value: photo) in photos.entries.toList()) {
+      if (_loader.containsAcceptedItem(photo.month, photo.item)) continue;
+      final key = photo.month.key;
+      final month = _loader.captureAcceptedMonth(key);
+      // While the index is read, the loader still hands out the old body.
+      if (month != null && _loader.isAcceptedMonth(month)) {
+        final item = loaded[key]!
+            .where((i) => i.id == id && i.thumbV == photo.item.thumbV)
+            .firstOrNull;
+        if (item != null) {
+          photos[id] = (item: item, month: month);
+          continue;
+        }
+      } else if (listed.contains(key)) {
+        unread.add(key);
+        continue;
+      }
+      photos.remove(id);
+    }
+    if (photos.length != count) {
+      selection.choosing = false;
+      selection.overLimit = false;
+    }
     _keepMonths();
+    // A month out of view is read for the selection alone. A failed one waits
+    // for Retry.
+    for (final key in unread) {
+      if (!_loader.monthErrors.containsKey(key)) {
+        unawaited(_loader.loadMonth(key));
+      }
+    }
   }
+
+  /// Whether every selected photo is in a body accepted now.
+  bool _canAdd(_Selection selection) =>
+      _indexAccepted &&
+      selection.photos.isNotEmpty &&
+      selection.photos.values.every(
+        (p) => _loader.containsAcceptedItem(p.month, p.item),
+      );
 
   void _startSelection(String month) {
     if (_loader.captureAcceptedMonth(month) == null) return;
@@ -1661,13 +1697,16 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
                 : '$count selected',
           ),
         ),
-        if (!selection.choosing)
+        if (!selection.choosing) ...[
           TextButton(
-            onPressed: count == 0
+            onPressed: !_canAdd(selection)
                 ? null
-                : () => setState(() => selection.choosing = true),
+                // Asked again: the app may have moved on since this build.
+                : () => setState(() => selection.choosing = _canAdd(selection)),
             child: const Text('Add to album'),
           ),
+          ..._unreadSelection(selection),
+        ],
         // Announced on each attempt, which a live region would not do.
         if (selection.overLimit)
           Padding(
@@ -1678,6 +1717,41 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
           ),
       ],
     );
+  }
+
+  /// Why selected photos can't be added, with Retry.
+  List<Widget> _unreadSelection(_Selection selection) {
+    final errors = _indexAccepted
+        ? _loader.monthErrors
+        : const <String, Object>{};
+    final failed = <String>{
+      for (final photo in selection.photos.values)
+        if (errors.containsKey(photo.month.key) &&
+            !_loader.containsAcceptedItem(photo.month, photo.item))
+          photo.month.key,
+    };
+    if (failed.isEmpty) return const [];
+    final note = _noteFor(errors[failed.first]!);
+    if (note == null) return const [];
+    final owner = _loader;
+    return [
+      Semantics(
+        liveRegion: true,
+        child: Text(
+          'Couldn\u2019t load ${_monthLabel(context, failed.first)}. $note.',
+        ),
+      ),
+      TextButton(
+        onPressed: _retryIsBlocked
+            ? null
+            : () {
+                for (final key in failed) {
+                  _retryMonth(owner, key);
+                }
+              },
+        child: const Text('Retry'),
+      ),
+    ];
   }
 
   Widget _albumPicker(
