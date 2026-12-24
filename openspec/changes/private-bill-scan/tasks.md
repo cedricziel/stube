@@ -2,7 +2,7 @@
 
 ## 1. Review the camera scan
 
-- [ ] 1.1 Start with `test_correct_supplier_keeps_printed_phrase` and `test_cancel_or_empty_scan`. Recognize a bounded local image and review the transcript before upload.
+- [x] 1.1 Start with `test_correct_supplier_keeps_printed_phrase` and `test_cancel_or_empty_scan`. Recognize a bounded local image and review the transcript before upload.
 
 ## 2. File and find a bill in Home
 
