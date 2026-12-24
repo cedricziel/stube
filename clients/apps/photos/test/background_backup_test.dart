@@ -7,6 +7,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -18,19 +19,23 @@ import 'package:photos/backup/background_tasks.dart';
 import 'support/app_fixture.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late Phone phone;
   late List<String> asked;
 
-  HeadlessBackupParts parts({Future<AppStorage> Function()? open}) =>
-      HeadlessBackupParts(
-        openStorage: open ?? phone.open,
-        secrets: phone.secrets,
-        httpClient: MockClient((request) async {
-          asked.add(request.url.path);
-          return http.Response('{}', 404);
-        }),
-        debugServers: true,
-      );
+  HeadlessBackupParts parts({
+    Future<AppStorage> Function()? open,
+    BackgroundTasks? tasks,
+  }) => HeadlessBackupParts(
+    tasks: tasks,
+    openStorage: open ?? phone.open,
+    secrets: phone.secrets,
+    httpClient: MockClient((request) async {
+      asked.add(request.url.path);
+      return http.Response('{}', 404);
+    }),
+    debugServers: true,
+  );
 
   Future<bool> run({HeadlessBackupParts? with_}) => runScheduledBackup(
     BackgroundTaskKind.backup,
@@ -139,6 +144,92 @@ void main() {
       await phone.seed(signIn: false);
 
       expect(await run(), isTrue);
+    });
+  });
+  group('the next scheduled run', () {
+    const channel = MethodChannel(BackgroundTasks.channelName);
+    late List<String> asked;
+
+    setUp(() {
+      asked = [];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            asked.add(call.method);
+            return null;
+          });
+    });
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+
+    Future<bool> runOf(BackgroundTaskKind kind) => runScheduledBackup(
+      kind,
+      cancel: Completer<void>().future,
+      parts: parts(tasks: BackgroundTasks()),
+    );
+
+    test('a_backup_or_refresh_task_follows_the_choice_each_time', () async {
+      await phone.seed();
+
+      for (final kind in [
+        BackgroundTaskKind.backup,
+        BackgroundTaskKind.refresh,
+      ]) {
+        asked.clear();
+        await runOf(kind);
+        expect(asked, ['cancel'], reason: '${kind.name}: the choice is off');
+      }
+    });
+
+    test('without_a_platform_schedule_nothing_is_asked', () async {
+      await phone.seed();
+
+      await runScheduledBackup(
+        BackgroundTaskKind.backup,
+        cancel: Completer<void>().future,
+        parts: parts(),
+      );
+
+      expect(asked, isEmpty);
+    });
+
+    test('a_wake_of_an_upload_session_asks_for_nothing', () async {
+      await phone.seed();
+
+      await runOf(BackgroundTaskKind.uploadEvents);
+
+      expect(asked, isEmpty);
+    });
+
+    test('with_nobody_signed_in_the_requests_are_taken_back', () async {
+      await phone.seed(signIn: false);
+
+      expect(await runOf(BackgroundTaskKind.backup), isTrue);
+
+      expect(asked, ['cancel']);
+    });
+
+    test(
+      'an_account_that_cannot_be_read_now_keeps_the_schedule_as_it_is',
+      () async {
+        await phone.seed();
+        phone.secrets.failReads = true;
+
+        expect(await runOf(BackgroundTaskKind.backup), isFalse);
+
+        expect(asked, isEmpty);
+      },
+    );
+
+    test('a_system_that_refuses_does_not_fail_the_run', () async {
+      await phone.seed();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            throw PlatformException(code: 'no');
+          });
+
+      expect(await runOf(BackgroundTaskKind.backup), isTrue);
     });
   });
 }

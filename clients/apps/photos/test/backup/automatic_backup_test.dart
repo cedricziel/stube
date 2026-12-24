@@ -3,9 +3,11 @@
 
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photos/backup/account_scope.dart';
 import 'package:photos/backup/automatic_backup.dart';
+import 'package:photos/backup/background_tasks.dart';
 import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/backup/ledger_upload_state_store.dart';
 import 'package:photos/backup/native_uploads.dart';
@@ -16,6 +18,7 @@ const _scope = AccountScope(server: 'https://home.example.org', account: 'ada');
 final _key = nativeAccountKey(_scope);
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late Directory dir;
   late Directory chunks;
   late FakeNativeUploads uploads;
@@ -201,5 +204,144 @@ void main() {
         expect(await file.isOn(), isTrue);
       },
     );
+  });
+  group('the system schedule', () {
+    const channel = MethodChannel(BackgroundTasks.channelName);
+    late List<MethodCall> asked;
+    Object? failure;
+
+    setUp(() {
+      asked = [];
+      failure = null;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            asked.add(call);
+            if (failure != null) throw failure!;
+            return null;
+          });
+    });
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+
+    Future<bool> keep({Future<BackupPolicy?> Function()? saved}) =>
+        keepScheduled(
+          switchFile: file,
+          policy: saved ?? () async => policy,
+          tasks: BackgroundTasks(),
+        );
+
+    test('without_the_choice_the_requests_are_taken_back', () async {
+      expect(await keep(), isTrue);
+      expect(asked.map((c) => c.method), ['cancel']);
+    });
+
+    test('with_the_choice_on_the_next_runs_are_asked_for', () async {
+      await file.write(on: true);
+
+      expect(await keep(), isTrue);
+
+      expect(asked.map((c) => c.method), ['schedule']);
+      expect(asked.single.arguments, {
+        'requiresExternalPower': false,
+        'wifiOnly': true,
+      });
+    });
+
+    test('mobile_data_allowed_asks_for_any_network', () async {
+      await file.write(on: true);
+      policy = const BackupPolicy(cellular: CellularUse.photos);
+
+      await keep();
+
+      expect(asked.single.arguments, {
+        'requiresExternalPower': false,
+        'wifiOnly': false,
+      });
+    });
+
+    test('only_while_charging_asks_for_a_task_that_needs_power', () async {
+      await file.write(on: true);
+      policy = const BackupPolicy(onlyWhileCharging: true);
+
+      await keep();
+
+      expect(asked.single.arguments, {
+        'requiresExternalPower': true,
+        'wifiOnly': true,
+      });
+    });
+
+    test(
+      'a_choice_that_is_on_without_a_readable_setup_asks_for_nothing',
+      () async {
+        await file.write(on: true);
+
+        expect(await keep(saved: () async => null), isTrue);
+
+        expect(asked.map((c) => c.method), ['cancel']);
+      },
+    );
+
+    test('a_system_that_refuses_is_reported_not_thrown', () async {
+      await file.write(on: true);
+      failure = PlatformException(code: 'no');
+
+      expect(await keep(), isFalse);
+    });
+
+    test(
+      'turning_it_on_and_off_in_the_control_schedules_and_cancels',
+      () async {
+        final control = AutomaticBackupControl(
+          switchFile: file,
+          uploads: null,
+          accountKey: _key,
+          policy: () async => policy,
+          wanted: (_) async => true,
+          tasks: BackgroundTasks(),
+        );
+
+        await control.setAutomatic(on: true);
+        await control.setAutomatic(on: false);
+
+        expect(asked.map((c) => c.method), ['schedule', 'cancel']);
+      },
+    );
+
+    test('a_policy_that_cannot_be_read_does_not_keep_the_schedule', () async {
+      final control = AutomaticBackupControl(
+        switchFile: file,
+        uploads: null,
+        accountKey: _key,
+        policy: () async => throw StateError('unreadable'),
+        wanted: (_) async => true,
+        tasks: BackgroundTasks(),
+      );
+
+      await control.setAutomatic(on: true);
+
+      expect(asked.map((c) => c.method), ['cancel']);
+    });
+
+    test('a_schedule_that_fails_does_not_fail_the_setting', () async {
+      failure = PlatformException(code: 'no');
+      final done = await AutomaticBackupControl(
+        switchFile: file,
+        uploads: null,
+        accountKey: _key,
+        policy: () async => policy,
+        wanted: (_) async => true,
+        tasks: BackgroundTasks(),
+      ).setAutomatic(on: true);
+
+      expect(done.inEffect, isTrue);
+      expect(
+        await file.isOn(),
+        isTrue,
+        reason: 'the choice is saved either way',
+      );
+    });
   });
 }

@@ -199,9 +199,9 @@ void main() {
           for (final w in status.waiting) w.id.split('|').first: w.hold,
         };
         expect(holds['B'], PhotosBackupHold.retrying);
-        expect(holds['C'], PhotosBackupHold.queued);
+        expect(holds['C'], PhotosBackupHold.notStarted);
         expect(holds['D'], PhotosBackupHold.tooLarge);
-        expect(holds['E'], PhotosBackupHold.queued);
+        expect(holds['E'], PhotosBackupHold.notStarted);
         expect(status.serverProcessing, 0);
       },
     );
@@ -213,7 +213,7 @@ void main() {
       final status = await read();
 
       expect(status.waitingCount, 1);
-      expect(status.waiting.single.hold, PhotosBackupHold.queued);
+      expect(status.waiting.single.hold, PhotosBackupHold.notStarted);
     });
 
     test('a code the screen has no words for gets a plain sentence', () async {
@@ -775,7 +775,7 @@ void main() {
         expect(a.hold, PhotosBackupHold.stillWaiting);
         expect(a.retryAt, isNull);
         expect(a.hold.itemLabel, 'Still waiting. “Back up now” continues.');
-        expect(b.hold, PhotosBackupHold.queued);
+        expect(b.hold, PhotosBackupHold.notStarted);
         expect(b.retryAt, isNull);
         expect(before.isClean, isFalse);
       },
@@ -794,7 +794,7 @@ void main() {
 
         for (final now in [until, until.add(const Duration(minutes: 1))]) {
           final item = (await readAt(now)).waiting.single;
-          expect(item.hold, PhotosBackupHold.queued, reason: '$now');
+          expect(item.hold, PhotosBackupHold.notStarted, reason: '$now');
           expect(item.retryAt, isNull);
         }
       },
@@ -817,7 +817,7 @@ void main() {
 
       expect(holdOf('A'), PhotosBackupHold.waitingForLocation);
       expect(holdOf('B'), PhotosBackupHold.unreadableOriginal);
-      expect(holdOf('C'), PhotosBackupHold.queued);
+      expect(holdOf('C'), PhotosBackupHold.notStarted);
     });
 
     test('Retry failed leaves the pause and every wait as they are', () async {
@@ -1123,7 +1123,7 @@ void main() {
 
       expect(find.text('2 items not backed up'), findsOneWidget);
       expect(find.text('Had a problem, will be tried again'), findsOneWidget);
-      expect(find.text('Waiting for its turn'), findsOneWidget);
+      expect(find.text('Press “Back up now” to carry on'), findsOneWidget);
       expect(find.textContaining('Processing on the server'), findsNothing);
     });
   });
