@@ -26,7 +26,7 @@
 
 ## 4. Submit from a browser
 
-- [ ] 4.1 Start with `guest form never fetches children`. Serve the public form, handle closed links and show acknowledgement.
+- [x] 4.1 Start with `guest form never fetches children`. Serve the public form, handle closed links and show acknowledgement.
 
 ## 5. Request and stop collection in Files
 
