@@ -73,6 +73,14 @@ void main() {
     await restart.resume();
     expect(File('${restart.local.path}/Trip.txt').readAsStringSync(), 'train');
   });
+  test('installed_before_crash_reuses_verified_bytes', () async {
+    interrupted = true;
+    await expectLater(pair.start(folder), throwsStateError);
+    interrupted = false;
+    File('${pair.local.path}/Trip.txt').writeAsStringSync('train');
+    await Pair(home, client, owner).resume();
+    expect(transfers, 1);
+  });
   test('hidden_folder_creates_no_pairing', () async {
     denied = true;
     await expectLater(pair.start(folder), throwsA(isA<StubeProblem>()));

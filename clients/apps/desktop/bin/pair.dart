@@ -11,29 +11,6 @@ bool safeName(String name) =>
     !RegExp(r'[/\\\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069\ufffd]')
         .hasMatch(name);
 
-/// A hard link publishes a complete file and fails if anything occupies its name.
-void install(Directory directory, String name, List<int> bytes) {
-  _directory(directory);
-  if (!safeName(name)) throw StateError('Invalid name');
-  final work = directory.parent.createTempSync('.incoming-');
-  try {
-    final temp = File('${work.path}/verified')
-      ..writeAsBytesSync(bytes, flush: true);
-    _directory(directory);
-    if (Process.runSync('/usr/bin/ln', [
-          '-T',
-          '--',
-          temp.path,
-          '${directory.path}/$name',
-        ]).exitCode !=
-        0) {
-      throw StateError('Cannot safely install');
-    }
-  } finally {
-    work.deleteSync(recursive: true);
-  }
-}
-
 typedef _Json = Map<String, dynamic>;
 
 /// One account-bound pairing, loaded only after acquiring the process lock.
@@ -137,8 +114,13 @@ final class Pair {
       if (entry == null || entry['id'] != node.id || entry['hash'] != null) {
         continue;
       }
-      final bytes = await _download(node);
-      install(local, node.name, bytes);
+      final current = _read(local, node.name);
+      if (current == null) {
+        install(local, node.name, await _download(node));
+      } else if (digest(current) != node.blake3) {
+        stdout.writeln('Local draft kept. Review ${jsonEncode(node.name)}');
+        continue;
+      }
       entry['hash'] = node.blake3;
       _save();
       stdout.writeln('Verified ${jsonEncode(node.name)}');
