@@ -138,4 +138,12 @@ impl Book {
             .await
             .map_err(database_error)
     }
+
+    pub(crate) async fn listing(&mut self) -> Result<Vec<(String, Uuid)>, Problem> {
+        sqlx::query_as("SELECT href,etag FROM cards WHERE household_id=$1 ORDER BY href LIMIT 2001")
+            .bind(self.0.household().uuid())
+            .fetch_all(self.0.conn())
+            .await
+            .map_err(database_error)
+    }
 }

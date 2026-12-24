@@ -15,6 +15,7 @@ kind = "module"
 workspace = true
 
 [dependencies]
+stube-dav.workspace = true
 axum = { workspace = true, default-features = false }
 http.workspace = true
 stube-sdk.workspace = true

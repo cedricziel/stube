@@ -5312,6 +5312,7 @@ dependencies = [
  "http",
  "sqlx",
  "stube-authz",
+ "stube-dav",
  "stube-db",
  "stube-identity",
  "stube-sdk",

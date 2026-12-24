@@ -332,3 +332,68 @@ async fn denied_card_transfer() {
         assert_eq!(send(&guest, method, SHOP, None, CARD).await.status(), 403);
     }
 }
+
+async fn discover(phone: &Router, path: &str) -> String {
+    let request = Request::builder()
+        .method("PROPFIND")
+        .uri(path)
+        .header("depth", "1")
+        .body(Body::empty())
+        .unwrap();
+    let response = phone.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), 207);
+    String::from_utf8(
+        to_bytes(response.into_body(), 65536)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn discover_household_book() {
+    let (db, ctx) = setup().await;
+    let h = Households::new(db.db().clone())
+        .create("Home")
+        .await
+        .unwrap()
+        .id;
+    let a = app(&ctx, user(h, Role::Member));
+    let b = app(&ctx, user(h, Role::Member));
+    assert_eq!(
+        send(&a, "PUT", SHOP, Some((IF_NONE_MATCH, "*")), CARD)
+            .await
+            .status(),
+        201
+    );
+    let home = discover(&b, "/dav/contacts/").await;
+    assert!(home.contains("current-user-principal"));
+    assert!(home.contains("/dav/contacts/household/"));
+    assert!(home.contains("addressbook"));
+    let principal = discover(&b, "/dav/contacts/me/").await;
+    assert!(principal.contains("addressbook-home-set"));
+    let listing = discover(&b, "/dav/contacts/household/").await;
+    assert!(listing.contains(SHOP));
+    assert!(listing.contains("getetag"));
+    assert!(!listing.contains("15550100"));
+}
+
+#[tokio::test]
+async fn guest_cannot_discover() {
+    let (db, ctx) = setup().await;
+    let h = Households::new(db.db().clone())
+        .create("Home")
+        .await
+        .unwrap()
+        .id;
+    let guest = app(&ctx, user(h, Role::Guest));
+    for method in ["PROPFIND", "OPTIONS"] {
+        assert_eq!(
+            send(&guest, method, "/dav/contacts/", None, "")
+                .await
+                .status(),
+            403
+        );
+    }
+}
