@@ -16,6 +16,6 @@
 
 ## 3. Finish after a disruption
 
-- [ ] 3.1 Start with `resume_after_disconnect_or_full_quota` and `lost_create_reply_reuses_key`. Keep progress locally and resume without duplicates, including a restart halfway through a file.
-- [ ] 3.2 Start with `revoked_access_stops_resume` and `switching_households_hides_receipt`. Recheck both accounts, guard saved progress and offer a way to forget it. Document a trial and its limits using synthetic files.
+- [x] 3.1 Start with `resume_after_disconnect_or_full_quota` and `lost_create_reply_reuses_key`. Keep progress locally and resume without duplicates, including a restart halfway through a file.
+- [x] 3.2 Start with `revoked_access_stops_resume` and `switching_households_hides_receipt`. Recheck both accounts, guard saved progress and offer a way to forget it. Document a trial and its limits using synthetic files.
 - [ ] 3.3 Run focused client and Files checks, the `verify` skill and all applicable required CI checks on the PR.
