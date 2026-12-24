@@ -105,6 +105,94 @@ mod tests {
         assert_eq!(tuples_naming(&mut tx, &x).await, 1);
     }
 
+    async fn add_membership(fx: &Fixture, h: HouseholdId, p: &Principal) {
+        let mut tx = fx.db().instance_tx().await.unwrap();
+        sqlx::query(
+            "INSERT INTO core.memberships (household_id, account_id, role, created_at) \
+             VALUES ($1, $2, 'member', now())",
+        )
+        .bind(h)
+        .bind(p.account_id().unwrap().uuid())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn rejoined_member_regains_what_they_owned() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let x = fx.member(h, "member").await;
+        let (owned, deleted, given_away) = (folder(), folder(), folder());
+        let mut tx = fx.tx(h).await;
+        let keys = [&owned, &deleted, &given_away]
+            .map(|f| TupleKey::new(f.clone(), "owner", account_of(&x)));
+        add(&mut tx, h, keys.to_vec()).await;
+        tx.commit().await.unwrap();
+        remove_member(&fx, h, &x).await;
+
+        // While they are away one object is deleted and one ownership withdrawn.
+        let mut tx = fx.tx(h).await;
+        crate::write::remove_object(&mut tx, &test_schema(), &user(h, "admin"), &deleted)
+            .await
+            .unwrap();
+        crate::write::write(&mut tx, &test_schema(), &user(h, "admin"), &[], &keys[2..])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        add_membership(&fx, h, &x).await;
+
+        let engine = Engine::new(Arc::new(test_schema()));
+        let mut tx = fx.tx(h).await;
+        assert!(engine.check(&mut tx, &x, "edit", &owned).await.unwrap());
+        assert!(!engine.check(&mut tx, &x, "view", &deleted).await.unwrap());
+        assert!(
+            !engine
+                .check(&mut tx, &x, "view", &given_away)
+                .await
+                .unwrap()
+        );
+        assert_eq!(tuples_naming(&mut tx, &x).await, 1);
+    }
+
+    #[tokio::test]
+    async fn deleted_account_keeps_nothing_aside() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let (left, stays) = (fx.member(h, "member").await, fx.member(h, "member").await);
+        let mut tx = fx.tx(h).await;
+        add(
+            &mut tx,
+            h,
+            vec![
+                TupleKey::new(folder(), "owner", account_of(&left)),
+                TupleKey::new(folder(), "owner", account_of(&stays)),
+            ],
+        )
+        .await;
+        tx.commit().await.unwrap();
+        remove_member(&fx, h, &left).await;
+
+        // One account is deleted after it left, the other as a member.
+        let mut tx = fx.db().instance_tx().await.unwrap();
+        for account in [&left, &stays] {
+            sqlx::query("DELETE FROM core.accounts WHERE id = $1")
+                .bind(account.account_id().unwrap().uuid())
+                .execute(tx.conn())
+                .await
+                .unwrap();
+        }
+        tx.commit().await.unwrap();
+
+        let mut tx = fx.tx(h).await;
+        let held: i64 = sqlx::query_scalar("SELECT count(*) FROM core.authz_held_tuples")
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+        assert_eq!(held, 0);
+    }
+
     #[tokio::test]
     async fn rejoined_member_does_not_regain_shares() {
         let fx = Fixture::new().await;

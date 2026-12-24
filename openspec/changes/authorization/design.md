@@ -166,6 +166,10 @@ CREATE TRIGGER authz_memberships_rev AFTER INSERT OR UPDATE OR DELETE ON core.me
   FOR EACH STATEMENT ...;  -- revision, membership_revision = nextval; acl_epoch += 1
 CREATE TRIGGER authz_memberships_purge AFTER DELETE ON core.memberships FOR EACH ROW ...;
   -- deletes tuples with subject OLD.account_id in OLD.household_id, revokes links it created, audits each (actor_type 'system')
+  -- amendment (issue #1447): its `owner` tuples move to core.authz_held_tuples, and an AFTER INSERT on
+  -- core.memberships writes them back. remove_object, a tuple removal, the module purge and the account or
+  -- household delete drop them there, so nothing withdrawn returns. A generic relation list is not needed:
+  -- `owner` is what every module writes for the creator, and every other relation is a grant.
 
 CREATE TABLE core.groups (
   id uuid PRIMARY KEY, household_id uuid NOT NULL REFERENCES core.households(id),
