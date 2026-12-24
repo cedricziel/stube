@@ -229,9 +229,20 @@ class _AlbumShareViewState extends State<AlbumShareView> {
     _run(
       () => _repository.end(share.id),
       failure: 'Could not remove access.',
-      done: 'The album is no longer shared with $name.',
+      done: _stillCovered(share.subject)
+          ? '$name can still see this album through “$_everyone”.'
+          : 'The album is no longer shared with $name.',
     ),
   );
+
+  /// Whether the household's share reaches [subject], a person who is not a guest.
+  bool _stillCovered(String subject) =>
+      !_isHousehold(subject) &&
+      (_sharing?.shares.any((share) => _isHousehold(share.subject)) ?? false) &&
+      (_sharing?.members.any(
+            (member) => member.id == subject && member.role != 'guest',
+          ) ??
+          false);
 
   Future<AlbumRole?> _chooseRole(String name, AlbumRole current) =>
       showStubeChoiceSheet<AlbumRole, AlbumRole>(
