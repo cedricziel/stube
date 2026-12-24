@@ -218,6 +218,7 @@ void main() {
     await openSharing(tester);
     expect(find.text('Only you'), findsOneWidget);
     expect(find.text('Alex'), findsNothing);
+    expect(find.textContaining('not shown to others'), findsNothing);
     expect(find.text('Gil'), findsNothing);
 
     await tap(tester, action('Share', 'Bea'));
@@ -227,6 +228,10 @@ void main() {
       'role': 'viewer',
     });
     expect(find.text('Bea can see this album now.'), findsOneWidget);
+    expect(
+      find.textContaining('1 photo is not shown to others'),
+      findsOneWidget,
+    );
     expect(find.text('Only you'), findsNothing);
 
     await tap(tester, action('Remove', 'Bea'));
