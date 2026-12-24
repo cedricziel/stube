@@ -1742,6 +1742,7 @@ async fn files_listing() -> (
     registry.provide(stube_sdk::Capability::Jobs);
     registry.provide(stube_sdk::Capability::Events);
     registry.provide(stube_sdk::Capability::Search);
+    registry.provide(stube_sdk::Capability::Mcp);
     registry
         .register_core(Box::new(Core(handle.clone(), jobs_handle)))
         .unwrap();
@@ -1752,6 +1753,9 @@ async fn files_listing() -> (
     stube_gateway::register_validators(&mut validators);
     stube_authz::AuthzTypeValidator::register(&mut validators).unwrap();
     stube_web::WebBundleValidator::register(&mut validators).unwrap();
+    validators
+        .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
+        .unwrap();
     let collected = collect(&order, &validators).unwrap();
 
     let store = Arc::new(stube_db::household_modules::HouseholdModulesStore::new(

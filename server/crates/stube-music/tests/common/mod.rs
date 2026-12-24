@@ -432,6 +432,9 @@ fn world_with_file_module(
     stube_authz::validator::AuthzTypeValidator::register(&mut validators).unwrap();
     if production_files {
         stube_web::WebBundleValidator::register(&mut validators).unwrap();
+        validators
+            .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
+            .unwrap();
     }
     let collected = stube_sdk::contributions::collect(&order, &validators).unwrap();
     let household_modules = Arc::new(HouseholdModulesStore::new(
@@ -584,6 +587,7 @@ fn register_production_files_content(
     .service::<dyn Jobs>(Capability::Jobs, Arc::new(RecordedJobs::default()))
     .service::<dyn Events>(Capability::Events, Arc::new(RecordedEvents::default()))
     .service::<dyn stube_sdk::Blobs>(Capability::Blobs, blobs)
+    .service::<()>(Capability::Mcp, Arc::new(()))
     .service::<dyn stube_sdk::search::Search>(
         Capability::Search,
         Arc::new(RecordedSearch::default()),
