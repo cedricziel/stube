@@ -308,8 +308,8 @@ void main() {
     await tap(tester, find.text('Retry'));
     expect(find.text('Only you'), findsOneWidget);
 
-    await tap(tester, find.text('Back to album'));
-    expect(find.text('Back to Albums'), findsOneWidget);
+    await tap(tester, find.byTooltip('Back to album'));
+    expect(find.byTooltip('Back to Albums'), findsOneWidget);
     expect(find.text('Only you'), findsNothing);
   });
 }

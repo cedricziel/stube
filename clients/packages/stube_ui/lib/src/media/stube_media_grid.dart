@@ -1,3 +1,6 @@
+import 'dart:math' as math;
+
+import 'package:flutter/rendering.dart' show RenderSliverGrid;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 
@@ -75,6 +78,42 @@ class StubeMediaSection {
   final List<StubeMediaItem> items;
 }
 
+/// Scrolls a [StubeMediaGrid] to one of its items, also one whose tile is not built yet.
+class StubeMediaGridScroller {
+  final _keys = <int, GlobalKey>{};
+  List<StubeMediaSection> _sections = const [];
+
+  GlobalKey _keyOf(int section) => _keys.putIfAbsent(section, GlobalKey.new);
+
+  /// Moves the grid just far enough to show the whole tile of the item [id]; an item in full view
+  /// moves nothing. Call it after the grid was laid out. Returns false for an item it does not
+  /// hold. A pinned section title can cover the top of the tile.
+  bool reveal(String id) {
+    for (final (index, section) in _sections.indexed) {
+      final place = section.items.indexWhere((item) => item.id == id);
+      if (place < 0) continue;
+      final context = _keys[index]?.currentContext;
+      final grid = context?.findRenderObject();
+      if (context == null || grid is! RenderSliverGrid) return false;
+      final tile = grid.gridDelegate
+          .getLayout(grid.constraints)
+          .getGeometryForChildIndex(place);
+      final top = grid.constraints.precedingScrollExtent + tile.scrollOffset;
+      final position = Scrollable.of(context).position;
+      final target = math.min(
+        top,
+        math.max(
+          position.pixels,
+          top + tile.mainAxisExtent - position.viewportDimension,
+        ),
+      );
+      if (target != position.pixels) position.jumpTo(target);
+      return true;
+    }
+    return false;
+  }
+}
+
 /// A timeline of pictures: sticky month headers, a grid that pinches between 3, 5 and 7 columns,
 /// selection mode and a video badge (mobile-apps design D6).
 class StubeMediaGrid extends StatelessWidget {
@@ -90,6 +129,10 @@ class StubeMediaGrid extends StatelessWidget {
     this.onItemShown,
     this.onRetry,
     this.focusableTiles = false,
+    this.scroller,
+    this.margin,
+    this.header,
+    this.footer,
     super.key,
   });
 
@@ -128,23 +171,38 @@ class StubeMediaGrid extends StatelessWidget {
   /// it has and is a button only where it already was one; Enter and Space do what a tap does.
   final bool focusableTiles;
 
+  /// Lets the caller scroll to an item, such as the one last looked at.
+  final StubeMediaGridScroller? scroller;
+
+  /// The space at both sides of the pictures; the gap between two of them when left out.
+  final double? margin;
+
+  /// What scrolls with the pictures, above them.
+  final Widget? header;
+
+  /// What scrolls with the pictures, below them.
+  final Widget? footer;
+
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>();
     final gap = tokens?.space1 ?? 0;
+    scroller?._sections = sections;
     return StubeMediaGridDensity(
       initialColumns: columns,
       builder: (columns) => CustomScrollView(
         slivers: <Widget>[
-          for (final section in sections) ...<Widget>[
+          if (header case final header?) SliverToBoxAdapter(child: header),
+          for (final (index, section) in sections.indexed) ...<Widget>[
             if (section.title.isNotEmpty)
               SliverPersistentHeader(
                 pinned: true,
                 delegate: _SectionHeader(title: section.title),
               ),
             SliverPadding(
-              padding: EdgeInsets.symmetric(horizontal: gap),
+              padding: EdgeInsets.symmetric(horizontal: margin ?? gap),
               sliver: SliverGrid(
+                key: scroller?._keyOf(index),
                 gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                   crossAxisCount: columns,
                   mainAxisSpacing: gap,
@@ -182,6 +240,7 @@ class StubeMediaGrid extends StatelessWidget {
               ),
             ),
           ],
+          if (footer case final footer?) SliverToBoxAdapter(child: footer),
         ],
       ),
     );
@@ -197,7 +256,16 @@ class StubeMediaGridDensity extends StatefulWidget {
     super.key,
   });
 
-  /// Three, five or seven columns, or two on a narrow Library pane.
+  /// The column count that keeps pictures a comfortable size in a pane [width] wide.
+  // The compact grid's 360 dp budget holds three columns.
+  static int columnsFor(double width) => switch (width / 120) {
+    < 3 => 2,
+    < 5 => 3,
+    < 7 => 5,
+    _ => 7,
+  };
+
+  /// Three, five or seven columns, or two on a narrow pane.
   final int initialColumns;
 
   /// Builds the scrollable grid at the current column count.

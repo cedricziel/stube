@@ -255,10 +255,10 @@ void main() {
 
       server.pages['owned']!.single.add('Phone album');
       await resume(tester);
-      expect(find.text('Back to Albums'), findsOneWidget);
+      expect(find.byTooltip('Back to Albums'), findsOneWidget);
       expect(server.asked, ['owned']);
 
-      await tester.tap(find.text('Back to Albums'));
+      await tester.tap(find.byTooltip('Back to Albums'));
       await tester.pump();
       expect(find.text('Family'), findsOneWidget);
       await settleOrFail(

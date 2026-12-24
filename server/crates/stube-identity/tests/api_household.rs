@@ -723,3 +723,88 @@ async fn former_member_keeps_recovery_audit() {
     assert_eq!(items.len(), 1, "{}", listed.text);
     assert_eq!(items[0]["account"]["display_name"], "mia");
 }
+
+/// The `id`s and `display_name`s a list of former members holds.
+fn names(body: &serde_json::Value) -> Vec<&str> {
+    body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["display_name"].as_str().unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn owner_lists_those_who_left_or_were_removed() {
+    let f = Fixture::new().await;
+    let home = Home::new(&f).await;
+    let api = f.api().await;
+    let accounts = stube_identity::accounts::Accounts::new(f.db().clone());
+    accounts
+        .remove_member(home.id, home.member, home.member)
+        .await
+        .unwrap();
+    accounts
+        .remove_member(home.id, home.owner, home.guest)
+        .await
+        .unwrap();
+    // One who came back is a member again, one who declined never was one, and one who
+    // deleted the account is gone.
+    let back = f.account("bea").await;
+    let declined = f.account("dan").await;
+    let deleted = f.account("eve").await;
+    for account in [back, deleted] {
+        f.member(home.id, account, "member").await;
+        accounts
+            .remove_member(home.id, account, account)
+            .await
+            .unwrap();
+    }
+    f.member(home.id, back, "member").await;
+    accounts.delete(deleted).await.unwrap();
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.join_blocks (household_id, account_id, reason) \
+         VALUES ($1, $2, 'declined')",
+    )
+    .bind(home.id)
+    .bind(declined)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let owner = home.as_(&f, home.owner, Role::Owner);
+
+    let listed = api.get(&owner, "/household/former-members").await;
+
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.text);
+    assert_eq!(names(&listed.body), ["gus", "mia"]);
+    assert_eq!(listed.body["items"][1]["id"], home.member.to_string());
+    let mut keys: Vec<&String> = listed.body["items"][0]
+        .as_object()
+        .unwrap()
+        .keys()
+        .collect();
+    keys.sort();
+    assert_eq!(keys, ["display_name", "id"]);
+    assert!(listed.body["next_cursor"].is_null());
+}
+
+#[tokio::test]
+async fn only_an_owner_lists_former_members() {
+    let f = Fixture::new().await;
+    let home = Home::new(&f).await;
+    let api = f.api().await;
+    for (account, role) in [
+        (home.admin, Role::Admin),
+        (home.member, Role::Member),
+        (home.guest, Role::Guest),
+    ] {
+        let caller = home.as_(&f, account, role);
+
+        let refused = api.get(&caller, "/household/former-members").await;
+
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{role:?}");
+        assert_eq!(refused.problem(), "urn:stube:problem:forbidden");
+    }
+}

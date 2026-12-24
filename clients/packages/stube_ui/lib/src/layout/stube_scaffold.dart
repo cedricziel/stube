@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../stube_icon.dart';
 import '../theme/tokens.dart';
+import 'stube_page_bar.dart';
 
 /// One place the app goes: its label, its icon from the shared set and the page it shows.
 @immutable
@@ -59,6 +60,7 @@ class StubeScaffold extends StatefulWidget {
     this.current = 0,
     this.actions = const <Widget>[],
     this.aboveNavigation,
+    this.showBar = true,
     super.key,
   });
 
@@ -78,6 +80,10 @@ class StubeScaffold extends StatefulWidget {
   /// the foot of the window beside the rail on a wide screen, such as a [StubeProgressTray]. It
   /// stays across destinations, scrolls within a third of the body and takes no space when empty.
   final Widget? aboveNavigation;
+
+  /// Whether the top bar is shown. A page that draws its own [StubePageBar] turns it off; the
+  /// page then reaches the top of the window and keeps clear of the status bar itself.
+  final bool showBar;
 
   /// How many destinations the bottom bar shows before "More".
   static const barSlots = 4;
@@ -103,6 +109,9 @@ class _StubeScaffoldState extends State<StubeScaffold> {
 
   /// The slot of the bar or rail item that last had focus, kept while focus is lost.
   int? _focusedSlot;
+
+  /// The destinations whose page is scrolled away from its top.
+  final _scrolled = <int>{};
 
   bool get _more => widget.destinations.length > StubeScaffold.barSlots;
 
@@ -195,6 +204,34 @@ class _StubeScaffoldState extends State<StubeScaffold> {
     });
   }
 
+  /// Notes whether the page on screen is at its top. A page behind another, or one under its own
+  /// bar, says nothing about this bar. A page that opens again reports where it starts.
+  bool _trackScroll(Notification notification) {
+    final update = switch (notification) {
+      ScrollUpdateNotification() => notification,
+      ScrollMetricsNotification() => notification.asScrollUpdate(),
+      _ => null,
+    };
+    if (update == null ||
+        !mounted ||
+        !widget.showBar ||
+        update.depth != 0 ||
+        update.metrics.axisDirection != AxisDirection.down) {
+      return false;
+    }
+    final page = update.context;
+    if (page == null || !TickerMode.valuesOf(page).enabled) return false;
+    final scrolled = update.metrics.extentBefore > 0;
+    if (scrolled != _scrolled.contains(widget.current)) {
+      setState(
+        () => scrolled
+            ? _scrolled.add(widget.current)
+            : _scrolled.remove(widget.current),
+      );
+    }
+    return false;
+  }
+
   /// The selected page alone, or, when a destination asks to [StubeDestination.keepAlive], the
   /// selected page above the kept pages, each in its own keyed slot so none loses its state.
   Widget _pages(
@@ -241,12 +278,22 @@ class _StubeScaffoldState extends State<StubeScaffold> {
     final selectedIndex = destinations.isEmpty
         ? 0
         : widget.current.clamp(0, destinations.length - 1);
-    final page = _pages(destinations, selected, selectedIndex);
+    final page = NotificationListener<Notification>(
+      onNotification: _trackScroll,
+      child: _pages(destinations, selected, selectedIndex),
+    );
     final title = selected?.title;
     final bar = AppBar(
       title: title == null
           ? null
-          : _BarTitle(title: title, subtitle: selected?.subtitle),
+          : switch (selected?.subtitle) {
+              null => StubeBarTitle(title: title),
+              final subtitle => ValueListenableBuilder(
+                valueListenable: subtitle,
+                builder: (context, value, _) =>
+                    StubeBarTitle(title: title, subtitle: value),
+              ),
+            },
       titleSpacing: title == null ? null : tokens?.space5,
       actions: widget.actions,
     );
@@ -254,7 +301,20 @@ class _StubeScaffoldState extends State<StubeScaffold> {
     // One tree for both layouts: only the rail and the bar come and go, so the page is never
     // remounted when the window changes width.
     return Scaffold(
-      appBar: bar,
+      appBar: widget.showBar
+          ? PreferredSize(
+              preferredSize: bar.preferredSize,
+              // The bar alone would keep the tint of whichever page scrolled last.
+              child: FlexibleSpaceBarSettings(
+                toolbarOpacity: 1,
+                minExtent: bar.preferredSize.height,
+                maxExtent: bar.preferredSize.height,
+                currentExtent: bar.preferredSize.height,
+                isScrolledUnder: _scrolled.contains(widget.current),
+                child: bar,
+              ),
+            )
+          : null,
       body: LayoutBuilder(
         builder: (context, bounds) => Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -382,38 +442,6 @@ class _Slot extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => child;
-}
-
-/// A page title with the [subtitle] under it while there is one, in the bar's fixed height.
-class _BarTitle extends StatelessWidget {
-  const _BarTitle({required this.title, required this.subtitle});
-
-  final String title;
-  final ValueListenable<String?>? subtitle;
-
-  @override
-  Widget build(BuildContext context) {
-    final subtitle = this.subtitle;
-    if (subtitle == null) return Text(title);
-    final text = Theme.of(context).textTheme;
-    return ValueListenableBuilder(
-      valueListenable: subtitle,
-      builder: (context, value, _) => value == null
-          ? Text(title)
-          : FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: AlignmentDirectional.centerStart,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Text(title, style: text.titleMedium),
-                  Text(value, style: text.bodySmall),
-                ],
-              ),
-            ),
-    );
-  }
 }
 
 /// The sheet a phone uses instead of a dialog or a menu: a title and a column of content.

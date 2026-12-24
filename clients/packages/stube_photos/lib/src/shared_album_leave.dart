@@ -1,14 +1,16 @@
+import 'dart:async';
+
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
-/// Lets a person end their access to an album someone else shared with them.
+/// Asks a person whether to end their access to an album someone else shared with them.
 ///
 /// Only a share that names the person can be ended by them, so the album's shares are read
 /// before anything is asked, and an album for the whole household says why it stays.
 class SharedAlbumLeave extends StatefulWidget {
-  /// Creates the action for [album].
+  /// Creates the question for [album].
   const SharedAlbumLeave({
     required this.album,
     required this.session,
@@ -17,6 +19,8 @@ class SharedAlbumLeave extends StatefulWidget {
     required this.onAuthenticationFailure,
     required this.onRetryAfter,
     required this.onLeft,
+    required this.onCancel,
+    required this.onLeaving,
     this.enabled = true,
     super.key,
   });
@@ -42,6 +46,12 @@ class SharedAlbumLeave extends StatefulWidget {
   /// Called once no share names the account any more.
   final VoidCallback onLeft;
 
+  /// Called when the person keeps the album.
+  final VoidCallback onCancel;
+
+  /// Called when ending the shares starts and when it is over; the question must stay meanwhile.
+  final ValueChanged<bool> onLeaving;
+
   /// Whether requests may be sent now.
   final bool enabled;
 
@@ -50,9 +60,9 @@ class SharedAlbumLeave extends StatefulWidget {
 }
 
 class _SharedAlbumLeaveState extends State<SharedAlbumLeave> {
-  final _leave = FocusNode();
   SharedWithMe? _asked;
   String? _notice;
+  bool _failed = false;
   bool _busy = false;
 
   bool get _current => mounted && widget.isSessionActive(widget.session);
@@ -65,9 +75,9 @@ class _SharedAlbumLeaveState extends State<SharedAlbumLeave> {
   );
 
   @override
-  void dispose() {
-    _leave.dispose();
-    super.dispose();
+  void initState() {
+    super.initState();
+    unawaited(_ask());
   }
 
   Future<void> _run(Future<void> Function() action) async {
@@ -75,6 +85,7 @@ class _SharedAlbumLeaveState extends State<SharedAlbumLeave> {
     setState(() {
       _busy = true;
       _notice = null;
+      _failed = false;
     });
     try {
       await action();
@@ -84,6 +95,7 @@ class _SharedAlbumLeaveState extends State<SharedAlbumLeave> {
       if (problem?.retryAfter case final delay? when delay > Duration.zero) {
         widget.onRetryAfter(delay);
       }
+      _failed = true;
       _notice = problem?.title ?? 'Could not leave the album. Try again.';
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -106,21 +118,16 @@ class _SharedAlbumLeaveState extends State<SharedAlbumLeave> {
 
   Future<void> _confirm(SharedWithMe asked) => _run(() async {
     final sharing = _sharing;
-    for (final share in asked.own) {
-      await sharing.end(share);
+    widget.onLeaving(true);
+    try {
+      for (final share in asked.own) {
+        await sharing.end(share);
+      }
+    } finally {
+      if (mounted) widget.onLeaving(false);
     }
     if (_current) widget.onLeft();
   });
-
-  void _cancel() {
-    setState(() {
-      _asked = null;
-      _notice = null;
-    });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _leave.requestFocus();
-    });
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -142,24 +149,24 @@ class _SharedAlbumLeaveState extends State<SharedAlbumLeave> {
                 ? 'Checking how it is shared'
                 : 'Leaving the album',
           )
-        else if (asked == null)
-          TextButton(
-            focusNode: _leave,
-            onPressed: ready ? _ask : null,
-            child: const Text('Leave album'),
-          )
         else
           Wrap(
             children: [
               TextButton(
                 autofocus: true,
-                onPressed: _cancel,
-                child: const Text('Cancel'),
+                onPressed: widget.onCancel,
+                child: Text(asked == null && !_failed ? 'OK' : 'Cancel'),
               ),
-              TextButton(
-                onPressed: ready ? () => _confirm(asked) : null,
-                child: const Text('Leave'),
-              ),
+              if (asked != null)
+                TextButton(
+                  onPressed: ready ? () => _confirm(asked) : null,
+                  child: const Text('Leave'),
+                )
+              else if (_failed)
+                TextButton(
+                  onPressed: ready ? _ask : null,
+                  child: const Text('Try again'),
+                ),
             ],
           ),
       ],

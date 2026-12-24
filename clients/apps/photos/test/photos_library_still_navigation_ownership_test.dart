@@ -169,7 +169,7 @@ class _Host {
   }
 }
 
-Finder get _viewer => find.text('Still preview');
+Finder get _viewer => find.byType(PhotosLibraryStillPreview);
 Finder get _image => find.byType(Image);
 
 void main() {

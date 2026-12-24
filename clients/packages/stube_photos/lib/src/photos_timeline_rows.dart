@@ -130,7 +130,8 @@ class PhotosTimelineRows {
           final last = first + count == sizes[d];
           if (days != null) {
             for (var i = first; i < first + count; i++) {
-              _rowOf[days[d][i]] = rows.length;
+              _rowOf[(months[m].key, days[d][i])] = rows.length;
+              _anyRowOf.putIfAbsent(days[d][i], () => rows.length);
             }
           }
           add(
@@ -160,7 +161,29 @@ class PhotosTimelineRows {
   late final double extent;
 
   final List<double> _start = [];
-  final Map<String, int> _rowOf = {};
+  final Map<(String, String), int> _rowOf = {};
+
+  /// For a photo that moved to another month, such as after a date change.
+  final Map<String, int> _anyRowOf = {};
+
+  /// The row of tiles that holds [id], or null when no loaded month does.
+  PhotosTimelineRow? rowOf(String id) {
+    final at = _anyRowOf[id];
+    return at == null ? null : rows[at];
+  }
+
+  /// Where the month [key] starts, or null when it is not listed.
+  double? monthOffset(String key) {
+    final month = months.indexWhere((month) => month.key == key);
+    return month < 0 ? null : _start[month];
+  }
+
+  /// Whether [anchor]'s photo can still arrive: it is not in the list, and its
+  /// month is not loaded.
+  bool awaits(PhotosTimelineAnchor anchor) =>
+      anchor.id != null &&
+      !_anyRowOf.containsKey(anchor.id) &&
+      months.any((month) => month.key == anchor.month && month.days == null);
 
   double _monthExtent(int month) =>
       (month + 1 < _start.length ? _start[month + 1] : extent) - _start[month];
@@ -223,7 +246,9 @@ class PhotosTimelineRows {
 
   /// Where [anchor] is now, or null when its month is gone.
   double? offsetFor(PhotosTimelineAnchor anchor) {
-    final at = anchor.id == null ? null : _rowOf[anchor.id];
+    final at = anchor.id == null
+        ? null
+        : _rowOf[(anchor.month, anchor.id!)] ?? _anyRowOf[anchor.id];
     if (at != null) {
       final row = rows[at];
       final into = anchor.into < row.extent ? anchor.into : row.extent - 1;

@@ -651,3 +651,91 @@ async fn legacy_grant_authorizes_neither_resource_and_is_kept() {
         ]
     );
 }
+
+/// The authorization request a redirect to the sign-in page resumes, as its path and query.
+fn resumed(answer: &common::oauth::Answer) -> String {
+    let location = answer.location.as_deref().unwrap();
+    assert!(location.starts_with("/login?next="), "{location}");
+    let next = answer.param("next").unwrap();
+    assert!(next.starts_with("/oauth/authorize?"), "{next}");
+    next
+}
+
+#[tokio::test]
+async fn use_another_account_ends_the_session_and_resumes_the_same_request() {
+    let fx = Fixture::new().await;
+    let (mut browser, household) = signed_in_member(&fx).await;
+    let mut request = params(TOOL, TOOL_REDIRECT, "openid files:read");
+    request.push(("nonce", "n-1"));
+    let page = browser.authorize(&request).await;
+    assert!(page.body.contains("Use another account"), "{}", page.body);
+
+    // Nothing the form sends chooses where the sign-in returns to.
+    let answer = browser
+        .decide_with(&page, "switch", None, &[("next", "https://evil.example/")])
+        .await;
+
+    let next = resumed(&answer);
+    let (_, query) = next.split_once('?').unwrap();
+    let kept: Vec<(String, String)> = url::form_urlencoded::parse(query.as_bytes())
+        .into_owned()
+        .collect();
+    for (name, value) in &request {
+        let pair = ((*name).to_owned(), (*value).to_owned());
+        assert!(kept.contains(&pair), "{name} in {next}");
+    }
+    assert!(!next.contains("evil"), "{next}");
+    let cleared = answer.set_cookie.as_deref().unwrap();
+    assert!(cleared.contains("Max-Age=0"), "{cleared}");
+    assert_eq!(codes(&fx).await.len(), 0);
+    // The session is over, not only the cookie.
+    let after = browser.authorize(&request).await;
+    assert!(
+        after.location.as_deref().unwrap().starts_with("/login?"),
+        "{:?}",
+        after.location
+    );
+
+    let bob = fx.account("bob").await;
+    fx.member(household, bob, "member").await;
+    browser.sign_in(&fx, bob).await;
+    let again = browser.get(&next).await;
+    assert_eq!(again.status, StatusCode::OK, "{}", again.body);
+    assert!(again.body.contains("(bob)"), "{}", again.body);
+    let done = browser.decide(&again, "allow", None).await;
+    assert_eq!(done.param("state").as_deref(), Some("xyz"));
+    assert!(done.param("code").is_some(), "{:?}", done.location);
+}
+
+#[tokio::test]
+async fn another_session_cannot_switch_the_account() {
+    let fx = Fixture::new().await;
+    let (browser, _) = signed_in_member(&fx).await;
+    let request = params(TOOL, TOOL_REDIRECT, "files:read");
+    let page = browser.authorize(&request).await;
+    let account = fx.account("mallory").await;
+    let mut other = Browser::new(&fx);
+    other.sign_in(&fx, account).await;
+
+    let answer = other.decide(&page, "switch", None).await;
+
+    assert_eq!(answer.status, StatusCode::FORBIDDEN);
+    assert_eq!(browser.authorize(&request).await.status, StatusCode::OK);
+}
+
+/// The "Continue as" page of a first-party client offers it too.
+#[tokio::test]
+async fn continue_as_page_offers_another_account() {
+    let fx = Fixture::new().await;
+    let (browser, _, _) = common::oauth::web_member(&fx).await;
+    let request = params(
+        stube_identity::oauth::clients::WEB_CLIENT_ID,
+        "https://home.example/bff/callback",
+        "openid",
+    );
+
+    let page = browser.authorize(&request).await;
+
+    assert!(page.body.contains("Continue as"), "{}", page.body);
+    assert!(page.body.contains("Use another account"), "{}", page.body);
+}

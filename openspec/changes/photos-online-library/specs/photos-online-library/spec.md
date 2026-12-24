@@ -89,7 +89,7 @@ The Library SHALL show every month in one list, newest first, each with its mont
 
 ### Requirement: Library finds a month quickly
 
-The Library SHALL offer a handle at the edge of the list that can be dragged to any month, and a **Go to month** choice that reaches the same months without dragging. Both SHALL take month names and order from the bucket list, never from loaded photos.
+The Library SHALL offer a handle at the edge of the list that can be dragged to any month, shown while a list of more than two screens scrolls and shortly after, and a **Go to month** choice that reaches the same months without dragging. Both SHALL take month names and order from the bucket list, never from loaded photos.
 
 #### Scenario: Drag the handle
 
@@ -111,14 +111,35 @@ The Library SHALL offer a handle at the edge of the list that can be dragged to 
 - **WHEN** the list has keyboard focus
 - **THEN** Page Up and Page Down move by one view, Home goes to the newest photo and End to the oldest, and **Go to month** is reachable without a pointer
 
+### Requirement: Library selects photos across months
+
+The Library SHALL let the person select loaded photos of any months in the list, up to the 500 one request to add photos to an album takes, and SHALL bind each selected photo to the accepted month body it was selected from.
+
+#### Scenario: Select from two months
+
+- **WHEN** the person is selecting and taps a photo of another month than the one they started in
+- **THEN** it is selected too, the count in the live region includes it, and Add to album names both
+
+#### Scenario: One photo too many
+
+- **WHEN** 500 photos are selected and the person taps another
+- **THEN** it is not selected, the screen says in words that 500 is the most, and a screen reader hears that once for each such tap
+
+#### Scenario: A selected photo goes away
+
+- **WHEN** a selected photo is removed or denied
+- **THEN** it leaves the selection and the others stay
+- **WHEN** the Library is refreshed, access is lost or the account changes
+- **THEN** the selection ends
+
 ### Requirement: Library keeps a bounded amount in memory
 
-The Library SHALL keep the bucket list, the month bodies in view with the nearest month on each side, tiles only for what is in or near view, and thumbnail bytes for at most 600 tiles, dropping the least recently shown first. Decoded images SHALL stay within the platform image cache's limit.
+The Library SHALL keep the bucket list, the month bodies in view with the nearest month on each side and those with a selected or open photo, tiles only for what is in or near view, and thumbnail bytes for at most 600 tiles, dropping the least recently shown first. Decoded images SHALL stay within the platform image cache's limit.
 
 #### Scenario: Scroll through years
 
 - **WHEN** the person scrolls or jumps across many months
-- **THEN** bodies of months that are no longer in view or next to it are dropped with their pending requests and thumbnails, while every month keeps its place in the list
+- **THEN** bodies of months that are no longer in view or next to it, and hold no selected or open photo, are dropped with their pending requests and thumbnails, while every month keeps its place in the list
 
 #### Scenario: Reach every row in a dense month
 
@@ -166,8 +187,13 @@ The Library SHALL distinguish a disabled Photos module, denied access, an empty 
 
 #### Scenario: Library is empty
 
-- **WHEN** the bucket list succeeds with no months, or a month contains no visible items
+- **WHEN** the bucket list succeeds with no months, or every listed month is read and contains no items
 - **THEN** the Library shows its empty state without offering an inactive backup or import action
+
+#### Scenario: One month is empty
+
+- **WHEN** a month contains no items and another month does, or is not read yet
+- **THEN** the empty month keeps its heading with a count of no items and the list shows the other months
 
 #### Scenario: Retry a transient failure
 

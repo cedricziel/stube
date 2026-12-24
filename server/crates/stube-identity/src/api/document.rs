@@ -22,6 +22,10 @@ pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) ->
         ("GET", "/household/members") => {
             operation.response("200", json("The household's members", "HouseholdMembers"))
         }
+        ("GET", "/household/former-members") => operation.response(
+            "200",
+            json("Those who left or were removed", "FormerHouseholdMembers"),
+        ),
         ("GET", "/household/join-rules") => operation.response(
             "200",
             json("The household's rules and trusted providers", "JoinRules"),
@@ -61,9 +65,10 @@ pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) ->
 /// Whether the route documents bodies or responses of its own.
 #[must_use]
 pub(super) fn documents(method: &str, path: &str) -> bool {
-    const ROUTES: [(&str, &str); 9] = [
+    const ROUTES: [(&str, &str); 10] = [
         ("GET", "/me/households"),
         ("GET", "/household/members"),
+        ("GET", "/household/former-members"),
         ("GET", "/household/join-rules"),
         ("POST", "/household/join-rules"),
         ("DELETE", "/household/join-rules/{id}"),
@@ -92,6 +97,8 @@ pub(super) fn components() -> Components {
         ("RecoveryAudit", recovery_list()),
         ("HouseholdMember", household_member()),
         ("HouseholdMembers", household_members()),
+        ("FormerHouseholdMember", former_member()),
+        ("FormerHouseholdMembers", former_members()),
         ("MyHousehold", my_household()),
         ("MyHouseholds", my_households()),
     ] {
@@ -286,6 +293,25 @@ fn household_members() -> Schema {
     object(
         &[
             ("items", array_of("HouseholdMember")),
+            ("next_cursor", inline(nullable_text())),
+        ],
+        &["items", "next_cursor"],
+    )
+}
+
+/// One of those who left, as `GET /household/former-members` names them.
+fn former_member() -> Schema {
+    object(
+        &[("id", inline(text())), ("display_name", inline(text()))],
+        &["id", "display_name"],
+    )
+}
+
+/// Those who left or were removed. The list is not paged: `next_cursor` is always null.
+fn former_members() -> Schema {
+    object(
+        &[
+            ("items", array_of("FormerHouseholdMember")),
             ("next_cursor", inline(nullable_text())),
         ],
         &["items", "next_cursor"],

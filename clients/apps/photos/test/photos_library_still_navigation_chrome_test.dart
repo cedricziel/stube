@@ -308,16 +308,19 @@ final _none = find.byKey(const ValueKey('none'));
 const _shift = LogicalKeyboardKey.shiftLeft;
 
 void main() {
-  testWidgets('photos_library_still_keeps_back_control_and_title', (
+  testWidgets('photos_library_still_is_titled_with_when_it_was_taken', (
     tester,
   ) async {
     final rig = await _Rig.open(tester);
-    expect(find.text('Still preview'), findsOneWidget);
+    final date = find.text('Apr 5, 2026');
+    expect(date, findsOneWidget);
+    expect(find.text('12:00 PM'), findsOneWidget);
+    expect(tester.getSemantics(date).label, contains('Sunday, April 5, 2026'));
     expect(rig.back, findsOneWidget);
     expect(find.byIcon(Icons.arrow_back), findsOneWidget);
     expect(
       tester.getTopLeft(rig.back).dx,
-      lessThan(tester.getTopLeft(find.text('Still preview')).dx),
+      lessThan(tester.getTopLeft(date).dx),
       reason: 'Back leads the title',
     );
   });

@@ -4,16 +4,17 @@ import '../theme/tokens.dart';
 import 'stube_filter_field.dart';
 import 'stube_scaffold.dart';
 
-/// Shows loaded choices above the keyboard. Three or more get a local filter.
+/// Shows loaded choices above the keyboard. Three or more get a local filter,
+/// unless there is no [filterLabel].
 /// The row pops the sheet with the result of the action the person chose.
 Future<R?> showStubeChoiceSheet<T, R>({
   required BuildContext context,
   required String title,
   required List<T> choices,
   required String Function(T) labelOf,
-  required String filterLabel,
-  required String clearTooltip,
-  required String emptyMessage,
+  String? filterLabel,
+  String clearTooltip = '',
+  String emptyMessage = '',
   required Widget Function(BuildContext, T) row,
 }) => showModalBottomSheet<R>(
   context: context,
@@ -48,7 +49,7 @@ class _Choices<T> extends StatefulWidget {
   final String title;
   final List<T> choices;
   final String Function(T) labelOf;
-  final String filterLabel;
+  final String? filterLabel;
   final String clearTooltip;
   final String emptyMessage;
   final Widget Function(BuildContext, T) row;
@@ -83,11 +84,11 @@ class _ChoicesState<T> extends State<_Choices<T>> {
             child: ListView(
               shrinkWrap: true,
               children: <Widget>[
-                if (widget.choices.length > 2)
+                if (widget.filterLabel != null && widget.choices.length > 2)
                   Padding(
                     padding: EdgeInsets.all(tokens.space4),
                     child: StubeFilterField(
-                      label: widget.filterLabel,
+                      label: widget.filterLabel!,
                       clearTooltip: widget.clearTooltip,
                       controller: _filter,
                       onChanged: () => setState(() {}),

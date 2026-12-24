@@ -16,7 +16,9 @@ const _syntheticText = {
   '1:23',
   'Sun, Jul 5',
   'Sat, Jul 4',
-  'Older',
+  'June 2026',
+  '3 items',
+  'Fri, Jun 5',
   'Library',
   'Albums',
   'A',
@@ -26,7 +28,8 @@ const _syntheticText = {
   'Photos is unavailable',
   'Try again in a moment.',
   'Retry',
-  'Still preview',
+  'Jul 5, 2026',
+  '12:00 PM',
   'Photo 3 of 7',
 };
 
@@ -180,7 +183,6 @@ void main() {
     expect(find.text('Sun, Jul 5'), findsOneWidget);
     expect(find.text('Sat, Jul 4'), findsOneWidget);
     expect(find.text('Sunday, July 5, 2026'), findsNothing);
-    expect(find.text('Older'), findsOneWidget);
     expect(
       find.descendant(of: find.byType(AppBar), matching: find.text('Library')),
       findsOneWidget,
@@ -215,7 +217,7 @@ void main() {
     expect(third.top - first.bottom, closeTo(4, 0.01));
 
     final scrollable = find.descendant(
-      of: find.byType(PhotosLibraryMonthGrid),
+      of: find.byType(PhotosLibraryTimelineGrid),
       matching: find.byType(Scrollable),
     );
     final position = tester.state<ScrollableState>(scrollable.first).position;
@@ -226,7 +228,6 @@ void main() {
     final bottoms = [
       for (final tile in tester.widgetList(tiles))
         tester.getRect(find.byWidget(tile)).bottom,
-      tester.getRect(find.text('Older')).bottom,
     ];
     expect(bottoms.reduce((a, b) => a > b ? a : b), lessThanOrEqualTo(barTop));
 
@@ -354,7 +355,7 @@ void main() {
     tester,
   ) async {
     await open(tester, LibraryCapture.stillViewerWide);
-    expect(find.byType(StubeMediaTile), findsNWidgets(8));
+    expect(find.byType(StubeMediaTile), findsAtLeastNWidgets(8));
     expect(find.byTooltip('Close photo'), findsOneWidget);
     expect(find.byTooltip('Next photo'), findsOneWidget);
   });
@@ -365,9 +366,8 @@ void main() {
     await settleOrFail(
       tester,
       what: 'the selected Library preview',
-      done: () => find.text('Motion photo').evaluate().isNotEmpty,
+      done: () => find.text('Play motion').evaluate().isNotEmpty,
     );
-    expect(find.text('Motion photo'), findsOneWidget);
     expect(find.text('Play motion'), findsOneWidget);
     await tester.tap(find.byTooltip('Next photo'));
     await settleOrFail(
@@ -376,8 +376,7 @@ void main() {
       done: () => find.text('Photo 3 of 7').evaluate().isNotEmpty,
     );
     expect(find.text('Play motion'), findsNothing);
-    expect(find.text('Motion photo'), findsNothing);
-    expect(find.text('Still preview'), findsOneWidget);
+    expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
     expectSyntheticAndQuiet(tester, fixture);
   });
 

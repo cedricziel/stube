@@ -63,6 +63,8 @@ pub struct Answer {
     pub location: Option<String>,
     /// `Content-Security-Policy`.
     pub csp: String,
+    /// `Set-Cookie`, if any.
+    pub set_cookie: Option<String>,
     /// The body.
     pub body: String,
 }
@@ -146,11 +148,16 @@ impl Browser {
             .get(header::CONTENT_SECURITY_POLICY)
             .map(|v| v.to_str().unwrap().to_owned())
             .unwrap_or_default();
+        let set_cookie = response
+            .headers()
+            .get(header::SET_COOKIE)
+            .map(|v| v.to_str().unwrap().to_owned());
         let body = response.into_body().collect().await.unwrap().to_bytes();
         Answer {
             status,
             location,
             csp,
+            set_cookie,
             body: String::from_utf8(body.to_vec()).unwrap(),
         }
     }

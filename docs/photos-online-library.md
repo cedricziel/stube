@@ -14,7 +14,7 @@ All sample content in this guide is synthetic. The pictures are generated colour
 
 ## Browse by month and day
 
-Library is the first tab when you open Photos. The bar at the top says **Library** and keeps your Account avatar at the trailing edge. The newest month is at the top, with its name and, under it, how many photos and videos the month shows, for example **7 items** (**1 item** for a single one). The number counts the photos and videos in that month's grid, including the ones you have not scrolled to yet. If the server refuses a photo's thumbnail, that tile is dropped when it loads and the number goes down, so it can drop as you scroll. It also drops when a photo is removed from the grid. On a short screen the count sits on the same line as the month name instead of under it. Once the month name has scrolled out of view, the bar at the top shows it, under **Library** in the Photos app and beside **Albums** in Hub. A screen reader says the month's name when another month opens. Photos sit under short day headings written for your device's language, such as **Sun, Jul 5**. A screen reader reads the full date, such as Sunday, July 5, 2026, once for each day.
+Library is the first tab when you open Photos. The bar at the top says **Library** and keeps your Account avatar at the trailing edge. The newest month is at the top, with its name and, under it, how many photos and videos the month shows, for example **7 items** (**1 item** for a single one). The number counts the photos and videos in that month's grid, including the ones you have not scrolled to yet. If the server refuses a photo's thumbnail, that tile is dropped when it loads and the number goes down, so it can drop as you scroll. It also drops when a photo is removed from the grid. On a short screen the count sits on the same line as the month name instead of under it. Once the month name has scrolled out of view, the bar at the top shows it, under **Library** in the Photos app and beside **Albums** in Hub. Photos sit under short day headings written for your device's language, such as **Sun, Jul 5**. A screen reader reads the full date, such as Sunday, July 5, 2026, once for each day.
 
 A tile can carry small marks on a contrasting background, so they read on any picture:
 
@@ -33,25 +33,34 @@ Resizing into another width range restores the default column count for that wid
 
 On a 390 dp wide screen the grid has three square columns with a 20 dp margin and a 4 dp gap:
 
-![The Library on a 390 dp wide screen, with Select beside July 2026 and three columns of synthetic photos under two day headings, a motion badge on the second photo, hearts on two photos, a video showing its length 1:23, the Older action, the Library and Albums tabs and the Account avatar](images/photos-online-library/library.png)
+![The Library on a 390 dp wide screen, with Select beside July 2026 and three columns of synthetic photos under two day headings, a motion badge on the second photo, hearts on two photos, a video showing its length 1:23, the Go to month button beside the Account avatar, and the Library and Albums tabs](images/photos-online-library/library.png)
 
 On a 320 dp wide, short screen the grid has two columns. Scroll to bring the last row fully into view above the navigation bar, and Library, Albums and the Account avatar stay within reach:
 
 ![The Library on a 320 dp wide, short screen, with Select beside the item count and two columns of synthetic photos above the navigation bar, with a heart and motion badge on the top right photo](images/photos-online-library/library-320-short.png)
 
-To see older photos, pull a little further once you reach the end of the loaded month, or tap **Older**. To go back, pull down at the top of the month or tap **Newer**. A light nudge at either end does nothing, and one pull opens one month; the newer month opens at its end, so you continue where you came from. In the Photos app, tap the **Library** tab to jump to the top of the month, and tap it again to open the newest month. The Library keeps only the months nearest to you in memory, but every month stays reachable.
+## Find a month
+
+All months are one list: scroll down for older photos and back up for newer ones. A month that has not loaded yet holds its place with empty tiles. If a month cannot be read, its heading says why and the other months show as usual; **Retry** appears where trying again can help. In the Photos app, tap the **Library** tab to jump to the newest photo; while you are selecting photos, the tab leaves your place alone. The Library keeps only the months near you in memory, but every month stays reachable.
+
+To get far quickly, scroll a little: a handle appears at the edge of the list and stays for about two seconds. Drag it. A label beside it names the month and year you are passing, and photos load once you pause or let go. A short list, under two screens, has no handle.
+
+**Go to month** (the calendar button in the top bar; in Hub, beside **Albums**) does the same without dragging. Choose a year and then a month. Only months with photos are offered. The list shows that month from its first photo and moves focus to its name, which a screen reader reads.
+
+With a keyboard, put focus in the list, for example on a photo. **Page Up** and **Page Down** move by one screen, **Home** goes to the newest photo and **End** to the oldest. **Go to month** is reachable with Tab.
 
 ## Open one photo
 
-Tap a photo to open a still preview, or a video to play it (see [Play a video](#play-a-video)). To select several photos, return to the Library grid and tap **Select**. The viewer loads screen-sized previews, and the original only when you zoom in past 2x. It never moves to another month: it steps only through the photos of the month you opened it from.
+Tap a photo to open a still preview, or a video to play it (see [Play a video](#play-a-video)). To select several photos, return to the Library grid and tap **Select**. The viewer loads screen-sized previews, and the original only when you zoom in past 2x. You can step from one month into the next.
 
 ![The still preview on a 390 dp wide screen: a synthetic colour block, the Back to Library and Photo info buttons, Previous photo and Next photo with the label Photo 3 of 7 between them. A real-widget render with synthetic data.](images/photos-online-library/still-viewer.png)
 
-- **Previous photo** and **Next photo** at the bottom step through that month in the order of the grid. At the first or last photo of the month, the button that has nowhere to go is not shown.
-- The label between them says where you are, for example **Photo 3 of 7**. It is shown only when the month has more than one photo.
+- **Previous photo** and **Next photo** at the bottom step through your photos in the order of the list, on into the newer or older month. Videos and months without photos are passed over. At the newest and oldest photo, the button that has nowhere to go is not shown.
+- If the next month has to be fetched, the app says it is loading it. If that fails, for example without a connection, you stay on your photo and the app says why. Press the button again to retry; if the server asked to wait, wait first.
+- The label between them says where you are in the month, for example **Photo 3 of 7**.
 - Swipe left for the next photo and right for the previous one. A swipe moves only while the photo is not zoomed.
 - Pinch or double-tap to zoom. A double-tap goes to 2x and a pinch up to 5x. Past 2x the app downloads the original once to show full detail, which uses more data; if that isn't possible, it says so and keeps the preview. Drag to pan while zoomed. Resizing the window keeps the same part of the photo in view. Double-tap again to go back to 1x.
-- With a keyboard, focus the photo and press Enter or Space to zoom to 2x. Press either key again to reset. Press **+** or **−** to zoom in steps. With the photo focused at normal zoom, use Left and Right to browse within the month or press **Home** or **End** to jump to its first or last photo. When zoomed in, use all four arrow keys to pan. With a screen reader, activate the photo to toggle zoom.
+- With a keyboard, focus the photo and press Enter or Space to zoom to 2x. Press either key again to reset. Press **+** or **−** to zoom in steps. With the photo focused at normal zoom, use Left and Right for the previous or next photo, or press **Home** or **End** to jump to the first or last photo of the month. When zoomed in, use all four arrow keys to pan. With a screen reader, activate the photo to toggle zoom.
 - **Reset zoom** appears beside Next only while the photo is zoomed, and goes away at 1x. At 1x there is no Reset.
 
 On a 320 dp wide, short screen the controls keep the same size and stay inside the screen:
@@ -67,7 +76,7 @@ To check when a photo was taken, open it in the Library and tap **Photo info** (
 To leave the preview, use **Back to Library**, your system Back, or Escape on a keyboard. All three return you to the Library tile you were on:
 
 - If you stayed on the same photo, keyboard focus returns to the tile you opened. You keep the same scroll position unless resizing the window put the tile out of view. In that case the Library scrolls just enough to show it.
-- If you moved, you come back to the last photo you viewed. The Library keeps the grid where it is when that photo is already fully on screen. Otherwise it scrolls just far enough to bring it into view. Keyboard focus lands on that tile.
+- If you moved, you come back to the last photo you viewed, even in another month. The Library keeps the grid where it is when that photo is already fully on screen. Otherwise it scrolls just far enough to bring it into view. Keyboard focus lands on that tile.
 
 If the photo you are looking at is no longer available to you, or your session or account changes, the preview closes by itself. The Library then puts keyboard focus on a safe place, the month heading or the Library itself, and does not go back to that photo's tile.
 
@@ -110,7 +119,7 @@ In the question before **Choose where to send**, the switch **Remove metadata (J
 - **Cancel**, leaving the photo or changing the account stops the save and deletes its temporary file, until the app hands the photo to your phone. From then on the bar says it is saving, **Cancel** and a second save are not offered, and the app waits for your phone to answer. The phone stores the whole photo or nothing, so a full disk never leaves half a photo in your library.
 - If your phone does not say whether the photo was saved, the app says so and asks you to check your library; it never claims that nothing was saved in that case.
 
-The viewer supports still photos within one month. Going back drops the preview and keeps the months already loaded on screen.
+The viewer supports still photos only. Going back drops the preview and keeps the months already loaded on screen.
 
 ## Play a video
 
@@ -136,19 +145,19 @@ Open a photo in the library and choose **Add to album**. Tap **Add** beside an a
 
 To start an album with that photo, choose **New album**, enter a name and tap **Create and add**. If the connection drops, keep the same name and tap **Retry** in the open editor. Once the app confirms it created the album, **Retry** only adds the photo. Tap **Done** to return to the album list.
 
-To add several photos from one month, tap **Select** above the grid, tap each photo, then choose **Add to album**. Tap **Add** beside an album you own or choose **New album**. **Back** lets you change the selection. You can select up to 500 stills at once. Photos already in the album count toward the total. If any are unavailable, the picker tells you how many.
+To add several photos, tap **Select** beside a month, tap each photo, in that month or any other, then choose **Add to album**. Tap **Add** beside an album you own or choose **New album**. **Back** lets you change the selection. You can select up to 500 stills at once; at 500 the count says it is the limit, and tapping one more says so too. Photos already in the album count toward the total. If any are unavailable, the picker tells you how many.
 
 To take a photo out of an album you own, open it from **Albums**, choose **Remove from album**, check the album name and tap **Remove**. A motion photo’s paired clip leaves the album too. Both stay in your library.
 
 To rename an album you own, open **Albums** and tap the pencil beside its name. If the album is already open, use the pencil next to **Refresh album contents**. Saving returns you to the updated list. Enter a name of up to 200 characters and choose **Save**. If someone changed the album while you were editing, Photos shows its latest name. Review it before trying again.
 
-Albums is the second tab. It has no title in the bar. Your account avatar sits at the top right of the Library and Albums screens. Tap it to open the account picker you already use to switch accounts.
+Albums is the second tab. Its bar shows **Albums**. Your account avatar sits at the top right of the Library and Albums screens. Tap it to open the account picker you already use to switch accounts.
 
 When you switch accounts, the Library clears the previous account's photos before it loads the new account's.
 
 ## Keep the Library up to date
 
-The Library asks the server again when you open it, when you come back to it from Albums, when the app returns to the foreground, and when you pull down to refresh in the newest month. In an older month, pulling down at the top opens the newer month instead. A refresh replaces what you see with what the server says now, so photos removed on the server disappear.
+The Library asks the server again when you open it, when you come back to it from Albums, when the app returns to the foreground, and when you pull down to refresh at the newest photo. A refresh replaces what you see with what the server says now, so photos removed on the server disappear. If you were further down the list, you stay at the same place.
 
 ## Empty is not the same as broken
 
@@ -190,6 +199,6 @@ done
 
 To review the Evening theme, add `--dart-define=PHOTOS_LIBRARY_EVENING=true` to the Flutter command and use a separate output directory.
 
-The loop writes one PNG per screen into `/tmp/photos-library-captures`. All seven images use the system Arial. The two grid renders show the Select button beside the month heading. On another system, point `PHOTOS_SCREEN_EXPORT_FONT` at any TrueType file. Text widths differ slightly between fonts, so a render on your machine will not match the pixels of these images exactly.
+The loop writes one PNG per screen into `/tmp/photos-library-captures`. All seven images use the system Arial or Liberation Sans, which has the same letter widths. The two grid renders show the Select button beside the month heading. On another system, point `PHOTOS_SCREEN_EXPORT_FONT` at any TrueType file. Text widths differ slightly between fonts, so a render on your machine will not match the pixels of these images exactly.
 
 `apps/photos/test/photos_library_capture_test.dart` renders the same screens in every normal test run. It checks the Library title beside the Account avatar, the month count and compact day headings, the hearts, motion badge and video length, the three-column and two-column layouts, the reachable navigation, the empty and error states, the still preview's controls at 390 dp and at 320 dp short, the photo beside the grid at 1194 dp, that no control is inactive, that every id and string is synthetic, and that no permission or plugin call is made.

@@ -193,6 +193,14 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
   Timer? _hold;
   DateTime? _holdUntil;
 
+  /// While true, requests not sent yet wait.
+  set held(bool value) {
+    _held = value;
+    if (!value) _pump();
+  }
+
+  bool _held = false;
+
   /// Live requests, including cancelled ones whose cancel has not finished.
   int get inFlight => _inFlight;
 
@@ -382,6 +390,18 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
     return entry;
   }
 
+  /// The earliest Retry-After still ahead of [now], if any thumbnail waits.
+  DateTime? nextRetryAt(DateTime now) {
+    DateTime? earliest;
+    for (final entry in _entries.values) {
+      final failure = entry.failure;
+      final at = failure is PhotosThumbnailRetryable ? failure.retryAt : null;
+      if (at == null || !at.isAfter(now)) continue;
+      if (earliest == null || at.isBefore(earliest)) earliest = at;
+    }
+    return earliest;
+  }
+
   /// Forgets [assetId]: its image, failure and queued or active work.
   void evict(String assetId) {
     if (_drop(assetId)) _notify();
@@ -457,6 +477,7 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
 
   void _pump() {
     while (!_disposed &&
+        !_held &&
         _hold == null &&
         _inFlight < maxInFlight &&
         _queue.isNotEmpty) {

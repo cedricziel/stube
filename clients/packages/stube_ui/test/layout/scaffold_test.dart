@@ -52,6 +52,97 @@ void main() {
     expect(find.text('Page 4'), findsOneWidget);
   });
 
+  testWidgets('scaffold_gives_its_bar_up_without_remounting_the_page', (
+    tester,
+  ) async {
+    final page = GlobalKey();
+    Widget scaffold({required bool showBar}) => app(
+      StubeScaffold(
+        showBar: showBar,
+        onSelected: (_) {},
+        destinations: [
+          StubeDestination(
+            label: 'Albums',
+            icon: 'grid',
+            page: SizedBox.expand(key: page),
+          ),
+          ...destinations(1),
+        ],
+      ),
+    );
+    await tester.pumpWidget(scaffold(showBar: true));
+    expect(find.byType(AppBar), findsOneWidget);
+    final before = page.currentContext;
+
+    await tester.pumpWidget(scaffold(showBar: false));
+    expect(find.byType(AppBar), findsNothing);
+    expect(page.currentContext, same(before));
+    expect(tester.getTopLeft(find.byKey(page)).dy, 0);
+  });
+
+  testWidgets('the_bar_follows_the_scrolling_of_its_own_destination', (
+    tester,
+  ) async {
+    var current = 0;
+    Widget page(int index) => TickerMode(
+      enabled: index == current,
+      child: ListView(
+        key: ValueKey<int>(index),
+        children: const [SizedBox(height: 3000)],
+      ),
+    );
+    await tester.pumpWidget(
+      app(
+        StatefulBuilder(
+          builder: (context, setState) {
+            final pages = IndexedStack(
+              key: const ValueKey<String>('pages'),
+              index: current,
+              children: [page(0), page(1)],
+            );
+            return StubeScaffold(
+              current: current,
+              onSelected: (index) => setState(() => current = index),
+              destinations: [
+                StubeDestination(label: 'Library', icon: 'photos', page: pages),
+                StubeDestination(label: 'Albums', icon: 'folder', page: pages),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+    double bar() => tester
+        .widget<Material>(
+          find
+              .descendant(
+                of: find.byType(AppBar),
+                matching: find.byType(Material),
+              )
+              .first,
+        )
+        .elevation;
+    Future<void> open(String label) async {
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
+
+    final atTop = bar();
+    await open('Albums');
+    await tester.drag(find.byType(ListView), const Offset(0, -300));
+    await tester.pumpAndSettle();
+    final scrolled = bar();
+    expect(scrolled, isNot(atTop));
+
+    await open('Library');
+    expect(bar(), atTop);
+    await open('Albums');
+    expect(bar(), scrolled);
+    await tester.drag(find.byType(ListView), const Offset(0, 600));
+    await tester.pumpAndSettle();
+    expect(bar(), atTop);
+  });
+
   testWidgets('scaffold_shows_every_destination_up_to_four', (tester) async {
     tester.view.physicalSize = const Size(400, 800);
     tester.view.devicePixelRatio = 1;

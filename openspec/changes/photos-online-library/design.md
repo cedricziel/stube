@@ -18,7 +18,7 @@ Load the bucket list newest month first. Revalidate unconditionally when Library
 
 Replace the in-memory bucket list on each successful `200`, including a smaller or empty list. A month-content `200` replaces the entire item set for that month, including when its body is empty; never append a refresh body to old items. Remove buckets absent from the refreshed list and remove assets absent from a refreshed month. When a bucket or asset disappears, evict its thumbnail bytes and decoded Flutter image-cache entries.
 
-Timeline bucket responses contain complete months and no cursor. Keep the bodies of the months in view and of the nearest month on each side. Keep the bucket index separately, so every month has its place in the list. Drop a month body that falls outside that window with its pending work, thumbnail bytes, and decoded images. Keep thumbnail bytes for at most 600 tiles, least recently shown dropped first, so one dense month cannot grow without bound. Build dense month contents with a lazy grid over every authorized row; do not truncate a month or request thumbnails for off-screen items. Limit concurrent month requests to three and thumbnail requests to six. Day groups use each item's local capture date and the device locale's date formatting.
+Timeline bucket responses contain complete months and no cursor. Keep the bodies of the months in view and of the nearest month on each side, and of each month with a selected or open photo. Keep the bucket index separately, so every month has its place in the list. Drop a month body that falls outside that window with its pending work, thumbnail bytes, and decoded images. Keep thumbnail bytes for at most 600 tiles, least recently shown dropped first, so one dense month cannot grow without bound. Build dense month contents with a lazy grid over every authorized row; do not truncate a month or request thumbnails for off-screen items. Limit concurrent month requests to three and thumbnail requests to six. Day groups use each item's local capture date and the device locale's date formatting.
 
 ## One continuous list
 
@@ -26,9 +26,19 @@ All months are one scrolling list, so finding an old photo is one drag, not one 
 
 `PhotosTimelineLayout` says where each month lies: a loaded month is measured from its day groups, an unloaded one is estimated as a month heading, one day heading and `ceil(count / columns)` rows. Day breaks are unknown until a body arrives, so heights are corrected then. The list grows both ways from an anchor at the photo the person looks at, so a correction above it does not move the view.
 
-The handle's position maps to a month through the same layout, and its label comes from the bucket key, so a fast drag never names a date that is not there. While it moves, nothing is requested. **Go to month** is the same jump by name, and is the way for a screen reader. Pull to refresh works at the newest end of the list. The Library tab goes to the newest photo. The bar names the month of the photos at the top through `PhotosLibraryMonthTitle`.
+While a refresh reads the index again, the list keeps the month names and counts, with no bodies, so the person keeps their place. Account change, access loss and errors drop those too.
+
+The handle's position maps to a month through the same layout, and its label comes from the bucket key, so a fast drag never names a date that is not there. It shows while the list scrolls and for two seconds after, so that at rest it takes no tap from a tile, and only for a list of more than two screens. It has no semantics node. While it moves, nothing is requested: the list reports no new months in view, and requests not sent yet wait in both loaders, where a tile that leaves the screen drops its own. **Go to month** is the same jump by name, and is the way for a screen reader. It is a button in the host's bar, offered through `PhotosLibraryMonthName` only while there is a list, so Photos and Hub show it without an inactive state. It asks for a year and then a month in two `showStubeChoiceSheet` sheets without a filter. After the jump, focus moves to the month heading with a focus semantics event and no announcement, so the name is read once. The chosen month, or the oldest end after **End**, stays in place while rows change height, until someone scrolls. Page Up, Page Down, Home and End are handled outside the grid's focus scope, so they keep working after a focused tile scrolls away. Pull to refresh works at the newest end of the list. The Library tab goes to the newest photo. The bar names the month of the photos at the top through `PhotosLibraryMonthTitle`.
 
 In Hub, keep bucket items, thumbnail bytes, and decoded images in memory only; do not write them to disk. The Photos app also keeps the months and thumbnails it has shown in the account's session cache, as mobile-apps A31 and `mobile-sync` describe; decoded images stay in memory there too. When the active account changes or access is denied, clear the affected in-memory Library data and rendered images immediately. Ignore late responses and response-body completions after account change, refresh generation change, access loss, bucket eviction, or disposal.
+
+## Selection
+
+A selection holds photos of any months, each bound to the accepted month body it was tapped in. Only a loaded tile can be selected. A removed photo leaves the selection; a replaced or dropped body of any month it holds ends it, as do a refresh, access loss and an account change. The limit is 500, what one request to add photos to an album takes. A month heading's **Select** only starts selection mode, and no heading offers it while the mode is on; it selects no month as a whole.
+
+## Previous and Next across months
+
+The still viewer's Previous, Next and swipe follow the list's order into the neighboring month, as `photos-library-still-navigation` specifies. The shown month and the one being read join the kept months, so memory stays bounded by the same window. Back returns to the tile of the photo shown, in whichever month.
 
 ## Navigation and layout
 
@@ -38,7 +48,8 @@ At 390dp width, use three square columns with 20dp content insets and 4dp gutter
 
 ## State and problem handling
 
-- A successful empty bucket list or empty month shows the empty Library state.
+- A successful empty bucket list shows the empty Library state, as do months that were all read and hold nothing. One empty month among others keeps its heading.
+- A month that cannot be read says why in its place. A retryable one offers Retry there, disabled until `Retry-After` has passed; no month is read before then.
 - A disabled Photos module follows the existing `404 urn:stube:problem:not-found` contract and shows a disabled state.
 - `403 urn:stube:problem:forbidden` on the bucket list or bucket contents clears this active session's Library and shows a denied state. A thumbnail `403 urn:stube:problem:forbidden` or `404 urn:stube:problem:not-found` removes only that asset and its rendered bytes. Neither path retries an authorization failure or missing asset.
 - `404 urn:stube:problem:derivative-unavailable` keeps the authorized asset with a retryable thumbnail state; it never falls back to a preview or original.

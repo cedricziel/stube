@@ -200,6 +200,14 @@ Requires: jobs-and-events group 13 ("Router and delivery lanes", subscribers and
 - [ ] 30.2 Regenerate the Dart API client in `clients/` and update `stube_core` for the new paths; prove with `dart analyze --fatal-infos` and `stube_core` tests passing
 - [ ] 30.3 `stube_core` uses the claimed `https://stube.58lab.org/oauth/app-callback` redirect on Android and iOS and the private-use one only on desktop; prove with failing `stube_core` test `auth_redirect_uses_claimed_https_on_mobile`
 
+## 32. Former members
+
+- [x] 32.1 `GET /api/v1/household/former-members` for household owners, with a typed OpenAPI response and the regenerated Dart client; prove with `tests/api_household.rs::owner_lists_those_who_left_or_were_removed` and `only_an_owner_lists_former_members`
+
+## 33. Use another account
+
+- [x] 33.1 "Use another account" on the "Continue as" and consent pages; prove with `tests/consent.rs::use_another_account_ends_the_session_and_resumes_the_same_request`, `another_session_cannot_switch_the_account` and `continue_as_page_offers_another_account`
+
 ## 31. Final verification
 
 - [ ] 31.1 Run `make check` and the project `verify` skill; both pass with no warnings

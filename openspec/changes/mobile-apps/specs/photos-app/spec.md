@@ -404,6 +404,18 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 - **THEN** the app loads the list with a loading state and needs no further tap
 - **AND** it requests no album list before the tab was opened, nor for an account that is no longer current
 
+#### Scenario: First look without own albums
+
+- **WHEN** the first album list of the signed-in account loads without a choice by the person, the account owns no album and at least one album is shared with it
+- **THEN** the list starts on Shared with me
+- **AND** it stays on My albums when nothing is shared or the shared albums cannot be read, and it never switches by itself after that first load or after the person chose a list
+
+#### Scenario: Album lists count items
+
+- **WHEN** an album list shows how much an album holds
+- **THEN** it says "1 item" or "N items", as the bar of the open album does, because an album can hold photos and videos
+- **AND** in My albums an album the person shares with someone says Shared after the number
+
 #### Scenario: Coming back refreshes the albums quietly
 
 - **WHEN** a person returns to the Albums tab, or to the app while the tab is open, with My albums or Shared with me chosen
@@ -537,7 +549,7 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 
 #### Scenario: A selection contains unavailable photos
 
-- **WHEN** a member adds selected stills from one month to a new or existing album and some are no longer available
+- **WHEN** a member adds selected stills from one or more months to a new or existing album and some are no longer available
 - **THEN** the picker reports how many belong to the album and how many are unavailable, including photos already present in the membership count
 - **AND** retry after creation targets the same album, and retiring the session discards the selection and late replies
 
@@ -616,6 +628,27 @@ The signed-in Photos app SHALL load album pages and thumbnails through the accou
 - **WHEN** a signed-in owner opens one of the albums returned by that account's owner list
 - **THEN** the app requests `GET /albums/{id}/assets` through generated `PhotosApi.listAlbumAssets`, requests each next page with the returned cursor, displays server-returned assets in order, and loads visible previews through `PhotosApi.getAssetThumbnail` using the same account-bound SDK session
 
+#### Scenario: An open album has one bar
+
+- **WHEN** a person opens an album in Photos or Hub
+- **THEN** one bar replaces the bar of the album list and shows a back arrow named Back to Albums, the album's name, its number of items when known, and its actions in the order Share, Edit, favourites, Refresh
+- **AND** actions that do not fit beside a readable name are behind More actions, last ones first
+- **AND** the photos fill the rest of the page with the side margins and gaps of the Library, and scroll as one page
+- **AND** the album list, albums left behind, and the pages to create, edit and share an album use the same bar or list title and the same side margins
+- **AND** an album someone else shared shows Shared by with their name below its title, and offers Leave album, with its confirmation, behind More actions
+
+#### Scenario: The bar follows its own tab
+
+- **WHEN** a person scrolls the album list down and then opens the Library, which is at its top
+- **THEN** the Library's bar looks as it does at the top, and the bar of Albums looks scrolled again on the way back
+
+#### Scenario: System Back in Albums
+
+- **WHEN** a person uses the system Back on the visible Albums tab
+- **THEN** it closes one step at a time like the arrow or Cancel of what is open: a photo or the share page to its album, an album or albums left behind to the album list, and the new or edit page to where it was opened
+- **AND** a running removal, or leaving an album while it runs, holds Back as it holds the arrow, and Back in a question to delete or leave an album only closes the question
+- **AND** from the album list Back shows the Library tab in Photos and leaves the Albums page in Hub, and an album left open behind the Library tab never takes Back
+
 #### Scenario: Read a full album description
 
 - **WHEN** an owner opens an album with a nonblank description and its contents load successfully, including an empty album
@@ -685,7 +718,7 @@ A future supported conditional page response MAY reuse only a live body matching
 
 ### Requirement: Still preview from owner album contents
 
-The app SHALL preview one still selected from current owner album contents by fetching the existing `preview` rendition through the active `AccountSession`-bound `stube_core` SDK path with `PhotosApi.getAssetThumbnail` and the asset's current `thumb_v`. The Photos server remains authoritative for asset authorization. Preview bytes SHALL stay in memory only and clear when selection, session, access, or view lifetime ends.
+The app SHALL open one still selected from album contents in the Library's full-screen viewer by fetching the existing `preview` rendition through the active `AccountSession`-bound `stube_core` SDK path with `PhotosApi.getAssetThumbnail` and the asset's current `thumb_v`. The Photos server remains authoritative for asset authorization. Preview bytes SHALL stay in memory only and clear when selection, session, access, or view lifetime ends.
 
 #### Scenario: Identify album tiles with a screen reader
 
@@ -708,10 +741,10 @@ The app SHALL preview one still selected from current owner album contents by fe
 
 #### Scenario: Step through loaded album photos
 
-- **WHEN** a member swipes left for next or right for previous on a loaded album still, uses Previous photo or Next photo, or presses the corresponding arrow key
-- **THEN** the app clears the old preview and requests only the chosen preview in loaded server order. It skips videos and unavailable photos without wrapping or fetching another page.
-- **AND** Home and End jump directly to the first and last eligible loaded photos matching the active filter. Repeating the key at that boundary makes no request.
-- **AND** a pending preview, denied selection, inactive session or removal confirmation cannot advance. Back keeps the original grid position and returns keyboard focus to the opening tile when still available.
+- **WHEN** a member swipes, uses Previous photo or Next photo, or presses an arrow key while the photo has keyboard focus, as it has when the viewer opens
+- **THEN** the app clears the old picture and requests only the chosen preview in loaded server order. It skips videos and unavailable photos without wrapping.
+- **AND** Home and End jump to the first and last eligible loaded photos matching the active filter
+- **AND** a denied selection, inactive session or removal question cannot advance. Back returns to the photo last looked at: its tile has keyboard focus, and the grid moves only as far as needed to show it. If that photo is gone, the nearest photo of the album takes its place, then Back to Albums.
 
 #### Scenario: Find favourites within an owned album
 
@@ -722,15 +755,18 @@ The app SHALL preview one still selected from current owner album contents by fe
 
 #### Scenario: Know the position in an album preview
 
-- **WHEN** a member views a loaded still in an album
-- **THEN** a live region shows its position among loaded eligible photos in album order, excluding videos and unavailable items, even when another page exists.
-- **AND** loading or denial clears the previous position without requesting another page.
+- **WHEN** a member views a photo in an album
+- **THEN** the viewer shows and announces its position among the eligible photos, such as "Photo 1 of 2", excluding videos and unavailable items
+- **AND** while another page exists it shows "Photo 1" without a total
+- **AND** a photo that no longer matches the active filter stays open without a position or navigation
 
 #### Scenario: Load more from the last album photo
 
-- **WHEN** a member chooses Load more album contents at the last eligible loaded still with a next page available
-- **THEN** the app appends one page using the grid cursor and keeps the current photo open. Only an explicit navigation action opens another preview.
-- **AND** a temporary failure offers a retry of the same cursor. Loss of album access clears the preview and grid. Removal confirmation blocks paging.
+- **WHEN** the viewer shows the last eligible loaded photo and a next page is available
+- **THEN** the app loads the next page by itself with the grid cursor and keeps the current photo open
+- **AND** Next stays available meanwhile. It moves on once the photo has loaded. A failure stays quiet until the person chooses Next, which asks for the same cursor again and then says so.
+- **AND** a page without a further photo, such as one with only videos, is no failure: the app asks for the next page while there is one, and then shows the total
+- **AND** loss of album access closes the viewer and clears the grid
 
 #### Scenario: Open an authenticated still preview
 
@@ -739,9 +775,8 @@ The app SHALL preview one still selected from current owner album contents by fe
 
 #### Scenario: See when an album photo was taken
 
-- **WHEN** an album still loads in Hub or Photos
-- **THEN** the preview shows the local capture date and time to the minute from the album entry without converting time zones or requesting photo details.
-- **AND** changing photos clears the previous caption immediately. A failed or denied preview shows no capture time.
+- **WHEN** an album photo opens in Hub or Photos
+- **THEN** the title shows the local capture date and time from the album entry without converting time zones or requesting photo details, and changes with the photo
 
 #### Scenario: Back retains loaded album contents
 
@@ -751,7 +786,7 @@ The app SHALL preview one still selected from current owner album contents by fe
 #### Scenario: Preview access to one asset is lost
 
 - **WHEN** the selected preview request answers 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found`
-- **THEN** the app immediately clears that selection and its preview bytes, quarantines that asset from the retained album contents across Back so it has no tile, semantics label, thumbnail request, or reopen action, and preserves sibling order, other loaded pages, and the cursor
+- **THEN** the viewer closes, the album says that the photo is no longer available in it, and the app clears the preview bytes and quarantines that asset from the retained album contents across Back so it has no tile, semantics label, thumbnail request, or reopen action, and preserves sibling order, other loaded pages, and the cursor
 
 #### Scenario: Preview derivative is temporarily unavailable
 
@@ -795,14 +830,14 @@ The app SHALL preview one still selected from current owner album contents by fe
 #### Scenario: Browse an owned album with a keyboard
 
 - **WHEN** a member taps a still in an owned album or tabs to it and presses Enter or Space
-- **THEN** the preview gives keyboard focus to Back to album contents so arrow keys and Escape work immediately. Activating Back returns focus to the same tile if it remains available
-- **AND** a forbidden preview (`urn:stube:problem:forbidden`, HTTP 403) removes the tile and Back never focuses it
+- **THEN** arrow keys and Escape work immediately in the viewer. Going back returns focus to the tile of the photo last looked at, if it remains available
+- **AND** a forbidden preview (`urn:stube:problem:forbidden`, HTTP 403) closes the viewer, removes the tile and never focuses it
 
 #### Scenario: Cancel removal with the keyboard
 
 - **WHEN** a member activates Remove from album, the confirmation puts focus on Cancel
-- **THEN** Escape cancels the confirmation without sending a removal request and restores focus to Remove from album
-- **AND** Escape in the preview acts like Back to album contents, including after a forbidden preview. It cannot interrupt a removal in progress.
+- **THEN** Escape or the system Back cancels the confirmation without sending a removal request and restores focus to More actions
+- **AND** Escape in the viewer acts like Back to album contents. It cannot interrupt a removal in progress.
 
 #### Scenario: Recover from a temporary album removal failure
 
@@ -814,27 +849,28 @@ The app SHALL preview one still selected from current owner album contents by fe
 #### Scenario: Leave an album preview without a source tile
 
 - **WHEN** a keyboard user removes a photo from an album or leaves a preview whose photo is no longer available
-- **THEN** Back to Albums receives focus if the preview still held focus and the session is active
+- **THEN** the viewer closes and the nearest photo still loaded has focus, or Back to Albums without one, while the session is active
 - **AND** a forbidden removal (HTTP 403) clears the preview and leaves Back to Albums available without focusing a hidden tile
-- **AND** a reply after focus moved elsewhere leaves that focus alone
 
-#### Scenario: Still preview does not open the full viewer
+#### Scenario: Album photo opens in the Library's viewer
 
-- **WHEN** the person opens a still preview from owner album contents
-- **THEN** the preview shows one still at a time with Back, navigation between eligible loaded photos and an owner-only Remove from album action
-- **AND** it offers no original download, sharing, info sheet or Files link, and no video playback other than Play motion on a motion photo
+- **WHEN** a person opens a photo from an album in Photos or Hub
+- **THEN** it opens in the viewer the Library uses, over the whole window, titled with the date and time it was taken, with Previous, Next and the position in the album below it
+- **AND** its owner is offered Photo info, Send copy, Save to device, and under More actions Add to album and Remove from album
+- **AND** a person it is shared with is offered only Save to device, Play motion on a motion photo, zoom and navigation
+- **AND** Back, by the arrow, Escape or the system, returns to the album contents
 
 #### Scenario: Inspect a loaded album still
 
-- **WHEN** a member double-taps a loaded album still or activates Zoom in
-- **THEN** the app magnifies the existing preview to 2× without fetching more bytes. Double-tapping keeps the tapped detail under the finger. Zoom in uses the center. A drag pans within the preview without changing photos.
-- **AND** double-tapping again or activating Reset zoom restores the fitted view and swipe navigation. A new selection starts fitted. Removal confirmation suspends zoom. Denial clears the image and zoom controls.
+- **WHEN** a member zooms an open album photo
+- **THEN** it zooms and pans as in the Library viewer, up to 2× from the loaded preview and beyond that with the original
+- **AND** a new selection starts fitted, and denial clears the image and zoom controls
 
 #### Scenario: Pan an album photo with a keyboard
 
-- **WHEN** a member uses an arrow key with Reset zoom focused
-- **THEN** the view moves a quarter of its width or height in that direction and stops at the edge without changing photos or requesting more bytes.
-- **AND** activating Reset zoom restores left and right photo navigation.
+- **WHEN** a member uses an arrow key on the zoomed photo
+- **THEN** the view moves a quarter of its width or height in that direction and stops at the edge without changing photos
+- **AND** at normal size the left and right arrow keys change photos again
 
 ### Requirement: Search
 
