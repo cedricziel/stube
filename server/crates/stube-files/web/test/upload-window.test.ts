@@ -81,12 +81,17 @@ const button = (el: HTMLElement, label: string): HTMLElement => {
 describe("Files uploads", () => {
   it("shows_saved_copy_after_offline_edit", async () => {
     const window = open();
+    const other = open(node(folderId(31), "Other"), window.server);
+    await other.loaded();
+    const before = window.listingReads();
     window.server.onRequest = (method, path) =>
       method === "POST" && path === "/api/files/v1/files"
         ? Response.json({ name: "directions (2).md" }, { status: 201 })
         : undefined;
     await drop(window, [fileOf("directions.md", 24)]);
     await waitFor(() => {
+      expect(window.listingReads()).toBeGreaterThan(before);
+      expect(other.ctx.calls.toast).toEqual([]);
       expect(window.ctx.calls.toast).toContainEqual({
         message: "Saved a separate copy as directions (2).md.",
         opts: { kind: "success" },

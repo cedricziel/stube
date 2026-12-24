@@ -58,7 +58,7 @@ export interface UploadItem {
 export interface UploadHost {
   readonly api: ApiAccess;
   progress(taskId: string, state: ProgressState | null): void;
-  completed?(parent: string, renamedTo?: string): void;
+  completed?(parent: string): void;
 }
 
 export interface UploadOptions {
@@ -76,7 +76,11 @@ export interface UploadOptions {
   readonly now?: () => number;
 }
 
+type UploadCompletion = (parent: string, renamedTo?: string) => void;
+
 interface Item {
+  /** The window that picked the files can differ from the current upload host. */
+  readonly completed: UploadCompletion | undefined;
   readonly id: string;
   readonly request: UploadRequest | ClaimRequest;
   sent: number;
@@ -203,13 +207,17 @@ export class UploadQueue {
   }
 
   /** Queues `requests`; answers the id of each item, in order. */
-  add(requests: readonly (UploadRequest | ClaimRequest)[]): string[] {
+  add(
+    requests: readonly (UploadRequest | ClaimRequest)[],
+    completed?: UploadCompletion,
+  ): string[] {
     const ids: string[] = [];
     for (const request of requests) {
       this.#next += 1;
       const item: Item = {
         id: `upload-${String(this.#next)}`,
         request,
+        completed,
         sent: 0,
         state: "queued",
         error: null,
@@ -431,10 +439,11 @@ export class UploadQueue {
   #done(item: Item, parent: string, saved?: string): void {
     if (item.state !== "uploading") return;
     item.state = "done";
-    this.#host?.completed?.(
-      parent,
-      saved === nameOf(item.request) ? undefined : saved,
-    );
+    if (item.completed) {
+      item.completed(parent, saved === nameOf(item.request) ? undefined : saved);
+    } else {
+      this.#host?.completed?.(parent);
+    }
   }
 
   /**

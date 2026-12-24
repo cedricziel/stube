@@ -128,12 +128,7 @@
       progress: (taskId, state) => {
         ctx.progress(taskId, state);
       },
-      completed(parent, renamedTo) {
-        refreshFolder(parent);
-        if (renamedTo && !ctx.signal.aborted && view.kind === "folder" && view.folder.id === parent) {
-          ctx.toast(`Saved a separate copy as ${renamedTo}.`, { kind: "success" });
-        }
-      },
+      completed: refreshFolder,
     });
   });
 
@@ -474,7 +469,13 @@
     }
     try {
       const { requests, folders, unreadable } = await pick(target.folder);
-      uploads.add(requests);
+      uploads.add(requests, (parent, renamedTo) => {
+        if (ctx.signal.aborted) return;
+        refreshFolder(parent);
+        if (renamedTo && view.kind === "folder" && view.folder.id === parent) {
+          ctx.toast(`Saved a separate copy as ${renamedTo}.`, { kind: "success" });
+        }
+      });
       void uploads.createFolders(target.folder, folders).then((failed) => {
         if (failed.length > 0)
           ctx.toast(`${formats.list(failed)} could not be created.`, {
