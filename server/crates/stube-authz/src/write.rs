@@ -839,6 +839,86 @@ pub async fn replace_share(
     })
 }
 
+/// Turns the share `id` from `before` into `after`, keeping its id and who made it.
+/// Returns whether anything changed. The caller holds the household's lock and read
+/// `before` under it.
+///
+/// # Errors
+///
+/// [`AuthzError::Invalid`] and [`AuthzError::Forbidden`] as for [`replace_share`];
+/// [`ShareUpdateError::Taken`] when the new subject has another share on the object.
+pub(crate) async fn update_share(
+    tx: &mut HouseholdTx,
+    schema: &CompiledSchema,
+    actor: &Principal,
+    id: Uuid,
+    before: &TupleWrite,
+    after: &TupleWrite,
+) -> Result<bool, ShareUpdateError> {
+    let household = tx.household();
+    if before == after {
+        return Ok(false);
+    }
+    validate_write(
+        schema,
+        household,
+        Some(actor),
+        std::slice::from_ref(after),
+        &[],
+    )?;
+    let share = ShareSpec {
+        object: &after.key.object,
+        subject: &after.key.subject,
+        relation: &after.key.relation,
+        expires_at: after.expires_at,
+    };
+    let roles = share_roles(schema, share.object)?;
+    let others = existing_share(tx.conn(), household, &share, &roles).await?;
+    if others.iter().any(|other| other.id != id) {
+        return Err(ShareUpdateError::Taken);
+    }
+    sqlx::query(
+        "UPDATE core.authz_tuples SET relation = $2, subject_relation = $3, expires_at = $4 \
+          WHERE id = $1",
+    )
+    .bind(id)
+    .bind(share.relation)
+    .bind(share.subject.relation.as_deref())
+    .bind(share.expires_at)
+    .execute(tx.conn())
+    .await
+    .map_err(internal)?;
+    let entries: &[(&'static str, &TupleWrite)] = if before.key == after.key {
+        &[("tuple.updated", after)]
+    } else {
+        &[("tuple.removed", before), ("tuple.added", after)]
+    };
+    let audit_actor = AuditActor::of(actor);
+    let mut changed = Changed::default();
+    for (action, tuple) in entries {
+        let entry = AuditEntry {
+            action,
+            key: &tuple.key,
+            expires_at: tuple.expires_at,
+        };
+        audit(tx.conn(), household, &audit_actor, &entry).await?;
+        changed.note(&tuple.key);
+    }
+    bump(tx.conn(), schema, household, &changed).await?;
+    Ok(true)
+}
+
+/// Why [`update_share`] refused.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum ShareUpdateError {
+    /// The new subject has another share on the object.
+    #[error("the subject has another share on the object")]
+    Taken,
+    /// The write itself failed.
+    #[error(transparent)]
+    Authz(#[from] AuthzError),
+}
+
 /// The share being written.
 struct ShareSpec<'a> {
     object: &'a ObjectRef,

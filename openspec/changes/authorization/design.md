@@ -297,7 +297,13 @@ The object's own deleted tuples (those with the object as object, not those nami
   2. Check `access(share)`, then `check(role.implies)`.
   3. Replace any other share-role tuple for the same (object, subject), reusing its id.
   4. Upsert.
-- **Revoking a share.** `DELETE /shares/{id}` accepts only tuples whose relation is a share role and whose subject is not `core/link`. Anything else returns 404, so `parent`, `owner` and group-membership tuples cannot be deleted through it.
+- **Changing a share.** `PATCH /shares/{id}` with `If-Match`. Sharing again also changes a role, but it grants whether or not the share still exists, so it can bring back a share that was removed after the client read it.
+  1. Resolve the object and check `access(share)`, as for creating.
+  2. Take the household's tuple lock and read the share again. Gone is 404; an `etag` other than the one sent is 412.
+  3. Check the permission the resulting role implies and that the subject still belongs to the household.
+  4. Update the tuple in place: id, `created_at` and `created_by` stay. A subject with another share on the object is 409, since the two would become one.
+  - The `etag` is a digest of id, role, audience and expiry, so it needs no column. A client can tell from its presence that the server takes the change.
+- **Revoking a share.** The role is read under the same lock, so a role change that commits first does not save the share. `DELETE /shares/{id}` accepts only tuples whose relation is a share role and whose subject is not `core/link`. Anything else returns 404, so `parent`, `owner` and group-membership tuples cannot be deleted through it.
 - **Shared with me.** `?subject=me` returns share-role tuples whose subject is in S(principal). It omits objects of modules disabled for the household (D14).
 - **Groups.**
   - Creation needs household `manage_groups`. It writes the row and a `manager` tuple for the creator.
@@ -350,7 +356,7 @@ Groups 1–12 in tasks.md need only changes 1–3. Groups 13–14 depend on jobs
 MCP tools:
 
 - `core_authz_check` is read-only.
-- `core_share`, `core_unshare` and `core_revoke_share_link` are destructive. They require confirmation and an `idempotency_key`.
+- `core_share`, `core_update_share`, `core_unshare` and `core_revoke_share_link` are destructive. They require confirmation and an `idempotency_key`.
 - No `core_create_share_link` tool. A share link's token is an anonymous bearer (RFC 6750) that makes household data reachable outside the household for up to 365 days, and the create response is the only place it appears. Confirmation protects honest clients only, so an MCP client that ignores it would walk away with that bearer. Creating links is REST-only (R43), like household export and module toggling in core-foundation (D14, D17). Revoking a link narrows access, so `core_revoke_share_link` stays.
 - `core_list_shares` is read-only.
 - Each tool has a `ParityCase` (R42). Confirmation protects honest clients from model mistakes, not against a malicious client. Object titles are never put into confirmation messages.

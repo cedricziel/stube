@@ -94,6 +94,30 @@ void main() {
     expect(models, isNot(contains("'etag':")));
   });
 
+  test('a body with its own etag gets no second one from the header', () {
+    final components = operationsDocument['components']! as Map;
+    final document = {
+      ...operationsDocument,
+      'components': {
+        'schemas': {
+          ...components['schemas'] as Map,
+          'Folder': {
+            'type': 'object',
+            'properties': {
+              'etag': {'type': 'string'},
+            },
+          },
+        },
+      },
+    };
+
+    final models = _format(emitModels(document));
+    final start = models.indexOf('class Folder {');
+    final folder = models.substring(start, models.indexOf('\n}\n', start));
+    expect('final String? etag;'.allMatches(folder), hasLength(1));
+    expect(folder, contains("etag: json['etag']"));
+  });
+
   test('a paged operation without query parameters declares no arguments', () {
     final source = emitOperations(
       pagedWithoutParametersDocument,

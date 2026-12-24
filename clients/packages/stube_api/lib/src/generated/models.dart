@@ -3481,6 +3481,7 @@ class ShareItem {
     this.audience,
     required this.createdAt,
     this.createdBy,
+    this.etag,
     this.expiresAt,
     required this.id,
     required this.object,
@@ -3494,6 +3495,7 @@ class ShareItem {
         : Audience.fromJson(json['audience'] as String),
     createdAt: json['created_at'] as String,
     createdBy: json['created_by'] == null ? null : json['created_by'] as String,
+    etag: json['etag'] == null ? null : json['etag'] as String,
     expiresAt: json['expires_at'] == null ? null : json['expires_at'] as String,
     id: json['id'] as String,
     object: ObjectDto.fromJson(json['object'] as Map<String, dynamic>),
@@ -3504,6 +3506,7 @@ class ShareItem {
   final Audience? audience;
   final String createdAt;
   final String? createdBy;
+  final String? etag;
   final String? expiresAt;
   final String id;
   final ObjectDto object;
@@ -3513,6 +3516,7 @@ class ShareItem {
     if (audience != null) 'audience': audience!.toJson(),
     'created_at': createdAt,
     if (createdBy != null) 'created_by': createdBy!,
+    if (etag != null) 'etag': etag!,
     if (expiresAt != null) 'expires_at': expiresAt!,
     'id': id,
     'object': object.toJson(),
@@ -3552,6 +3556,50 @@ class ShareRequest {
     'object': object,
     'role': role,
     'subject': subject,
+  };
+}
+
+/// The body of `PATCH /shares/{id}`. What is left out stays as it is.
+class ShareUpdate {
+  const ShareUpdate({this.audience, this.expiresAt, this.role});
+
+  factory ShareUpdate.fromJson(Map<String, dynamic> json) => ShareUpdate(
+    audience: json.containsKey('audience')
+        ? (json['audience'] == null
+              ? const Patch.clear()
+              : Patch.set(Audience.fromJson(json['audience'] as String)))
+        : null,
+    expiresAt: json.containsKey('expires_at')
+        ? (json['expires_at'] == null
+              ? const Patch.clear()
+              : Patch.set(json['expires_at'] as String))
+        : null,
+    role: json.containsKey('role')
+        ? (json['role'] == null
+              ? const Patch.clear()
+              : Patch.set(json['role'] as String))
+        : null,
+  );
+
+  final Patch<Audience>? audience;
+  final Patch<String>? expiresAt;
+  final Patch<String>? role;
+  Map<String, dynamic> toJson() => {
+    if (audience != null)
+      'audience': switch (audience!) {
+        PatchSet<Audience>(:final value) => value.toJson(),
+        PatchClear<Audience>() => null,
+      },
+    if (expiresAt != null)
+      'expires_at': switch (expiresAt!) {
+        PatchSet<String>(:final value) => value,
+        PatchClear<String>() => null,
+      },
+    if (role != null)
+      'role': switch (role!) {
+        PatchSet<String>(:final value) => value,
+        PatchClear<String>() => null,
+      },
   };
 }
 
