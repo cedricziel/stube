@@ -12,12 +12,16 @@ personal address books outside Stube.
 Contacts SHALL expose one Household address book to active household editors
 via CardDAV discovery and SHALL never enumerate other phone accounts.
 
+#### Scenario: Public service location
+- **WHEN** GET or PROPFIND requests `/.well-known/carddav` with Contacts installed
+- **THEN** HTTP 301 points to `/dav/contacts/` without revealing household data
+
 #### Scenario: Two members discover the same destination
 - **WHEN** two members follow the CardDAV well-known redirect and discover their address book homes
 - **THEN** each finds the same Household collection and no personal book
 
 #### Scenario: Denied discovery and access
-- **WHEN** a guest, link or removed member requests discovery, listing, card data or a mutation
+- **WHEN** a guest, link or removed member requests discovery under `/dav/contacts/`, listing, card data or a mutation
 - **THEN** the gateway or module denies access with HTTP 401 or 403 and no card data or change
 
 ### Requirement: Transfer only explicitly selected cards
@@ -51,5 +55,13 @@ ETags, depth-one enumeration and addressbook-multiget.
 - **THEN** HTTP 412 protects the result and the retry produces no additional mutation
 
 #### Scenario: Membership lost after refresh
-- **WHEN** B loses membership and reuses a known href and current ETag to fetch, replace or delete a card
+- **WHEN** B loses membership and presents the old credential in a new request with a known href and current ETag to fetch, replace or delete a card
 - **THEN** HTTP 401 or 403 prevents disclosure and leaves A's card unchanged
+
+#### Scenario: Missing write protection
+- **WHEN** an editor omits the create condition or tries to replace or delete without a specific strong If-Match, including a wildcard
+- **THEN** HTTP 428 leaves the book unchanged
+
+#### Scenario: Conflicting identity
+- **WHEN** a member replaces a UID in place or creates a second resource for an existing UID
+- **THEN** HTTP 403 with no-uid-conflict preserves the original resource

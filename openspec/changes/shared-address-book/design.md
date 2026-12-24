@@ -17,7 +17,7 @@ roles, search index, shared calendar infrastructure or background imports.
 - Register `carddav` at `/dav/contacts/` via WellKnownClaim. Use ProtocolSpec
   and the existing DAV helper. Discover the current principal, home and
   Household collection. Use complete ETag listings and addressbook-multiget
-  for refresh. Do not advertise incremental sync or issue sync tokens.
+  for refresh. This limited profile omits addressbook-query. Do not advertise incremental sync or issue sync tokens.
 - Require a household-bound user and check `core/household#edit` through
   SDK authz on every operation, including discovery and reads. Guests must
   never see the book. Use the principal's transaction scope. Recheck access
