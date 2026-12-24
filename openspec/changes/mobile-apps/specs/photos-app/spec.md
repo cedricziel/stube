@@ -414,6 +414,7 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 
 - **WHEN** an album list shows how much an album holds
 - **THEN** it says "1 item" or "N items", as the bar of the open album does, because an album can hold photos and videos
+- **AND** in My albums an album the person shares with someone says Shared after the number
 
 #### Scenario: Coming back refreshes the albums quietly
 

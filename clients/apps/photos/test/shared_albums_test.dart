@@ -33,6 +33,9 @@ class _Home {
   /// Whether the person has an album of their own.
   bool owns = true;
 
+  /// Whether that album is shared with someone.
+  bool ownIsShared = true;
+
   late final http.Client client = MockClient((request) async {
     requests.add(request);
     final path = request.url.path;
@@ -87,7 +90,13 @@ class _Home {
       return _page([
         if (query['filter'] == 'shared' && visible) _summary,
         if (query['filter'] == 'owned' && owns)
-          {..._summary, 'title': 'Mine', 'role': 'owner', 'owner': _bea},
+          {
+            ..._summary,
+            'title': 'Mine',
+            'role': 'owner',
+            'owner': _bea,
+            'shared': ownIsShared,
+          },
       ]);
     }
     if (!visible) return _problem('Not found', 404);
@@ -242,6 +251,15 @@ void main() {
     expect(find.text('Mine'), findsOneWidget);
     expect(find.text('Hillside'), findsNothing);
     expect(find.text('New album'), findsOneWidget);
+  });
+
+  testWidgets('my_albums_say_which_ones_are_shared', (tester) async {
+    await show(tester);
+    expect(find.text('1 item · Shared'), findsOneWidget);
+
+    home.ownIsShared = false;
+    await tap(tester, find.byTooltip('Refresh albums'));
+    expect(find.text('1 item'), findsOneWidget);
   });
 
   testWidgets('without_own_albums_it_starts_on_the_shared_ones', (
