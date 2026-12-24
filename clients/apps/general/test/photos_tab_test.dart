@@ -272,7 +272,6 @@ void main() {
     await idle(tester);
 
     expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
-    expect(find.text('Still preview'), findsOneWidget);
   }
 
   testWidgets('a_tapped_photo_opens_the_same_preview', (tester) async {
@@ -311,7 +310,7 @@ void main() {
     expect(find.textContaining('private/path'), findsNothing);
     await tester.tap(find.byType(BackButton));
     await idle(tester);
-    expect(find.text('Still preview'), findsOneWidget);
+    expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
     expect(server.count('$assetPath/thumbnail/preview'), 1);
     expect(server.count('$assetPath/original'), 0);
   });
@@ -589,7 +588,7 @@ void main() {
       await tester.pump();
       hold.complete();
       await idle(tester);
-      expect(find.text('Still preview'), findsOneWidget);
+      expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
       expect(platform.page.scripts.join(), isNot(contains('/file/$id')));
     });
   });
@@ -627,7 +626,7 @@ void main() {
     server.holdInfo!.complete();
     await idle(tester);
     expect(find.text('Harbour.jpg'), findsNothing);
-    expect(find.text('Still preview'), findsOneWidget);
+    expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
   });
 
   Future<void> chooseCopy(
@@ -1924,7 +1923,7 @@ void main() {
       if (picker) {
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await idle(tester);
-        expect(find.text('Still preview'), findsOneWidget);
+        expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
       }
       expect(server.additions, isEmpty);
       expect(server.creates, isEmpty);
@@ -1963,7 +1962,7 @@ void main() {
       if (picker) {
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await idle(tester);
-        expect(find.text('Still preview'), findsOneWidget);
+        expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
       }
     });
   }
@@ -2251,14 +2250,14 @@ void main() {
     expect(find.text('Added to Hillside'), findsOneWidget);
     await tester.pageBack();
     await idle(tester);
-    expect(find.text('Still preview'), findsOneWidget);
+    expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
   });
 
   testWidgets('add_to_album_cancel', (tester) async {
     await pickAlbum(tester);
     await tester.binding.handlePopRoute();
     await idle(tester);
-    expect(find.text('Still preview'), findsOneWidget);
+    expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
     expect(server.additions, isEmpty);
   });
 

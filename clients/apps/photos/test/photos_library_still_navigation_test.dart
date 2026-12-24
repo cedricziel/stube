@@ -463,7 +463,7 @@ void main() {
     await rig.open('single', 0);
 
     expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
-    expect(find.text('Still preview'), findsOneWidget);
+    expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
     expect(find.byTooltip('Back to Library'), findsOneWidget);
     expect(rig.previousControl, findsNothing);
     expect(rig.nextControl, findsNothing);

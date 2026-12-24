@@ -193,56 +193,57 @@ class _AlbumShareViewState extends State<AlbumShareView> {
       bindings: {
         const SingleActivator(LogicalKeyboardKey.escape): widget.onBack,
       },
-      child: AlbumPage(
-        fills: widget.fillsPage,
-        bar: StubePageBar(
-          primary: widget.fillsPage,
-          title: 'Share “${widget.album.title}”',
-          backLabel: 'Back to album',
-          backFocus: _back,
-          autofocusBack: true,
-          onBack: widget.onBack,
-        ),
-        children: [
-          Padding(
-            padding: inset,
-            child: Text(
-              'People you share with can look at the photos and videos. They '
-              'cannot add, change or remove any.',
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
-            ),
+      child: AlbumPage.rows(
+        context,
+        child: AlbumPage(
+          fills: widget.fillsPage,
+          bar: StubePageBar(
+            primary: widget.fillsPage,
+            title: 'Share “${widget.album.title}”',
+            backLabel: 'Back to album',
+            backFocus: _back,
+            autofocusBack: true,
+            onBack: widget.onBack,
           ),
-          if (_notice case final notice?)
+          children: [
             Padding(
               padding: inset,
-              child: Semantics(
-                liveRegion: true,
-                child: _failed
-                    ? StubeMessageBlock.error(message: notice)
-                    : StubeMessageBlock.info(message: notice),
+              child: Text(
+                'People you share with can look at the photos and videos. They '
+                'cannot add, change or remove any.',
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
               ),
             ),
-          if (_busy) const StubeLoading(label: 'Updating who can see it'),
-          if (sharing != null)
-            ..._people(sharing)
-          else if (!_busy)
-            TextButton(
-              onPressed: widget.enabled
-                  ? () => unawaited(_run(() async {}, failure: _loadFailure))
-                  : null,
-              child: const Text('Retry'),
-            ),
-        ],
+            if (_notice case final notice?)
+              Padding(
+                padding: inset,
+                child: Semantics(
+                  liveRegion: true,
+                  child: _failed
+                      ? StubeMessageBlock.error(message: notice)
+                      : StubeMessageBlock.info(message: notice),
+                ),
+              ),
+            if (_busy) const StubeLoading(label: 'Updating who can see it'),
+            if (sharing != null)
+              ..._people(sharing)
+            else if (!_busy)
+              TextButton(
+                onPressed: widget.enabled
+                    ? () => unawaited(_run(() async {}, failure: _loadFailure))
+                    : null,
+                child: const Text('Retry'),
+              ),
+          ],
+        ),
       ),
     );
   }
 
   /// The side margin of the rows, for everything between them.
-  EdgeInsets get _inset => EdgeInsets.symmetric(
-    horizontal: Theme.of(context).extension<StubeTokens>()!.space4,
-  );
+  EdgeInsets get _inset => AlbumPage.inset(context);
 
   List<Widget> _people(_Sharing sharing) {
     final household = widget.session.tokens.household;

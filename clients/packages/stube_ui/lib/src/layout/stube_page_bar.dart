@@ -23,6 +23,7 @@ class StubeBarAction {
     this.selectedIcon,
     this.selected,
     this.focusNode,
+    this.menuOnly = false,
   });
 
   /// What it does, as its tooltip and its words in the overflow menu.
@@ -42,6 +43,9 @@ class StubeBarAction {
 
   /// Focus of its button while it is in the bar.
   final FocusNode? focusNode;
+
+  /// Whether it is always behind "More actions", as for something rarely wanted.
+  final bool menuOnly;
 }
 
 /// The bar of a page opened from another one: a back arrow, what the page shows with a quiet
@@ -101,9 +105,11 @@ class StubePageBar extends StatelessWidget implements PreferredSizeWidget {
             (constraints.maxWidth / kMinInteractiveDimension).floor() -
             1 -
             _titleSlots;
-        final shown = actions.length <= slots
-            ? actions.length
-            : (slots - 1).clamp(0, actions.length);
+        final inBar = actions.where((action) => !action.menuOnly).toList();
+        final shown = actions.length <= slots && inBar.length == actions.length
+            ? inBar
+            : inBar.take((slots - 1).clamp(0, inBar.length)).toList();
+        final inMenu = actions.where((action) => !shown.contains(action));
         return AppBar(
           primary: primary,
           automaticallyImplyLeading: false,
@@ -117,7 +123,7 @@ class StubePageBar extends StatelessWidget implements PreferredSizeWidget {
           titleSpacing: tokens?.space1,
           title: StubeBarTitle(title: title, subtitle: subtitle),
           actions: <Widget>[
-            for (final action in actions.take(shown))
+            for (final action in shown)
               IconButton(
                 focusNode: action.focusNode,
                 tooltip: action.label,
@@ -126,12 +132,12 @@ class StubePageBar extends StatelessWidget implements PreferredSizeWidget {
                 selectedIcon: action.selectedIcon,
                 onPressed: action.onPressed,
               ),
-            if (shown < actions.length)
+            if (inMenu.isNotEmpty)
               PopupMenuButton<VoidCallback>(
                 tooltip: 'More actions',
                 onSelected: (run) => run(),
                 itemBuilder: (context) => <PopupMenuEntry<VoidCallback>>[
-                  for (final action in actions.skip(shown))
+                  for (final action in inMenu)
                     PopupMenuItem<VoidCallback>(
                       value: action.onPressed,
                       enabled: action.onPressed != null,
@@ -147,16 +153,29 @@ class StubePageBar extends StatelessWidget implements PreferredSizeWidget {
 }
 
 /// A bar's title with a quiet [subtitle] under it while there is one, in the bar's fixed height.
-/// A long title ends in an ellipsis; screen readers get all of it.
+/// A long title ends in an ellipsis, or gets smaller when it has to stay [whole]; screen readers
+/// get all of it.
 class StubeBarTitle extends StatelessWidget {
   /// Creates the title.
-  const StubeBarTitle({required this.title, this.subtitle, super.key});
+  const StubeBarTitle({
+    required this.title,
+    this.subtitle,
+    this.titleLabel,
+    this.whole = false,
+    super.key,
+  });
 
   /// What the page shows.
   final String title;
 
   /// The second line.
   final String? subtitle;
+
+  /// What screen readers say for [title], when the title is short for something.
+  final String? titleLabel;
+
+  /// Whether a title that does not fit gets smaller instead of being cut, as for a date.
+  final bool whole;
 
   @override
   Widget build(BuildContext context) {
@@ -168,13 +187,16 @@ class StubeBarTitle extends StatelessWidget {
         fit: BoxFit.scaleDown,
         alignment: AlignmentDirectional.centerStart,
         child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: constraints.maxWidth),
+          constraints: BoxConstraints(
+            maxWidth: whole ? double.infinity : constraints.maxWidth,
+          ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               Text(
                 title,
+                semanticsLabel: titleLabel,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: text.titleMedium,
@@ -183,7 +205,9 @@ class StubeBarTitle extends StatelessWidget {
                 subtitle,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: text.bodySmall,
+                style: text.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
               ),
             ],
           ),

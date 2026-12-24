@@ -133,6 +133,9 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   bool _showDescription = false;
   bool _accessLost = false;
   bool _sharing = false;
+
+  /// Whether the person is asked to leave the shared album.
+  bool _leaving = false;
   String? _nextCursor;
   String? _failedCursor;
   bool _failedFirstPage = false;
@@ -927,6 +930,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       _closeSharing();
     } else if (_previewAsset != null || _previewUnavailable) {
       if (!_removing || _previewAsset == null) _backToContents();
+    } else if (_leaving) {
+      _stay();
     } else {
       return false;
     }
@@ -1358,11 +1363,14 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       (asset) => _awaitingThumbnailAuthorization.contains(asset.id),
     );
     final tokens = Theme.of(context).extension<StubeTokens>()!;
-    final inset = EdgeInsets.symmetric(horizontal: tokens.space5);
-    final bar = StubePageBar(
+    final inset = AlbumPage.inset(context);
+    final onLeft = !_owned && _hasLoadedContents && !_accessLost
+        ? widget.onLeft
+        : null;
+    final pageBar = StubePageBar(
       primary: widget.fillsPage,
       title: widget.album.title,
-      subtitle: _countLabel,
+      subtitle: _subtitle,
       backLabel: 'Back to Albums',
       backFocus: _albumsBack,
       onBack: widget.onBack,
@@ -1403,19 +1411,45 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
               ? null
               : () => unawaited(_loadPage()),
         ),
+        if (onLeft != null)
+          StubeBarAction(
+            label: 'Leave album',
+            icon: const Icon(Icons.logout),
+            menuOnly: true,
+            onPressed: _leaving || _remaining != null
+                ? null
+                : () => setState(() => _leaving = true),
+          ),
       ],
     );
-    final above = <Widget>[
-      if (widget.ownerName case final name? when !_owned)
-        Padding(
-          padding: inset.copyWith(bottom: tokens.space2),
-          child: Text(
-            'Shared by $name',
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
+    // The question stays with the bar it came from, wherever the photos are scrolled to.
+    final bar = onLeft == null || !_leaving
+        ? pageBar
+        : CallbackShortcuts(
+            bindings: {const SingleActivator(LogicalKeyboardKey.escape): _stay},
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                pageBar,
+                Padding(
+                  padding: inset,
+                  child: SharedAlbumLeave(
+                    album: widget.album,
+                    session: widget.session,
+                    httpClient: widget.httpClient,
+                    isSessionActive: widget.isSessionActive,
+                    onAuthenticationFailure: widget.onAuthenticationFailure,
+                    onRetryAfter: _retryAfter,
+                    onLeft: onLeft,
+                    onCancel: _stay,
+                    enabled: _remaining == null,
+                  ),
+                ),
+              ],
             ),
-          ),
-        ),
+          );
+    final above = <Widget>[
       if (_hasLoadedContents && description.isNotEmpty) ...[
         Align(
           alignment: AlignmentDirectional.centerStart,
@@ -1448,15 +1482,19 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       if (awaitingThumbnail && visibleAssets.isEmpty && !_loading)
         const StubeLoading(label: 'Checking album access'),
       if (_waitingForDeadline && _assets.isEmpty && error == null)
-        Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text('Try again later'),
-            TextButton(
-              onPressed: _remaining == null ? _retry : null,
-              child: const Text('Retry'),
-            ),
-          ],
+        Padding(
+          padding: inset,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Try again later'),
+              TextButton(
+                onPressed: _remaining == null ? _retry : null,
+                child: const Text('Retry'),
+              ),
+            ],
+          ),
         ),
       if (_hasLoadedContents &&
           visibleAssets.isEmpty &&
@@ -1476,24 +1514,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
                     : 'Photos its owner shares will appear here.',
               ),
     ];
-    final below = <Widget>[
-      ..._moreButton(),
-      if (widget.onLeft case final onLeft?
-          when !_owned && _hasLoadedContents && !_accessLost)
-        Padding(
-          padding: inset,
-          child: SharedAlbumLeave(
-            album: widget.album,
-            session: widget.session,
-            httpClient: widget.httpClient,
-            isSessionActive: widget.isSessionActive,
-            onAuthenticationFailure: widget.onAuthenticationFailure,
-            onRetryAfter: _retryAfter,
-            onLeft: onLeft,
-            enabled: _remaining == null,
-          ),
-        ),
-    ];
+    final below = <Widget>[..._moreButton()];
     Widget column(List<Widget> children) => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: children,
@@ -1568,6 +1589,20 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       SizedBox(height: MediaQuery.sizeOf(context).height * 0.48, child: grid()),
       ...below,
     ]);
+  }
+
+  void _stay() {
+    setState(() => _leaving = false);
+    _albumsBack.requestFocus();
+  }
+
+  /// Who shared the album, if someone else did, and how many items it holds.
+  String? get _subtitle {
+    final parts = [
+      if (widget.ownerName case final name? when !_owned) 'Shared by $name',
+      ?_countLabel,
+    ];
+    return parts.isEmpty ? null : parts.join(' · ');
   }
 
   /// How many items the album holds: counted once all of them are loaded, else as the list said.

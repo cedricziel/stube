@@ -271,14 +271,29 @@ A `429 urn:stube:problem:rate-limited` with a `Retry-After` on the request that 
 - **WHEN** a preview for A answers 429 with a `Retry-After` that has not elapsed, the person goes Back, and then opens B afresh from the grid
 - **THEN** B is requested normally, and opening A again before the deadline stays held by the existing per-asset account deadline
 
-### Requirement: Viewer chrome keeps Back and the Still preview title and handles system Back and Escape
+### Requirement: The viewer names a photo by when it was taken
 
-The viewer SHALL keep the leading "Back to Library" control and the "Still preview" title. Previous, Next and Reset SHALL sit inside the safe area, have at least the size `tokens.targetMin` (`StubeDimensions.targetMin`) and the touch area `tokens.touchTarget` (`StubeDimensions.touchTarget`), and not overlap at 390dp or 320dp. System Back and Escape SHALL behave exactly like the Back control.
+The viewer's title SHALL be the date the photo was taken, with the time below it, on the clock where it was taken.
+
+#### Scenario: A photo with a date
+
+- **WHEN** the viewer shows a photo taken on April 5, 2026 at 12:00
+- **THEN** its title is that date with the time below it, and screen readers also get the day of the week
+- **AND** on a narrow screen the title gets smaller rather than being cut
+
+#### Scenario: A photo without a date
+
+- **WHEN** the photo has no readable date
+- **THEN** its title is "Photo"
+
+### Requirement: Viewer chrome keeps Back and handles system Back and Escape
+
+The viewer SHALL keep the leading "Back to Library" control. Previous, Next and Reset SHALL sit inside the safe area, have at least the size `tokens.targetMin` (`StubeDimensions.targetMin`) and the touch area `tokens.touchTarget` (`StubeDimensions.touchTarget`), and not overlap at 390dp or 320dp. System Back and Escape SHALL behave exactly like the Back control.
 
 #### Scenario: Chrome is kept
 
 - **WHEN** the viewer opens
-- **THEN** the "Back to Library" control and the "Still preview" title are shown as in 3.1
+- **THEN** the "Back to Library" control and the date and time the photo was taken are shown
 
 #### Scenario: Controls fit the safe area
 

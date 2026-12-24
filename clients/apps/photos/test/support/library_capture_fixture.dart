@@ -290,7 +290,7 @@ class LibraryCaptureFixture {
       await tester.pump();
       await tester.tap(tile);
       await phase('viewer', _viewerPictureShown);
-      expect(find.text('Still preview'), findsOneWidget);
+      expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
       expect(find.text('Photo 3 of 7'), findsOneWidget);
       expect(
         find.byKey(const ValueKey('photos-library-still-reset')),

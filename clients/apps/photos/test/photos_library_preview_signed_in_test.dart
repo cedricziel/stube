@@ -741,7 +741,7 @@ void main() {
       expect(_tapActionCount(tester.getSemantics(julyTile)), 1);
       await tester.tap(julyTile);
       await tester.pumpAndSettle();
-      expect(find.text('Still preview'), findsNothing);
+      expect(find.byType(PhotosLibraryStillPreview), findsNothing);
       expect(find.byType(PhotosVideoPage), findsOneWidget);
       await tester.pageBack();
       await tester.pumpAndSettle();
@@ -809,7 +809,7 @@ void main() {
       await settle(tester, done: () => client.previewStarted.isCompleted);
       expect(client.previewStarted.isCompleted, isTrue);
       final previewRequest = await client.previewStarted.future;
-      expect(find.text('Still preview'), findsOneWidget);
+      expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
       await _visibleDecodedPreview(tester);
       expect(_previewImage(tester), findsOneWidget);
 
@@ -899,12 +899,12 @@ void main() {
         reason: 'accepted system Back cancels the held body before disposal',
       );
       expect(
-        find.text('Still preview'),
+        find.byType(PhotosLibraryStillPreview),
         findsOneWidget,
         reason: 'the response was cancelled while the Back transition is open',
       );
       await tester.pumpAndSettle();
-      expect(find.text('Still preview'), findsNothing);
+      expect(find.byType(PhotosLibraryStillPreview), findsNothing);
       expect(scrollState.position.pixels, closeTo(spaceOffset, 0.01));
       scrollState.position.jumpTo(0);
       await tester.pumpAndSettle();
@@ -963,7 +963,7 @@ void main() {
     await tester.pump();
     await settle(
       tester,
-      done: () => find.text('Still preview').evaluate().isEmpty,
+      done: () => find.byType(PhotosLibraryStillPreview).evaluate().isEmpty,
     );
     expect(
       client.requests.where(
@@ -1100,7 +1100,7 @@ void main() {
         1,
         reason: 'the unrelated May body request is in flight',
       );
-      expect(find.text('Still preview'), findsOneWidget);
+      expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
       expect(_previewRawImage(tester), findsOneWidget);
       expect(previewRoute.isCurrent, isTrue);
       heldMay.complete(contents(5, 2, replacementVersion: 'unrelated-new-v'));
@@ -1109,7 +1109,7 @@ void main() {
         done: () => monthLoader!.loadedMonths.containsKey('2026-05'),
       );
       expect(monthLoader!.loadedMonths, contains('2026-05'));
-      expect(find.text('Still preview'), findsOneWidget);
+      expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
       expect(_previewRawImage(tester), findsOneWidget);
       expect(previewRoute.isCurrent, isTrue);
 
@@ -1137,7 +1137,7 @@ void main() {
         done: () => !monthLoader!.containsAcceptedItem(accepted, sibling),
       );
       expect(monthLoader!.containsAcceptedItem(accepted, item), isTrue);
-      expect(find.text('Still preview'), findsOneWidget);
+      expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
       expect(_previewRawImage(tester), findsOneWidget);
       expect(previewRoute.isCurrent, isTrue);
 
@@ -1160,10 +1160,10 @@ void main() {
         PaintingBinding.instance.imageCache.containsKey(provider),
         isFalse,
       );
-      expect(find.text('Still preview'), findsOneWidget);
+      expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
       expect(previewRoute.navigator, isNotNull);
       await tester.pumpAndSettle();
-      expect(find.text('Still preview'), findsNothing);
+      expect(find.byType(PhotosLibraryStillPreview), findsNothing);
 
       // After a move from A to B the grid denies a sibling, then A, then B.
       final a = _item(6, 2);
@@ -1195,7 +1195,7 @@ void main() {
         item: denied,
       );
       void expectBStaysOpen() {
-        expect(find.text('Still preview'), findsOneWidget);
+        expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
         expect(_previewRawImage(tester), findsOneWidget);
         expect(_previewPaintSuppressed(tester), isFalse);
         expect(movedRoute.isCurrent, isTrue);
@@ -1255,7 +1255,7 @@ void main() {
         isFalse,
       );
       await tester.pumpAndSettle();
-      expect(find.text('Still preview'), findsNothing);
+      expect(find.byType(PhotosLibraryStillPreview), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
@@ -1326,7 +1326,7 @@ void main() {
       1,
       reason: 'replacement dismisses the owned preview route',
     );
-    expect(find.text('Still preview'), findsNothing);
+    expect(find.byType(PhotosLibraryStillPreview), findsNothing);
     expect(find.byType(PhotosLibraryScreen), findsOneWidget);
     expect(
       find.byKey(ValueKey('photos-library-item-${item.id}')),
@@ -1402,7 +1402,7 @@ void main() {
     expect(observer.pops, 0);
     expect(cover.isCurrent, isTrue);
     expect(find.text('Account picker remains'), findsOneWidget);
-    expect(find.text('Still preview'), findsNothing);
+    expect(find.byType(PhotosLibraryStillPreview), findsNothing);
     navigator.pop();
     await tester.pumpAndSettle();
     expect(_previewImage(tester), findsNothing);
@@ -1760,7 +1760,7 @@ void main() {
       held[b.id]!.complete(_typedProblem(403));
       await settle(tester, done: () => observer.pops == 1);
       await tester.pumpAndSettle();
-      expect(find.text('Still preview'), findsNothing);
+      expect(find.byType(PhotosLibraryStillPreview), findsNothing);
       expect(months!.containsAcceptedItem(accepted, b), isFalse);
       final pushes = observer.pushed.length;
       expect(
@@ -1922,7 +1922,7 @@ void main() {
         expect(find.semantics.byLabel('Photo preview'), findsNothing);
         expect(find.bySemanticsLabel('Photo preview'), findsNothing);
         expect(
-          find.text('Still preview'),
+          find.byType(PhotosLibraryStillPreview),
           findsOneWidget,
           reason: '401 hides and evicts the preview before route dismissal',
         );
@@ -1940,9 +1940,9 @@ void main() {
         }
         await settle(
           tester,
-          done: () => find.text('Still preview').evaluate().isEmpty,
+          done: () => find.byType(PhotosLibraryStillPreview).evaluate().isEmpty,
         );
-        expect(find.text('Still preview'), findsNothing);
+        expect(find.byType(PhotosLibraryStillPreview), findsNothing);
         expect(
           find.text('Sign in again to view your library.'),
           findsOneWidget,
@@ -2118,7 +2118,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(previewRoute.isActive, isFalse);
-        expect(find.text('Still preview'), findsNothing);
+        expect(find.byType(PhotosLibraryStillPreview), findsNothing);
         expect(observer.pops, variant.cover ? 0 : 1);
         expect(observer.removes, variant.cover ? 1 : 0);
         if (cover != null) {
@@ -2174,14 +2174,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(previewRoute.isActive, isFalse);
     expect(observer.pops, 1);
-    expect(find.text('Still preview'), findsNothing);
+    expect(find.byType(PhotosLibraryStillPreview), findsNothing);
     expect(find.byType(PhotosLibraryScreen), findsOneWidget);
 
     final tile = find.byKey(ValueKey('photos-library-item-${_item(6, 0).id}'));
     await tester.ensureVisible(tile);
     await tester.tap(tile);
     await _visibleDecodedPreview(tester);
-    expect(find.text('Still preview'), findsOneWidget);
+    expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
     expect(_previewPaintSuppressed(tester), isFalse);
     expect(tester.takeException(), isNull);
   });
@@ -2287,7 +2287,7 @@ void main() {
         done: () => find.text('Retry').evaluate().isNotEmpty,
       );
 
-      expect(find.text('Still preview'), findsOneWidget);
+      expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
       expect(find.text('Retry'), findsOneWidget);
       expect(observer.pops, 0);
       await tester.tap(find.text('Retry'));

@@ -71,11 +71,67 @@ void main() {
     expect(ran, ['Favourites']);
   });
 
+  testWidgets('page_bar_keeps_a_rare_action_in_the_menu', (tester) async {
+    await tester.pumpWidget(
+      app(
+        Scaffold(
+          appBar: StubePageBar(
+            title: 'Hillside',
+            backLabel: 'Back',
+            onBack: () {},
+            actions: [
+              for (final label in ['Refresh', 'Leave'])
+                StubeBarAction(
+                  label: label,
+                  icon: const Icon(Icons.circle),
+                  menuOnly: label == 'Leave',
+                  onPressed: () {},
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    expect(find.byTooltip('Refresh'), findsOneWidget);
+    expect(find.byTooltip('Leave'), findsNothing);
+    await tester.tap(find.byTooltip('More actions'));
+    await tester.pumpAndSettle();
+    expect(find.text('Leave'), findsOneWidget);
+    expect(find.text('Refresh'), findsNothing);
+  });
+
   testWidgets('page_bar_keeps_its_height_with_large_text', (tester) async {
     await _show(tester, width: 320, textScale: 3);
     expect(tester.takeException(), isNull);
     expect(tester.getSize(find.byType(AppBar)).height, kToolbarHeight);
     expect(find.text('12 items'), findsOneWidget);
+  });
+
+  testWidgets('bar_title_that_stays_whole_gets_smaller', (tester) async {
+    Future<double> widthOf({required bool whole}) async {
+      await tester.pumpWidget(
+        app(
+          Center(
+            child: SizedBox(
+              width: 60,
+              child: StubeBarTitle(
+                title: 'Apr 5, 2026',
+                titleLabel: 'Sunday, April 5, 2026',
+                subtitle: '12:00',
+                whole: whole,
+              ),
+            ),
+          ),
+        ),
+      );
+      return tester.getSize(find.text('Apr 5, 2026')).width;
+    }
+
+    expect(await widthOf(whole: false), 60, reason: 'cut');
+    expect(await widthOf(whole: true), greaterThan(60), reason: 'scaled');
+    final shown = tester.getRect(find.text('Apr 5, 2026'));
+    expect(shown.width, lessThanOrEqualTo(60.1));
+    expect(find.bySemanticsLabel('Sunday, April 5, 2026'), findsOneWidget);
   });
 
   testWidgets('page_bar_back_arrow_says_where_it_leads', (tester) async {

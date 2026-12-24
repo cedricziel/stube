@@ -149,7 +149,7 @@ void main() {
     await settleOrFail(
       tester,
       done: () =>
-          find.text('Still preview').evaluate().isNotEmpty &&
+          find.byType(PhotosLibraryStillPreview).evaluate().isNotEmpty &&
           find.byType(StubeLoading).evaluate().isEmpty,
       what: 'the still preview to show its image',
     );
@@ -228,7 +228,7 @@ void main() {
     await open(tester, withSendCopy: false);
     await tester.pumpAndSettle();
 
-    expect(find.text('Still preview'), findsOneWidget);
+    expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
     expect(find.byTooltip('Send copy'), findsNothing);
   });
 
@@ -292,7 +292,7 @@ void main() {
       final fetched = requests.firstWhere((r) => r.url.path == _originalPath);
       expect(fetched.headers['authorization'], 'Bearer $accessToken');
       expect(fetched.url.queryParameters, isEmpty);
-      expect(find.text('Still preview'), findsOneWidget);
+      expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
       expect(
         find.byKey(const ValueKey('photos-send-copy-dismiss')),
         findsNothing,
@@ -397,7 +397,7 @@ void main() {
       );
 
       expect(sharer.shared, isEmpty);
-      expect(find.text('Still preview'), findsOneWidget);
+      expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
     },
   );
 
@@ -418,7 +418,7 @@ void main() {
       await choose(tester);
       await settleOrFail(
         tester,
-        done: () => find.text('Still preview').evaluate().isEmpty,
+        done: () => find.byType(PhotosLibraryStillPreview).evaluate().isEmpty,
         what: 'the viewer to close',
       );
 
@@ -448,7 +448,7 @@ void main() {
       unawaited(body.close());
       await elapse(tester);
 
-      expect(find.text('Still preview'), findsNothing);
+      expect(find.byType(PhotosLibraryStillPreview), findsNothing);
       expect(sharer.shared, isEmpty);
       expect(Directory('${root.path}/stube-send-copy').listSync(), isEmpty);
     },
@@ -795,7 +795,7 @@ void main() {
       expect(sharer.shared, isEmpty);
       expect(originalRequests(), 1);
       expect(Directory('${root.path}/stube-send-copy').listSync(), isEmpty);
-      expect(find.text('Still preview'), findsOneWidget);
+      expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
 
       await tester.tap(find.byKey(const ValueKey('photos-send-copy-dismiss')));
       await tester.pump();
@@ -848,7 +848,7 @@ void main() {
       expect(find.textContaining('Nothing was saved'), findsOneWidget);
       expect(find.text(photosSavedMessage), findsNothing);
       expect(Directory('${root.path}/stube-send-copy').listSync(), isEmpty);
-      expect(find.text('Still preview'), findsOneWidget);
+      expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
     });
 
     testWidgets(
@@ -921,7 +921,7 @@ void main() {
         saver.gate!.complete();
         await elapse(tester);
 
-        expect(find.text('Still preview'), findsNothing);
+        expect(find.byType(PhotosLibraryStillPreview), findsNothing);
         expect(find.textContaining('Nothing was saved'), findsNothing);
         expect(saver.saved, hasLength(1));
         expect(Directory('${root.path}/stube-send-copy').listSync(), isEmpty);

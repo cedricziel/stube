@@ -622,12 +622,14 @@ The signed-in Photos app SHALL load album pages and thumbnails through the accou
 - **THEN** one bar replaces the bar of the album list and shows a back arrow named Back to Albums, the album's name, its number of items when known, and its actions in the order Share, Edit, favourites, Refresh
 - **AND** actions that do not fit beside a readable name are behind More actions, last ones first
 - **AND** the photos fill the rest of the page with the side margins and gaps of the Library, and scroll as one page
+- **AND** the album list, albums left behind, and the pages to create, edit and share an album use the same bar or list title and the same side margins
+- **AND** an album someone else shared shows Shared by with their name below its title, and offers Leave album, with its confirmation, behind More actions
 
 #### Scenario: System Back in Albums
 
 - **WHEN** a person uses the system Back on the visible Albums tab
 - **THEN** it closes one step at a time like the arrow or Cancel of what is open: a photo or the share page to its album, an album or albums left behind to the album list, and the new or edit page to where it was opened
-- **AND** a running removal holds Back as it holds the arrow, and Back in a question to delete an album only closes the question
+- **AND** a running removal holds Back as it holds the arrow, and Back in a question to delete or leave an album only closes the question
 - **AND** from the album list Back shows the Library tab in Photos and leaves the Albums page in Hub, and an album left open behind the Library tab never takes Back
 
 #### Scenario: Read a full album description
