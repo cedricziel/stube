@@ -44,6 +44,7 @@
   });
 
   async function load(): Promise<void> {
+    history = undefined;
     message = "";
     retry = false;
     undo = false;
@@ -119,7 +120,8 @@
       </Button>
     {:else if history}
       <p>No previous save yet.</p>
-    {:else if retry}
+    {/if}
+    {#if retry || (history && !history.previous)}
       <Button onclick={() => void load()}>Refresh history</Button>
     {/if}
   </section>

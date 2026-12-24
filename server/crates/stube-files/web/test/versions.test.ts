@@ -19,7 +19,7 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
-async function details(failure?: "stale" | "lost" | "revoked") {
+async function details(failure?: "stale" | "lost" | "revoked" | "empty") {
   const file = node(fileId(32), "Budget.txt");
   const ctx = filesContext({
     api: { ...SPACES, ...folder(node(HOME, ""), [file]) },
@@ -27,9 +27,16 @@ async function details(failure?: "stale" | "lost" | "revoked") {
   const path = `/api/files/v1/files/${pathId(file.id)}/versions`;
   const writes: [string, string | null, string | null][] = [];
   let version = 1;
+  let empty = failure === "empty";
   const fetch = ctx.api.fetch.bind(ctx.api);
   ctx.api.fetch = (url, init) => {
     if (!url.startsWith(path)) return fetch(url, init);
+    if (empty) {
+      empty = false;
+      return Promise.resolve(
+        Response.json({ content_etag: '"1"', previous: null }),
+      );
+    }
     if (init?.method === "POST") {
       const headers = new Headers(init.headers);
       writes.push([
@@ -117,4 +124,11 @@ it("removes the previous save when access is revoked", async () => {
   await screen.findByText("History is no longer available.");
   expect(screen.queryByText("Restore previous save")).toBeNull();
   expect(screen.queryByText(/^Replaced /)).toBeNull();
+});
+
+it("checks for a first overwrite without reopening Details", async () => {
+  await details("empty");
+  await screen.findByText("No previous save yet.");
+  await click("Refresh history");
+  await screen.findByRole("button", { name: "Restore previous save" });
 });
