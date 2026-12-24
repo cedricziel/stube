@@ -441,7 +441,7 @@ void main() {
     );
 
     expect(settled, isTrue);
-    expect(backup.automatic!.scheduleFailed.value, isTrue);
+    expect(backup.automatic!.scheduleFailure.value, ScheduleFailure.schedule);
     expect((await settings.read()).onlyWhileCharging, isTrue);
   });
 

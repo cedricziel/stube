@@ -552,7 +552,7 @@ base class PhotosBackup {
     }
 
     return PhotosBackupSettings(
-      scheduleFailed: () => _control.scheduleFailed.value,
+      scheduleFailure: () => _control.scheduleFailure.value,
       albums: albums,
       read: () async {
         final saved = await setup();

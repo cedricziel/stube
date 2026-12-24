@@ -3,6 +3,7 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:photos/backup/automatic_backup.dart';
 import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/backup/library_source.dart' show LibraryAlbum;
 import 'package:photos/photos_backup_album_choice.dart';
@@ -31,7 +32,7 @@ void main() {
     bool knowsEmpty = true,
     Future<bool> Function(PhotosBackupChoices)? save,
     bool? phoneAlbums,
-    bool scheduleFailed = false,
+    ScheduleFailure? scheduleFailure,
   }) async {
     tester.view.physicalSize = const Size(800, 2000);
     tester.view.devicePixelRatio = 1;
@@ -56,7 +57,7 @@ void main() {
                     saves.add(picked.albums);
                     return true;
                   },
-              scheduleFailed: () => scheduleFailed,
+              scheduleFailure: () => scheduleFailure,
               turnOff: () async {
                 turned.add('off');
                 return true;
@@ -173,7 +174,11 @@ void main() {
   });
 
   testWidgets('settings_name_a_refused_schedule', (tester) async {
-    await show(tester, saved: {'camera'}, scheduleFailed: true);
+    await show(
+      tester,
+      saved: {'camera'},
+      scheduleFailure: ScheduleFailure.schedule,
+    );
     await tester.tap(find.text('All photos'));
     await tester.pump();
     await tester.tap(_save);
@@ -185,6 +190,30 @@ void main() {
     );
     expect(find.textContaining('may still finish'), findsNothing);
     expect(saveAction(tester), isNull);
+  });
+
+  testWidgets('settings_name_a_refused_cancel_with_backup_still_on', (
+    tester,
+  ) async {
+    await show(
+      tester,
+      saved: {'camera'},
+      scheduleFailure: ScheduleFailure.cancel,
+    );
+    await tester.tap(find.text('All photos'));
+    await tester.pump();
+    await tester.tap(_save);
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining('could not cancel scheduled work'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('could not schedule automatic backup'),
+      findsNothing,
+    );
+    expect(find.text('Turn off backup'), findsOneWidget);
   });
 
   testWidgets('a save that leaves work under way, or fails, says so', (

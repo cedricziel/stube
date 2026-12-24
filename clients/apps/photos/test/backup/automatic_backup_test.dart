@@ -404,6 +404,7 @@ void main() {
 
       expect(await file.isOn(), isFalse);
       expect(uploads.chunks, isEmpty);
+      expect(done.scheduleFailure, ScheduleFailure.cancel);
       expect(done.inEffect, isFalse);
     });
 

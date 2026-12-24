@@ -114,7 +114,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     widget.backup?.endsWhenLeft.addListener(_leavingChanged);
     if (widget.backup?.automatic case final automatic?) {
       automatic.on.addListener(_leavingChanged);
-      automatic.scheduleFailed.addListener(_leavingChanged);
+      automatic.scheduleFailure.addListener(_leavingChanged);
       unawaited(automatic.read());
     }
     _noteEnd(widget.backup?.launcher.state);
@@ -164,7 +164,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     final automatic = widget.backup?.automatic;
     return automatic != null &&
         automatic.on.value == true &&
-        !automatic.scheduleFailed.value;
+        automatic.scheduleFailure.value == null;
   }
 
   _Notice? get _shownNotice => switch (_notice) {
@@ -452,7 +452,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     widget.backup?.startWait.removeListener(_startWaitChanged);
     widget.backup?.endsWhenLeft.removeListener(_leavingChanged);
     widget.backup?.automatic?.on.removeListener(_leavingChanged);
-    widget.backup?.automatic?.scheduleFailed.removeListener(_leavingChanged);
+    widget.backup?.automatic?.scheduleFailure.removeListener(_leavingChanged);
     final route = _setupRoute;
     final navigator = _setupNavigator;
     _setupRoute = null;
