@@ -297,6 +297,12 @@ pub fn contribute(
         for route in routes(&handle) {
             contributions.add(route);
         }
+        for type_ in [
+            crate::events::MEMBERSHIP_UPDATED,
+            crate::events::MEMBERSHIP_REMOVED,
+        ] {
+            contributions.add(stube_sdk::EventType::new(type_));
+        }
         Ok(())
     }
 }
@@ -377,6 +383,8 @@ fn account_problem(error: AccountError) -> Problem {
         AccountError::NotFound => Problem::core(CoreProblem::NotFound),
         AccountError::Forbidden => Problem::core(CoreProblem::Forbidden),
         AccountError::VersionMismatch => Problem::core(CoreProblem::PreconditionFailed),
-        error @ (AccountError::Db(_) | AccountError::Random(_)) => internal(error),
+        error @ (AccountError::Db(_) | AccountError::Random(_) | AccountError::Event(_)) => {
+            internal(error)
+        }
     }
 }
