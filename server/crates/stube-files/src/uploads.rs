@@ -142,14 +142,7 @@ pub async fn create(
                     None,
                 )
                 .await?;
-                if let Some(requested) = &request.media_type {
-                    sqlx::query("UPDATE m_files.nodes SET pending_media_type=$2 WHERE id=$1")
-                        .bind(id)
-                        .bind(requested)
-                        .execute(tx.conn())
-                        .await
-                        .map_err(|e| Problem::internal(&e))?;
-                }
+                remember_media_type(&mut tx, id, request.media_type.as_deref()).await?;
                 (StatusCode::CREATED, id, Verb::Created)
             }
             Resolved::Replace(existing) => {
@@ -796,6 +789,23 @@ async fn published(
         changed,
     )
     .await
+}
+
+/// Preserve an explicit type if a replacement arrives before settlement.
+async fn remember_media_type(
+    tx: &mut HouseholdTx,
+    id: Uuid,
+    requested: Option<&str>,
+) -> Result<(), Problem> {
+    if let Some(media_type) = requested {
+        sqlx::query("UPDATE m_files.nodes SET pending_media_type=$2 WHERE id=$1")
+            .bind(id)
+            .bind(media_type)
+            .execute(tx.conn())
+            .await
+            .map_err(|e| Problem::internal(&e))?;
+    }
+    Ok(())
 }
 
 /// The file a create left in the pre-settlement state: same parent and name, same blob, no
