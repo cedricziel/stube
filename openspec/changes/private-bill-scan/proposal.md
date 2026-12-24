@@ -2,12 +2,12 @@
 
 ## Why
 
-A member remembers “meter service charge” but cannot identify the right camera filename. With one English bill photographed on a phone and copied to Linux, they can correct the supplier, find that phrase and download the unchanged image. A second member must see neither the match nor either file.
+A member remembers “meter service charge” but cannot identify the right camera filename. With one English bill photographed on a phone and copied to Linux, they can correct the supplier, find that phrase and download and decrypt the unchanged image. A second member must see neither the match nor either file.
 
 ## What Changes
 
 - Offer a small Linux client of Files. Review local OCR before sending anything to the member's Stube server.
-- Keep the original and reviewed text together in a fresh private Home folder. Search those transcripts locally and show which folder to open in Files.
+- Encrypt the original and reviewed text locally with a personal age identity before putting them in a fresh Home folder. Search those transcripts locally and show which folder to open in Files.
 
 ## Capabilities
 

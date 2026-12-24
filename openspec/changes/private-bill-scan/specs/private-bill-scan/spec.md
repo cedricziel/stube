@@ -22,29 +22,34 @@ The client SHALL recognize one English JPEG or PNG locally and ask the member to
 
 ### Requirement: File a private pair
 
-The client SHALL create a fresh opaque bill folder directly under the authenticated member's WebDAV Home over HTTPS and write the image before the transcript, both with create-only conditions.
+The client SHALL encrypt both files locally using a personal age identity, create a fresh opaque bill folder directly under the authenticated member's WebDAV Home over HTTPS and write the image before the transcript, both with create-only conditions.
 
 #### Scenario: Save and export
 
 - **WHEN** both writes succeed
-- **THEN** the member sees the folder name and downloading its original in Files yields identical bytes
+- **THEN** the member sees the folder name and downloading and decrypting its original yields identical bytes
 
 #### Scenario: Denial or retry
 
-- **WHEN** authentication fails (401), writes are denied (403), folder creation collides (405) or a conditional write fails (412)
+- **WHEN** authentication fails (401), writes are denied (403), folder creation collides (409) or a conditional write fails (412)
 - **THEN** the client stops without overwriting, identifies any possibly incomplete folder and never retries into it
 - **AND** WebDAV status codes apply, without RFC 9457 bodies or Idempotency-Key replay
 
 ### Requirement: Find the scan by printed words
 
-The client SHALL match a nonempty phrase across line breaks and case in Home bill transcripts locally and show the matching folder and supplier without downloading images.
+The client SHALL match a nonempty phrase across line breaks and case in Home bill transcripts after local decryption and show the matching folder and supplier without downloading images.
 
 #### Scenario: Find a charge
 
 - **WHEN** the member searches for “meter service charge” split over two lines
 - **THEN** the matching folder is identified even though its name contains none of those words
 
-#### Scenario: Another account
+#### Scenario: A viewer of an already shared Home
+
+- **WHEN** another account can read the parent folder before upload
+- **THEN** only opaque filenames, sizes, timestamps and ciphertext are exposed and its own age identity cannot recover the supplier, printed words or original
+
+#### Scenario: Another account without a share
 
 - **WHEN** another member searches their Home or requests the same relative paths
 - **THEN** no private hit, transcript or original is returned and missing WebDAV paths return 404
