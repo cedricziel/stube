@@ -94,6 +94,29 @@ final class ThumbnailTransfer {
     }
   }
 
+  /// The file name the server gave the body, from the encoded `filename*` of its
+  /// `Content-Disposition` (RFC 6266); null when it gave none that can be read. It is the
+  /// server's text: a caller that names a file with it cleans it first.
+  String? get fileName => _fileName;
+  String? _fileName;
+
+  static final _encodedName = RegExp(
+    r"filename\*=UTF-8''([^;\s]+)",
+    caseSensitive: false,
+  );
+
+  void _readFileName(http.StreamedResponse response) {
+    if (response.statusCode != 200) return;
+    final header = response.headers['content-disposition'] ?? '';
+    final encoded = _encodedName.firstMatch(header)?.group(1);
+    if (encoded == null) return;
+    try {
+      _fileName = Uri.decodeComponent(encoded);
+    } on Object {
+      // A name that is not valid percent-encoded UTF-8 is no name.
+    }
+  }
+
   /// Whether [cancel] was called.
   bool get isCancelled => _abort.isCompleted;
 
@@ -938,6 +961,7 @@ class _OwnerAlbumThumbnailSendGuard extends http.BaseClient {
       transfer._sendFinished();
       rethrow;
     }
+    transfer._readFileName(response);
     final body = transfer._track(response.stream);
     try {
       // Never read an error body, or refresh and replay, for a stale call.

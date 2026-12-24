@@ -24,6 +24,7 @@ const photosSendCopyTeardownWait = Duration(seconds: 2);
 
 const _folder = 'stube-send-copy';
 const _sniffBytes = 32;
+const _longestName = 60;
 const _flushAfterBytes = 1024 * 1024;
 
 /// How a send ended.
@@ -484,6 +485,9 @@ class PhotosSendCopyService {
   /// photo library. It takes the same steps as [send], and only the last differs: nothing is
   /// shared, and a photo whose type the device does not know is refused, not renamed.
   ///
+  /// The saved photo gets the file name the server gives: its own name for who holds the file,
+  /// and the time it was taken for who sees it only through a shared album.
+  ///
   /// Until the library is asked to store the copy, a cancel, a changed account or a refused
   /// permission stops everything. Just before it is asked, [onCommitting] runs, and from then
   /// on the save cannot be undone: it is neither interrupted nor reported as not saved. An
@@ -512,7 +516,13 @@ class PhotosSendCopyService {
       if (early != null) return early;
       onCommitting?.call();
       try {
-        await target.save(file);
+        await target.save(
+          PhotosCopyFile(
+            path: file.path,
+            name: _savedName(transfer.fileName, file.name),
+            mimeType: file.mimeType,
+          ),
+        );
       } on PhotosCopySaveException catch (error) {
         return switch (error.failure) {
           PhotosCopySaveFailure.permissionDenied =>
@@ -528,6 +538,19 @@ class PhotosSendCopyService {
       return PhotosSendCopyStatus.saved;
     },
   );
+
+  /// The server's [given] name with the extension of [plain], which the bytes decided, or
+  /// [plain] when no usable name was given. Nothing in it can name a folder.
+  static String _savedName(String? given, String plain) {
+    final dot = given?.lastIndexOf('.') ?? -1;
+    final stem = (dot > 0 ? given!.substring(0, dot) : given ?? '')
+        .replaceAll(RegExp(r'[\x00-\x1f\x7f/\\:*?"<>|]'), '_')
+        .replaceFirst(RegExp(r'^[.\s]+'), '')
+        .trimRight();
+    if (stem.isEmpty) return plain;
+    final short = String.fromCharCodes(stem.runes.take(_longestName));
+    return '$short${plain.substring(plain.lastIndexOf('.'))}';
+  }
 
   Future<PhotosSendCopyResult> _deliver({
     bool preview = false,

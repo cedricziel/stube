@@ -83,7 +83,15 @@ class _Home {
     if (path.endsWith('/original')) {
       return originalGone
           ? _problem('Not found', 404)
-          : http.Response.bytes(base64Decode(_png), 200);
+          : http.Response.bytes(
+              base64Decode(_png),
+              200,
+              headers: {
+                'content-disposition':
+                    'attachment; filename="2026-01-01_000000.png"; '
+                    "filename*=UTF-8''2026-01-01_000000.png",
+              },
+            );
     }
     if (path.endsWith('/assets')) {
       return _page([
@@ -300,6 +308,7 @@ void main() {
       what: 'the photo to be saved',
     );
     expect(saver.saved.single.bytes, base64Decode(_png));
+    expect(saver.saved.single.file.name, '2026-01-01_000000.png');
     expect(home.requests.where(_isOriginal), hasLength(1));
     expect(changes(), isEmpty);
   });

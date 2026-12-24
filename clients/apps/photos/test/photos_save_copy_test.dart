@@ -114,6 +114,38 @@ void main() {
     },
   );
 
+  for (final (header, name) in [
+    (
+      'attachment; filename="2026-07-12_100000.heic"; '
+          "filename*=UTF-8''2026-07-12_100000.heic",
+      '2026-07-12_100000.jpg',
+    ),
+    (
+      "inline; filename=\"See_.jpg\"; filename*=UTF-8''See%C3%A9.jpg",
+      'Seeé.jpg',
+    ),
+    ("attachment; filename*=UTF-8''..%2F..%2Fsecret.jpg", '_.._secret.jpg'),
+    ("attachment; filename*=UTF-8''%FF.jpg", 'Photo.jpg'),
+    ('attachment', 'Photo.jpg'),
+  ]) {
+    test('a saved photo is called $name for $header', () async {
+      final result = await save(
+        clientOver(
+          (_) async => http.StreamedResponse(
+            Stream.value(_jpegWithMetadata()),
+            200,
+            headers: {'content-disposition': header},
+          ),
+        ),
+      );
+
+      expect(result.status, PhotosSendCopyStatus.saved);
+      final file = saver.saved.single.file;
+      expect(file.name, name);
+      expect(file.path, endsWith('/Photo.jpg'));
+    });
+  }
+
   test('save_twice_remembers_it_and_adds_a_second_copy_when_asked', () async {
     expect(service.hasSaved(session, _assetId), isFalse);
 
