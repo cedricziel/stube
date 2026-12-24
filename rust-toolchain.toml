@@ -1,4 +1,3 @@
 [toolchain]
-# Raised by Dependabot in a PR of its own: a new release may format or lint differently.
-channel = "1.100.1"
+channel = "stable"
 components = ["rustfmt", "clippy"]
