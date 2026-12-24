@@ -10,6 +10,8 @@ In the web desktop, household administrators can enable modules from **Admin →
 
 See the [household roadmap](docs/roadmap.md) for priorities, proposed changes and the Nextcloud switching trial.
 
+For Compose, [schedule a backup and rehearse a clean restore](docs/operations/backup.md) before relying on Stube for the only copy of a file.
+
 ## Run it
 
 ```bash
