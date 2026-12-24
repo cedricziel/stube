@@ -503,6 +503,8 @@ async fn revoked_member_multiget() {
 fn contacts_discovery_when_enabled() {
     assert_eq!(Contacts.manifest().protocols, ["carddav"]);
     let mut registry = stube_sdk::Registry::default();
+    registry.provide(Capability::Db);
+    registry.provide(Capability::Authz);
     registry.register(Box::new(Contacts)).unwrap();
     let order = registry
         .resolve(&stube_sdk::ModulesConfig::default())
