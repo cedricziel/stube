@@ -80,6 +80,13 @@ class FilesApi {
   Future<void> listAvailableMounts() =>
       _client.get<void>('/api/files/v1/mounts/available');
 
+  /// listFileVersions
+  Future<FileVersions> listFileVersions({required String id}) =>
+      _client.get<FileVersions>(
+        '/api/files/v1/files/${id}/versions',
+        decode: (json) => FileVersions.fromJson(json as Map<String, dynamic>),
+      );
+
   /// listFolderChildren
   Future<void> listFolderChildren({required String id}) =>
       _client.get<void>('/api/files/v1/folders/${id}/children');

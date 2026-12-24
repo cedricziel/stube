@@ -1175,6 +1175,24 @@ class FailedIndex {
   Map<String, dynamic> toJson() => {'code': code, 'count': count};
 }
 
+class FileVersions {
+  const FileVersions({required this.contentEtag, this.previous});
+
+  factory FileVersions.fromJson(Map<String, dynamic> json) => FileVersions(
+    contentEtag: json['content_etag'] as String,
+    previous: json['previous'] == null
+        ? null
+        : PreviousSave.fromJson(json['previous'] as Map<String, dynamic>),
+  );
+
+  final String contentEtag;
+  final PreviousSave? previous;
+  Map<String, dynamic> toJson() => {
+    'content_etag': contentEtag,
+    if (previous != null) 'previous': previous!.toJson(),
+  };
+}
+
 class FilesCopyAccepted {
   const FilesCopyAccepted({required this.folder, required this.job});
 
@@ -3048,6 +3066,29 @@ class PhotosUpdateAlbum {
     if (description != null) 'description': description!,
     if (sort != null) 'sort': sort!,
     if (title != null) 'title': title!,
+  };
+}
+
+class PreviousSave {
+  const PreviousSave({
+    required this.replacedAt,
+    required this.size,
+    required this.version,
+  });
+
+  factory PreviousSave.fromJson(Map<String, dynamic> json) => PreviousSave(
+    replacedAt: json['replaced_at'] as String,
+    size: json['size'] as int,
+    version: json['version'] as int,
+  );
+
+  final String replacedAt;
+  final int size;
+  final int version;
+  Map<String, dynamic> toJson() => {
+    'replaced_at': replacedAt,
+    'size': size,
+    'version': version,
   };
 }
 
