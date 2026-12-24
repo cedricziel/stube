@@ -88,7 +88,7 @@ pub(crate) async fn item_in(
     Ok(item.with_parent(path.parent().map(|p| global_id(p.kind, p.id))))
 }
 
-/// Serialize with all authorization writes before reading either the tree or its audience.
+/// Lock the path and serialize authorization writes before validating the audience.
 pub(crate) async fn require_private(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
@@ -98,6 +98,8 @@ pub(crate) async fn require_private(
     let denied = || Problem::core(CoreProblem::Forbidden);
     let account = crate::spaces::home_owner(principal).ok_or_else(denied)?;
     let authz = ctx.authz()?;
+    // Moves take root-to-leaf row locks before writing authorization tuples.
+    lock_move(tx, id, None).await?;
     // Even an empty batch locks the household revision through commit.
     authz.write(tx, principal, &[], &[]).await?;
     let chain = Chain::load(tx, id)

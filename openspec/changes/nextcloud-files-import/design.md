@@ -29,7 +29,7 @@ Use GET /nodes/{id}?private_home_only=true to check a saved node before sending
 bytes. Require the affirmative Stube-Private-Home response header. Older servers
 ignore unknown queries and cannot supply that proof. Recheck at creation even
 after a successful read. Only fresh creates qualify, never ensure or replace.
-An empty SDK Authz write serializes the transaction on the same household revision
+Lock the destination path in move order first. An empty SDK Authz write serializes the transaction on the same household revision
 as tuple, link and group changes before resolving readers and checking the Home root.
 Require the owner as the sole expanded viewer. No new SDK surface.
 

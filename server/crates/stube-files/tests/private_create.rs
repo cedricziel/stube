@@ -170,3 +170,76 @@ async fn link_blocks_private_creation_but_ordinary_creation_still_works() {
         body.as_object_mut().unwrap().remove("private_home_only");
     }
 }
+
+#[tokio::test]
+async fn move_locks_path_before_private_create_checks_readers() {
+    use stube_sdk::db::sqlx;
+    let db = migrated().await;
+    let h = household(db.db(), "Trial").await;
+    let owner = member(db.db(), h, "member").await;
+    let reader = member(db.db(), h, "member").await;
+    let ctx = context(db.db());
+    let (space, root) = home(&ctx, &owner).await;
+    let mut tx = begin(db.db(), h).await;
+    let parent = linked_folder(&mut tx, &owner, space, root, "Trip").await;
+    tx.commit().await.unwrap();
+
+    let mut moving = begin(db.db(), h).await;
+    sqlx::query("SELECT id FROM m_files.nodes WHERE id=$1 FOR UPDATE")
+        .bind(parent)
+        .execute(moving.conn())
+        .await
+        .unwrap();
+    let router = app(&db, ctx, owner.clone(), "token");
+    let request = tokio::spawn(async move {
+        let body = json!({"parent": format!("stube:files:folder:{parent}"), "name":"New", "private_home_only":true});
+        call(
+            router,
+            Method::POST,
+            "/api/files/v1/folders",
+            "token",
+            None,
+            Some(&body.to_string()),
+        )
+        .await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    assert!(!request.is_finished());
+    grant(
+        &mut moving,
+        &owner,
+        vec![(
+            ObjectRef::new("files/folder", parent),
+            "viewer",
+            account_of(&reader),
+        )],
+    )
+    .await;
+    moving.commit().await.unwrap();
+    assert_eq!(request.await.unwrap().0, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn private_create_never_adopts_an_unsettled_file() {
+    let db = migrated().await;
+    let h = household(db.db(), "Trial").await;
+    let owner = member(db.db(), h, "member").await;
+    let ctx = context(db.db());
+    let (space, root) = home(&ctx, &owner).await;
+    let mut tx = begin(db.db(), h).await;
+    common::linked_file(&mut tx, &owner, space, root, "Pending").await;
+    tx.commit().await.unwrap();
+    let router = app(&db, ctx, owner, "token");
+    let body = json!({"parent": format!("stube:files:folder:{root}"), "name":"Pending", "blob":"00".repeat(32),"private_home_only":true});
+    let result = call(
+        router,
+        Method::POST,
+        "/api/files/v1/files",
+        "token",
+        None,
+        Some(&body.to_string()),
+    )
+    .await;
+    assert_eq!(result.0, StatusCode::CONFLICT, "{result:?}");
+    assert_eq!(result.1["type"], "urn:stube:problem:files:name-conflict");
+}
