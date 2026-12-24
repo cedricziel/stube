@@ -124,4 +124,14 @@ void main() {
     await pair.check(report: notices.add);
     expect(notices.single, contains('local.txt'));
   });
+
+  test('ambiguous_siblings_stop_before_download', () async {
+    File('${pair.local.path}/Plans/trip.txt')
+      ..createSync(recursive: true)
+      ..writeAsStringSync('private');
+    pair.includeTree();
+    await expectLater(pair.check(), throwsStateError);
+    expect(downloads, 0);
+    expect(File('${pair.local.path}/Plans/Trip.txt').existsSync(), isFalse);
+  });
 }
