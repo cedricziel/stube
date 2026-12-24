@@ -17,13 +17,13 @@ use crate::album_items::{
     PhotosRemoveSkipped, PhotosRemovedAssets, PhotosSkipReason, PhotosSkippedAsset,
 };
 use crate::album_listing;
-use crate::albums::{self, Album, AlbumsQuery, NewAlbum, PhotosAlbumSummary};
+use crate::albums::{self, Album, AlbumsQuery, NewAlbum, PhotosAlbumAudience, PhotosAlbumSummary};
 use crate::albums_rest::{PhotosAlbumAssetPage, PhotosAlbumPage};
 use crate::http::PhotosTimelineBucketItem;
 
 /// The album tools.
 pub(crate) fn tools() -> Result<[ToolSpec; 7], IncompleteTool> {
-    let output = serde_json::to_value(Album::schema()).unwrap_or_default();
+    let output = album_schema();
     let create = ToolSpec::builder(
         "create_album",
         "Create album",
@@ -134,7 +134,7 @@ fn update_tool() -> Result<ToolSpec, IncompleteTool> {
         "required": ["album", "revision"],
         "additionalProperties": false,
     }))
-    .output_schema(serde_json::to_value(Album::schema()).unwrap_or_default())
+    .output_schema(album_schema())
     // Idempotent in effect: the same call again is `precondition-failed` once it has changed
     // the album, and changes nothing if it did not.
     .annotations(ToolAnnotations::new(false, false, true, false))
@@ -241,6 +241,16 @@ fn remove_tool() -> Result<ToolSpec, IncompleteTool> {
     .output_trust(OutputTrust::UserControlled)
     .rest_counterpart("POST", "/albums/{id}/assets/remove")
     .build()
+}
+
+/// The schema of one album, with its audience inlined: a tool schema has no components to
+/// resolve a `$ref` against.
+fn album_schema() -> serde_json::Value {
+    let mut root = serde_json::to_value(Album::schema()).unwrap_or_default();
+    if let Some(audience) = root.pointer_mut("/properties/audience/oneOf/0") {
+        *audience = serde_json::to_value(PhotosAlbumAudience::schema()).unwrap_or_default();
+    }
+    root
 }
 
 /// The schema of a page, with the album entry inlined: a tool schema has no components to
@@ -389,4 +399,15 @@ fn album_id(args: &serde_json::Value, name: &str) -> Result<Uuid, Problem> {
         .ok_or_else(|| {
             Problem::validation([FieldError::new(format!("/{name}"), "not a photos album id")])
         })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn no_tool_schema_refers_to_a_component() {
+        for tool in super::tools().unwrap() {
+            let schemas = format!("{}{}", tool.input_schema, tool.output_schema);
+            assert!(!schemas.contains("$ref"), "{}: {schemas}", tool.action);
+        }
+    }
 }

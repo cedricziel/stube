@@ -634,8 +634,8 @@ async fn already_shown(
     let granted: Vec<Uuid> = sqlx::query_scalar(
         "SELECT g.asset_id FROM album_grants g \
            JOIN assets a ON a.household_id = g.household_id AND a.id = g.asset_id \
-          WHERE g.album_id = $1 AND a.content_blake3 IN ( \
-            SELECT content_blake3 FROM assets WHERE id = ANY($2))",
+          WHERE g.album_id = $1 AND (g.asset_id = ANY($2) OR a.content_blake3 IN ( \
+            SELECT content_blake3 FROM assets WHERE id = ANY($2)))",
     )
     .bind(album)
     .bind(&ids)
@@ -650,7 +650,8 @@ async fn already_shown(
     let shown: HashSet<_> = granted.iter().filter_map(|id| content.get(id)).collect();
     Ok(ids
         .into_iter()
-        .filter(|id| content.get(id).is_some_and(|own| shown.contains(own)))
+        // The asset itself first: an unread hash has no content to compare.
+        .filter(|id| granted.contains(id) || content.get(id).is_some_and(|own| shown.contains(own)))
         .collect())
 }
 
@@ -1279,6 +1280,29 @@ mod tests {
 
         assert_eq!(added.added, [global_asset(mine), global_asset(second)]);
         assert_eq!(w.rows(album).await, 4);
+    }
+
+    #[tokio::test]
+    async fn a_shown_photo_with_an_unread_hash_is_already_present() {
+        let w = world().await;
+        let album = w.album().await;
+        let photo = w.photo().await;
+        let mut tx = begin(w.db(), w.home).await;
+        sqlx::query("UPDATE assets SET content_blake3 = NULL WHERE id = $1")
+            .bind(photo)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let other = member(w.db(), w.home, "member").await;
+        row_of(&w, album, photo, &other, true).await;
+
+        let added = w.add(album, &[photo]).await.unwrap();
+
+        assert_eq!(
+            added.skipped,
+            [skipped(photo, PhotosSkipReason::AlreadyPresent)]
+        );
     }
 
     #[tokio::test]
