@@ -7,6 +7,7 @@ import 'backup/account_scope.dart';
 import 'backup/backup_policy.dart';
 import 'backup/backup_registration.dart';
 import 'backup/device_folder_name.dart';
+import 'photos_backup_album_choice.dart';
 
 /// What the setup form asks its caller to count (mobile-apps 17.1): the items a backup of
 /// [scope] would cover, from [since] on.
@@ -61,7 +62,8 @@ typedef BackupSetupCounter = Future<int> Function(
 );
 
 /// The setup form of a new backup device (mobile-apps 17.1, D6, D7): the device folder name the
-/// person confirms, the policy (defaults of D7), where the backup starts and how many items that
+/// person confirms, what to back up (all photos or selected albums, A36), the policy (defaults
+/// of D7), where the backup starts and how many items that
 /// is, and a way to skip.
 ///
 /// It reads nothing and writes nothing: the caller supplies [countItems] and [onSubmit].
@@ -91,6 +93,7 @@ class PhotosBackupSetupForm extends StatefulWidget {
     this.onBack,
     this.initialChoice,
     this.takenNames = const [],
+    this.albums,
     super.key,
   });
 
@@ -101,6 +104,9 @@ class PhotosBackupSetupForm extends StatefulWidget {
 
   /// Names of backup folders already on the server: the suggestion is numbered past them.
   final List<String> takenNames;
+
+  /// The phone's albums, or null where there is no choice of albums to offer.
+  final BackupSetupAlbums? albums;
 
   /// The name of the folder being continued, or null for a new device whose name is edited.
   final String? fixedDeviceName;
@@ -170,6 +176,7 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
   var _onlyWhileCharging = false;
   var _includeVideos = true;
   var _from = _fromByDefault;
+  Set<String>? _albums;
   DateTime? _keptDay;
   _Count _count = const _CountUnavailable();
   var _countGeneration = 0;
@@ -218,6 +225,7 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
     _onlyWhileCharging = policy.onlyWhileCharging;
     _includeVideos = policy.includeVideos;
     _keptDay = kept?.since;
+    _albums = widget.albums == null ? null : kept?.albums;
     _from = switch (kept) {
       null => _fromByDefault,
       BackupSetupChoice(since: null) => _From.allTime,
@@ -248,7 +256,7 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
   void _startCount() {
     final generation = ++_countGeneration;
     final count = widget.countItems;
-    if (count == null) {
+    if (count == null || _noAlbum) {
       _count = const _CountUnavailable();
       return;
     }
@@ -257,6 +265,7 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
       scope: widget.scope,
       since: _since,
       includeVideos: _includeVideos,
+      albums: _albums,
     );
     Future<int> answer;
     try {
@@ -291,7 +300,9 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
     return deviceFolderNameProblem(name);
   }
 
-  bool get _valid => _trimmedName != null && _nameProblem == null;
+  bool get _noAlbum => _albums?.isEmpty ?? false;
+
+  bool get _valid => _trimmedName != null && _nameProblem == null && !_noAlbum;
 
   bool get _locked => _submitting || _submitted;
 
@@ -306,6 +317,7 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
       includeVideos: _includeVideos,
     ),
     since: _since,
+    albums: _albums,
   );
 
   Future<void> _submit() async {
@@ -396,6 +408,18 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
               Text('Photos/${_trimmedName!}', style: text.bodyMedium),
             ],
           ],
+          if (widget.albums case final albums?)
+            PhotosBackupAlbumChoice(
+              key: ValueKey(_epoch),
+              albums: albums,
+              picked: _albums,
+              onChanged: locked
+                  ? null
+                  : (picked) => setState(() {
+                      _albums = picked;
+                      _startCount();
+                    }),
+            ),
           RadioGroup<_From>(
             groupValue: _from,
             onChanged: (value) {
@@ -412,9 +436,7 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
                   key: const ValueKey('photos-backup-setup-from-all'),
                   value: _From.allTime,
                   enabled: !locked,
-                  title: Text(
-                    _includeVideos ? 'All photos and videos' : 'All photos',
-                  ),
+                  title: const Text('All time'),
                 ),
                 RadioListTile<_From>(
                   key: const ValueKey('photos-backup-setup-from-today'),
@@ -431,12 +453,16 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
           ),
           Padding(
             padding: EdgeInsets.symmetric(horizontal: tokens.space4),
-            child: _CountLine(
-              count: _count,
-              since: _since,
-              day: _day,
-              onAgain: locked ? null : _recount,
-            ),
+            child: _noAlbum
+                ? const StubeMessageBlock.info(
+                    message: 'Pick at least one album.',
+                  )
+                : _CountLine(
+                    count: _count,
+                    since: _since,
+                    day: _day,
+                    onAgain: locked ? null : _recount,
+                  ),
           ),
           RadioGroup<CellularUse>(
             groupValue: _cellular,

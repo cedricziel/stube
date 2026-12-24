@@ -1266,6 +1266,42 @@ Future<void> _replaceSetupFile(
   }
 }
 
+/// Replaces the choice of albums in the record of [scope] in [durable] (`null`: all photos) and
+/// returns the record as it is now. Everything else stays as it was. Throws
+/// [BackupSetupChanged] when there is no record and [BackupSetupUnreadable] when it cannot be
+/// read.
+Future<BackupSetup> writeAlbumChoice(
+  Directory durable,
+  AccountScope scope,
+  Set<String>? albums, {
+  String Function()? temporaryToken,
+}) async {
+  if (albums != null && albums.isEmpty) {
+    throw ArgumentError('a choice of albums holds at least one');
+  }
+  final setup = await readBackupSetup(durable, scope);
+  if (setup == null) throw const BackupSetupChanged();
+  await _replaceSetupFile(
+    '${durable.path}/$backupSetupFileName',
+    _setupRecord(
+      scope,
+      setup.state,
+      id: setup.deviceId,
+      name: setup.deviceName,
+      household: setup.household,
+      policy: setup.policy,
+      since: setup.since,
+      confirmedAt: setup.confirmedAt,
+      continueFolder: setup.continueFolder,
+      confirmedAccess: setup.confirmedAccess,
+      albums: albums,
+    ),
+    (temporaryToken ?? _randomToken)(),
+    () {},
+  );
+  return (await readBackupSetup(durable, scope))!;
+}
+
 /// Finishes the pending Continue [expected] (mobile-apps 17.2): the record in [durable] is read
 /// again and must be [expected] in every field, then is replaced in one step by the same record
 /// with its state `complete`. The version, the folder, the policy, the start day and the

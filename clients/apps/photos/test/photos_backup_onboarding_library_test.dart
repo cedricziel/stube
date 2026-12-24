@@ -85,6 +85,23 @@ void main() {
     );
   });
 
+  test('the albums are listed for the signed-in account only', () async {
+    library.listedAlbums = const [
+      LibraryAlbum(id: 'camera', name: 'Camera', count: 2),
+    ];
+    final albums = adapter
+        .ports(
+          suggestedDeviceName: (_) => '',
+          registerDevice: (_) async {},
+          startFirstRun: (_) async {},
+        )
+        .albums!(_alex);
+
+    expect((await albums.list()).single.name, 'Camera');
+    signedIn = null;
+    expect(albums.list(), throwsA(isA<OnboardingSessionChanged>()));
+  });
+
   group('reading access', () {
     test('looks at the permission only: no prompt, no scan', () async {
       final access = await adapter.readAccess(_alex);

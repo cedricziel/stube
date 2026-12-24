@@ -919,6 +919,36 @@ final class BackupLedger {
             .get(),
   );
 
+  /// Deletes the unsettled rows of [deviceId] whose asset [keep] does not want, and returns them.
+  /// A row with a Files link stays: it is the evidence of an earlier backup.
+  Future<List<AssetRow>> dropUnfinished(
+    String deviceId, {
+    required bool Function(String localId) keep,
+  }) => _tx(() async {
+    final rows =
+        await (_db.select(_db.assets)..where(
+              (a) =>
+                  a.deviceId.equals(deviceId) &
+                  a.status.isNotIn(const ['done']) &
+                  a.fileId.isNull(),
+            ))
+            .get();
+    final dropped = [
+      for (final row in rows)
+        if (!keep(row.localId)) row,
+    ];
+    for (final row in dropped) {
+      await (_db.delete(_db.assets)..where(
+            (a) =>
+                a.deviceId.equals(deviceId) &
+                a.localId.equals(row.localId) &
+                a.resource.equals(row.resource),
+          ))
+          .go();
+    }
+    return dropped;
+  });
+
   /// Opens a run and returns its id.
   ///
   /// A run belongs to the ledger, so to one account, not to a device: each

@@ -159,6 +159,7 @@ final class ForegroundBackup {
     this.savedPolicy,
     this.since = _allTime,
     this.albums = _allPhotos,
+    this.savedChoiceHolds,
     required this.isCurrent,
     required this.sessionEnded,
     required this.onAuthenticationFailure,
@@ -226,6 +227,10 @@ final class ForegroundBackup {
 
   /// The ids of the albums to back up, or `null` for all photos; read once per run.
   final Set<String>? Function() albums;
+
+  /// Whether what is saved still asks for the albums a run started with; a run asks before it
+  /// starts anything new. Null where nothing can change them.
+  final Future<bool> Function(Set<String>? albums)? savedChoiceHolds;
 
   static DateTime? _allTime() => null;
   static Set<String>? _allPhotos() => null;
@@ -389,6 +394,8 @@ final class ForegroundBackup {
         held: reconciled.held,
       );
     }
+    final picked = albums();
+    final holds = savedChoiceHolds;
     return ForegroundRun(
       ledger: ledger,
       deviceId: deviceId,
@@ -439,7 +446,8 @@ final class ForegroundBackup {
             ),
       policy: policy(),
       since: since(),
-      albums: albums(),
+      albums: picked,
+      stillChosen: holds == null ? () async => true : () => holds(picked),
       conditions: conditions,
       lockFile: backupLockFile(durable),
       freeBytes: freeBytesOf(

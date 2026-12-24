@@ -17,9 +17,11 @@ import 'backup/automatic_backup.dart' show keepScheduledFor;
 import 'backup/background_tasks.dart';
 import 'backup/backup_enrollment.dart';
 import 'backup/device_conditions.dart' show deviceConditionsFrom;
+import 'backup/first_run_launcher.dart' show FirstRunPhase;
 import 'backup/ledger_file.dart' show openExistingBackupLedger;
 import 'backup/native_account_cleanup.dart';
 import 'backup/native_uploads.dart';
+import 'backup/overdue_backup.dart';
 import 'backup/staging_space.dart' show freeBytesOf;
 import 'import/album_guard.dart' show AlbumListing;
 import 'import/albums_adapter.dart' show SdkAlbums;
@@ -44,6 +46,7 @@ import 'import/share_sheet.dart' show ShareAccount, ShareIdentity;
 import 'import/share_snapshot_feed.dart'
     show SnapshotAccountInput, shareSignInId;
 import 'import/share_snapshot_setup.dart';
+import 'overdue_backup_notice.dart';
 import 'photos_backup_composition.dart';
 import 'photos_backup_onboarding.dart';
 import 'photos_backup_page.dart';
@@ -3380,6 +3383,12 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         ),
         now: widget.now ?? DateTime.now,
         backup: backup,
+        overdueNotice: OverdueBackupNotice(
+          read: () => _readOverdueBackup(session),
+          changes: backup?.launcher.states.where(
+            (state) => state.phase == FirstRunPhase.ended,
+          ),
+        ),
       ),
     );
     _backupRoute = route;
@@ -3393,6 +3402,18 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         _backupNavigator = null;
         onLeft?.call();
       }),
+    );
+  }
+
+  Future<OverdueBackup?> _readOverdueBackup(AccountSession session) async {
+    final services = _services;
+    if (services == null || !_isActiveSession(session)) return null;
+    final record = session.record;
+    return readOverdueBackup(
+      durable: services.directories.durableFor(record.server, record.accountId),
+      scope: backupScopeFor(record.server, record.accountId),
+      openLedger: widget.openBackupLedger ?? openExistingBackupLedger,
+      now: (widget.now ?? DateTime.now)(),
     );
   }
 
@@ -4046,12 +4067,27 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
             return _importsOffer;
           },
           onImports: _openImports,
-          shareTray: widget.shareImport == null
-              ? null
-              : ImportTray(
+          aboveNavigation: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              OverdueBackupNotice(
+                key: ObjectKey(session),
+                // A wait for the phone itself is said on the Backup screen only.
+                read: () async {
+                  final overdue = await _readOverdueBackup(session);
+                  return overdue != null && overdue.waitsForPhone
+                      ? null
+                      : overdue;
+                },
+                onOpen: () => _openBackup(session),
+              ),
+              if (widget.shareImport != null)
+                ImportTray(
                   composition: _shareComposition,
                   onOpen: _openShareProgress,
                 ),
+            ],
+          ),
           recoveryOffered: _recoveryOffer,
           onRecoverImports: _recoverImports,
         ),
