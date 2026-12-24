@@ -51,7 +51,9 @@ it("downloads_managed_folder_from_details", async () => {
   const { saved, ctx } = await download(
     new Response("PK", { headers: { "content-type": "application/zip" } }),
   );
-  await waitFor(() => expect(saved).toEqual(["Trip.zip"]));
+  await waitFor(() => {
+    expect(saved).toEqual(["Trip.zip"]);
+  });
   expect(ctx.calls.api).toContain(archive);
 });
 
@@ -62,11 +64,11 @@ it("denied_archive_saves_nothing", async () => {
       { status: 404 },
     ),
   );
-  await waitFor(() =>
+  await waitFor(() => {
     expect(ctx.calls.toast).toContainEqual({
       message: "Trip could not be downloaded.",
       opts: { kind: "error" },
-    }),
-  );
+    });
+  });
   expect(saved).toEqual([]);
 });
