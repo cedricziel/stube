@@ -18,6 +18,7 @@
     type Share,
     type ShareLink,
     allowed,
+    changeShare,
     createLink,
     listMembers,
     objectLinks,
@@ -216,6 +217,11 @@
     ctx.toast(`${action}${reason}`, { kind: "error" });
   }
 
+  /** Says that somebody else was faster; the list is read again after it. */
+  function overtaken(message: string): void {
+    if (!signal.aborted) ctx.toast(message, { kind: "error" });
+  }
+
   /** The latest reload of each list; an older answer that arrives later is dropped. */
   const latest = { shares: 0, "share-links": 0 };
 
@@ -280,8 +286,9 @@
   }
 
   /**
-   * Gives a share another role by sharing again with the same subject, which keeps the share. A
-   * choice made while one is sent is sent after it, so the last one holds.
+   * Gives a share another role. A server that lists no `etag` cannot change a share: there it is
+   * shared again with the same subject, which keeps the share, but brings back one that somebody
+   * removed meanwhile. A choice made while one is sent is sent after it, so the last one holds.
    */
   async function changeRole(share: Share, next: string): Promise<void> {
     const { id, subject } = share;
@@ -291,31 +298,51 @@
     const sending = wanted.has(id);
     wanted = new Map([...wanted, [id, next]]);
     if (sending) return;
+    let etag = share.etag;
     try {
       for (let sent: string | undefined; wanted.get(id) !== sent;) {
         sent = wanted.get(id) ?? next;
-        await grant(
-          ctx.api,
-          about,
-          subject,
-          sent,
-          untilClosed,
-          share.audience,
-          share.expires_at,
-        );
-        const now = sent;
+        let now: Partial<Share> = { role: sent };
+        if (etag === undefined)
+          await grant(
+            ctx.api,
+            about,
+            subject,
+            sent,
+            untilClosed,
+            share.audience,
+            share.expires_at,
+          );
+        else {
+          now = await changeShare(ctx.api, id, etag, sent, untilClosed);
+          etag = now.etag;
+        }
         // Known without the list, which may fail to load.
         if (typeof access === "object" && access)
           access = {
             ...access,
             shares: access.shares.map((s) =>
-              s.id === id ? { ...s, role: now } : s,
+              s.id === id ? { ...s, ...now } : s,
             ),
           };
         await reload("shares");
       }
     } catch (error) {
-      failed(error, "The access could not be changed");
+      const status =
+        etag !== undefined && error instanceof ProblemError ? error.status : 0;
+      const who =
+        typeof access === "object" && access
+          ? subjectOf(share, access.names)
+          : "Someone";
+      if (status === 404)
+        overtaken(
+          `${who}’s access was removed meanwhile, so it was not changed.`,
+        );
+      else if (status === 412)
+        overtaken(
+          `${who}’s access was changed meanwhile. Check it and choose again.`,
+        );
+      else failed(error, "The access could not be changed");
       // The answer may be lost and the change made: the list says which role holds.
       await reload("shares");
     } finally {

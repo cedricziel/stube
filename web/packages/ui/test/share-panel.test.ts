@@ -666,6 +666,155 @@ describe("SharePanel", () => {
     });
   });
 
+  describe("on a server that changes a share by its version", () => {
+    /** The core's shares, each with an `etag`; a change needs the current one. */
+    function versioned(start: Record<string, unknown>) {
+      const items = [{ ...start, etag: '"1"' }] as Record<string, unknown>[];
+      const sent: { ifMatch: string | null; body: unknown }[] = [];
+      const refuse = (status: number, slug: string, title: string) =>
+        Response.json(
+          { type: `urn:stube:problem:${slug}`, title, status },
+          { status, headers: { "content-type": "application/problem+json" } },
+        );
+      return {
+        items,
+        sent,
+        api: {
+          ...listing(items),
+          [`PATCH /api/v1/shares/${share.id}`]: async (request: Request) => {
+            const body = (await request.json()) as Record<string, unknown>;
+            const ifMatch = request.headers.get("if-match");
+            sent.push({ ifMatch, body });
+            const [now] = items;
+            if (!now) return refuse(404, "not-found", "Not found");
+            if (now["etag"] !== ifMatch)
+              return refuse(412, "precondition-failed", "Precondition failed");
+            items[0] = {
+              ...now,
+              ...body,
+              etag: `"${String(sent.length + 1)}"`,
+            };
+            return Response.json(items[0]);
+          },
+        },
+      };
+    }
+    const chosen = (row: string) =>
+      screen.getByRole("combobox", { name: `Access for ${row}` }).textContent;
+
+    it("a_role_change_names_the_share_and_its_version", async () => {
+      const user = userEvent.setup();
+      const onchange = vi.fn();
+      const server = versioned({
+        ...share,
+        role: "viewer",
+        expires_at: "2027-01-31T10:00:00Z",
+      });
+      const ctx = panel(server.api, { ...ALBUM, onchange });
+
+      await choose(user, "Grace", "Can view and add");
+      await waitFor(() => {
+        expect(onchange).toHaveBeenCalledTimes(1);
+      });
+      await choose(user, "Grace", "Can view");
+      await waitFor(() => {
+        expect(onchange).toHaveBeenCalledTimes(2);
+      });
+
+      // Only the role: the server keeps the expiry and the audience it has.
+      expect(server.sent).toEqual([
+        { ifMatch: '"1"', body: { role: "contributor" } },
+        { ifMatch: '"2"', body: { role: "viewer" } },
+      ]);
+      expect(ctx.calls.api).not.toContain("POST /api/v1/shares");
+      expect(chosen("Grace")).toContain("Can view");
+    });
+
+    it("a_second_choice_follows_the_first_with_its_new_version", async () => {
+      const user = userEvent.setup();
+      const server = versioned({ ...share, role: "viewer" });
+      const change = server.api[`PATCH /api/v1/shares/${share.id}`] as (
+        request: Request,
+      ) => Promise<Response>;
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      panel(
+        {
+          ...server.api,
+          [`PATCH /api/v1/shares/${share.id}`]: async (request: Request) => {
+            await held;
+            return change(request);
+          },
+        },
+        ALBUM,
+      );
+
+      await choose(user, "Grace", "Can view and add");
+      await choose(user, "Grace", "Can view");
+      release();
+
+      await waitFor(() => {
+        expect(server.sent.map((s) => s.ifMatch)).toEqual(['"1"', '"2"']);
+      });
+      expect(server.items[0]?.["role"]).toBe("viewer");
+    });
+
+    it("a_share_removed_elsewhere_stays_removed_and_the_panel_says_so", async () => {
+      const user = userEvent.setup();
+      const onchange = vi.fn();
+      const server = versioned({ ...share, role: "viewer" });
+      const ctx = panel(server.api, { ...ALBUM, onchange });
+      await screen.findByRole("combobox", { name: "Access for Grace" });
+      server.items.length = 0;
+
+      await choose(user, "Grace", "Can view and add");
+
+      await waitFor(() => {
+        expect(ctx.calls.toast.map((t) => t.message)).toEqual([
+          "Grace’s access was removed meanwhile, so it was not changed.",
+        ]);
+      });
+      await waitFor(() => {
+        expect(
+          screen.queryByRole("combobox", { name: "Access for Grace" }),
+        ).toBeNull();
+      });
+      expect(ctx.calls.api).not.toContain("POST /api/v1/shares");
+      expect(server.items).toEqual([]);
+      expect(onchange).toHaveBeenCalledTimes(1);
+    });
+
+    it("a_share_changed_elsewhere_is_read_again_and_not_overwritten", async () => {
+      const user = userEvent.setup();
+      const server = versioned({ ...share, role: "contributor" });
+      const ctx = panel(server.api, ALBUM);
+      await screen.findByRole("combobox", { name: "Access for Grace" });
+      server.items[0] = {
+        ...server.items[0],
+        expires_at: "2027-01-31T10:00:00Z",
+        etag: '"other"',
+      };
+
+      await choose(user, "Grace", "Can view");
+
+      await waitFor(() => {
+        expect(ctx.calls.toast.map((t) => t.message)).toEqual([
+          "Grace’s access was changed meanwhile. Check it and choose again.",
+        ]);
+      });
+      await waitFor(() => {
+        expect(chosen("Grace")).toContain("Can view and add");
+      });
+      // The list was read again, so the next choice is made on what holds now.
+      await choose(user, "Grace", "Can view");
+      await waitFor(() => {
+        expect(server.items[0]?.["role"]).toBe("viewer");
+      });
+    });
+  });
+
   it("says_when_the_household_gives_more", async () => {
     panel(
       listing([
