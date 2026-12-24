@@ -28,6 +28,7 @@ class SignedInScreen extends StatefulWidget {
     this.now,
     this.retryDeadline,
     this.onRetryAfter,
+    this.copies,
     this.onSignOut,
     this.notice,
     this.accountChoices = const [],
@@ -66,6 +67,9 @@ class SignedInScreen extends StatefulWidget {
 
   /// Records a server retry deadline for this account and server.
   final void Function(AccountSession session, DateTime deadline)? onRetryAfter;
+
+  /// Saves a photo opened from an album to this device.
+  final PhotosSendCopyService? copies;
 
   /// Confirms and signs out this active session only.
   final Future<void> Function(AccountSession session)? onSignOut;
@@ -261,6 +265,7 @@ class _SignedInScreenState extends State<SignedInScreen> {
             onAuthenticationFailure: onAuthenticationFailure!,
             retryDeadline: retryDeadline ?? (_) => null,
             onRetryAfter: onRetryAfter ?? (_, _) {},
+            copies: widget.copies,
             now: now,
             findRequests: _albumFinds,
           );

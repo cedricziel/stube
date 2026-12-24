@@ -51,6 +51,7 @@ final class RunProgress {
     required this.bytesTotal,
     required this.stopReason,
     this.holding,
+    this.bytesActive = 0,
   });
 
   /// The ledger's row of this run.
@@ -89,6 +90,11 @@ final class RunProgress {
   /// Bytes of all items of the run, once known.
   final int? bytesTotal;
 
+  /// Bytes the server has confirmed of the items under way, not yet in [bytesDone]. Reported in
+  /// steps, not at every chunk; it moves while one large item goes, so a caller that must show
+  /// life (the phone's progress card) has something to show between two items.
+  final int bytesActive;
+
   /// Why the run stopped early (the codes of `RunEnded.stopReason`); set only in the last
   /// report, and `null` there when the run took everything.
   final String? stopReason;
@@ -115,7 +121,8 @@ final class RunProgress {
       other.bytesDone == bytesDone &&
       other.bytesTotal == bytesTotal &&
       other.stopReason == stopReason &&
-      other.holding == holding;
+      other.holding == holding &&
+      other.bytesActive == bytesActive;
 
   @override
   int get hashCode => Object.hash(
@@ -133,6 +140,7 @@ final class RunProgress {
     bytesTotal,
     stopReason,
     holding,
+    bytesActive,
   );
 
   @override

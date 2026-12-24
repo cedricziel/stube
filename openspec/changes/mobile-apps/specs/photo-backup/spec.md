@@ -280,6 +280,21 @@ The app SHALL run at most one backup run per device at a time across isolates an
 - **WHEN** a periodic run starts while a "Back up now" run is active
 - **THEN** the periodic run exits immediately without touching the ledger
 
+#### Scenario: "Back up now" while the system's own run goes (iOS)
+
+- **WHEN** the person taps "Back up now" while a run the system started (a refresh, a backup task or an upload wake) holds the account's lock
+- **THEN** that run is asked to stop at a file boundary and counts as done, the press waits up to 30 seconds for the lock, and the person's run starts as soon as it is free
+- **AND** a lock that stays held after that time is said by the run ("Another backup is already running on this phone"), never by a press that fails
+
+#### Scenario: The person's run goes on when they leave Photos (iOS 26 and later)
+
+- **WHEN** the person starts a backup run on an iPhone with iOS 26 or later and leaves Photos
+- **THEN** the system keeps the run going as a continued processing task and shows how far it is, and the Backup screen says that a backup goes on when the person leaves Photos
+- **AND** the task is asked for so that it starts at once or not at all, never waiting in a queue, and ends with the run
+- **AND** the screen says that the backup goes on only once the system has started the task, not when it accepted the request; where the system says no or does not start it in time (an earlier iOS, no room, the system under load) leaving Photos or locking the screen stops the run as before, and the screen says so
+- **AND** when the system takes the task back, for example because the person ended it on the system's progress card, a run that is out of sight ends and the rest goes with the next automatic backup, and a run in front of the person goes on and the screen says again that leaving Photos ends it
+- **AND** the system sees progress inside a large item too, not only between items
+
 ### Requirement: The person chooses all photos or selected albums
 
 Backup setup and the backup settings SHALL offer "All photos", preselected, and "Selected albums" with any number of the phone's albums, shown with name, cover and count. The choice SHALL apply to every run and to every count of what a backup covers or still lacks.

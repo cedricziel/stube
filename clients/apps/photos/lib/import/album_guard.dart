@@ -83,6 +83,13 @@ abstract interface class AlbumList {
   Future<List<AlbumListing>> list();
 }
 
+/// Says in words who sees one of the caller's own albums.
+abstract interface class AlbumAudiences {
+  /// Who the album [albumId] is shared with, to end "This album is shared with ...". Null when
+  /// it cannot be told; an empty list of shares is not told as private, it is null too.
+  Future<String?> audience(String albumId);
+}
+
 /// Re-reads the album from the live list before an add (design D7), never
 /// from the confirmation, and never from a share or link route: the audience of
 /// an album is not readable there, so an empty answer would mean nothing.

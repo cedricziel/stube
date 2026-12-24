@@ -8,7 +8,7 @@ import 'destination_rules.dart';
 /// the chosen one (design D7). The confirmation sheet and the held-share decision both show it, so
 /// the album words, the warning and the "I understand" box are one thing.
 ///
-/// It reads nothing: [offer] is what the own-albums list said (null while it is being read),
+/// It reads nothing but the names in the warning of a shared album: [offer] is what the own-albums list said (null while it is being read),
 /// [broken] says the read failed. A chosen album shows its warning and asks for the acknowledgement
 /// again, whichever album it is.
 class AlbumPicker extends StatelessWidget {
@@ -83,7 +83,11 @@ class AlbumPicker extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                StubeMessageBlock.info(message: destination.warning.text),
+                AudienceMessage(
+                  key: ValueKey('share-audience-${destination.albumId}'),
+                  offer: offer!,
+                  destination: destination,
+                ),
                 CheckboxListTile(
                   key: const ValueKey('share-ack'),
                   contentPadding: EdgeInsets.zero,
@@ -98,4 +102,36 @@ class AlbumPicker extends StatelessWidget {
       ],
     );
   }
+}
+
+/// The audience warning of a chosen album. For a shared one it starts with the plain words and
+/// names the people once they are read; when they cannot be read, the plain words stay.
+class AudienceMessage extends StatefulWidget {
+  /// The warning of [destination], which [offer] offered. Key it by the album.
+  const AudienceMessage({
+    required this.offer,
+    required this.destination,
+    super.key,
+  });
+
+  /// The offer the album was chosen from.
+  final DestinationOffer offer;
+
+  /// The chosen album.
+  final AlbumDestination destination;
+
+  @override
+  State<AudienceMessage> createState() => _AudienceMessageState();
+}
+
+class _AudienceMessageState extends State<AudienceMessage> {
+  late final _named = widget.offer.namedWarning(widget.destination);
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder(
+    future: _named,
+    builder: (context, named) => StubeMessageBlock.info(
+      message: named.data ?? widget.destination.warning.text,
+    ),
+  );
 }

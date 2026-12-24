@@ -7,6 +7,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -660,6 +661,43 @@ void main() {
 
       await show(tester, backup);
       await untilShown(tester, left, 'the words');
+    });
+
+    pageTest('an iPhone whose system agrees to hold the run says it goes on', (
+      tester,
+    ) async {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('dev.stube.photos/run'),
+        (call) async => call.method == 'hold' ? true : null,
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          const MethodChannel('dev.stube.photos/run'),
+          null,
+        ),
+      );
+      platform(TargetPlatform.iOS);
+      final backup = w.makeBackup();
+      await tester.runAsync(() => w.register(backup));
+      await show(tester, backup);
+      await untilShown(tester, _backUpNow, 'the status');
+      expect(
+        find.textContaining('stops when you leave Photos or the screen locks'),
+        findsOneWidget,
+        reason: 'until the system has said yes',
+      );
+      final read = w.source.hold = Completer<void>();
+
+      await tester.tap(_backUpNow);
+      await untilShown(
+        tester,
+        find.textContaining('goes on when you leave Photos'),
+        'the words of a held run',
+      );
+
+      expect(find.textContaining('stops when you leave'), findsNothing);
+      read.complete();
+      await until(tester, () => !backup.busy, 'the run to end');
     });
 
     group('with automatic backup offered', () {
