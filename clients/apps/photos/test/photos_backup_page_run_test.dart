@@ -673,19 +673,30 @@ void main() {
         expect(left, findsOneWidget);
       });
 
-      pageTest('Android says the same with the switch on', (tester) async {
-        await open(tester, TargetPlatform.android);
-        final goesOn = find.textContaining('goes on when you leave');
-        expect(goesOn, findsOneWidget);
-
-        await tester.tap(automatic);
-        await until(
-          tester,
-          () => tester.widget<SwitchListTile>(automatic).value,
-          'the switch to be on',
-        );
+      pageTest('Android says that a started one goes on, with the switch on', (
+        tester,
+      ) async {
+        final backup = await open(tester, TargetPlatform.android);
+        final goesOn = find.textContaining('goes on when you leave Photos');
         expect(goesOn, findsOneWidget);
         expect(byItself, findsNothing);
+
+        await tester.tap(automatic);
+        await untilShown(tester, byItself, 'the words for on');
+        expect(goesOn, findsOneWidget);
+
+        // No channel answers here, as on a phone that refuses to hold a run.
+        final read = w.source.hold = Completer<void>();
+        await tester.tap(_backUpNow);
+        await untilShown(
+          tester,
+          find.textContaining('this phone stops it when you leave Photos'),
+          'the words for a phone that refuses',
+        );
+        expect(byItself, findsOneWidget);
+        expect(goesOn, findsNothing);
+        read.complete();
+        await until(tester, () => !backup.busy, 'the run to end');
       });
     });
 

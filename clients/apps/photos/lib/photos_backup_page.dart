@@ -431,10 +431,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
                 // Enrolled and confirmed, a saved Continue needs only a run.
                 pending: _pending != null && !_pending!.isConfirmed,
                 busy: backup.busy || _starting,
-                notice:
-                    identical(_notice, _leftNotice) &&
-                        _automaticOn &&
-                        defaultTargetPlatform == TargetPlatform.iOS
+                notice: identical(_notice, _leftNotice) && _automaticOn
                     ? _leftNoticeAutomatic
                     : _notice,
                 onBackUpNow: _backUpNow,
@@ -552,6 +549,13 @@ String _leavingNote(
   required bool endsWhenLeft,
   required bool automaticOn,
 }) => switch (platform) {
+  TargetPlatform.android when automaticOn && endsWhenLeft =>
+    'New photos are backed up by themselves. “Back up now” sends them '
+        'right away, but this phone stops it when you leave Photos.',
+  TargetPlatform.android when automaticOn =>
+    'New photos are backed up by themselves. “Back up now” sends them '
+        'right away and goes on when you leave Photos. Closing Photos '
+        'from the recent apps ends it.',
   TargetPlatform.android when endsWhenLeft =>
     'This phone does not let a backup go on without Photos. Keep Photos '
         'open until it is done. If it stops, “Back up now” carries on, and '
