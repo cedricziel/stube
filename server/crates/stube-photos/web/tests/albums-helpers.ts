@@ -99,6 +99,9 @@ export function open(path: string, options: Options = {}) {
   ctx.api.fetch = (target, init) => {
     const url = new URL(target, "http://stube.test");
     requests.push(`${url.pathname}${url.search}`);
+    // The server takes the bare UUID in these paths, not the global id.
+    if (/\/(albums|assets)\/[^/]*(:|%3A)/i.test(url.pathname))
+      return Promise.resolve(problem("Not found", 404, "urn:stube:problem:not-found"));
     const other = options.other?.(url, init);
     if (other) return Promise.resolve(other);
     const answered = url.pathname.startsWith("/api/photos/v1/timeline/") ? options.timeline?.(url) : undefined;
