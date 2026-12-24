@@ -119,3 +119,29 @@ Directory install(
   }
   return work;
 }
+
+// Files compares sibling names by NFC, full case folding, then NFC again.
+final _glib = DynamicLibrary.open('libglib-2.0.so.0');
+final _normalize = _glib
+    .lookupFunction<
+      Pointer<Utf8> Function(Pointer<Utf8>, IntPtr, Int32),
+      Pointer<Utf8> Function(Pointer<Utf8>, int, int)
+    >('g_utf8_normalize');
+final _fold = _glib
+    .lookupFunction<
+      Pointer<Utf8> Function(Pointer<Utf8>, IntPtr),
+      Pointer<Utf8> Function(Pointer<Utf8>, int)
+    >('g_utf8_casefold');
+final _free = _glib
+    .lookupFunction<Void Function(Pointer<Utf8>), void Function(Pointer<Utf8>)>(
+      'g_free',
+    );
+String _unicode(String name, {bool fold = false}) => using((arena) {
+  final nfc = _normalize(name.toNativeUtf8(allocator: arena), -1, 1);
+  arena.onReleaseAll(() => _free(nfc));
+  if (!fold) return nfc.toDartString();
+  final folded = _fold(nfc, -1);
+  arena.onReleaseAll(() => _free(folded));
+  return _unicode(folded.toDartString());
+});
+String _nameKey(String name) => _unicode(name, fold: true);

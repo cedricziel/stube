@@ -1,6 +1,6 @@
 # Edit a document offline on Linux
 
-This developer pilot runs in a Linux terminal with glibc, procfs, xdg-open and a desktop browser. It needs a filesystem that supports atomic exchange. Windows, macOS, phones and browser-only sessions cannot run the command. Use synthetic documents until Home file history and recovery have been verified.
+This developer pilot runs in a Linux terminal with glibc, GLib 2, procfs, xdg-open and a desktop browser. It needs a filesystem that supports atomic exchange. Windows, macOS, phones and browser-only sessions cannot run the command. Use synthetic documents until Home file history and recovery have been verified.
 
 ## Take a folder with you
 

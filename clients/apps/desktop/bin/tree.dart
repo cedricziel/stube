@@ -14,13 +14,29 @@ extension Tree on Pair {
   Future<Map<String, FilesNode>> _remoteTree() async {
     final nodes = <String, FilesNode>{};
     final seen = <String>{};
-    Future<void> visit(String parent, String prefix) async {
+    Future<void> visit(String parent, String prefix, bool exists) async {
       if (!seen.add(parent)) throw StateError('Repeated folder');
       final items = await children(FilesBackupClient(client), parent);
+      final localNames = exists
+          ? _pinned(
+              Directory('${local.path}/$prefix'),
+              (fd, arena) =>
+                  Directory('/proc/self/fd/$fd')
+                      .listSync(followLinks: false)
+                      .map((f) => f.path.split('/').last)
+                      .toList(),
+            )
+          : <String>[];
+      final keys = <String>{...localNames, ...items.map((n) => n.name)};
+      if (keys.map(_nameKey).toSet().length != keys.length) {
+        throw StateError(
+          'Ambiguous sibling names. Check ${jsonEncode(prefix)}',
+        );
+      }
       final names = <String>{};
       for (final node in items) {
         final path = '$prefix${node.name}';
-        if (!names.add(node.name.toLowerCase())) {
+        if (!names.add(_nameKey(node.name))) {
           throw StateError('Ambiguous names in Files');
         }
         if (!safeName(node.name) || !node.managed) {
@@ -28,11 +44,17 @@ extension Tree on Pair {
           continue;
         }
         nodes[path] = node;
-        if (node.kind == 'folder') await visit(node.id, '$path/');
+        if (node.kind == 'folder') {
+          await visit(
+            node.id,
+            '$path/',
+            exists && _kind(path) == FileSystemEntityType.directory,
+          );
+        }
       }
     }
 
-    await visit(folder!, '');
+    await visit(folder!, '', true);
     return nodes;
   }
 
