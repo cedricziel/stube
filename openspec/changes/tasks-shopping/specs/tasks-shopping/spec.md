@@ -19,7 +19,7 @@ Tasks SHALL let non-guest members of the active household list, add and set the 
 
 #### Scenario: Denied access
 
-- **WHEN** a guest or member without edit permission lists, adds, updates, resolves or exports items
+- **WHEN** a guest or member without edit permission lists, adds or updates items
 - **THEN** access is denied with 403 `urn:stube:problem:forbidden` or the equivalent tool failure and no contents or changes
 - **AND** an editor in another household sees only their own rows and receives 404 `urn:stube:problem:not-found` for the first household's item
 
@@ -47,3 +47,23 @@ The phone page SHALL state who can see entries, show only confirmed changes and 
 - **WHEN** an update cannot be confirmed
 - **THEN** the page offers retry without claiming success
 - **AND** on access denial it clears the list and ignores late replies from the old session
+
+### Requirement: Shared data boundaries
+
+Tasks SHALL preserve core resolution and export authorization and recheck access before replay on REST and MCP.
+
+#### Scenario: Mixed resolution batch
+
+- **WHEN** a caller resolves visible, inaccessible and missing IDs together
+- **THEN** only visible objects resolve and both inaccessible and missing IDs appear in `not_found` without details
+
+#### Scenario: Export targets
+
+- **WHEN** an owner requests a household archive
+- **THEN** the export job includes the shared data for that household only
+- **AND** account archives including guest archives omit it and a non-owner household request returns 403 `urn:stube:problem:forbidden`
+
+#### Scenario: Replay after demotion
+
+- **WHEN** a member becomes a guest and retries a previously successful mutation with the original REST Idempotency-Key or MCP idempotency_key
+- **THEN** the request fails with 403 `urn:stube:problem:forbidden` or the equivalent tool failure without replaying data
