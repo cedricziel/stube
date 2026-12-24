@@ -982,15 +982,10 @@ pub fn routes(handle: &crate::http::ApiHandle) -> Vec<RouteSpec> {
         .parameter(query_parameter("limit", "The page size", Type::Integer))
         .response("200", described("The live links", "LinksPage"))
         .build();
-    let mut id = Parameter::new("id");
-    id.parameter_in = ParameterIn::Path;
-    id.required = Required::True;
-    id.description = Some("The link id".to_owned());
-    id.schema = Some(Schema::Object(ObjectBuilder::new().schema_type(Type::String).build()).into());
     let revoke_op = OperationBuilder::new()
         .operation_id(Some("revokeShareLink"))
         .tag("shares")
-        .parameter(id)
+        .parameter(crate::http::id_parameter("link"))
         .response(
             "204",
             stube_sdk::openapi::openapi::response::Response::new("The link is revoked"),
