@@ -250,6 +250,12 @@ final class BackupWorld {
   /// The albums the person has in Stube: title → the asset ids in it.
   final albums = <String, Set<String>>{};
 
+  /// How many lookups answer that the server has not processed anything.
+  var unprocessed = 0;
+
+  /// The waits that were asked for.
+  final slept = <Duration>[];
+
   /// Every Photos request answers 500.
   var albumsFail = false;
 
@@ -274,10 +280,12 @@ final class BackupWorld {
     if (path == '/api/photos/v1/assets/lookup') {
       answer = {
         'found': {
-          for (final hash in sent['blake3']! as List<Object?>)
-            hash! as String: assetOf(hash as String),
+          if (unprocessed == 0)
+            for (final hash in sent['blake3']! as List<Object?>)
+              hash! as String: assetOf(hash as String),
         },
       };
+      if (unprocessed > 0) unprocessed--;
     } else if (path == '/api/photos/v1/albums' && request.method == 'GET') {
       answer = {'items': <Object?>[], 'next_cursor': null};
     } else if (path == '/api/photos/v1/albums') {
@@ -443,6 +451,7 @@ final class BackupWorld {
       offerAutomatic: offerAutomatic,
       clock: () => now,
       sleep: (wait) async {
+        slept.add(wait);
         await sleepGate?.future;
         now = now.add(wait * pace);
       },

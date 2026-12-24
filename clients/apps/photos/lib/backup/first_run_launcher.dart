@@ -198,6 +198,14 @@ final class FirstRunLauncher {
   Object? _submission;
   Future<void>? _launching;
   Future<void> _settled = Future<void>.value();
+  Completer<void>? _stopLooking;
+  Future<void> _looking = Future<void>.value();
+
+  /// Ends the further looks of the last run for its albums, if they still go.
+  void stopLooking() {
+    final stop = _stopLooking;
+    if (stop != null && !stop.isCompleted) stop.complete();
+  }
 
   /// Where the first run is now.
   FirstRunState get state => _state;
@@ -312,6 +320,9 @@ final class FirstRunLauncher {
     _cancelled = false;
     _cancel = Completer<void>();
     _emit(const FirstRunState(FirstRunPhase.preparing));
+    // A look holds the run's lock while it asks; this run does the same itself.
+    stopLooking();
+    await _looking;
     PreparedBackup? prepared;
     try {
       _requireAccepting();
@@ -355,6 +366,12 @@ final class FirstRunLauncher {
     }
     await _closeQuietly(prepared);
     _emit(terminal);
+    // After the run is reported: it is over, what may follow is only its albums.
+    final look = prepared.backup.lookAgain;
+    if (look != null && !_cancel.isCompleted && !_closed) {
+      final stop = _stopLooking = Completer<void>();
+      _looking = look(stop.future).catchError((Object _) {});
+    }
   }
 
   void _observe(RunProgress progress) {
@@ -381,6 +398,7 @@ final class FirstRunLauncher {
   void cancel() {
     if (_state.phase == FirstRunPhase.preparing) _cancelled = true;
     if (!_cancel.isCompleted) _cancel.complete();
+    stopLooking();
   }
 
   /// Cancels what goes, waits for the launch to be refused or the run to end and its ledger to
