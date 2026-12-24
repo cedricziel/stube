@@ -283,6 +283,7 @@ base class PhotosBackup {
       requestAccess: inner.requestAccess,
       showSettings: inner.showSettings,
       countItems: inner.countItems,
+      albums: inner.albums,
       suggestedDeviceName: inner.suggestedDeviceName,
       registerDevice: (submission) async {
         _setupEpoch = _epoch;

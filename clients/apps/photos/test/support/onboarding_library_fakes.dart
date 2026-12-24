@@ -15,6 +15,9 @@ final class HeldLibrary implements LibraryAlbumSource {
   /// Album id → the ids of its assets.
   Map<String, Set<String>> members = {};
 
+  /// The albums listed.
+  List<LibraryAlbum> listedAlbums = const [];
+
   List<LibraryAsset> items;
   LibraryAccess level = LibraryAccess.full;
   Completer<void>? accessGate;
@@ -69,7 +72,7 @@ final class HeldLibrary implements LibraryAlbumSource {
       items.where((a) => a.localId == localId).firstOrNull;
 
   @override
-  Future<List<LibraryAlbum>> albums() async => const [];
+  Future<List<LibraryAlbum>> albums() async => listedAlbums;
 
   @override
   Future<Set<String>> assetsInAlbums(Set<String> albumIds) async => {
