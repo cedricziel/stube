@@ -65,6 +65,9 @@ class _Home {
 
   bool membersFail = false;
 
+  /// Whether the album has a page after the first one.
+  bool morePages = false;
+
   /// Who the album is shared with.
   List<String> subjects = [_bea];
 
@@ -160,7 +163,14 @@ class _Home {
       });
     }
     if (path.endsWith('/assets')) {
-      return _page([for (final id in assets) _item(id)]);
+      final first = !request.url.queryParameters.containsKey('cursor');
+      return _json({
+        'items': [
+          if (first)
+            for (final id in assets) _item(id),
+        ],
+        'next_cursor': first && morePages ? 'more' : null,
+      });
     }
     return _json({
       ...summary,
@@ -452,5 +462,164 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await openShared(tester, contributions: const CoreAlbumContributions());
     expect(find.byTooltip('Add photos'), findsNothing);
+  });
+
+  Future<void> back(WidgetTester tester) =>
+      tap(tester, find.byTooltip('Back to album contents'));
+
+  testWidgets('names_who_added_a_photo', (tester) async {
+    home.assets.add(_id(3));
+    adding.adders.addAll({_id(1): _alex, _id(2): _bea, _id(3): _gone});
+    await openShared(tester);
+    expect(
+      tester.widget<StubeMediaTile>(tile(_id(1))).item.caption,
+      contains('Added by Alex'),
+    );
+    for (final (id, words) in [
+      (_id(1), 'Added by Alex'),
+      (_id(2), 'Added by you'),
+      (_id(3), 'Added by Someone who left'),
+    ]) {
+      await tap(tester, tile(id));
+      expect(find.text(words), findsOneWidget);
+      await back(tester);
+    }
+  });
+
+  testWidgets('nobody_is_said_to_have_left_without_a_member_list', (
+    tester,
+  ) async {
+    home.membersFail = true;
+    adding.adders[_id(1)] = _alex;
+    await openShared(tester);
+    await tap(tester, tile(_id(1)));
+    expect(find.textContaining('Added by'), findsNothing);
+  });
+
+  testWidgets('removes_only_own_photos', (tester) async {
+    // Bea may no longer add, and still takes her own photo back.
+    home.role = 'viewer';
+    adding
+      ..names = null
+      ..adders.addAll({_id(1): _alex, _id(2): _bea});
+    await openShared(tester);
+    await tap(tester, tile(_id(1)));
+    expect(find.byTooltip('More actions'), findsNothing);
+    expect(find.byTooltip('Photo info'), findsNothing);
+    await back(tester);
+
+    await tap(tester, tile(_id(2)));
+    expect(find.byTooltip('Photo info'), findsOneWidget);
+    await tap(tester, find.byTooltip('More actions'));
+    await tap(tester, find.text('Remove from album'));
+    expect(
+      find.text(
+        'Remove this photo from “Hillside”? The photo stays in your library.',
+      ),
+      findsOneWidget,
+    );
+    await tap(tester, find.text('Remove'));
+    expect(home.sent('/assets/remove'), [
+      [_id(2)],
+    ]);
+    expect(tile(_id(2)), findsNothing);
+    expect(find.text('Removed from Hillside'), findsOneWidget);
+  });
+
+  testWidgets('the_owner_removes_any_photo_and_only_looks_at_it', (
+    tester,
+  ) async {
+    adding.adders[_id(1)] = _alex;
+    await show(tester);
+    await tap(tester, find.text('Mine'));
+    await tap(tester, tile(_id(1)));
+    expect(find.text('Added by Alex'), findsOneWidget);
+    expect(find.byTooltip('Photo info'), findsNothing);
+    await tap(tester, find.byTooltip('More actions'));
+    expect(find.text('Add to album'), findsNothing);
+    await tap(tester, find.text('Remove from album'));
+    expect(
+      find.text(
+        'Remove this photo, added by Alex, from “Mine”? It stays in their '
+        'library.',
+      ),
+      findsOneWidget,
+    );
+    await tap(tester, find.text('Remove'));
+    expect(home.sent('/assets/remove'), [
+      [_id(1)],
+    ]);
+  });
+
+  Future<void> leave(WidgetTester tester) async {
+    await tap(tester, find.byTooltip('More actions'));
+    await tap(tester, find.text('Leave album'));
+  }
+
+  const gone = 'Leave “Hillside”? You will no longer see it.';
+
+  for (final (name, own, more, words) in [
+    ('one', 1, false, '$gone Others will no longer see the photo you added.'),
+    (
+      'several',
+      2,
+      false,
+      '$gone Others will no longer see the 2 photos you added.',
+    ),
+    ('none', 0, false, gone),
+    (
+      'more_pages',
+      1,
+      true,
+      '$gone Others will no longer see the photos you added, at least 1.',
+    ),
+    (
+      'none_loaded',
+      0,
+      true,
+      '$gone Others will no longer see any photos you added.',
+    ),
+  ]) {
+    testWidgets('leaving_says_what_others_lose_$name', (tester) async {
+      home.morePages = more;
+      adding.adders.addAll({
+        _id(1): own > 0 ? _bea : _alex,
+        _id(2): own > 1 ? _bea : _alex,
+      });
+      await openShared(tester);
+      await leave(tester);
+      expect(find.text(words), findsOneWidget);
+    });
+  }
+
+  testWidgets('leaving_loses_nothing_while_the_household_still_covers', (
+    tester,
+  ) async {
+    home.subjects = [
+      _bea,
+      'stube:core:household:00000000-0000-7000-8000-0000000000ff',
+    ];
+    adding.adders[_id(1)] = _bea;
+    await openShared(tester);
+    await leave(tester);
+    expect(
+      find.text(
+        'Leave “Hillside”? It is also shared with everyone in the household, '
+        'so you will still see it.',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('photos_and_leaving_are_unchanged_without_audience', (
+    tester,
+  ) async {
+    await openShared(tester, contributions: const CoreAlbumContributions());
+    await tap(tester, tile(_id(1)));
+    expect(find.textContaining('Added by'), findsNothing);
+    expect(find.byTooltip('More actions'), findsNothing);
+    await back(tester);
+    await leave(tester);
+    expect(find.text(gone), findsOneWidget);
   });
 }

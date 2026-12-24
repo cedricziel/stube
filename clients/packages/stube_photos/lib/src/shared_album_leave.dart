@@ -22,6 +22,7 @@ class SharedAlbumLeave extends StatefulWidget {
     required this.onCancel,
     required this.onLeaving,
     this.enabled = true,
+    this.ownPhotos,
     super.key,
   });
 
@@ -54,6 +55,10 @@ class SharedAlbumLeave extends StatefulWidget {
 
   /// Whether requests may be sent now.
   final bool enabled;
+
+  /// How many of the loaded photos this account added, and whether all are loaded. Null where the
+  /// server does not say who added what.
+  final ({int count, bool complete})? ownPhotos;
 
   @override
   State<SharedAlbumLeave> createState() => _SharedAlbumLeaveState();
@@ -129,6 +134,19 @@ class _SharedAlbumLeaveState extends State<SharedAlbumLeave> {
     if (_current) widget.onLeft();
   });
 
+  /// What others stop seeing when this account no longer sees the album.
+  String get _lost => switch (widget.ownPhotos) {
+    null || (count: 0, complete: true) => '',
+    (count: 0, complete: false) =>
+      ' Others will no longer see any photos you added.',
+    (:final count, complete: false) =>
+      ' Others will no longer see the photos you added, at least $count.',
+    (count: 1, complete: true) =>
+      ' Others will no longer see the photo you added.',
+    (:final count, complete: true) =>
+      ' Others will no longer see the $count photos you added.',
+  };
+
   @override
   Widget build(BuildContext context) {
     final asked = _asked;
@@ -139,7 +157,7 @@ class _SharedAlbumLeaveState extends State<SharedAlbumLeave> {
         if (asked != null)
           Text(
             'Leave “${widget.album.title}”? '
-            '${asked.others ? 'It is also shared with everyone in the household, so you will still see it.' : 'You will no longer see it.'}',
+            '${asked.others ? 'It is also shared with everyone in the household, so you will still see it.' : 'You will no longer see it.$_lost'}',
           ),
         if (_notice case final notice?)
           Semantics(liveRegion: true, child: Text(notice)),

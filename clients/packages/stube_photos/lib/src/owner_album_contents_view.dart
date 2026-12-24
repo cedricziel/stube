@@ -179,6 +179,13 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   /// Who can see the album, when the account may add to it.
   AlbumAudience? _audience;
 
+  /// The account that added each loaded photo; empty where the server does not say.
+  final _addedBy = <String, String>{};
+
+  /// The household's names by account id, once they were read.
+  Map<String, String>? _names;
+  bool _readingNames = false;
+
   DateTime get _now => widget.now?.call() ?? DateTime.now();
   DateTime? get _activeDeadline => widget.retryDeadline(widget.session);
   Duration? get _remaining {
@@ -343,6 +350,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           _assets
             ..clear()
             ..addAll(newItems);
+          _addedBy.clear();
           _thumbnails.clear();
           _requestedThumbnails.clear();
           _deferredThumbnails.clear();
@@ -353,6 +361,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           _assets.addAll(newItems);
           _awaitingThumbnailAuthorization.addAll(awaitingThumbnails);
         }
+        _addedBy.addAll(widget.contributions.addedBy(page));
         _hasLoadedContents = true;
         _error = null;
         _accessLost = false;
@@ -371,6 +380,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           ),
         );
       }
+      if (_addedBy.isNotEmpty) unawaited(_loadNames());
       _pageArrived(repeated: page.nextCursor == cursor);
     } on Object catch (error) {
       if (!_current(generation)) return;
@@ -438,6 +448,62 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       // Adding is not offered; the album's own read says what is wrong with it.
     }
     if (current()) setState(() => _audience = audience);
+  }
+
+  Future<void> _loadNames() async {
+    if (_names != null || _readingNames) return;
+    _readingNames = true;
+    final session = widget.session;
+    bool current() =>
+        mounted &&
+        identical(session, widget.session) &&
+        widget.isSessionActive(session);
+    try {
+      final members = await HouseholdMembersClient(
+        session: session,
+        httpClient: widget.httpClient,
+        isCurrent: current,
+        onAuthenticationFailure: widget.onAuthenticationFailure,
+      ).listMembers();
+      if (!current()) return;
+      setState(
+        () => _names = {
+          for (final member in members) member.id: member.displayName,
+        },
+      );
+    } on Object {
+      // Without the list nobody is named; the next read of the album asks again.
+    } finally {
+      _readingNames = false;
+    }
+  }
+
+  bool _mine(String assetId) =>
+      _addedBy[assetId] == widget.session.record.accountId;
+
+  /// Who added the photo, in words; nothing in an album only its owner sees and adds to.
+  String? _attribution(String assetId) {
+    final adder = _addedBy[assetId];
+    if (adder == null) return null;
+    if (_mine(assetId)) {
+      final alone =
+          _owned && !widget.album.shared && _addedBy.keys.every(_mine);
+      return alone ? null : 'Added by you';
+    }
+    final names = _names;
+    return names == null ? null : 'Added by ${albumPersonName(names, adder)}';
+  }
+
+  String _removalQuestion(PhotosTimelineBucketItem asset) {
+    final clip = asset.hasMotion ? ' and its paired clip' : '';
+    final adder = _addedBy[asset.id];
+    final others = adder != null && !_mine(asset.id);
+    final names = _names;
+    final by = others && names != null
+        ? ', added by ${albumPersonName(names, adder)},'
+        : '';
+    return 'Remove this photo$clip$by from “${widget.album.title}”? '
+        '${others ? 'It stays in their library.' : 'The photo stays in your library.'}';
   }
 
   /// Whether photos can be put into this shared album from here.
@@ -846,14 +912,12 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       monthLabel: widget.album.title,
       place: 'this album',
       backLabel: 'Back to album contents',
-      viewOnly: !_owned,
-      removal: !_owned
-          ? null
-          : (
-              question:
-                  'Remove this photo${asset.hasMotion ? ' and its paired clip' : ''} from “${widget.album.title}”? The photo stays in your library.',
-              run: () => _remove(asset),
-            ),
+      // Someone else's photo is not in this library, so it is only looked at.
+      viewOnly: _addedBy.containsKey(asset.id) ? !_mine(asset.id) : !_owned,
+      removal: _owned || _mine(asset.id)
+          ? (question: _removalQuestion(asset), run: () => _remove(asset))
+          : null,
+      attribution: _attribution(asset.id),
       // Loading ahead stays quiet: nobody asked for those photos yet.
       notice: !_advance
           ? null
@@ -912,6 +976,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     ++_generation;
     _favouritesOnly = false;
     _assets.clear();
+    _addedBy.clear();
     _thumbnails.clear();
     _requestedThumbnails.clear();
     _deferredThumbnails.clear();
@@ -1226,6 +1291,12 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
                     onCancel: _stay,
                     onLeaving: (running) => _leaveRunning = running,
                     enabled: _remaining == null,
+                    ownPhotos: widget.contributions.supported
+                        ? (
+                            count: _assets.where((a) => _mine(a.id)).length,
+                            complete: _nextCursor == null && _error == null,
+                          )
+                        : null,
                   ),
                 ),
               ],
@@ -1334,6 +1405,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
                             ? 'Photo ${index + 1}'
                             : 'Item ${index + 1}',
                         ?photoCaptureTime(asset.takenLocal),
+                        ?_attribution(asset.id),
                       ].join(', '),
                       favourite: asset.favourite,
                       hasMotion: asset.hasMotion,

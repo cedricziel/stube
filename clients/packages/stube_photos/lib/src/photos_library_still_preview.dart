@@ -252,6 +252,7 @@ class PhotosLibraryStillPreview extends StatefulWidget {
     this.viewOnly = false,
     this.removal,
     this.notice,
+    this.attribution,
     this.onMove,
     this.onClose,
     this.beside = false,
@@ -331,6 +332,9 @@ class PhotosLibraryStillPreview extends StatefulWidget {
 
   /// A short word from the viewer's owner over the photo, such as that more photos are loading.
   final String? notice;
+
+  /// Who added the photo to the shared album it was opened from.
+  final String? attribution;
 
   /// Moves to the adjacent still, the one path Previous, Next and a swipe call.
   final bool Function(PhotosLibraryStillDirection direction)? onMove;
@@ -1350,10 +1354,11 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     MenuAnchor(
       childFocusNode: _moreFocus,
       menuChildren: [
-        MenuItemButton(
-          onPressed: _chooseAlbum,
-          child: const Text('Add to album'),
-        ),
+        if (!widget.viewOnly)
+          MenuItemButton(
+            onPressed: _chooseAlbum,
+            child: const Text('Add to album'),
+          ),
         MenuItemButton(
           onPressed: _askRemoval,
           child: const Text('Remove from album'),
@@ -1600,6 +1605,11 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
               Align(
                 alignment: Alignment.topCenter,
                 child: _noticeOf(tokens, widget.notice ?? _originalNotice!),
+              ),
+            if (canRender && widget.attribution != null)
+              Align(
+                alignment: Alignment.bottomCenter,
+                child: _noticeOf(tokens, widget.attribution!),
               ),
             if (canRender && _sendCopy != null)
               Align(
