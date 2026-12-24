@@ -48,7 +48,7 @@ a.button {
   display: grid;
   place-items: center;
   min-height: var(--control-lg);
-  margin-top: var(--space-3);
+  margin-block: var(--space-3);
   padding: 0 var(--space-5);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-md);
