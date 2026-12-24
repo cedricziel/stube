@@ -153,16 +153,29 @@ class StubePageBar extends StatelessWidget implements PreferredSizeWidget {
 }
 
 /// A bar's title with a quiet [subtitle] under it while there is one, in the bar's fixed height.
-/// A long title ends in an ellipsis; screen readers get all of it.
+/// A long title ends in an ellipsis, or gets smaller when it has to stay [whole]; screen readers
+/// get all of it.
 class StubeBarTitle extends StatelessWidget {
   /// Creates the title.
-  const StubeBarTitle({required this.title, this.subtitle, super.key});
+  const StubeBarTitle({
+    required this.title,
+    this.subtitle,
+    this.titleLabel,
+    this.whole = false,
+    super.key,
+  });
 
   /// What the page shows.
   final String title;
 
   /// The second line.
   final String? subtitle;
+
+  /// What screen readers say for [title], when the title is short for something.
+  final String? titleLabel;
+
+  /// Whether a title that does not fit gets smaller instead of being cut, as for a date.
+  final bool whole;
 
   @override
   Widget build(BuildContext context) {
@@ -174,13 +187,16 @@ class StubeBarTitle extends StatelessWidget {
         fit: BoxFit.scaleDown,
         alignment: AlignmentDirectional.centerStart,
         child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: constraints.maxWidth),
+          constraints: BoxConstraints(
+            maxWidth: whole ? double.infinity : constraints.maxWidth,
+          ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               Text(
                 title,
+                semanticsLabel: titleLabel,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: text.titleMedium,

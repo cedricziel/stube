@@ -107,6 +107,33 @@ void main() {
     expect(find.text('12 items'), findsOneWidget);
   });
 
+  testWidgets('bar_title_that_stays_whole_gets_smaller', (tester) async {
+    Future<double> widthOf({required bool whole}) async {
+      await tester.pumpWidget(
+        app(
+          Center(
+            child: SizedBox(
+              width: 60,
+              child: StubeBarTitle(
+                title: 'Apr 5, 2026',
+                titleLabel: 'Sunday, April 5, 2026',
+                subtitle: '12:00',
+                whole: whole,
+              ),
+            ),
+          ),
+        ),
+      );
+      return tester.getSize(find.text('Apr 5, 2026')).width;
+    }
+
+    expect(await widthOf(whole: false), 60, reason: 'cut');
+    expect(await widthOf(whole: true), greaterThan(60), reason: 'scaled');
+    final shown = tester.getRect(find.text('Apr 5, 2026'));
+    expect(shown.width, lessThanOrEqualTo(60.1));
+    expect(find.bySemanticsLabel('Sunday, April 5, 2026'), findsOneWidget);
+  });
+
   testWidgets('page_bar_back_arrow_says_where_it_leads', (tester) async {
     var left = 0;
     await _show(tester, width: 400, onBack: () => left++);
