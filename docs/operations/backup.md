@@ -29,7 +29,7 @@ standard local blob store. It does not back up an S3 backend.
 
    ```sh
    sudo install -d -o 10001 -g 10001 -m 0700 /mnt/offsite/stube
-   sudo -u '#10001' touch /mnt/offsite/stube/.stube-backup
+   sudo touch /mnt/offsite/stube/.stube-backup
    ```
 
 5. From **Admin → Invitations**, invite a second person. Add a private
