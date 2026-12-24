@@ -430,6 +430,7 @@ fn register_contexts(
         )
         .service::<dyn stube_sdk::jobs::Jobs>(Capability::Jobs, Arc::new(NoJobs))
         .service::<dyn stube_sdk::events::Events>(Capability::Events, Arc::new(NoEvents))
+        .service::<()>(Capability::Mcp, Arc::new(()))
         .service::<dyn stube_sdk::search::Search>(Capability::Search, Arc::new(NoSearch));
         let builder = if manifest
             .capabilities

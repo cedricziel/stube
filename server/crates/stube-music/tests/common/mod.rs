@@ -587,6 +587,7 @@ fn register_production_files_content(
     .service::<dyn Jobs>(Capability::Jobs, Arc::new(RecordedJobs::default()))
     .service::<dyn Events>(Capability::Events, Arc::new(RecordedEvents::default()))
     .service::<dyn stube_sdk::Blobs>(Capability::Blobs, blobs)
+    .service::<()>(Capability::Mcp, Arc::new(()))
     .service::<dyn stube_sdk::search::Search>(
         Capability::Search,
         Arc::new(RecordedSearch::default()),
