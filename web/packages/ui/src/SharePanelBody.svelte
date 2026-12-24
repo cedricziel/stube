@@ -67,7 +67,7 @@
     readonly canShare: boolean;
     readonly shares: readonly Share[];
     readonly links: readonly ShareLink[];
-    /** Subject ids to display names, as far as the core resolves them. */
+    /** Subject ids to display names, as far as the core resolves them; it resolves no account. */
     readonly names: ReadonlyMap<string, string>;
   }
   const NONE: Access = {
@@ -80,8 +80,21 @@
   /** The link just created; its URL is shown here once and never listed again. */
   let created = $state<{ id: string; url: string } | null>(null);
   let days = $state("7");
+  /** Everyone in the household, which also names the accounts among the shares. */
+  let household = $state.raw<readonly Member[] | "failed">([]);
   /** Members other than the caller, to share with. */
-  let members = $state.raw<readonly Member[] | "failed">([]);
+  const members = $derived(
+    household === "failed"
+      ? household
+      : household.filter((m) => m.id !== ctx.session.accountId),
+  );
+  const accounts = $derived(
+    new Map(
+      household === "failed"
+        ? []
+        : household.map((m) => [m.id, m.display_name]),
+    ),
+  );
   /** Members who don't have a share of their own yet; an album is never offered to a guest. */
   const candidates = $derived.by(() => {
     if (members === "failed" || typeof access !== "object" || !access)
@@ -140,15 +153,15 @@
     void (async () => {
       const canShare = await allowed(ctx.api, "share", object, signal);
       if (!canShare) return NONE;
-      // The member list only feeds the picker; without it, links still work.
+      // The member list feeds the picker and names accounts; without it, links still work.
       void listMembers(ctx.api, signal).then(
         (all) => {
-          members = all.filter((m) => m.id !== ctx.session.accountId);
+          household = all;
         },
         (error: unknown) => {
           if (signal.aborted) return;
           console.error(error);
-          members = "failed";
+          household = "failed";
         },
       );
       const [shares, links] = await Promise.all([
@@ -269,7 +282,9 @@
 
   /** Who a share names; a household share says which of its members. */
   function subjectOf(share: Share, names: ReadonlyMap<string, string>): string {
-    const name = share.subject ? names.get(share.subject) : undefined;
+    const name = share.subject
+      ? (accounts.get(share.subject) ?? names.get(share.subject))
+      : undefined;
     if (share.audience === "everyone")
       return `${name ?? "Household"}, everyone`;
     if (share.audience === "members")
