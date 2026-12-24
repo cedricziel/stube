@@ -128,7 +128,12 @@
       progress: (taskId, state) => {
         ctx.progress(taskId, state);
       },
-      completed: refreshFolder,
+      completed(parent, renamedTo) {
+        refreshFolder(parent);
+        if (renamedTo && !ctx.signal.aborted && view.kind === "folder" && view.folder.id === parent) {
+          ctx.toast(`Saved a separate copy as ${renamedTo}.`, { kind: "success" });
+        }
+      },
     });
   });
 

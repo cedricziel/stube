@@ -58,7 +58,7 @@ export interface UploadItem {
 export interface UploadHost {
   readonly api: ApiAccess;
   progress(taskId: string, state: ProgressState | null): void;
-  completed?(parent: string): void;
+  completed?(parent: string, renamedTo?: string): void;
 }
 
 export interface UploadOptions {
@@ -391,7 +391,7 @@ export class UploadQueue {
       item.location ??= await createUpload(api, file.size, item.blake3, signal);
       const blob = await this.#append(api, item, file, item.location, signal);
       signal.throwIfAborted();
-      await createFile(
+      const saved = await createFile(
         api,
         {
           parent,
@@ -404,7 +404,7 @@ export class UploadQueue {
         signal,
         item.key,
       );
-      this.#done(item, parent);
+      this.#done(item, parent, saved);
     } catch (error) {
       if (item.state === "cancelled") {
         this.#discard(item);
@@ -428,10 +428,13 @@ export class UploadQueue {
   }
 
   /** A cancel that came too late to stop the creation stays a cancel. */
-  #done(item: Item, parent: string): void {
+  #done(item: Item, parent: string, saved?: string): void {
     if (item.state !== "uploading") return;
     item.state = "done";
-    this.#host?.completed?.(parent);
+    this.#host?.completed?.(
+      parent,
+      saved === nameOf(item.request) ? undefined : saved,
+    );
   }
 
   /**

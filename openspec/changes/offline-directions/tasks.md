@@ -4,7 +4,7 @@
 
 ## 2. Identify the returned edit
 
-- [ ] 2.1 Start with `shows_saved_copy_after_offline_edit`. Carry the server name through the upload queue and notify the member of a renamed copy. Document reconnect and comparison.
+- [x] 2.1 Start with `shows_saved_copy_after_offline_edit`. Carry the server name through the upload queue and notify the member of a renamed copy. Document reconnect and comparison.
 
 ## 3. Prove both edits survive
 
