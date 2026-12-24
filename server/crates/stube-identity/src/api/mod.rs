@@ -131,6 +131,13 @@ impl ApiServices {
         self
     }
 
+    /// Upstream sign-in, or `not-ready` without it.
+    fn federation(&self) -> Result<&Federation, Problem> {
+        self.federation
+            .as_ref()
+            .ok_or_else(|| Problem::core(CoreProblem::NotReady))
+    }
+
     /// The services with `identity.household_creation` set to `creation`.
     #[must_use]
     pub const fn with_household_creation(mut self, creation: HouseholdCreation) -> Self {

@@ -250,6 +250,14 @@ impl Pages {
                 "/account/security/passkeys/{id}/delete",
                 post(passkey_delete),
             )
+            .route(
+                "/account/security/identities/{id}/delete",
+                post(federation::unlink),
+            )
+            .route(
+                "/account/link/{slug}",
+                get(federation::link).post(federation::confirm_link),
+            )
             .route("/account/security/password", post(password_set))
             .route("/account/security/recovery-codes", post(recovery_codes))
             .route(
@@ -536,6 +544,9 @@ struct AccountSecurityPage {
     message: Option<String>,
     passkeys: Vec<PasskeyRow>,
     has_password: bool,
+    linked: Vec<federation::LinkedRow>,
+    linkable: Vec<federation::ProviderLink>,
+    csrf_identity_delete: String,
     totp_secret: String,
     totp_uri: String,
     enrolment: String,
@@ -1155,6 +1166,9 @@ async fn security_page(
             return unavailable();
         }
     };
+    let Some((linked, linkable)) = federation::linked_section(pages, session.account).await else {
+        return unavailable();
+    };
     let Ok(secret) = TotpSecret::generate() else {
         return unavailable();
     };
@@ -1178,6 +1192,9 @@ async fn security_page(
                 })
                 .collect(),
             has_password,
+            linked,
+            linkable,
+            csrf_identity_delete: secret_csrf(federation::UNLINK_FORM),
             totp_secret: secret.to_base32(),
             totp_uri: secret.provisioning_uri(&account.username),
             enrolment,

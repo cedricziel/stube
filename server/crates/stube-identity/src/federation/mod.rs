@@ -4,6 +4,7 @@
 
 pub mod flow;
 mod id_token;
+pub mod links;
 pub mod providers;
 
 use serde::Deserialize;

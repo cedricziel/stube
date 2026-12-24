@@ -119,7 +119,7 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 
 - [x] 18.1 Migration `0014_federated_identities`; provider service with discovery validation through the egress client and sealed client secret; prove with `tests/federation_providers.rs::issuer_mismatch_rejected` and `tests/federation_providers.rs::client_secret_is_sealed_and_only_replaced_on_request` against a mock OP
 - [x] 18.2 Migration `0015_federated_flows`; `/login/federated/{slug}` + callback with PKCE, nonce, `state` bound to the `__Host-stube_fed` cookie and the provider's `auth_time`; prove with `tests/federation.rs::state_mismatch_fails`, `tests/federation.rs::callback_in_other_browser_fails` and `tests/federation.rs::step_up_needs_a_new_upstream_authentication`
-- [ ] 18.3 `/account/link/{slug}` with step-up and confirmation page; linking only by (`iss`, `sub`); prove with `tests/federation.rs::same_email_does_not_link`, `tests/federation.rs::link_requires_recent_auth` and `tests/federation.rs::link_csrf_creates_nothing`
+- [x] 18.3 `/account/link/{slug}` with step-up and confirmation page; linking only by (`iss`, `sub`); prove with `tests/federation.rs::same_email_does_not_link`, `tests/federation.rs::confirmed_identity_is_linked_and_signs_in`, `tests/federation.rs::link_requires_recent_auth` and `tests/federation.rs::link_csrf_creates_nothing`
 
 ## 19. Join rules and auto-join offers
 
@@ -135,8 +135,9 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 
 - [x] 21.1 `GET|PATCH|DELETE /me` (deletion emits nothing yet, see group 27), `GET /me/export`, `GET /me/session`, `GET /me/households` with `current`; prove with `tests/api_me.rs::self_promotion_is_validation_error`, `tests/api_me.rs::export_contains_no_secrets`, `tests/api_me.rs::session_matches_principal` and `tests/api_me.rs::current_household_flagged`
 - [x] 21.2 `/me/sessions`, `/me/passkeys`, `/me/password`, `/me/recovery-codes` with `step-up-required`; prove with `tests/api_me.rs::stale_auth_time_requires_step_up` and `tests/api_me.rs::third_party_client_cannot_change_password`
-- [ ] 21.3 `/me/tokens`, `/me/app-passwords`, `/me/federated-identities` registered with `ReplaySealed`, and linked identities and app passwords added to `GET /me/export` (needs groups 15 and 18); prove with `tests/api_me.rs::pat_replay_body_is_sealed`, `tests/api_me.rs::retried_app_password_create_returns_same_value` and `tests/api_me.rs::unlinking_only_sign_in_conflicts`
+- [ ] 21.3 `/me/tokens` and `/me/app-passwords` registered with `ReplaySealed`, and app passwords added to `GET /me/export` (needs group 15); prove with `tests/api_me.rs::pat_replay_body_is_sealed` and `tests/api_me.rs::retried_app_password_create_returns_same_value`
 - [x] 21.4 Document the `GET /me/households` response (`MyHouseholds`, `MyHousehold`) so the generated Dart client decodes `id`, `name`, `role` and `current` instead of `void`; additive schema correction, wire shape, authorization and `core_list_households` parity unchanged; prove with `tests/api_me.rs::households_openapi_matches_wire`, `tests/api_me.rs::households_listing_is_refused_without_core_read` and `clients/packages/stube_api/test/my_households_test.dart`
+- [x] 21.5 `/me/federated-identities` list and unlink, on `/account/security` too, and linked identities in `GET /me/export` (needs group 18); prove with `tests/api_me.rs::unlinking_only_sign_in_conflicts` and `tests/federation.rs::only_sign_in_cannot_be_unlinked`
 
 ## 22. `/api/v1/household`: household, members, invitations
 
