@@ -1,15 +1,18 @@
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:ffi/ffi.dart';
 import 'package:http/http.dart' as http;
 import 'package:stube_api/stube_api.dart' show StubeClient;
 import 'package:stube_core/hashing.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_core/upload.dart';
 
 part 'linux.dart';
 part 'pair.dart';
+part 'publish.dart';
 
 /// The original household no longer has a usable session.
 final class SignedOut implements Exception {}
@@ -18,6 +21,20 @@ final class SignedOut implements Exception {}
 final class BoundClient extends http.BaseClient {
   /// Wraps the transport shared by the Files and blob clients.
   BoundClient(this._http, this._current, this._household);
+
+  /// Keep the watcher alive when the access token expires without a network.
+  factory BoundClient.forManager(
+    http.Client transport,
+    TokenManager manager,
+    String household,
+  ) => BoundClient(transport, () async {
+    final token = await manager.accessTokenFor();
+    if (token == null &&
+        manager.lastRefreshFailure == RefreshFailure.unreachable) {
+      throw http.ClientException('Offline');
+    }
+    return (token, manager.household);
+  }, household);
   final http.Client _http;
   final Future<(String?, String?)> Function() _current;
   final String _household;
@@ -149,11 +166,7 @@ Future<void> _login(
   );
   await manager.recoverLock();
   await manager.adopt(result.tokens, result.account, server: server.origin);
-  final bound = BoundClient(
-    transport,
-    () async => (await manager.accessTokenFor(), manager.household),
-    household,
-  );
+  final bound = BoundClient.forManager(transport, manager, household);
   final client = StubeClient(baseUrl: server.origin, httpClient: bound);
   final pair = Pair(locks, client, [
     server.origin.toString(),
@@ -185,22 +198,25 @@ Future<void> _watch(Pair pair) async {
     'Checking every 30 seconds. Ctrl+C stops. Run again with disconnect to forget this folder.',
   );
   while (true) {
-    try {
-      await pair.check();
-    } on http.ClientException {
-      stdout.writeln('Offline. Edits pending. Will retry.');
-    } on SocketException {
-      stdout.writeln('Offline. Edits pending. Will retry.');
-    } on StubeProblem catch (e) {
-      if (e.status < 500) {
-        stdout.writeln(
-          'Access or folder changed. Stopped. Local drafts remain.',
-        );
-        rethrow;
-      }
-      stdout.writeln('Server unavailable. Will retry.');
-    }
+    await watchOnce(pair);
     await Future<void>.delayed(const Duration(seconds: 30));
+  }
+}
+
+/// One watcher pass. Retry temporary failures while retaining the pairing.
+Future<void> watchOnce(Pair pair) async {
+  try {
+    await pair.check();
+  } on http.ClientException {
+    stdout.writeln('Offline. Edits pending. Will retry.');
+  } on SocketException {
+    stdout.writeln('Offline. Edits pending. Will retry.');
+  } on StubeProblem catch (e) {
+    if (e.status < 500 && e.status != 408 && e.status != 429) {
+      stdout.writeln('Access or folder changed. Stopped. Local drafts remain.');
+      rethrow;
+    }
+    stdout.writeln('Server unavailable. Will retry.');
   }
 }
 

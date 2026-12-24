@@ -89,6 +89,7 @@ final class FilesNode {
     required this.parent,
     required this.blake3,
     required this.managed,
+    required this.contentVersion,
     required this.size,
   });
 
@@ -117,6 +118,7 @@ final class FilesNode {
       parent: parent as String?,
       blake3: blake3 as String?,
       managed: json['origin'] == 'managed',
+      contentVersion: json['content_version'] as int?,
       size: json['size'] as int?,
     );
   }
@@ -141,6 +143,9 @@ final class FilesNode {
 
   /// Whether this node is explicitly in managed storage.
   final bool managed;
+
+  /// Content validator for replacement, independent of metadata edits.
+  final int? contentVersion;
 
   /// Content length for regular files, if known.
   final int? size;

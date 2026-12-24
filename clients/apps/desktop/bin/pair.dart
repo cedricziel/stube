@@ -52,7 +52,10 @@ final class Pair {
 
   /// Forget this pairing, including any queued requests.
   static void disconnect(Directory home) {
+    final temp = File('${home.path}/pair.tmp');
+    if (temp.existsSync()) temp.deleteSync();
     File('${home.path}/pair.json').deleteSync();
+    _flush(home);
   }
 
   /// Authorize before creating any local state.
@@ -146,6 +149,12 @@ final class Pair {
     if (entry['recovery'] != null) {
       return 'Review displaced draft in ${entry["recovery"]}';
     }
+    if (entry['conflict'] == true) {
+      return 'Conflict. Unsent draft in ${entry["unsent"]}';
+    }
+    if (entry['pending'] != null && bytes != null) {
+      return _publish(entry, node, bytes);
+    }
     if (bytes == null) {
       if (baseline != null ||
           FileSystemEntity.typeSync(
@@ -159,7 +168,7 @@ final class Pair {
     } else if (digest(bytes) != node.blake3) {
       if (digest(bytes) != baseline) {
         return node.blake3 == baseline
-            ? 'Local edit pending'
+            ? await _publish(entry, node, bytes)
             : 'Conflict, both drafts kept';
       }
       final updated = await _download(node);
