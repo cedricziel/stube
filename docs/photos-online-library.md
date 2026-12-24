@@ -33,13 +33,21 @@ Resizing into another width range restores the default column count for that wid
 
 On a 390 dp wide screen the grid has three square columns with a 20 dp margin and a 4 dp gap:
 
-![The Library on a 390 dp wide screen, with Select beside July 2026 and three columns of synthetic photos under two day headings, a motion badge on the second photo, hearts on two photos, a video showing its length 1:23, the Older action, the Library and Albums tabs and the Account avatar](images/photos-online-library/library.png)
+![The Library on a 390 dp wide screen, with Select beside July 2026 and three columns of synthetic photos under two day headings, a motion badge on the second photo, hearts on two photos, a video showing its length 1:23, the Go to month button beside the Account avatar, and the Library and Albums tabs](images/photos-online-library/library.png)
 
 On a 320 dp wide, short screen the grid has two columns. Scroll to bring the last row fully into view above the navigation bar, and Library, Albums and the Account avatar stay within reach:
 
 ![The Library on a 320 dp wide, short screen, with Select beside the item count and two columns of synthetic photos above the navigation bar, with a heart and motion badge on the top right photo](images/photos-online-library/library-320-short.png)
 
+## Find a month
+
 All months are one list: scroll down for older photos and back up for newer ones. A month that has not loaded yet holds its place with empty tiles. If a month cannot be read, its heading says why and the other months show as usual; **Retry** appears where trying again can help. In the Photos app, tap the **Library** tab to jump to the newest photo; while you are selecting photos, the tab leaves your place alone. A selection stays within the month you started it in, and tapping a photo of another month says so. The Library keeps only the months near you in memory, but every month stays reachable.
+
+To get far quickly, scroll a little: a handle appears at the edge of the list and stays for about two seconds. Drag it. A label beside it names the month and year you are passing, and photos load once you pause or let go. A short list, under two screens, has no handle.
+
+**Go to month** (the calendar button in the top bar; in Hub, beside **Albums**) does the same without dragging. Choose a year and then a month. Only months with photos are offered. The list shows that month from its first photo and moves focus to its name, which a screen reader reads.
+
+With a keyboard, put focus in the list, for example on a photo. **Page Up** and **Page Down** move by one screen, **Home** goes to the newest photo and **End** to the oldest. **Go to month** is reachable with Tab.
 
 ## Open one photo
 
@@ -190,6 +198,6 @@ done
 
 To review the Evening theme, add `--dart-define=PHOTOS_LIBRARY_EVENING=true` to the Flutter command and use a separate output directory.
 
-The loop writes one PNG per screen into `/tmp/photos-library-captures`. All seven images use the system Arial. The two grid renders show the Select button beside the month heading. On another system, point `PHOTOS_SCREEN_EXPORT_FONT` at any TrueType file. Text widths differ slightly between fonts, so a render on your machine will not match the pixels of these images exactly.
+The loop writes one PNG per screen into `/tmp/photos-library-captures`. All seven images use the system Arial or Liberation Sans, which has the same letter widths. The two grid renders show the Select button beside the month heading. On another system, point `PHOTOS_SCREEN_EXPORT_FONT` at any TrueType file. Text widths differ slightly between fonts, so a render on your machine will not match the pixels of these images exactly.
 
 `apps/photos/test/photos_library_capture_test.dart` renders the same screens in every normal test run. It checks the Library title beside the Account avatar, the month count and compact day headings, the hearts, motion badge and video length, the three-column and two-column layouts, the reachable navigation, the empty and error states, the still preview's controls at 390 dp and at 320 dp short, the photo beside the grid at 1194 dp, that no control is inactive, that every id and string is synthetic, and that no permission or plugin call is made.
