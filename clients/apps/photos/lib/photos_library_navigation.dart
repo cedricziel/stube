@@ -78,7 +78,7 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
   final _monthTitle = PhotosLibraryMonthName();
   int _current = 0;
 
-  /// Whether an open album draws the bar.
+  /// Whether a page opened from the album list draws the bar.
   bool _albumBar = false;
 
   @override
@@ -190,6 +190,7 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
           ),
           StubeDestination(
             label: 'Albums',
+            title: 'Albums',
             icon: 'folder',
             page: retainedPages,
           ),

@@ -71,6 +71,35 @@ void main() {
     expect(ran, ['Favourites']);
   });
 
+  testWidgets('page_bar_keeps_a_rare_action_in_the_menu', (tester) async {
+    await tester.pumpWidget(
+      app(
+        Scaffold(
+          appBar: StubePageBar(
+            title: 'Hillside',
+            backLabel: 'Back',
+            onBack: () {},
+            actions: [
+              for (final label in ['Refresh', 'Leave'])
+                StubeBarAction(
+                  label: label,
+                  icon: const Icon(Icons.circle),
+                  menuOnly: label == 'Leave',
+                  onPressed: () {},
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    expect(find.byTooltip('Refresh'), findsOneWidget);
+    expect(find.byTooltip('Leave'), findsNothing);
+    await tester.tap(find.byTooltip('More actions'));
+    await tester.pumpAndSettle();
+    expect(find.text('Leave'), findsOneWidget);
+    expect(find.text('Refresh'), findsNothing);
+  });
+
   testWidgets('page_bar_keeps_its_height_with_large_text', (tester) async {
     await _show(tester, width: 320, textScale: 3);
     expect(tester.takeException(), isNull);

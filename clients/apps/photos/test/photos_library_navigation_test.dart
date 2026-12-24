@@ -168,7 +168,7 @@ void main() {
     });
   }
 
-  testWidgets('photos_albums_has_no_title_in_the_bar', (tester) async {
+  testWidgets('photos_albums_has_its_title_in_the_bar', (tester) async {
     _sizeView(tester, const Size(390, 844));
     await tester.pumpWidget(_app());
 
@@ -181,7 +181,10 @@ void main() {
     await tester.pumpAndSettle();
 
     final bar = find.byType(AppBar);
-    expect(tester.widget<AppBar>(bar).title, isNull);
+    expect(
+      find.descendant(of: bar, matching: find.text('Albums')),
+      findsOneWidget,
+    );
     expect(
       find.descendant(of: bar, matching: find.text('Library')),
       findsNothing,

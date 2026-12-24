@@ -37,6 +37,33 @@ http.Client _server() => MockClient((request) async {
       },
     ]);
   }
+  if (path == '/api/photos/v1/albums/left-behind') {
+    return _page([
+      {
+        'id': 'stube:photos:album:55555555-5555-7555-8555-555555555555',
+        'title': 'Summer',
+        'left_by': 'stube:core:account:00000000-0000-7000-8000-00000000005a',
+        'everyone_in_household': false,
+        'people': 2,
+      },
+    ]);
+  }
+  if (path.endsWith('/albums/$_album')) {
+    return http.Response(
+      jsonEncode({
+        'description': '',
+        'id': 'stube:photos:album:$_album',
+        'role': 'owner',
+        'title': 'Hillside',
+        'updated_at': '2026-01-01T00:00:00Z',
+        'revision': 1,
+        'sort': 'taken_desc',
+        'created_at': '2026-01-01T00:00:00Z',
+      }),
+      200,
+      headers: {'content-type': 'application/json'},
+    );
+  }
   if (path.endsWith('/assets')) {
     return _page([
       for (var i = 0; i < _photos; i++)
@@ -78,7 +105,7 @@ void main() {
     await locks.delete(recursive: true);
   });
 
-  Future<void> openAlbum(
+  Future<void> openAlbums(
     WidgetTester tester, {
     Size size = const Size(390, 844),
     double textScale = 1,
@@ -104,8 +131,16 @@ void main() {
       ),
     );
     await settle(tester);
-    await tester.tap(find.text('Albums'));
+    await tester.tap(find.text('Albums').last);
     await settle(tester);
+  }
+
+  Future<void> openAlbum(
+    WidgetTester tester, {
+    Size size = const Size(390, 844),
+    double textScale = 1,
+  }) async {
+    await openAlbums(tester, size: size, textScale: textScale);
     await tester.tap(find.text('Hillside'));
     await settle(tester);
     expect(find.byType(StubeMediaGrid), findsOneWidget);
@@ -131,6 +166,50 @@ void main() {
     expect(find.byTooltip('Account'), findsOneWidget);
   });
 
+  for (final (name, size, textScale) in const [
+    ('', Size(390, 844), 1.0),
+    ('_on_a_small_phone_with_large_text', Size(320, 568), 2.0),
+    ('_in_landscape', Size(844, 390), 1.0),
+  ]) {
+    testWidgets('album_pages_share_one_bar$name', (tester) async {
+      await openAlbums(tester, size: size, textScale: textScale);
+      final left = StubeTheme.light().extension<StubeTokens>()!.space5;
+      final pane = tester.getRect(find.byType(IndexedStack)).left;
+      expect(
+        find.descendant(of: find.byType(AppBar), matching: find.text('Albums')),
+        findsOneWidget,
+      );
+      expect(
+        tester.getRect(find.byIcon(Icons.photo_album_outlined).first).left,
+        pane + left,
+      );
+
+      for (final (open, title) in [
+        (find.text('New album'), 'New album'),
+        (find.byTooltip('Edit album Hillside'), 'Edit album'),
+        (find.text('Albums left behind (1)'), 'Albums left behind'),
+      ]) {
+        await tester.ensureVisible(open);
+        await tester.pump();
+        await tester.tap(open);
+        await settle(tester);
+        expect(find.byType(AppBar), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byType(StubePageBar),
+            matching: find.text(title),
+          ),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+        await tester.tap(find.byTooltip('Back to Albums'));
+        await settle(tester);
+        expect(find.byType(StubePageBar), findsNothing);
+        expect(find.text('Hillside'), findsOneWidget);
+      }
+    });
+  }
+
   testWidgets('library_tab_keeps_its_bar_while_an_album_is_open', (
     tester,
   ) async {
@@ -140,7 +219,7 @@ void main() {
     expect(find.text('The Library'), findsOneWidget);
     expect(find.byTooltip('Account'), findsOneWidget);
 
-    await tester.tap(find.text('Albums'));
+    await tester.tap(find.text('Albums').last);
     await settle(tester);
     expect(find.text('$_photos items'), findsOneWidget);
     expect(find.byTooltip('Account'), findsNothing);
