@@ -117,7 +117,7 @@ impl EventHandler for Changes {
 }
 
 /// Whether anyone but `owner` can view `album`.
-async fn shared(
+pub(crate) async fn shared(
     tx: &mut HouseholdTx,
     authz: &dyn Authz,
     album: Uuid,
@@ -318,7 +318,7 @@ async fn check_album(
 
 /// The photos of `album` that its owner may pass on: of identical copies the listed one only,
 /// with the paired clip of a Live Photo.
-async fn passed_on(
+pub(crate) async fn passed_on(
     tx: &mut HouseholdTx,
     authz: &dyn Authz,
     album: Uuid,

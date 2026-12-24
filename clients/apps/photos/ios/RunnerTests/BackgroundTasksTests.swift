@@ -277,6 +277,39 @@ struct BackgroundTasksTests {
     #expect(task.completions == [false], "completed once")
   }
 
+  // MARK: the debug launch argument
+
+  #if DEBUG
+    @Test func theDebugArgumentNamesTheBackupOrTheRefreshAndNothingElse() {
+      let backup = BackgroundTaskDebug.request(from: ["Runner", "-stubeDebugTask", "backup"])
+      #expect(backup == .init(identifier: "dev.stube.photos.backup", delay: 0, expireAfter: nil))
+      let refresh = BackgroundTaskDebug.request(from: ["-stubeDebugTask", "refresh", "-stubeDebugTaskDelay", "20"])
+      #expect(refresh == .init(identifier: "dev.stube.photos.refresh", delay: 20, expireAfter: nil))
+      #expect(BackgroundTaskDebug.request(from: ["-stubeDebugTask", "upload-events"]) == nil)
+      #expect(BackgroundTaskDebug.request(from: ["-stubeDebugTask"]) == nil)
+      #expect(BackgroundTaskDebug.request(from: []) == nil)
+      #expect(BackgroundTaskDebug.request(from: ["-stubeDebugTask", "backup", "-stubeDebugTaskDelay", "-5"]) == nil)
+    }
+
+    @Test func theDebugArgumentCanExpireTheTaskAfterSomeSeconds() {
+      let request = BackgroundTaskDebug.request(
+        from: ["-stubeDebugTask", "backup", "-stubeDebugTaskDelay", "10", "-stubeDebugTaskExpire", "30"])
+      #expect(request == .init(identifier: "dev.stube.photos.backup", delay: 10, expireAfter: 30))
+    }
+
+    @Test func theFakeTaskIsServedLikeASystemsTask() {
+      let (center, calls) = center()
+      listen(center, calls)
+      let task = DebugBackgroundTask(identifier: "dev.stube.photos.backup")
+      center.handle(task)
+      #expect(calls.sent.first?.0 == "launch")
+      task.expirationHandler?()
+      #expect(calls.sent.map(\.0) == ["launch", "expire"])
+      center.finished(
+        identifier: "dev.stube.photos.backup", launch: calls.launches()[0], success: false)
+    }
+  #endif
+
   // MARK: a second start of the same identifier
 
   @Test func aNewTaskOfTheSameIdentifierEndsTheOldRunAndTellsDartToStopIt() {

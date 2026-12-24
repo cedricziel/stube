@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform;
+    show TargetPlatform, ValueListenable, ValueNotifier, defaultTargetPlatform;
 import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
 import 'package:stube_core/stube_core.dart';
@@ -15,6 +15,7 @@ import 'backup/backup_enrollment.dart';
 import 'backup/backup_ledger.dart';
 import 'backup/backup_policy.dart';
 import 'backup/backup_registration.dart';
+import 'backup/backup_run_start.dart';
 import 'backup/backup_start.dart';
 import 'backup/current_household.dart';
 import 'backup/device_conditions.dart';
@@ -117,6 +118,10 @@ enum PhotosBackUpNow {
 /// [stop] it waits for the stopped run to end before it starts another, so two runs never send
 /// at once. The run lock of the account's folder backs this up across processes.
 ///
+/// **A start waits for the server.** While the server gives no answer, [backUpNow] tries again for
+/// as long as a run would wait, prepared anew each time and with nothing held in between, and
+/// [startWait] says so. [stop] ends that wait like any other start.
+///
 /// **One account, one session.** It is for [session]'s account; [close] (or the session ceasing
 /// to be current) stops the run, waits for its ledger to be closed and refuses everything after.
 ///
@@ -140,6 +145,9 @@ base class PhotosBackup {
     this._offerAutomatic = false,
   }) : scope = backupScopeFor(session.record.server, session.record.accountId),
        _isCurrent = isCurrent,
+       _clock = clock ?? DateTime.now,
+       _sleep = sleep ?? Future<void>.delayed,
+       _conditions = device.conditions ?? deviceConditionsFrom(),
        _keeper = device.keeper ?? MethodChannelRunKeeper() {
     final native = _nativeUploads =
         device.nativeUploads ??
@@ -163,20 +171,21 @@ base class PhotosBackup {
       directories: directories,
       library: _library,
       source: source,
-      conditions: device.conditions ?? deviceConditionsFrom(),
+      conditions: _conditions,
       isCurrent: () => !_closed && isCurrent(),
       sessionEnded: _ended.future,
       onAuthenticationFailure: onAuthenticationFailure,
       httpClient: httpClient,
       uploadClient: httpClient,
-      currentHousehold:
-          currentHousehold ??
-          currentHouseholdReader(
-            session: session,
-            httpClient: httpClient,
-            isCurrent: () => !_closed && isCurrent(),
-            onAuthenticationFailure: onAuthenticationFailure,
-          ),
+      currentHousehold: _namingSilence(
+        currentHousehold ??
+            currentHouseholdReader(
+              session: session,
+              httpClient: httpClient,
+              isCurrent: () => !_closed && isCurrent(),
+              onAuthenticationFailure: onAuthenticationFailure,
+            ),
+      ),
       observer: _relay,
       offerContinue: true,
       admitFirstRun: _admitSetupLaunch,
@@ -210,6 +219,10 @@ base class PhotosBackup {
   late final NativeUploads? _nativeUploads;
   final BackgroundTasks? _tasks;
   final bool _offerAutomatic;
+
+  // The choice is offered only where the system can be asked to run the backup: with no schedule
+  // it would save a choice and change nothing.
+  bool get _offered => _offerAutomatic && _tasks != null;
   AutomaticBackupControl? _automatic;
   final RunKeeper _keeper;
   StreamSubscription<FirstRunState>? _runs;
@@ -257,6 +270,12 @@ base class PhotosBackup {
   }
 
   final bool Function() _isCurrent;
+  final DateTime Function() _clock;
+  final Future<void> Function(Duration) _sleep;
+  final Future<DeviceConditions> Function() _conditions;
+  final _startWait = ValueNotifier<PhotosBackupStartWait?>(null);
+  // Completes when the start that is being prepared is called off.
+  var _calledOff = Completer<void>();
   final _ended = Completer<void>();
   var _closed = false;
   Future<PhotosBackUpNow>? _starting;
@@ -277,7 +296,7 @@ base class PhotosBackup {
   /// The control keeps every chunk the system holds that the ledger might still want: it does not
   /// open the ledger, and the next scheduled run drops what is no longer wanted.
   AutomaticBackupControl? get automatic {
-    if (!_offerAutomatic) return null;
+    if (!_offered) return null;
     return _automatic ??= AutomaticBackupControl(
       switchFile: AutomaticBackupSwitch(_durable, scope),
       uploads: _nativeUploads,
@@ -387,12 +406,54 @@ base class PhotosBackup {
   void attach(RunObserver? observer) => _attached = observer;
 
   void _relay(RunProgress progress) {
+    _startWait.value = null;
     final shown = (progress.itemsDone, progress.itemsTotal);
     if (_kept && !progress.isFinal && shown != _shown) {
       _shown = shown;
       unawaited(_keeper.show(done: shown.$1, total: shown.$2));
     }
     _attached?.call(progress);
+  }
+
+  /// What a press on "Back up now" waits for before its run can start, or waited for in vain;
+  /// null when it does not.
+  ValueListenable<PhotosBackupStartWait?> get startWait => _startWait;
+
+  static const _startPatience = Duration(minutes: 10);
+  static const _startPoll = Duration(seconds: 3);
+
+  // Asks for the household; while a start waits for the answer, a silence is named before the
+  // question times out, and a start that is called off does not wait for it.
+  Future<String?> Function() _namingSilence(Future<String?> Function() ask) =>
+      () async {
+        if (_starting == null) return ask();
+        final calledOff = _calledOff;
+        final silence = Timer(_startPoll, () => _showWait(calledOff));
+        try {
+          final answer = await Future.any([
+            ask(),
+            calledOff.future.then<String?>(
+              (_) => throw TimeoutException('the start was called off'),
+            ),
+          ]);
+          _startWait.value = null;
+          return answer;
+        } finally {
+          silence.cancel();
+        }
+      };
+
+  Future<void> _showWait(Completer<void> calledOff) async {
+    var hold = PhotosBackupHold.serverUnreachable;
+    try {
+      final network = (await _conditions()).network;
+      if (network.link == NetworkLink.none) hold = PhotosBackupHold.offline;
+    } on Object {
+      // The network cannot be told: the server is what did not answer.
+    }
+    if (_starting == null || calledOff.isCompleted || launcher.running) return;
+    if (_startWait.value?.hold == hold) return;
+    _startWait.value = PhotosBackupStartWait(hold);
   }
 
   /// What keeps the app from the whole library now: null when it may read all of it, else
@@ -521,24 +582,56 @@ base class PhotosBackup {
       return Future.value(PhotosBackUpNow.alreadyRunning);
     }
     _startEpoch = _epoch;
+    _calledOff = Completer<void>();
+    _startWait.value = null;
     final start = _start();
     _starting = start;
-    unawaited(
-      start.then<void>((_) {}, onError: (Object _) {}).whenComplete(() {
-        if (identical(_starting, start)) _starting = null;
-      }),
-    );
+    unawaited(start.then<void>((_) => _startOver(), onError: _startOver));
     return start;
   }
 
+  void _startOver([Object? error]) {
+    _starting = null;
+    final waited = _startWait.value;
+    if (_closed) return;
+    _startWait.value = waited != null && _isUnreachable(error)
+        ? PhotosBackupStartWait(waited.hold, ended: true)
+        : null;
+  }
+
+  static bool _isUnreachable(Object? error) =>
+      error is BackupRunRefused &&
+      error.refusal == BackupRunRefusal.serverUnreachable;
+
   Future<PhotosBackUpNow> _start() async {
     final epoch = _epoch;
+    final calledOff = _calledOff;
     void refuseIfStopped() {
       if (_epoch != epoch) {
         throw const FirstRunRefused(FirstRunRefusal.cancelled);
       }
     }
 
+    DateTime? silentSince;
+    while (true) {
+      final asked = _clock();
+      try {
+        return await _prepareAndLaunch(refuseIfStopped);
+      } on BackupRunRefused catch (refused) {
+        if (!_isUnreachable(refused)) rethrow;
+        refuseIfStopped();
+        silentSince ??= asked;
+        await _showWait(calledOff);
+        if (_clock().difference(silentSince) >= _startPatience) rethrow;
+      }
+      await Future.any([_sleep(_startPoll), calledOff.future]);
+      refuseIfStopped();
+    }
+  }
+
+  Future<PhotosBackUpNow> _prepareAndLaunch(
+    void Function() refuseIfStopped,
+  ) async {
     await launcher.settled;
     if (_closed || !_isCurrent()) {
       throw const FirstRunRefused(FirstRunRefusal.sessionEnded);
@@ -589,6 +682,7 @@ base class PhotosBackup {
   /// Ends a run that goes (or a launch that is being prepared). It resumes nothing by itself.
   void stop() {
     _epoch++;
+    if (!_calledOff.isCompleted) _calledOff.complete();
     if (launcher.running) {
       _stopping = true;
       unawaited(launcher.settled.whenComplete(() => _stopping = false));
@@ -602,6 +696,7 @@ base class PhotosBackup {
     if (!_closed) {
       _closed = true;
       if (!_ended.isCompleted) _ended.complete();
+      if (!_calledOff.isCompleted) _calledOff.complete();
       unawaited(_runs?.cancel());
       _letGo();
       _keeper.onLost = null;
