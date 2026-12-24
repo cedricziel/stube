@@ -89,8 +89,7 @@ pub async fn create(
     // A create that committed its row and reference but failed before settling leaves a
     // file with no size or media type. The same request retried completes it instead of
     // reporting a name conflict, so a `500` here is recoverable (design D7's settle step).
-    if let Some(existing) = pending(&mut tx, parent, name.key(), &hash).await? {
-        let version = content_version(&mut tx, existing).await?;
+    if let Some((existing, version)) = pending(&mut tx, parent, name.key(), &hash).await? {
         tx.rollback().await?;
         let item = settle(
             ctx,
@@ -796,9 +795,9 @@ async fn pending(
     parent: Uuid,
     key: &str,
     hash: &BlobHash,
-) -> Result<Option<Uuid>, Problem> {
-    sqlx::query_scalar(
-        "SELECT id FROM m_files.nodes \
+) -> Result<Option<(Uuid, i64)>, Problem> {
+    sqlx::query_as(
+        "SELECT id, content_version FROM m_files.nodes \
          WHERE household_id = core.current_household() AND parent_id = $1 AND name_key = $2 \
            AND trashed_at IS NULL AND origin = 'managed' AND blob_hash = $3 \
            AND content_version = 1 AND size = 0 AND media_type IS NULL",
