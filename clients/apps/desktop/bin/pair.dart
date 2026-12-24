@@ -47,6 +47,7 @@ final class Pair {
     final temp = File('${home.path}/pair.tmp');
     temp.writeAsStringSync(jsonEncode(_data), flush: true);
     temp.renameSync(_journal.path);
+    _flush(home);
   }
 
   /// Forget this pairing, including any queued requests.
@@ -139,6 +140,7 @@ final class Pair {
 
   Future<String?> _sync(_Json entry, FilesNode node) async {
     final name = node.name;
+    if ((node.size ?? 0) > 16 * 1024 * 1024) return 'Over 16 MiB in Files';
     final baseline = entry['hash'] as String?;
     final bytes = _read(local, name);
     if (entry['recovery'] != null) {
@@ -165,14 +167,16 @@ final class Pair {
       if (latest == null || digest(latest) != baseline) {
         return 'Edited during download, both drafts kept';
       }
-      final displaced = install(local, name, updated, exchange: true);
+      final displaced = home.createTempSync('Previous-');
+      entry['recovery'] = displaced.path;
+      _save();
+      install(local, name, updated, recovery: displaced);
       final old = _read(displaced, name);
       if (old == null || digest(old) != baseline) {
-        entry['recovery'] = displaced.path;
-        _save();
         return 'Review displaced draft in ${displaced.path}';
       }
-      displaced.deleteSync(recursive: true);
+      entry.remove('recovery');
+      stdout.writeln('Previous copy kept in ${displaced.path}');
     }
     if (baseline != node.blake3) {
       entry['hash'] = node.blake3;

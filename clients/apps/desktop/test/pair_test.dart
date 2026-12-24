@@ -19,6 +19,7 @@ void main() {
   var interrupted = false;
   var body = 'train';
   var name = 'Trip.txt';
+  var size = 0;
   var transfers = 0;
   late StubeClient client;
   void Function()? during;
@@ -47,6 +48,7 @@ void main() {
               {
                 'id': id,
                 'kind': 'file',
+                'size': size,
                 'origin': 'managed',
                 'name': name,
                 'blake3': digest(utf8.encode(body)),
@@ -147,6 +149,32 @@ void main() {
     denied = true;
     body = 'private';
     await expectLater(pair.check(), throwsA(isA<StubeProblem>()));
+    expect(transfers, 1);
+    expect(draft().readAsStringSync(), 'train');
+  });
+
+  test('late_write_to_displaced_inode_remains_readable', () async {
+    await pair.start(folder);
+    final open = draft().openSync(mode: FileMode.append);
+    body = 'bike';
+    await pair.check();
+    open.writeStringSync(' late');
+    open.closeSync();
+    expect(draft().readAsStringSync(), 'bike');
+    expect(
+      home
+          .listSync(recursive: true)
+          .whereType<File>()
+          .where((f) => f.path.endsWith('Trip.txt'))
+          .map((f) => f.readAsStringSync()),
+      contains('train late'),
+    );
+  });
+  test('oversized_remote_edit_pauses_only_that_item', () async {
+    await pair.start(folder);
+    size = 17000000;
+    body = 'large';
+    await pair.check();
     expect(transfers, 1);
     expect(draft().readAsStringSync(), 'train');
   });

@@ -11,7 +11,7 @@
 
 ## 2. Receive edits from Files
 
-- [x] 2.1 Fail `remote_edit_reaches_unchanged_laptop` and `interrupted_download_preserves_original` first. Refresh ordinary documents safely while running and show pending or failed transfers.
+- [x] 2.1 Fail `late_write_to_displaced_inode_remains_readable`, `oversized_remote_edit_pauses_only_that_item`, `remote_edit_reaches_unchanged_laptop` and `interrupted_download_preserves_original` first. Refresh ordinary documents safely while running and show pending or failed transfers.
 - [x] 2.2 Fail `removed_document_never_deletes_other_copy` and `revoked_access_stops_reconciliation` first. Explain missing files, account changes and lost access without revealing hidden metadata.
 
 ## 3. Publish offline edits and resolve conflicts

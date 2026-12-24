@@ -21,6 +21,12 @@ final _stat = _libc
       Int32 Function(Int32, Pointer<Utf8>, Int32, Uint32, Pointer<Uint8>),
       int Function(int, Pointer<Utf8>, int, int, Pointer<Uint8>)
     >('statx');
+final _fsync = _libc.lookupFunction<Int32 Function(Int32), int Function(int)>(
+  'fsync',
+);
+void _flush(Directory dir) => _pinned(dir, (fd, arena) {
+  if (_fsync(fd) != 0) throw StateError('Cannot persist directory');
+});
 const _cwd = -100;
 const _noFollow = 0x20000;
 const _directoryFlag = 0x10000;
@@ -60,7 +66,9 @@ List<int>? _read(Directory dir, String name) => _pinned(dir, (parent, arena) {
     }
     final file = File('/proc/self/fd/$fd').openSync();
     try {
-      return file.readSync(16 * 1024 * 1024 + 1);
+      final size = stat.cast<Uint64>()[5];
+      final bytes = file.readSync(size + 1);
+      return bytes.length == size ? bytes : null;
     } finally {
       file.closeSync();
     }
@@ -75,10 +83,11 @@ Directory install(
   Directory directory,
   String name,
   List<int> bytes, {
-  bool exchange = false,
+  Directory? recovery,
 }) {
   if (!safeName(name)) throw StateError('Invalid name');
-  final work = directory.parent.createTempSync('.incoming-');
+  final exchange = recovery != null;
+  final work = recovery ?? directory.parent.createTempSync('.incoming-');
   final temp = File('${work.path}/$name')..writeAsBytesSync(bytes, flush: true);
   _pinned(directory, (parent, arena) {
     if (_rename(
@@ -89,10 +98,15 @@ Directory install(
           exchange ? 2 : 1,
         ) !=
         0) {
-      work.deleteSync(recursive: true);
+      if (!exchange) work.deleteSync(recursive: true);
       throw StateError('Cannot safely install');
     }
   });
-  if (!exchange) work.deleteSync();
+  _flush(directory);
+  if (!exchange) {
+    work.deleteSync();
+  } else {
+    _flush(work);
+  }
   return work;
 }
