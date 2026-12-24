@@ -155,7 +155,8 @@ Future<void> reapplyOff(
     final scope = backupScopeFor(record.server, record.accountId);
     final durable = AccountDirectories(base)
         .durableFor(record.server, record.accountId);
-    if (await AutomaticBackupSwitch(durable, scope).isOn()) return;
+    final choice = AutomaticBackupSwitch(durable, scope);
+    if (await choice.isOn()) return;
     await NativeReconcile(
       uploads: uploads,
       accountKey: nativeAccountKey(scope),
@@ -163,6 +164,8 @@ Future<void> reapplyOff(
       automatic: false,
       policy: const BackupPolicy(),
       wanted: (_) async => true,
+      // A person may turn it on while the start is still looking: asked again before each stop.
+      stillWanted: () async => !await choice.isOn(),
     );
   } on Object {
     // Tried again at the next start.
