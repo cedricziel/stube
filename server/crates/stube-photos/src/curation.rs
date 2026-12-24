@@ -4,7 +4,7 @@
 //! writes it only while the album's owner may pass the photo on (`curate`) and removes it
 //! once they may not. `album_grants` mirrors the tuples, so a check changes only what differs.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -215,6 +215,26 @@ pub(crate) async fn after_remove(
     album: Uuid,
     removed: &[Uuid],
 ) -> Result<(), Problem> {
+    // Someone else's row may hold a removed photo, or an identical one, in the album still.
+    let stays: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM album_items i JOIN assets a \
+           ON a.household_id = i.household_id AND a.id = i.asset_id \
+          WHERE i.album_id = $1 AND (a.id = ANY($2) OR a.content_blake3 IN ( \
+            SELECT content_blake3 FROM assets WHERE id = ANY($2))))",
+    )
+    .bind(album)
+    .bind(removed)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    if stays {
+        let owner: Uuid = sqlx::query_scalar("SELECT owner_account FROM albums WHERE id = $1")
+            .bind(album)
+            .fetch_one(tx.conn())
+            .await
+            .map_err(|error| Problem::internal(&error))?;
+        return judge_again(ctx, tx, principal, album, owner).await;
+    }
     let granted: Vec<Uuid> = sqlx::query_scalar(
         "DELETE FROM album_grants g WHERE g.album_id = $1 AND (g.asset_id = ANY($2) OR ( \
            g.asset_id IN (SELECT id FROM m_photos.assets WHERE motion_of = ANY($2)) \
@@ -447,6 +467,55 @@ pub(crate) async fn check_album(
     let Some(owner) = owner else {
         return Ok(0);
     };
+    let authz = ctx.authz()?;
+    let Change {
+        mut remove,
+        mut add,
+    } = change(tx, authz, album, owner).await?;
+    remove.truncate(budget);
+    add.truncate(budget - remove.len());
+    if remove.is_empty() && add.is_empty() {
+        return Ok(0);
+    }
+    let (writes, keys) = mirror(tx, album, &add, &remove).await?;
+    authz.write_scoped(tx, scope, &writes, &keys).await?;
+    Ok(remove.len() + add.len())
+}
+
+/// Brings `album`'s grants up to date in a request's own transaction, so that a photo which
+/// stays in the album never leaves its viewers in between. The caller took the pairing lock
+/// before the album row.
+async fn judge_again(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    album: Uuid,
+    owner: Uuid,
+) -> Result<(), Problem> {
+    let authz = ctx.authz()?;
+    let Change { remove, add } = change(tx, authz, album, owner).await?;
+    let (writes, keys) = mirror(tx, album, &add, &remove).await?;
+    for chunk in keys.chunks(BUDGET) {
+        authz.write(tx, principal, &[], chunk).await?;
+    }
+    for chunk in writes.chunks(BUDGET) {
+        authz.write(tx, principal, chunk, &[]).await?;
+    }
+    Ok(())
+}
+
+/// The grants `album` is to lose and to gain.
+struct Change {
+    remove: Vec<Uuid>,
+    add: Vec<Uuid>,
+}
+
+async fn change(
+    tx: &mut HouseholdTx,
+    authz: &dyn Authz,
+    album: Uuid,
+    owner: Uuid,
+) -> Result<Change, Problem> {
     let granted: BTreeSet<Uuid> =
         sqlx::query_scalar("SELECT asset_id FROM m_photos.album_grants WHERE album_id = $1")
             .bind(album)
@@ -455,26 +524,31 @@ pub(crate) async fn check_album(
             .map_err(|error| Problem::internal(&error))?
             .into_iter()
             .collect();
-    let authz = ctx.authz()?;
     let wanted = if crate::members::settle(tx, authz, album, owner).await? {
-        crate::members::kept(tx, album, owner).await?
+        // The leaver's rights cannot be judged any more; those of the others still can.
+        let kept = crate::members::kept(tx, album, owner).await?;
+        passed_on(tx, authz, album, owner, Some(&kept)).await?
     } else if shared(tx, authz, album, owner).await? {
-        passed_on(tx, authz, album, owner).await?
+        passed_on(tx, authz, album, owner, None).await?
     } else {
         BTreeSet::new()
     };
-    let remove: Vec<Uuid> = granted.difference(&wanted).copied().take(budget).collect();
-    let add: Vec<Uuid> = wanted
-        .difference(&granted)
-        .copied()
-        .take(budget - remove.len())
-        .collect();
-    if remove.is_empty() && add.is_empty() {
-        return Ok(0);
-    }
+    Ok(Change {
+        remove: granted.difference(&wanted).copied().collect(),
+        add: wanted.difference(&granted).copied().collect(),
+    })
+}
+
+/// Records the change in `album_grants` and returns the tuples that carry it out.
+async fn mirror(
+    tx: &mut HouseholdTx,
+    album: Uuid,
+    add: &[Uuid],
+    remove: &[Uuid],
+) -> Result<(Vec<TupleWrite>, Vec<TupleKey>), Problem> {
     sqlx::query("DELETE FROM m_photos.album_grants WHERE album_id = $1 AND asset_id = ANY($2)")
         .bind(album)
-        .bind(&remove)
+        .bind(remove)
         .execute(tx.conn())
         .await
         .map_err(|error| Problem::internal(&error))?;
@@ -483,47 +557,164 @@ pub(crate) async fn check_album(
          SELECT core.current_household(), $1, unnest($2::uuid[])",
     )
     .bind(album)
-    .bind(&add)
+    .bind(add)
     .execute(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    let writes: Vec<TupleWrite> = add
+    let writes = add
         .iter()
         .map(|id| TupleWrite::permanent(grant(album, *id)))
         .collect();
-    let keys: Vec<TupleKey> = remove.iter().map(|id| grant(album, *id)).collect();
-    authz.write_scoped(tx, scope, &writes, &keys).await?;
-    Ok(remove.len() + add.len())
+    let keys = remove.iter().map(|id| grant(album, *id)).collect();
+    Ok((writes, keys))
 }
 
-/// The photos of `album` that its owner may pass on: of identical copies the listed one only,
-/// with the paired clip of a Live Photo.
+/// The photos `album` shows other people, each judged by who added it (change
+/// `photos-album-contributors`, decision 2), with the paired clip of a Live Photo. Of
+/// identical photos the one added first is shown.
+///
+/// `left` is what a left-behind album keeps of its owner's photos; their rights are not
+/// asked then.
 pub(crate) async fn passed_on(
     tx: &mut HouseholdTx,
     authz: &dyn Authz,
     album: Uuid,
     owner: Uuid,
+    left: Option<&BTreeSet<Uuid>>,
 ) -> Result<BTreeSet<Uuid>, Problem> {
-    let members: Vec<(Uuid, bool)> = sqlx::query_as(
-        "SELECT a.id, true FROM m_photos.album_items i JOIN m_photos.assets a \
-           ON a.household_id = i.household_id AND a.id = i.asset_id \
-          WHERE i.album_id = $1 \
-         UNION SELECT clip.id, false FROM m_photos.album_items i JOIN m_photos.assets clip \
-           ON clip.household_id = i.household_id AND clip.motion_of = i.asset_id \
-          WHERE i.album_id = $1 \
-            AND clip.id NOT IN (SELECT asset_id FROM m_photos.album_items WHERE album_id = $1)",
+    let rows: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT asset_id, added_by FROM m_photos.album_items WHERE album_id = $1 \
+         ORDER BY added_at, asset_id, added_by",
     )
     .bind(album)
     .fetch_all(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    let ids: Vec<Uuid> = members.iter().map(|(id, _)| *id).collect();
-    let items: BTreeSet<Uuid> = members
-        .iter()
-        .filter(|(_, item)| *item)
-        .map(|(id, _)| *id)
-        .collect();
-    let account = AccountId::from_uuid(owner).map_err(|error| Problem::internal(&error))?;
+    let mut by_adder: BTreeMap<Uuid, BTreeSet<Uuid>> = BTreeMap::new();
+    for &(asset, adder) in &rows {
+        by_adder.entry(adder).or_default().insert(asset);
+    }
+    let mut passing: HashMap<(Uuid, Uuid), Vec<Uuid>> = HashMap::new();
+    for (adder, items) in by_adder {
+        let (shown, allowed) = match left {
+            Some(kept) if adder == owner => {
+                let shown: Vec<Uuid> = items.intersection(kept).copied().collect();
+                (shown, kept.iter().copied().collect())
+            }
+            _ => may_pass_on(tx, authz, album, owner, adder, &items).await?,
+        };
+        let clips = clips_of(tx, &shown, &allowed).await?;
+        for id in shown {
+            let clip = clips.iter().filter(|(still, _)| *still == id);
+            passing.insert((id, adder), clip.map(|(_, clip)| *clip).collect());
+        }
+    }
+    let ids: Vec<Uuid> = passing.keys().map(|(id, _)| *id).collect();
+    let content = content_of(tx, &ids).await?;
+    let mut taken = HashSet::new();
+    let mut wanted = BTreeSet::new();
+    for row in rows {
+        let Some(clips) = passing.get(&row) else {
+            continue;
+        };
+        if content.get(&row.0).is_none_or(|key| taken.insert(key)) {
+            wanted.insert(row.0);
+            wanted.extend(clips);
+        }
+    }
+    Ok(wanted)
+}
+
+/// Of the `ids` that more than one person holds in `album`, the rows whose adder cannot pass
+/// the asset on now, so that the list names one who can.
+pub(crate) async fn failing_rows(
+    tx: &mut HouseholdTx,
+    authz: &dyn Authz,
+    album: Uuid,
+    owner: Uuid,
+    ids: &[Uuid],
+) -> Result<Vec<(Uuid, Uuid)>, Problem> {
+    let rows: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT asset_id, added_by FROM m_photos.album_items i \
+         WHERE album_id = $1 AND asset_id = ANY($2) AND EXISTS ( \
+           SELECT 1 FROM m_photos.album_items o WHERE o.album_id = i.album_id \
+              AND o.asset_id = i.asset_id AND o.added_by <> i.added_by)",
+    )
+    .bind(album)
+    .bind(ids)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let mut by_adder: BTreeMap<Uuid, BTreeSet<Uuid>> = BTreeMap::new();
+    for (asset, adder) in rows {
+        by_adder.entry(adder).or_default().insert(asset);
+    }
+    let mut failing = Vec::new();
+    for (adder, items) in by_adder {
+        let (shown, _) = may_pass_on(tx, authz, album, owner, adder, &items).await?;
+        let shown: HashSet<Uuid> = shown.into_iter().collect();
+        failing.extend(
+            items
+                .into_iter()
+                .filter(|asset| !shown.contains(asset))
+                .map(|asset| (asset, adder)),
+        );
+    }
+    Ok(failing)
+}
+
+/// What `adder`'s own photos in `album` would show, whatever others added: what their count
+/// of photos not shown to others is taken from.
+pub(crate) async fn passed_on_by(
+    tx: &mut HouseholdTx,
+    authz: &dyn Authz,
+    album: Uuid,
+    owner: Uuid,
+    adder: Uuid,
+) -> Result<Vec<Uuid>, Problem> {
+    let items: BTreeSet<Uuid> = sqlx::query_scalar(
+        "SELECT asset_id FROM m_photos.album_items WHERE album_id = $1 AND added_by = $2",
+    )
+    .bind(album)
+    .bind(adder)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?
+    .into_iter()
+    .collect();
+    let (mut shown, allowed) = may_pass_on(tx, authz, album, owner, adder, &items).await?;
+    let clips = clips_of(tx, &shown, &allowed).await?;
+    shown.extend(clips.into_iter().map(|(_, clip)| clip));
+    Ok(shown)
+}
+
+/// Of the photos `adder` put into `album`, those they may still pass on, and every asset of
+/// those and their clips that they hold `curate` on.
+async fn may_pass_on(
+    tx: &mut HouseholdTx,
+    authz: &dyn Authz,
+    album: Uuid,
+    owner: Uuid,
+    adder: Uuid,
+    items: &BTreeSet<Uuid>,
+) -> Result<(Vec<Uuid>, Vec<Uuid>), Problem> {
+    let account = AccountId::from_uuid(adder).map_err(|error| Problem::internal(&error))?;
+    // Whoever cannot see the album could not take the photo back. An owner made a guest
+    // sees nothing for a while and is still the owner.
+    if adder != owner {
+        let object = [ObjectRef::new("photos/album", album)];
+        if authz.check_batch_as(tx, account, "view", &object).await? != [true] {
+            return Ok((Vec::new(), Vec::new()));
+        }
+    }
+    let own: Vec<Uuid> = items.iter().copied().collect();
+    let clips: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM m_photos.assets WHERE motion_of = ANY($1)")
+            .bind(&own)
+            .fetch_all(tx.conn())
+            .await
+            .map_err(|error| Problem::internal(&error))?;
+    let ids: Vec<Uuid> = items.iter().copied().chain(clips).collect();
     let mut curated = Vec::new();
     for chunk in ids.chunks(MAX_BATCH) {
         let objects: Vec<ObjectRef> = chunk
@@ -541,28 +732,57 @@ pub(crate) async fn passed_on(
                 .map(|(id, _)| *id),
         );
     }
-    let listed = crate::copies::resolve(tx, &curated, Some(owner)).await?;
-    let mut wanted: BTreeSet<Uuid> = listed
+    let listed = crate::copies::resolve(tx, &curated, Some(adder)).await?;
+    let shown = listed
         .ids
         .iter()
         .zip(&listed.hidden)
         .filter(|(id, hidden)| !**hidden && items.contains(*id))
         .map(|(id, _)| *id)
         .collect();
-    let stills: Vec<Uuid> = wanted.iter().copied().collect();
-    let clips: Vec<Uuid> = sqlx::query_scalar(concat!(
-        "SELECT c.id FROM m_photos.assets c JOIN m_photos.assets s \
+    Ok((shown, curated))
+}
+
+/// The `(still, clip)` pairs among `stills` whose clip is one of `allowed`.
+async fn clips_of(
+    tx: &mut HouseholdTx,
+    stills: &[Uuid],
+    allowed: &[Uuid],
+) -> Result<Vec<(Uuid, Uuid)>, Problem> {
+    sqlx::query_as(concat!(
+        "SELECT s.id, c.id FROM m_photos.assets c JOIN m_photos.assets s \
            ON s.household_id = c.household_id AND s.id = c.motion_of \
           WHERE s.id = ANY($1) AND c.id = ANY($2) AND c.trashed_at IS NULL AND ",
         crate::timeline::pair_holds!("c", "s")
     ))
-    .bind(&stills)
-    .bind(&curated)
+    .bind(stills)
+    .bind(allowed)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))
+}
+
+/// What makes two of `ids` the same photo: the content, and for a Live Photo both halves.
+/// An asset whose content is not read yet is the same as no other.
+pub(crate) async fn content_of(
+    tx: &mut HouseholdTx,
+    ids: &[Uuid],
+) -> Result<HashMap<Uuid, (Vec<u8>, Option<Vec<u8>>)>, Problem> {
+    let rows: Vec<(Uuid, Vec<u8>, Option<Vec<u8>>)> = sqlx::query_as(concat!(
+        "SELECT s.id, s.content_blake3, c.content_blake3 FROM m_photos.assets s \
+           LEFT JOIN m_photos.assets c ON c.household_id = s.household_id \
+            AND c.motion_of = s.id AND c.trashed_at IS NULL AND ",
+        crate::timeline::pair_holds!("c", "s"),
+        " WHERE s.id = ANY($1) AND s.content_blake3 IS NOT NULL"
+    ))
+    .bind(ids)
     .fetch_all(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    wanted.extend(clips);
-    Ok(wanted)
+    Ok(rows
+        .into_iter()
+        .map(|(id, content, motion)| (id, (content, motion)))
+        .collect())
 }
 
 #[cfg(test)]
@@ -776,6 +996,132 @@ mod tests {
         }
     }
 
+    impl World {
+        /// Lets `who` add to the album, as the share role will.
+        async fn contributor(&self, who: &Principal) -> TupleKey {
+            let album = ObjectRef::new("photos/album", self.album);
+            let key = TupleKey::new(album, "contributor", account(who));
+            let mut tx = begin(self.db.db(), self.home).await;
+            let write = [TupleWrite::permanent(key.clone())];
+            engine()
+                .write(&mut tx, &self.alice, &write, &[])
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            key
+        }
+
+        async fn end(&self, key: TupleKey) {
+            let mut tx = begin(self.db.db(), self.home).await;
+            engine()
+                .write(&mut tx, &self.alice, &[], &[key])
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        }
+
+        /// Records that `who` put `photo` into the album.
+        async fn set_adder(&self, photo: Uuid, who: &Principal) {
+            let mut tx = begin(self.db.db(), self.home).await;
+            sqlx::query("UPDATE m_photos.album_items SET added_by = $2 WHERE asset_id = $1")
+                .bind(photo)
+                .bind(who.account_id().unwrap().uuid())
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        }
+
+        /// A photo `who` holds and may edit, in the album as added by them.
+        async fn added_by(&self, who: &Principal, content: u8) -> (Uuid, Uuid) {
+            let (id, file_id) = self.photo(who, content).await;
+            self.set_adder(id, who).await;
+            self.grant_file(who, file_id, "editor", who).await;
+            (id, file_id)
+        }
+    }
+
+    #[tokio::test]
+    async fn contributed_photo_needs_the_contributors_right() {
+        let world = World::new("member").await;
+        world.contributor(&world.carol).await;
+        let (carols, _) = world.added_by(&world.carol, 1).await;
+        // Alice may pass this one on, but Carol, who adds it, may only look at it.
+        let (theirs, file_id) = world.photo(&world.alice, 2).await;
+        world
+            .grant_file(&world.alice, file_id, "editor", &world.alice)
+            .await;
+        world
+            .grant_file(&world.alice, file_id, "viewer", &world.carol)
+            .await;
+        world.set_adder(theirs, &world.carol).await;
+
+        world.check().await;
+
+        assert_eq!(world.bob_sees([carols, theirs]).await, [true, false]);
+    }
+
+    #[tokio::test]
+    async fn photo_is_hidden_while_its_adder_cannot_view() {
+        let world = World::new("member").await;
+        let (carols, _) = world.added_by(&world.carol, 1).await;
+
+        world.check().await;
+        assert_eq!(world.bob_sees([carols]).await, [false]);
+
+        let may_add = world.contributor(&world.carol).await;
+        world.check().await;
+        assert_eq!(world.bob_sees([carols]).await, [true]);
+
+        world.end(may_add).await;
+        world.check().await;
+        assert_eq!(world.bob_sees([carols]).await, [false]);
+    }
+
+    #[tokio::test]
+    async fn viewer_again_keeps_their_photos() {
+        let world = World::new("member").await;
+        let (bobs, _) = world.added_by(&world.bob, 1).await;
+
+        world.check().await;
+
+        // Bob holds `viewer` only: what was added stays.
+        let mut tx = begin(world.db.db(), world.home).await;
+        let granted: Vec<Uuid> = sqlx::query_scalar("SELECT asset_id FROM m_photos.album_grants")
+            .fetch_all(tx.conn())
+            .await
+            .unwrap();
+        assert_eq!(granted, [bobs]);
+    }
+
+    #[tokio::test]
+    async fn identical_photos_are_granted_once() {
+        let world = World::new("member").await;
+        world.contributor(&world.carol).await;
+        // Carol's copy is the older asset; Alice added hers to the album first.
+        let (carols, _) = world.added_by(&world.carol, 1).await;
+        let alices = world.mine(1).await;
+        world
+            .sql(
+                "UPDATE m_photos.album_items SET added_at = now() - interval '1 hour' \
+                  WHERE asset_id = $1",
+                alices,
+            )
+            .await;
+
+        world.check().await;
+
+        assert_eq!(world.bob_sees([alices, carols]).await, [true, false]);
+        world
+            .sql(
+                "DELETE FROM m_photos.album_items WHERE asset_id = $1",
+                alices,
+            )
+            .await;
+        world.check().await;
+        assert_eq!(world.bob_sees([carols]).await, [true]);
+    }
+
     #[tokio::test]
     async fn view_only_photo_gets_no_grant() {
         let world = World::new("member").await;
@@ -947,6 +1293,11 @@ mod tests {
         world.check().await;
         let ctx = world.context.get().unwrap();
         let mut tx = begin(world.db.db(), world.home).await;
+        sqlx::query("DELETE FROM m_photos.album_items WHERE asset_id = $1")
+            .bind(photo)
+            .execute(tx.conn())
+            .await
+            .unwrap();
 
         after_remove(ctx, &mut tx, &world.alice, world.album, &[photo])
             .await

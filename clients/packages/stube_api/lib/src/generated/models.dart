@@ -2117,9 +2117,10 @@ class PhotosAddedAssets {
   };
 }
 
-/// An album as its owner sees it.
+/// An album as the caller sees it.
 class PhotosAlbum {
   const PhotosAlbum({
+    this.audience,
     this.cover,
     required this.createdAt,
     required this.description,
@@ -2135,6 +2136,11 @@ class PhotosAlbum {
   });
 
   factory PhotosAlbum.fromJson(Map<String, dynamic> json) => PhotosAlbum(
+    audience: json['audience'] == null
+        ? null
+        : PhotosAlbumAudience.fromJson(
+            json['audience'] as Map<String, dynamic>,
+          ),
     cover: json['cover'] == null ? null : json['cover'] as String,
     createdAt: DateTime.parse(json['created_at'] as String),
     description: json['description'] as String,
@@ -2151,6 +2157,7 @@ class PhotosAlbum {
     etag: json['etag'] == null ? null : json['etag'] as String,
   );
 
+  final PhotosAlbumAudience? audience;
   final String? cover;
   final DateTime createdAt;
   final String description;
@@ -2164,6 +2171,7 @@ class PhotosAlbum {
   final DateTime updatedAt;
   final String? etag;
   Map<String, dynamic> toJson() => {
+    if (audience != null) 'audience': audience!.toJson(),
     if (cover != null) 'cover': cover!,
     'created_at': createdAt.toUtc().toIso8601String(),
     'description': description,
@@ -2201,6 +2209,26 @@ class PhotosAlbumAssetPage {
   Map<String, dynamic> toJson() => {
     'items': items.map((item) => item.toJson()).toList(),
     if (nextCursor != null) 'next_cursor': nextCursor!,
+  };
+}
+
+/// Who can view an album.
+class PhotosAlbumAudience {
+  const PhotosAlbumAudience({required this.accounts, required this.everyone});
+
+  factory PhotosAlbumAudience.fromJson(Map<String, dynamic> json) =>
+      PhotosAlbumAudience(
+        accounts: (json['accounts'] as List<dynamic>)
+            .map((item) => item as String)
+            .toList(),
+        everyone: json['everyone'] as bool,
+      );
+
+  final List<String> accounts;
+  final bool everyone;
+  Map<String, dynamic> toJson() => {
+    'accounts': accounts.map((item) => item).toList(),
+    'everyone': everyone,
   };
 }
 
@@ -2906,6 +2934,7 @@ class PhotosTimelineBucketContents {
 
 class PhotosTimelineBucketItem {
   const PhotosTimelineBucketItem({
+    this.addedBy,
     required this.archived,
     this.durationMs,
     required this.favourite,
@@ -2922,6 +2951,7 @@ class PhotosTimelineBucketItem {
   factory PhotosTimelineBucketItem.fromJson(
     Map<String, dynamic> json,
   ) => PhotosTimelineBucketItem(
+    addedBy: json['added_by'] == null ? null : json['added_by'] as String,
     archived: json['archived'] as bool,
     durationMs: json['duration_ms'] == null ? null : json['duration_ms'] as int,
     favourite: json['favourite'] as bool,
@@ -2935,6 +2965,7 @@ class PhotosTimelineBucketItem {
     w: json['w'] == null ? null : json['w'] as int,
   );
 
+  final String? addedBy;
   final bool archived;
   final int? durationMs;
   final bool favourite;
@@ -2947,6 +2978,7 @@ class PhotosTimelineBucketItem {
   final String? thumbhash;
   final int? w;
   Map<String, dynamic> toJson() => {
+    if (addedBy != null) 'added_by': addedBy!,
     'archived': archived,
     if (durationMs != null) 'duration_ms': durationMs!,
     'favourite': favourite,

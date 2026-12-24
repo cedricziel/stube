@@ -96,7 +96,7 @@ A person with `add` SHALL add photos from their own library that they may pass o
 
 ### Requirement: Adding names who will see the photos
 
-The album read SHALL tell a person who may add, and no viewer, who can view the album. Before a contributor adds photos, the screen SHALL name who can see the album now, say that the owner can share it with more people later, and say that originals carry their location. The owner widening the audience SHALL NOT ask contributors again.
+The album read SHALL tell a person who may add, the owner included, and no viewer, who else can view the album. The owner is told so for an unshared album too. Before a contributor adds photos, the screen SHALL name who can see the album now, say that the owner can share it with more people later, and say that originals carry their location. The owner widening the audience SHALL NOT ask contributors again.
 
 #### Scenario: The add screen
 
@@ -107,6 +107,16 @@ The album read SHALL tell a person who may add, and no viewer, who can view the 
 
 - **WHEN** contributor B and viewer C read the album over REST and over MCP
 - **THEN** B's answers name the same audience on both, and C's answers have none
+
+#### Scenario: The owner adds to their own album
+
+- **WHEN** A starts to add photos to an album of A's own that is not shared
+- **THEN** the screen says that originals carry their location and names nobody
+
+#### Scenario: The owner adds to a shared album
+
+- **WHEN** A starts to add photos to A's own album that B can see
+- **THEN** the screen names B and says that originals carry their location, without saying that A can share it later
 
 #### Scenario: Shared with more people later
 

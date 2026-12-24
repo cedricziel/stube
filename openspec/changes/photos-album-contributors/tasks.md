@@ -4,26 +4,29 @@ One group, one PR, about 500 changed lines, in order. Nobody can be given the ro
 
 ## 1. Each photo follows the person who added it
 
-- [ ] 1.1 Migration: add `added_by` to the key of `album_items` and index it; prove with `migrations::tests::two_people_can_hold_the_same_photo_in_an_album`.
-- [ ] 1.2 Declare the members-only `contributor` relation and the `add` permission; judge each row by its adder in the curation check; prove with `curation::tests::contributed_photo_needs_the_contributors_right`, `photo_is_hidden_while_its_adder_cannot_view`, `viewer_again_keeps_their_photos` and `identical_photos_are_granted_once`.
-- [ ] 1.3 Recheck the albums a person added to on membership changes, and delete their rows with their account; prove with `members::tests::leaver_photos_are_hidden_and_return` and `deleted_contributor_leaves_no_row`.
-- [ ] 1.4 Keep other people's photos in a left-behind album; prove with `members::tests::left_behind_album_keeps_contributed_photos`.
-
-- [ ] 1.5 Hand each adder's row on when a copy leaves; prove with `each_adder_keeps_their_row_when_a_copy_leaves`.
+- [x] 1.1 Migration: add `added_by` to the key of `album_items` and index it; prove with `migrations::tests::two_people_can_hold_the_same_photo_in_an_album`.
+- [x] 1.2 Declare the members-only `contributor` relation and the `add` permission; judge each row by its adder in the curation check; prove with `curation::tests::contributed_photo_needs_the_contributors_right`, `photo_is_hidden_while_its_adder_cannot_view`, `viewer_again_keeps_their_photos` and `identical_photos_are_granted_once`.
+- [x] 1.3 Recheck the albums a person added to on membership changes, and delete their rows with their account; prove with `members::tests::leaver_photos_are_hidden_and_return` and `deleted_contributor_leaves_no_row`.
+- [x] 1.4 Keep other people's photos in a left-behind album; prove with `members::tests::left_behind_album_keeps_contributed_photos`.
+- [x] 1.5 Hand each adder's row on when a copy leaves; prove with `album_items::tests::each_adder_keeps_their_row_when_a_copy_leaves`.
+- [x] 1.6 Store the adder's own row for a photo the album already shows, answer `already-present`, and tell nothing about a copy it does not show; prove with `album_items::tests::a_visible_copy_is_stored_and_answers_already_present` and `unseen_copy_is_not_revealed`.
 
 ## 2. Adding and removing
 
-- [ ] 2.1 Add by `add`, with `forbidden` for a photo a contributor may not pass on, the `already-present` rule and the left-behind refusal; prove with `album_items::tests::contributor_adds_own_photo`, `viewer_add_is_forbidden`, `view_only_photo_is_skipped`, `unseen_copy_is_not_revealed`, `a_visible_copy_is_stored_and_answers_already_present` and `left_behind_album_takes_no_photo`.
-- [ ] 2.2 Removal of one's own rows, and of any photo by the owner; prove with `album_items::tests::contributor_cannot_remove_others_photos`, `owner_removes_every_copy` and `viewer_again_removes_their_own`.
+- [x] 2.1 Add by `add`, with `forbidden` for a photo a contributor may not pass on, the `already-present` rule and the left-behind refusal; prove with `album_items::tests::contributor_adds_own_photo`, `viewer_add_is_forbidden`, `view_only_photo_is_skipped` and `left_behind_album_takes_no_photo`.
+- [x] 2.2 Removal of one's own rows, and of any photo by the owner; prove with `album_items::tests::contributor_cannot_remove_others_photos`, `owner_removes_every_copy` and `viewer_again_removes_their_own`.
+- [x] 2.3 Answer an asset that several people hold once in the list, its pages, the count, the cover and the size limit, and hand a removed photo to the row that stays without a gap; prove with `album_items::tests::a_photo_two_people_hold_is_read_once` and `an_identical_photo_takes_over_without_a_gap`.
 
 ## 3. Reading
 
-- [ ] 3.1 One read for owner, contributor and viewer, with `added_by`, `role: contributor`, `audience` for those who may add and each adder's count of photos not shown, over REST and MCP; prove with `albums::tests::everyone_sees_contributed_photos_with_their_adder`, `only_those_who_may_add_learn_the_audience`, `contributor_sees_what_they_added_and_hold`, `rest_and_mcp_agree_for_a_contributor` and the existing `own_copy_changes_nothing`.
+- [x] 3.1 One read for owner, contributor and viewer, with `added_by`, `role: contributor` and each adder's count of photos not shown, over REST and MCP; prove with `albums::tests::everyone_sees_contributed_photos_with_their_adder`, `contributor_sees_what_they_added_and_hold`, `rest_and_mcp_agree_for_a_contributor` and the existing `own_copy_changes_nothing`.
+- [x] 3.2 A removal takes the pairing lock only for an album that is shared or has more than one adder, since a curation check can hold it for a whole album; prove with `album_items::tests::only_a_shared_album_removal_waits_for_pairing`.
 
 ## 4. The role can be given
 
-- [ ] 4.1 Add the `contributor` share role; prove with `tests/photos_albums.rs::contributor_adds_and_takes_back`, `role_changes_without_a_new_share` and `contributor_cannot_rename_delete_or_share`.
-- [ ] 4.2 Regenerate the OpenAPI document and the Dart client (`make api-client`).
+- [x] 4.0 Give who may add the album read's `audience`; prove with `albums::tests::only_those_who_may_add_learn_the_audience`; the cover stays the same in the list and the opened album (`chosen_cover_is_the_same_in_the_list_and_the_opened_album`).
+- [x] 4.1 Add the `contributor` share role; prove with `tests/photos_albums.rs::contributor_adds_and_takes_back`, `role_changes_without_a_new_share` and `contributor_cannot_rename_delete_or_share`.
+- [x] 4.2 Regenerate the OpenAPI document and the Dart client (`make api-client`).
 
 ## 5. Web: the owner chooses
 

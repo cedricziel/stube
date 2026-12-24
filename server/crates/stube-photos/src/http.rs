@@ -84,6 +84,9 @@ struct PhotosTimelineBucketContents {
 #[derive(Debug, Serialize, ToSchema)]
 pub(crate) struct PhotosTimelineBucketItem {
     pub(crate) id: String,
+    /// In an album, who added it: `stube:core:account:<uuid>`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) added_by: Option<String>,
     pub(crate) taken_local: String,
     pub(crate) w: Option<i32>,
     pub(crate) h: Option<i32>,
@@ -1527,6 +1530,7 @@ pub(crate) fn item_of(
         .map_err(|error| Problem::internal(&error))?;
     Ok(PhotosTimelineBucketItem {
         id: global_id.to_string(),
+        added_by: None,
         taken_local: row.taken_local.to_string(),
         w: row.width,
         h: row.height,

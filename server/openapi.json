@@ -2231,8 +2231,19 @@
         "type": "object"
       },
       "PhotosAlbum": {
-        "description": "An album as its owner sees it.",
+        "description": "An album as the caller sees it.",
         "properties": {
+          "audience": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PhotosAlbumAudience",
+                "description": "Who can view the album, told to whoever may add to it, so that they know whom they\nadd for. Absent for everyone else."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "cover": {
             "description": "The global id of the cover asset, a photo the caller may see.",
             "type": [
@@ -2252,7 +2263,7 @@
             "type": "string"
           },
           "not_shown_to_others": {
-            "description": "For the owner of a shared album, how many of its photos others do not see.",
+            "description": "For who added photos to a shared album, how many of theirs others do not see.",
             "format": "int64",
             "type": [
               "integer",
@@ -2272,7 +2283,7 @@
             "type": "integer"
           },
           "role": {
-            "description": "The caller's role: `owner`, or `viewer` of an album shared with them.",
+            "description": "The caller's role: `owner`; of an album shared with them, `contributor` if they may\nadd to it, else `viewer`.",
             "type": "string"
           },
           "sort": {
@@ -2319,6 +2330,27 @@
         },
         "required": [
           "items"
+        ],
+        "type": "object"
+      },
+      "PhotosAlbumAudience": {
+        "description": "Who can view an album.",
+        "properties": {
+          "accounts": {
+            "description": "The accounts that can, without the caller, `stube:core:account:<uuid>`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "everyone": {
+            "description": "Whether everyone in the household, guests aside, can.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "everyone",
+          "accounts"
         ],
         "type": "object"
       },
@@ -2375,7 +2407,7 @@
             ]
           },
           "role": {
-            "description": "The caller's role: `owner`, or `viewer`.",
+            "description": "The caller's role: `owner`, `contributor` or `viewer`.",
             "type": "string"
           },
           "shared": {
@@ -3029,6 +3061,13 @@
       },
       "PhotosTimelineBucketItem": {
         "properties": {
+          "added_by": {
+            "description": "In an album, who added it: `stube:core:account:<uuid>`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "archived": {
             "description": "Whether the caller archived the asset; the caller's own state, as `favourite` is.",
             "type": "boolean"

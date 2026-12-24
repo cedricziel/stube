@@ -8,8 +8,10 @@ use stube_sdk::{
 };
 use uuid::Uuid;
 
-use crate::album_items::readable_album;
+use crate::album_items::{Readable, readable_album};
 use crate::album_viewer;
+use crate::album_viewer::Shown;
+use crate::albums::account_id;
 use crate::http::{
     PhotosTimelineBucketItem, PhotosTimelineBucketItemRow, item_of, playable_stills,
 };
@@ -29,6 +31,7 @@ struct Row {
     #[sqlx(flatten)]
     item: PhotosTimelineBucketItemRow,
     sort_key: String,
+    added_by: Uuid,
 }
 
 /// [`list_assets`] in its own household transaction, as the route and the tool call it.
@@ -44,6 +47,48 @@ pub(crate) async fn list_album_assets(
     let items = list_assets(ctx, &mut tx, principal, album, page, max_set).await?;
     tx.commit().await?;
     Ok(items)
+}
+
+/// What a listing pages over.
+struct Entries {
+    shown: Shown,
+    /// The assets a listed still may take its clip from.
+    playable_among: Vec<Uuid>,
+    /// For each of `shown`, whether the caller added it.
+    mine: Vec<bool>,
+    /// Rows that must not give a photo its adder; see [`crate::curation::failing_rows`].
+    failing: Vec<(Uuid, Uuid)>,
+}
+
+async fn entries(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    readable: &Readable,
+    album: Uuid,
+    max_set: u32,
+) -> Result<Entries, Problem> {
+    let account = readable.account;
+    // Someone who added nothing sees what is passed on, and their library is not read.
+    let reads = readable.mine() || album_viewer::added_to(tx, album, account).await?;
+    let (listed, mut playable_among) = if reads {
+        let library = library_ids(tx, ctx.authz()?, principal, max_set).await?;
+        let listed = crate::copies::listed(tx, ctx.authz()?, principal, &library).await?;
+        (Some(listed), library)
+    } else {
+        (None, Vec::new())
+    };
+    let shown = album_viewer::shown_to(tx, album, account, listed.as_deref()).await?;
+    playable_among.extend(album_viewer::granted(tx, album).await?);
+    let mine = (0..shown.ids.len()).map(|at| at < shown.own).collect();
+    let failing =
+        crate::curation::failing_rows(tx, ctx.authz()?, album, readable.owner, &shown.ids).await?;
+    Ok(Entries {
+        shown,
+        playable_among,
+        mine,
+        failing,
+    })
 }
 
 /// The photos of an album: of the caller's own, those they hold, that are not in the trash and
@@ -75,28 +120,13 @@ pub(crate) async fn list_assets(
             })
         })
         .transpose()?;
-    // A viewer's own library never adds to a shared album, so it is not read.
-    let (shown, playable_among) = if readable.mine() {
-        let library = library_ids(tx, ctx.authz()?, principal, max_set).await?;
-        let listed = crate::copies::listed(tx, ctx.authz()?, principal, &library).await?;
-        let members: Vec<(Uuid, bool)> = sqlx::query_as(
-            "SELECT a.id, a.state = 'failed' FROM album_items i JOIN m_photos.assets a \
-               ON a.household_id = i.household_id AND a.id = i.asset_id \
-             WHERE i.album_id = $1 AND a.trashed_at IS NULL",
-        )
-        .bind(album)
-        .fetch_all(tx.conn())
-        .await
-        .map_err(|error| Problem::internal(&error))?;
-        let shown = listed.among(members);
-        ((shown.ids, shown.favourite, shown.archived), library)
-    } else {
-        let granted = album_viewer::granted(tx, album).await?;
-        let ids = album_viewer::visible(tx, album, &granted).await?.ids;
-        let flags = vec![false; ids.len()];
-        ((ids, flags.clone(), flags), granted)
-    };
-    let (ids, favourite, archived) = shown;
+    let account = readable.account;
+    let Entries {
+        shown,
+        playable_among,
+        mine,
+        failing,
+    } = entries(ctx, tx, principal, &readable, album, max_set).await?;
     let limit = i64::from(page.limit());
     let (column, cast, direction, comparison) = match sort.as_str() {
         "taken_asc" => ("a.taken_local", "timestamp", "ASC", ">"),
@@ -110,22 +140,32 @@ pub(crate) async fn list_assets(
            COALESCE((SELECT LEFT(d.blob_hash, 12) FROM m_photos.derivatives d \
                      WHERE d.household_id = a.household_id AND d.asset_id = a.id \
                        AND d.variant = 'thumb' ORDER BY d.format LIMIT 1), a.revision::text) AS thumb_v, \
-           {column}::text AS sort_key \
-         FROM unnest($1::uuid[], $2::bool[], $7::bool[]) AS shown(id, favourite, archived) \
-         JOIN album_items i ON i.asset_id = shown.id AND i.album_id = $3 \
+           {column}::text AS sort_key, i.added_by \
+         FROM unnest($1::uuid[], $2::bool[], $7::bool[], $9::bool[]) \
+              AS shown(id, favourite, archived, mine) \
+         CROSS JOIN LATERAL (SELECT i.household_id, i.asset_id, i.added_at, i.added_by FROM album_items i \
+           WHERE i.asset_id = shown.id AND i.album_id = $3 \
+           ORDER BY (i.added_by = $8 AND shown.mine) DESC, \
+             EXISTS (SELECT 1 FROM unnest($10::uuid[], $11::uuid[]) AS f(asset, adder) \
+                      WHERE f.asset = i.asset_id AND f.adder = i.added_by), \
+             i.added_at, i.added_by LIMIT 1) i \
          JOIN m_photos.assets a ON a.household_id = i.household_id AND a.id = i.asset_id \
          WHERE a.trashed_at IS NULL \
            AND ($4::text IS NULL OR ({column}, a.id) {comparison} ($4::{cast}, $5)) \
          ORDER BY {column} {direction}, a.id {direction} LIMIT $6"
     );
     let mut rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(statement))
-        .bind(&ids)
-        .bind(&favourite)
+        .bind(&shown.ids)
+        .bind(&shown.favourite)
         .bind(album)
         .bind(after.as_ref().map(|after| after.key.clone()))
         .bind(after.as_ref().map(|after| after.id))
         .bind(limit + 1)
-        .bind(&archived)
+        .bind(&shown.archived)
+        .bind(account)
+        .bind(&mine)
+        .bind(failing.iter().map(|(asset, _)| *asset).collect::<Vec<_>>())
+        .bind(failing.iter().map(|(_, adder)| *adder).collect::<Vec<_>>())
         .fetch_all(tx.conn())
         .await
         .map_err(|error| Problem::internal(&error))?;
@@ -144,17 +184,23 @@ pub(crate) async fn list_assets(
         }
         _ => None,
     };
-    let items: Vec<PhotosTimelineBucketItemRow> = rows.into_iter().map(|row| row.item).collect();
+    let (items, adders): (Vec<PhotosTimelineBucketItemRow>, Vec<Uuid>) =
+        rows.into_iter().map(|row| (row.item, row.added_by)).unzip();
     let playable = playable_stills(tx, principal, &playable_among, &items).await?;
     let items = items
         .into_iter()
-        .map(|row| item_of(row, &playable))
+        .zip(adders)
+        .map(|(row, adder)| {
+            let mut item = item_of(row, &playable)?;
+            item.added_by = Some(account_id(adder)?);
+            Ok(item)
+        })
         .collect::<Result<Vec<_>, Problem>>()?;
     Ok(Page { items, next_cursor })
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use stube_sdk::PageRequest;
 
     use stube_sdk::principal::{Jti, PrincipalKind, Role};
@@ -640,7 +686,7 @@ mod tests {
     }
 
     /// Every page of the album at `limit`, as the ids in order and the size of each page.
-    async fn walk(
+    pub(crate) async fn walk(
         h: &Harness,
         tx: &mut HouseholdTx,
         who: &Principal,

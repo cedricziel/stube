@@ -15,11 +15,11 @@ Missing: every write is gated on the owner, the check judges every photo by the 
 ```
 relation contributor: [core/account, core/household#edit]   # members only
 permission add:  owner | contributor
-permission view: viewer | contributor | edit
+permission view: viewer | add | edit
 share_role contributor -> add
 ```
 
-The `editor` relation is not used: `edit` renames the album and removes anyone's photos. `contributor` gives `view` and `add` and nothing else.
+The `editor` relation is not used: `edit` renames the album and removes anyone's photos. `contributor` gives `view` and `add` and nothing else. `view` is written as `add` rather than `contributor` (the same people) because the engine starts only when every permission a share role reaches implies the role's own, here `add`.
 
 The engine already keeps one share role for each subject of an object, so posting a share for the same subject with the other role changes it and keeps its id. `viewer` stays the default. Links are refused as today, because neither relation accepts a link.
 
@@ -52,13 +52,13 @@ A person who added photos and can see them gets `not_shown_to_others` for their 
 
 The gate of an add is `add` on the album, checked under the album's row lock, and the album not being left behind. A person who can view but not add gets 403. A person who cannot view gets 404.
 
-Each person who adds a photo gets a row of their own. When the album already shows the caller that content through someone else's row, the add still stores theirs and answers `already-present`: nothing new appears, and the photo stays under their name if the other row goes. Adding it again answers `already-present` and stores nothing. A row the caller cannot see never changes the answer: the add stores theirs, answers `added`, and the list shows the photo once. A removal that leaves another row with the same content has the album checked again, so that row is granted.
+Each person who adds a photo gets a row of their own. When the album already shows the caller that content through someone else's row, the add still stores theirs and answers `already-present`: nothing new appears, and the photo stays under their name if the other row goes. Adding it again answers `already-present` and stores nothing. A row the caller cannot see never changes the answer: the add stores theirs, answers `added`, and the list shows the photo once. A removal that leaves another row with the same content judges the album again in the same transaction, so the photo stays visible without a gap. The asset may itself be in the album once for each adder, so every read of the items answers it once.
 
 A removal needs `view`. The owner removes any photo, and with it every row with the same content, whoever added it. Anyone else removes only their own rows; another id answers the existing per-item `not-found`. So a person turned back into a viewer can still take their photos back. If someone else added an identical photo, it stays, under their name.
 
 A removed photo can be added again by anyone who may add. The owner stops that only by leaving the person no share that lets them add: their own row set to "Can view", and no "Everyone in the household" share that may add.
 
-Limits are unchanged: 500 ids for each request and 50 000 rows for each album, all adders together (409 `album-limit`). The gateway's rate limits and `Idempotency-Key` apply as today.
+The limits are 500 ids for each request and 50 000 photos for each album, all adders together: a photo that several people hold counts once (409 `album-limit`). The gateway's rate limits and `Idempotency-Key` apply as today.
 
 ### 5. When a contributor's situation changes
 
@@ -99,7 +99,17 @@ An older build treats any role but `owner` as a shared, read-only album, so a co
 
 ### 10. Naming the audience
 
-A contributor cannot list an album's shares, yet must be told who will see their photos. The album read gains `audience` for a caller who holds `add`: `everyone` (the household, guests aside) and the account ids that hold `view`, told apart with `Authz::has_subject` and `list_subjects` as the left-behind list does. A viewer's read has no `audience`. It adds no access: a contributor learns who else sees an album they publish into.
+A contributor cannot list an album's shares, yet must be told who will see their photos. The album read gains `audience` for a caller who holds `add`:
+
+```json
+"audience": { "everyone": false, "accounts": ["stube:core:account:<uuid>"] }
+```
+
+`everyone` is the household, guests aside. `accounts` are the people who can view, without the caller; it is empty when nobody else can. A viewer's read has no `audience`. It adds no access: a contributor learns who else sees an album they publish into.
+
+Clients read the presence of `audience` as "this server lets others add". So the owner's read has it too, also for an album that is not shared yet, and it appears with the `contributor` role and not before.
+
+The owner also gets "Add photos" inside their own albums, shared or not. Their add screen names who can see the album and says that originals carry their location, without saying that the owner can share it later; when nobody else can view the album it says only that originals carry their location.
 
 ## Schema, events and portability
 

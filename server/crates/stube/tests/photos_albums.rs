@@ -235,6 +235,16 @@ async fn album_get_denied_variants() {
 /// A photo the owner holds, in no album; returns the asset and the file `viewer` tuple whose
 /// removal revokes the owner's hold on it.
 async fn seed_photo(f: &Fixture) -> (Uuid, TupleKey) {
+    seed_file_photo(f, f.account, "viewer").await
+}
+
+/// A photo `who` holds and may pass on.
+async fn seed_photo_of(f: &Fixture, who: AccountId) -> (Uuid, TupleKey) {
+    seed_file_photo(f, who, "editor").await
+}
+
+/// A photo of a file `who` holds as `relation`.
+async fn seed_file_photo(f: &Fixture, who: AccountId, relation: &'static str) -> (Uuid, TupleKey) {
     let (asset, file) = (Uuid::now_v7(), Uuid::now_v7());
     let owner = principal(f.account, f, Role::Owner);
     let mut tx = tx(f).await;
@@ -250,8 +260,8 @@ async fn seed_photo(f: &Fixture) -> (Uuid, TupleKey) {
     .execute(tx.conn())
     .await
     .unwrap();
-    let me = SubjectRef::new("core/account", f.account.uuid());
-    let viewer = TupleKey::new(ObjectRef::new("files/file", file), "viewer", me);
+    let me = SubjectRef::new("core/account", who.uuid());
+    let viewer = TupleKey::new(ObjectRef::new("files/file", file), relation, me);
     let source = TupleKey::new(
         ObjectRef::new("photos/asset", asset),
         "source",
@@ -1176,5 +1186,152 @@ async fn a_shared_album_shows_its_photos_at_once() {
 
     add(passable_photo(&f).await);
     sees_at_once(&f, &viewer, &album, 2);
+    f.stop().await;
+}
+
+/// A share of `album` with `account` as `role`, made or changed by the fixture's account.
+fn share_as(f: &Fixture, album: &Value, subject: &str, role: &str, key: &str) -> Value {
+    let mut share = json!({ "object": global(album), "subject": subject, "role": role });
+    if subject.contains(":household:") {
+        share["audience"] = json!("members");
+    }
+    let owner = token(f, f.account);
+    let made = f.rest_with_idempotency(&owner, "POST", "/api/v1/shares", Some(share), key);
+    assert_eq!(made.status, 201, "{}", made.text);
+    made.body
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn contributor_adds_and_takes_back() {
+    let f = fixture().await;
+    let album = create_album(&f);
+    let path = album_path(&album);
+    let assets = format!("{path}/assets");
+    let owner = token(&f, f.account);
+    let named = member(&f, "member").await;
+    let contributor = token(&f, named);
+    share_as(&f, &album, &account_gid(named), "contributor", "add");
+
+    let listed = f.rest(
+        &contributor,
+        "GET",
+        "/api/photos/v1/albums?filter=shared",
+        None,
+    );
+    assert_eq!(
+        listed.body["items"][0]["role"], "contributor",
+        "{}",
+        listed.text
+    );
+    let read = f.rest(&contributor, "GET", &path, None);
+    assert_eq!(
+        read.body["audience"],
+        json!({ "everyone": false, "accounts": [account_gid(f.account)] }),
+        "{}",
+        read.text
+    );
+
+    // Their own photo, in their own library.
+    let (photo, _) = seed_photo_of(&f, named).await;
+    let body = json!({ "assets": [format!("stube:photos:asset:{photo}")] });
+    let added = f.rest_with_idempotency(&contributor, "POST", &assets, Some(body.clone()), "one");
+    assert_eq!(added.status, 200, "{}", added.text);
+    assert_eq!(added.body["added"], body["assets"], "{}", added.text);
+    sees_at_once(&f, &owner, &album, 1);
+    let seen = f.rest(&owner, "GET", &assets, None);
+    assert_eq!(
+        seen.body["items"][0]["added_by"],
+        account_gid(named),
+        "{}",
+        seen.text
+    );
+
+    let remove = format!("{assets}/remove");
+    let removed = f.rest_with_idempotency(&contributor, "POST", &remove, Some(body.clone()), "two");
+    assert_eq!(removed.status, 200, "{}", removed.text);
+    assert_eq!(removed.body["removed"], body["assets"], "{}", removed.text);
+    sees_at_once(&f, &owner, &album, 0);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn role_changes_without_a_new_share() {
+    let f = fixture().await;
+    let album = create_album(&f);
+    let path = album_path(&album);
+    let owner = token(&f, f.account);
+    let named = member(&f, "member").await;
+    let friend = token(&f, named);
+    let subject = account_gid(named);
+
+    let first = share_as(&f, &album, &subject, "viewer", "v");
+    let read = f.rest(&friend, "GET", &path, None);
+    assert_eq!(
+        (&read.body["role"], &read.body["audience"]),
+        (&json!("viewer"), &Value::Null)
+    );
+    let owners = f.rest(&owner, "GET", &path, None);
+    assert_eq!(
+        owners.body["audience"],
+        json!({ "everyone": false, "accounts": [subject] }),
+        "{}",
+        owners.text
+    );
+    let second = share_as(&f, &album, &subject, "contributor", "c");
+    assert_eq!(second["id"], first["id"]);
+    assert_eq!(
+        f.rest(&friend, "GET", &path, None).body["role"],
+        "contributor"
+    );
+    let third = share_as(&f, &album, &subject, "viewer", "v2");
+    assert_eq!(third["id"], first["id"]);
+    assert_eq!(f.rest(&friend, "GET", &path, None).body["role"], "viewer");
+
+    // Everyone may add, and the share by name takes nothing from that.
+    let household = format!("stube:core:household:{}", f.home.uuid());
+    share_as(&f, &album, &household, "contributor", "all");
+    let read = f.rest(&friend, "GET", &path, None);
+    assert_eq!(read.body["role"], "contributor", "{}", read.text);
+    assert_eq!(read.body["audience"]["everyone"], true, "{}", read.text);
+    let guest = member(&f, "guest").await;
+    share_as(&f, &album, &account_gid(guest), "contributor", "g");
+    assert_eq!(f.rest(&token(&f, guest), "GET", &path, None).status, 404);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn contributor_cannot_rename_delete_or_share() {
+    let f = fixture().await;
+    let album = create_album(&f);
+    let path = album_path(&album);
+    let named = member(&f, "member").await;
+    let contributor = token(&f, named);
+    share_as(&f, &album, &account_gid(named), "contributor", "c");
+    let etag = f.rest(&contributor, "GET", &path, None).body["revision"].clone();
+
+    for edit in [
+        json!({ "title": "Mine" }),
+        json!({ "sort": "added_desc" }),
+        json!({ "cover": null }),
+    ] {
+        let refused = f.rest(&contributor, "PATCH", &path, Some(edit));
+        assert_eq!(refused.status, 404, "{}", refused.text);
+    }
+    let refused = f.rest(&contributor, "DELETE", &path, None);
+    assert_eq!(refused.status, 404, "{}", refused.text);
+    let other = json!({
+        "object": global(&album),
+        "subject": account_gid(member(&f, "member").await),
+        "role": "contributor",
+    });
+    let refused = f.rest(&contributor, "POST", "/api/v1/shares", Some(other));
+    assert_eq!(refused.status, 403, "{}", refused.text);
+    let object = format!("/api/v1/shares?object={}", global(&album));
+    assert_eq!(f.rest(&contributor, "GET", &object, None).status, 403);
+    let after = f.rest(&contributor, "GET", &path, None);
+    assert_eq!(
+        (&after.body["title"], &after.body["revision"]),
+        (&json!("Private"), &etag)
+    );
     f.stop().await;
 }
