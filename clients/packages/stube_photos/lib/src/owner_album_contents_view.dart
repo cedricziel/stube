@@ -7,6 +7,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'album_add.dart';
+import 'album_contributions.dart';
 import 'album_page.dart';
 import 'album_share_view.dart';
 import 'photo_capture_time.dart';
@@ -42,6 +44,7 @@ class OwnerAlbumContentsView extends StatefulWidget {
     this.ownerName,
     this.onLeft,
     this.copies,
+    this.contributions = const CoreAlbumContributions(),
     this.fillsPage = false,
     this.innerBack,
     this.now,
@@ -90,6 +93,9 @@ class OwnerAlbumContentsView extends StatefulWidget {
 
   /// Saves an opened photo to the device. Without it, or without its saver, saving is not offered.
   final PhotosSendCopyService? copies;
+
+  /// Who may add to this album and who added what.
+  final AlbumContributions contributions;
 
   /// Whether the view has the height of a page to itself and scrolls on its own. Otherwise it
   /// lies in a page that scrolls.
@@ -167,7 +173,11 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   /// Whether the person asked for the photo after the last loaded one.
   bool _advance = false;
   Route<void>? _videoRoute;
+  Route<String>? _addRoute;
   String? _removalNotice;
+
+  /// Who can see the album, when the account may add to it.
+  AlbumAudience? _audience;
 
   DateTime get _now => widget.now?.call() ?? DateTime.now();
   DateTime? get _activeDeadline => widget.retryDeadline(widget.session);
@@ -199,11 +209,10 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
 
   @override
   void dispose() {
-    final video = _videoRoute;
-    if (video != null) {
+    for (final page in <Route<Object?>>[?_videoRoute, ?_addRoute]) {
       // The tree is being torn down, so the route leaves after this frame.
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (video.isActive) video.navigator?.removeRoute(video);
+        if (page.isActive) page.navigator?.removeRoute(page);
       });
     }
     _gridFocus.dispose();
@@ -279,6 +288,9 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       return;
     }
     if (_loading && (_assets.isNotEmpty || _hasLoadedContents)) return;
+    if (cursor == null && widget.contributions.supported) {
+      unawaited(_readAudience());
+    }
     final generation = _generation;
     final pageRequestId = ++_pageRequestId;
     setState(() {
@@ -403,6 +415,72 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         }
       });
     }
+  }
+
+  Future<void> _readAudience() async {
+    final session = widget.session;
+    bool current() =>
+        mounted &&
+        identical(session, widget.session) &&
+        widget.isSessionActive(session);
+    AlbumAudience? audience;
+    try {
+      audience = await widget.contributions.audience(
+        OwnerAlbumContentsClient(
+          session: session,
+          httpClient: widget.httpClient,
+          isCurrent: current,
+          onAuthenticationFailure: widget.onAuthenticationFailure,
+        ),
+        widget.album.id,
+      );
+    } on Object {
+      // Adding is not offered; the album's own read says what is wrong with it.
+    }
+    if (current()) setState(() => _audience = audience);
+  }
+
+  /// Whether photos can be put into this album from here.
+  bool get _mayAdd => switch (_audience) {
+    null => false,
+    _ => widget.album.role == 'contributor' || _owned,
+  };
+
+  Future<void> _openAdd() async {
+    if (_addRoute != null || !widget.isSessionActive(widget.session)) return;
+    final session = widget.session;
+    bool current() =>
+        mounted &&
+        identical(session, widget.session) &&
+        widget.isSessionActive(session);
+    var sent = false;
+    final route = MaterialPageRoute<String>(
+      builder: (_) => AlbumAddPage(
+        album: widget.album,
+        session: session,
+        httpClient: widget.httpClient,
+        isCurrent: current,
+        onAuthenticationFailure: widget.onAuthenticationFailure,
+        retryDeadline: () => widget.retryDeadline(session),
+        onRetryAfter: (deadline) {
+          widget.onRetryAfter(session, deadline);
+          _watchDeadline();
+        },
+        contributions: widget.contributions,
+        onSent: () => sent = true,
+        now: () => _now,
+      ),
+    );
+    _addRoute = route;
+    final notice = await Navigator.of(context).push(route);
+    _addRoute = null;
+    if (!sent || !current()) return;
+    widget.onMembershipChanged?.call();
+    setState(() {
+      _clearContents();
+      _removalNotice = notice;
+    });
+    unawaited(_loadPage());
   }
 
   Future<void> _loadThumbnail(
@@ -1066,6 +1144,14 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       backFocus: _albumsBack,
       onBack: widget.onBack,
       actions: [
+        if (_mayAdd && !_accessLost)
+          StubeBarAction(
+            label: 'Add photos',
+            icon: const Icon(Icons.add_photo_alternate_outlined),
+            onPressed: _hasLoadedContents && _remaining == null
+                ? () => unawaited(_openAdd())
+                : null,
+          ),
         if (_owned && !_accessLost)
           StubeBarAction(
             focusNode: _shareButton,
@@ -1204,7 +1290,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
               )
             : StubeEmptyState(
                 title: 'No photos in this album',
-                description: _owned
+                description: _owned || _mayAdd
                     ? 'Photos added to this album will appear here.'
                     : 'Photos its owner shares will appear here.',
               ),
