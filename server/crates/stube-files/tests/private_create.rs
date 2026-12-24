@@ -227,7 +227,12 @@ async fn private_create_never_adopts_an_unsettled_file() {
     let ctx = context(db.db());
     let (space, root) = home(&ctx, &owner).await;
     let mut tx = begin(db.db(), h).await;
-    common::linked_file(&mut tx, &owner, space, root, "Pending").await;
+    let id = common::linked_file(&mut tx, &owner, space, root, "Pending").await;
+    stube_sdk::db::sqlx::query("UPDATE m_files.nodes SET size=0, media_type=NULL WHERE id=$1")
+        .bind(id)
+        .execute(tx.conn())
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
     let router = app(&db, ctx, owner, "token");
     let body = json!({"parent": format!("stube:files:folder:{root}"), "name":"Pending", "blob":"00".repeat(32),"private_home_only":true});
