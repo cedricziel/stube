@@ -305,12 +305,10 @@ async fn interrupted_private_settlement() {
         )
     };
     let admin = sqlx::PgPool::connect(db.admin_url()).await.unwrap();
-    sqlx::query(
-        "ALTER TABLE m_files.nodes ADD CONSTRAINT pause_settlement CHECK (media_type IS NULL)",
-    )
-    .execute(&admin)
-    .await
-    .unwrap();
+    sqlx::query("ALTER TABLE m_files.nodes ADD CONSTRAINT pause_settlement CHECK (size = 0)")
+        .execute(&admin)
+        .await
+        .unwrap();
     assert_eq!(
         create("\"first\"").await.0,
         StatusCode::INTERNAL_SERVER_ERROR
@@ -321,17 +319,39 @@ async fn interrupted_private_settlement() {
         .unwrap();
     let mut tx = begin(db.db(), h).await;
     let id: Uuid = sqlx::query_scalar(
-        "SELECT id FROM m_files.nodes WHERE name='one.jpg' AND media_type IS NULL",
+        "SELECT id FROM m_files.nodes WHERE name='one.jpg' AND size = 0 AND media_type IS NOT NULL",
     )
     .fetch_one(tx.conn())
     .await
     .unwrap();
     tx.commit().await.unwrap();
     assert_eq!(create("\"other\"").await.0, StatusCode::CONFLICT);
+    let ordinary = body.replace("\"private_home_only\":true", "\"private_home_only\":false");
+    assert_ne!(ordinary, body);
+    assert_eq!(
+        call(
+            router.clone(),
+            Method::POST,
+            "/api/files/v1/files",
+            "token",
+            Some("\"ordinary\""),
+            Some(&ordinary)
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
     let recovered = create("\"first\"").await;
     assert_eq!(recovered.0, StatusCode::CREATED, "{recovered:?}");
     assert_eq!(recovered.1["id"], format!("stube:files:file:{id}"));
     assert_eq!(recovered.1["size"], 17);
+    assert_eq!(create("\"first\"").await, recovered);
+    // Before transaction-bound recovery the gateway saved the full response.
+    sqlx::query("UPDATE core.idempotency_keys SET body=$1 WHERE status=201")
+        .bind(serde_json::to_vec(&recovered.1).unwrap())
+        .execute(&admin)
+        .await
+        .unwrap();
     assert_eq!(create("\"first\"").await, recovered);
     let mut tx = begin(db.db(), h).await;
     grant(
