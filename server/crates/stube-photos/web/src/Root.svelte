@@ -661,7 +661,7 @@
   });
 
   /**
-   * Whether a month whose read failed keeps the items it had: a failure that may pass (the network,
+   * Whether a month, or the list of them, whose read failed keeps what it had: a failure that may pass (the network,
    * a server error, a timeout, rate limiting) removes nothing; any other answer, such as not found
    * or forbidden, says the month is gone or not allowed any more.
    */
@@ -813,6 +813,8 @@
       return true;
     } catch (error) {
       if (ctx.signal.aborted || started !== generation) return false;
+      // As for a month: what may pass takes nothing off the screen, nor a dialog open over it.
+      if (buckets.length > 0 && keepsItems(error)) return true;
       problem =
         error instanceof ProblemError
           ? error
