@@ -1,0 +1,19 @@
+# Try a Nextcloud folder
+
+## 1. Decide whether to copy
+
+- [ ] 1.1 Start with `preview_stays_inside_selected_folder` and `denied_source_never_exposes_credentials`. Let a member connect on their computer and inspect one folder using read-only requests.
+- [ ] 1.2 Start with `cancel_leaves_both_libraries_intact` and `preview_marks_unknown_space_and_unreadable_subtrees`. Show the intended destination, size, exclusions, name collisions and gaps before confirmation.
+
+## 2. Open a verified copy in Files
+
+- [ ] 2.1 Start with `shared_parent_blocks_resume`, `share_during_copy_refuses_publish`, `group_membership_race_blocks_private_create_rest_and_mcp` and `private_create_rest_mcp_replay`. Add the Files privacy condition and advertise support. Reject unsupported servers. Amend Files creation scenarios, update the owning skill, run `make api-client` and `make api-check`.
+
+- [ ] 2.2 Start with `holiday_copy_keeps_dates_and_empty_folders`, `conflict_never_overwrites` and `denied_write_stops_copy`. Copy the confirmed tree into a fresh private folder with existing Files operations.
+- [ ] 2.3 Start with `changed_source_or_wrong_hash_blocks_success` and `private_copy_listing_matches_rest_and_mcp`. Verify bytes, account for every entry and link to the folder. Test both authorized and uninvited accounts.
+
+## 3. Finish after a disruption
+
+- [ ] 3.1 Start with `resume_after_disconnect_or_full_quota` and `lost_create_reply_reuses_key`. Keep progress locally and resume without duplicates, including a restart halfway through a file.
+- [ ] 3.2 Start with `revoked_access_stops_resume` and `switching_households_hides_receipt`. Recheck both accounts, guard saved progress and offer a way to forget it. Document a trial and its limits using synthetic files.
+- [ ] 3.3 Run focused client and Files checks, the `verify` skill and all applicable required CI checks on the PR.

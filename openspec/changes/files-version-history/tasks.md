@@ -1,0 +1,16 @@
+# Tasks
+
+## 1. Keep a recoverable copy for the Home owner
+
+- [ ] 1.1 Start with `home_overwrite_survives_gc_across_writers`. Add the reversible schema and owner-only history object, retaining the previous distinct bytes through REST, MCP and WebDAV. Amend the active Files scope and replacement scenarios in the same PR.
+- [ ] 1.2 Start with `history_quota_failure_preserves_both_versions` and `history_never_follows_copy_or_purge`. Cover quota, replacement, rename, copy, trash, purge and ownership loss. Update Files storage guidance and the owning module skill.
+
+## 2. Let the owner inspect and reverse a save
+
+- [ ] 2.1 Start with `versions_rest_mcp_owner_only`. Return identical history to the owner and deny shared editors, links and foreign households. Regenerate with `make api-client` and verify `make api-check`.
+- [ ] 2.2 Start with `restore_rest_mcp_swaps_once` and `restore_rechecks_access_and_tag`. Implement conditional restore, response replay and one update event. Regenerate with `make api-client` and verify `make api-check`.
+
+## 3. Recover from file details
+
+- [ ] 3.1 Start with `owner_can_cancel_restore_and_undo` and `stale_restore_prompts_refresh`. Add the version details, sharing warning, confirmation and undo. Document the one-save limit and demonstrate recovery in the Files guide.
+- [ ] 3.2 Run focused Files and web tests, `make check`, the verify skill and applicable required CI checks. Confirm an owner recovers the budget and a recipient cannot browse its history.
