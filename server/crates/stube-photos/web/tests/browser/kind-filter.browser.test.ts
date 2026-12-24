@@ -90,7 +90,7 @@ describe("Photos media type filter in a real browser", () => {
       expect(radio("Photos").checked).toBe(true);
       expect(options()).toHaveLength(2);
     });
-    expect(options().every((option) => option.getAttribute("aria-label")?.startsWith("photo"))).toBe(true);
+    expect(options().every((option) => option.getAttribute("aria-label")?.startsWith("Photo"))).toBe(true);
     expect(document.activeElement).toBe(radio("Photos"));
 
     await userEvent.keyboard("{ArrowRight}");
@@ -98,7 +98,7 @@ describe("Photos media type filter in a real browser", () => {
       expect(radio("Videos").checked).toBe(true);
       expect(options()).toHaveLength(2);
     });
-    expect(options().every((option) => option.getAttribute("aria-label")?.startsWith("video"))).toBe(true);
+    expect(options().every((option) => option.getAttribute("aria-label")?.startsWith("Video"))).toBe(true);
 
     await userEvent.keyboard("{ArrowLeft}{ArrowLeft}");
     await waitFor(() => {

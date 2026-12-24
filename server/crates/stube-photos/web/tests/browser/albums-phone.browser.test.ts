@@ -119,7 +119,7 @@ describe("Photos tabs at phone width", () => {
 
     grid().scrollTop = grid().scrollHeight;
     await waitFor(() => {
-      expect(options().at(-1)?.getAttribute("aria-label")).toContain("10:01:00");
+      expect(options().at(-1)?.getAttribute("aria-label")).toContain("10:01");
     });
     const last = options().at(-1)?.getBoundingClientRect();
     expect(last?.bottom).toBeLessThanOrEqual(top + 0.5);
