@@ -12,5 +12,6 @@ registerDeviceThrough(BackupRegistrar registrar) =>
         deviceName: submission.choice.deviceName,
         policy: submission.choice.policy,
         since: submission.choice.since,
+        albums: submission.choice.albums,
       ),
     );

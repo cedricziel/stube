@@ -372,7 +372,10 @@ void main() {
       expect(find.text('Backup is not set up on this phone'), findsOneWidget);
       expect(find.text('Set up backup'), findsOneWidget);
       expect(find.text('Back up now'), findsNothing);
-      expect(find.textContaining('only while Photos is open'), findsOneWidget);
+      expect(
+        find.textContaining('stops when you leave Photos or the screen locks'),
+        findsOneWidget,
+      );
       expect(opens.files, isEmpty);
       expect(ledgerOf(alex).existsSync(), isFalse);
       expect(phone.files(), before);

@@ -72,6 +72,15 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 - **AND** closing Photos from the recent apps ends the run
 - **AND** when the phone takes its hold back while Photos is out of sight, the run stops and is not restarted by itself
 - **AND** before a run, the Backup screen says that leaving Photos does not stop it
+- **AND** a start that waits for the home server is held in the same way, without a gap before its run, and let go when it waited in vain
+- **AND** once a phone refused to hold a run or took its hold back, the screen says to keep Photos open instead
+
+#### Scenario: A run that ended because the app was left says so
+
+- **GIVEN** a run that stopped because the person left Photos or the screen locked
+- **WHEN** the person returns to the Backup screen, or opens it later while the app is still open
+- **THEN** it says that the backup stopped when they left Photos and to press "Back up now", until the next press
+- **AND** on an iPhone the screen says beforehand that leaving Photos or a locked screen stops a backup
 
 #### Scenario: A run that was swiped away does not block the next one
 
@@ -150,6 +159,12 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 
 - **WHEN** the person presses "Back up now" while another backup holds the phone's lock
 - **THEN** the screen says another backup is already running, and nothing is read or sent
+
+#### Scenario: What is not backed up counts down during a run
+
+- **WHEN** a run sends items while the Backup screen is open
+- **THEN** within a few seconds "Not backed up" shows the smaller number, and an item that was sent leaves its list, without the screen being opened again
+- **AND** when the phone's record cannot be read for a moment, the screen keeps what it showed
 
 #### Scenario: With no run going nothing is said to wait for its turn
 

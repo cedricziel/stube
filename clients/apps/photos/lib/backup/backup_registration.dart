@@ -28,6 +28,7 @@ final class BackupRegistrationRequest {
     required this.deviceName,
     required this.policy,
     required this.since,
+    this.albums,
   });
 
   /// The account the device is set up for.
@@ -41,6 +42,9 @@ final class BackupRegistrationRequest {
 
   /// Back up from this day on, or `null` for all time.
   final DateTime? since;
+
+  /// The ids of the picked albums, or `null` for all photos.
+  final Set<String>? albums;
 }
 
 /// Why a registration did not finish. Nothing here carries a name, path or server message.
@@ -161,6 +165,7 @@ final class BackupContinueRequest {
     required this.policy,
     required this.since,
     required this.access,
+    this.albums,
   });
 
   /// The account the device is set up for.
@@ -177,6 +182,9 @@ final class BackupContinueRequest {
 
   /// What the app could read of the library when the person confirmed.
   final BackupAccess access;
+
+  /// The ids of the picked albums, or `null` for all photos.
+  final Set<String>? albums;
 }
 
 /// A device that is bound to the folder the person chose, and whose setup is still pending: the
@@ -230,6 +238,7 @@ final class BackupSetup {
     required this.confirmedAt,
     this.continueFolder,
     this.confirmedAccess,
+    this.albums,
   });
 
   /// What the app could read when the person confirmed this Continue; `null` for a new device
@@ -269,6 +278,9 @@ final class BackupSetup {
   /// When the person's latest confirmation was taken.
   final DateTime confirmedAt;
 
+  /// The ids of the albums to back up, or `null` for all photos (mobile-apps A36). Never empty.
+  final Set<String>? albums;
+
   /// Whether [other] is the same record in every field: state, device, household, policy, start
   /// day, confirmation time and chosen folder (id and name).
   bool matches(BackupSetup other) =>
@@ -281,6 +293,7 @@ final class BackupSetup {
       policy.onlyWhileCharging == other.policy.onlyWhileCharging &&
       policy.includeVideos == other.policy.includeVideos &&
       since == other.since &&
+      _sameAlbums(albums, other.albums) &&
       confirmedAt == other.confirmedAt &&
       continueFolder?.id == other.continueFolder?.id &&
       continueFolder?.name == other.continueFolder?.name &&
@@ -307,7 +320,13 @@ final class BackupSetupUnreadable implements Exception {
   String toString() => 'BackupSetupUnreadable';
 }
 
+bool _sameAlbums(Set<String>? a, Set<String>? b) =>
+    a == null || b == null ? a == b : a.length == b.length && a.containsAll(b);
+
 const _setupVersion = 1;
+// A record with a choice of albums, new device or Continue. A build that does not know the
+// choice cannot read it, so it never backs up everything instead.
+const _albumsSetupVersion = 3;
 const _continueSetupVersion = 2;
 const _continueMode = 'continue';
 
@@ -365,7 +384,9 @@ BackupSetup _parseSetup(Object? json, AccountScope scope) {
   }
 
   final version = field<int>('version');
-  if (version != _setupVersion && version != _continueSetupVersion) {
+  if (version != _setupVersion &&
+      version != _continueSetupVersion &&
+      version != _albumsSetupVersion) {
     throw const BackupSetupUnreadable();
   }
   if (text('server') != scope.server || text('account') != scope.account) {
@@ -392,10 +413,22 @@ BackupSetup _parseSetup(Object? json, AccountScope scope) {
   if (!isDeviceId(deviceId) || !isDeviceFolderName(deviceName)) {
     throw const BackupSetupUnreadable();
   }
-  // A new device's record is version 1 and has nothing of a Continue; a Continue's is version 2
-  // and names its folder, whose name is the device's. Anything in between is not ours.
+  Set<String>? albums;
+  if (version == _albumsSetupVersion) {
+    final picked = field<List<Object?>>('albums');
+    if (picked.isEmpty || picked.any((a) => a is! String || a.trim().isEmpty)) {
+      throw const BackupSetupUnreadable();
+    }
+    albums = picked.cast<String>().toSet();
+  } else if (json.containsKey('albums')) {
+    throw const BackupSetupUnreadable();
+  }
+  // A new device's record has nothing of a Continue (version 1, or 3 with albums); a
+  // Continue's (2, or 3 with albums) names its folder, whose name is the device's. Anything in between is not ours.
   ExistingDeviceFolder? target;
-  final isContinue = version == _continueSetupVersion;
+  final isContinue =
+      version == _continueSetupVersion ||
+      (version == _albumsSetupVersion && json.containsKey('mode'));
   if (isContinue) {
     final id = text('continueFolderId');
     if (text('mode') != _continueMode ||
@@ -420,6 +453,7 @@ BackupSetup _parseSetup(Object? json, AccountScope scope) {
     confirmed = BackupAccess(media: media, location: location);
   }
   return BackupSetup(
+    albums: albums,
     confirmedAccess: confirmed,
     continueFolder: target,
     state: state,
@@ -717,6 +751,7 @@ final class BackupRegistrar {
         household: household,
         policy: request.policy,
         since: request.since,
+        albums: request.albums,
         requireActive: requireActive,
       );
       requireActive();
@@ -774,6 +809,7 @@ final class BackupRegistrar {
         household: household,
         policy: request.policy,
         since: request.since,
+        albums: request.albums,
         requireActive: requireActive,
       );
       return BackupRegistered(
@@ -884,6 +920,7 @@ final class BackupRegistrar {
         household: household,
         policy: request.policy,
         since: request.since,
+        albums: request.albums,
         continueFolder: folder,
         confirmedAccess: request.access,
         requireActive: requireActive,
@@ -1114,6 +1151,7 @@ final class BackupRegistrar {
     required void Function() requireActive,
     ExistingDeviceFolder? continueFolder,
     BackupAccess? confirmedAccess,
+    Set<String>? albums,
   }) async {
     final path = '${durable.path}/$backupSetupFileName';
     final record = _setupRecord(
@@ -1127,6 +1165,7 @@ final class BackupRegistrar {
       confirmedAt: clock(),
       continueFolder: continueFolder,
       confirmedAccess: confirmedAccess,
+      albums: albums,
     );
     await _replaceSetupFile(path, record, temporaryToken(), requireActive);
   }
@@ -1155,8 +1194,14 @@ Map<String, Object?> _setupRecord(
   required DateTime confirmedAt,
   required ExistingDeviceFolder? continueFolder,
   BackupAccess? confirmedAccess,
+  Set<String>? albums,
 }) => <String, Object?>{
-  'version': continueFolder == null ? _setupVersion : _continueSetupVersion,
+  'version': albums != null
+      ? _albumsSetupVersion
+      : continueFolder == null
+      ? _setupVersion
+      : _continueSetupVersion,
+  if (albums != null) 'albums': albums.toList()..sort(),
   if (continueFolder != null) ...{
     'mode': _continueMode,
     'continueFolderId': continueFolder.id,
@@ -1258,6 +1303,7 @@ Future<void> finishContinueSetup(
     confirmedAt: expected.confirmedAt,
     continueFolder: folder,
     confirmedAccess: expected.confirmedAccess,
+    albums: expected.albums,
   );
   await _replaceSetupFile(
     '${durable.path}/$backupSetupFileName',

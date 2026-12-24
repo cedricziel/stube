@@ -138,6 +138,7 @@ RunLockSteps continueLockSteps({
   required ContinueCompletionRecorder recorder,
   required Future<void> Function() before,
   String Function()? temporaryToken,
+  Future<Set<String>> Function(Set<String> albums)? assetsOfAlbums,
 }) {
   // The caller's stop of the run, live; `after` sets it, and it is asked at every step of the
   // judgement because the result's own stop reason was fixed before the judgement began.
@@ -210,7 +211,20 @@ RunLockSteps continueLockSteps({
 
     final left = await ledger.unfinishedRows(captured.deviceId);
     requireActive();
+    // With picked albums, what is outside them is not this backup's. Unless they can be read,
+    // everything left counts.
+    Set<String>? picked;
+    final albums = captured.albums;
+    if (albums != null && left.isNotEmpty && assetsOfAlbums != null) {
+      try {
+        picked = await assetsOfAlbums(albums);
+      } on Exception {
+        picked = null;
+      }
+      requireActive();
+    }
     for (final item in left) {
+      if (picked != null && !picked.contains(item.localId)) continue;
       final dated = item.takenAt ?? item.modifiedAt;
       if (!isOnOrAfter(captured.since, dated)) continue;
       if (!captured.policy.includeVideos && isVideoResource(item.resource)) {
