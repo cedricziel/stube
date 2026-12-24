@@ -115,6 +115,36 @@ describe("Adding to an album someone shares", () => {
     });
   });
 
+  it("a_member_who_may_no_longer_add_is_told_so_and_the_album_says_so_too", async () => {
+    const detail: Record<string, unknown> = {};
+    server(albumPath(SHARED.id), {
+      detail,
+      add: () => {
+        // Sam made the member a viewer while they were choosing.
+        Object.assign(detail, { role: "viewer", audience: undefined });
+        return problem("Forbidden", 403, "urn:stube:problem:forbidden");
+      },
+    });
+    const dialog = await startAdding();
+    await fireEvent.click(at(await within(dialog).findAllByRole("option"), 0));
+    await waitFor(() => {
+      expect(addButton(dialog).disabled).toBe(false);
+    });
+    await fireEvent.click(addButton(dialog));
+
+    expect(await within(dialog).findByText("You can't add to that album any more")).not.toBeNull();
+    expect(addButton(dialog).disabled).toBe(true);
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "Add photos" })).toBeNull();
+    });
+    expect(await screen.findByRole("heading", { level: 1, name: "Lake" })).not.toBeNull();
+    await waitFor(() => {
+      expect(document.activeElement?.textContent).toBe("Lake");
+    });
+  });
+
   it("the_add_screen_names_who_sees_them", async () => {
     server(albumPath(SHARED.id));
 
@@ -261,6 +291,97 @@ describe("Adding to an album someone shares", () => {
     await screen.findByRole("button", { name: "Leave album" });
 
     expect(screen.queryByRole("button", { name: "Add photos" })).toBeNull();
+  });
+});
+
+describe("Adding to one's own album", () => {
+  const own = (audience: unknown, extra: Record<string, unknown> = {}) => ({
+    detail: { role: "owner", owner: ME, audience, ...extra },
+  });
+
+  it("the_owner_adds_photos_and_reads_who_sees_them", async () => {
+    const page = server(albumPath(SHARED.id), own({ everyone: false, accounts: [SAM, ROBIN] }));
+    const dialog = await startAdding();
+    expect(
+      await within(dialog).findByText(
+        "Sam and Robin can see what you add. Originals include where a photo was taken.",
+      ),
+    ).not.toBeNull();
+
+    await fireEvent.click(at(await within(dialog).findAllByRole("option"), 1));
+    await fireEvent.click(addButton(dialog));
+
+    await waitFor(() => {
+      expect(page.adds).toMatchObject([{ assets: [asset(12)] }]);
+    });
+    expect(await screen.findByText("Added 1 photo.")).not.toBeNull();
+  });
+
+  it("an_album_for_the_whole_household_says_so_to_its_owner", async () => {
+    server(albumPath(SHARED.id), own({ everyone: true, accounts: [] }));
+
+    expect(
+      await within(await startAdding()).findByText(
+        "Everyone in the household can see what you add. Originals include where a photo was taken.",
+      ),
+    ).not.toBeNull();
+  });
+
+  it("an_album_nobody_else_can_see_says_only_that", async () => {
+    server(albumPath(SHARED.id), own({ everyone: false, accounts: [] }));
+    const dialog = await startAdding();
+
+    expect(await within(dialog).findByText("Nobody else can see this album now.")).not.toBeNull();
+
+    await fireEvent.click(at(await within(dialog).findAllByRole("option"), 0));
+    expect(addButton(dialog).disabled).toBe(false);
+  });
+
+  it("a_server_that_does_not_say_who_sees_the_album_offers_no_add_screen", async () => {
+    server(albumPath(SHARED.id), own(undefined));
+
+    await screen.findByRole("button", { name: "Edit album" });
+
+    expect(screen.queryByRole("button", { name: "Add photos" })).toBeNull();
+  });
+
+  it("adding_reads_the_owners_numbers_again", async () => {
+    let added = false;
+    let readsAfter = 0;
+    open("/albums", {
+      albums: () => pageOf([album(2, { title: "Lake", count: added ? 8 : 5 })]),
+      detail: () => {
+        if (added) readsAfter += 1;
+        return json(
+          detailOf(2, { title: "Lake", owner: ME, audience: SOME, revision: added ? 2 : 1 }),
+        );
+      },
+      timeline: (url) =>
+        url.pathname.endsWith("/buckets")
+          ? json({ buckets: [{ key: "2026-07", count: 1, etag: '"a"' }] })
+          : json({ items: [photo(11)] }),
+      other: (url, init) => {
+        if (url.pathname === "/api/v1/household/members")
+          return json({ items: PEOPLE, next_cursor: null });
+        if (init?.method !== "POST" || !url.pathname.endsWith("/assets")) return undefined;
+        added = true;
+        return json({ added: [asset(11)], skipped: [] });
+      },
+    });
+    await fireEvent.click(await screen.findByText("5 items"));
+    const dialog = await startAdding();
+    await within(dialog).findByText(/can see what you add/);
+    await fireEvent.click(at(await within(dialog).findAllByRole("option"), 0));
+    await fireEvent.click(addButton(dialog));
+    await screen.findByText("Added 1 photo.");
+
+    // How many photos others do not see comes with the album.
+    await waitFor(() => {
+      expect(readsAfter).toBe(1);
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Back to Albums" }));
+
+    expect(await screen.findByText("8 items")).not.toBeNull();
   });
 });
 

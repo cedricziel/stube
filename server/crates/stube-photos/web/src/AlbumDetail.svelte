@@ -11,7 +11,7 @@
   import { callerId, memberNames } from "./members.ts";
   import type { TimelineAsset } from "./timeline.ts";
   import ShareAlbum from "./ShareAlbum.svelte";
-  import { getAlbum, mayContribute, stamp, type AlbumDetail as AlbumDetailData } from "./albums.ts";
+  import { getAlbum, mayContribute, offersAdding, stamp, type AlbumDetail as AlbumDetailData } from "./albums.ts";
 
   /**
    * One album: a way back, its title and description. `id` is `null` for a route that names no
@@ -30,6 +30,7 @@
     onremovalstart,
     onremovalsettled,
     onsharechange,
+    onadded,
   }: {
     ctx: ModuleContext;
     api: ApiAccess;
@@ -51,6 +52,8 @@
     onremovalsettled?: (albumId: string, changed: boolean) => void;
     /** The album was shared, or a share of it removed: the list's entry is out of date. */
     onsharechange?: (albumId: string) => void;
+    /** Photos were added to the album, also after the screen was left: its entry is out of date. */
+    onadded?: (albumId: string) => void;
   } = $props();
 
   let section: HTMLElement | undefined = $state();
@@ -251,6 +254,13 @@
 >
   <div class="head">
     <Button variant="quiet" onclick={onback}>Back to Albums</Button>
+    {#if status === "ready" && album && offersAdding(album)}
+      <Button
+        onclick={() => {
+          adding = true;
+        }}>Add photos</Button
+      >
+    {/if}
     {#if status === "ready" && album?.role === "owner"}
       <Button
         onclick={() => {
@@ -276,13 +286,6 @@
         />
       {/if}
     {:else if status === "ready" && album}
-      {#if mayContribute(album)}
-        <Button
-          onclick={() => {
-            adding = true;
-          }}>Add photos</Button
-        >
-      {/if}
       <LeaveAlbum
         {api}
         {signal}
@@ -310,7 +313,7 @@
       onsaved={saved}
       onrefresh={reread}
     />
-    {#if mayContribute(album)}
+    {#if offersAdding(album)}
       {@const target = album.id}
       <AddPhotos
         bind:open={adding}
@@ -319,9 +322,14 @@
         id={target}
         title={album.title}
         onadded={(message: string) => {
+          onadded?.(target);
           if (album?.id !== target) return;
           adds += 1;
           onannounce(message);
+          void reread();
+        }}
+        onrefused={() => {
+          if (album?.id === target) void load(target);
         }}
       />
     {/if}
@@ -385,7 +393,11 @@
     flex-wrap: wrap;
     gap: var(--space-2);
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-end;
+  }
+  /* The way back on one side, what one can do with the album on the other. */
+  .head > :global(:first-child) {
+    margin-inline-end: auto;
   }
   .title {
     margin: 0;

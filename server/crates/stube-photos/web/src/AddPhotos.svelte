@@ -23,7 +23,7 @@
     type TimelineBucket,
   } from "./timeline.ts";
 
-  /** Chooses photos of the member's own library, newest month first, for an album shared with them. */
+  /** Chooses photos of the member's own library, newest month first, for an album of theirs or shared with them. */
   let {
     open = $bindable(false),
     api,
@@ -31,6 +31,7 @@
     id,
     title,
     onadded,
+    onrefused,
   }: {
     open?: boolean;
     api: ApiAccess;
@@ -40,6 +41,8 @@
     title: string;
     /** The server took the photos, also when the dialog was closed meanwhile; `message` is the news. */
     onadded: (message: string) => void;
+    /** The dialog was closed after the server said the member can add here no more. */
+    onrefused: () => void;
   } = $props();
 
   /** Months are read until this many more photos are there, so a small month is not a page of its own. */
@@ -58,6 +61,7 @@
   let sending = $state(false);
   let message: string | null = $state(null);
   let retrying = $state(false);
+  let refused = $state(false);
   let width = $state(0);
   let box: HTMLElement | undefined = $state();
   const failed = new SvelteSet<string>();
@@ -75,11 +79,13 @@
       active = 0;
       message = null;
       retrying = false;
+      refused = false;
       keys.reset();
       void load();
     });
     return () => {
       opening.abort();
+      if (untrack(() => refused)) onrefused();
     };
   });
 
@@ -200,7 +206,7 @@
 
   async function add(): Promise<void> {
     const ids = [...selection.ids];
-    if (sending || !known || ids.length === 0) return;
+    if (sending || !known || refused || ids.length === 0) return;
     const mine = opening;
     const key = keys.keyFor(id, ids);
     sending = true;
@@ -216,6 +222,7 @@
       const outcome = addOutcome(error);
       message = outcome.message;
       retrying = outcome.retry === true;
+      refused = outcome.refresh === true;
     } finally {
       sending = false;
     }
@@ -286,7 +293,7 @@
       >
       <Button
         variant="primary"
-        disabled={!known || selection.ids.size === 0}
+        disabled={!known || refused || selection.ids.size === 0}
         loading={sending}
         onclick={() => void add()}>{retrying ? "Retry" : "Add"}</Button
       >

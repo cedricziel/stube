@@ -77,8 +77,8 @@
   );
   /** The route on screen. */
   let current: Route = $state(untrack(() => ctx.route));
-  /** Whether the member may use albums; a link or a guest has neither the screen nor its way in. */
   provideCaller(untrack(() => ctx.session.accountId));
+  /** Whether the member may use albums; a link or a guest has neither the screen nor its way in. */
   const albumsAllowed = untrack(() => canUseAlbums(ctx.session));
   /** What the route asks of the Albums section, `null` outside it and for a session without albums. */
   const albumRoute = $derived(albumsAllowed ? parseAlbumRoute(current.path) : null);
