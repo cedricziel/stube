@@ -75,8 +75,8 @@ Each numbered group is one PR of under ~500 changed lines. This is change 7, and
 
 ## 11. Garbage collection and upload expiry
 
-- [ ] 11.1 Implement the `core.blobs.gc` instance job (`InstanceTx`), which skips `pending` rows and requires grace and no unexpired claim; prove with `gc_deletes_blob_unreferenced_beyond_grace_and_credits_all_charges` and `gc_keeps_blob_within_grace_or_with_unexpired_claim`
-- [ ] 11.2 Prove the race handling with `gc_and_concurrent_reference_never_leave_reference_without_object`, `upload_commit_during_gc_leaves_object_and_row` and `gc_never_selects_pending_blob`
+- [x] 11.1 Implement the `core.blobs.gc` job, which only reports unless `blobs.gc_delete` is set, skips `pending` rows and requires grace and no unexpired claim; prove with `unless_deletion_is_on_it_only_reports`, `it_removes_an_unused_blob_and_gives_the_quota_back_once`, `anything_that_may_still_want_a_blob_keeps_it` and `what_an_album_the_trash_or_an_export_uses_survives_a_collection`
+- [x] 11.2 Prove the race and crash handling with `content_sent_again_starts_its_grace_again`, `a_reference_or_commit_under_way_keeps_the_blob`, `content_sent_again_after_its_collection_is_stored_again` and `a_lost_object_deletion_leaves_an_orphan_and_credits_the_quota_once`
 - [x] 11.3 Implement the `core.blobs.expire-uploads` instance job (expiry, `committing` recovery through the commit path in a `HouseholdTx` per household, purge of terminal uploads, expiry of claims with charge adjustment); prove with `idle_upload_expires_releases_reservation_and_head_is_404`, `committing_upload_resumes_from_staging_after_crash` and `expired_claim_drops_charge_without_reference`; this job is also where a `committing` upload left by a failed append/completion is resumed or failed, and where a reservation held by a crash between reserving and recording an offset is reconciled
 
 ## 12. Scrubbing and orphan cleanup

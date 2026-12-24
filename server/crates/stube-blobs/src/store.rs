@@ -37,6 +37,10 @@ pub struct StoreSettings {
     pub claim_ttl: Duration,
     /// `blobs.upload_expiry`.
     pub upload_expiry: Duration,
+    /// `blobs.gc_grace`.
+    pub gc_grace: Duration,
+    /// `blobs.gc_delete`.
+    pub gc_delete: bool,
     /// Free bytes on the staging volume at startup; `max_size` is capped at it.
     pub staging_available: u64,
     /// The default quotas.
@@ -49,6 +53,8 @@ impl From<&BlobsConfig> for StoreSettings {
             max_size: config.max_upload_size.0,
             claim_ttl: config.claim_ttl,
             upload_expiry: config.upload_expiry,
+            gc_grace: config.gc_grace,
+            gc_delete: config.gc_delete,
             // Set by `BlobStore::new` from the backend's volume.
             staging_available: u64::MAX,
             quotas: DefaultQuotas {
@@ -72,6 +78,8 @@ struct Inner {
     settings: StoreSettings,
     /// The core's event service, for `blob.corrupted`; set once the host built it.
     events: OnceLock<Arc<dyn Events>>,
+    /// What the last collection could free.
+    reclaimable: crate::gc::Reclaimable,
 }
 
 impl fmt::Debug for Inner {
@@ -153,6 +161,7 @@ impl BlobStore {
                 backend,
                 settings,
                 events: OnceLock::new(),
+                reclaimable: crate::gc::Reclaimable::default(),
             }),
         }
     }
@@ -190,6 +199,10 @@ impl BlobStore {
             .instance_tx()
             .await
             .map_err(|error| BlobError::Backend(error.to_string()))
+    }
+
+    pub(crate) fn reclaimable(&self) -> &crate::gc::Reclaimable {
+        &self.inner.reclaimable
     }
 
     /// Whether `owner`, an object of any module, references `hash` in `tx`'s household.
@@ -561,9 +574,12 @@ impl BlobStore {
         let household = commit.household;
         let hash = commit.staged.digests.blake3;
         let conn = tx.conn();
+        // Sent again is used again: an unreferenced blob starts its grace over, so that it
+        // cannot be collected before the sender refers to it.
         let marked = sqlx::query(
             "UPDATE core.blobs SET state = 'present', last_verified_at = now(), \
-             pending_since = NULL \
+             pending_since = NULL, \
+             unreferenced_since = CASE WHEN unreferenced_since IS NOT NULL THEN now() END \
              WHERE household_id = $1 AND hash = $2 AND state IN ('pending', 'present')",
         )
         .bind(household.uuid())
@@ -889,6 +905,8 @@ mod tests {
                     max_size: 1 << 30,
                     claim_ttl: Duration::from_secs(86_400),
                     upload_expiry: Duration::from_secs(86_400),
+                    gc_grace: Duration::from_secs(7 * 86_400),
+                    gc_delete: false,
                     staging_available: u64::MAX,
                     quotas: DefaultQuotas {
                         household: crate::config::Quota::Unlimited,

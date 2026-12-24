@@ -264,12 +264,22 @@ A reference SHALL be unique per (blob, owner): repeating it SHALL update only it
 
 ### Requirement: Garbage collection after a grace period
 
-The system SHALL delete a blob's object and metadata only after it has had no references for at least `gc_grace` (default 7 days) and has no unexpired claim. Freed bytes SHALL be credited to the household and to every charged account.
+The system SHALL delete a blob's object and metadata only after it has had no references for at least `gc_grace` (default 7 days) and has no unexpired claim. Freed bytes SHALL be credited to the household and to every charged account. It SHALL delete only when `blobs.gc_delete` is set; otherwise it SHALL only report how many objects and bytes it would free.
 
 #### Scenario: Deleted file is collected
 
 - **WHEN** blob B has been unreferenced for 7 days and 1 hour, has no unexpired claim, and the GC job runs
 - **THEN** B's object and its rows are deleted, and household usage drops by B's size
+
+#### Scenario: Deletion is off by default
+
+- **WHEN** `blobs.gc_delete` is not set, blob B is collectable and the GC job runs
+- **THEN** B and its rows are kept, household usage is unchanged, and the job reports one object and B's size as reclaimable
+
+#### Scenario: Content sent again
+
+- **WHEN** an unreferenced blob B past its grace is uploaded again
+- **THEN** its grace starts over
 
 #### Scenario: Within the grace period
 

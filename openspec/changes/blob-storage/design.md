@@ -160,6 +160,7 @@ max_upload_size = "64GiB"
 upload_expiry = "24h"
 claim_ttl = "24h"
 gc_grace = "7d"
+gc_delete = false                 # false: collection only reports what it would free
 scrub_interval = "30d"            # "0" disables, with a warning
 scrub_rate = "50MiB/s"
 default_household_quota = "unlimited"
@@ -380,20 +381,27 @@ Blob rows, references and objects are not touched: GC decides about them. The jo
 
 A client that uploaded content but attaches it only after its claim has gone gets `NotFound`, and check reports the hash as absent, so it sends the bytes again.
 
-**GC** (`core.blobs.gc`, hourly instance job, `InstanceTx`):
+**GC** (`core.blobs.gc`, hourly job on the server's upload queue). Unless `gc_delete` is set it only counts what the condition below matches, logs it and sets the gauges `stube_blobs_gc_reclaimable_objects` and `_bytes`. With it, one run takes at most 500 candidates and stops after two minutes, on cancellation or at the first object it cannot delete:
 
 ```
-for hash in SELECT … WHERE unreferenced_since < now() - gc_grace AND state <> 'pending' LIMIT 500:
-  pg_advisory_lock(k)
-  BEGIN
-    SELECT … FOR UPDATE SKIP LOCKED                      -- skip rows a reference holds locked
-    if state = 'pending' or EXISTS refs: (clear hint if refs) COMMIT; continue
-    if EXISTS claims WHERE expires_at > now(): COMMIT; continue
-    DELETE claims, charges (subtract account usage), blob row (subtract household usage)
-  COMMIT
-  object_store.delete(key)                               -- still under the advisory lock
-  pg_advisory_unlock(k)
+for hash in SELECT … WHERE collectable ORDER BY unreferenced_since LIMIT 500:
+  BEGIN guard                                            -- instance transaction
+    pg_try_advisory_xact_lock(k)                         -- busy: keep
+    BEGIN                                                -- household transaction
+      SELECT … FOR UPDATE SKIP LOCKED                    -- skip rows a reference holds locked
+      SELECT … WHERE collectable                         -- again, under both locks; else keep
+      DELETE claims, charges (subtract account usage), blob row (subtract household usage)
+    COMMIT
+    object_store.delete(key)                             -- still under the advisory lock
+  END guard
+
+collectable = state <> 'pending' AND unreferenced_since < now() - gc_grace AND no reference
+              AND no unexpired claim AND no committing upload of this hash
 ```
+
+The advisory lock is held by a second transaction rather than the session, so a crash, an error or a dropped request releases it and no pooled connection keeps it. A commit starts an unreferenced blob's grace again, also when the content was already stored, so that it cannot be collected between the upload and the reference to it.
+
+A database backup older than `gc_grace` can refer to objects that are gone.
 
 A blob is therefore collected only when it has had no reference for `gc_grace` and has no unexpired claim. That matches the spec (review finding 6). Claims are never extended on an unreferenced blob: check (decision 10) grants or extends a claim only for a blob the account already references, and only an upload completion creates a claim on an unreferenced blob. A client therefore cannot keep a blob alive by calling check repeatedly.
 
