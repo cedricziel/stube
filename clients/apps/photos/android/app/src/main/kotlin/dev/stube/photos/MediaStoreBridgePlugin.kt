@@ -19,7 +19,8 @@ import java.util.concurrent.Executors
 
 /**
  * The backup's read of the Android photo library, one MediaStore volume at a
- * time (mobile-apps 12.1b, design D6). Dart merges the volumes and names each
+ * time (mobile-apps 12.1b, design D6). Each row says which folder it is in,
+ * for backing up selected albums (A36). Dart merges the volumes and names each
  * item `a1:<volume>:<version>:<id>`; this class only lists volumes with their
  * versions and reads a volume's photos and videos, newest first.
  *
@@ -211,6 +212,8 @@ class MediaStoreBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
             MediaStore.MediaColumns.DATE_ADDED,
             MediaStore.MediaColumns.DATE_MODIFIED,
             MediaStore.MediaColumns.DATE_TAKEN,
+            MediaStore.MediaColumns.BUCKET_ID,
+            MediaStore.MediaColumns.BUCKET_DISPLAY_NAME,
         )
         val order = "${MediaStore.MediaColumns.DATE_ADDED} DESC, ${MediaStore.MediaColumns._ID} DESC"
         val args = Bundle().apply {
@@ -247,6 +250,8 @@ class MediaStoreBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
             val added = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_ADDED)
             val modified = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
             val taken = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_TAKEN)
+            val bucket = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.BUCKET_ID)
+            val bucketName = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME)
             while (cursor.moveToNext()) {
                 rows.add(
                     mapOf(
@@ -256,6 +261,9 @@ class MediaStoreBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                         "added" to cursor.getLong(added),
                         "modified" to cursor.getLong(modified),
                         "taken" to if (cursor.isNull(taken)) null else cursor.getLong(taken),
+                        // The folder, which the backup offers as an album.
+                        "bucket" to cursor.getString(bucket),
+                        "bucketName" to cursor.getString(bucketName),
                     ),
                 )
             }

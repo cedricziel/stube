@@ -111,11 +111,13 @@ void main() {
     BackupPolicy policy = const BackupPolicy(),
     DateTime? since,
     AccountScope? onScope,
+    Set<String>? albums,
   }) => BackupRegistrationRequest(
     scope: onScope ?? scope,
     deviceName: name,
     policy: policy,
     since: since,
+    albums: albums,
   );
 
   Future<BackupRegistrationFailure> failureOf(
@@ -302,6 +304,50 @@ void main() {
     expect(setup.policy.includeVideos, isFalse);
     expect(setup.since!.isAtSameMomentAs(since), isTrue);
     expect(setup.state, BackupSetupState.complete);
+  });
+
+  group('the albums that were chosen', () {
+    File record() => File('${durable.path}/backup-setup.json');
+    Map<String, Object?> written() =>
+        jsonDecode(record().readAsStringSync()) as Map<String, Object?>;
+
+    test('a_record_with_a_selection_is_version_3_and_keeps_it', () async {
+      await registrar().register(request(albums: {'b', 'a'}));
+
+      expect(written()['version'], 3);
+      expect(written()['albums'], ['a', 'b']);
+      expect((await readBackupSetup(durable, scope))!.albums, {'a', 'b'});
+    });
+
+    test('a_record_without_one_stays_version_1', () async {
+      await registrar().register(request());
+
+      expect(written()['version'], 1);
+      expect(written(), isNot(contains('albums')));
+      expect((await readBackupSetup(durable, scope))!.albums, isNull);
+    });
+
+    final wrong = <String, void Function(Map<String, Object?>)>{
+      'no list in version 3': (m) => m.remove('albums'),
+      'an empty list': (m) => m['albums'] = <String>[],
+      'a blank id': (m) => m['albums'] = [' '],
+      'not a list': (m) => m['albums'] = 'a',
+      'not text': (m) => m['albums'] = [1],
+      'a list in version 1': (m) => m['version'] = 1,
+    };
+    wrong.forEach((what, change) {
+      test('a_selection_that_cannot_be_trusted_is_unreadable: $what', () async {
+        await registrar().register(request(albums: {'a'}));
+        final map = written();
+        change(map);
+        record().writeAsStringSync(jsonEncode(map));
+
+        await expectLater(
+          readBackupSetup(durable, scope),
+          throwsA(isA<BackupSetupUnreadable>()),
+        );
+      });
+    });
   });
 
   group('a setup that is already finished', () {

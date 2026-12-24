@@ -23,6 +23,7 @@ final class PendingContinueConfirmation {
         deviceName: setup.deviceName,
         policy: setup.policy,
         since: setup.since,
+        albums: setup.albums,
       ),
       household = setup.household;
 

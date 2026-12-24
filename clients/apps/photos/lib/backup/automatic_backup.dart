@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'account_scope.dart';
+import 'background_tasks.dart';
 import 'backup_policy.dart';
 import 'native_reconcile.dart';
 import 'native_uploads.dart';
@@ -66,6 +67,30 @@ final class AutomaticBackupSwitch {
   }
 }
 
+/// Makes the system's schedule match the person's choice (task 16.1): off cancels the refresh and
+/// backup requests; on asks for the next ones, with "only while charging" from the policy saved now.
+/// A choice that is on while the setup cannot be read asks for nothing, since a run has nothing to
+/// do without it. The system's requests are one-shot, so the headless run calls this at the start of
+/// every run to ask for the next one. True when the schedule is as the choice says; the system's
+/// channel failing is false, never an error (the next call, at the next start or run, tries again).
+Future<bool> keepScheduled({
+  required AutomaticBackupSwitch switchFile,
+  required Future<BackupPolicy?> Function() policy,
+  required BackgroundTasks tasks,
+}) async {
+  try {
+    final saved = await switchFile.isOn() ? await policy() : null;
+    if (saved == null) {
+      await tasks.cancel();
+    } else {
+      await tasks.schedule(requiresExternalPower: saved.onlyWhileCharging);
+    }
+    return true;
+  } on Object {
+    return false;
+  }
+}
+
 /// What applying a changed setting did to the system's background uploads.
 final class SettingApplied {
   /// An outcome.
@@ -94,6 +119,7 @@ final class AutomaticBackupControl {
     required this.accountKey,
     required this.policy,
     required this.wanted,
+    this.tasks,
   });
 
   /// Where the choice is kept.
@@ -111,6 +137,9 @@ final class AutomaticBackupControl {
   /// Whether the ledger still uploads the item (see [NativeReconcile.run]).
   final Future<bool> Function(String itemKey) wanted;
 
+  /// The system's schedule, or null where there is none; kept in step with the choice by [apply].
+  final BackgroundTasks? tasks;
+
   /// Turns automatic backup [on] or off and applies it.
   Future<SettingApplied> setAutomatic({required bool on}) async {
     await switchFile.write(on: on);
@@ -121,6 +150,20 @@ final class AutomaticBackupControl {
   /// the system's chunks, so a chunk handed over by a run that read the setting earlier is either in
   /// that list or is found by the handoff's own look after its submit (`NativeChunkHandoff`).
   Future<SettingApplied> apply() async {
+    final schedule = tasks;
+    if (schedule != null) {
+      await keepScheduled(
+        switchFile: switchFile,
+        policy: () async {
+          try {
+            return await policy();
+          } on Object {
+            return null;
+          }
+        },
+        tasks: schedule,
+      );
+    }
     final native = uploads;
     if (native == null) return const SettingApplied();
     final automatic = await switchFile.isOn();
