@@ -205,10 +205,18 @@ Future<void> main(List<String> args) async {
   final lock = await LockFile.acquire(file, timeout: Duration.zero);
   final transport = http.Client();
   try {
+    if (args.single == 'reset-login') {
+      final cache = File('${locks.path}/clients.json');
+      if (cache.existsSync()) cache.deleteSync();
+      stdout.writeln(
+        'Browser registrations reset. Run again with the server address.',
+      );
+      return;
+    }
     await _login(args.single, transport, locks);
   } catch (_) {
     stderr.writeln(
-      'Stopped. Check the HTTPS address, connection and Files access, then sign in again.',
+      'Stopped. Check the HTTPS address, connection and Files access, then sign in again. For a rebuilt server run with reset-login.',
     );
     exitCode = 1;
   } finally {
