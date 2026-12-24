@@ -220,14 +220,22 @@ On iOS the app SHALL transfer uploads through a background `URLSession` it owns,
 #### Scenario: Automatic backup is a visible choice at setup
 
 - **WHEN** the person sets up backup on an iPhone
-- **THEN** "Keep backing up automatically" is shown, preselected, with the Wi-Fi only policy named beside it, and the button that starts the first backup confirms it
+- **THEN** "Keep backing up automatically" is shown, preselected, with the Wi-Fi only policy named beside it (or "On the networks chosen above" when the person chose mobile data), and the button that sets the backup up confirms it
+- **AND** the person can turn it off before pressing that button, and then nothing is asked of the system
 - **AND** the words say "Your iPhone decides when; it can take hours" and promise nothing more
 
-#### Scenario: A backup that was set up before is asked once
+#### Scenario: Confirming a saved setup never decides the choice for the person
+
+- **WHEN** the person confirms a saved, pending setup after a restart
+- **THEN** a choice already saved, on or off, is left as it is and not asked again
+- **AND** when none was ever made, the confirmation shows "Keep backing up automatically" preselected, nothing starts by itself, and the button that follows saves what the switch says
+- **AND** where the choice is not offered, nothing is asked and nothing is saved
+
+#### Scenario: A backup that was set up before stays off until the person turns it on
 
 - **WHEN** the app opens with a backup that was set up before the choice existed
-- **THEN** it asks once whether to keep backing up automatically, and no background run starts until the person says yes
-- **AND** it can be turned off later on the Backup screen
+- **THEN** no background run is asked for, and nothing asks the person
+- **AND** "Keep backing up automatically" on the Backup screen turns it on, and off again
 
 #### Scenario: A stale token in a background upload
 
