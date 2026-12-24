@@ -109,7 +109,21 @@ test -z "$(ls -A offsite)"
 rmdir offsite
 mv disconnected offsite
 export STUBE_OPS__SECRETS_DIR="$work/keys/db"
+ln -s "$(command -v pg_restore)" real-restore
+mkdir check-client
+cat >check-client/pg_restore <<'CHECK'
+#!/bin/sh
+if [ "$1" = --no-owner ]; then
+    case "$PGUSER" in stube_drill_*) ;; *) exit 1 ;; esac
+    test "$PGUSER" = "$PGDATABASE" || exit 1
+fi
+exec ./real-restore "$@"
+CHECK
+chmod +x check-client/pg_restore
+original_path=$PATH
+export PATH="$PWD/check-client:$PATH"
 "$bin" backup verify "$set_path" --deep
+test "$(psql -Atc "SELECT count(*) FROM pg_roles WHERE rolname LIKE 'stube_drill_%'")" = 0
 cp "$set_path/manifest.json" good.json
 python3 - "$set_path/manifest.json" <<'PY'
 import json, sys
@@ -121,6 +135,8 @@ with open(path, 'w') as f:
 PY
 reject 3 "$bin" backup verify "$set_path" --deep
 test "$(psql -Atc "SELECT count(*) FROM pg_database WHERE datname LIKE 'stube_drill_%'")" = 0
+test "$(psql -Atc "SELECT count(*) FROM pg_roles WHERE rolname LIKE 'stube_drill_%'")" = 0
+export PATH=$original_path
 mv good.json "$set_path/manifest.json"
 export STUBE_SERVER__MASTER_KEY_FILE="$work/keys/master.key"
 restore() { "$bin" restore --from "$set_path" "$@"; }

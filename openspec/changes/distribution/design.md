@@ -679,11 +679,14 @@ offline verification. The portable workflow requires --with-blobs and
 a separately saved key. Database-only exports and opt-in key inclusion
 remain separate group 4 work. Only local filesystem blobs are supported.
 
-For the portable drill run pg_restore directly as the provisioned stube login
+For clean replacement run pg_restore directly as the provisioned stube login
 with no administrator credentials in the child. This is the same owner as
 D7's SET ROLE but cannot reset to a privileged session. Deep verification
 uses the administrator only to create, provision and remove a uniquely
-named scratch database and compare its restored inventory. Do not execute
+named scratch database and disposable login. Only that login executes the
+archive. After checking forced RLS, compare inventory as the restored owner
+inside a rolled-back transaction. Keep the application credential out of
+the verification subprocess. Do not execute
 archive statements as an administrator. Only restore trusted sets. Checksums
 detect damage, not malicious replacements of both dump and manifest.
 
