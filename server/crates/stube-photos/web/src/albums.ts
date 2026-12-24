@@ -14,6 +14,8 @@ export interface AlbumSummary {
   readonly cover: string | null;
   readonly role: string;
   readonly shared: boolean;
+  /** The owner's account id, `stube:core:account:<uuid>`; their name is in the household's member list. */
+  readonly owner?: string | null;
   readonly updated_at: string;
 }
 
@@ -41,13 +43,14 @@ const ALBUM_ROLES: ReadonlySet<string> = new Set(["owner", "admin", "member"]);
 export const canUseAlbums = (session: SessionInfo): boolean =>
   session.kind === "user" && ALBUM_ROLES.has(session.role);
 
-/** One page of the caller's own albums, after `cursor` when there is one. */
+/** One page of the caller's own albums, or of those shared with them, after `cursor` when there is one. */
 export async function listAlbums(
   api: ApiAccess,
   cursor: string | null,
   signal: AbortSignal,
+  filter: "owned" | "shared" = "owned",
 ): Promise<AlbumPage> {
-  const query = new URLSearchParams({ filter: "owned" });
+  const query = new URLSearchParams({ filter });
   if (cursor) query.set("cursor", cursor);
   const response = await api.fetch(`${BASE}?${query.toString()}`, { signal });
   if (!response.ok) return throwProblem(response, "The albums could not be loaded");
@@ -215,7 +218,12 @@ export interface AlbumDetail {
   /** `taken_desc`, `taken_asc` or `added_desc`. */
   readonly sort: string;
   readonly revision: number;
+  /** `owner`, or `viewer` of an album shared with the caller. */
   readonly role: string;
+  /** The owner's account id; the album of someone who left has none. */
+  readonly owner?: string | null;
+  /** For the owner of a shared album: how many of its photos others do not see. */
+  readonly not_shown_to_others?: number | null;
   readonly updated_at: string;
 }
 
@@ -665,3 +673,47 @@ export function addOutcome(error: unknown): Extract<PickerOutcome, { ok: false }
     return { ok: false, message: "That album is full" };
   return { ok: false, message: error.title };
 }
+
+/** The problem a failed read of the albums shows: a failure without a problem of its own is an internal one. */
+export function readProblem(error: unknown, title: string): ProblemError {
+  if (error instanceof ProblemError && error.type !== "about:blank") return error;
+  const failure = error instanceof ProblemError ? error : null;
+  return new ProblemError(
+    {
+      type: "urn:stube:problem:internal",
+      title: failure?.title ?? title,
+      status: failure?.status ?? 500,
+      detail: failure?.detail,
+    },
+    new Response(null, { status: failure?.status ?? 500 }),
+  );
+}
+
+/** What the screens call the lists the switch chooses between. */
+export const MY_ALBUMS = "My albums";
+export const SHARED_WITH_ME = "Shared with me";
+
+/** The line under a shared album's title, or its count alone while the owner's name is not known. */
+export const sharedCaption = (album: AlbumSummary, names: ReadonlyMap<string, string>): string => {
+  const name = album.owner ? names.get(album.owner) : undefined;
+  return name ? `Shared by ${name} · ${countLabel(album.count)}` : countLabel(album.count);
+};
+
+/** Why others may not see every photo of an album. */
+const NOT_SHOWN_WHY = "They only see photos you can edit and have not hidden.";
+
+/**
+ * What the share screen says of the photos others do not see, in the words of the Photos app.
+ * Nothing while the server sends no count: that is so before the first share, and the album read
+ * cannot tell it from a library too large to count.
+ */
+export function notShownLabel(count: number | null | undefined): string | null {
+  if (count === null || count === undefined) return null;
+  if (count < 1) return "Others see every photo in this album.";
+  if (count === 1) return `1 photo is not shown to others. ${NOT_SHOWN_WHY}`;
+  const n = new Intl.NumberFormat("en").format(count);
+  return `${n} photos are not shown to others. ${NOT_SHOWN_WHY}`;
+}
+
+/** The roles an album is shared as: looking only. */
+export const ALBUM_ROLES_SHARED: Readonly<Record<string, string>> = { viewer: "Can view" };

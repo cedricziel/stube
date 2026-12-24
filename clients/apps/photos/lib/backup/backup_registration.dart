@@ -239,7 +239,17 @@ final class BackupSetup {
     this.continueFolder,
     this.confirmedAccess,
     this.albums,
+    this.off = false,
+    this.resumeAutomatic = false,
   });
+
+  /// Whether automatic backup was on when backup was turned off, so that turning it on brings
+  /// it back. Only ever true while [off].
+  final bool resumeAutomatic;
+
+  /// Whether the person turned backup off (mobile-apps A36). The device, its folder and the
+  /// ledger stay; no run starts until it is turned on again.
+  final bool off;
 
   /// What the app could read when the person confirmed this Continue; `null` for a new device
   /// and for a record written before this was kept.
@@ -294,6 +304,8 @@ final class BackupSetup {
       policy.includeVideos == other.policy.includeVideos &&
       since == other.since &&
       _sameAlbums(albums, other.albums) &&
+      off == other.off &&
+      resumeAutomatic == other.resumeAutomatic &&
       confirmedAt == other.confirmedAt &&
       continueFolder?.id == other.continueFolder?.id &&
       continueFolder?.name == other.continueFolder?.name &&
@@ -328,6 +340,10 @@ const _setupVersion = 1;
 // choice cannot read it, so it never backs up everything instead.
 const _albumsSetupVersion = 3;
 const _continueSetupVersion = 2;
+
+// A record that is off has a version of its own, so a build that does not know it cannot read
+// it and backs nothing up.
+const _offSetupVersion = 4;
 const _continueMode = 'continue';
 
 /// The setup record of [scope] in [durable]: `null` when there is none. It is read, never
@@ -357,13 +373,15 @@ Future<BackupSetup?> readBackupSetup(
 }
 
 /// The backup policy saved in the setup record of [scope] in [durable], read now: `null` when
-/// there is no record or it cannot be read (nothing is then known about what the person chose).
+/// there is no record, it cannot be read (nothing is then known about what the person chose) or
+/// backup is turned off.
 Future<BackupPolicy?> savedBackupPolicy(
   Directory durable,
   AccountScope scope,
 ) async {
   try {
-    return (await readBackupSetup(durable, scope))?.policy;
+    final setup = await readBackupSetup(durable, scope);
+    return setup == null || setup.off ? null : setup.policy;
   } on BackupSetupUnreadable {
     return null;
   }
@@ -386,7 +404,8 @@ BackupSetup _parseSetup(Object? json, AccountScope scope) {
   final version = field<int>('version');
   if (version != _setupVersion &&
       version != _continueSetupVersion &&
-      version != _albumsSetupVersion) {
+      version != _albumsSetupVersion &&
+      version != _offSetupVersion) {
     throw const BackupSetupUnreadable();
   }
   if (text('server') != scope.server || text('account') != scope.account) {
@@ -414,7 +433,8 @@ BackupSetup _parseSetup(Object? json, AccountScope scope) {
     throw const BackupSetupUnreadable();
   }
   Set<String>? albums;
-  if (version == _albumsSetupVersion) {
+  final off = version == _offSetupVersion;
+  if (version == _albumsSetupVersion || (off && json.containsKey('albums'))) {
     final picked = field<List<Object?>>('albums');
     if (picked.isEmpty || picked.any((a) => a is! String || a.trim().isEmpty)) {
       throw const BackupSetupUnreadable();
@@ -428,7 +448,7 @@ BackupSetup _parseSetup(Object? json, AccountScope scope) {
   ExistingDeviceFolder? target;
   final isContinue =
       version == _continueSetupVersion ||
-      (version == _albumsSetupVersion && json.containsKey('mode'));
+      ((version == _albumsSetupVersion || off) && json.containsKey('mode'));
   if (isContinue) {
     final id = text('continueFolderId');
     if (text('mode') != _continueMode ||
@@ -453,6 +473,8 @@ BackupSetup _parseSetup(Object? json, AccountScope scope) {
     confirmed = BackupAccess(media: media, location: location);
   }
   return BackupSetup(
+    off: off,
+    resumeAutomatic: off && json['resumeAutomatic'] == true,
     albums: albums,
     confirmedAccess: confirmed,
     continueFolder: target,
@@ -1195,13 +1217,18 @@ Map<String, Object?> _setupRecord(
   required ExistingDeviceFolder? continueFolder,
   BackupAccess? confirmedAccess,
   Set<String>? albums,
+  bool off = false,
+  bool resumeAutomatic = false,
 }) => <String, Object?>{
-  'version': albums != null
+  'version': off
+      ? _offSetupVersion
+      : albums != null
       ? _albumsSetupVersion
       : continueFolder == null
       ? _setupVersion
       : _continueSetupVersion,
   if (albums != null) 'albums': albums.toList()..sort(),
+  if (off && resumeAutomatic) 'resumeAutomatic': true,
   if (continueFolder != null) ...{
     'mode': _continueMode,
     'continueFolderId': continueFolder.id,
@@ -1266,7 +1293,7 @@ Future<void> _replaceSetupFile(
   }
 }
 
-/// Replaces the choice of albums in the record of [scope] in [durable] (`null`: all photos) and
+/// Saves which [albums] are backed up (`null`: all photos) in the record that is there and
 /// returns the record as it is now. Everything else stays as it was. Throws
 /// [BackupSetupChanged] when there is no record and [BackupSetupUnreadable] when it cannot be
 /// read.
@@ -1279,8 +1306,74 @@ Future<BackupSetup> writeAlbumChoice(
   if (albums != null && albums.isEmpty) {
     throw ArgumentError('a choice of albums holds at least one');
   }
+  return _changeSetup(
+    durable,
+    scope,
+    (setup) => (
+      albums: albums,
+      policy: setup.policy,
+      off: setup.off,
+      resumeAutomatic: setup.resumeAutomatic,
+    ),
+    temporaryToken,
+  );
+}
+
+/// Saves the network and charger rules, as [writeAlbumChoice] saves the albums.
+Future<BackupSetup> writeBackupRules(
+  Directory durable,
+  AccountScope scope, {
+  required CellularUse cellular,
+  required bool onlyWhileCharging,
+}) => _changeSetup(
+  durable,
+  scope,
+  (setup) => (
+    albums: setup.albums,
+    policy: BackupPolicy(
+      cellular: cellular,
+      pauseOnBatterySaver: setup.policy.pauseOnBatterySaver,
+      onlyWhileCharging: onlyWhileCharging,
+      includeVideos: setup.policy.includeVideos,
+    ),
+    off: setup.off,
+    resumeAutomatic: setup.resumeAutomatic,
+  ),
+);
+
+/// Saves whether backup is turned [off], as [writeAlbumChoice] saves the albums.
+Future<BackupSetup> writeBackupOff(
+  Directory durable,
+  AccountScope scope, {
+  required bool off,
+  bool resumeAutomatic = false,
+}) => _changeSetup(
+  durable,
+  scope,
+  (setup) => (
+    albums: setup.albums,
+    policy: setup.policy,
+    off: off,
+    resumeAutomatic: off && resumeAutomatic,
+  ),
+);
+
+typedef _Choices = ({
+  Set<String>? albums,
+  BackupPolicy policy,
+  bool off,
+  bool resumeAutomatic,
+});
+
+Future<BackupSetup> _changeSetup(
+  Directory durable,
+  AccountScope scope,
+  _Choices Function(BackupSetup setup) change, [
+  String Function()? temporaryToken,
+]) async {
   final setup = await readBackupSetup(durable, scope);
   if (setup == null) throw const BackupSetupChanged();
+  final changed = change(setup);
   await _replaceSetupFile(
     '${durable.path}/$backupSetupFileName',
     _setupRecord(
@@ -1289,12 +1382,14 @@ Future<BackupSetup> writeAlbumChoice(
       id: setup.deviceId,
       name: setup.deviceName,
       household: setup.household,
-      policy: setup.policy,
+      policy: changed.policy,
       since: setup.since,
       confirmedAt: setup.confirmedAt,
       continueFolder: setup.continueFolder,
       confirmedAccess: setup.confirmedAccess,
-      albums: albums,
+      albums: changed.albums,
+      off: changed.off,
+      resumeAutomatic: changed.resumeAutomatic,
     ),
     (temporaryToken ?? _randomToken)(),
     () {},
@@ -1340,6 +1435,8 @@ Future<void> finishContinueSetup(
     continueFolder: folder,
     confirmedAccess: expected.confirmedAccess,
     albums: expected.albums,
+    off: expected.off,
+    resumeAutomatic: expected.resumeAutomatic,
   );
   await _replaceSetupFile(
     '${durable.path}/$backupSetupFileName',

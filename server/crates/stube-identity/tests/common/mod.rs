@@ -66,6 +66,7 @@ impl Fixture {
                 stube_db::core_migrations(),
                 stube_identity::migrations(),
                 stube_authz::migrations(),
+                stube_jobs::migrations(),
             ],
         )
         .await

@@ -10,6 +10,8 @@ use stube_db::{Db, DbError, InstanceTx};
 use stube_sdk::{AccountId, HouseholdId, Role};
 use time::OffsetDateTime;
 
+use crate::events;
+
 /// Longest username, in characters.
 const MAX_USERNAME: usize = 64;
 /// Longest display name, in characters.
@@ -182,6 +184,9 @@ pub enum AccountError {
     /// The change would leave the instance without an active instance admin.
     #[error("the instance would have no active instance admin left")]
     LastInstanceAdmin,
+    /// The event of the change could not be written, so the change did not commit.
+    #[error("the event of the change could not be written")]
+    Event(#[source] stube_sdk::events::EventError),
     /// The account changed since the version the caller read.
     #[error("the account changed meanwhile")]
     VersionMismatch,
@@ -570,6 +575,9 @@ impl Accounts {
         .bind(role_str(role))
         .execute(tx.conn())
         .await?;
+        if current != role {
+            events::publish(&mut tx, household, events::MEMBERSHIP_UPDATED, target, role).await?;
+        }
         tx.commit().await?;
         Ok(())
     }
@@ -606,6 +614,14 @@ impl Accounts {
             .bind(target)
             .execute(tx.conn())
             .await?;
+        events::publish(
+            &mut tx,
+            household,
+            events::MEMBERSHIP_REMOVED,
+            target,
+            current,
+        )
+        .await?;
         sqlx::query(
             "INSERT INTO core.join_blocks (household_id, account_id, reason) VALUES ($1, $2, $3) \
              ON CONFLICT (household_id, account_id) DO UPDATE SET reason = EXCLUDED.reason",
@@ -721,10 +737,21 @@ impl Accounts {
         .bind(crate::authn::session::ABSOLUTE_TIMEOUT)
         .execute(tx.conn())
         .await?;
+        let memberships = memberships_of(&mut tx, account).await?;
         sqlx::query("DELETE FROM core.accounts WHERE id = $1")
             .bind(account)
             .execute(tx.conn())
             .await?;
+        for (household, role) in memberships {
+            events::publish(
+                &mut tx,
+                household,
+                events::MEMBERSHIP_REMOVED,
+                account,
+                role,
+            )
+            .await?;
+        }
         tx.commit().await?;
         Ok(())
     }
@@ -744,6 +771,21 @@ impl Accounts {
         tx.commit().await?;
         Ok(role)
     }
+}
+
+/// Every household `account` belongs to, with its role there.
+pub(crate) async fn memberships_of(
+    tx: &mut InstanceTx,
+    account: AccountId,
+) -> Result<Vec<(HouseholdId, Role)>, AccountError> {
+    let rows: Vec<(HouseholdId, String)> =
+        sqlx::query_as("SELECT household_id, role FROM core.memberships WHERE account_id = $1")
+            .bind(account)
+            .fetch_all(tx.conn())
+            .await?;
+    rows.into_iter()
+        .map(|(household, role)| Ok((household, parse_role(&role)?)))
+        .collect()
 }
 
 pub(crate) fn parse_role(role: &str) -> Result<Role, AccountError> {
