@@ -1100,11 +1100,13 @@ async fn retention_charges_only_the_authorized_owner() {
     let target = file();
     let blobs = fx.blobs("files");
     let mut tx = common::tx(fx.db(), fx.household).await;
-    fx.views.grant(&source);
+
     fx.views.set_owner(account);
+    let missing = file();
+    fx.views.grant(&missing);
     assert!(matches!(
         blobs
-            .retain(&mut tx, &writer, &hash, &source, &target, account)
+            .retain(&mut tx, &writer, &hash, &missing, &target, account)
             .await,
         Err(BlobError::NotFound)
     ));
@@ -1117,6 +1119,21 @@ async fn retention_charges_only_the_authorized_owner() {
     let wrong = writer.account_id().unwrap();
     assert!(matches!(
         blobs
+            .retain(&mut tx, &writer, &hash, &source, &target, account)
+            .await,
+        Err(BlobError::NotFound)
+    ));
+    fx.views.grant(&source);
+    fx.views.hide_from_owner(true);
+    assert!(matches!(
+        blobs
+            .retain(&mut tx, &writer, &hash, &source, &target, account)
+            .await,
+        Err(BlobError::NotFound)
+    ));
+    fx.views.hide_from_owner(false);
+    assert!(matches!(
+        blobs
             .retain(&mut tx, &writer, &hash, &source, &target, wrong)
             .await,
         Err(BlobError::NotFound)
@@ -1126,6 +1143,12 @@ async fn retention_charges_only_the_authorized_owner() {
         .await
         .unwrap();
     assert_eq!(meta.size, 6);
+    assert!(matches!(
+        blobs
+            .retain(&mut tx, &writer, &hash, &source, &target, account)
+            .await,
+        Err(BlobError::NotFound)
+    ));
     tx.commit().await.unwrap();
     assert_eq!(fx.used(&owner).await, 6);
     assert!(

@@ -49,6 +49,7 @@ pub async fn tx(db: &Db, household: HouseholdId) -> HouseholdTx {
 #[derive(Debug, Default)]
 pub struct Views {
     owner: std::sync::Mutex<Option<stube_sdk::AccountId>>,
+    owner_blind: std::sync::atomic::AtomicBool,
     viewable: std::sync::Mutex<std::collections::HashSet<uuid::Uuid>>,
     checks: std::sync::atomic::AtomicUsize,
 }
@@ -63,6 +64,12 @@ impl Views {
     /// The one beneficiary allowed to retain a viewable source.
     pub fn set_owner(&self, account: stube_sdk::AccountId) {
         *self.owner.lock().unwrap() = Some(account);
+    }
+
+    /// Withholds beneficiary visibility independently of the caller's grant.
+    pub fn hide_from_owner(&self, hidden: bool) {
+        self.owner_blind
+            .store(hidden, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Lets everyone view `object`.
@@ -107,7 +114,10 @@ impl Authz for Views {
                 .iter()
                 .map(|object| match permission {
                     "own" => own,
-                    "view" => self.viewable.lock().unwrap().contains(&object.id),
+                    "view" => {
+                        !self.owner_blind.load(std::sync::atomic::Ordering::Relaxed)
+                            && self.viewable.lock().unwrap().contains(&object.id)
+                    }
                     _ => false,
                 })
                 .collect())
