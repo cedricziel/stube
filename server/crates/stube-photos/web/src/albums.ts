@@ -699,17 +699,21 @@ export const sharedCaption = (album: AlbumSummary, names: ReadonlyMap<string, st
   return name ? `Shared by ${name} · ${countLabel(album.count)}` : countLabel(album.count);
 };
 
-/** What the share screen says of the photos others do not see; nothing when they see all of them. */
-export function notShownLabel(count: number | null | undefined): string | null {
-  if (!count || count < 1) return null;
-  const n = new Intl.NumberFormat("en").format(count);
-  return count === 1
-    ? "1 photo in this album is not shown to others."
-    : `${n} photos in this album are not shown to others.`;
-}
+/** Why others may not see every photo of an album. */
+const NOT_SHOWN_WHY = "They only see photos you can edit and have not hidden.";
 
-/** Why a photo is not shown to others. */
-export const NOT_SHOWN_WHY = "Others see a photo only while you may edit its file.";
+/**
+ * What the share screen says of the photos others do not see, in the words of the Photos app. The
+ * server counts them only once the album is shared; until then the screen says it may be some.
+ */
+export function notShownLabel(count: number | null | undefined): string {
+  if (count === null || count === undefined)
+    return "Others only see photos you can edit and have not hidden, so they may not see all of them.";
+  if (count < 1) return "Others see every photo in this album.";
+  if (count === 1) return `1 photo is not shown to others. ${NOT_SHOWN_WHY}`;
+  const n = new Intl.NumberFormat("en").format(count);
+  return `${n} photos are not shown to others. ${NOT_SHOWN_WHY}`;
+}
 
 /** The roles an album is shared as: looking only. */
 export const ALBUM_ROLES_SHARED: Readonly<Record<string, string>> = { viewer: "Can view" };

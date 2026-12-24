@@ -33,6 +33,7 @@
     roles = ROLES,
     links: withLinks = true,
     everyone = false,
+    onchange,
   }: {
     ctx: ModuleContext;
     object: string;
@@ -42,8 +43,13 @@
     roles?: Readonly<Record<string, string>>;
     /** Whether the object can have view links; an album cannot. */
     links?: boolean;
-    /** Offers "Everyone in the household", and says that people who join later see it too. */
+    /**
+     * Shares with household members, as an album is: offers "Everyone in the household" after the
+     * people, leaves guests out, and says that people who join later see it too.
+     */
     everyone?: boolean;
+    /** Called after a share or an access was added or removed and the list was read again. */
+    onchange?: () => void;
   } = $props();
 
   const EXPIRY_OPTIONS = [
@@ -73,12 +79,14 @@
   let days = $state("7");
   /** Members other than the caller, to share with. */
   let members = $state.raw<readonly Member[] | "failed">([]);
-  /** Members who don't have a share of their own yet. */
+  /** Members who don't have a share of their own yet; an album is never offered to a guest. */
   const candidates = $derived.by(() => {
     if (members === "failed" || typeof access !== "object" || !access)
       return [];
     const have = new Set(access.shares.map((s) => s.subject));
-    return members.filter((m) => !have.has(m.id));
+    return members.filter(
+      (m) => !have.has(m.id) && !(everyone && m.role === "guest"),
+    );
   });
   let picked = $state<string | undefined>();
   /** The household as a subject: it is shared with as one audience, and the core says which of its members. */
@@ -87,15 +95,16 @@
     typeof access === "object" &&
       access?.shares.some((s) => s.subject === householdId) === true,
   );
-  /** Who can be picked: the household as a whole, when offered and not shared with yet, then each member. */
+  /** Who can be picked: each member, then the household as a whole when offered and not shared with yet. */
   const choices = $derived([
+    ...candidates.map((m) => ({ value: m.id, label: m.display_name })),
     ...(everyone && !hasHousehold
       ? [{ value: householdId, label: EVERYONE }]
       : []),
-    ...candidates.map((m) => ({ value: m.id, label: m.display_name })),
   ]);
+  /** The household is only ever picked on purpose: one click must not share with everyone. */
   const person = $derived(
-    choices.some((c) => c.value === picked) ? picked : choices[0]?.value,
+    choices.some((c) => c.value === picked) ? picked : candidates[0]?.id,
   );
   let role = $state(untrack(() => Object.keys(roles)[0] ?? "viewer"));
   let sharing = $state(false);
@@ -224,6 +233,7 @@
       );
       // Busy until the list knows: meanwhile the person still looks shareable.
       await reload("shares");
+      onchange?.();
     } catch (error) {
       failed(error, "The item could not be shared");
     } finally {
@@ -247,6 +257,7 @@
       removing = new Set([...removing].filter((r) => r !== id));
     }
     await reload(kind);
+    if (kind === "shares") onchange?.();
   }
 
   /** Shares without link subjects: links are listed on their own. */
@@ -291,6 +302,9 @@
           Only people who can share this item see who has access.
         </p>
       {:else}
+        {#if everyone && access.shares.length === 0}
+          <p class="note">Only you</p>
+        {/if}
         {#if access.shares.length > 0}
           <ul>
             {#each access.shares as share (share.id)}
@@ -344,7 +358,7 @@
         {:else if choices.length > 0}
           <div class="create">
             <Select
-              label="Person"
+              label={everyone ? "Share with" : "Person"}
               options={choices}
               value={person}
               onchange={(id: string) => {
@@ -374,7 +388,8 @@
         {/if}
         {#if everyone}
           <p class="note">
-            “{EVERYONE}” includes people who join the household later.
+            “{EVERYONE}” also includes people who join later. Guests cannot see
+            it.
           </p>
         {/if}
         {#if withLinks}

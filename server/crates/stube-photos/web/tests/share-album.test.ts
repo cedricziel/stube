@@ -45,10 +45,9 @@ describe("The share screen of an album", () => {
     const dialog = await share();
 
     expect(
-      await within(dialog).findByText("3 photos in this album are not shown to others."),
-    ).not.toBeNull();
-    expect(
-      within(dialog).getByText("Others see a photo only while you may edit its file."),
+      await within(dialog).findByText(
+        "3 photos are not shown to others. They only see photos you can edit and have not hidden.",
+      ),
     ).not.toBeNull();
   });
 
@@ -58,17 +57,31 @@ describe("The share screen of an album", () => {
     const dialog = await share();
 
     expect(
-      await within(dialog).findByText("1 photo in this album is not shown to others."),
+      await within(dialog).findByText(
+        "1 photo is not shown to others. They only see photos you can edit and have not hidden.",
+      ),
     ).not.toBeNull();
   });
 
-  it("when_others_see_every_photo_nothing_is_counted", async () => {
+  it("when_others_see_every_photo_it_says_so", async () => {
     server({ not_shown_to_others: 0 });
 
     const dialog = await share();
-    await within(dialog).findByRole("button", { name: "Share" });
 
+    expect(await within(dialog).findByText("Others see every photo in this album.")).not.toBeNull();
     expect(within(dialog).queryByText(/not shown to others/)).toBeNull();
+  });
+
+  it("before_the_first_share_it_says_others_may_not_see_all_of_them", async () => {
+    server({});
+
+    const dialog = await share();
+
+    expect(
+      await within(dialog).findByText(
+        "Others only see photos you can edit and have not hidden, so they may not see all of them.",
+      ),
+    ).not.toBeNull();
   });
 
   it("it_offers_everyone_in_the_household_with_the_note_on_later_members_and_no_links", async () => {
@@ -78,10 +91,40 @@ describe("The share screen of an album", () => {
 
     expect(
       await within(dialog).findByText(
-        "“Everyone in the household” includes people who join the household later.",
+        "“Everyone in the household” also includes people who join later. Guests cannot see it.",
       ),
     ).not.toBeNull();
     expect(within(dialog).queryByRole("button", { name: "Create link" })).toBeNull();
+  });
+
+  it("the_count_is_read_again_after_a_share", async () => {
+    const SAM = "stube:core:account:0190aa00-0000-7000-8000-0000000000a1";
+    let shared = false;
+    open(albumPath(A), {
+      detail: () => json(detailOf(1, shared ? { not_shown_to_others: 2 } : {})),
+      other: (url, init) => {
+        if (url.pathname === "/api/v1/authz/check") return json({ allowed: true });
+        if (url.pathname === "/api/v1/shares" && init?.method === "POST") {
+          shared = true;
+          return json({}, { status: 201 });
+        }
+        if (url.pathname === "/api/v1/shares")
+          return json({ items: [], next_cursor: null });
+        if (url.pathname === "/api/v1/household/members")
+          return json({ items: [{ id: SAM, display_name: "Sam", role: "member" }], next_cursor: null });
+        return undefined;
+      },
+    });
+
+    const dialog = await share();
+    await within(dialog).findByText(/so they may not see all of them/);
+    await fireEvent.click(await within(dialog).findByRole("button", { name: "Share" }));
+
+    expect(
+      await within(dialog).findByText(
+        "2 photos are not shown to others. They only see photos you can edit and have not hidden.",
+      ),
+    ).not.toBeNull();
   });
 
   it("a_viewer_is_not_offered_to_share", async () => {

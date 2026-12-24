@@ -236,6 +236,9 @@
           onopen={() => {
             void reread();
           }}
+          onchange={() => {
+            void reread();
+          }}
         />
       {/if}
     {:else if status === "ready" && album}
