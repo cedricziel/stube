@@ -916,6 +916,21 @@ The app SHALL let the person save the original of a photo open in the Library vi
 - **WHEN** the person chooses "Save to device" and agrees
 - **THEN** the original file, metadata included, is added to the device's photo library, nothing is sent to anyone, no link is created, and the app says it was saved
 
+#### Scenario: Save a photo with its motion
+
+- **WHEN** the photo has a motion clip (a Live Photo) and the person agrees to save it
+- **THEN** the question says the motion is taken along, and the clip is fetched before anything is stored: on an iPhone the photo and the clip are added as one Live Photo, on another device as the photo and, beside it, the clip as a video
+
+#### Scenario: Clip not available
+
+- **WHEN** the server does not hand out the clip (not found or not allowed, such as for a viewer of a shared album without access to the clip, or when the pair just went)
+- **THEN** the photo is saved alone and the app says it was saved without its motion; a clip that fails for any passing reason (network, server error, cancel) saves nothing and the app says to try again
+
+#### Scenario: Device keeps no Live Photo
+
+- **WHEN** the device has no Live Photos, or says it cannot keep this photo and its clip as one (the pair is unsupported)
+- **THEN** the photo is added and the clip is added as a video next to it, the app says that the motion is a video, and a clip the device then cannot store is reported as a photo saved without its motion, never as a full save; any other refusal of the pair (permission, no space) saves nothing, as under "Device refuses", and is not retried as two files
+
 #### Scenario: Saving again
 
 - **WHEN** the person already saved this photo with this account in this run of the app and chooses it again

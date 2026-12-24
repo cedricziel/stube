@@ -1,11 +1,14 @@
 // Which phone albums go to Stube after a backup (mobile-apps A36, 44.6), as the saved choices say.
 // No platform and no server.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photos/backup/backup_ledger.dart';
+import 'package:photos/backup/backup_run.dart';
+import 'package:photos/backup/foreground_backup.dart' show backupLockFile;
 import 'package:photos/backup/library_source.dart';
 import 'package:photos/backup/phone_albums.dart';
 import 'package:photos/backup/phone_albums_run.dart';
@@ -19,10 +22,18 @@ final class _Library implements LibraryAlbumSource {
     'empty': {},
   };
 
+  /// The groups the phone puts together by itself.
+  var automatic = <String>{};
+
   @override
   Future<List<LibraryAlbum>> albums() async => [
     for (final MapEntry(:key, :value) in contents.entries)
-      LibraryAlbum(id: key, name: key, count: value.length),
+      LibraryAlbum(
+        id: key,
+        name: key,
+        count: value.length,
+        automatic: automatic.contains(key),
+      ),
   ];
 
   @override
@@ -37,6 +48,9 @@ final class _Library implements LibraryAlbumSource {
 final class _Stube implements PhoneAlbumRemote {
   final albums = <String, Set<String>>{};
   var requests = 0;
+
+  /// How many lookups answer that the server has not processed anything.
+  var unprocessed = 0;
 
   @override
   Future<Set<String>> ownedTitles() async {
@@ -54,6 +68,10 @@ final class _Stube implements PhoneAlbumRemote {
   @override
   Future<Map<String, String>> lookup(List<String> blake3) async {
     requests++;
+    if (unprocessed > 0) {
+      unprocessed--;
+      return {};
+    }
     return {for (final hash in blake3) hash: 'asset-$hash'};
   }
 
@@ -137,6 +155,19 @@ void main() {
     expect(stube.albums.keys, ['camera', 'trips']);
   });
 
+  test('an automatic group never becomes an album', () async {
+    library.automatic = {'trips'};
+    chosen(null);
+    await choose(on: true);
+    await appear();
+    expect(stube.albums.keys, ['camera']);
+
+    // Not when it is picked either.
+    chosen(['trips']);
+    await appear();
+    expect(stube.albums.keys, ['camera']);
+  });
+
   test('turning_it_off_deletes_nothing', () async {
     chosen(['camera']);
     await appear();
@@ -161,5 +192,91 @@ void main() {
     await appear();
 
     expect(stube.requests, 0);
+  });
+
+  group('looking again for what the server had not processed', () {
+    final waits = <Duration>[];
+    setUp(() {
+      waits.clear();
+      chosen(['camera']);
+    });
+
+    Future<void> look({
+      Map<String, String> missing = const {'l1': 'h1'},
+      Completer<void>? stop,
+      Future<void> Function(Duration)? sleep,
+    }) => lookAgainForPhoneAlbums(
+      durable: dir,
+      scope: _scope,
+      source: library,
+      missing: missing,
+      chosen: const {'camera'},
+      deviceName: 'Pixel',
+      remote: stube,
+      stop: (stop ?? Completer<void>()).future,
+      stopped: () => false,
+      sleep: sleep ?? (wait) async => waits.add(wait),
+    );
+
+    test('found at the second look', () async {
+      stube.unprocessed = 1;
+
+      await look();
+
+      expect(waits.map((w) => w.inSeconds), [5, 10]);
+      expect(stube.albums, {
+        'camera': {'asset-h1'},
+      });
+    });
+
+    test('never found: it ends and the next run adds it', () async {
+      stube.unprocessed = 3;
+
+      await look();
+
+      expect(waits.map((w) => w.inSeconds), [5, 10, 20]);
+      expect(stube.albums, isEmpty);
+
+      await appear();
+      expect(stube.albums['camera'], {'asset-h1'});
+    });
+
+    test('nothing missing: no wait and no request', () async {
+      await look(missing: const {});
+
+      expect(waits, isEmpty);
+      expect(stube.requests, 0);
+    });
+
+    test('stopped while waiting: no request after it', () async {
+      final stop = Completer<void>();
+
+      await look(
+        stop: stop,
+        sleep: (_) {
+          stop.complete();
+          return Completer<void>().future;
+        },
+      );
+
+      expect(stube.requests, 0);
+    });
+
+    test('a changed album choice ends it', () async {
+      chosen(['trips']);
+
+      await look();
+
+      expect((waits.length, stube.requests), (1, 0));
+    });
+
+    test('another run holds the lock: it is left to that run', () async {
+      final run = (await BackupRun.tryStart(backupLockFile(dir)))!;
+      addTearDown(run.finish);
+
+      await look();
+
+      expect(stube.requests, 0);
+    });
   });
 }
