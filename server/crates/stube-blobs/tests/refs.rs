@@ -1151,11 +1151,10 @@ async fn retention_charges_only_the_authorized_owner() {
     ));
     tx.commit().await.unwrap();
     assert_eq!(fx.used(&owner).await, 6);
-    assert!(
-        fx.store
-            .check(&TxScope::from_principal(&writer).unwrap(), wrong, &[hash])
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    let held = fx
+        .store
+        .check(&TxScope::from_principal(&writer).unwrap(), wrong, &[hash])
+        .await
+        .unwrap();
+    assert_eq!(held, Vec::new());
 }
