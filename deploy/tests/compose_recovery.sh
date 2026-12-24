@@ -34,11 +34,15 @@ docker compose exec -T stube cat /data/setup-token > data/setup-token
 docker compose exec -T stube cat /keys/master.key > offline.key
 python3 "$drill" 127.0.0.1:18089 create --compose
 copies up -d --no-deps backup
-for _ in {1..90}; do
-    if copies logs --no-log-prefix backup | grep -q 'verified scheduled backup'; then break; fi
-    sleep 2
-done
-copies logs --no-log-prefix backup | grep 'verified scheduled backup'
+wait_for_copy() {
+    for _ in {1..90}; do
+        if copies logs --no-log-prefix backup | grep 'verified scheduled backup'; then return 0; fi
+        sleep 2
+    done
+    copies logs --no-log-prefix backup >&2
+    return 1
+}
+wait_for_copy
 set_name=$(sudo -n ls -1 "$STUBE_BACKUP_PATH/scheduled")
 copies exec -T backup stube backup verify "/backups/scheduled/$set_name"
 sudo -n mv "$STUBE_BACKUP_PATH/.stube-backup" "$STUBE_BACKUP_PATH/disconnected"
@@ -54,7 +58,7 @@ sudo -n mv "$STUBE_BACKUP_PATH/disconnected" "$STUBE_BACKUP_PATH/.stube-backup"
 sudo -n mv "$STUBE_BACKUP_PATH/scheduled" "$STUBE_BACKUP_PATH/first-copy"
 copies up -d --wait --wait-timeout 120 --no-deps --force-recreate backup
 copies exec -T backup stube backup healthcheck
-copies exec -T backup stube backup schedule --once
+wait_for_copy
 next_name=$(sudo -n ls -1 "$STUBE_BACKUP_PATH/scheduled")
 test -n "$next_name" && test "$next_name" != "$set_name" || exit 1
 set_name=$next_name
