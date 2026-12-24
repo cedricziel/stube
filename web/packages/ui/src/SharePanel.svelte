@@ -85,8 +85,7 @@
   const householdId = untrack(() => ctx.session.householdId);
   const hasHousehold = $derived(
     typeof access === "object" &&
-      access !== null &&
-      access.shares.some((s) => s.subject === householdId),
+      access?.shares.some((s) => s.subject === householdId) === true,
   );
   /** Who can be picked: the household as a whole, when offered and not shared with yet, then each member. */
   const choices = $derived([
