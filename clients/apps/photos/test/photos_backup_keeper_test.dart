@@ -158,6 +158,31 @@ void main() {
     await finish(tester, read);
   });
 
+  testWidgets('an iPhone says a backup ends when it is left until the system '
+      'has agreed to hold it', (tester) async {
+    platform(TargetPlatform.iOS);
+    final idle = w.makeBackup(keeper: keeper);
+    expect(idle.endsWhenLeft.value, isTrue);
+
+    final (backup, read) = await running(tester);
+
+    expect(backup.keptAlive, isTrue);
+    expect(backup.endsWhenLeft.value, isFalse);
+    await finish(tester, read);
+  });
+
+  testWidgets('an iPhone whose system will not hold it keeps saying so', (
+    tester,
+  ) async {
+    platform(TargetPlatform.iOS);
+    keeper.answer = false;
+    final (backup, read) = await running(tester);
+
+    expect(backup.keptAlive, isFalse);
+    expect(backup.endsWhenLeft.value, isTrue);
+    await finish(tester, read);
+  });
+
   testWidgets('a hold refused only after the app was left ends the run', (
     tester,
   ) async {
@@ -196,7 +221,9 @@ void main() {
     await finish(tester, read);
   });
 
-  testWidgets('the app\'s channel is asked on Android only', (tester) async {
+  testWidgets('the app\'s channel is asked on Android and on an iPhone only', (
+    tester,
+  ) async {
     final calls = <String>[];
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('dev.stube.photos/run'),
@@ -206,7 +233,7 @@ void main() {
       },
     );
 
-    platform(TargetPlatform.iOS);
+    platform(TargetPlatform.macOS);
     expect(await MethodChannelRunKeeper().hold(), isFalse);
     expect(calls, isEmpty);
 
@@ -215,6 +242,14 @@ void main() {
     expect(await android.hold(), isTrue);
     await android.show(done: 1, total: 2);
     await android.release();
+    expect(calls, ['hold', 'show', 'release']);
+
+    calls.clear();
+    platform(TargetPlatform.iOS);
+    final iPhone = MethodChannelRunKeeper();
+    expect(await iPhone.hold(), isTrue);
+    await iPhone.show(done: 1, total: null);
+    await iPhone.release();
     expect(calls, ['hold', 'show', 'release']);
   });
 }

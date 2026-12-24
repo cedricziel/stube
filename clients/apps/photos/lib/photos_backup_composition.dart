@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, ValueListenable, ValueNotifier, defaultTargetPlatform;
 import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
 import 'package:stube_core/stube_core.dart';
@@ -230,7 +231,11 @@ base class PhotosBackup {
 
   /// Whether the phone refused the last hold or took it back, so that leaving the app ends a run.
   ValueListenable<bool> get endsWhenLeft => _endsWhenLeft;
-  final _endsWhenLeft = ValueNotifier<bool>(false);
+  // An iPhone keeps a run going only once the system has agreed to (iOS 26 and later); until
+  // then, and on an older iPhone, leaving the app ends it.
+  final _endsWhenLeft = ValueNotifier<bool>(
+    defaultTargetPlatform == TargetPlatform.iOS,
+  );
 
   // A run is held, and a start from its first wait on. Between that wait and the run nothing is
   // let go: a phone gives no new hold to an app that was left.

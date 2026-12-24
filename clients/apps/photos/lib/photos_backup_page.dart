@@ -540,24 +540,35 @@ class _Unresolved extends StatelessWidget {
   }
 }
 
-/// What leaving the app does to a backup on this phone. With [endsWhenLeft] an Android phone has
-/// refused to keep one going.
-String _leavingNote(TargetPlatform platform, {required bool endsWhenLeft}) =>
-    switch (platform) {
-      TargetPlatform.android when endsWhenLeft =>
-        'This phone does not let a backup go on without Photos. Keep Photos '
-            'open until it is done. If it stops, “Back up now” carries on, and '
-            'nothing already sent is sent again.',
-      TargetPlatform.android =>
-        'A backup you start goes on when you leave Photos, and shows a '
-            'notification if you allow it. Closing Photos from the recent apps '
-            'ends it; “Back up now” carries on, and nothing already sent is '
-            'sent again.',
-      _ =>
-        'A backup you start stops when you leave Photos or the screen locks. '
-            'Open Backup and press “Back up now” to carry on. Nothing already '
-            'sent is sent again.',
-    };
+/// What leaving the app does to a backup on this phone. [endsWhenLeft] says the phone has not
+/// agreed to keep one going: an Android phone that refused, or an iPhone until the system said yes.
+String _leavingNote(
+  TargetPlatform platform, {
+  required bool endsWhenLeft,
+}) => switch (platform) {
+  TargetPlatform.android when endsWhenLeft =>
+    'This phone does not let a backup go on without Photos. Keep Photos '
+        'open until it is done. If it stops, “Back up now” carries on, and '
+        'nothing already sent is sent again.',
+  TargetPlatform.android =>
+    'A backup you start goes on when you leave Photos, and shows a '
+        'notification if you allow it. Closing Photos from the recent apps '
+        'ends it; “Back up now” carries on, and nothing already sent is '
+        'sent again.',
+  TargetPlatform.iOS =>
+    endsWhenLeft
+        ? _stopsWhenLeft
+        : 'A backup you start goes on when you leave Photos, and the phone '
+              'shows how far it is. Closing Photos from the app switcher ends '
+              'it; “Back up now” carries on, and nothing already sent is sent '
+              'again.',
+  _ => _stopsWhenLeft,
+};
+
+const _stopsWhenLeft =
+    'A backup you start stops when you leave Photos or the screen locks. '
+    'Open Backup and press “Back up now” to carry on. Nothing already '
+    'sent is sent again.';
 
 /// Something the person should read about their last press, in words.
 final class _Notice {

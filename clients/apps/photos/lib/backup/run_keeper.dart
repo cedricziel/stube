@@ -16,15 +16,19 @@ abstract interface class RunKeeper {
   set onLost(VoidCallback? callback);
 }
 
-/// The foreground service behind `MainActivity`, on Android. Elsewhere, and on a phone that
-/// refuses, nothing holds the run; nothing is thrown.
+/// The foreground service behind `MainActivity` on Android, and on an iPhone the system's
+/// continued processing task (iOS 26 and later). Elsewhere, and on a phone that refuses, nothing
+/// holds the run; nothing is thrown.
 final class MethodChannelRunKeeper implements RunKeeper {
   /// The app's channel.
   MethodChannelRunKeeper();
 
   static const _channel = MethodChannel('dev.stube.photos/run');
 
-  bool get _android => defaultTargetPlatform == TargetPlatform.android;
+  bool get _supported => switch (defaultTargetPlatform) {
+    TargetPlatform.android || TargetPlatform.iOS => true,
+    _ => false,
+  };
 
   VoidCallback? _lost;
 
@@ -42,7 +46,7 @@ final class MethodChannelRunKeeper implements RunKeeper {
   set onLost(VoidCallback? callback) => _lost = callback;
 
   Future<T?> _call<T>(String method, [Object? arguments]) async {
-    if (!_android) return null;
+    if (!_supported) return null;
     try {
       // Listened from the first call on: there is an app, and so a channel, only then.
       _channel.setMethodCallHandler((call) async {

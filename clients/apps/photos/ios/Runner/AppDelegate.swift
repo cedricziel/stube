@@ -22,6 +22,7 @@ import UIKit
     }
     center.onIdle = { [weak self] in self?.backgroundEngine.stop() }
     center.registerHandlers()
+    ContinuedRun.shared.registerHandler()
     #if DEBUG
       BackgroundTaskDebug.startIfRequested(center)
     #endif
@@ -56,6 +57,8 @@ import UIKit
     PhotoSaveChannel.register(messenger: messenger)
     // The window schedules and cancels; the tasks themselves run on the headless engine.
     BackgroundTasksChannel.register(messenger: messenger, serves: false)
+    // The person's own run, kept going by the system when they leave the app (iOS 26 and later).
+    ContinuedRunChannel.register(messenger: messenger)
     AuthenticationMethodHandler.shared.register(
       messenger: engineBridge.applicationRegistrar.messenger()
     )
