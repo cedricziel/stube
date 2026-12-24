@@ -124,7 +124,7 @@ impl BlobStore {
     }
 
     /// Counts the blobs nothing has referred to for `blobs.gc_grace` and, with
-    /// `blobs.gc_delete`, removes up to [`PER_RUN`] of them until `stop` says so, or until
+    /// `blobs.gc_delete`, removes up to `PER_RUN` of them until `stop` says so, or until
     /// an object cannot be deleted.
     ///
     /// # Errors
