@@ -204,7 +204,7 @@ mod tests {
     #[test]
     fn retention_preserves_last_good_set_and_unrelated_paths() -> Result<()> {
         let dir = tempfile::tempdir()?;
-        for day in 1..=3 {
+        for day in 1..=4 {
             let path = dir.path().join(day.to_string());
             fs::create_dir(&path)?;
             let manifest = serde_json::json!({"format":1,"kind":"scheduled","status":"complete",
@@ -212,11 +212,11 @@ mod tests {
                 "created_at":format!("2026-01-0{day}T00:00:00Z"),
                 "database":{"file":"database.dump","bytes":1,"sha256":"a".repeat(64)},
                 "key":{"versions":[{"version":1,"fingerprint":"v1:1234567890abcdef"}]},
-                "blobs":{"mode":"included","count":0,"bytes":0,"objects":[],"metadata":{"v1/README.txt":"b".repeat(64)}},
+                "blobs":{"mode":"included","count":0,"bytes":u64::from(day == 4),"objects":[],"metadata":{"v1/README.txt":"b".repeat(64)}},
                 "rows":{"core.blobs":0}});
             fs::write(path.join("manifest.json"), manifest.to_string())?;
             fs::write(path.join("database.dump"), b"x")?;
-            if day < 3 {
+            if day != 3 {
                 fs::create_dir_all(path.join("blobs/v1"))?;
                 fs::write(path.join("blobs/v1/README.txt"), b"x")?;
             }
@@ -227,6 +227,7 @@ mod tests {
         assert!(!dir.path().join("1").exists());
         assert!(dir.path().join("2").exists());
         assert!(dir.path().join("3").exists());
+        assert!(dir.path().join("4").exists());
         Ok(())
     }
 }

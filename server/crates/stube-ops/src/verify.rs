@@ -111,10 +111,15 @@ pub(super) fn inventory(set: &Path) -> Result<Manifest> {
         }
         super::regular(&dir.join(path))?;
     }
+    let mut total = 0u64;
     for object in &m.blobs.objects {
         if super::regular(&dir.join(object.path()?))?.metadata()?.len() != object.size {
             return Err(Error::Integrity);
         }
+        total = total.checked_add(object.size).ok_or(Error::Integrity)?;
+    }
+    if total != m.blobs.bytes {
+        return Err(Error::Integrity);
     }
     Ok(m)
 }
@@ -131,13 +136,8 @@ pub(super) async fn inspect(set: &Path) -> Result<Manifest> {
             return Err(Error::Integrity);
         }
     }
-    let mut total = 0u64;
     for object in &m.blobs.objects {
         object.check(&set.join("blobs").join(object.path()?))?;
-        total = total.checked_add(object.size).ok_or(Error::Integrity)?;
-    }
-    if total != m.blobs.bytes {
-        return Err(Error::Integrity);
     }
     Ok(m)
 }
