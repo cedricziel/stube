@@ -45,7 +45,7 @@
 <Dialog bind:open title={`Share “${title}”`} description="People you share with can look at the photos and videos. They cannot add, change or remove any.">
   {#if open}
     {#key id}
-      <SharePanel {ctx} object={id} {formats} roles={ALBUM_ROLES_SHARED} links={false} everyone {onchange} />
+      <SharePanel {ctx} object={id} {formats} roles={ALBUM_ROLES_SHARED} links={false} everyone heading={false} {onchange} />
     {/key}
     <div aria-live="polite">
       {#if count}<p class="count">{count}</p>{/if}

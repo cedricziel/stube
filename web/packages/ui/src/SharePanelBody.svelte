@@ -34,6 +34,7 @@
     links: withLinks = true,
     everyone = false,
     onchange,
+    heading = true,
   }: {
     ctx: ModuleContext;
     object: string;
@@ -50,6 +51,8 @@
     everyone?: boolean;
     /** Called after a share or an access was added or removed and the list was read again. */
     onchange?: (() => void) | undefined;
+    /** Shows the "Sharing" heading; a dialog that already has a title leaves it out. The section keeps its name. */
+    heading?: boolean;
   } = $props();
 
   const EXPIRY_OPTIONS = [
@@ -290,7 +293,7 @@
 </script>
 
 <section class="sharing" aria-label="Sharing">
-  <h3>Sharing</h3>
+  {#if heading}<h3>Sharing</h3>{/if}
   {#if access === null}
     <Spinner label="Loading sharing" />
   {:else if access === "failed"}

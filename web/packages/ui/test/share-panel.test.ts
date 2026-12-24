@@ -231,6 +231,23 @@ describe("SharePanel", () => {
     expect(person.textContent).not.toContain("Everyone");
   });
 
+  it("a_dialog_with_its_own_title_leaves_out_the_heading_and_keeps_the_name", async () => {
+    panel({}, { heading: false });
+
+    await screen.findByRole("button", { name: "Share" });
+
+    expect(screen.queryByRole("heading", { name: "Sharing" })).toBeNull();
+    expect(screen.getByRole("region", { name: "Sharing" })).toBeTruthy();
+  });
+
+  it("the_heading_is_there_by_default", async () => {
+    panel({});
+
+    expect(
+      await screen.findByRole("heading", { name: "Sharing" }),
+    ).toBeTruthy();
+  });
+
   it("guests_are_not_offered_an_album", async () => {
     const user = userEvent.setup();
     panel(
