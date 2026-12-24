@@ -228,7 +228,7 @@ async fn private_create_never_adopts_an_unsettled_file() {
     let (space, root) = home(&ctx, &owner).await;
     let mut tx = begin(db.db(), h).await;
     let id = common::linked_file(&mut tx, &owner, space, root, "Pending").await;
-    stube_sdk::db::sqlx::query("UPDATE m_files.nodes SET size=0, media_type=NULL WHERE id=$1")
+    sqlx::query("UPDATE m_files.nodes SET size=0, media_type=NULL WHERE id=$1")
         .bind(id)
         .execute(tx.conn())
         .await
