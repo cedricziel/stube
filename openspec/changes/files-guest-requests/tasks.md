@@ -2,7 +2,7 @@
 
 ## 1. Isolate submission credentials
 
-- [ ] 1.1 Start with `submission_link_has_only_submit_scope`, `submission_issuer_needs_edit` and `submission_role_rejects_members`. Allow a link-only submit role, keep it out of member changes and verify live credentials. This unblocks blind uploads.
+- [x] 1.1 Start with `submission_link_has_only_submit_scope`, `submission_issuer_needs_edit` and `submission_role_rejects_members`. Allow a link-only submit role, keep it out of member changes and verify live credentials. This unblocks blind uploads.
 
 ## 2. Accept a file
 
