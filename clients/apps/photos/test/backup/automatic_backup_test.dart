@@ -310,6 +310,29 @@ void main() {
       },
     );
 
+    test('a_changed_setting_asks_for_the_schedule_again', () async {
+      final control = AutomaticBackupControl(
+        switchFile: file,
+        uploads: null,
+        accountKey: _key,
+        policy: () async => policy,
+        wanted: (_) async => true,
+        tasks: BackgroundTasks(),
+      );
+      await control.setAutomatic(on: true);
+
+      policy = const BackupPolicy(
+        cellular: CellularUse.photos,
+        onlyWhileCharging: true,
+      );
+      await control.apply();
+
+      expect(asked.map((c) => c.arguments), [
+        {'requiresExternalPower': false, 'wifiOnly': true},
+        {'requiresExternalPower': true, 'wifiOnly': false},
+      ]);
+    });
+
     test('a_policy_that_cannot_be_read_does_not_keep_the_schedule', () async {
       final control = AutomaticBackupControl(
         switchFile: file,

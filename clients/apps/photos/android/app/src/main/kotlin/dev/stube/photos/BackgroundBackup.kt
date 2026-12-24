@@ -22,10 +22,12 @@ object BackgroundBackup {
 
     private const val PERIODIC = "dev.stube.photos.backup.periodic"
     private const val MEDIA = "dev.stube.photos.backup.media"
+    private const val REST = "dev.stube.photos.backup.rest"
     private const val PREFERENCES = "background_backup"
     private const val PERIOD_MINUTES = 60L
     private const val MEDIA_DELAY_SECONDS = 30L
     private const val BACKOFF_MINUTES = 5L
+    private const val REST_DELAY_MINUTES = 1L
 
     fun schedule(context: Context, wifiOnly: Boolean, requiresCharging: Boolean) {
         val saved = preferences(context)
@@ -47,6 +49,8 @@ object BackgroundBackup {
         // Update keeps the time of the next run, so asking again at every app start delays none.
         WorkManager.getInstance(context)
             .enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.UPDATE, periodic)
+        // A follow-up asked for under the old settings has their constraints.
+        if (!unchanged) WorkManager.getInstance(context).cancelUniqueWork(REST)
         // Replacing stops a run that is going: right after a change of the settings, not when the
         // app merely starts.
         watchMedia(context, if (unchanged) ExistingWorkPolicy.KEEP else ExistingWorkPolicy.REPLACE)
@@ -58,12 +62,28 @@ object BackgroundBackup {
         val work = WorkManager.getInstance(context)
         work.cancelUniqueWork(PERIODIC)
         work.cancelUniqueWork(MEDIA)
+        work.cancelUniqueWork(REST)
     }
 
     // A content trigger fires once, so the run it started asks for the next one.
     fun watchMediaAgain(context: Context) {
         if (!preferences(context).getBoolean("on", false)) return
         watchMedia(context, ExistingWorkPolicy.APPEND_OR_REPLACE)
+    }
+
+    // Android stopped a run with work left. WorkManager would leave the rest to the next new
+    // photo or the next hour; this asks for it soon. A run with nothing to do ends by itself, so
+    // it asks for no other. Kept when one is already asked for, the follow-up itself included,
+    // which WorkManager runs again on its own.
+    fun runTheRest(context: Context) {
+        if (!preferences(context).getBoolean("on", false)) return
+        val request =
+            OneTimeWorkRequest.Builder(BackupWorker::class.java)
+                .setConstraints(constraints(context).build())
+                .setInitialDelay(REST_DELAY_MINUTES, TimeUnit.MINUTES)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_MINUTES, TimeUnit.MINUTES)
+                .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(REST, ExistingWorkPolicy.KEEP, request)
     }
 
     fun isMediaRun(tags: Set<String>) = MEDIA in tags

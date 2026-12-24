@@ -86,9 +86,12 @@ class BackupWorker(context: Context, parameters: WorkerParameters) :
         } finally {
             withContext(NonCancellable) {
                 // Stopped by Android: give the run a moment to stop and to let its lock go.
-                if (!finished.isCompleted && task in active) {
-                    task.expire(null)
-                    withTimeoutOrNull(STOP_MILLIS) { finished.await() }
+                if (!finished.isCompleted) {
+                    if (task in active) {
+                        task.expire(null)
+                        withTimeoutOrNull(STOP_MILLIS) { finished.await() }
+                    }
+                    if (isStopped) BackgroundBackup.runTheRest(applicationContext)
                 }
                 active.remove(task)
                 notice.cancel()

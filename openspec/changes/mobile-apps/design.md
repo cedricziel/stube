@@ -173,6 +173,7 @@ Policies (settings, per device, defaults in bold): network **Wi-Fi only** / Wi-F
 - Each run stops cleanly when WorkManager signals stop (`onStopped`): the current transfer is abandoned, its offset is recovered through HEAD next time.
 - An automatic run is the scheduled run of D8, started on a headless engine (`backgroundBackupMain`) over the same task channel, whose `schedule` carries `wifiOnly` besides `requiresExternalPower`. It runs only while "Keep backing up automatically" is on, sends the bytes itself (Android has no system uploads to hand them to), and waits neither for a server nor for a network that is away. WorkManager keeps the periodic schedule itself, so such a run asks for no next one.
 - Automatic runs stay within WorkManager's time, about ten minutes: they are not promoted to a foreground service, which Android 12 and later refuses from the background, so a large backlog goes over several runs and "Back up now" sends it in one. A run that takes more than a few seconds shows a plain notification, removed when it ends. One run has the engine at a time, and the content trigger is asked for again after the run it started.
+- A run that Android stops is followed by another about a minute later, under the same constraints, rather than waiting for a new photo or the hour. "Back up now" asks a running automatic run to stop (`yield`), waits for it to let the backup lock go and then starts. A changed setting asks for the schedule again, with its constraints.
 
 ### D8. Policies and scheduling: iOS
 
