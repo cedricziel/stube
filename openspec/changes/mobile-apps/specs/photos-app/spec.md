@@ -126,6 +126,27 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 - **WHEN** the network is lost, or Wi-Fi where the policy needs it
 - **THEN** the screen says what the run waits for, nothing is read, sent or counted against an item, and the run goes on by itself when the network is back
 - **AND** after 10 minutes without it the run ends, and the screen says to press "Back up now" to carry on
+
+#### Scenario: A home server that cannot be reached does not use up a photo's attempts
+
+- **GIVEN** a run started with "Back up now" or by setup
+- **WHEN** the server gives no answer, although the phone has a network
+- **THEN** the screen says it is waiting for the home server, nothing is counted against an item, and the run goes on by itself when the server answers
+- **AND** the number of items waiting is what is left, without those already backed up
+- **AND** after 10 minutes without an answer the run ends, and the screen says to press "Back up now" to carry on
+- **AND** an item whose transfer fails while the server answers counts that failure as its own
+- **AND** a `502`, a `504`, or a `503` with neither a `Retry-After` nor a problem type counts as no answer, because a proxy sends those for a server that is stopped or restarting
+- **AND** any other error answer, and a request to sign in again, are handled as before
+
+#### Scenario: A run that cannot start because another one goes says so
+
+- **WHEN** the person presses "Back up now" while another backup holds the phone's lock
+- **THEN** the screen says another backup is already running, and nothing is read or sent
+
+#### Scenario: With no run going nothing is said to wait for its turn
+
+- **WHEN** items are not backed up and no run is going
+- **THEN** their rows say to press "Back up now" to carry on, and none says it waits for its turn
 - **AND** a scheduled run ends at once, as before
 
 #### Scenario: A waiting item says why

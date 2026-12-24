@@ -19,10 +19,12 @@ import 'photo_library_platform.dart';
 ///   taken), ties broken by volume name and then id so two scans agree.
 /// * Pages are read in sequence, each volume refilled only when its rows run
 ///   out. Asking for a page other than the next one starts the scan again.
+/// * An album is a media folder (`BUCKET_ID`), one per volume. Reading albums walks every
+///   volume on its own, so it leaves a listing under way where it was.
 /// * The permission is read from [permissionSource] (photo_manager's, which never
 ///   prompts); this class cannot ask. With partial access MediaStore returns
 ///   only the selected items, so the merge needs no special case.
-final class MediaStorePlatform implements PhotoLibraryPlatform {
+final class MediaStorePlatform implements AlbumPhotoLibraryPlatform {
   /// A platform over [_bridge] that reports what [permissionSource] reads.
   MediaStorePlatform(this._bridge, {required this.permissionSource});
 
@@ -48,12 +50,59 @@ final class MediaStorePlatform implements PhotoLibraryPlatform {
           await scan.take();
         }
       }
-      final out = await scan.take();
+      final out = [for (final (asset, _) in await scan.take()) asset];
       scan.nextPage = page + 1;
       return out;
     } on Object {
       _scan = null;
       rethrow;
+    }
+  }
+
+  @override
+  Future<List<LibraryAlbum>> albums() async {
+    final folders = <String, ({String name, int count, String coverId})>{};
+    await _everyItem(_folderPage, (asset, row) {
+      final id = row.bucketId;
+      if (id == null) return;
+      final seen = folders[id];
+      // Newest first, so the first item of a folder is its cover.
+      folders[id] = seen == null
+          ? (name: row.bucketName ?? '', count: 1, coverId: asset.id)
+          : (name: seen.name, count: seen.count + 1, coverId: seen.coverId);
+    });
+    return [
+      for (final MapEntry(key: id, value: f) in folders.entries)
+        LibraryAlbum(id: id, name: f.name, count: f.count, coverId: f.coverId),
+    ]..sort((a, b) {
+      final byName = a.name.toLowerCase().compareTo(b.name.toLowerCase());
+      return byName != 0 ? byName : a.id.compareTo(b.id);
+    });
+  }
+
+  @override
+  Future<Set<String>> assetsInAlbums(
+    Set<String> albumIds, {
+    required int size,
+  }) async {
+    final ids = <String>{};
+    await _everyItem(size, (asset, row) {
+      if (albumIds.contains(row.bucketId)) ids.add(asset.id);
+    });
+    return ids;
+  }
+
+  Future<void> _everyItem(
+    int size,
+    void Function(PlatformAsset asset, MediaStoreRow row) visit,
+  ) async {
+    final scan = _Scan(_bridge, size, await _listed());
+    while (true) {
+      final batch = await scan.take();
+      for (final (asset, row) in batch) {
+        visit(asset, row);
+      }
+      if (batch.length < size) return;
     }
   }
 
@@ -74,6 +123,9 @@ final class _Cursor {
   bool get wantsRows => !done && buffer.isEmpty;
 }
 
+/// How many rows one bridge call reads while the folders are listed.
+const _folderPage = 500;
+
 final class _Scan {
   _Scan(this._bridge, this.size, this._cursors);
 
@@ -82,8 +134,8 @@ final class _Scan {
   final List<_Cursor> _cursors;
   int nextPage = 0;
 
-  Future<List<PlatformAsset>> take() async {
-    final out = <PlatformAsset>[];
+  Future<List<(PlatformAsset, MediaStoreRow)>> take() async {
+    final out = <(PlatformAsset, MediaStoreRow)>[];
     while (out.length < size) {
       for (final cursor in _cursors.where((c) => c.wantsRows)) {
         await _refill(cursor);
@@ -94,8 +146,9 @@ final class _Scan {
         if (best == null || _before(cursor, best)) best = cursor;
       }
       if (best == null) break;
-      final asset = _asset(best.volume, best.buffer.removeAt(0));
-      if (asset != null) out.add(asset);
+      final row = best.buffer.removeAt(0);
+      final asset = _asset(best.volume, row);
+      if (asset != null) out.add((asset, row));
     }
     return out;
   }
