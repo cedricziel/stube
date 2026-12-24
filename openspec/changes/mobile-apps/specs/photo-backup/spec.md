@@ -272,6 +272,12 @@ The app SHALL run at most one backup run per device at a time across isolates an
 - **WHEN** a periodic run starts while a "Back up now" run is active
 - **THEN** the periodic run exits immediately without touching the ledger
 
+#### Scenario: "Back up now" while the system's own run goes (iOS)
+
+- **WHEN** the person taps "Back up now" while a run the system started (a refresh, a backup task or an upload wake) holds the account's lock
+- **THEN** that run is asked to stop at a file boundary and counts as done, the press waits up to 30 seconds for the lock, and the person's run starts as soon as it is free
+- **AND** a lock that stays held after that time is said by the run ("Another backup is already running on this phone"), never by a press that fails
+
 ### Requirement: The person chooses all photos or selected albums
 
 Backup setup and the backup settings SHALL offer "All photos", preselected, and "Selected albums" with any number of the phone's albums, shown with name, cover and count. The choice SHALL apply to every run and to every count of what a backup covers or still lacks.
