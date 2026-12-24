@@ -537,5 +537,5 @@ Group 44 is an approved capability-level sequencing exception and intentionally 
 Requires: mobile-apps group 37.
 
 - [x] 45.1 One bar and full-height photos on an open album and its share page; failing tests `open_album_has_one_bar_with_its_name_and_count`, `album_photos_fill_the_page_with_the_library_margins`, `library_tab_keeps_its_bar_while_an_album_is_open`, `page_bar_moves_the_last_actions_into_the_menu`.
-- [ ] 45.2 The same bar and margins on the album list, albums left behind, and the new and edit album pages; Leave album moves behind More actions; failing test `album_pages_share_one_bar`.
+- [x] 45.2 The same bar and margins on the album list, albums left behind, and the new and edit album pages; Leave album moves behind More actions; failing test `album_pages_share_one_bar`.
 - [ ] 45.3 A photo opened from an album uses the Library's full-screen viewer, titled with its date; failing test `album_photo_opens_in_the_library_viewer`.

@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'album_page.dart';
 import 'left_behind_albums.dart';
 import 'owner_album_contents_view.dart';
 import 'photos_link_problem.dart';
@@ -158,7 +159,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
   @override
   void setState(VoidCallback fn) {
     super.setState(fn);
-    final covers = _openAlbum != null && _editing == null && !_creating;
+    final covers =
+        _openAlbum != null || _editing != null || _creating || _leftBehindOpen;
     if (!widget.fillsPage || covers == _coversBar) return;
     _coversBar = covers;
     StubePageBarNotification(covers: covers).dispatch(context);
@@ -943,16 +945,17 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     final enabled = !_busy && !_confirmDelete && _remaining == null;
     final theme = Theme.of(context);
     final tokens = theme.extension<StubeTokens>()!;
-    return Padding(
-      padding: EdgeInsets.all(tokens.space4),
+    final title = _creating ? 'New album' : 'Edit album';
+    final form = Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: tokens.space5,
+        vertical: tokens.space4,
+      ),
       child: Column(
         spacing: tokens.space3,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            _creating ? 'New album' : 'Edit album',
-            style: theme.textTheme.titleLarge,
-          ),
+          if (!widget.fillsPage) Text(title, style: theme.textTheme.titleLarge),
           if (_busy)
             StubeLoading(
               label: creatingEmpty
@@ -1087,6 +1090,18 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
             ),
         ],
       ),
+    );
+    if (!widget.fillsPage) return form;
+    return AlbumPage(
+      fills: true,
+      bar: StubePageBar(
+        title: title,
+        backLabel: _openAlbum == null || _needsRefresh
+            ? 'Back to Albums'
+            : 'Back to album',
+        onBack: _canCloseEditor ? _closeEditor : null,
+      ),
+      children: [form],
     );
   }
 
@@ -1273,14 +1288,16 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
         ),
         onBack: _closeLeftBehind,
         enabled: remaining == null,
+        fillsPage: widget.fillsPage,
       );
     }
     if (!_started) {
       if (remaining == null) return const StubeLoading(label: 'Loading albums');
-      return const Align(
-        alignment: AlignmentDirectional.centerStart,
-        child: Column(
+      return Padding(
+        padding: AlbumPage.inset(context),
+        child: const Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text('Try again later'),
             TextButton(onPressed: null, child: Text('Retry')),
@@ -1292,16 +1309,19 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Center(
-          child: SegmentedButton<bool>(
-            segments: const [
-              ButtonSegment(value: false, label: Text('My albums')),
-              ButtonSegment(value: true, label: Text('Shared with me')),
-            ],
-            selected: {_shared},
-            onSelectionChanged: _busy || remaining != null
-                ? null
-                : (choice) => _showList(shared: choice.single),
+        Padding(
+          padding: AlbumPage.inset(context),
+          child: Center(
+            child: SegmentedButton<bool>(
+              segments: const [
+                ButtonSegment(value: false, label: Text('My albums')),
+                ButtonSegment(value: true, label: Text('Shared with me')),
+              ],
+              selected: {_shared},
+              onSelectionChanged: _busy || remaining != null
+                  ? null
+                  : (choice) => _showList(shared: choice.single),
+            ),
           ),
         ),
         _list(remaining),
@@ -1362,140 +1382,157 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       });
     }
     final rows = <String>{};
-    final list = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (_loading) const StubeLoading(label: 'Refreshing albums'),
-        if (_loadingMore) const StubeLoading(label: 'Loading more albums'),
-        if (error == null && !_shared)
-          TextButton.icon(
-            focusNode: _newAlbum,
-            onPressed: _loading || _loadingMore || _busy || remaining != null
-                ? null
-                : () => setState(() {
-                    if (_nextCursor == null && matches.isEmpty) {
-                      _name.text = _filter.text.trim();
-                    }
-                    _creating = true;
-                    _nameFocus.requestFocus();
-                    _notice = null;
-                    _addingTo = null;
-                  }),
-            icon: const Icon(Icons.add),
-            label: const Text('New album'),
-          ),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.end,
-          children: [
-            if (_showFilter)
-              Expanded(
-                child: Padding(
-                  padding: EdgeInsetsDirectional.only(start: tokens.space4),
-                  child: _albumFilter(query, matches),
-                ),
-              ),
-            if (_albums.length > 1 || _sortByName)
-              IconButton(
-                tooltip: _sortByName
-                    ? 'Restore server order'
-                    : 'Sort loaded albums by name',
-                icon: Icon(_sortByName ? Icons.undo : Icons.sort_by_alpha),
-                onPressed: _busy
-                    ? null
-                    : () => setState(() => _sortByName = !_sortByName),
-              ),
-            _refreshButton(error),
-          ],
-        ),
-        if (_albums.isEmpty)
-          _shared
-              ? const StubeEmptyState(
-                  title: 'Nothing shared with you yet',
-                  description:
-                      'Albums people in your household share with you will '
-                      'appear here.',
-                )
-              : const StubeEmptyState(
-                  title: 'No albums yet',
-                  description: 'Albums you own will appear here.',
-                ),
-        if (_albums.isNotEmpty && matches.isEmpty)
-          Semantics(
-            liveRegion: true,
-            child: const Text('No matching albums loaded'),
-          ),
-        for (final album in matches)
-          if (widget.addAssetIds != null) ...[
-            if (album.role == 'owner')
-              ListTile(
-                key: ObjectKey(album),
-                title: Text(album.title),
-                subtitle: _addingTo != album.id
-                    ? _albumSubtitle(album)
-                    : _busy
-                    ? const StubeLoading(label: 'Adding photo')
-                    : Semantics(liveRegion: true, child: Text(_notice!)),
-                trailing: TextButton(
+    final list = AlbumPage.rows(
+      context,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_loading) const StubeLoading(label: 'Refreshing albums'),
+          if (_loadingMore) const StubeLoading(label: 'Loading more albums'),
+          if (error == null && !_shared)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Padding(
+                padding: EdgeInsetsDirectional.only(start: tokens.space2),
+                child: TextButton.icon(
+                  focusNode: _newAlbum,
                   onPressed:
-                      _busy || _loading || _loadingMore || remaining != null
+                      _loading || _loadingMore || _busy || remaining != null
                       ? null
-                      : () => _add(album),
-                  child: Text(
-                    'Add',
-                    semanticsLabel: album.description.trim().isEmpty
-                        ? 'Add to ${album.title}'
-                        : 'Add to ${album.title}, ${album.description.trim()}',
+                      : () => setState(() {
+                          if (_nextCursor == null && matches.isEmpty) {
+                            _name.text = _filter.text.trim();
+                          }
+                          _creating = true;
+                          _nameFocus.requestFocus();
+                          _notice = null;
+                          _addingTo = null;
+                        }),
+                  icon: const Icon(Icons.add),
+                  label: const Text('New album'),
+                ),
+              ),
+            ),
+          Padding(
+            padding: EdgeInsetsDirectional.only(end: tokens.space2),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                if (_showFilter)
+                  Expanded(
+                    child: Padding(
+                      padding: EdgeInsetsDirectional.only(start: tokens.space5),
+                      child: _albumFilter(query, matches),
+                    ),
+                  ),
+                if (_albums.length > 1 || _sortByName)
+                  IconButton(
+                    tooltip: _sortByName
+                        ? 'Restore server order'
+                        : 'Sort loaded albums by name',
+                    icon: Icon(_sortByName ? Icons.undo : Icons.sort_by_alpha),
+                    onPressed: _busy
+                        ? null
+                        : () => setState(() => _sortByName = !_sortByName),
+                  ),
+                _refreshButton(error),
+              ],
+            ),
+          ),
+          if (_albums.isEmpty)
+            _shared
+                ? const StubeEmptyState(
+                    title: 'Nothing shared with you yet',
+                    description:
+                        'Albums people in your household share with you will '
+                        'appear here.',
+                  )
+                : const StubeEmptyState(
+                    title: 'No albums yet',
+                    description: 'Albums you own will appear here.',
+                  ),
+          if (_albums.isNotEmpty && matches.isEmpty)
+            Padding(
+              padding: AlbumPage.inset(context),
+              child: Semantics(
+                liveRegion: true,
+                child: const Text('No matching albums loaded'),
+              ),
+            ),
+          for (final album in matches)
+            if (widget.addAssetIds != null) ...[
+              if (album.role == 'owner')
+                ListTile(
+                  key: ObjectKey(album),
+                  title: Text(album.title),
+                  subtitle: _addingTo != album.id
+                      ? _albumSubtitle(album)
+                      : _busy
+                      ? const StubeLoading(label: 'Adding photo')
+                      : Semantics(liveRegion: true, child: Text(_notice!)),
+                  trailing: TextButton(
+                    onPressed:
+                        _busy || _loading || _loadingMore || remaining != null
+                        ? null
+                        : () => _add(album),
+                    child: Text(
+                      'Add',
+                      semanticsLabel: album.description.trim().isEmpty
+                          ? 'Add to ${album.title}'
+                          : 'Add to ${album.title}, ${album.description.trim()}',
+                    ),
                   ),
                 ),
+            ] else
+              ListTile(
+                // The row keeps its focus through a refresh. Pages can repeat an album.
+                key: rows.add(album.id) ? ValueKey(album.id) : ObjectKey(album),
+                focusNode: album.id == _albumRowId ? _albumRow : null,
+                title: Text(album.title),
+                subtitle: _albumSubtitle(album),
+                leading: const Icon(Icons.photo_album_outlined),
+                trailing: album.role == 'owner'
+                    ? IconButton(
+                        focusNode: album.id == _renameId ? _rename : null,
+                        tooltip: 'Edit album ${album.title}',
+                        icon: const Icon(Icons.edit_outlined),
+                        onPressed: _loading || _loadingMore || remaining != null
+                            ? null
+                            : () => _edit(album.id),
+                      )
+                    : null,
+                onTap: () => _openOwnerAlbum(album),
               ),
-          ] else
-            ListTile(
-              // The row keeps its focus through a refresh. Pages can repeat an album.
-              key: rows.add(album.id) ? ValueKey(album.id) : ObjectKey(album),
-              focusNode: album.id == _albumRowId ? _albumRow : null,
-              title: Text(album.title),
-              subtitle: _albumSubtitle(album),
-              leading: const Icon(Icons.photo_album_outlined),
-              trailing: album.role == 'owner'
-                  ? IconButton(
-                      focusNode: album.id == _renameId ? _rename : null,
-                      tooltip: 'Edit album ${album.title}',
-                      icon: const Icon(Icons.edit_outlined),
-                      onPressed: _loading || _loadingMore || remaining != null
-                          ? null
-                          : () => _edit(album.id),
-                    )
-                  : null,
-              onTap: () => _openOwnerAlbum(album),
+          if (error != null)
+            StubeProblemView(
+              problem: error,
+              onRetry: _failedFirstPage ? _loadFirstPage : _loadNextPage,
+              now: widget.now ?? DateTime.now,
             ),
-        if (error != null)
-          StubeProblemView(
-            problem: error,
-            onRetry: _failedFirstPage ? _loadFirstPage : _loadNextPage,
-            now: widget.now ?? DateTime.now,
-          ),
-        if (error == null &&
-            remaining == null &&
-            !_busy &&
-            !_loading &&
-            !_loadingMore &&
-            (_nextCursor != null || _failedCursor != null))
-          TextButton(
-            onPressed: _loadNextPage,
-            child: const Text('Load more albums'),
-          ),
-        if (_leftBehind.isNotEmpty &&
-            !_shared &&
-            query.isEmpty &&
-            widget.addAssetIds == null)
-          ListTile(
-            focusNode: _leftBehindEntry,
-            title: Text('Albums left behind (${_leftBehind.length})'),
-            textColor: Theme.of(context).colorScheme.onSurfaceVariant,
-            trailing: const Icon(Icons.chevron_right),
-            onTap: _openLeftBehind,
-          ),
-      ],
+          if (error == null &&
+              remaining == null &&
+              !_busy &&
+              !_loading &&
+              !_loadingMore &&
+              (_nextCursor != null || _failedCursor != null))
+            TextButton(
+              onPressed: _loadNextPage,
+              child: const Text('Load more albums'),
+            ),
+          if (_leftBehind.isNotEmpty &&
+              !_shared &&
+              query.isEmpty &&
+              widget.addAssetIds == null)
+            ListTile(
+              focusNode: _leftBehindEntry,
+              contentPadding: AlbumPage.inset(context),
+              title: Text('Albums left behind (${_leftBehind.length})'),
+              textColor: Theme.of(context).colorScheme.onSurfaceVariant,
+              trailing: const Icon(Icons.chevron_right),
+              onTap: _openLeftBehind,
+            ),
+        ],
+      ),
     );
     return StubeFilterField.withEscape(
       controller: _filter,

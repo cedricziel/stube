@@ -36,11 +36,11 @@ Choose **Shared with me** above the list to see the albums other people in your 
 
 To keep a photo from a shared album or one of your own, open it and choose **Save to device**. The app says what the file can contain, then adds the original to this phone's photo library when you confirm.
 
-To stop seeing an album, open it, choose **Leave album** below the photos and confirm with **Leave**. An album shared with everyone in the household cannot be left; the app says so.
+To stop seeing an album, open it, choose **More actions** (⋮), then **Leave album**, and confirm with **Leave**. An album shared with everyone in the household cannot be left; the app says so.
 
 ![Synthetic albums shared by another person](images/photos-getting-started/shared-albums.png)
 
-![Synthetic open album shared by another person, with Leave album below the photos](images/photos-getting-started/shared-album.png)
+![Synthetic open album shared by another person, with their name below the title](images/photos-getting-started/shared-album.png)
 
 ### Albums left behind
 
@@ -98,7 +98,7 @@ If automatic backup is on and no backup has finished for 24 hours, the Library a
 
 The sample images are host captures at 393 × 852 logical pixels, 3× pixel ratio, light theme and 1× text scale. They use macOS system Arial mapped to Stube's text family and the active Flutter SDK's cached Material Icons font. Run on macOS with Arial installed; run `flutter precache --material` if the Material Icons font is missing. `flutter` sets `FLUTTER_ROOT`; set `FLUTTER_BIN` if the SDK's `bin/flutter` is not on `PATH`.
 
-From `clients/`, choose a screen and an explicit output directory. This command regenerates the empty owned-albums sample; replace `albums-empty` with `find-your-stube`, `connected-sign-in`, `albums`, `album-contents`, `album-still-preview`, `shared-albums`, `shared-album`, `album-share`, `album-save`, `albums-tab`, `albums-tab-loading`, `albums-tab-sign-in`, `albums-tab-left-behind`, `albums-tab-left-behind-page`, or `albums-tab-left-behind-delete` for another screen. Add `--dart-define=PHOTOS_SCREEN_DARK=true` to render an album screen in the dark theme:
+From `clients/`, choose a screen and an explicit output directory. This command regenerates the empty owned-albums sample; replace `albums-empty` with `find-your-stube`, `connected-sign-in`, `albums`, `album-contents`, `album-still-preview`, `shared-albums`, `shared-album`, `album-share`, `album-new`, `album-edit`, `album-save`, `albums-tab`, `albums-tab-loading`, `albums-tab-sign-in`, `albums-tab-left-behind`, `albums-tab-left-behind-page`, or `albums-tab-left-behind-delete` for another screen. Add `--dart-define=PHOTOS_SCREEN_DARK=true` to render an album screen in the dark theme:
 
 ```sh
 PHOTOS_SCREEN_EXPORT_DIR=/tmp/photos-screen-exports "${FLUTTER_BIN:-flutter}" test apps/photos/test/screen_export_test.dart --dart-define=PHOTOS_SCREEN=albums-empty

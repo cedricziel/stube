@@ -33,6 +33,8 @@ final _screens = {
   'shared-albums',
   'shared-album',
   'album-share',
+  'album-new',
+  'album-edit',
   'album-save',
   'albums-tab',
   'albums-tab-loading',
@@ -256,6 +258,8 @@ void main() {
     } else if (screen == 'albums' ||
         screen.startsWith('albums-tab') ||
         screen == 'album-contents' ||
+        screen == 'album-new' ||
+        screen == 'album-edit' ||
         screen == 'album-still-preview' ||
         screen == 'album-save' ||
         screen == 'albums-empty' ||
@@ -447,10 +451,20 @@ void main() {
             tester,
             done: () => find.byType(RawImage).evaluate().length >= 3,
           );
-          expect(find.text('Shared by Sam'), findsOneWidget);
-          await tester.ensureVisible(find.text('Leave album'));
-          await tester.pump();
+          expect(find.text('Shared by Sam · 3 items'), findsOneWidget);
         }
+        break;
+      case 'album-new':
+      case 'album-edit':
+        await tester.pump();
+        await tester.tap(
+          screen == 'album-new'
+              ? find.text('New album')
+              : find.byTooltip('Edit album Family'),
+        );
+        await tester.pump();
+        await settle(tester);
+        expect(find.byType(StubePageBar), findsOneWidget);
         break;
       case 'album-share':
       case 'album-contents':
@@ -553,6 +567,8 @@ void main() {
 bool _onTab(String screen) => const [
   'albums-tab',
   'album-contents',
+  'album-new',
+  'album-edit',
   'album-still-preview',
   'album-save',
   'shared-album',
