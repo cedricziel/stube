@@ -274,6 +274,8 @@ void main() {
             done: () => find.byType(RawImage).evaluate().length >= 3,
           );
           expect(find.text('Shared by Sam'), findsOneWidget);
+          await tester.ensureVisible(find.text('Leave album'));
+          await tester.pump();
         }
         break;
       case 'album-contents':

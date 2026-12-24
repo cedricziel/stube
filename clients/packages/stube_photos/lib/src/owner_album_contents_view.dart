@@ -9,6 +9,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'photo_capture_time.dart';
 import 'photos_video_page.dart';
+import 'shared_album_leave.dart';
 import 'zoomable_still.dart';
 
 /// A session-scoped view of one album's contents. Only its owner gets the actions that change it.
@@ -27,6 +28,7 @@ class OwnerAlbumContentsView extends StatefulWidget {
     this.focusBackOnOpen = false,
     this.onMembershipChanged,
     this.ownerName,
+    this.onLeft,
     this.now,
     super.key,
   });
@@ -66,6 +68,10 @@ class OwnerAlbumContentsView extends StatefulWidget {
 
   /// The name of the person who shared the album, when it is known.
   final String? ownerName;
+
+  /// Called when the person left an album that was shared with them. Without it leaving is not
+  /// offered.
+  final VoidCallback? onLeft;
 
   /// Clock used by retry countdowns; apps use wall time.
   final DateTime Function()? now;
@@ -1421,6 +1427,21 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           ),
         ],
         ..._moreButton(),
+        if (widget.onLeft case final onLeft?
+            when !_owned && _hasLoadedContents && !_accessLost)
+          SharedAlbumLeave(
+            album: widget.album,
+            session: widget.session,
+            httpClient: widget.httpClient,
+            isSessionActive: widget.isSessionActive,
+            onAuthenticationFailure: widget.onAuthenticationFailure,
+            onRetryAfter: (delay) {
+              widget.onRetryAfter(widget.session, _now.add(delay));
+              _watchDeadline();
+            },
+            onLeft: onLeft,
+            enabled: _remaining == null,
+          ),
       ],
     );
   }

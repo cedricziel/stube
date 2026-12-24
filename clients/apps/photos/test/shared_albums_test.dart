@@ -15,6 +15,7 @@ const _album = 'stube:photos:album:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
 const _photo = 'stube:photos:asset:00000000-0000-7000-8000-000000000001';
 const _alex = 'stube:core:account:00000000-0000-7000-8000-00000000000a';
 const _bea = 'stube:core:account:00000000-0000-7000-8000-00000000000b';
+const _everyone = 'stube:core:household:00000000-0000-7000-8000-0000000000ff';
 const _png =
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABAQMAAAAl21bKAAAAA1BMVEX/AAAZ4gk3AAAACklEQVQI12NgAAAAAgAB4iG8MwAAAABJRU5ErkJggg==';
 
@@ -22,8 +23,8 @@ const _png =
 class _Home {
   final requests = <http.Request>[];
 
-  /// Whether the album is shared with Bea.
-  bool shared = true;
+  /// Who the album is shared with.
+  List<String> subjects = [_bea];
 
   bool membersFail = false;
 
@@ -31,6 +32,14 @@ class _Home {
     requests.add(request);
     final path = request.url.path;
     final query = request.url.queryParameters;
+    final visible = subjects.isNotEmpty;
+    if (request.method == 'DELETE' && path.startsWith('/api/v1/shares/')) {
+      subjects = [
+        for (final subject in subjects)
+          if (!path.endsWith(subject.split(':').last)) subject,
+      ];
+      return http.Response('', 204);
+    }
     if (path == '/api/v1/household/members') {
       if (membersFail) return _problem('Not now', 503);
       return _page([
@@ -38,14 +47,33 @@ class _Home {
         {'id': _bea, 'display_name': 'Bea', 'role': 'member'},
       ]);
     }
+    if (path == '/api/v1/shares') {
+      return _page([
+        for (final subject in subjects)
+          {
+            'id': 'stube:core:share:${subject.split(':').last}',
+            'object': {
+              'id': _album,
+              'type': 'photos/album',
+              'title': 'Hillside',
+              'icon': 'album',
+              'updated_at': '2026-01-01T00:00:00Z',
+              'deep_link': '/photos/albums/x',
+            },
+            'subject': subject,
+            'role': 'viewer',
+            'created_at': '2026-01-01T00:00:00Z',
+          },
+      ]);
+    }
     if (path == '/api/photos/v1/albums') {
       return _page([
-        if (query['filter'] == 'shared' && shared) _summary,
+        if (query['filter'] == 'shared' && visible) _summary,
         if (query['filter'] == 'owned')
           {..._summary, 'title': 'Mine', 'role': 'owner', 'owner': _bea},
       ]);
     }
-    if (!shared) return _problem('Not found', 404);
+    if (!visible) return _problem('Not found', 404);
     if (path.endsWith('/thumbnail/thumb') ||
         path.endsWith('/thumbnail/preview')) {
       return http.Response.bytes(base64Decode(_png), 200);
@@ -213,7 +241,7 @@ void main() {
   });
 
   testWidgets('no_shared_album_says_so', (tester) async {
-    home.shared = false;
+    home.subjects = [];
     await show(tester);
     await tap(tester, find.text('Shared with me'));
     expect(find.text('Nothing shared with you yet'), findsOneWidget);
@@ -256,11 +284,60 @@ void main() {
     expect(changes(), isEmpty);
   });
 
+  testWidgets('leaving_ends_the_share_that_names_the_person', (tester) async {
+    await openShared(tester);
+    await tap(tester, find.text('Leave album'));
+    expect(changes(), isEmpty);
+    expect(
+      find.text('Leave “Hillside”? You will no longer see it.'),
+      findsOneWidget,
+    );
+    await tap(tester, find.text('Cancel'));
+    expect(changes(), isEmpty);
+
+    await tap(tester, find.text('Leave album'));
+    await tap(tester, find.text('Leave'));
+    expect(changes(), ['DELETE /api/v1/shares/stube:core:share:${_id(_bea)}']);
+    expect(find.text('Nothing shared with you yet'), findsOneWidget);
+  });
+
+  testWidgets('an_album_for_everyone_cannot_be_left', (tester) async {
+    home.subjects = [_everyone];
+    await openShared(tester);
+    await tap(tester, find.text('Leave album'));
+    expect(
+      find.text(
+        '“Hillside” is shared with everyone in the household, so you cannot '
+        'leave it.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Leave'), findsNothing);
+    expect(changes(), isEmpty);
+  });
+
+  testWidgets('leaving_says_when_the_album_stays', (tester) async {
+    home.subjects = [_bea, _everyone];
+    await openShared(tester);
+    await tap(tester, find.text('Leave album'));
+    expect(
+      find.text(
+        'Leave “Hillside”? It is also shared with everyone in the household, '
+        'so you will still see it.',
+      ),
+      findsOneWidget,
+    );
+    await tap(tester, find.text('Leave'));
+    expect(home.subjects, [_everyone]);
+    expect(find.text('Hillside'), findsOneWidget);
+  });
+
   testWidgets('an_ended_share_leaves_the_list_on_the_way_back', (tester) async {
     await openShared(tester);
-    home.shared = false;
+    home.subjects = [];
     await tap(tester, find.byTooltip('Refresh album contents'));
     expect(find.byType(StubeMediaTile), findsNothing);
+    expect(find.text('Leave album'), findsNothing);
     await tap(tester, find.text('Back to Albums'));
     expect(find.text('Hillside'), findsNothing);
   });
@@ -276,3 +353,5 @@ void main() {
     expect(find.text('Mine'), findsNothing);
   });
 }
+
+String _id(String global) => global.split(':').last;

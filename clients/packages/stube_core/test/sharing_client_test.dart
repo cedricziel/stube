@@ -313,4 +313,54 @@ void main() {
       expect(client().entries(_folder), throwsA(isA<SharingAnswerMalformed>()));
     });
   });
+
+  group('what is shared with the account', () {
+    Map<String, Object?> share(String id, String subject, String object) => {
+      'id': id,
+      'object': {
+        'id': object,
+        'type': 'photos/album',
+        'title': 'Hillside',
+        'icon': 'album',
+        'updated_at': '2026-01-01T00:00:00Z',
+        'deep_link': '/x',
+      },
+      'subject': subject,
+      'role': 'viewer',
+      'created_at': '2026-01-01T00:00:00Z',
+    };
+
+    test('own_shares_are_told_from_the_household_s', () async {
+      answers['/api/v1/shares'] = (
+        200,
+        page(
+          items: [
+            share('s1', 'stube:core:account:me', _folder),
+            share('s2', 'stube:core:household:home', _folder),
+            share('s3', 'stube:core:account:me', 'stube:photos:album:other'),
+          ],
+        ),
+      );
+
+      final shares = await client().withMe(_folder);
+
+      expect(shares.own, ['s1']);
+      expect(shares.others, isTrue);
+      expect(seen.single.url.queryParameters['subject'], 'me');
+      expect(seen.single.url.queryParameters, isNot(contains('object')));
+    });
+
+    test('ending_a_share_that_is_gone_succeeds', () async {
+      await client().end('s1');
+
+      expect(seen.single.method, 'DELETE');
+      expect(seen.single.url.path, '/api/v1/shares/s1');
+    });
+
+    test('a_refused_end_is_reported', () async {
+      answers['/api/v1/shares/s1'] = (403, {'status': 403, 'title': 'No'});
+
+      expect(client().end('s1'), throwsA(isA<StubeProblem>()));
+    });
+  });
 }

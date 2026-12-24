@@ -1,0 +1,168 @@
+import 'package:http/http.dart' as http;
+import 'package:material_ui/material_ui.dart';
+import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+/// Lets a person end their access to an album someone else shared with them.
+///
+/// Only a share that names the person can be ended by them, so the album's shares are read
+/// before anything is asked, and an album for the whole household says why it stays.
+class SharedAlbumLeave extends StatefulWidget {
+  /// Creates the action for [album].
+  const SharedAlbumLeave({
+    required this.album,
+    required this.session,
+    required this.httpClient,
+    required this.isSessionActive,
+    required this.onAuthenticationFailure,
+    required this.onRetryAfter,
+    required this.onLeft,
+    this.enabled = true,
+    super.key,
+  });
+
+  /// The album that is shared with this account.
+  final PhotosAlbumSummary album;
+
+  /// The account that leaves.
+  final AccountSession session;
+
+  /// Shared HTTP transport.
+  final http.Client httpClient;
+
+  /// Confirms requests still belong to this session.
+  final bool Function(AccountSession session) isSessionActive;
+
+  /// Ends the expired account through its account-scoped sign-out path.
+  final Future<void> Function(AccountSession session) onAuthenticationFailure;
+
+  /// Called with the time the server asks to wait.
+  final ValueChanged<Duration> onRetryAfter;
+
+  /// Called once no share names the account any more.
+  final VoidCallback onLeft;
+
+  /// Whether requests may be sent now.
+  final bool enabled;
+
+  @override
+  State<SharedAlbumLeave> createState() => _SharedAlbumLeaveState();
+}
+
+class _SharedAlbumLeaveState extends State<SharedAlbumLeave> {
+  final _leave = FocusNode();
+  SharedWithMe? _asked;
+  String? _notice;
+  bool _busy = false;
+
+  bool get _current => mounted && widget.isSessionActive(widget.session);
+
+  SharingClient get _sharing => SharingClient.forSession(
+    widget.session,
+    httpClient: widget.httpClient,
+    isCurrent: () => _current,
+    onAuthenticationFailure: widget.onAuthenticationFailure,
+  );
+
+  @override
+  void dispose() {
+    _leave.dispose();
+    super.dispose();
+  }
+
+  Future<void> _run(Future<void> Function() action) async {
+    if (_busy || !widget.enabled) return;
+    setState(() {
+      _busy = true;
+      _notice = null;
+    });
+    try {
+      await action();
+    } on Object catch (error) {
+      if (!_current) return;
+      final problem = error is StubeProblem ? error : null;
+      if (problem?.retryAfter case final delay? when delay > Duration.zero) {
+        widget.onRetryAfter(delay);
+      }
+      _notice = problem?.title ?? 'Could not leave the album. Try again.';
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _ask() => _run(() async {
+    final shares = await _sharing.withMe(widget.album.id);
+    if (!_current) return;
+    if (shares.own.isNotEmpty) {
+      _asked = shares;
+    } else if (shares.others) {
+      _notice =
+          '“${widget.album.title}” is shared with everyone in the household, '
+          'so you cannot leave it.';
+    } else {
+      widget.onLeft();
+    }
+  });
+
+  Future<void> _confirm(SharedWithMe asked) => _run(() async {
+    final sharing = _sharing;
+    for (final share in asked.own) {
+      await sharing.end(share);
+    }
+    if (_current) widget.onLeft();
+  });
+
+  void _cancel() {
+    setState(() {
+      _asked = null;
+      _notice = null;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _leave.requestFocus();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final asked = _asked;
+    final ready = widget.enabled && !_busy;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (asked != null)
+          Text(
+            'Leave “${widget.album.title}”? '
+            '${asked.others ? 'It is also shared with everyone in the household, so you will still see it.' : 'You will no longer see it.'}',
+          ),
+        if (_notice case final notice?)
+          Semantics(liveRegion: true, child: Text(notice)),
+        if (_busy)
+          StubeLoading(
+            label: asked == null
+                ? 'Checking how it is shared'
+                : 'Leaving the album',
+          )
+        else if (asked == null)
+          TextButton(
+            focusNode: _leave,
+            onPressed: ready ? _ask : null,
+            child: const Text('Leave album'),
+          )
+        else
+          Wrap(
+            children: [
+              TextButton(
+                autofocus: true,
+                onPressed: _cancel,
+                child: const Text('Cancel'),
+              ),
+              TextButton(
+                onPressed: ready ? () => _confirm(asked) : null,
+                child: const Text('Leave'),
+              ),
+            ],
+          ),
+      ],
+    );
+  }
+}

@@ -32,6 +32,8 @@ In the **Albums** section, choose **Load albums** to load albums owned by the si
 
 Choose **Shared with me** above the list to see the albums other people in your household share with you, with the name of the person who shared each one. You can look at the photos and videos. You cannot change the album. **My albums** goes back to your own.
 
+To stop seeing an album, open it, choose **Leave album** below the photos and confirm with **Leave**. An album shared with everyone in the household cannot be left; the app says so.
+
 ![Synthetic albums shared by another person](images/photos-getting-started/shared-albums.png)
 
 ### Preview a still from an owned album
