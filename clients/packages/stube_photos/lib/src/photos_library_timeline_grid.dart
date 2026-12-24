@@ -585,6 +585,8 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
             child: SizedBox(
               height: size,
               child: Row(
+                // An unloaded tile has no content to give it a height.
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   for (var i = 0; i < row.count; i++) ...[
                     if (i > 0) SizedBox(width: tokens.space1),
