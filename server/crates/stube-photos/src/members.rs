@@ -189,16 +189,35 @@ async fn albums_of(tx: &mut HouseholdTx, account: Uuid) -> Result<Vec<Uuid>, sql
         .await
 }
 
-/// Brings `account`'s albums up to date at once, not after the next check's delay.
+/// The albums `account` put photos into that are someone else's.
+async fn albums_added_to(tx: &mut HouseholdTx, account: Uuid) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT DISTINCT i.album_id FROM m_photos.album_items i JOIN m_photos.albums a \
+           ON a.household_id = i.household_id AND a.id = i.album_id \
+          WHERE i.added_by = $1 AND a.owner_account <> $1 ORDER BY i.album_id",
+    )
+    .bind(account)
+    .fetch_all(tx.conn())
+    .await
+}
+
+/// Brings `account`'s albums, and those they added to, up to date at once, not after the
+/// next check's delay.
 async fn recheck(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     scope: &TxScope,
     account: Uuid,
 ) -> Result<(), Problem> {
-    let albums = albums_of(tx, account)
+    let mut albums = albums_of(tx, account)
         .await
         .map_err(|error| Problem::internal(&error))?;
+    albums.extend(
+        albums_added_to(tx, account)
+            .await
+            .map_err(|error| Problem::internal(&error))?,
+    );
+    albums.sort_unstable();
     let mut left = crate::curation::BUDGET;
     for album in &albums {
         left -= crate::curation::check_album(ctx, tx, scope, *album, left).await?;
@@ -212,7 +231,8 @@ async fn recheck(
     Ok(())
 }
 
-/// Deletes the albums of a deleted `account` and forgets its home.
+/// Deletes the albums of a deleted `account` and what it added elsewhere, and forgets its
+/// home.
 async fn forget(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
@@ -222,27 +242,46 @@ async fn forget(
     let albums = albums_of(tx, account)
         .await
         .map_err(|error| Problem::internal(&error))?;
-    let mut destroyed = Vec::new();
+    let mut changed = Vec::new();
     for album in albums {
         let object = ObjectRef::new("photos/album", album);
         ctx.authz()?
             .remove_object_scoped(tx, scope, &object)
             .await?;
-        destroyed.push((
+        changed.push((
             crate::album_delete::delete_row(ctx, tx, album).await?,
             ChangeKind::Destroyed,
         ));
+    }
+    // What they added to other people's albums goes too, and those albums are judged again.
+    let added_to = albums_added_to(tx, account)
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    sqlx::query("DELETE FROM m_photos.album_items WHERE added_by = $1")
+        .bind(account)
+        .execute(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    let mut left = crate::curation::BUDGET;
+    for album in added_to {
+        left -= crate::curation::check_album(ctx, tx, scope, album, left).await?;
+        changed.push((crate::albums::global_id(album)?, ChangeKind::Updated));
+    }
+    if left == 0 {
+        crate::curation::enqueue_check(ctx, tx)
+            .await
+            .map_err(|error| Problem::internal(&crate::curation::JobFailed(error)))?;
     }
     sqlx::query("DELETE FROM m_photos.home_spaces WHERE account_id = $1")
         .bind(account)
         .execute(tx.conn())
         .await
         .map_err(|error| Problem::internal(&error))?;
-    if !destroyed.is_empty() {
+    if !changed.is_empty() {
         // Last: the collection's counter stays locked until commit.
         ctx.changes()
             .map_err(|error| Problem::internal(&error))?
-            .record(tx, crate::albums::COLLECTION, &destroyed)
+            .record(tx, crate::albums::COLLECTION, &changed)
             .await?;
     }
     Ok(())
@@ -463,6 +502,22 @@ mod tests {
                 .write(tx, owner, &[TupleWrite::permanent(editor)], &[])
                 .await
                 .unwrap();
+        }
+
+        /// Gives `who` back the edit right on their own file of `asset`, which leaving purged.
+        async fn restore(&self, who: &Principal, asset: Uuid) {
+            let mut tx = self.begin().await;
+            let file = sqlx::query_scalar("SELECT file_id FROM m_photos.assets WHERE id = $1")
+                .bind(asset)
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+            let editor = TupleKey::new(ObjectRef::new("files/file", file), "editor", account(who));
+            engine()
+                .write(&mut tx, who, &[TupleWrite::permanent(editor)], &[])
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
         }
 
         /// Gives Alice back the edit right on the file of `asset`, which leaving purged.
@@ -768,6 +823,113 @@ mod tests {
             .count("SELECT count(*) FROM m_photos.left_albums")
             .await;
         assert_eq!(marked, 0);
+    }
+
+    impl World {
+        async fn let_carol_add(&self) {
+            let mut tx = self.begin().await;
+            let may_add = TupleKey::new(
+                album_object(self.album),
+                "contributor",
+                account(&self.carol),
+            );
+            engine()
+                .write(&mut tx, &self.alice, &[TupleWrite::permanent(may_add)], &[])
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        }
+
+        /// Lets Carol add to the album, and puts one of her photos in it.
+        async fn carol_adds(&self) -> Uuid {
+            self.let_carol_add().await;
+            let mut tx = self.begin().await;
+            let file = Uuid::now_v7();
+            let id = asset(&mut tx, &self.carol, file, "2026-07-12 10:00:00").await;
+            let editor = TupleKey::new(
+                ObjectRef::new("files/file", file),
+                "editor",
+                account(&self.carol),
+            );
+            engine()
+                .write(&mut tx, &self.carol, &[TupleWrite::permanent(editor)], &[])
+                .await
+                .unwrap();
+            sqlx::query(
+                "INSERT INTO m_photos.album_items (household_id, album_id, asset_id, added_by) \
+                 VALUES (core.current_household(), $1, $2, $3)",
+            )
+            .bind(self.album)
+            .bind(id)
+            .bind(uuid(&self.carol))
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            id
+        }
+    }
+
+    #[tokio::test]
+    async fn leaver_photos_are_hidden_and_return() {
+        let world = World::new().await;
+        let carols = world.carol_adds().await;
+        world.check().await;
+
+        world.remove(&world.carol).await;
+        world
+            .deliver("dev.stube.core.membership.removed", &world.carol)
+            .await;
+        assert_eq!(world.bob_sees([carols]).await, [false]);
+
+        // Leaving ends her share; what she added returns when she is shared with again.
+        world.rejoin(&world.carol).await;
+        world.restore(&world.carol, carols).await;
+        world.check().await;
+        assert_eq!(world.bob_sees([carols]).await, [false]);
+        world.let_carol_add().await;
+        world.check().await;
+        assert_eq!(world.bob_sees([carols]).await, [true]);
+    }
+
+    #[tokio::test]
+    async fn deleted_contributor_leaves_no_row() {
+        let world = World::new().await;
+        let mine = world.own_photo().await;
+        let carols = world.carol_adds().await;
+        world.check().await;
+
+        world
+            .statement(
+                "DELETE FROM core.accounts WHERE id = $1",
+                uuid(&world.carol),
+            )
+            .await;
+        world
+            .deliver("dev.stube.core.account.deleted", &world.carol)
+            .await;
+
+        assert_eq!(world.bob_sees([mine, carols]).await, [true, false]);
+        assert_eq!(
+            world
+                .count("SELECT count(*) FROM m_photos.album_items")
+                .await,
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn left_behind_album_keeps_contributed_photos() {
+        let world = World::new().await;
+        world.home_is_known().await;
+        let mine = world.own_photo().await;
+        let carols = world.carol_adds().await;
+        world.check().await;
+
+        world.leaves().await;
+        world.check().await;
+
+        assert_eq!(world.bob_sees([mine, carols]).await, [true, true]);
     }
 
     #[tokio::test]

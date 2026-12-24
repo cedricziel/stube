@@ -4,16 +4,16 @@ One group, one PR, about 500 changed lines, in order. Nobody can be given the ro
 
 ## 1. Each photo follows the person who added it
 
-- [ ] 1.1 Migration: add `added_by` to the key of `album_items` and index it; prove with `migrations::tests::two_people_can_hold_the_same_photo_in_an_album`.
-- [ ] 1.2 Declare the members-only `contributor` relation and the `add` permission; judge each row by its adder in the curation check; prove with `curation::tests::contributed_photo_needs_the_contributors_right`, `photo_is_hidden_while_its_adder_cannot_view`, `viewer_again_keeps_their_photos` and `identical_photos_are_granted_once`.
-- [ ] 1.3 Recheck the albums a person added to on membership changes, and delete their rows with their account; prove with `members::tests::leaver_photos_are_hidden_and_return` and `deleted_contributor_leaves_no_row`.
-- [ ] 1.4 Keep other people's photos in a left-behind album; prove with `members::tests::left_behind_album_keeps_contributed_photos`.
-
-- [ ] 1.5 Hand each adder's row on when a copy leaves; prove with `each_adder_keeps_their_row_when_a_copy_leaves`.
+- [x] 1.1 Migration: add `added_by` to the key of `album_items` and index it; prove with `migrations::tests::two_people_can_hold_the_same_photo_in_an_album`.
+- [x] 1.2 Declare the members-only `contributor` relation and the `add` permission; judge each row by its adder in the curation check; prove with `curation::tests::contributed_photo_needs_the_contributors_right`, `photo_is_hidden_while_its_adder_cannot_view`, `viewer_again_keeps_their_photos` and `identical_photos_are_granted_once`.
+- [x] 1.3 Recheck the albums a person added to on membership changes, and delete their rows with their account; prove with `members::tests::leaver_photos_are_hidden_and_return` and `deleted_contributor_leaves_no_row`.
+- [x] 1.4 Keep other people's photos in a left-behind album; prove with `members::tests::left_behind_album_keeps_contributed_photos`.
+- [x] 1.5 Hand each adder's row on when a copy leaves; prove with `album_items::tests::each_adder_keeps_their_row_when_a_copy_leaves`.
+- [x] 1.6 Store the adder's own row for a photo the album already shows, answer `already-present`, and tell nothing about a copy it does not show; prove with `album_items::tests::a_visible_copy_is_stored_and_answers_already_present` and `unseen_copy_is_not_revealed`.
 
 ## 2. Adding and removing
 
-- [ ] 2.1 Add by `add`, with `forbidden` for a photo a contributor may not pass on, the `already-present` rule and the left-behind refusal; prove with `album_items::tests::contributor_adds_own_photo`, `viewer_add_is_forbidden`, `view_only_photo_is_skipped`, `unseen_copy_is_not_revealed`, `a_visible_copy_is_stored_and_answers_already_present` and `left_behind_album_takes_no_photo`.
+- [ ] 2.1 Add by `add`, with `forbidden` for a photo a contributor may not pass on, the `already-present` rule and the left-behind refusal; prove with `album_items::tests::contributor_adds_own_photo`, `viewer_add_is_forbidden`, `view_only_photo_is_skipped` and `left_behind_album_takes_no_photo`.
 - [ ] 2.2 Removal of one's own rows, and of any photo by the owner; prove with `album_items::tests::contributor_cannot_remove_others_photos`, `owner_removes_every_copy` and `viewer_again_removes_their_own`.
 
 ## 3. Reading

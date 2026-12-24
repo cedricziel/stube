@@ -181,7 +181,8 @@ async fn flags(ctx: &ModuleCtx, tx: &mut HouseholdTx, twins: &[Twin]) -> Result<
     Ok(())
 }
 
-/// One content in one album: what leaves it, and which copy may take the place.
+/// One adder's place for one content in one album: what leaves it, and which copy may take
+/// it over.
 #[derive(Default)]
 struct Place {
     owner: Uuid,
@@ -191,11 +192,11 @@ struct Place {
     targets: BTreeSet<(bool, Uuid)>,
 }
 
-/// Moves each leaving copy's album place to one remaining copy, if the album's owner holds
-/// both: one already in the album, else the one a listing would show, which gets the time and
-/// author of the earliest item it replaces. A cover moves with its photo. Only one copy per
-/// album and content, so nobody can fill an album by adding copies; it may pass the album's
-/// limit, since it replaces an item.
+/// Moves each leaving copy's album place to one remaining copy, per adder, if that adder holds
+/// both: one they have in the album already, else the one a listing would show, which gets the
+/// time of the earliest item it replaces. A cover moves with its photo, the owner's place first.
+/// Only one copy per album, content and adder, so nobody can fill an album by adding copies; it
+/// may pass the album's limit, since it replaces an item.
 async fn places(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
@@ -208,11 +209,11 @@ async fn places(
     }
     let file_of: HashMap<Uuid, Uuid> = twins.iter().map(|t| (t.leaving, t.file)).collect();
     let (mut old, mut staying) = (Asked::new(), Asked::new());
-    for place in places.values() {
-        old.entry(place.owner)
+    for ((_, _, adder), place) in &places {
+        old.entry(*adder)
             .or_default()
             .extend(place.leaving.iter().map(|asset| file_of[asset]));
-        staying.entry(place.owner).or_default().extend(
+        staying.entry(*adder).or_default().extend(
             place
                 .present
                 .iter()
@@ -222,18 +223,18 @@ async fn places(
     }
     let old = holding(ctx, tx, old, Held::File).await?;
     let staying = holding(ctx, tx, staying, Held::Asset).await?;
-    // `(album, leaving, successor)`, for every move and for the ones that need a new item.
-    let mut moves = Moves::default();
+    // The successor of each `(album, leaving)`, and the items that need a new row.
+    let mut covers = BTreeMap::<(Uuid, Uuid), Uuid>::new();
     let mut inserts = Moves::default();
-    for ((album, _), place) in &mut places {
+    for ((album, _, adder), place) in &mut places {
         place
             .leaving
-            .retain(|asset| old.contains(&(place.owner, file_of[asset])));
+            .retain(|asset| old.contains(&(*adder, file_of[asset])));
         let held = |ranked: &BTreeSet<(bool, Uuid)>| {
             ranked
                 .iter()
                 .map(|(_, asset)| *asset)
-                .find(|asset| staying.contains(&(place.owner, *asset)))
+                .find(|asset| staying.contains(&(*adder, *asset)))
         };
         let (successor, new) = match (held(&place.present), held(&place.targets)) {
             (Some(present), _) => (present, false),
@@ -241,28 +242,38 @@ async fn places(
             (None, None) => continue,
         };
         for asset in &place.leaving {
-            moves.push(*album, *asset, successor);
+            if *adder == place.owner {
+                covers.insert((*album, *asset), successor);
+            } else {
+                covers.entry((*album, *asset)).or_insert(successor);
+            }
             if new {
-                inserts.push(*album, *asset, successor);
+                inserts.push(*album, *asset, successor, *adder);
             }
         }
+    }
+    let mut moves = Moves::default();
+    for ((album, asset), successor) in covers {
+        moves.push(album, asset, successor, Uuid::nil());
     }
     let added: Vec<(Uuid, Uuid)> = sqlx::query_as(
         "WITH added AS ( \
            INSERT INTO album_items (household_id, album_id, asset_id, added_by, added_at) \
-           SELECT DISTINCT ON (i.album_id, m.target) \
+           SELECT DISTINCT ON (i.album_id, m.target, i.added_by) \
                   i.household_id, i.album_id, m.target, i.added_by, i.added_at \
-             FROM unnest($1::uuid[], $2::uuid[], $3::uuid[]) AS m(album, leaving, target) \
-             JOIN album_items i ON i.household_id = $4 AND i.album_id = m.album \
-              AND i.asset_id = m.leaving \
-            ORDER BY i.album_id, m.target, i.added_at, i.added_by \
-           ON CONFLICT (household_id, album_id, asset_id) DO NOTHING \
+             FROM unnest($1::uuid[], $2::uuid[], $3::uuid[], $4::uuid[]) \
+                    AS m(album, leaving, target, adder) \
+             JOIN album_items i ON i.household_id = $5 AND i.album_id = m.album \
+              AND i.asset_id = m.leaving AND i.added_by = m.adder \
+            ORDER BY i.album_id, m.target, i.added_by, i.added_at \
+           ON CONFLICT (household_id, album_id, asset_id, added_by) DO NOTHING \
            RETURNING album_id, asset_id) \
-         SELECT album_id, asset_id FROM added ORDER BY album_id, asset_id",
+         SELECT DISTINCT album_id, asset_id FROM added ORDER BY album_id, asset_id",
     )
     .bind(&inserts.albums)
     .bind(&inserts.leaving)
     .bind(&inserts.successors)
+    .bind(&inserts.adders)
     .bind(tx.household())
     .fetch_all(tx.conn())
     .await
@@ -288,26 +299,31 @@ struct Moves {
     albums: Vec<Uuid>,
     leaving: Vec<Uuid>,
     successors: Vec<Uuid>,
+    adders: Vec<Uuid>,
 }
 
 impl Moves {
-    fn push(&mut self, album: Uuid, leaving: Uuid, successor: Uuid) {
+    fn push(&mut self, album: Uuid, leaving: Uuid, successor: Uuid, adder: Uuid) {
         self.albums.push(album);
         self.leaving.push(leaving);
         self.successors.push(successor);
+        self.adders.push(adder);
     }
 }
 
-/// `(album, owner, asset, failed, content)` of an album item.
-type Item = (Uuid, Uuid, Uuid, bool, Option<Vec<u8>>);
+/// `(album, owner, adder, asset, failed, content)` of an album item.
+type Item = (Uuid, Uuid, Uuid, Uuid, bool, Option<Vec<u8>>);
 
-/// The places the `leaving` copies with a twin hold, per album and content. The albums stay
+/// Places by album, content and adder.
+type Places = BTreeMap<(Uuid, Vec<u8>, Uuid), Place>;
+
+/// The places the `leaving` copies with a twin hold, per album, content and adder. The albums stay
 /// locked until commit, as an add locks them.
 async fn album_places(
     tx: &mut HouseholdTx,
     leaving: &[Uuid],
     twins: &[Twin],
-) -> Result<BTreeMap<(Uuid, Vec<u8>), Place>, Problem> {
+) -> Result<Places, Problem> {
     let mut of: HashMap<Uuid, Vec<&Twin>> = HashMap::new();
     for twin in twins {
         of.entry(twin.leaving).or_default().push(twin);
@@ -322,14 +338,14 @@ async fn album_places(
     .fetch_all(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    let mut places = BTreeMap::<(Uuid, Vec<u8>), Place>::new();
+    let mut places = Places::new();
     if albums.is_empty() {
         return Ok(places);
     }
     let contents: BTreeSet<&[u8]> = twins.iter().map(|twin| twin.content.as_slice()).collect();
     // Items that stay count whatever their space: they show the same photo in the album.
     let items: Vec<Item> = sqlx::query_as(
-        "SELECT al.id, al.owner_account, i.asset_id, a.state = 'failed', a.content_blake3 \
+        "SELECT al.id, al.owner_account, i.added_by, i.asset_id, a.state = 'failed', a.content_blake3 \
            FROM albums al \
            JOIN album_items i ON i.household_id = al.household_id AND i.album_id = al.id \
            JOIN m_photos.assets a ON a.household_id = i.household_id AND a.id = i.asset_id \
@@ -350,20 +366,22 @@ async fn album_places(
     .map_err(|error| Problem::internal(&error))?;
     let leaving: HashSet<Uuid> = leaving.iter().copied().collect();
     let mut staying = Vec::new();
-    for (album, owner, asset, failed, content) in items {
+    for (album, owner, adder, asset, failed, content) in items {
         if let Some(twins) = of.get(&asset) {
-            let place = places.entry((album, twins[0].content.clone())).or_default();
+            let place = places
+                .entry((album, twins[0].content.clone(), adder))
+                .or_default();
             place.owner = owner;
             place.leaving.push(asset);
             place
                 .targets
                 .extend(twins.iter().map(|twin| (twin.failed, twin.target)));
         } else if !leaving.contains(&asset) {
-            staying.push((album, asset, failed, content));
+            staying.push((album, adder, asset, failed, content));
         }
     }
-    for (album, asset, failed, content) in staying {
-        if let Some(place) = content.and_then(|content| places.get_mut(&(album, content))) {
+    for (album, adder, asset, failed, content) in staying {
+        if let Some(place) = content.and_then(|content| places.get_mut(&(album, content, adder))) {
             place.present.insert((failed, asset));
         }
     }
