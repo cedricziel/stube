@@ -781,3 +781,154 @@ async fn submission_fixture() -> SubmissionFixture {
         _storage: storage,
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn revocation_during_submission() {
+    let SubmissionFixture {
+        db,
+        h,
+        alice,
+        ctx,
+        api,
+        id,
+        folder,
+        web,
+        _storage,
+        tokens,
+    } = submission_fixture().await;
+    let mut blocker = begin(db.db(), h).await;
+    sqlx::query("SELECT id FROM m_files.nodes WHERE id=$1 FOR UPDATE")
+        .bind(folder)
+        .execute(blocker.conn())
+        .await
+        .unwrap();
+    let pending = tokio::spawn(async move {
+        common::send(
+            web,
+            Method::POST,
+            &format!("/api/files/v1/submissions/{folder}?name=late.pdf"),
+            &tokens[0],
+            &[],
+            Some(b"late"),
+        )
+        .await
+    });
+    // The guest passed preflight and is waiting to publish into the locked folder.
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let waiting: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT FROM pg_locks WHERE NOT granted \
+                 AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))",
+            )
+            .fetch_one(blocker.conn())
+            .await
+            .unwrap();
+            if waiting {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    stube_authz::links::revoke(&ctx, &api, &alice, &id)
+        .await
+        .unwrap();
+    blocker.commit().await.unwrap();
+    assert_eq!(pending.await.unwrap().0, StatusCode::NOT_FOUND);
+    let mut tx = begin(db.db(), h).await;
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM m_files.nodes WHERE parent_id=$1")
+        .bind(folder)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn expired_submission_token_cannot_publish() {
+    let fixture = submission_fixture().await;
+    let mut tx = begin(fixture.db.db(), fixture.h).await;
+    sqlx::query("UPDATE core.share_links SET expires_at = now() - interval '1 minute'")
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let (status, problem) = call(
+        fixture.web,
+        Method::POST,
+        &format!("/api/files/v1/submissions/{}?name=form.pdf", fixture.folder),
+        &fixture.tokens[0],
+        None,
+        Some("late"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(problem["type"], "urn:stube:problem:unauthenticated");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn submission_only_accepts_the_exact_folder() {
+    let f = submission_fixture().await;
+    let (space, root) = home(&f.ctx, &f.alice).await;
+    let mut tx = begin(f.db.db(), f.h).await;
+    let sibling = linked_folder(&mut tx, &f.alice, space, root, "Sibling").await;
+    let nested = linked_folder(&mut tx, &f.alice, space, f.folder, "Nested").await;
+    tx.commit().await.unwrap();
+    let other = household(f.db.db(), "Elsewhere").await;
+    let bob = member(f.db.db(), other, "member").await;
+    let foreign = owned_folder(&f.db, &bob, &f.ctx).await;
+    for (house, destination) in [(f.h, sibling), (f.h, nested), (other, foreign)] {
+        let path = format!("/api/files/v1/submissions/{destination}?name=form.pdf");
+        let (status, problem) = call(
+            f.web.clone(),
+            Method::POST,
+            &path,
+            &f.tokens[0],
+            None,
+            Some("wrong"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(problem["type"], "urn:stube:problem:not-found");
+        let mut tx = begin(f.db.db(), house).await;
+        let count: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM m_files.nodes WHERE parent_id=$1")
+                .bind(destination)
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+        assert_eq!(count, 0);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn expiry_during_submission_rolls_back_metadata() {
+    let f = submission_fixture().await;
+    let mut tx = begin(f.db.db(), f.h).await;
+    // Simulate expiry as the file metadata settles, without a wall-clock sleep.
+    sqlx::raw_sql(
+        "CREATE FUNCTION m_files.expire_request() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+            UPDATE core.share_links SET expires_at = clock_timestamp() - interval '1 second';
+            RETURN NEW;
+         END $$;
+         CREATE TRIGGER expire_request AFTER UPDATE OF size ON m_files.nodes
+         FOR EACH ROW EXECUTE FUNCTION m_files.expire_request();",
+    )
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let path = format!("/api/files/v1/submissions/{}?name=form.pdf", f.folder);
+    let (status, problem) =
+        call(f.web, Method::POST, &path, &f.tokens[0], None, Some("late")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{problem}");
+    let mut tx = begin(f.db.db(), f.h).await;
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM m_files.nodes WHERE parent_id=$1")
+        .bind(f.folder)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+}
