@@ -23,11 +23,16 @@
     adding: boolean;
     /** Called before the dialog opens, so the count is read afresh; its answer is not waited for. */
     onopen?: () => void;
-    /** Called after the album was shared or a share removed, so the count is read afresh. */
-    onchange?: () => void;
+    /**
+     * Called after the album was shared or a share removed, so the count is read afresh. That can be
+     * after the screen moved on: `sharedId` is the album the dialog was opened for.
+     */
+    onchange?: (sharedId: string) => void;
   } = $props();
 
   let open = $state(false);
+  /** Not a prop read when the share finishes: by then `id` can be another album's. */
+  let openedFor = "";
   const count = $derived(notShownLabel(notShown));
   const formats = {
     date: (iso: string): string =>
@@ -41,6 +46,7 @@
 <Button
   onclick={() => {
     onopen?.();
+    openedFor = id;
     open = true;
   }}>Share</Button
 >
@@ -50,7 +56,7 @@
     : "People you share with can look at the photos and videos. They cannot add, change or remove any."}>
   {#if open}
     {#key id}
-      <SharePanel {ctx} object={id} {formats} roles={adding ? LOOKING_AND_ADDING : LOOKING} links={false} everyone changeRoles heading={false} {onchange} />
+      <SharePanel {ctx} object={id} {formats} roles={adding ? LOOKING_AND_ADDING : LOOKING} links={false} everyone changeRoles heading={false} onchange={() => onchange?.(openedFor)} />
     {/key}
     <div aria-live="polite">
       {#if count}<p class="count">{count}</p>{/if}
