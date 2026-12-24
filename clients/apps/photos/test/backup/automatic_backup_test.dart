@@ -284,6 +284,47 @@ void main() {
       },
     );
 
+    // Account A (choice off) and account B (on): the schedule belongs to whichever is shown.
+    group('a_reconciliation_that_is_no_longer_for_the_shown_account', () {
+      late AutomaticBackupSwitch other;
+      var shown = 'b';
+
+      setUp(() async {
+        other = AutomaticBackupSwitch(
+          Directory('${dir.path}/durable-b'),
+          _scope,
+        );
+        await other.write(on: true);
+        shown = 'b';
+      });
+
+      Future<bool> reconcile(String who) => keepScheduled(
+        switchFile: who == 'a' ? file : other,
+        policy: () async => policy,
+        tasks: BackgroundTasks(),
+        isCurrent: () => shown == who,
+      );
+
+      test('finishing_last_leaves_the_schedule_alone', () async {
+        await file.write(on: false);
+
+        await reconcile('b');
+        await reconcile('a');
+
+        expect(asked.map((c) => c.method), ['schedule']);
+      });
+
+      test('finishing_first_is_followed_by_the_shown_account', () async {
+        await file.write(on: false);
+        shown = 'a';
+        await reconcile('a');
+        shown = 'b';
+        await reconcile('b');
+
+        expect(asked.map((c) => c.method), ['cancel', 'schedule']);
+      });
+    });
+
     test('a_system_that_refuses_is_reported_not_thrown', () async {
       await file.write(on: true);
       failure = PlatformException(code: 'no');

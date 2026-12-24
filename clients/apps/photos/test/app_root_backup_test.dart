@@ -1328,21 +1328,72 @@ void main() {
       expect(asked, ['schedule', 'cancel']);
     });
 
-    testWidgets(
-      'an_android_phone_is_not_asked_while_the_switch_is_not_offered',
-      (tester) async {
-        await arrange(tester);
-        chooseAutomatic(alex);
+    testWidgets('an_android_phone_is_asked_without_being_told_how', (
+      tester,
+    ) async {
+      await arrange(tester);
+      chooseAutomatic(alex);
 
-        await start(tester, silentNetwork());
-        for (var i = 0; i < 80 && asked.isEmpty; i++) {
+      await start(tester, silentNetwork());
+      for (var i = 0; i < 80 && asked.isEmpty; i++) {
+        await real_(tester, const Duration(milliseconds: 25));
+      }
+
+      expect(asked, ['schedule']);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+    group('a choice saved as off is applied again at start', () {
+      FakeNativeUploads held() {
+        final chunks = Directory.systemTemp.createTempSync('native-start');
+        addTearDown(() => chunks.deleteSync(recursive: true));
+        return FakeNativeUploads(chunks);
+      }
+
+      String keyOf(AccountSession s) =>
+          nativeAccountKey(backupScopeFor(s.record.server, s.record.accountId));
+
+      testWidgets('for every account that is still signed in', (tester) async {
+        await arrange(tester);
+        final uploads = held();
+        // Alex turned it off and the stop failed; Bea never made the choice.
+        final scope = backupScopeFor(alex.record.server, alex.record.accountId);
+        await tester.runAsync(
+          () => AutomaticBackupSwitch(durableOf(alex), scope).write(on: false),
+        );
+
+        await start(
+          tester,
+          silentNetwork(),
+          backgroundTasks: BackgroundTasks(),
+          nativeUploads: uploads,
+        );
+        for (var i = 0; i < 80 && uploads.stopped.length < 2; i++) {
           await real_(tester, const Duration(milliseconds: 25));
         }
 
-        expect(asked, isEmpty);
-      },
-      variant: TargetPlatformVariant.only(TargetPlatform.android),
-    );
+        expect(uploads.stopped, contains((keyOf(alex), true)));
+        expect(uploads.stopped, contains((keyOf(bea), true)));
+      });
+
+      testWidgets('but not for an account that has it on', (tester) async {
+        await arrange(tester);
+        final uploads = held();
+        chooseAutomatic(alex);
+
+        await start(
+          tester,
+          silentNetwork(),
+          backgroundTasks: BackgroundTasks(),
+          nativeUploads: uploads,
+        );
+        for (var i = 0; i < 80 && uploads.stopped.isEmpty; i++) {
+          await real_(tester, const Duration(milliseconds: 25));
+        }
+        await real_(tester, const Duration(milliseconds: 100));
+
+        expect(uploads.stopped.map((s) => s.$1), isNot(contains(keyOf(alex))));
+      });
+    });
 
     testWidgets('a_platform_without_a_schedule_asks_for_nothing', (
       tester,
@@ -1381,6 +1432,34 @@ void main() {
         findsNothing,
       );
     });
+
+    testWidgets(
+      'a_platform_with_no_schedule_to_ask_shows_none_even_when_offered',
+      (tester) async {
+        await arrange(tester);
+        await tester.runAsync(() => enrol(alex));
+        await start(
+          tester,
+          silentNetwork(),
+          backupBuilder: (s, isCurrent) => PhotosBackup(
+            session: s,
+            directories: AccountDirectories(phone.accounts),
+            httpClient: silentNetwork(),
+            isCurrent: isCurrent,
+            onAuthenticationFailure: (_) async {},
+            offerAutomatic: true,
+          ),
+        );
+
+        await openBackup(tester);
+
+        expect(find.byType(PhotosBackupPage), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('photos-backup-automatic')),
+          findsNothing,
+        );
+      },
+    );
 
     testWidgets(
       'a_build_that_offers_it_shows_the_switch_on_the_backup_screen',

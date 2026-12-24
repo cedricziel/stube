@@ -13,7 +13,7 @@ import 'account_labels.dart';
 import 'account_selection.dart';
 import 'app_storage.dart';
 import 'backup/account_scope.dart' show AccountScope;
-import 'backup/automatic_backup.dart' show keepScheduledFor;
+import 'backup/automatic_backup.dart' show keepScheduledFor, reapplyOff;
 import 'backup/background_tasks.dart';
 import 'backup/backup_enrollment.dart';
 import 'backup/device_conditions.dart' show deviceConditionsFrom;
@@ -64,9 +64,6 @@ const photosOAuthApp = OAuthApp(
 /// What the connect page says under its heading in Photos.
 const photosConnectIntro =
     'Enter the address of your Stube server. Your photos stay on it.';
-
-/// Whether this build offers the switch for automatic backup; see [AppRoot.offerAutomaticBackup].
-const _automaticBackupOffered = bool.fromEnvironment('STUBE_AUTOMATIC_BACKUP');
 
 /// What the app has once account storage is granted.
 class _Services {
@@ -325,18 +322,19 @@ class AppRoot extends StatefulWidget {
     this.backupOnboarding,
     this.nativeUploads,
     this.backgroundTasks,
-    this.offerAutomaticBackup = _automaticBackupOffered,
+    this.offerAutomaticBackup = true,
     super.key,
   });
 
   /// The platform's one-shot schedule of the backup tasks, kept in step with the person's choice
   /// to back up automatically when an account signs in or the account list changes. None means the
-  /// platform's own where it has one (iPhone) and nothing elsewhere; a test passes a fake.
+  /// platform's own where it has one (iPhone and Android) and nothing elsewhere; a test passes a fake.
   final BackgroundTasks? backgroundTasks;
 
-  /// Whether the Backup screen offers the switch "Keep backing up automatically". Off unless the
-  /// build says so (`--dart-define=STUBE_AUTOMATIC_BACKUP=true`): the choice has to be tried on a
-  /// phone first. A choice already saved is kept scheduled either way.
+  /// Whether the Backup screen and the setup offer "Keep backing up automatically". Only where
+  /// there is a system schedule to ask ([backgroundTasks], the phone's own): without one the
+  /// choice would change nothing, so nothing is offered. A choice already saved is kept scheduled
+  /// either way.
   final bool offerAutomaticBackup;
 
   /// The system's background uploads, whose sessions end with the account that owns them. None
@@ -1433,8 +1431,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   }
 
   BackgroundTasks? get _tasks =>
-      widget.backgroundTasks ??
-      platformBackgroundTasks(androidOffered: widget.offerAutomaticBackup);
+      widget.backgroundTasks ?? platformBackgroundTasks();
 
   // The account the system's schedule was last kept for: set again when another session shows.
   AccountSession? _scheduledFor;
@@ -1451,19 +1448,29 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       final base = _services?.directories.base;
       if (identical(_scheduledFor, session) || base == null) return;
       _scheduledFor = session;
-      unawaited(keepScheduledFor(session, base, tasks));
+      // Another session may show before the reads end; then this one says nothing.
+      unawaited(
+        keepScheduledFor(
+          session,
+          base,
+          tasks,
+          isCurrent: () => mounted && identical(_scheduledFor, session),
+        ),
+      );
     } else if ((page is _SignIn || page is _Connect) && _scheduledFor != null) {
       _scheduledFor = null;
       unawaited(tasks.cancel().then<void>((_) {}, onError: (Object _) {}));
     }
   }
 
+  NativeUploads? get _uploads =>
+      widget.nativeUploads ??
+      (defaultTargetPlatform == TargetPlatform.iOS
+          ? MethodChannelNativeUploads()
+          : null);
+
   NativeAccountCleanup? get _nativeCleanup {
-    final uploads =
-        widget.nativeUploads ??
-        (defaultTargetPlatform == TargetPlatform.iOS
-            ? MethodChannelNativeUploads()
-            : null);
+    final uploads = _uploads;
     return uploads == null ? null : NativeAccountCleanup(uploads);
   }
 
@@ -1479,6 +1486,15 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     if (_nativeRetained || kept == null || cleanup == null) return;
     _nativeRetained = true;
     unawaited(cleanup.retain(kept));
+    // A choice saved as off whose stop did not go through is applied now, for each account that
+    // is still signed in.
+    final uploads = _uploads;
+    final base = _services?.directories.base;
+    if (uploads != null && base != null) {
+      for (final session in result.sessions) {
+        unawaited(reapplyOff(session, base, uploads));
+      }
+    }
   }
 
   /// The sign-out's cancelation of the account's scheduled work: its running import is stopped and

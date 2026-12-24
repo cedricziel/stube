@@ -41,16 +41,15 @@ void main() {
   }
 
   test('the_phones_that_have_a_schedule', () {
-    bool has(TargetPlatform platform, {required bool androidOffered}) {
+    bool has(TargetPlatform platform) {
       debugDefaultTargetPlatformOverride = platform;
-      return platformBackgroundTasks(androidOffered: androidOffered) != null;
+      return platformBackgroundTasks() != null;
     }
 
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
-    expect(has(TargetPlatform.iOS, androidOffered: false), isTrue);
-    expect(has(TargetPlatform.android, androidOffered: false), isFalse);
-    expect(has(TargetPlatform.android, androidOffered: true), isTrue);
-    expect(has(TargetPlatform.linux, androidOffered: true), isFalse);
+    expect(has(TargetPlatform.iOS), isTrue);
+    expect(has(TargetPlatform.android), isTrue);
+    expect(has(TargetPlatform.linux), isFalse);
   });
 
   test('schedule_sends_the_policys_choices_and_cancel_takes_it_back', () async {
