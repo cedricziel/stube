@@ -299,6 +299,23 @@ class CoreApi {
     item: (json) => AuditItem.fromJson(json as Map<String, dynamic>),
   );
 
+  /// listFormerHouseholdMembers
+  Future<FormerHouseholdMembers> listFormerHouseholdMembers() =>
+      _client.get<FormerHouseholdMembers>(
+        '/api/v1/household/former-members',
+        decode: (json) =>
+            FormerHouseholdMembers.fromJson(json as Map<String, dynamic>),
+      );
+
+  /// listFormerHouseholdMembers, all pages.
+  Stream<FormerHouseholdMember> listFormerHouseholdMembersAll() =>
+      _client.pages(
+        '/api/v1/household/former-members',
+
+        item: (json) =>
+            FormerHouseholdMember.fromJson(json as Map<String, dynamic>),
+      );
+
   /// listHouseholdMembers
   Future<HouseholdMembers> listHouseholdMembers() =>
       _client.get<HouseholdMembers>(

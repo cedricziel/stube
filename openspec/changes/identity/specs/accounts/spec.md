@@ -245,6 +245,25 @@ Every member of the current household, including guests, SHALL be able to list i
 - **WHEN** a token bound to a household the account no longer belongs to calls `GET /api/v1/household/members`
 - **THEN** the response is 401 with problem type `urn:stube:problem:unauthenticated`
 
+### Requirement: List former members
+
+A household's owners SHALL be able to name those who left it or were removed, through `GET /api/v1/household/former-members`: the global ID and display name of each account that left or was removed, is not a member now and still exists. The list SHALL NOT carry a username, an email address or a date, and SHALL NOT include an account whose invitation or join was declined. Nobody but an owner reads it. It is REST only.
+
+#### Scenario: Owner lists former members
+
+- **WHEN** an owner calls `GET /api/v1/household/former-members` after one person left and another was removed
+- **THEN** the response is 200 with the global ID and display name of both, and `next_cursor` null
+
+#### Scenario: Not listed
+
+- **WHEN** an account that left has since joined again or has been deleted, or a join was declined
+- **THEN** that account is not in the list
+
+#### Scenario: Only owners
+
+- **WHEN** an `admin`, `member` or `guest` calls `GET /api/v1/household/former-members`
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
+
 ### Requirement: Leaving and removing members
 
 A member SHALL be able to leave the current household (`DELETE /api/v1/household/members/{own id}`); owners and admins SHALL be able to remove members they may manage. Leaving or removal deletes the membership, emits `dev.stube.core.membership.removed`, and immediately invalidates the account's tokens bound to that household.
