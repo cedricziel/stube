@@ -329,6 +329,68 @@ async fn deleted_household_tokens_rejected() {
 }
 
 #[tokio::test]
+async fn members_openapi_matches_wire() {
+    let f = Fixture::new().await;
+    let api = f.api().await;
+    let home = Home::new(&f).await;
+    let admin = home.as_(&f, home.admin, Role::Admin);
+    let wire = api.get(&admin, "/household/members").await;
+    assert_eq!(wire.status, StatusCode::OK, "{}", wire.text);
+
+    let handle = stube_identity::api::ApiHandle::default();
+    let route = stube_identity::api::routes(&handle)
+        .into_iter()
+        .find(|route| route.method == Method::GET && route.path == "/household/members")
+        .expect("GET /household/members is contributed");
+    let operation = serde_json::to_value(&route.op).unwrap();
+    let components = serde_json::to_value(&route.components).unwrap();
+    let schemas = &components["schemas"];
+
+    assert_eq!(
+        operation["responses"]["200"]["content"]["application/json"]["schema"]["$ref"],
+        "#/components/schemas/HouseholdMembers"
+    );
+    let keys = |object: &serde_json::Value| -> Vec<String> {
+        let mut keys: Vec<String> = object.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        keys
+    };
+    let sorted = |names: &serde_json::Value| -> Vec<String> {
+        let mut names: Vec<String> = names
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|name| name.as_str().unwrap().to_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    let list = &schemas["HouseholdMembers"];
+    assert_eq!(keys(&list["properties"]), keys(&wire.body));
+    assert_eq!(sorted(&list["required"]), keys(&wire.body));
+    assert_eq!(
+        list["properties"]["items"]["items"]["$ref"],
+        "#/components/schemas/HouseholdMember"
+    );
+    assert!(wire.body["next_cursor"].is_null());
+
+    let member = &schemas["HouseholdMember"];
+    let item = &wire.body["items"][0];
+    assert_eq!(keys(&member["properties"]), keys(item));
+    assert_eq!(sorted(&member["required"]), keys(item));
+    // The address is there for those who manage members and null, but still there, for the rest.
+    let guest = home.as_(&f, home.guest, Role::Guest);
+    let hidden = api.get(&guest, "/household/members").await;
+    let hidden_item = &hidden.body["items"][0];
+    assert!(hidden_item["email"].is_null(), "{}", hidden.text);
+    assert_eq!(keys(hidden_item), keys(item));
+    assert_eq!(
+        member["properties"]["email"]["type"],
+        json!(["string", "null"])
+    );
+}
+
+#[tokio::test]
 async fn member_sees_no_emails() {
     let f = Fixture::new().await;
     let api = f.api().await;
