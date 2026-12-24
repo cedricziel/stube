@@ -65,6 +65,9 @@ class _Home {
   var silent = false;
   (String, int)? problem;
 
+  /// Answers the month index with 401, which makes the client ask for a new token.
+  var unauthorized = false;
+
   /// Answers one month with a problem.
   (String, int)? monthProblem;
   var months = {'2026-07': 'july-1', '2026-06': 'june-1'};
@@ -97,6 +100,13 @@ class _Home {
       });
     }
     if (path == '/api/photos/v1/timeline/buckets') {
+      if (unauthorized) {
+        return _json({
+          'type': 'urn:stube:problem:unauthenticated',
+          'title': 'No',
+          'status': 401,
+        }, 401);
+      }
       if (problem case (final type, final status)) {
         return _json({
           'type': 'urn:stube:problem:$type',
@@ -482,6 +492,63 @@ void main() {
       final list = await library().listTimelineBuckets();
       return [for (final bucket in list.buckets) bucket.key];
     }
+
+    test(
+      'a_token_lock_that_cannot_be_taken_is_not_an_unreachable_server',
+      () async {
+        // A session whose token requests reach the test server.
+        final adopted = await phone
+            .sessions(tokenClient: home.client)
+            .adopt(serverAt('https://home.example.org'), signedIn());
+        final own = (adopted as SessionAdopted).session;
+        final saved = SavedPhotosLibrary(
+          client: PhotosLibraryClient(
+            session: own,
+            httpClient: home.client,
+            isCurrent: () => true,
+            refreshGeneration: () => 0,
+          ),
+          session: own,
+          isCurrent: () => true,
+          directory: cache,
+          patience: const Duration(milliseconds: 200),
+        );
+        await browse(saved);
+        // An earlier request got no answer: the manager still says so.
+        home.reachable = false;
+        expect(await own.tokens.refresh(), isNull);
+        expect(own.tokens.serverUnreachable, isTrue);
+        home.reachable = true;
+        // The lock cannot be taken (a file where its folder should be).
+        final locks = Directory('${phone.accounts.path}/locks');
+        await locks.delete(recursive: true);
+        await File(locks.path).writeAsString('');
+        home.unauthorized = true;
+
+        await expectLater(
+          saved.listTimelineBuckets(),
+          throwsA(
+            isA<StubeProblem>().having(
+              (e) => e.type,
+              'type',
+              sessionRefreshUnavailable.type,
+            ),
+          ),
+        );
+
+        expect(own.tokens.lastRefreshFailure, RefreshFailure.busy);
+        expect(saved.offline.value, isFalse);
+        // Not offline, but the failure is looked at again once a token can be had.
+        expect(saved.needsLook, isTrue);
+
+        await File(locks.path).delete();
+        await locks.create();
+        home.unauthorized = false;
+        await saved.listTimelineBuckets();
+        expect(saved.needsLook, isFalse);
+        await saved.written;
+      },
+    );
 
     test('only_months_already_opened_are_listed_offline', () async {
       final online = library();
