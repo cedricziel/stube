@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -27,6 +29,9 @@ class _Home {
   /// Who the album is shared with.
   List<String> subjects = [_bea];
 
+  /// Holds back the end of a share.
+  Completer<void>? leaveGate;
+
   bool membersFail = false;
   bool originalGone = false;
 
@@ -39,6 +44,7 @@ class _Home {
     final query = request.url.queryParameters;
     final visible = subjects.isNotEmpty;
     if (request.method == 'DELETE' && path.startsWith('/api/v1/shares/')) {
+      await leaveGate?.future;
       subjects = [
         for (final subject in subjects)
           if (!path.endsWith(subject.split(':').last)) subject,
@@ -400,6 +406,28 @@ void main() {
     await settle(tester);
     expect(find.text('Leave'), findsNothing);
     expect(find.byTooltip('Back to Albums'), findsOneWidget);
+  });
+
+  testWidgets('back_waits_while_the_album_is_being_left', (tester) async {
+    home.leaveGate = Completer<void>();
+    await openShared(tester);
+    await askToLeave(tester);
+    await tester.tap(find.text('Leave'));
+    await tester.pump();
+    final running = find.byWidgetPredicate(
+      (widget) => widget is StubeLoading && widget.label == 'Leaving the album',
+    );
+    expect(running, findsOneWidget);
+
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(running, findsOneWidget);
+
+    home.leaveGate!.complete();
+    await settle(tester);
+    expect(find.text('Nothing shared with you yet'), findsOneWidget);
   });
 
   testWidgets('leaving_ends_the_share_that_names_the_person', (tester) async {
