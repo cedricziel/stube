@@ -19,7 +19,7 @@
   } = $props();
 
   const browser = window as Window & {
-    showDirectoryPicker: (options: {
+    showDirectoryPicker?: (options: {
       mode: "readwrite";
     }) => Promise<FileSystemDirectoryHandle>;
   };
@@ -32,7 +32,7 @@
   onDestroy(() => task?.abort());
 
   async function start(): Promise<void> {
-    if (task) return;
+    if (!browser.showDirectoryPicker || task) return;
     const run = new AbortController();
     task = run;
     error = "";
