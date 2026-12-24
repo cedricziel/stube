@@ -77,7 +77,7 @@ async fn setup() -> (TestDb, ModuleCtx) {
     .unwrap();
     let ctx = ModuleCtxBuilder::new(
         &Contacts.manifest(),
-        Default::default(),
+        ().into(),
         ModuleMetrics::new("contacts", Arc::new(SharedMetrics::default())),
     )
     .tx_source(Arc::new(
