@@ -4,9 +4,6 @@ import 'package:stube_api/stube_api.dart';
 import 'account_session_auth_handler.dart';
 import 'account_sessions.dart';
 
-/// One person in the household, as every other person in it sees them.
-typedef HouseholdMember = ({String id, String displayName, String role});
-
 /// Reads who is in the household (`GET /api/v1/household/members`).
 ///
 /// Modules name people by account id only, so this is where a client takes their names from.
@@ -33,33 +30,21 @@ final class HouseholdMembersClient {
 
   /// Everyone in the household, guests included.
   ///
-  /// The API document gives this route no response type, so the answer is read here; one that is
-  /// not a list of members is a [FormatException].
-  Future<List<HouseholdMember>> listMembers() =>
-      StubeClient(
-        baseUrl: session.server.origin,
-        httpClient: httpClient,
-        auth: AccountSessionAuthHandler(
-          session,
-          isCurrent: isCurrent,
-          onAuthenticationFailure: onAuthenticationFailure,
-        ),
-      ).get<List<HouseholdMember>>(
-        '/api/v1/household/members',
-        decode: (json) => switch (json) {
-          {'items': final List<Object?> items} => [
-            for (final item in items)
-              switch (item) {
-                {
-                  'id': final String id,
-                  'display_name': final String displayName,
-                  'role': final String role,
-                } =>
-                  (id: id, displayName: displayName, role: role),
-                _ => throw const FormatException('Unexpected member'),
-              },
-          ],
-          _ => throw const FormatException('Unexpected member list'),
-        },
-      );
+  /// An answer that is not a list of members is a [FormatException].
+  Future<List<HouseholdMember>> listMembers() async {
+    final client = StubeClient(
+      baseUrl: session.server.origin,
+      httpClient: httpClient,
+      auth: AccountSessionAuthHandler(
+        session,
+        isCurrent: isCurrent,
+        onAuthenticationFailure: onAuthenticationFailure,
+      ),
+    );
+    try {
+      return (await CoreApi(client).listHouseholdMembers()).items;
+    } on TypeError {
+      throw const FormatException('Unexpected member list');
+    }
+  }
 }
