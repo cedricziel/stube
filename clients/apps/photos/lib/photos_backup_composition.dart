@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart'
     show TargetPlatform, ValueListenable, ValueNotifier, defaultTargetPlatform;
@@ -6,6 +7,8 @@ import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
 import 'package:stube_core/stube_core.dart';
 
+import 'backup/automatic_backup.dart';
+import 'backup/background_tasks.dart';
 import 'backup/backup_access.dart';
 import 'backup/backup_access_request.dart';
 import 'backup/backup_enrollment.dart';
@@ -138,12 +141,19 @@ base class PhotosBackup {
     Future<String?> Function()? currentHousehold,
     DateTime Function()? clock,
     Future<void> Function(Duration)? sleep,
+    this._tasks,
+    this._offerAutomatic = false,
   }) : scope = backupScopeFor(session.record.server, session.record.accountId),
        _isCurrent = isCurrent,
        _clock = clock ?? DateTime.now,
        _sleep = sleep ?? Future<void>.delayed,
        _conditions = device.conditions ?? deviceConditionsFrom(),
        _keeper = device.keeper ?? MethodChannelRunKeeper() {
+    final native = _nativeUploads =
+        device.nativeUploads ??
+        (defaultTargetPlatform == TargetPlatform.iOS
+            ? MethodChannelNativeUploads()
+            : null);
     final source = _source = device.source ?? deviceLibrarySource();
     _library = PhotosBackupOnboardingLibrary(
       access: BackupAccessFlow(
@@ -182,11 +192,7 @@ base class PhotosBackup {
       openLedger: openLedger,
       stagingSpace:
           device.stagingSpace ?? const MethodChannelStagingSpaceBridge(),
-      nativeUploads:
-          device.nativeUploads ??
-          (defaultTargetPlatform == TargetPlatform.iOS
-              ? MethodChannelNativeUploads()
-              : null),
+      nativeUploads: native,
       clock: clock,
       sleep: sleep,
     );
@@ -209,6 +215,10 @@ base class PhotosBackup {
 
   late final PhotosBackupOnboardingLibrary _library;
   late final LibrarySource _source;
+  late final NativeUploads? _nativeUploads;
+  final BackgroundTasks? _tasks;
+  final bool _offerAutomatic;
+  AutomaticBackupControl? _automatic;
   final RunKeeper _keeper;
   StreamSubscription<FirstRunState>? _runs;
   var _holding = false;
@@ -293,6 +303,28 @@ base class PhotosBackup {
   var _setupEpoch = 0;
   PhotosBackupOnboardingPorts? _ports;
   RunObserver? _attached;
+
+  /// The choice to keep backing up automatically and what the system does about it, or null while
+  /// the choice is not offered (it is off by default: nothing in the app turns it on until the
+  /// iPhone's whole run has been tried). Saving it, or a changed policy, counts at once.
+  ///
+  /// The control keeps every chunk the system holds that the ledger might still want: it does not
+  /// open the ledger, and the next scheduled run drops what is no longer wanted.
+  AutomaticBackupControl? get automatic {
+    if (!_offerAutomatic) return null;
+    return _automatic ??= AutomaticBackupControl(
+      switchFile: AutomaticBackupSwitch(_durable, scope),
+      uploads: _nativeUploads,
+      accountKey: nativeAccountKey(scope),
+      policy: () async =>
+          await savedBackupPolicy(_durable, scope) ?? const BackupPolicy(),
+      wanted: (_) async => true,
+      tasks: _tasks,
+    );
+  }
+
+  Directory get _durable =>
+      directories.durableFor(session.record.server, session.record.accountId);
 
   /// The ports of the setup flow (opt-in, from the Backup screen).
   PhotosBackupOnboardingPorts get ports => _ports ??= _guarded(host.ports);

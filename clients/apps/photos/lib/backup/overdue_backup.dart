@@ -18,6 +18,10 @@ final class OverdueBackup {
 
   /// Why the newest try since then stopped, or null when there was none.
   final String? stopReason;
+
+  /// Whether the newest try only waits for what the person asked for: Wi-Fi, or the charger.
+  bool get waitsAsChosen =>
+      stopReason == 'waiting-for-wifi' || stopReason == 'waiting-for-charger';
 }
 
 /// Whether the account's automatic backup is overdue, from its files in [durable]. Null when it is

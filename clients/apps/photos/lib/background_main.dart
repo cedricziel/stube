@@ -9,8 +9,13 @@ import 'backup/background_tasks.dart';
 /// engine would find no entry.
 Future<void> runBackgroundBackup() async {
   WidgetsFlutterBinding.ensureInitialized();
+  final tasks = BackgroundTasks();
   await serveBackgroundTasks(
-    tasks: BackgroundTasks(),
-    run: (kind, {required cancel}) => runScheduledBackup(kind, cancel: cancel),
+    tasks: tasks,
+    run: (kind, {required cancel}) => runScheduledBackup(
+      kind,
+      cancel: cancel,
+      parts: HeadlessBackupParts(tasks: tasks),
+    ),
   );
 }

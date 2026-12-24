@@ -8,6 +8,7 @@ import 'package:stube_core/stube_core.dart';
 
 import 'account_selection.dart';
 import 'app_storage.dart';
+import 'backup/automatic_backup.dart';
 import 'backup/background_tasks.dart';
 import 'backup/backup_enrollment.dart' show OpenBackupLedger;
 import 'backup/backup_policy.dart' show DeviceConditions, RunOrigin;
@@ -34,6 +35,7 @@ final class HeadlessBackupParts {
     this.conditions,
     this.stagingSpace,
     this.nativeUploads,
+    this.tasks,
     this.openLedger = openExistingBackupLedger,
     this.currentHousehold,
     this.clock,
@@ -63,6 +65,11 @@ final class HeadlessBackupParts {
 
   /// The system's background uploads (the platform's own when null).
   final NativeUploads? nativeUploads;
+
+  /// The platform's one-shot schedule (iOS: `BGTaskScheduler`), asked for the next run at the start
+  /// of each one. Null where the platform keeps its own schedule (Android), so nothing here is
+  /// specific to a platform: the iOS entry passes it.
+  final BackgroundTasks? tasks;
 
   /// Opens the account's existing ledger.
   final OpenBackupLedger openLedger;
@@ -130,6 +137,17 @@ Future<bool> _runScheduledBackup(
     if (restored.storage != RestoreStorage.ok) return false;
     final chosen = await _selectedAccount(base, restored);
     final session = chosen.session;
+    // The system's requests are one-shot: this run asks for the next one before it starts (a wake of
+    // an upload session is not a scheduled task and asks for nothing). No account: nothing to keep.
+    // An account that could not be read now keeps the schedule as it is: it may come back.
+    final tasks = parts.tasks;
+    if (tasks != null && kind != BackgroundTaskKind.uploadEvents) {
+      if (session != null) {
+        await keepScheduledFor(session, base, tasks);
+      } else if (!chosen.tryAgain) {
+        await _cancelSchedule(tasks);
+      }
+    }
     if (session == null) return !chosen.tryAgain;
     return await runScheduledBackupFor(session, base, client, cancel, parts);
   } on Object {
@@ -254,3 +272,11 @@ bool scheduledRunDone(ForegroundRunResult result) => switch (result) {
     _ => true,
   },
 };
+
+Future<void> _cancelSchedule(BackgroundTasks tasks) async {
+  try {
+    await tasks.cancel();
+  } on Object {
+    // The next start or run asks again; a run never fails over the schedule.
+  }
+}

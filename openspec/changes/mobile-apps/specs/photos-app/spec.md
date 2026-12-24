@@ -81,6 +81,8 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 - **WHEN** the person returns to the Backup screen, or opens it later while the app is still open
 - **THEN** it says that the backup stopped when they left Photos and to press "Back up now", until the next press
 - **AND** on an iPhone the screen says beforehand that leaving Photos or a locked screen stops a backup
+- **AND** while "Keep backing up automatically" is on, an iPhone says instead that new photos are backed up by themselves and that "Back up now" sends them right away until Photos is left, and after a stop that the rest is backed up by itself; the words follow the switch as soon as it is flipped
+- **AND** Android's words do not depend on that switch
 
 #### Scenario: A run that was swiped away does not block the next one
 
@@ -171,7 +173,8 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 - **GIVEN** automatic backup is on
 - **WHEN** no backup has succeeded for 24 hours, counted from the last success or, when that is later, from when automatic backup was turned on
 - **THEN** the Library, with a way to the Backup screen, and the Backup screen say since which day automatic backup has not finished, and why the last try stopped when the app has words for it
-- **AND** the notice goes once a backup succeeds; a scheduled run that handed the system all it takes counts as one
+- **AND** when the last try only waits for what the person chose (Wi-Fi only, only while charging), the Backup screen says it and the Library does not
+- **AND** the notice goes when automatic backup is turned off or once a backup succeeds; a scheduled run that handed the system all it takes counts as one
 - **AND** while automatic backup is off, or this phone is not set up, nothing is said and the Library opens no backup record
 
 #### Scenario: With no run going nothing is said to wait for its turn

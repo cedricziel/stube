@@ -554,9 +554,16 @@ void main() {
   group('leaving the app during a run', () {
     final left = find.textContaining('stopped when you left Photos');
 
-    Future<PhotosBackup> leave(WidgetTester tester) async {
-      final backup = w.makeBackup();
-      await tester.runAsync(() => w.register(backup));
+    Future<PhotosBackup> leave(
+      WidgetTester tester, {
+      bool automatic = false,
+    }) async {
+      if (automatic) platform(TargetPlatform.iOS);
+      final backup = w.makeBackup(offerAutomatic: automatic);
+      await tester.runAsync(() async {
+        await w.register(backup);
+        if (automatic) await backup.automatic!.switchFile.write(on: true);
+      });
       await show(tester, backup);
       await untilShown(tester, _backUpNow, 'the status');
       final read = w.source.hold = Completer<void>();
@@ -590,6 +597,92 @@ void main() {
 
       await show(tester, backup);
       await untilShown(tester, left, 'the words');
+    });
+
+    group('with automatic backup offered', () {
+      final byItself = find.textContaining(
+        'New photos are backed up by themselves',
+      );
+      final stops = find.textContaining('stops when you leave Photos');
+      final automatic = find.byType(SwitchListTile);
+
+      Future<PhotosBackup> open(
+        WidgetTester tester,
+        TargetPlatform phone,
+      ) async {
+        platform(phone);
+        final backup = w.makeBackup(offerAutomatic: true);
+        await tester.runAsync(() => w.register(backup));
+        await show(tester, backup);
+        await untilShown(tester, _backUpNow, 'the status');
+        await until(
+          tester,
+          () => tester.widget<SwitchListTile>(automatic).onChanged != null,
+          'the switch',
+        );
+        return backup;
+      }
+
+      pageTest('an iPhone says what leaving does as the switch is flipped', (
+        tester,
+      ) async {
+        await open(tester, TargetPlatform.iOS);
+        expect(stops, findsOneWidget);
+        expect(byItself, findsNothing);
+
+        await tester.tap(automatic);
+        await untilShown(tester, byItself, 'the words for on');
+        expect(stops, findsNothing);
+
+        await until(
+          tester,
+          () => tester.widget<SwitchListTile>(automatic).onChanged != null,
+          'the choice to be saved',
+        );
+        await tester.tap(automatic);
+        await untilShown(tester, stops, 'the words for off');
+        expect(byItself, findsNothing);
+      });
+
+      pageTest('a saved choice counts when the page opens', (tester) async {
+        platform(TargetPlatform.iOS);
+        final backup = w.makeBackup(offerAutomatic: true);
+        await tester.runAsync(() async {
+          await w.register(backup);
+          await backup.automatic!.switchFile.write(on: true);
+        });
+        await show(tester, backup);
+
+        await untilShown(tester, byItself, 'the words for on');
+      });
+
+      pageTest('a run that was left goes on by itself on an iPhone', (
+        tester,
+      ) async {
+        await leave(tester, automatic: true);
+
+        await untilShown(
+          tester,
+          find.textContaining('The rest is backed up by itself'),
+          'the words',
+        );
+        expect(left, findsOneWidget);
+      });
+
+      pageTest('Android says the same with the switch on', (tester) async {
+        await open(tester, TargetPlatform.android);
+        final goesOn = find.textContaining('goes on when you leave');
+        expect(goesOn, findsOneWidget);
+
+        await tester.tap(automatic);
+        await until(
+          tester,
+          () => tester.widget<SwitchListTile>(automatic).value,
+          'the switch to be on',
+        );
+        expect(goesOn, findsOneWidget);
+        expect(byItself, findsNothing);
+      });
     });
 
     pageTest('an Android phone that will not keep it going says so', (
