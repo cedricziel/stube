@@ -124,4 +124,29 @@ void main() {
       },
     );
   }
+
+  test('concurrent_edits_keep_both_drafts', () async {
+    body = 'bike';
+    version++;
+    await pair.check();
+    expect(requests, isEmpty);
+    final other = await pair.compare('Trip.txt');
+    expect(other.readAsStringSync(), 'bike');
+    expect(draft.readAsStringSync(), 'bus');
+    await Pair(home, client, owner).confirm('Trip.txt');
+    expect(requests.single.headers['if-match'], '"2"');
+    expect(body, 'bus');
+    expect(other.readAsStringSync(), 'bike');
+  });
+  test('late_remote_edit_reopens_conflict', () async {
+    body = 'bike';
+    version++;
+    await pair.compare('Trip.txt');
+    body = 'ship';
+    version++;
+    await expectLater(pair.confirm('Trip.txt'), throwsStateError);
+    expect(requests, isEmpty);
+    expect(draft.readAsStringSync(), 'bus');
+    expect(body, 'ship');
+  });
 }
