@@ -152,8 +152,17 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
               }
               return Column(
                 children: <Widget>[
-                  for (final album in offered) _album(album, tokens),
+                  for (final album in offered)
+                    if (!album.automatic) _album(album, tokens),
                   for (final id in missing) _missing(id, tokens),
+                  if (offered.any((album) => album.automatic))
+                    StubeSettingsGroup(
+                      title: 'Automatic groups',
+                      children: <Widget>[
+                        for (final album in offered)
+                          if (album.automatic) _album(album, tokens),
+                      ],
+                    ),
                 ],
               );
             },
