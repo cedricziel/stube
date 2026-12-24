@@ -1091,6 +1091,25 @@ async fn retention_releases_history_after_membership_loss() {
         .await
         .unwrap();
     tx.commit().await.unwrap();
+    // The request may already have passed the gateway when membership ends.
+    let path = format!("{FILES}/{id}/versions");
+    let args = serde_json::json!({"id":format!("stube:files:file:{id}")});
+    let error = world
+        .tool(&world.alice, "versions", args)
+        .await
+        .unwrap_err();
+    assert_eq!(error.status(), StatusCode::NOT_FOUND);
+    let (status, body) = common::call(
+        world.app(&world.alice),
+        Method::GET,
+        &path,
+        TOKEN,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["type"], error.type_uri());
     stube_files::purge::expire(&world.context(), &scope)
         .await
         .unwrap();

@@ -66,9 +66,10 @@ async fn authorize(
     .ok_or_else(missing)?;
     let file = ObjectRef::new("files/file", id);
     let authz = ctx.authz()?;
-    if !Chain::load(tx, id)
-        .await?
-        .is_some_and(|chain| chain.is_live())
+    if !crate::history::member(ctx, tx, account).await?
+        || !Chain::load(tx, id)
+            .await?
+            .is_some_and(|chain| chain.is_live())
         || !authz.check(tx, p, "own", &file).await?
         || !authz.check(tx, p, "view", &file).await?
         || !authz.check(tx, p, "edit", &file).await?

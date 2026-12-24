@@ -31,7 +31,11 @@ pub(crate) async fn discard(
     Ok(())
 }
 
-async fn member(ctx: &ModuleCtx, tx: &mut HouseholdTx, account: Uuid) -> Result<bool, Problem> {
+pub(crate) async fn member(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    account: Uuid,
+) -> Result<bool, Problem> {
     let account = AccountId::from_uuid(account).map_err(|error| Problem::internal(&error))?;
     let household = ObjectRef::new("core/household", tx.household().uuid());
     Ok(ctx
