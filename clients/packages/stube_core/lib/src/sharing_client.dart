@@ -44,6 +44,9 @@ final class SharedWithMe {
   final bool others;
 }
 
+/// One share of an object, as its owner sees it.
+typedef ObjectShare = ({String id, String subject});
+
 /// Reads the direct shares and public links of one object: the two questions that decide
 /// whether what is put below a folder stays private to its owner. Both calls need the `share`
 /// permission on the object, so an account that lacks it gets a [StubeProblem] with status 403
@@ -123,6 +126,28 @@ final class SharingClient {
     }
     return SharedWithMe(own: own, others: others);
   }
+
+  /// Every share of the object with the global id [object]. Only who may share it can read them.
+  Future<List<ObjectShare>> shares(String object) async => [
+    await for (final share in CoreApi(
+      _client,
+    ).listSharesAll(object: object, limit: 100))
+      (id: share.id, subject: share.subject),
+  ];
+
+  /// Lets [subject] look at [object]: the global id of an account, or of the household, which
+  /// means everyone in it except guests, whoever joins later included.
+  Future<void> shareToView(String object, {required String subject}) =>
+      CoreApi(_client).createShare(
+        body: ShareRequest(
+          object: object,
+          subject: subject,
+          role: 'viewer',
+          audience: subject.startsWith('stube:core:household:')
+              ? Audience.members
+              : null,
+        ),
+      );
 
   /// Ends the share [id]. One that is gone already counts as ended.
   Future<void> end(String id) async {

@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'album_share_view.dart';
 import 'photo_capture_time.dart';
 import 'photos_video_page.dart';
 import 'shared_album_leave.dart';
@@ -29,6 +30,7 @@ class OwnerAlbumContentsView extends StatefulWidget {
     this.onMembershipChanged,
     this.ownerName,
     this.onLeft,
+    this.canShare = false,
     this.now,
     super.key,
   });
@@ -73,6 +75,9 @@ class OwnerAlbumContentsView extends StatefulWidget {
   /// offered.
   final VoidCallback? onLeft;
 
+  /// Whether the owner can choose who sees the album.
+  final bool canShare;
+
   /// Clock used by retry countdowns; apps use wall time.
   final DateTime Function()? now;
 
@@ -102,6 +107,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   bool _hasLoadedContents = false;
   bool _showDescription = false;
   bool _accessLost = false;
+  bool _sharing = false;
   String? _nextCursor;
   String? _failedCursor;
   bool _failedFirstPage = false;
@@ -111,6 +117,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   Timer? _deadlineTimer;
   final _gridFocus = FocusNode(skipTraversal: true);
   final _albumsBack = FocusNode();
+  final _shareButton = FocusNode();
   final _previewFocus = FocusNode();
   final _previewBack = FocusNode();
   final _removeButton = FocusNode();
@@ -170,6 +177,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     }
     _gridFocus.dispose();
     _albumsBack.dispose();
+    _shareButton.dispose();
     _previewFocus.dispose();
     _previewBack.dispose();
     _removeButton.dispose();
@@ -1016,7 +1024,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Visibility(
-          visible: previewAsset == null && !_previewUnavailable,
+          visible: !_sharing && previewAsset == null && !_previewUnavailable,
           maintainState: true,
           child: CallbackShortcuts(
             bindings: {
@@ -1025,7 +1033,19 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             child: _buildContents(context),
           ),
         ),
-        if (previewAsset != null || _previewUnavailable)
+        if (_sharing)
+          AlbumShareView(
+            album: widget.album,
+            session: widget.session,
+            httpClient: widget.httpClient,
+            isSessionActive: widget.isSessionActive,
+            onAuthenticationFailure: widget.onAuthenticationFailure,
+            onRetryAfter: _retryAfter,
+            onChanged: () => widget.onMembershipChanged?.call(),
+            onBack: _closeSharing,
+            enabled: _remaining == null,
+          )
+        else if (previewAsset != null || _previewUnavailable)
           CallbackShortcuts(
             bindings: {
               const SingleActivator(LogicalKeyboardKey.escape): _escapePreview,
@@ -1259,6 +1279,18 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       ),
   ];
 
+  void _retryAfter(Duration delay) {
+    widget.onRetryAfter(widget.session, _now.add(delay));
+    _watchDeadline();
+  }
+
+  void _closeSharing() {
+    setState(() => _sharing = false);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _shareButton.requestFocus();
+    });
+  }
+
   Widget _buildContents(BuildContext context) {
     final generation = _generation;
     final description = widget.album.description.trim();
@@ -1294,6 +1326,15 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
                         widget.onEdit?.call();
                       }
                     },
+                  ),
+                if (widget.canShare && _owned && !_accessLost)
+                  IconButton(
+                    focusNode: _shareButton,
+                    tooltip: 'Share album ${widget.album.title}',
+                    icon: const Icon(Icons.person_add_alt_outlined),
+                    onPressed: _hasLoadedContents && _remaining == null
+                        ? () => setState(() => _sharing = true)
+                        : null,
                   ),
                 IconButton(
                   tooltip: 'Refresh album contents',
@@ -1435,10 +1476,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             httpClient: widget.httpClient,
             isSessionActive: widget.isSessionActive,
             onAuthenticationFailure: widget.onAuthenticationFailure,
-            onRetryAfter: (delay) {
-              widget.onRetryAfter(widget.session, _now.add(delay));
-              _watchDeadline();
-            },
+            onRetryAfter: _retryAfter,
             onLeft: onLeft,
             enabled: _remaining == null,
           ),
