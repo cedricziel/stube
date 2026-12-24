@@ -275,12 +275,9 @@ async fn owner_link_parity() {
         &json!({"items":[], "next_cursor":null})
     );
     let denied = f.token("agent", "demo:read", "/mcp", f.home);
-    assert!(
-        f.mcp_call(&denied, "core_list_my_links", &json!({}))
-            .body
-            .get("error")
-            .is_some()
-    );
+    let reply = f.mcp_call(&denied, "core_list_my_links", &json!({}));
+    assert_eq!(reply.status, 403, "{}", reply.text);
+    assert_eq!(reply.problem(), "urn:stube:problem:forbidden");
     f.stop().await;
 }
 
