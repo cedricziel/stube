@@ -43,4 +43,4 @@ If the server was rebuilt and the browser no longer recognizes the command, run 
 
 ## Include new documents from Files
 
-After pairing, stop the command and run `dart run bin/stube.dart https://home.example tree`. Type `include` to receive new documents and managed subfolders and sync edits inside them. This choice persists. Resolve a nested conflict with its relative path, such as `compare 'Plans/Trip.txt'`. Restore a missing or renamed item to resume discovery. A link or unsupported item can also block a path.
+After pairing, stop the command and run `dart run bin/stube.dart https://home.example tree`. Type `include` to receive new documents and managed subfolders and sync edits inside them. This choice persists. Resolve a nested conflict with its relative path, such as `compare 'Plans/Trip.txt'`. Restore a missing or renamed item to resume discovery. A link or unsupported item can also block a path. Names that collide after Unicode normalization or case folding, or contain characters unknown to the installed GLib, pause the check.
