@@ -150,6 +150,7 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
     required this._accountKey,
     required this._fetch,
     this.maxInFlight = 6,
+    this.maxImages = 600,
     this.retryAfterCap,
     this.automaticReloadLimit = const Duration(minutes: 1),
     DateTime Function()? now,
@@ -168,6 +169,10 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
 
   /// Refusals in a row after which a thumbnail offers retry.
   static const _maxRefusals = 5;
+
+  /// The most thumbnails kept once loaded. The tiles shown longest ago lose
+  /// theirs first; a tile still on screen never does.
+  final int maxImages;
 
   /// The most requests alive at once, counting those still draining a cancel.
   final int maxInFlight;
@@ -207,6 +212,9 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
         identical(entry.scope, scope) &&
         entry.ownerGeneration == ownerGeneration) {
       entry.wanted = true;
+      // Shown again: it is now the last to lose its image.
+      _entries.remove(item.id);
+      _entries[item.id] = entry;
       return;
     }
     _drop(item.id);
@@ -224,14 +232,13 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
     final entry = _entries[item.id];
     final job = entry?.job;
     if (entry == null ||
-        job == null ||
         entry.thumbV != item.thumbV ||
         !identical(entry.scope, scope) ||
         entry.ownerGeneration != ownerGeneration) {
       return;
     }
     entry.wanted = false;
-    if (job.started) return;
+    if (job == null || job.started) return;
     _queue.remove(job);
     _drop(item.id);
   }
@@ -577,8 +584,21 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
     } else {
       entry.image = MemoryImage(bytes.takeBytes());
       entry.failure = null;
+      _trimImages();
     }
     _notify();
+  }
+
+  void _trimImages() {
+    var over =
+        _entries.values.where((entry) => entry.image != null).length -
+        maxImages;
+    if (over <= 0) return;
+    for (final pair in _entries.entries.toList()) {
+      if (pair.value.image == null || pair.value.wanted) continue;
+      _drop(pair.key);
+      if (--over == 0) return;
+    }
   }
 
   /// Waits out a rate limit and queues [entry] again if a tile still wants it.

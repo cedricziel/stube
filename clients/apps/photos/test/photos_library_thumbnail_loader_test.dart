@@ -283,6 +283,43 @@ Uint8List _bytesOf(ImageProvider? image) => (image! as MemoryImage).bytes;
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('keeps_bytes_for_at_most_600_tiles', () async {
+    final w = await _World.create();
+
+    Future<void> load(int n) async {
+      w.loader.demand(_item(n));
+      await w.settle();
+      await w.calls.last.succeed();
+      await w.settle();
+    }
+
+    // The first tile stays on screen, every later one scrolls past.
+    await load(0);
+    for (var n = 1; n <= 600; n++) {
+      await load(n);
+      w.loader.release(_item(n));
+    }
+
+    expect(w.loader.imageFor(_item(0)), isNotNull);
+    expect(w.loader.imageFor(_item(1)), isNull);
+    expect(w.loader.imageFor(_item(2)), isNotNull);
+    expect(w.loader.imageFor(_item(600)), isNotNull);
+
+    // A tile shown again counts as fresh, so the next one drops another.
+    w.loader
+      ..demand(_item(2))
+      ..release(_item(2));
+    await load(601);
+    expect(w.loader.imageFor(_item(2)), isNotNull);
+    expect(w.loader.imageFor(_item(3)), isNull);
+
+    // A dropped tile is asked for again when it returns.
+    final asked = w.calls.length;
+    w.loader.demand(_item(1));
+    await w.settle();
+    expect(w.calls, hasLength(asked + 1));
+  });
+
   test('thumbnail_demand_dedups_by_account_asset_and_thumb_version', () async {
     final w = await _World.create();
     final a = _item(1);
