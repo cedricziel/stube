@@ -131,6 +131,12 @@
                     android:path="/oauth/app-callback/photos"/>
             </intent-filter>
         </activity>
+        <!-- The watch of the photo library for automatic backup (BackgroundBackup): a job of
+             the app's own, which only Android may start. -->
+        <service
+            android:name=".MediaTriggerJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE"/>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

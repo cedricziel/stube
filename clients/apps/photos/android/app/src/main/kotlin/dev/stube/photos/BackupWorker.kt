@@ -28,20 +28,23 @@ import kotlinx.coroutines.withTimeoutOrNull
 class BackupWorker(context: Context, parameters: WorkerParameters) :
     CoroutineWorker(context, parameters) {
     override suspend fun doWork(): Result {
-        val media = BackgroundBackup.isMediaRun(tags)
+        // The watch of the library does not outlive a restart of the phone.
+        BackgroundBackup.watchLibrary(applicationContext)
+        var yielded = false
         // One engine at a time: two would only find each other's lock.
-        val done = oneAtATime.withLock { withContext(Dispatchers.Main) { runEngine(media) } }
-        if (media) {
-            BackgroundBackup.watchMediaAgain(applicationContext)
-            // A media run that failed is left to the hourly one: a retry would hold the next
-            // trigger back.
-            return Result.success()
-        }
-        return if (done) Result.success() else Result.retry()
+        val done =
+            oneAtATime.withLock {
+                withContext(Dispatchers.Main) {
+                    runEngine(BackgroundBackup.isChangeRun(tags)) { yielded = true }
+                }
+            }
+        // A run that yielded to "Back up now" may have left items: it is asked for again, and finds
+        // nothing to do if the press took them all.
+        return if (done && !yielded) Result.success() else Result.retry()
     }
 
     // On the main thread, as an engine and its channels must be.
-    private suspend fun runEngine(media: Boolean): Boolean = coroutineScope {
+    private suspend fun runEngine(media: Boolean, onYield: () -> Unit): Boolean = coroutineScope {
         val engine = FlutterEngine(applicationContext)
         val finished = CompletableDeferred<Boolean>()
         val channel = MethodChannel(engine.dartExecutor.binaryMessenger, BackgroundBackup.CHANNEL)
@@ -50,6 +53,7 @@ class BackupWorker(context: Context, parameters: WorkerParameters) :
                 channel,
                 if (media) "dev.stube.photos.refresh" else "dev.stube.photos.backup",
                 ++launches,
+                onYield,
             )
         val notice =
             launch {
@@ -91,7 +95,6 @@ class BackupWorker(context: Context, parameters: WorkerParameters) :
                         task.expire(null)
                         withTimeoutOrNull(STOP_MILLIS) { finished.await() }
                     }
-                    if (isStopped) BackgroundBackup.runTheRest(applicationContext)
                 }
                 active.remove(task)
                 notice.cancel()
@@ -128,10 +131,12 @@ class BackupWorker(context: Context, parameters: WorkerParameters) :
         private val channel: MethodChannel,
         private val identifier: String,
         private val launch: Int,
+        private val onYield: () -> Unit,
     ) {
         fun arguments(): Map<String, Any> = mapOf("identifier" to identifier, "launch" to launch)
 
         fun expire(reason: String?) {
+            if (reason == "yield") onYield()
             val arguments = arguments()
             channel.invokeMethod(
                 "expire",

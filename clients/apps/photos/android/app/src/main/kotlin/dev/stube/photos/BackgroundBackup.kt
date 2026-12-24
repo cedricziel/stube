@@ -1,5 +1,8 @@
 package dev.stube.photos
 
+import android.app.job.JobInfo
+import android.app.job.JobScheduler
+import android.content.ComponentName
 import android.content.Context
 import android.provider.MediaStore
 import androidx.work.BackoffPolicy
@@ -9,6 +12,7 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequest
 import androidx.work.PeriodicWorkRequest
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
@@ -16,18 +20,23 @@ import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.TimeUnit
 
 // Asks Android for the runs of the automatic backup (mobile-apps D7): one every hour, and one
-// shortly after the library changed. WorkManager keeps both over a restart of the phone.
+// shortly after the library changed. The library is watched by a job of the app's own
+// (MediaTriggerJob), not by WorkManager: WorkManager re-schedules its jobs when a process starts,
+// which used up a content trigger before its run began. What WorkManager is given carries no
+// trigger, so a run that is cancelled or stopped is run again once its constraints hold.
 object BackgroundBackup {
     const val CHANNEL = "dev.stube.photos/background_tasks"
 
     private const val PERIODIC = "dev.stube.photos.backup.periodic"
-    private const val MEDIA = "dev.stube.photos.backup.media"
-    private const val REST = "dev.stube.photos.backup.rest"
+    private const val CHANGES = "dev.stube.photos.backup.changes"
     private const val PREFERENCES = "background_backup"
+
+    // Far above the ids WorkManager counts up from.
+    private const val TRIGGER_JOB = 0x57420001
     private const val PERIOD_MINUTES = 60L
-    private const val MEDIA_DELAY_SECONDS = 30L
+    private const val MEDIA_DELAY_MILLIS = 30_000L
+    private const val MEDIA_MAX_DELAY_MILLIS = 5 * 60_000L
     private const val BACKOFF_MINUTES = 5L
-    private const val REST_DELAY_MINUTES = 1L
 
     fun schedule(context: Context, wifiOnly: Boolean, requiresCharging: Boolean) {
         val saved = preferences(context)
@@ -43,76 +52,123 @@ object BackgroundBackup {
             .apply()
         val periodic =
             PeriodicWorkRequest.Builder(BackupWorker::class.java, PERIOD_MINUTES, TimeUnit.MINUTES)
-                .setConstraints(constraints(context).build())
+                .setConstraints(constraints(context))
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_MINUTES, TimeUnit.MINUTES)
                 .build()
         // Update keeps the time of the next run, so asking again at every app start delays none.
         WorkManager.getInstance(context)
             .enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.UPDATE, periodic)
-        // A follow-up asked for under the old settings has their constraints.
-        if (!unchanged) WorkManager.getInstance(context).cancelUniqueWork(REST)
-        // Replacing stops a run that is going: right after a change of the settings, not when the
-        // app merely starts.
-        watchMedia(context, if (unchanged) ExistingWorkPolicy.KEEP else ExistingWorkPolicy.REPLACE)
+        watchLibrary(context)
+        // A run already asked for has the old constraints.
+        if (!unchanged) renewChangeRun(context)
     }
 
     // Also stops the runs that are going: WorkManager cancels their workers.
     fun cancel(context: Context) {
         preferences(context).edit().putBoolean("on", false).apply()
+        jobs(context).cancel(TRIGGER_JOB)
         val work = WorkManager.getInstance(context)
         work.cancelUniqueWork(PERIODIC)
-        work.cancelUniqueWork(MEDIA)
-        work.cancelUniqueWork(REST)
+        work.cancelUniqueWork(CHANGES)
     }
 
-    // A content trigger fires once, so the run it started asks for the next one.
-    fun watchMediaAgain(context: Context) {
-        if (!preferences(context).getBoolean("on", false)) return
-        watchMedia(context, ExistingWorkPolicy.APPEND_OR_REPLACE)
+    fun isOn(context: Context) = preferences(context).getBoolean("on", false)
+
+    // Arms the watch of the library. A waiting one is left as it is, unless [again]: the job that
+    // fired arms its successor while it still runs, so that no change between the two is lost.
+    // Android keeps no such job over a restart of the phone, so the app's start and every run arm it.
+    fun watchLibrary(context: Context, again: Boolean = false) {
+        if (!isOn(context)) return
+        val scheduler = jobs(context)
+        if (!again && scheduler.getPendingJob(TRIGGER_JOB) != null) return
+        val job =
+            JobInfo.Builder(TRIGGER_JOB, ComponentName(context, MediaTriggerJob::class.java))
+        for (uri in
+            listOf(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+            )) {
+            job.addTriggerContentUri(
+                JobInfo.TriggerContentUri(
+                    uri,
+                    JobInfo.TriggerContentUri.FLAG_NOTIFY_FOR_DESCENDANTS,
+                ),
+            )
+        }
+        scheduler.schedule(
+            job.setTriggerContentUpdateDelay(MEDIA_DELAY_MILLIS)
+                .setTriggerContentMaxDelay(MEDIA_MAX_DELAY_MILLIS)
+                .build(),
+        )
     }
 
-    // Android stopped a run with work left. WorkManager would leave the rest to the next new
-    // photo or the next hour; this asks for it soon. A run with nothing to do ends by itself, so
-    // it asks for no other. Kept when one is already asked for, the follow-up itself included,
-    // which WorkManager runs again on its own.
-    fun runTheRest(context: Context) {
-        if (!preferences(context).getBoolean("on", false)) return
-        val request =
-            OneTimeWorkRequest.Builder(BackupWorker::class.java)
-                .setConstraints(constraints(context).build())
-                .setInitialDelay(REST_DELAY_MINUTES, TimeUnit.MINUTES)
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_MINUTES, TimeUnit.MINUTES)
-                .build()
-        WorkManager.getInstance(context).enqueueUniqueWork(REST, ExistingWorkPolicy.KEEP, request)
+    // The library changed: see that a run follows. At most one waits behind a running one; a
+    // waiting one will see the new photo anyway.
+    fun runForChange(context: Context, done: Runnable) {
+        val asked = WorkManager.getInstance(context).getWorkInfosForUniqueWork(CHANGES)
+        asked.addListener(
+            {
+                val states = runCatching { asked.get().map { it.state } }.getOrDefault(emptyList())
+                if (needsRun(states)) {
+                    enqueueChange(context, ExistingWorkPolicy.APPEND_OR_REPLACE)
+                        .result
+                        .addListener(done, context.mainExecutor)
+                } else {
+                    done.run()
+                }
+            },
+            context.mainExecutor,
+        )
     }
 
-    fun isMediaRun(tags: Set<String>) = MEDIA in tags
+    fun needsRun(states: List<WorkInfo.State>) =
+        states.none { it == WorkInfo.State.ENQUEUED || it == WorkInfo.State.BLOCKED }
 
-    private fun watchMedia(context: Context, policy: ExistingWorkPolicy) {
-        val changed =
-            constraints(context)
-                .addContentUriTrigger(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true)
-                .addContentUriTrigger(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true)
-                .setTriggerContentUpdateDelay(MEDIA_DELAY_SECONDS, TimeUnit.SECONDS)
-                .build()
-        val request =
-            OneTimeWorkRequest.Builder(BackupWorker::class.java)
-                .setConstraints(changed)
-                .addTag(MEDIA)
-                .build()
-        WorkManager.getInstance(context).enqueueUniqueWork(MEDIA, policy, request)
+    private fun renewChangeRun(context: Context) {
+        val asked = WorkManager.getInstance(context).getWorkInfosForUniqueWork(CHANGES)
+        asked.addListener(
+            {
+                val states = runCatching { asked.get().map { it.state } }.getOrDefault(emptyList())
+                if (isOn(context) && states.any { !it.isFinished }) {
+                    enqueueChange(context, ExistingWorkPolicy.REPLACE)
+                }
+            },
+            context.mainExecutor,
+        )
     }
 
-    private fun constraints(context: Context): Constraints.Builder {
+    private fun enqueueChange(context: Context, policy: ExistingWorkPolicy) =
+        WorkManager.getInstance(context)
+            .enqueueUniqueWork(
+                CHANGES,
+                policy,
+                OneTimeWorkRequest.Builder(BackupWorker::class.java)
+                    .setConstraints(constraints(context))
+                    .setBackoffCriteria(
+                        BackoffPolicy.EXPONENTIAL,
+                        BACKOFF_MINUTES,
+                        TimeUnit.MINUTES,
+                    )
+                    .addTag(CHANGES)
+                    .build(),
+            )
+
+    fun isChangeRun(tags: Set<String>) = CHANGES in tags
+
+    private fun constraints(context: Context): Constraints {
         val saved = preferences(context)
         return Constraints.Builder()
             .setRequiredNetworkType(networkTypeFor(saved.getBoolean("wifiOnly", true)))
             .setRequiresCharging(saved.getBoolean("charging", false))
             .setRequiresBatteryNotLow(true)
+            .build()
     }
 
     fun networkTypeFor(wifiOnly: Boolean) =
         if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
+
+    private fun jobs(context: Context) =
+        context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
 
     private fun preferences(context: Context) =
         context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
