@@ -83,6 +83,7 @@
 
 <style>
   .dialog {
+    box-sizing: border-box;
     width: min(32rem, calc(100vw - var(--space-8)));
     max-height: calc(100vh - var(--space-8));
     padding: var(--space-6);
@@ -95,7 +96,6 @@
     letter-spacing: var(--type-body-tracking);
   }
   .dialog.fullscreen {
-    box-sizing: border-box;
     width: 100%;
     max-width: none;
     height: 100%;
@@ -106,7 +106,6 @@
   }
   /* Along the bottom edge, square where it meets the edge and at most 44rem wide. */
   .dialog.bottom {
-    box-sizing: border-box;
     width: min(44rem, 100vw);
     max-height: min(80vh, 40rem);
     margin: auto auto 0;
