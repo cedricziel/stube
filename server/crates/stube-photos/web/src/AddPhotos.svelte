@@ -23,7 +23,7 @@
     type TimelineBucket,
   } from "./timeline.ts";
 
-  /** Chooses photos of the member's own library, newest month first, for an album shared with them. */
+  /** Chooses photos of the member's own library, newest month first, for an album of theirs or shared with them. */
   let {
     open = $bindable(false),
     api,

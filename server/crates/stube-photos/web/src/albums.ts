@@ -228,18 +228,29 @@ export const mayContribute = (album: { readonly role: string }): boolean =>
   album.role === "contributor";
 
 /**
- * What a person reads before they add photos to an album of `owner`: who can see them now, that the
- * owner can widen that later, and that an original carries its location. People the household's
- * member list does not name are counted; the person themselves is left out.
+ * Whether an open album offers "Add photos": to a person who may add, and to its owner once the
+ * server says who can see the album.
+ */
+export const offersAdding = (album: AlbumDetail): boolean =>
+  mayContribute(album) || (album.role === "owner" && album.audience != null);
+
+/**
+ * What a person reads before they add photos to an album: who can see them now, for anyone but the
+ * owner that the owner can widen that later, and that an original carries its location. People the
+ * household's member list does not name are counted; the person themselves is left out.
  */
 export function audienceNote(
   audience: AlbumAudience,
-  owner: string | null | undefined,
+  { role, owner }: Pick<AlbumDetail, "role" | "owner">,
   names: ReadonlyMap<string, string>,
   me: string | null,
 ): string {
   const others = new Set([...(owner ? [owner] : []), ...audience.accounts]);
   if (me !== null) others.delete(me);
+  const isOwner = role === "owner";
+  if (isOwner && owner) others.delete(owner);
+  if (isOwner && !audience.everyone && others.size === 0)
+    return "Nobody else can see this album now.";
   const named = [...others].flatMap((id) => names.get(id) ?? []);
   const unnamed = others.size - named.length;
   if (unnamed > 0)
@@ -250,7 +261,8 @@ export function audienceNote(
     ? "Everyone in the household"
     : new Intl.ListFormat("en").format(named);
   const sharer = (owner ? names.get(owner) : undefined) ?? "The owner";
-  return `${who} can see what you add. ${sharer} can share the album with more people later. Originals include where a photo was taken.`;
+  const later = isOwner ? "" : `${sharer} can share the album with more people later. `;
+  return `${who} can see what you add. ${later}Originals include where a photo was taken.`;
 }
 
 /** The line under one of the member's own albums. */
@@ -281,7 +293,7 @@ export interface AlbumDetail {
   readonly owner?: string | null;
   /** For the owner of a shared album: how many of its photos others do not see. */
   readonly not_shown_to_others?: number | null;
-  /** For a person who may add photos; a server that does not let anyone but the owner add has none. */
+  /** For the owner and a person who may add; a server that lets only the owner add has none. */
   readonly audience?: AlbumAudience | null;
   readonly updated_at: string;
 }

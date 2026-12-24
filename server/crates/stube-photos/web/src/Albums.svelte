@@ -273,8 +273,11 @@
     }
   }
 
-  /** A share of `albumId` changed; the answer can arrive after the member is back on the list. */
-  function shareChanged(albumId: string): void {
+  /**
+   * A share of `albumId` changed, or photos were added to it; the answer can arrive after the member
+   * is back on the list.
+   */
+  function albumChanged(albumId: string): void {
     outdated(albumId);
     if (dirty.has(albumId) && route.kind === "list") void refreshCounts();
   }
@@ -418,7 +421,8 @@
     onedited={edited}
     onremovalstart={removalStart}
     onremovalsettled={removalSettled}
-    onsharechange={shareChanged}
+    onsharechange={albumChanged}
+    onadded={albumChanged}
   />
 {:else}
 <section

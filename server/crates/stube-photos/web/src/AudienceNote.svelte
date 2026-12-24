@@ -5,8 +5,8 @@
   import { callerId, memberNames } from "./members.ts";
 
   /**
-   * Who will see the photos a person adds to an album someone shares with them, as the server says
-   * it now. `ready` turns true once that is on screen; until then nothing may be added.
+   * Who will see the photos a person adds to an album, their own or shared with them, as the server
+   * says it now. `ready` turns true once that is on screen; until then nothing may be added.
    */
   let {
     api,
@@ -35,7 +35,7 @@
         phase = "refused";
         return;
       }
-      text = audienceNote(found.audience, found.owner, names, me);
+      text = audienceNote(found.audience, found, names, me);
       phase = "ready";
       ready = true;
     } catch {
