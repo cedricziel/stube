@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math';
 
 import 'package:stube_core/stube_core.dart';
 import 'package:test/test.dart';
@@ -50,6 +51,40 @@ Future<SendPort> _holdInAnotherIsolate(String path) async {
     (args[1] as SendPort).send('released');
   }, [path, ready.sendPort]);
   return await ready.first as SendPort;
+}
+
+/// How many rounds the race test runs; more with `LOCK_RACE_ROUNDS` in the environment.
+final _rounds = int.parse(Platform.environment['LOCK_RACE_ROUNDS'] ?? '150');
+
+/// Recovers and takes the lock each time it is told to go, and keeps it until told to release.
+Future<void> _recoverAndTake(List<Object> args) async {
+  final file = File(args[0] as String);
+  final answer = args[1] as SendPort;
+  final commands = ReceivePort();
+  answer.send(commands.sendPort);
+  final random = Random();
+  LockFile? held;
+  await for (final command in commands) {
+    switch (command) {
+      case 'go':
+        // Spread the starts, so that one recovers while another already takes the lock.
+        final started = Stopwatch()..start();
+        final wait = random.nextInt(3000);
+        while (started.elapsedMicroseconds < wait) {}
+        await LockFile.recover(file);
+        try {
+          held = await LockFile.acquire(file, timeout: Duration.zero);
+        } on LockFileTimeout {
+          held = null;
+        }
+        answer.send(held != null);
+      case 'release':
+        await held?.release();
+        answer.send('released');
+      case 'end':
+        commands.close();
+    }
+  }
 }
 
 void main() {
@@ -290,20 +325,10 @@ void main() {
       final unprovable = <String, String>{
         'garbage': 'dead-owner',
         'no witness': jsonEncode({'token': 't', 'pid': 1, 'witness': null}),
-        'witness gone': jsonEncode({
-          'token': 't',
-          'pid': 1,
-          'witness': 'a.lock.live-t',
-        }),
         'escaping witness': jsonEncode({
           'token': 't',
           'pid': 1,
           'witness': '../outside',
-        }),
-        'own pid': jsonEncode({
-          'token': 't',
-          'pid': pid,
-          'witness': 'a.lock.live-t',
         }),
       };
       for (final entry in unprovable.entries) {
@@ -318,6 +343,59 @@ void main() {
         lock.deleteSync();
       }
     });
+
+    test('recover_clears_a_lock_that_lost_its_witness', () async {
+      lock.writeAsStringSync(
+        jsonEncode({'token': 't', 'pid': 1, 'witness': 'a.lock.live-1-t'}),
+      );
+
+      expect(await LockFile.recover(lock), LockRecovery.recovered);
+      expect(names(), isEmpty);
+    });
+
+    // Two that prove one lock dead must not delete the lock one of them takes next.
+    test('recovering_one_lock_together_never_gives_it_to_two', () async {
+      final orphans = <String>[
+        '',
+        jsonEncode({'token': 't', 'pid': 1, 'witness': 'a.lock.live-1-t'}),
+      ];
+      final results = ReceivePort();
+      final answers = StreamIterator<Object?>(results);
+      final starts = <SendPort>[];
+      var twice = 0;
+      for (var i = 0; i < 3; i++) {
+        await Isolate.spawn(_recoverAndTake, [lock.path, results.sendPort]);
+        await answers.moveNext();
+        starts.add(answers.current! as SendPort);
+      }
+      for (var round = 0; round < _rounds; round++) {
+        final orphan = orphans[round % 2];
+        File('${lock.path}.live-1-t').createSync();
+        lock.writeAsStringSync(orphan);
+        for (final start in starts) {
+          start.send('go');
+        }
+        var taken = 0;
+        for (var i = 0; i < starts.length; i++) {
+          await answers.moveNext();
+          if (answers.current == true) taken++;
+        }
+        if (taken > 1) twice++;
+        for (final start in starts) {
+          start.send('release');
+          await answers.moveNext();
+        }
+        await LockFile.recover(lock);
+        for (final name in names()) {
+          File('${temp.path}/$name').deleteSync();
+        }
+      }
+      for (final start in starts) {
+        start.send('end');
+      }
+      results.close();
+      expect(twice, 0, reason: 'rounds of $_rounds in which two held the lock');
+    }, timeout: const Timeout(Duration(minutes: 3)));
 
     test('recover_reports_an_absent_lock', () async {
       expect(await LockFile.recover(lock), LockRecovery.absent);

@@ -72,27 +72,38 @@ enum LockRecovery {
 /// cannot be read, or an isolate that shares its heap with others left the file
 /// open, the lock stays.
 ///
-/// The witness is held before the lock file is created, so an owner that is
-/// killed before it has written its record still leaves its proof: an empty lock
-/// is removed once every witness beside it is proven dead. An empty lock without
-/// any witness was left by a version that created the witness second; it is
-/// removed when it stays unchanged for [_unownedGrace].
+/// The witness is held before the lock file is created and dropped after it is
+/// deleted, so an owner that is killed before it has written its record still
+/// leaves its proof. An empty lock is dead once every witness beside it is; one
+/// without any witness was left by a version that created the witness second,
+/// and is dead when it stays unchanged for [_unownedGrace]. A lock whose recorded
+/// witness is gone was not released, but lost it (a power cut), and is dead.
 ///
-/// A lock with other unreadable content, or whose witness is missing, stays. Such
-/// locks report their age through [LockFileTimeout]; a lock that stays unprovable after its
-/// process is long gone is removed by hand (delete the `*.lock` file under the
-/// app's support directory while the app is closed).
+/// **One recoverer at a time.** Two that prove the same lock dead must not both
+/// delete it: the second could delete the lock the first has taken since. So a
+/// recoverer first holds a witness of its own beside the lock and only then looks
+/// for others. Of two, the later one always sees the earlier, backs off and
+/// tries again. Right before it deletes the lock it checks that it is still the
+/// one it proved dead.
+///
+/// A lock with other unreadable content, or one whose owner could hold no
+/// witness, stays. Such locks report their age through [LockFileTimeout]; one
+/// that stays unprovable after its process is long gone is removed by hand
+/// (delete the `*.lock` file under the app's support directory while the app is
+/// closed).
 final class LockFile {
-  LockFile._(this._file, this._token, this._witnessFile, this._witness);
+  LockFile._(this._file, this._token, this._witness);
 
   final File _file;
   final String _token;
-  final File _witnessFile;
-  final RandomAccessFile? _witness;
+  final _Witness? _witness;
 
   // How long an empty lock without a witness must stay unchanged to count as
   // left behind. Its owner had only one small write to do.
   static const _unownedGrace = Duration(seconds: 1);
+
+  // How often a recovery that met another one is tried again.
+  static const _recoverTries = 6;
 
   /// Takes the lock at [file], polling until [timeout] has passed.
   ///
@@ -127,62 +138,83 @@ final class LockFile {
   /// Call it at app start for every lock file. It never removes a lock whose
   /// owner may be alive: see the class documentation.
   static Future<LockRecovery> recover(File file) async {
-    final String content;
-    try {
-      content = await file.readAsString();
-    } on PathNotFoundException {
-      return LockRecovery.absent;
-    } on FileSystemException {
-      return LockRecovery.unprovable;
+    final random = Random();
+    for (var tries = _recoverTries; ; tries--) {
+      final (outcome, contended) = await _tryRecover(file);
+      if (!contended || tries <= 1) return outcome;
+      await Future<void>.delayed(
+        Duration(milliseconds: 5 + random.nextInt(40)),
+      );
     }
-    if (content.isEmpty) {
-      return _recoverUnowned(file);
-    }
-    final owner = _Owner.parse(content);
-    final witnessName = owner?.witness;
-    final base = file.uri.pathSegments.last;
-    if (owner == null ||
-        witnessName == null ||
-        !witnessName.startsWith('$base.live-') ||
-        witnessName.contains('/')) {
-      return LockRecovery.unprovable;
-    }
-    final witness = File('${file.parent.path}/$witnessName');
-    if (!await witness.exists()) {
-      return LockRecovery.unprovable;
-    }
-    final alive = await _mayBeAlive(witness, owner.pid, lock: file);
-    return alive ?? await _remove(file, [witness], content);
   }
 
-  // Recovers an empty lock: its owner was killed before it wrote its record, or
-  // is about to write it.
-  static Future<LockRecovery> _recoverUnowned(File file) async {
+  // One attempt to recover the lock at [file], and whether another recoverer or
+  // a holder that was about to write its record got in the way.
+  static Future<(LockRecovery, bool)> _tryRecover(File file) async {
+    _Witness? claim;
     try {
-      final witnesses = await _witnessesOf(file);
-      if (witnesses.isEmpty) {
-        final before = (await file.stat()).modified;
-        await Future<void>.delayed(_unownedGrace);
-        if ((await file.stat()).modified != before) {
-          return LockRecovery.unprovable;
+      final found = await _Found.read(file);
+      if (found == null) return (LockRecovery.absent, false);
+      File? named;
+      if (found.content.isNotEmpty) {
+        final owner = _Owner.parse(found.content);
+        final name = owner?.witness;
+        if (owner == null ||
+            name == null ||
+            !name.startsWith(_witnessPrefix(file)) ||
+            name.contains('/')) {
+          return (LockRecovery.unprovable, false);
+        }
+        named = File('${file.parent.path}/$name');
+        if (await named.exists()) {
+          final alive = await _mayBeAlive(named, owner.pid, lock: file);
+          if (alive != null) return (alive, false);
         }
       }
-      for (final witness in witnesses) {
+      claim = await _Witness.hold(file);
+      if (claim == null) return (LockRecovery.unprovable, false);
+      final others = [
+        for (final witness in await _witnessesOf(file))
+          if (witness.path != claim.file.path && witness.path != named?.path)
+            witness,
+      ];
+      for (final witness in others) {
         final alive = await _mayBeAlive(
           witness,
           _witnessPid(file, witness),
           lock: file,
         );
-        if (alive != null) return alive;
+        if (alive != null) return (alive, true);
       }
-      // One that appeared meanwhile belongs to an owner that was not asked.
-      final now = {for (final w in await _witnessesOf(file)) w.path};
-      if (now.difference({for (final w in witnesses) w.path}).isNotEmpty) {
-        return LockRecovery.unprovable;
+      if (found.content.isEmpty && others.isEmpty) {
+        await Future<void>.delayed(_unownedGrace);
       }
-      return await _remove(file, witnesses, '');
+      if (await _Found.read(file) != found) {
+        return (LockRecovery.unprovable, true);
+      }
+      await file.delete();
+      await _deleteQuietly(named);
+      for (final witness in others) {
+        // One newer than the lock may be of someone who is about to hold it; an
+        // older version, which names no process, made its own after the lock.
+        if (_witnessPid(file, witness) == null ||
+            !(await witness.stat()).modified.isAfter(found.modified)) {
+          await _deleteQuietly(witness);
+        }
+      }
+      return (LockRecovery.recovered, false);
     } on FileSystemException {
-      return LockRecovery.unprovable;
+      return (LockRecovery.unprovable, false);
+    } finally {
+      await claim?.drop();
+    }
+  }
+
+  static Future<void> _deleteQuietly(File? file) async {
+    try {
+      await file?.delete();
+    } on FileSystemException {
+      // Left behind; a later recovery of an empty lock deletes it.
     }
   }
 
@@ -274,36 +306,23 @@ final class LockFile {
     }
   }
 
-  // Removes the lock that was proven dead, if it still holds [content].
-  static Future<LockRecovery> _remove(
-    File file,
-    List<File> witnesses,
-    String content,
-  ) async {
-    try {
-      if (await file.readAsString() != content) {
-        return LockRecovery.unprovable;
-      }
-      await file.delete();
-      for (final witness in witnesses) {
-        await witness.delete();
-      }
-    } on FileSystemException {
-      return LockRecovery.unprovable;
-    }
-    return LockRecovery.recovered;
-  }
-
   /// Releases the lock, unless it was recovered and taken by someone else.
   Future<void> release() async {
+    var gone = true;
     try {
       if (_Owner.parse(await _file.readAsString())?.token == _token) {
+        gone = false;
         await _file.delete();
+        gone = true;
       }
+    } on PathNotFoundException {
+      gone = true;
     } on FileSystemException {
-      // Already gone.
+      gone = false;
     }
-    await _dropWitness(_witnessFile, _witness);
+    // A lock that could not be deleted keeps its witness, which proves its owner
+    // gone as soon as nobody holds it.
+    gone ? await _witness?.drop() : await _witness?.close();
   }
 
   // One attempt to create the lock file; null when it exists by now.
@@ -311,65 +330,39 @@ final class LockFile {
     File file,
     Future<void> Function(File file, String content)? writeContent,
   ) async {
-    final token = _randomToken();
-    final witnessFile = File(
-      '${file.parent.path}/${_witnessPrefix(file)}$pid-$token',
-    );
-    final witness = await _holdWitness(witnessFile);
+    final witness = await _Witness.hold(file);
     try {
       await file.create(exclusive: true);
     } on FileSystemException catch (error) {
-      await _dropWitness(witnessFile, witness);
+      await witness?.drop();
       if (_alreadyExists(error)) return null;
       throw LockFileIOError(file.path, error);
     }
+    final token = witness?.token ?? _randomToken();
     try {
       final content = jsonEncode({
         'token': token,
         'pid': pid,
         'acquired_at': DateTime.now().toUtc().toIso8601String(),
-        'witness': witness == null ? null : witnessFile.uri.pathSegments.last,
+        'witness': witness?.file.uri.pathSegments.last,
       });
       await (writeContent ?? _write)(file, content);
-      return LockFile._(file, token, witnessFile, witness);
+      return LockFile._(file, token, witness);
     } on Object catch (error) {
       // The file this call created must not outlive it: left empty, it would
       // block every later attempt.
       try {
         await file.delete();
+        await witness?.drop();
       } on FileSystemException {
-        // Best effort.
+        await witness?.close();
       }
-      await _dropWitness(witnessFile, witness);
       throw LockFileIOError(file.path, error);
     }
   }
 
   static Future<void> _write(File file, String content) =>
       file.writeAsString(content, flush: true);
-
-  /// Creates the witness and takes its advisory lock; null when the platform
-  /// or file system has no such lock, which only makes recovery impossible.
-  static Future<RandomAccessFile?> _holdWitness(File witnessFile) async {
-    RandomAccessFile? handle;
-    try {
-      handle = await witnessFile.open(mode: FileMode.append);
-      await handle.lock(FileLock.exclusive);
-      return handle;
-    } on FileSystemException {
-      await _dropWitness(witnessFile, handle);
-      return null;
-    }
-  }
-
-  static Future<void> _dropWitness(File file, RandomAccessFile? handle) async {
-    try {
-      await handle?.close();
-      await file.delete();
-    } on FileSystemException {
-      // Nothing to drop.
-    }
-  }
 
   static Future<Duration?> _age(File file) async {
     try {
@@ -391,6 +384,78 @@ final class LockFile {
       for (var i = 0; i < 16; i++)
         random.nextInt(256).toRadixString(16).padLeft(2, '0'),
     ].join();
+  }
+}
+
+/// A lock file as it was read: its content, and when it was last written, which
+/// tells one empty lock from the next.
+class _Found {
+  const _Found(this.content, this.modified);
+
+  static Future<_Found?> read(File file) async {
+    final stat = await file.stat();
+    if (stat.type == FileSystemEntityType.notFound) return null;
+    try {
+      return _Found(await file.readAsString(), stat.modified);
+    } on PathNotFoundException {
+      return null;
+    }
+  }
+
+  final String content;
+  final DateTime modified;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _Found && other.content == content && other.modified == modified;
+
+  @override
+  int get hashCode => Object.hash(content, modified);
+}
+
+/// A witness file this isolate holds beside a lock.
+class _Witness {
+  _Witness._(this.file, this.token, this._handle);
+
+  /// Creates a witness beside [lock] and takes its advisory lock; null when the
+  /// platform or file system has no such lock, which only makes recovery
+  /// impossible.
+  static Future<_Witness?> hold(File lock) async {
+    // Another process that probes the new file holds its lock for a moment.
+    for (var tries = 3; tries > 0; tries--) {
+      final token = LockFile._randomToken();
+      final file = File(
+        '${lock.parent.path}/${LockFile._witnessPrefix(lock)}$pid-$token',
+      );
+      RandomAccessFile? handle;
+      try {
+        handle = await file.open(mode: FileMode.append);
+        await handle.lock(FileLock.exclusive);
+        return _Witness._(file, token, handle);
+      } on FileSystemException {
+        if (handle == null) return null;
+        await _Witness._(file, token, handle).drop();
+      }
+    }
+    return null;
+  }
+
+  final File file;
+  final String token;
+  final RandomAccessFile _handle;
+
+  /// Lets go of the file but leaves it.
+  Future<void> close() async {
+    try {
+      await _handle.close();
+    } on FileSystemException {
+      // Closed anyway.
+    }
+  }
+
+  Future<void> drop() async {
+    await close();
+    await LockFile._deleteQuietly(file);
   }
 }
 
