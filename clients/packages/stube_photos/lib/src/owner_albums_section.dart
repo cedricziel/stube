@@ -13,6 +13,10 @@ import 'photos_search_screen.dart' show photoFindShortcuts;
 import 'photos_send_copy.dart';
 
 /// A session-scoped view of the albums the active account owns and of those shared with it.
+///
+/// It loads when it is first on screen and refreshes when it, or the app, comes back. A host that
+/// keeps it built behind another destination turns its [TickerMode] off, so nothing is requested
+/// before the person opens it.
 class OwnerAlbumsSection extends StatefulWidget {
   /// Creates the list for the active account and shared HTTP client.
   const OwnerAlbumsSection({
@@ -22,8 +26,8 @@ class OwnerAlbumsSection extends StatefulWidget {
     required this.onAuthenticationFailure,
     required this.retryDeadline,
     required this.onRetryAfter,
+    this.onReauthenticate,
     this.addAssetIds,
-    this.loadOnOpen = false,
     this.openAlbumId,
     this.findRequests,
     this.canShare = false,
@@ -50,11 +54,12 @@ class OwnerAlbumsSection extends StatefulWidget {
   /// Remembers the latest Retry-After for this canonical server/account.
   final void Function(AccountSession session, DateTime deadline) onRetryAfter;
 
+  /// Signs in again without leaving the account. With it, a list that loads by itself never ends
+  /// the session: it offers this instead of calling [onAuthenticationFailure].
+  final VoidCallback? onReauthenticate;
+
   /// When present, offer destinations for these photos instead of opening albums.
   final List<String>? addAssetIds;
-
-  /// Start the first page when the person explicitly opened this route.
-  final bool loadOnOpen;
 
   /// The album a link names. It opens first, with the list behind its Back button.
   final String? openAlbumId;
@@ -76,7 +81,8 @@ class OwnerAlbumsSection extends StatefulWidget {
   State<OwnerAlbumsSection> createState() => _OwnerAlbumsSectionState();
 }
 
-class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
+class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
+    with WidgetsBindingObserver {
   static const _pageSize = 50;
   final _albums = <PhotosAlbumSummary>[];
 
@@ -122,6 +128,15 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
 
   /// A link opened an album, so the list behind it was never read.
   bool _listUnread = false;
+
+  /// The list is due a quiet refresh that has not finished.
+  bool _stale = false;
+
+  /// Whether this section is on screen, not behind another destination or page.
+  bool _shown = false;
+
+  /// Whether it was on screen before, so a link is opened once only.
+  bool _wasShown = false;
   Timer? _deadlineTimer;
 
   DateTime get _now => widget.now?.call() ?? DateTime.now();
@@ -145,11 +160,11 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
         timer.cancel();
         if (_linkedId != null) {
           if (_linkProblem == null) unawaited(_openLinkedAlbum());
-        } else if (!_started &&
-            _needsRefresh &&
+        } else if (_listMissing &&
+            _shown &&
             identical(widget.session, session) &&
             widget.isSessionActive(session)) {
-          unawaited(_loadFirstPage(opener: opener));
+          unawaited(_loadFirstPage(opener: opener, asked: false));
         }
       }
     });
@@ -159,18 +174,40 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   void initState() {
     super.initState();
     widget.findRequests?.addListener(_findAlbum);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      _watchDeadline();
-      if (_linkedId != null) {
-        unawaited(_openLinkedAlbum());
-      } else if (widget.loadOnOpen &&
-          !_started &&
-          widget.isSessionActive(widget.session)) {
-        if (widget.addAssetIds != null) _sectionFocus.requestFocus();
-        unawaited(_loadFirstPage());
-      }
-    });
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final shown = TickerMode.valuesOf(context).enabled;
+    if (shown == _shown) return;
+    _shown = shown;
+    if (shown) WidgetsBinding.instance.addPostFrameCallback((_) => _cameUp());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _cameUp();
+  }
+
+  bool get _listMissing =>
+      !_started && _openAlbum == null && _editing == null && !_creating;
+
+  /// Loads the list the first time it is on screen, and refreshes it quietly after that.
+  void _cameUp() {
+    if (!mounted || !_shown || !widget.isSessionActive(widget.session)) return;
+    final first = !_wasShown;
+    _wasShown = true;
+    _watchDeadline();
+    if (_linkedId != null) {
+      if (first) unawaited(_openLinkedAlbum());
+    } else if (_listMissing) {
+      if (first && widget.addAssetIds != null) _sectionFocus.requestFocus();
+      unawaited(_loadFirstPage(asked: false));
+    } else if (widget.addAssetIds == null) {
+      unawaited(_refreshQuietly());
+    }
   }
 
   @override
@@ -184,6 +221,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     widget.findRequests?.removeListener(_findAlbum);
     _deadlineTimer?.cancel();
     _sectionFocus.dispose();
@@ -206,7 +244,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
       identical(session, widget.session) &&
       widget.isSessionActive(session);
 
-  Future<void> _loadFirstPage({FocusNode? opener}) async {
+  /// Reads the first page. Without [asked], nobody asked for it: the list loads by itself.
+  Future<void> _loadFirstPage({FocusNode? opener, bool asked = true}) async {
     final session = widget.session;
     if (_remaining != null) return;
     final generation = ++_generation;
@@ -214,15 +253,45 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
       _started = true;
       _needsRefresh = false;
       _listUnread = false;
+      _stale = false;
       _failedCursor = null;
       _failedFirstPage = false;
       _error = null;
       _loading = true;
       _loadingMore = false;
     });
-    await _requestPage(generation, null, replace: true);
+    await _requestPage(generation, null, replace: true, asked: asked);
     if (opener != null && _current(generation, session)) {
       _restoreOpener(opener);
+    }
+  }
+
+  /// Reads the pages on screen again and swaps them in once all are there, so the list neither
+  /// empties nor gets shorter. While something covers the list, it waits for the way back.
+  Future<void> _refreshQuietly() async {
+    if (_openAlbum != null || _editing != null || _creating) {
+      _stale = true;
+      return;
+    }
+    if (_loading || _loadingMore || _busy || _remaining != null) return;
+    if (_albums.isEmpty && _error != null) return _loadFirstPage(asked: false);
+    final session = widget.session;
+    final generation = ++_generation;
+    final wanted = _albums.length;
+    final albums = <PhotosAlbumSummary>[];
+    String? cursor;
+    _stale = true;
+    try {
+      do {
+        final page = await _readPage(generation, cursor, asked: false);
+        if (!_current(generation, session)) return;
+        albums.addAll(page.items);
+        cursor = page.nextCursor;
+      } while (cursor != null && albums.length < wanted);
+      _stale = false;
+      _showPage(albums, cursor, replace: true);
+    } on Object catch (error) {
+      if (_current(generation, session)) _pageFailed(error, null);
     }
   }
 
@@ -248,7 +317,10 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
         session: session,
         httpClient: widget.httpClient,
         isCurrent: current,
-        onAuthenticationFailure: widget.onAuthenticationFailure,
+        // Nobody asked for the names, so they never end the session either.
+        onAuthenticationFailure: widget.onReauthenticate == null
+            ? widget.onAuthenticationFailure
+            : (_) async {},
       ).listMembers();
       if (!current()) return;
       setState(
@@ -370,7 +442,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     }
     final cursor = _failedCursor ?? _nextCursor;
     if (cursor == null || _loadingMore) return;
-    final generation = _generation;
+    // A quiet refresh still under way would drop this page again.
+    final generation = ++_generation;
     setState(() {
       _loadingMore = true;
       _error = null;
@@ -382,66 +455,89 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     int generation,
     String? cursor, {
     bool replace = false,
+    bool asked = true,
   }) async {
     final session = widget.session;
     if (_remaining != null) return;
     try {
-      final page = await OwnerAlbumListClient(
-        session: session,
-        httpClient: widget.httpClient,
-        isCurrent: () => _current(generation, session),
-        onAuthenticationFailure: widget.onAuthenticationFailure,
-      ).listAlbums(cursor: cursor, limit: _pageSize, shared: _shared);
+      final page = await _readPage(generation, cursor, asked: asked);
       if (!_current(generation, session)) return;
-      setState(() {
-        if (replace) _albums.clear();
-        _albums.addAll(page.items);
-        _nextCursor = page.nextCursor;
+      _showPage(page.items, page.nextCursor, replace: replace);
+    } on Object catch (error) {
+      if (_current(generation, session)) _pageFailed(error, cursor);
+    }
+  }
+
+  Future<PhotosAlbumPage> _readPage(
+    int generation,
+    String? cursor, {
+    required bool asked,
+  }) {
+    final session = widget.session;
+    return OwnerAlbumListClient(
+      session: session,
+      httpClient: widget.httpClient,
+      isCurrent: () => _current(generation, session),
+      onAuthenticationFailure: asked || widget.onReauthenticate == null
+          ? widget.onAuthenticationFailure
+          : (_) async {},
+    ).listAlbums(cursor: cursor, limit: _pageSize, shared: _shared);
+  }
+
+  void _showPage(
+    List<PhotosAlbumSummary> albums,
+    String? nextCursor, {
+    required bool replace,
+  }) {
+    setState(() {
+      if (replace) _albums.clear();
+      _albums.addAll(albums);
+      _nextCursor = nextCursor;
+      _failedCursor = null;
+      _failedFirstPage = false;
+      _error = null;
+      _loading = false;
+      _loadingMore = false;
+    });
+    if (_shared && replace && _albums.isNotEmpty) unawaited(_loadNames());
+  }
+
+  void _pageFailed(Object error, String? cursor) {
+    final problem = error is StubeProblem
+        ? error
+        : const StubeProblem(
+            type: 'urn:stube:problem:internal',
+            title: 'Could not load albums',
+            status: 500,
+          );
+    final accessDenied = problem.type == 'urn:stube:problem:forbidden';
+    final authenticationFailed = problem.status == 401;
+    final retryAfter = problem.retryAfter;
+    if (retryAfter != null && retryAfter > Duration.zero) {
+      widget.onRetryAfter(widget.session, _now.add(retryAfter));
+      WidgetsBinding.instance.addPostFrameCallback((_) => _watchDeadline());
+    }
+    setState(() {
+      if (accessDenied || authenticationFailed) {
+        _filter.clear();
+        _sortByName = false;
+        _albums.clear();
+        _nextCursor = null;
         _failedCursor = null;
         _failedFirstPage = false;
-        _error = null;
-        _loading = false;
-        _loadingMore = false;
-      });
-      if (_shared && replace && _albums.isNotEmpty) unawaited(_loadNames());
-    } on Object catch (error) {
-      if (!_current(generation, session)) return;
-      final problem = error is StubeProblem
-          ? error
-          : const StubeProblem(
-              type: 'urn:stube:problem:internal',
-              title: 'Could not load albums',
-              status: 500,
-            );
-      final accessDenied = problem.type == 'urn:stube:problem:forbidden';
-      final authenticationFailed = problem.status == 401;
-      final retryAfter = problem.retryAfter;
-      if (retryAfter != null && retryAfter > Duration.zero) {
-        widget.onRetryAfter(session, _now.add(retryAfter));
-        WidgetsBinding.instance.addPostFrameCallback((_) => _watchDeadline());
-      }
-      setState(() {
-        if (accessDenied || authenticationFailed) {
-          _filter.clear();
-          _sortByName = false;
-          _albums.clear();
-          _nextCursor = null;
+      } else {
+        if (cursor == null) {
+          _failedFirstPage = true;
           _failedCursor = null;
-          _failedFirstPage = false;
         } else {
-          if (cursor == null) {
-            _failedFirstPage = true;
-            _failedCursor = null;
-          } else {
-            _failedFirstPage = false;
-            _failedCursor = cursor;
-          }
+          _failedFirstPage = false;
+          _failedCursor = cursor;
         }
-        _error = problem;
-        _loading = false;
-        _loadingMore = false;
-      });
-    }
+      }
+      _error = problem;
+      _loading = false;
+      _loadingMore = false;
+    });
   }
 
   String? _addingTo;
@@ -577,9 +673,10 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
       } else {
         unawaited(_loadFirstPage(opener: opener));
       }
-    } else if (opener != null) {
-      _restoreOpener(opener);
+      return;
     }
+    if (_stale) unawaited(_refreshQuietly());
+    if (opener != null) _restoreOpener(opener);
   }
 
   void _restoreOpener(FocusNode opener) {
@@ -1072,20 +1169,16 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     if (_linkedId != null) return _linkedAlbum();
     final remaining = _remaining;
     if (!_started) {
-      return Align(
+      if (remaining == null) return const StubeLoading(label: 'Loading albums');
+      return const Align(
         alignment: AlignmentDirectional.centerStart,
-        child: remaining == null
-            ? TextButton(
-                onPressed: _loadFirstPage,
-                child: const Text('Load albums'),
-              )
-            : Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Text('Try again later'),
-                  TextButton(onPressed: null, child: const Text('Retry')),
-                ],
-              ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('Try again later'),
+            TextButton(onPressed: null, child: Text('Retry')),
+          ],
+        ),
       );
     }
     if (widget.addAssetIds != null) return _list(remaining);
@@ -1113,7 +1206,29 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     if (_loading && _albums.isEmpty) {
       return const StubeLoading(label: 'Loading albums');
     }
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
     final error = _error;
+    if (error?.status == 401 && widget.onReauthenticate != null) {
+      return Padding(
+        padding: EdgeInsets.all(tokens.space4),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          spacing: tokens.space3,
+          children: [
+            Semantics(
+              liveRegion: true,
+              child: const StubeMessageBlock.info(
+                message: 'Sign in again to view your albums.',
+              ),
+            ),
+            FilledButton(
+              onPressed: widget.onReauthenticate,
+              child: const Text('Sign in again'),
+            ),
+          ],
+        ),
+      );
+    }
     if (_albums.isEmpty && error != null) {
       return Column(
         mainAxisSize: MainAxisSize.min,
@@ -1139,6 +1254,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
         return order == 0 ? a.id.compareTo(b.id) : order;
       });
     }
+    final rows = <String>{};
     final list = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1164,7 +1280,13 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
         Row(
           mainAxisAlignment: MainAxisAlignment.end,
           children: [
-            if (_showFilter) Expanded(child: _albumFilter(query, matches)),
+            if (_showFilter)
+              Expanded(
+                child: Padding(
+                  padding: EdgeInsetsDirectional.only(start: tokens.space4),
+                  child: _albumFilter(query, matches),
+                ),
+              ),
             if (_albums.length > 1 || _sortByName)
               IconButton(
                 tooltip: _sortByName
@@ -1221,7 +1343,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
               ),
           ] else
             ListTile(
-              key: ObjectKey(album),
+              // The row keeps its focus through a refresh. Pages can repeat an album.
+              key: rows.add(album.id) ? ValueKey(album.id) : ObjectKey(album),
               focusNode: album.id == _albumRowId ? _albumRow : null,
               title: Text(album.title),
               subtitle: _albumSubtitle(album),

@@ -25,6 +25,7 @@ class SignedInScreen extends StatefulWidget {
     this.httpClient,
     this.isSessionActive,
     this.onAuthenticationFailure,
+    this.onReauthenticate,
     this.now,
     this.retryDeadline,
     this.onRetryAfter,
@@ -58,6 +59,9 @@ class SignedInScreen extends StatefulWidget {
 
   /// Routes an expired account through account-scoped sign-out and recovery.
   final Future<void> Function(AccountSession session)? onAuthenticationFailure;
+
+  /// Signs in again in place, keeping the account, once the server ended its session.
+  final void Function(AccountSession session)? onReauthenticate;
 
   /// Clock used by album retry countdowns, with wall time as the default.
   final DateTime Function()? now;
@@ -263,6 +267,9 @@ class _SignedInScreenState extends State<SignedInScreen> {
             httpClient: httpClient!,
             isSessionActive: isSessionActive!,
             onAuthenticationFailure: onAuthenticationFailure!,
+            onReauthenticate: widget.onReauthenticate == null
+                ? null
+                : () => widget.onReauthenticate!(session),
             retryDeadline: retryDeadline ?? (_) => null,
             onRetryAfter: onRetryAfter ?? (_, _) {},
             copies: widget.copies,

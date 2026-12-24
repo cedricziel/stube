@@ -350,7 +350,6 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
         body: SafeArea(
           child: SingleChildScrollView(
             child: OwnerAlbumsSection(
-              loadOnOpen: true,
               openAlbumId: albumId,
               session: session,
               httpClient: _module.httpClient,

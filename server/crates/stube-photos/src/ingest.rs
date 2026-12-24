@@ -24,6 +24,7 @@ const EXTRACT_RECOVERY_SUBSCRIBER: &str = "photos.extract.recovery.v2";
 const PAIRING_RECOVERY_SUBSCRIBER: &str = "photos.sidecar.pairing.recovery.v1";
 const IDENTIFY_RECOVERY_SUBSCRIBER: &str = "photos.identify.recovery.v1";
 const ETAG_RECOVERY_SUBSCRIBER: &str = "photos.etag.recovery.v1";
+const HEIF_SIZE_RECOVERY_SUBSCRIBER: &str = "photos.heif.size.recovery.v1";
 const HOME_SPACE_SUBSCRIBER: &str = "photos.space.accounts.v1";
 const SPACE_HYDRATION_SUBSCRIBER: &str = "photos.space.hydration.v1";
 const SPACE_HYDRATION_RESTORE_SUBSCRIBER: &str = "photos.space.hydration.restore.v1";
@@ -52,6 +53,7 @@ pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLoc
     contributions.add(pairing_recovery_subscriber(Arc::clone(&context)));
     contributions.add(identify_recovery_subscriber(Arc::clone(&context)));
     contributions.add(etag_recovery_subscriber(Arc::clone(&context)));
+    contributions.add(heif_size_recovery_subscriber(Arc::clone(&context)));
     contributions.add(space_hydration_subscriber(Arc::clone(&context)));
     contributions.add(home_space_subscriber(Arc::clone(&context)));
     contributions.add(space_hydration_restore_subscriber(Arc::clone(&context)));
@@ -121,6 +123,72 @@ fn etag_recovery_subscriber(context: Arc<OnceLock<ModuleCtx>>) -> EventSubscribe
         Arc::new(EtagRecovery(context)),
     )
     .backfill()
+}
+
+fn heif_size_recovery_subscriber(context: Arc<OnceLock<ModuleCtx>>) -> EventSubscriber {
+    EventSubscriber::new(
+        HEIF_SIZE_RECOVERY_SUBSCRIBER,
+        ["dev.stube.files.file.snapshot"],
+        Arc::new(HeifSizeRecovery(context)),
+    )
+    .backfill()
+}
+
+/// Extracts again, once, each photo that failed with `unsupported-format` and has no stored
+/// size. Before the size of a HEIF image was read from its container, one without EXIF pixel
+/// tags ended there although the file decodes; extraction now finds the size. The lane runs
+/// once per file snapshot, and a photo it queues is pending, so a second delivery finds
+/// nothing to do. A photo whose container has no readable size fails again the same way.
+#[derive(Debug)]
+struct HeifSizeRecovery(Arc<OnceLock<ModuleCtx>>);
+
+impl EventHandler for HeifSizeRecovery {
+    fn handle<'a>(
+        &'a self,
+        delivery: &'a mut DeliveryTx,
+        event: &'a EventEnvelope,
+    ) -> BoxFuture<'a, Result<(), ErrorCode>> {
+        Box::pin(async move {
+            let Some(ctx) = self.0.get() else {
+                return Err(error_code("not-ready"));
+            };
+            if !ctx
+                .household_modules()
+                .is_enabled(event.household, crate::MODULE_ID)
+                .await
+                .map_err(|_| error_code("module-state"))?
+            {
+                return Ok(());
+            }
+            let Some(tx) = delivery.household_tx() else {
+                return Err(error_code("wrong-scope"));
+            };
+            let content_version = event
+                .data
+                .get("content_version")
+                .and_then(serde_json::Value::as_i64)
+                .or(event.subject_version)
+                .ok_or_else(|| error_code("invalid-event"))?;
+            let revived: Option<(Uuid, i64)> = sqlx::query_as(
+                "UPDATE m_photos.assets SET state = 'pending' \
+                 WHERE household_id = $1 AND file_id = $2 AND content_version IN ($3, $4) \
+                   AND kind = 'photo' AND state = 'failed' AND error_code = 'unsupported-format' \
+                   AND (width IS NULL OR height IS NULL) AND trashed_at IS NULL \
+                 RETURNING id, content_version",
+            )
+            .bind(tx.household())
+            .bind(event.subject.uuid())
+            .bind(content_version)
+            .bind(event.subject_version)
+            .fetch_optional(tx.conn())
+            .await
+            .map_err(|error| storage_error(&error))?;
+            if let Some((asset, content_version)) = revived {
+                crate::extract::enqueue_extract(ctx, tx, asset, content_version).await?;
+            }
+            Ok(())
+        })
+    }
 }
 
 /// Queues one `photos.identify` job for each ready video without a stored etag that the
@@ -1466,8 +1534,9 @@ pub(crate) mod tests {
     use super::{
         FILE_DELETED, FILE_MOVED, FILE_RESTORED, FILE_TRASHED, FILE_UPDATED, FOLDER_DELETED,
         FOLDER_MOVED, FOLDER_RESTORED, FOLDER_TRASHED, FOLDER_UPDATED, etag_recovery_subscriber,
-        file_subscriber, identify_recovery_subscriber, pairing_recovery_subscriber,
-        space_hydration_restore_subscriber, space_hydration_subscriber,
+        file_subscriber, heif_size_recovery_subscriber, identify_recovery_subscriber,
+        pairing_recovery_subscriber, space_hydration_restore_subscriber,
+        space_hydration_subscriber,
     };
     use crate::test_support::{NoContent, ReferenceSet, begin, begin_event, household, migrated};
 
@@ -4586,6 +4655,153 @@ pub(crate) mod tests {
 
         let queued: BTreeSet<Uuid> = extract_jobs_since(&jobs, 0).into_iter().collect();
         assert_eq!(queued, assets.into_iter().collect::<BTreeSet<_>>());
+    }
+
+    fn heif_size_recovery(enabled: bool, jobs: Arc<JobsRecorder>) -> Arc<dyn super::EventHandler> {
+        let context = Arc::new(OnceLock::new());
+        context
+            .set(test_context(
+                enabled,
+                Arc::new(EventRecorder::default()),
+                jobs,
+            ))
+            .unwrap();
+        heif_size_recovery_subscriber(context).handler
+    }
+
+    const FAILED_WITHOUT_SIZE: &str = "UPDATE m_photos.assets \
+         SET state = 'failed', error_code = 'unsupported-format' \
+         WHERE household_id = $1 AND id = $2";
+
+    #[test]
+    fn heif_size_recovery_has_its_own_snapshot_backfill_lane() {
+        let subscriber = heif_size_recovery_subscriber(Arc::new(OnceLock::new()));
+
+        assert_eq!(subscriber.name, "photos.heif.size.recovery.v1");
+        assert!(subscriber.backfill);
+        assert_eq!(subscriber.patterns, ["dev.stube.files.file.snapshot"]);
+    }
+
+    #[tokio::test]
+    async fn heif_size_recovery_extracts_a_failed_photo_without_a_size_once() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let jobs = Arc::new(JobsRecorder::default());
+        let recovery = heif_size_recovery(true, Arc::clone(&jobs));
+        let file = new_file();
+        let asset = seed_ready(db, home, &file, "IMG_1.HEIC", Some(FAILED_WITHOUT_SIZE)).await;
+        let event = identify_snapshot(home, &file, "IMG_1.HEIC");
+
+        deliver(db, recovery.as_ref(), &event).await;
+
+        assert_eq!(state_of(db, home, asset).await, "pending");
+        assert_eq!(extract_jobs_since(&jobs, 0), [asset]);
+        let key = jobs.0.lock().unwrap()[0].dedup_key.clone();
+        assert_eq!(key.as_deref(), Some(format!("extract:{asset}:1").as_str()));
+
+        // Delivered again, as after a crash before the delivery was recorded: nothing more.
+        deliver(db, recovery.as_ref(), &event).await;
+
+        assert_eq!(state_of(db, home, asset).await, "pending");
+        assert_eq!(extract_jobs_since(&jobs, 0), [asset]);
+    }
+
+    #[tokio::test]
+    async fn heif_size_recovery_leaves_every_other_photo_alone() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let jobs = Arc::new(JobsRecorder::default());
+        let recovery = heif_size_recovery(true, Arc::clone(&jobs));
+        let cases: [(&str, &str, &'static str, &str); 7] = [
+            (
+                "failed for another reason",
+                "IMG_1.HEIC",
+                "UPDATE m_photos.assets SET state = 'failed', error_code = 'decode-failed' \
+                 WHERE household_id = $1 AND id = $2",
+                "failed",
+            ),
+            (
+                "failed with a stored size",
+                "IMG_2.HEIC",
+                "UPDATE m_photos.assets SET state = 'failed', error_code = 'unsupported-format', \
+                 width = 640, height = 480 WHERE household_id = $1 AND id = $2",
+                "failed",
+            ),
+            ("ready", "IMG_3.HEIC", "SELECT $1, $2", "ready"),
+            (
+                "pending",
+                "IMG_4.HEIC",
+                "UPDATE m_photos.assets SET state = 'pending' WHERE household_id = $1 AND id = $2",
+                "pending",
+            ),
+            (
+                "trashed",
+                "IMG_5.HEIC",
+                "UPDATE m_photos.assets SET state = 'failed', error_code = 'unsupported-format', \
+                 trashed_at = now() WHERE household_id = $1 AND id = $2",
+                "failed",
+            ),
+            (
+                "a video",
+                "IMG_6.MOV",
+                "UPDATE m_photos.assets SET state = 'failed', error_code = 'unsupported-format' \
+                 WHERE household_id = $1 AND id = $2",
+                "failed",
+            ),
+            (
+                "another version of the file",
+                "IMG_7.HEIC",
+                "UPDATE m_photos.assets SET state = 'failed', error_code = 'unsupported-format', \
+                 content_version = 5 WHERE household_id = $1 AND id = $2",
+                "failed",
+            ),
+        ];
+
+        for (why, name, adjust, state) in cases {
+            let file = new_file();
+            let asset = seed_ready(db, home, &file, name, Some(adjust)).await;
+
+            deliver(db, recovery.as_ref(), &identify_snapshot(home, &file, name)).await;
+
+            assert_eq!(state_of(db, home, asset).await, state, "{why}");
+        }
+        assert!(jobs.0.lock().unwrap().is_empty(), "no job for any of them");
+    }
+
+    #[tokio::test]
+    async fn heif_size_recovery_does_nothing_for_a_household_without_photos_or_another_one() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let (home, other) = (household(db, "Home").await, household(db, "Other").await);
+        let file = new_file();
+        let mine = seed_ready(db, home, &file, "IMG_1.HEIC", Some(FAILED_WITHOUT_SIZE)).await;
+        let theirs = seed_ready(db, other, &file, "IMG_1.HEIC", Some(FAILED_WITHOUT_SIZE)).await;
+        let jobs = Arc::new(JobsRecorder::default());
+
+        deliver(
+            db,
+            heif_size_recovery(false, Arc::clone(&jobs)).as_ref(),
+            &identify_snapshot(home, &file, "IMG_1.HEIC"),
+        )
+        .await;
+        assert_eq!(state_of(db, home, mine).await, "failed", "module off");
+
+        deliver(
+            db,
+            heif_size_recovery(true, Arc::clone(&jobs)).as_ref(),
+            &identify_snapshot(home, &file, "IMG_1.HEIC"),
+        )
+        .await;
+
+        assert_eq!(state_of(db, home, mine).await, "pending");
+        assert_eq!(
+            state_of(db, other, theirs).await,
+            "failed",
+            "another household"
+        );
+        assert_eq!(extract_jobs_since(&jobs, 0), [mine]);
     }
 
     fn identify_recovery(enabled: bool, jobs: Arc<JobsRecorder>) -> Arc<dyn super::EventHandler> {
