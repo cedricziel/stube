@@ -88,6 +88,11 @@ A viewer SHALL read the album, list its photos and read their thumbnails, previe
 
 The album SHALL show others a photo only while its owner holds `edit` on the photo's file. A right to share that comes from managing the household SHALL NOT count, and a photo the owner has hidden SHALL NOT be shown. The owner SHALL keep seeing every photo of the album, and the share screen SHALL say how many of them others do not see. When the owner loses or gains that right, what others see SHALL follow.
 
+#### Scenario: The owner's list says which albums are shared
+
+- **WHEN** A shares an album and returns to the list of their own albums
+- **THEN** that album's entry reads "Shared" beside its number of items
+
 #### Scenario: Shared photos are there at once
 
 - **WHEN** the owner shares an album that holds photos, or adds a photo to a shared one

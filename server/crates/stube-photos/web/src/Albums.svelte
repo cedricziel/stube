@@ -7,9 +7,9 @@
   import {
     albumPath,
     ALBUMS_PATH,
-    countLabel,
     listAlbums,
     MY_ALBUMS,
+    ownCaption,
     SHARED_WITH_ME,
     stamp,
     type AlbumDetail,
@@ -254,14 +254,28 @@
     const outstanding = (pending.get(albumId) ?? 1) - 1;
     if (outstanding > 0) pending.set(albumId, outstanding);
     else pending.delete(albumId);
-    // Whether or not the list holds the album yet: a page that was sent before this is stale.
-    if (changed) changedAt[albumId] = stamp();
-    if (changed && items.some((item) => item.id === albumId)) {
+    if (changed) outdated(albumId);
+    // The last removal out for an album that is still unknown ends the wait, whatever it did: it
+    // may have been the one that kept an earlier change from being read.
+    if (dirty.has(albumId) && route.kind === "list") void refreshCounts();
+  }
+
+  /**
+   * What the list shows of `albumId` is no longer current. Noted whether or not the list holds the
+   * album yet: a page that was sent before this is stale.
+   */
+  function outdated(albumId: string): void {
+    if (controller.signal.aborted) return;
+    changedAt[albumId] = stamp();
+    if (items.some((item) => item.id === albumId)) {
       dirty.set(albumId, changedAt[albumId] ?? stamp());
       unavailable.delete(albumId);
     }
-    // The last removal out for an album that is still unknown ends the wait, whatever it did: it
-    // may have been the one that kept an earlier change from being read.
+  }
+
+  /** A share of `albumId` changed; the answer can arrive after the member is back on the list. */
+  function shareChanged(albumId: string): void {
+    outdated(albumId);
     if (dirty.has(albumId) && route.kind === "list") void refreshCounts();
   }
 
@@ -404,6 +418,7 @@
     onedited={edited}
     onremovalstart={removalStart}
     onremovalsettled={removalSettled}
+    onsharechange={shareChanged}
   />
 {:else}
 <section
@@ -465,7 +480,7 @@
           ? "Count unavailable"
           : dirty.has(album.id) || pending.has(album.id)
             ? "Updating count…"
-            : countLabel(album.count)}
+            : ownCaption(album)}
     />
     {#if more === "error" && moreProblem}
       <p class="more-problem">{moreProblem.title}</p>

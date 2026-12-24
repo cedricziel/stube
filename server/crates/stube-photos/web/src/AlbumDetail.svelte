@@ -27,6 +27,7 @@
     onedited,
     onremovalstart,
     onremovalsettled,
+    onsharechange,
   }: {
     ctx: ModuleContext;
     api: ApiAccess;
@@ -46,6 +47,8 @@
     onremovalstart?: (albumId: string) => void;
     /** A removal from the album settled; `changed` when it may have taken photos out. */
     onremovalsettled?: (albumId: string, changed: boolean) => void;
+    /** The album was shared, or a share of it removed: the list's entry is out of date. */
+    onsharechange?: (albumId: string) => void;
   } = $props();
 
   let section: HTMLElement | undefined = $state();
@@ -237,6 +240,7 @@
             void reread();
           }}
           onchange={() => {
+            if (album) onsharechange?.(album.id);
             void reread();
           }}
         />

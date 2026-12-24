@@ -163,6 +163,15 @@ describe("Albums screen", () => {
     expect(within(bare as HTMLElement).getByText("0 items")).not.toBeNull();
   });
 
+  it("a_shared_album_says_so_on_its_card", async () => {
+    open("/albums", { albums: () => pageOf([album(1), album(3, { shared: true })]) });
+
+    const shared = (await screen.findByText("Album 3")).closest("li") as HTMLElement;
+
+    expect(within(shared).getByText("3 items · Shared")).not.toBeNull();
+    expect(within(screen.getByText("Album 1").closest("li") as HTMLElement).getByText("1 item")).not.toBeNull();
+  });
+
   it("timeline_state_survives_albums_round_trip", async () => {
     const app = open("/", { albums: () => pageOf([album(1)]) });
     const timeline = await screen.findByRole("listbox", { name: "Photo timeline" });

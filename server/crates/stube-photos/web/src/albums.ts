@@ -208,6 +208,10 @@ export function serverFieldErrors(problem: ProblemError): DraftErrors & { other?
 export const countLabel = (count: number): string =>
   `${new Intl.NumberFormat("en").format(count)} ${count === 1 ? "item" : "items"}`;
 
+/** The line under one of the member's own albums. */
+export const ownCaption = (album: AlbumSummary): string =>
+  album.shared ? `${countLabel(album.count)} · Shared` : countLabel(album.count);
+
 /** One album as `GET /albums/{id}` answers it. It carries no count: the list's is the only one. */
 export interface AlbumDetail {
   /** The global album id, `stube:photos:album:<uuid>`. */
