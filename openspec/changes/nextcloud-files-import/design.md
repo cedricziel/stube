@@ -62,9 +62,9 @@ privacy and the original version before filling in missing metadata and emitting
 the creation event. An already settled file needs no second publication.
 Ordinary requests keep their existing replay representation.
 
-Give a guarded reference a provisional non-null MIME type from the request,
-file name or octet-stream. This keeps it out of ordinary pending-file recovery,
-which requires null MIME. Save the global ID, content version and expected
-settled row version, also present in earlier full JSON replies. Refuse a changed
-file, even after a replacement with identical bytes. Settlement still uses the
-upload's actual metadata.
+A schema-only boolean on Files nodes separates unfinished guarded references
+from ordinary recovery by name. Set it in the transaction creating the file,
+clear it with metadata and publication. Subtree sync can independently advance
+the row version, so only this flag establishes that publication is pending.
+The stored global ID and content version also match existing full replies.
+Reject a mismatched parent type before mutation and a replacement on retry.
