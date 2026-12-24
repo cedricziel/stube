@@ -1,9 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:stube_core/stube_core.dart';
+
 import 'account_scope.dart';
 import 'background_tasks.dart';
+import 'backup_enrollment.dart' show backupScopeFor;
 import 'backup_policy.dart';
+import 'backup_registration.dart' show savedBackupPolicy;
 import 'native_reconcile.dart';
 import 'native_uploads.dart';
 
@@ -82,6 +86,23 @@ Future<bool> keepScheduled({
   } on Object {
     return false;
   }
+}
+
+/// Keeps the system's schedule as the account's saved choice and policy say (see [keepScheduled]).
+Future<bool> keepScheduledFor(
+  AccountSession session,
+  Directory base,
+  BackgroundTasks tasks,
+) {
+  final record = session.record;
+  final scope = backupScopeFor(record.server, record.accountId);
+  final durable = AccountDirectories(base)
+      .durableFor(record.server, record.accountId);
+  return keepScheduled(
+    switchFile: AutomaticBackupSwitch(durable, scope),
+    policy: () => savedBackupPolicy(durable, scope),
+    tasks: tasks,
+  );
 }
 
 /// What applying a changed setting did to the system's background uploads.

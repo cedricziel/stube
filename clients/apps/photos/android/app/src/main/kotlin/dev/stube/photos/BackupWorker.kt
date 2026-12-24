@@ -14,8 +14,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -30,7 +30,7 @@ class BackupWorker(context: Context, parameters: WorkerParameters) :
     override suspend fun doWork(): Result {
         val media = BackgroundBackup.isMediaRun(tags)
         // One engine at a time: two would only find each other's lock.
-        val done = oneAtATime.withLock { withContext(Dispatchers.Main) { run(media) } }
+        val done = oneAtATime.withLock { withContext(Dispatchers.Main) { runEngine(media) } }
         if (media) {
             BackgroundBackup.watchMediaAgain(applicationContext)
             // A media run that failed is left to the hourly one: a retry would hold the next
@@ -41,7 +41,7 @@ class BackupWorker(context: Context, parameters: WorkerParameters) :
     }
 
     // On the main thread, as an engine and its channels must be.
-    private suspend fun run(media: Boolean): Boolean = coroutineScope {
+    private suspend fun runEngine(media: Boolean): Boolean = coroutineScope {
         val engine = FlutterEngine(applicationContext)
         val finished = CompletableDeferred<Boolean>()
         val channel = MethodChannel(engine.dartExecutor.binaryMessenger, BackgroundBackup.CHANNEL)

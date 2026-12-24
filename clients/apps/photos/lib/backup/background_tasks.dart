@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/services.dart';
 
 /// The tasks of the backup (mobile-apps D8, task 16.1), by the identifier the system knows them by.
@@ -63,6 +65,12 @@ final class BackgroundLaunch {
     return _finish(success);
   }
 }
+
+/// The schedule of the phone's system where the app has one (iPhone and Android), or null.
+BackgroundTasks? platformBackgroundTasks() => switch (defaultTargetPlatform) {
+  TargetPlatform.iOS || TargetPlatform.android => BackgroundTasks(),
+  _ => null,
+};
 
 /// Dart's side of `dev.stube.photos/background_tasks` (`BackgroundTasks.swift`): asks the system
 /// for the next runs and receives the tasks it starts.
