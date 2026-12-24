@@ -1439,7 +1439,12 @@ void main() {
       ]) {
         expect(scheduledRunDone(ended(reason)), isTrue, reason: '$reason');
       }
-      for (final reason in ['error', 'files-unreachable', 'cancelled']) {
+      for (final reason in [
+        'error',
+        'files-unreachable',
+        'cancelled',
+        'choice-changed',
+      ]) {
         expect(scheduledRunDone(ended(reason)), isFalse, reason: reason);
       }
     });
