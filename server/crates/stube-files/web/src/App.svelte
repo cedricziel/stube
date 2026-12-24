@@ -65,6 +65,7 @@
   import { openersFor } from "./open.ts";
   import MountBanner from "./MountBanner.svelte";
   import MoveDialog from "./MoveDialog.svelte";
+  import Requests from "./Requests.svelte";
   import NameDialog from "./NameDialog.svelte";
   import PlaceList from "./PlaceList.svelte";
   import {
@@ -582,6 +583,7 @@
 
   /** True while the New folder dialog is open. */
   let naming = $state(false);
+  let requests = $state(false);
 
   /** Creates `name` in the shown folder, lists it again in place and selects the new folder. */
   async function newFolder(name: string): Promise<void> {
@@ -1177,6 +1179,12 @@
                 pick(folderPicker);
               },
             },
+            {
+              id: "requests",
+              label: "File requests",
+              icon: "upload",
+              onselect: () => { requests = true; },
+            },
           ]}
         />
         {#if movable.length > 0}
@@ -1337,6 +1345,15 @@
     </Details>
   {/if}
 </div>
+{#if requests}
+  <Requests
+    {ctx}
+    folder={canCreate ? shownFolder : null}
+    label={dropLabel}
+    {formats}
+    onclose={() => { requests = false; }}
+  />
+{/if}
 {#if previewing}
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <section

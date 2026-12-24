@@ -30,5 +30,5 @@
 
 ## 5. Request and stop collection in Files
 
-- [ ] 5.1 Start with `owner creates and revokes a request across folders`. Add expiry, copy and central revocation controls and document the workflow.
+- [x] 5.1 Start with `owner creates and revokes a request across folders`. Add expiry, copy and central revocation controls and document the workflow.
 - [ ] 5.2 Run the two-guest proof, focused checks, make check and verify. Require green applicable CI and independent review for each PR.
