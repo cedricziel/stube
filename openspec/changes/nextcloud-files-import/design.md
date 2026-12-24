@@ -1,0 +1,24 @@
+# One folder, two independent copies
+
+## Context
+
+Files already supports conflict refusal, modification times, resumable uploads and content hashes. A family can try the service without granting the Stube server access to its old installation.
+
+## Goals / Non-Goals
+
+Run the trial from the member’s computer. Keep both services independent after completion. No daemon, remote mount, background server fetch or continuous comparison.
+
+## Decisions
+
+1. Use a local client so the Nextcloud app password stays on the computer. Prompt again on restart. Never include secrets in logs, the receipt or the checkpoint. Use HTTPS WebDAV PROPFIND and GET only. Reject redirects, links outside the chosen origin or subtree, ambiguous paths and normalized name collisions.
+2. Walk the selected folder and record paths, type, size, modification time and source validators. A preview is an estimate. Label unknown capacity explicitly. Create a fresh root only after confirmation, with the Files conflict policy `fail` throughout. Never merge by name. Check that the selected destination remains in the same private home before continuing.
+3. Keep a private local checkpoint per source account and folder, Stube server, account and household. Save operation keys before creation and returned IDs after it. Retry a lost creation with its original key. If replay has expired and ownership of the result is uncertain, report a conflict. On restart recheck permissions, source validators and destination IDs and hashes. Restart only unfinished files if partial transfer state is unavailable. Re-preview changed sources.
+4. Stream bytes through BLAKE3 and compare against Files’ listing after upload. Check the source validator before and after transfer. Where unavailable, re-read and compare the source hash before claiming success. Record missing dates and inaccessible paths. Never mark a partial listing complete. Offer to discard the local record without deleting copies.
+
+## Risks / Trade-offs
+
+Verification can cost an extra read. The receipt covers the observed files at transfer time. It cannot certify hidden files or changes made later. Make this limit explicit before copying.
+
+## Migration Plan
+
+No schema, tables, SDK changes or new CloudEvents. Existing Files creates publish `dev.stube.files.folder.created` and `dev.stube.files.file.created`. The client consumes none. Files keeps ordinary managed originals in their original formats, downloadable without the importer. Removing the client leaves both libraries usable.
