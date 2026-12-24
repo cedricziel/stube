@@ -12,11 +12,11 @@ Missing: Photos has no `ObjectResolver`, so sharing an album answers 404; no `in
 
 Accounts of household members, and the household's members (`core/household#edit`, shown as "Everyone in the household"). The household audience is evaluated at each check, so a person who joins later sees the album, and the share screen says so.
 
-Guests see nothing in version 1. The audience above excludes them. A share naming a guest's account must grant nothing, also after a member is made a guest: `AuthzTypeDef` gains a way to mark a relation as members only, and the engine ignores an account tuple on it while the account is a guest. This is an additive SDK change. `photos/album#viewer` accepts accounts and `core/household#edit` only, without groups or links. The `editor` share role is not declared until editing by others exists.
+Guests see nothing in version 1. The audience above excludes them. A share naming a guest's account must grant nothing, also after a member is made a guest: `AuthzTypeDef` gains a way to mark a relation as members only, and the engine ignores an account tuple on it while the account is a guest. This is an additive SDK change. `photos/album#owner` is members only too: an owner made a guest can neither read, change, delete nor share the album, the people it was shared with keep it, it does not count as left behind, and promotion restores it. `photos/album#viewer` accepts accounts and `core/household#edit` only, without groups or links. The `editor` share role is not declared until editing by others exists.
 
 ### 2. Resolver for albums only
 
-Photos registers an `ObjectResolver` for `photos/album`, not for `photos/asset`. That leaves the open asset decision (photos design SA-5) alone. The resolver is the switch that turns sharing on, so it ships last on the server.
+Photos registers an `ObjectResolver` for `photos/album`, not for `photos/asset`. That leaves the open asset decision (photos design SA-5) alone. The resolver is the switch that turns sharing on, so it ships last on the server. Sharing has no MCP tool; the exemption is written in the resolver's module documentation, because `ParityExemption` covers a tool without a route, not a route without a tool.
 
 ### 3. What is passed on
 
@@ -29,6 +29,8 @@ Photos writes one `in_album` tuple per passed-on photo, and one for the paired c
 `m_photos.album_grants` mirrors the tuples Photos wrote, so a check changes only what differs and removing a photo ends its grant in the same transaction.
 
 The `photos.curation-check` job of photos design D7 removes a tuple when the owner no longer holds `curate`, and adds it when the owner gains it. It runs on share changes, file moves and membership changes, debounced by 30 seconds, and hourly, because an expiring share publishes no event.
+
+A share of an album and photos a person adds to a shared one do not wait: `photos.curation-now` checks that album alone about a second later, on the default queue with priority 1 so that a phone backup's jobs do not hold it up. Its dedup key names the album, so the household's waiting check does not swallow it, and photos added one after the other are checked together. A check that reaches its budget queues the rest without delay. Removal stays in the removing transaction.
 
 ### 4. What a viewer sees
 

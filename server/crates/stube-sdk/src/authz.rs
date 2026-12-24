@@ -249,6 +249,11 @@ pub struct AuthzTypeDef {
     /// the check and list closures but not in the visibility closure, so writing them
     /// does not move the household ACL epoch (authorization D16).
     pub structural_relations: Vec<String>,
+    /// Relations that grant guests nothing through their account: a `core/account` tuple
+    /// on one is ignored while the account is a guest of the household, also when it
+    /// became one after the tuple was written. They accept neither `core/household#view`
+    /// nor a group, which guests can be part of.
+    pub members_only_relations: Vec<String>,
     /// Terms the builder could not parse.
     pub errors: Vec<TermError>,
 }
@@ -264,6 +269,7 @@ impl AuthzTypeDef {
             visibility: String::new(),
             share_roles: Vec::new(),
             structural_relations: Vec::new(),
+            members_only_relations: Vec::new(),
             errors: Vec::new(),
         }
     }
@@ -279,6 +285,15 @@ impl AuthzTypeDef {
             name: name.into(),
             allowed: allowed.into_iter().collect(),
         });
+        self
+    }
+
+    /// Marks `name` as a members-only relation: see
+    /// [`AuthzTypeDef::members_only_relations`]. Its share roles need to accept accounts
+    /// only, not every sharee.
+    #[must_use]
+    pub fn members_only_relation(mut self, name: impl Into<String>) -> Self {
+        self.members_only_relations.push(name.into());
         self
     }
 

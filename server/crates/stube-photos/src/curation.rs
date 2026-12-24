@@ -18,18 +18,33 @@ use stube_sdk::jobs::{
 };
 use stube_sdk::scope::{HouseholdTx, TxScope};
 use stube_sdk::time::OffsetDateTime;
-use stube_sdk::{AccountId, BoxFuture, Contributions, ModuleCtx, Principal, Problem};
+use stube_sdk::{AccountId, BoxFuture, Contributions, GlobalId, ModuleCtx, Principal, Problem};
 use uuid::Uuid;
 
 use crate::extract::{permanent, retry};
 
 const CHECK_KIND: &str = "photos.curation-check";
 
+/// The check of one album that a person just shared or added to.
+const NOW_KIND: &str = "photos.curation-now";
+
+/// How long that check waits, so that photos added one after the other are checked together.
+const SOON: Duration = Duration::from_secs(1);
+
 /// How long a check waits, so that a burst of changes is checked once.
 const DEBOUNCE: Duration = Duration::from_secs(30);
 
 /// The most tuples one job writes or removes; the rest continues in another job.
 pub(crate) const BUDGET: usize = 2000;
+
+#[derive(Debug, Serialize, Deserialize)]
+struct NowPayload {
+    album: Uuid,
+}
+
+impl JobPayload for NowPayload {
+    const KIND: &'static str = NOW_KIND;
+}
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct CheckPayload {}
@@ -48,6 +63,19 @@ pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLoc
             }),
         )
         .queue("photos")
+        .lease(Duration::from_secs(300))
+        .max_attempts(5),
+    );
+    // Not on the photos queue, where a backup's work would hold it up.
+    contributions.add(
+        JobKind::new(
+            NOW_KIND,
+            Arc::new(NowJob {
+                context: context.clone(),
+                budget: BUDGET,
+            }),
+        )
+        .priority(1)
         .lease(Duration::from_secs(300))
         .max_attempts(5),
     );
@@ -87,6 +115,32 @@ pub(crate) async fn enqueue_check(ctx: &ModuleCtx, tx: &mut HouseholdTx) -> Resu
     }
 }
 
+/// Queues a check of `album` alone, due almost at once. Its key keeps it apart from a
+/// household's waiting check, which would otherwise swallow it.
+async fn enqueue_now(ctx: &ModuleCtx, tx: &mut HouseholdTx, album: Uuid) -> Result<(), ErrorCode> {
+    let request = EnqueueRequest::typed(&NowPayload { album })
+        .map_err(|_| ErrorCode::PAYLOAD_INVALID)?
+        .run_at(OffsetDateTime::now_utc() + SOON)
+        .dedup_key(format!("album:{album}"));
+    let jobs = ctx.jobs().map_err(|_| code("jobs-unavailable"))?;
+    match jobs.enqueue(tx, request).await {
+        Ok(_) | Err(JobError::ModuleDisabled) => Ok(()),
+        Err(_) => Err(code("curation-enqueue")),
+    }
+}
+
+/// The album a new or changed share is on, if it is on one.
+fn shared_album(event: &EventEnvelope) -> Option<Uuid> {
+    if !matches!(
+        event.type_.as_str(),
+        "dev.stube.core.share.created" | "dev.stube.core.share.updated"
+    ) {
+        return None;
+    }
+    let object: GlobalId = event.data["object"].as_str()?.parse().ok()?;
+    (object.module() == crate::MODULE_ID && object.type_name() == "album").then(|| object.uuid())
+}
+
 fn code(code: &'static str) -> ErrorCode {
     ErrorCode::new(code).unwrap_or(ErrorCode::PANICKED)
 }
@@ -111,7 +165,10 @@ impl EventHandler for Changes {
                 return Ok(());
             }
             let tx = delivery.household_tx().ok_or_else(|| code("wrong-scope"))?;
-            enqueue_check(ctx, tx).await
+            match shared_album(event) {
+                Some(album) => enqueue_now(ctx, tx, album).await,
+                None => enqueue_check(ctx, tx).await,
+            }
         })
     }
 }
@@ -137,7 +194,7 @@ pub(crate) async fn after_add(
     owner: Uuid,
 ) -> Result<(), Problem> {
     if shared(tx, ctx.authz()?, album, owner).await? {
-        enqueue_check(ctx, tx)
+        enqueue_now(ctx, tx, album)
             .await
             .map_err(|error| Problem::internal(&JobFailed(error)))?;
     }
@@ -270,6 +327,61 @@ impl JobHandler for CheckJob {
             }
         })
     }
+}
+
+struct NowJob {
+    context: Arc<OnceLock<ModuleCtx>>,
+    budget: usize,
+}
+
+impl JobHandler for NowJob {
+    fn run(&self, job: JobCtx, payload: String) -> BoxFuture<'static, JobOutcome> {
+        let context = self.context.clone();
+        let budget = self.budget;
+        Box::pin(async move {
+            let Some(ctx) = context.get() else {
+                return retry("not-ready");
+            };
+            let Some(scope) = job.scope() else {
+                return permanent("wrong-scope");
+            };
+            let Ok(NowPayload { album }) = serde_json::from_str(&payload) else {
+                return permanent("payload");
+            };
+            match check_one(ctx, &job, &scope, album, budget).await {
+                Ok(()) => JobOutcome::Done,
+                Err(problem) => {
+                    tracing::warn!(?problem, "photos.curation-now failed");
+                    retry("curation-check")
+                }
+            }
+        })
+    }
+}
+
+/// Checks `album`, and queues the rest of a large one to follow without delay.
+async fn check_one(
+    ctx: &ModuleCtx,
+    job: &JobCtx,
+    scope: &TxScope,
+    album: Uuid,
+    budget: usize,
+) -> Result<(), Problem> {
+    let mut tx = ctx.begin(scope).await?;
+    if check_album(ctx, &mut tx, scope, album, budget).await? == budget {
+        let next = EnqueueRequest::typed(&NowPayload { album })
+            .map_err(|error| Problem::internal(&error))?;
+        ctx.jobs()
+            .map_err(|error| Problem::internal(&error))?
+            .enqueue(&mut tx, next)
+            .await
+            .map_err(|error| Problem::internal(&error))?;
+    }
+    job.complete_in(&mut tx)
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    tx.commit().await?;
+    Ok(())
 }
 
 /// Checks every album that is shared or still grants something, one transaction each.
@@ -460,13 +572,16 @@ mod tests {
     use serde_json::json;
     use stube_sdk::authz::Authz;
     use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
+    use stube_sdk::events::EventId;
     use stube_sdk::jobs::{JobId, Jobs};
-    use stube_sdk::{Capability, HouseholdId, Manifest};
+    use stube_sdk::{Capability, GlobalId, HouseholdId, Manifest};
 
     use super::*;
     use crate::extract::tests::{JobControl, JobsRecorder};
     use crate::http::tests::{account, asset};
-    use crate::test_support::{begin, engine, household, member, migrated, wait_for_lock_waiter};
+    use crate::test_support::{
+        begin, begin_event, engine, household, member, migrated, wait_for_lock_waiter,
+    };
 
     /// Alice's album, shared with Bob; Carol owns files of her own.
     struct World {
@@ -610,6 +725,23 @@ mod tests {
                 budget,
             }
             .run(job, "{}".to_owned())
+            .await;
+            assert_eq!(outcome, JobOutcome::Done);
+        }
+
+        async fn run_now(&self, payload: &str, budget: usize) {
+            let job = JobCtx::new(
+                JobId::new(),
+                NOW_KIND,
+                Some(self.home),
+                1,
+                Arc::new(JobControl),
+            );
+            let outcome = NowJob {
+                context: self.context.clone(),
+                budget,
+            }
+            .run(job, payload.to_owned())
             .await;
             assert_eq!(outcome, JobOutcome::Done);
         }
@@ -1200,20 +1332,92 @@ mod tests {
         assert_eq!(world.bob_sees([still, clip]).await, [true, false]);
     }
 
+    /// Delivers a share event on `object` to the subscriber, in a transaction of its own.
+    async fn shared_event(world: &World, type_: &str, object: &str) {
+        let subject = GlobalId::from_parts("core", "share", Uuid::now_v7()).unwrap();
+        let event = EventEnvelope::new(
+            EventId::new(),
+            world.home,
+            "core",
+            type_,
+            subject,
+            json!({ "object": object }),
+            OffsetDateTime::now_utc(),
+        );
+        let (tx, scope) = begin_event(world.db.db(), world.home, type_).await;
+        let mut delivery = DeliveryTx::household(tx, scope);
+        Changes(world.context.clone())
+            .handle(&mut delivery, &event)
+            .await
+            .unwrap();
+        delivery.into_household().unwrap().commit().await.unwrap();
+    }
+
+    /// Whether `job` checks `album` alone, within a second or so.
+    fn assert_at_once(job: &EnqueueRequest, album: Uuid) {
+        assert_eq!(job.kind, NOW_KIND);
+        assert_eq!(job.dedup_key, Some(format!("album:{album}")));
+        let wait = job.run_at.unwrap() - OffsetDateTime::now_utc();
+        assert!(wait <= Duration::from_secs(1), "{wait}");
+    }
+
     #[tokio::test]
-    async fn adding_to_a_shared_album_queues_one_debounced_check() {
+    async fn a_share_passes_photos_on_while_a_debounced_check_waits() {
+        let world = World::new("member").await;
+        let id = world.mine(1).await;
+        let folder = format!("stube:files:folder:{}", Uuid::now_v7());
+        shared_event(&world, "dev.stube.core.share.created", &folder).await;
+        let album = format!("stube:photos:album:{}", world.album);
+
+        shared_event(&world, "dev.stube.core.share.created", &album).await;
+
+        let now = {
+            let jobs = world.jobs.0.lock().unwrap();
+            assert_eq!(jobs.len(), 2);
+            // A Files share keeps the delay, under a key of its own.
+            assert_eq!(jobs[0].kind, CHECK_KIND);
+            assert_at_once(&jobs[1], world.album);
+            jobs[1].payload.clone()
+        };
+        world.run_now(&now, BUDGET).await;
+        assert_eq!(world.bob_sees([id]).await, [true]);
+    }
+
+    #[tokio::test]
+    async fn the_check_at_once_continues_a_large_album() {
+        let world = World::new("member").await;
+        let ids = [world.mine(1).await, world.mine(2).await];
+        let payload = json!({ "album": world.album }).to_string();
+
+        world.run_now(&payload, 1).await;
+
+        let next = {
+            let jobs = world.jobs.0.lock().unwrap();
+            assert_eq!(jobs.len(), 1);
+            assert_eq!(jobs[0].kind, NOW_KIND);
+            assert_eq!(jobs[0].run_at, None);
+            jobs[0].payload.clone()
+        };
+        world.run_now(&next, 1).await;
+        assert_eq!(world.bob_sees(ids).await, [true, true]);
+    }
+
+    #[tokio::test]
+    async fn adding_to_a_shared_album_queues_a_check_of_that_album_at_once() {
         let world = World::new("member").await;
         let ctx = world.context.get().unwrap();
         let owner = world.alice.account_id().unwrap().uuid();
         let mut tx = begin(world.db.db(), world.home).await;
 
         after_add(ctx, &mut tx, world.album, owner).await.unwrap();
+        after_add(ctx, &mut tx, world.album, owner).await.unwrap();
         tx.commit().await.unwrap();
 
+        // Both carry one key and lie ahead, so the job system keeps one of them.
         let jobs = world.jobs.0.lock().unwrap();
-        assert_eq!(jobs.len(), 1);
-        assert_eq!(jobs[0].kind, CHECK_KIND);
-        assert_eq!(jobs[0].dedup_key.as_deref(), Some("household"));
-        assert!(jobs[0].run_at.unwrap() > OffsetDateTime::now_utc());
+        for job in jobs.iter() {
+            assert_at_once(job, world.album);
+            assert!(job.run_at.unwrap() > OffsetDateTime::now_utc());
+        }
     }
 }

@@ -29,12 +29,13 @@ void main() {
     bool tabs = false,
     bool saved = false,
     Set<String> unreachable = const {},
+    http.Client? tokenClient,
   }) async {
     tester.view.physicalSize = const Size(390, 800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final rig = _Rig(tester, {...months})
-      ..session = await librarySession(tester, locks)
+      ..session = await librarySession(tester, locks, tokenClient: tokenClient)
       ..tabs = tabs
       ..unreachable.addAll(unreachable);
     if (saved) rig.directory = Directory('${locks.path}/cache');
@@ -261,9 +262,7 @@ void main() {
     expect(find.text(limit), findsNothing);
   });
 
-  testWidgets('a_removal_prunes_and_a_refresh_ends_a_selection_of_months', (
-    tester,
-  ) async {
+  testWidgets('a_removal_prunes_the_selection', (tester) async {
     final rig = await open(tester, months: {'2026-07': 3, '2026-06': 3});
     await tester.tap(find.text('Select').first);
     await rig.settle();
@@ -279,13 +278,248 @@ void main() {
     loader.removeAcceptedItem(june, loader.acceptedMonths[june]!.first);
     await rig.settle();
     expect(find.text('1 selected'), findsOneWidget);
+  });
 
-    await tester.tap(find.byKey(rig.tile('2026-06', 1)));
+  /// Starts selecting and picks the first photo of each of [keys].
+  Future<void> select(WidgetTester tester, _Rig rig, List<String> keys) async {
+    await tester.tap(find.text('Select').first);
     await rig.settle();
+    for (final key in keys) {
+      await tester.scrollUntilVisible(
+        find.byKey(rig.tile(key, 0)),
+        300,
+        scrollable: find
+            .descendant(
+              of: find.byType(CustomScrollView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await rig.settle();
+      await tester.tap(find.byKey(rig.tile(key, 0)));
+      await rig.settle();
+    }
+    rig.position.jumpTo(0);
+    await rig.settle();
+  }
+
+  bool canAdd(WidgetTester tester) =>
+      tester
+          .widget<TextButton>(find.widgetWithText(TextButton, 'Add to album'))
+          .onPressed !=
+      null;
+
+  Future<List<String>> added(WidgetTester tester, _Rig rig) async {
+    await tester.tap(find.text('Add to album'));
+    await rig.settle();
+    return tester
+        .widget<OwnerAlbumsSection>(find.byType(OwnerAlbumsSection))
+        .addAssetIds!;
+  }
+
+  Future<void> refresh(_Rig rig) async {
     rig.refreshRequest++;
     await rig.pump();
+  }
+
+  /// The Retry beside Add to album, not the one in a month's place.
+  Finder barRetry() => find.descendant(
+    of: find.ancestor(
+      of: find.text('Add to album'),
+      matching: find.byType(Wrap),
+    ),
+    matching: find.widgetWithText(TextButton, 'Retry'),
+  );
+
+  testWidgets('app_resume_keeps_the_selection', (tester) async {
+    final rig = await open(tester, months: {'2026-07': 3, '2026-06': 3});
+    await select(tester, rig, ['2026-07', '2026-06']);
+
+    final held = rig.indexHeld = Completer<void>();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await rig.settle();
+    expect(find.text('2 selected'), findsOneWidget);
+    expect(canAdd(tester), isFalse);
+
+    held.complete();
+    await rig.settle();
+    expect(rig.indexReads, 2);
+    expect(find.text('2 selected'), findsOneWidget);
+    expect(await added(tester, rig), [
+      rig._id('2026-07', 0),
+      rig._id('2026-06', 0),
+    ]);
+  });
+
+  testWidgets('a_replaced_month_keeps_the_photos_still_in_it', (tester) async {
+    final rig = await open(
+      tester,
+      months: {for (var m = 7; m > 0; m--) '2026-0$m': 30},
+    );
+    // January is far from the view, so nothing but the selection asks for it.
+    await select(tester, rig, ['2026-07', '2026-06', '2026-01']);
+
+    rig.months['2026-07'] = 32;
+    rig.gone.add(rig._id('2026-06', 0));
+    await refresh(rig);
+
+    expect(find.text('2 selected'), findsOneWidget);
+    expect(rig.reads('2026-01'), 2);
+    expect(await added(tester, rig), [
+      rig._id('2026-07', 0),
+      rig._id('2026-01', 0),
+    ]);
+  });
+
+  testWidgets('a_month_no_longer_listed_takes_its_photos', (tester) async {
+    final rig = await open(tester, months: {'2026-07': 3, '2026-06': 3});
+    await select(tester, rig, ['2026-07', '2026-06']);
+
+    rig.months.remove('2026-06');
+    await refresh(rig);
+
+    expect(find.text('1 selected'), findsOneWidget);
+    expect(await added(tester, rig), [rig._id('2026-07', 0)]);
+  });
+
+  testWidgets('an_unreadable_selected_month_holds_add_to_album_until_retry', (
+    tester,
+  ) async {
+    final rig = await open(tester, months: {'2026-07': 3, '2026-06': 3});
+    await select(tester, rig, ['2026-07', '2026-06']);
+
+    rig.unreachable.add('2026-06');
+    await refresh(rig);
+
+    expect(find.text('2 selected'), findsOneWidget);
+    expect(canAdd(tester), isFalse);
+    expect(
+      find.text('Couldn\u2019t load June 2026. Its photos need the server.'),
+      findsOneWidget,
+    );
+
+    rig.unreachable.clear();
+    await tester.tap(barRetry());
+    await rig.settle();
+
+    expect(find.textContaining('load June'), findsNothing);
+    expect(await added(tester, rig), hasLength(2));
+  });
+
+  testWidgets('retry_waits_as_the_server_asked', (tester) async {
+    final rig = await open(tester, months: {'2026-07': 3, '2026-06': 3});
+    await select(tester, rig, ['2026-07', '2026-06']);
+
+    rig.problems['2026-06'] = 429;
+    await refresh(rig);
+    final sent = rig.requests.length;
+
+    expect(tester.widget<TextButton>(barRetry()).onPressed, isNull);
+    await refresh(rig);
+    expect(rig.requests.length, sent);
+    expect(find.text('2 selected'), findsOneWidget);
+
+    rig.problems.clear();
+    rig.clock = rig.clock.add(const Duration(seconds: 61));
+    await tester.pump(const Duration(seconds: 61));
+    await rig.settle();
+
+    expect(canAdd(tester), isTrue);
+    expect(find.text('2 selected'), findsOneWidget);
+  });
+
+  testWidgets('a_refresh_closes_the_album_picker', (tester) async {
+    final rig = await open(tester, months: {'2026-07': 3, '2026-06': 3});
+    await select(tester, rig, ['2026-07', '2026-06']);
+    await added(tester, rig);
+
+    rig.gone.add(rig._id('2026-06', 0));
+    final held = rig.indexHeld = Completer<void>();
+    await refresh(rig);
+    expect(find.byType(OwnerAlbumsSection), findsNothing);
+
+    held.complete();
+    await rig.settle();
+    expect(find.text('1 selected'), findsOneWidget);
+    expect(await added(tester, rig), [rig._id('2026-07', 0)]);
+  });
+
+  testWidgets('overlapping_refreshes_and_late_replies_keep_the_selection', (
+    tester,
+  ) async {
+    final rig = await open(tester, months: {'2026-07': 3, '2026-06': 3});
+    await select(tester, rig, ['2026-07', '2026-06']);
+
+    // The first refresh's June answers after the second's index.
+    final late_ = rig.monthHeld['2026-06'] = Completer<void>();
+    await refresh(rig);
+    expect(canAdd(tester), isFalse);
+    rig.monthHeld.clear();
+    final held = rig.indexHeld = Completer<void>();
+    await refresh(rig);
+    await refresh(rig);
+    late_.complete();
+    await rig.settle();
+    expect(canAdd(tester), isFalse);
+    held.complete();
+    await rig.settle();
+
+    expect(find.text('2 selected'), findsOneWidget);
+    expect(canAdd(tester), isTrue);
+  });
+
+  testWidgets('a_failed_refresh_keeps_the_selection_for_retry', (tester) async {
+    final rig = await open(tester, months: {'2026-07': 3});
+    await select(tester, rig, ['2026-07']);
+
+    rig.problems[''] = 503;
+    await refresh(rig);
+    expect(find.text('Add to album'), findsNothing);
+
+    rig.problems.clear();
+    rig.clock = rig.clock.add(const Duration(seconds: 61));
+    await tester.pump(const Duration(seconds: 61));
+    await tester.tap(find.text('Retry'));
+    await rig.settle();
+
+    expect(find.text('1 selected'), findsOneWidget);
+    expect(canAdd(tester), isTrue);
+  });
+
+  for (final status in [401, 403]) {
+    testWidgets('access_lost_ends_the_selection_on_$status', (tester) async {
+      final rig = await open(
+        tester,
+        months: {'2026-07': 3, '2026-06': 3},
+        // The sign-in is over: a refresh of the token is refused too.
+        tokenClient: MockClient(
+          (_) async => http.Response('{"error":"invalid_grant"}', 400),
+        ),
+      );
+      await select(tester, rig, ['2026-07', '2026-06']);
+      await added(tester, rig);
+
+      rig.problems['2026-06'] = status;
+      await refresh(rig);
+      // A 401 asks for a new token first, which takes real file work, and
+      // longer on a busy machine.
+      for (var i = 0; i < 20; i++) {
+        if (find.textContaining('selected').evaluate().isEmpty) break;
+        await rig.settle();
+      }
+
+      expect(find.textContaining('selected'), findsNothing);
+      expect(find.byType(OwnerAlbumsSection), findsNothing);
+    });
+  }
+
+  testWidgets('a_lost_session_ends_the_selection', (tester) async {
+    final rig = await open(tester, months: {'2026-07': 3});
+    await select(tester, rig, ['2026-07']);
+    rig.active = false;
+    await refresh(rig);
     expect(find.textContaining('selected'), findsNothing);
-    expect(find.text('Select'), findsWidgets);
   });
 
   testWidgets('a_thumbnail_arriving_does_not_cut_the_rows_again', (
@@ -363,6 +597,18 @@ class _Rig {
 
   /// The ids the server says are videos.
   final videos = <String>{};
+
+  /// The status a month, or the index under '', is refused with.
+  final problems = <String, int>{};
+
+  /// Photos the server no longer has.
+  final gone = <String>{};
+
+  /// Hold back the index and month answers until they complete.
+  Completer<void>? indexHeld;
+  final monthHeld = <String, Completer<void>>{};
+  var active = true;
+  var clock = DateTime(2026, 8);
   final requests = <String>[];
   var tabs = false;
   var refreshRequest = 0;
@@ -412,6 +658,8 @@ class _Rig {
       return _bytes(base64Decode(_pixel), 'image/png');
     }
     if (path == _index) {
+      await indexHeld?.future;
+      if (problems[''] case final status?) return _problem(status);
       return _json({
         'buckets': [
           for (final MapEntry(:key, :value) in months.entries)
@@ -420,21 +668,24 @@ class _Rig {
       });
     }
     final month = path.split('/').last;
+    await monthHeld[month]?.future;
+    if (problems[month] case final status?) return _problem(status);
     if (unreachable.contains(month)) {
       throw http.ClientException('Network is unreachable');
     }
     return _json({
       'items': [
         for (var i = 0; i < months[month]!; i++)
-          {
-            'archived': false,
-            'favourite': false,
-            'has_motion': false,
-            'id': _id(month, i),
-            'kind': videos.contains(_id(month, i)) ? 'video' : 'photo',
-            'taken_local': '$month-05T12:00:00',
-            'thumb_v': 'v1',
-          },
+          if (!gone.contains(_id(month, i)))
+            {
+              'archived': false,
+              'favourite': false,
+              'has_motion': false,
+              'id': _id(month, i),
+              'kind': videos.contains(_id(month, i)) ? 'video' : 'photo',
+              'taken_local': '$month-05T12:00:00',
+              'thumb_v': 'v1',
+            },
       ],
     });
   });
@@ -460,7 +711,8 @@ class _Rig {
       session: session,
       offline: saved?.offline,
       refreshRequest: refreshRequest,
-      isSessionActive: (_) => true,
+      isSessionActive: (_) => active,
+      now: () => clock,
       createPreviewClient: ({required session, required isCurrent}) =>
           _Previews(_client),
       createLoader: (_) => loader = PhotosLibraryMonthLoader(
@@ -526,6 +778,31 @@ http.StreamedResponse _bytes(List<int> body, String type) =>
       200,
       headers: {'content-type': type},
     );
+
+http.StreamedResponse _problem(int status) {
+  final type = switch (status) {
+    401 => 'unauthenticated',
+    403 => 'forbidden',
+    429 => 'rate-limited',
+    _ => 'unavailable',
+  };
+  return http.StreamedResponse(
+    Stream.value(
+      utf8.encode(
+        jsonEncode({
+          'type': 'urn:stube:problem:$type',
+          'title': type,
+          'status': status,
+        }),
+      ),
+    ),
+    status,
+    headers: {
+      'content-type': 'application/problem+json',
+      if (status == 429) 'retry-after': '60',
+    },
+  );
+}
 
 http.StreamedResponse _json(Object body) =>
     _bytes(utf8.encode(jsonEncode(body)), 'application/json');

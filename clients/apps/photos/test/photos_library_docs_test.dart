@@ -224,7 +224,7 @@ void main() {
     expect(section, contains('for the account you are signed in with'));
   });
 
-  test('photos_library_guide_states_when_the_original_loads_and_no_cross_month_navigation', () {
+  test('photos_library_guide_states_when_the_original_loads_and_cross_month_navigation', () {
     final section = openOnePhoto();
     expect(section, contains('or a video to play it'));
     expect(section, contains('return to the Library grid and tap **Select**'));
@@ -234,7 +234,7 @@ void main() {
       section,
       contains('Opening the panel doesn’t download the original'),
     );
-    expect(section, contains('never moves to another month'));
+    expect(section, contains('You can step from one month into the next.'));
     expect(section, contains('the original only when you zoom in past 2x'));
 
     final guide = File('../../../docs/photos-online-library.md')

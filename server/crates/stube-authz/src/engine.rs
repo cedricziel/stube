@@ -73,6 +73,15 @@ impl SubjectSet {
         self.role
     }
 
+    /// The relations of `type_name` on which an account tuple grants this set nothing:
+    /// its members-only ones, for a guest (bound as `barred` in the tuple queries).
+    pub(crate) fn barred<'s>(&self, schema: &'s CompiledSchema, type_name: &str) -> &'s [String] {
+        match (self.role, schema.get(type_name)) {
+            (Some(Role::Guest), Some(ty)) => &ty.def().members_only_relations,
+            _ => &[],
+        }
+    }
+
     /// Whether group nesting was cut at [`MAX_DEPTH`].
     #[must_use]
     pub const fn truncated(&self) -> bool {
@@ -770,16 +779,19 @@ const DIRECT_LIVE: &str = "SELECT true, expires_at FROM core.authz_tuples \
       AND (subject_type, subject_id, coalesce(subject_relation, '')) IN \
           (SELECT * FROM unnest($5::text[], $6::uuid[], $7::text[])) \
       AND (expires_at IS NULL OR expires_at > clock_timestamp()) \
+      AND NOT (subject_type = 'core/account' AND relation = ANY($8)) \
     ORDER BY expires_at DESC NULLS FIRST LIMIT 1";
 
 /// [`DIRECT_LIVE`], also over removed objects' tuples valid when they were removed.
 const DIRECT_WITH_REMOVED: &str = "SELECT EXISTS (SELECT 1 FROM core.authz_tuples \
     WHERE household_id = $1 AND object_type = $2 AND object_id = $3 AND relation = ANY($4) \
+      AND NOT (subject_type = 'core/account' AND relation = ANY($8)) \
       AND (subject_type, subject_id, coalesce(subject_relation, '')) IN \
           (SELECT * FROM unnest($5::text[], $6::uuid[], $7::text[])) \
       AND (expires_at IS NULL OR expires_at > clock_timestamp())) \
     OR EXISTS (SELECT 1 FROM core.authz_removed_tuples \
     WHERE household_id = $1 AND object_type = $2 AND object_id = $3 AND relation = ANY($4) \
+      AND NOT (subject_type = 'core/account' AND relation = ANY($8)) \
       AND (subject_type, subject_id, coalesce(subject_relation, '')) IN \
           (SELECT * FROM unnest($5::text[], $6::uuid[], $7::text[])) \
       AND (expires_at IS NULL OR expires_at > removed_at)), NULL::timestamptz";
@@ -971,6 +983,7 @@ impl Walk<'_> {
             .bind(types)
             .bind(ids)
             .bind(subject_relations)
+            .bind(self.subjects.barred(self.schema, &object.type_name))
             .fetch_optional(conn)
             .await
             .map_err(internal)?;
@@ -1016,6 +1029,7 @@ const DIRECT_TRACE: &str = "SELECT id, expires_at FROM core.authz_tuples \
       AND (subject_type, subject_id, coalesce(subject_relation, '')) IN \
           (SELECT * FROM unnest($5::text[], $6::uuid[], $7::text[])) \
       AND (expires_at IS NULL OR expires_at > clock_timestamp()) \
+      AND NOT (subject_type = 'core/account' AND relation = ANY($8)) \
     ORDER BY expires_at DESC NULLS FIRST LIMIT 1";
 
 /// One evaluation that records every node instead of short-circuiting or memoising.
@@ -1195,6 +1209,7 @@ impl TraceWalk<'_> {
             .bind(types)
             .bind(ids)
             .bind(subject_relations)
+            .bind(self.subjects.barred(self.schema, &object.type_name))
             .fetch_optional(conn)
             .await
             .map_err(internal)?;
@@ -1473,6 +1488,50 @@ mod tests {
                 .await
                 .unwrap()
         );
+    }
+
+    #[tokio::test]
+    async fn guest_gets_nothing_from_members_only_tuple() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let member = fx.member(h, "member").await;
+        let guest = fx.member(h, "guest").await;
+        let shelf = ObjectRef::new("files/shelf", Uuid::now_v7());
+        let book = ObjectRef::new("files/book", Uuid::now_v7());
+        let account =
+            |p: &Principal| SubjectRef::new("core/account", p.account_id().unwrap().uuid());
+        let mut tx = fx.tx(h).await;
+        add(
+            &mut tx,
+            h,
+            vec![
+                TupleKey::new(shelf.clone(), "viewer", account(&member)),
+                TupleKey::new(shelf.clone(), "viewer", account(&guest)),
+                TupleKey::new(book.clone(), "shelf", as_subject(&shelf)),
+            ],
+        )
+        .await;
+        let engine = engine();
+
+        for (who, sees) in [(&member, true), (&guest, false)] {
+            let id = who.account_id().unwrap();
+            for object in [&shelf, &book] {
+                let checked = engine.check(&mut tx, who, "view", object).await.unwrap();
+                assert_eq!(checked, sees, "check {object}");
+                let batch = engine
+                    .check_batch_as(&mut tx, id, "view", std::slice::from_ref(object))
+                    .await
+                    .unwrap();
+                assert_eq!(batch, [sees], "batch {object}");
+                let listed = engine
+                    .list_objects(&mut tx, who, "view", &object.type_name, None, 10)
+                    .await
+                    .unwrap();
+                assert_eq!(listed.items.len(), usize::from(sees), "list {object}");
+                let subjects = engine.list_subjects(&mut tx, object, "view").await.unwrap();
+                assert_eq!(subjects.contains(&account(who)), sees, "subjects {object}");
+            }
+        }
     }
 
     #[tokio::test]
