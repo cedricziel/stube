@@ -894,6 +894,7 @@ pub(crate) fn core_module(
         )
         .with_part("mcp", stube_mcp::contribute)
         .with_tools(crate::core_module::CoreTools::new(
+            authz_http.clone(),
             identity_api.clone(),
             objects.clone(),
             search.clone(),

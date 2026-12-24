@@ -124,6 +124,9 @@ pub struct LinksPage {
 /// The query of `GET /share-links`.
 #[derive(Debug, Default, Deserialize)]
 pub struct LinkQuery {
+    /// Limit results to links created by the authenticated account.
+    #[serde(default)]
+    pub mine: bool,
     /// The object whose live links to list; needs `share` on it.
     pub object: Option<String>,
     /// The `next_cursor` of the previous page.
@@ -282,8 +285,55 @@ async fn target(
     Ok((object, role, expires_at, summary))
 }
 
-/// `GET /share-links`: the live links of `object`, or with no object the household's
-/// live links for a manager with `core:admin`.
+struct LinkPage {
+    creator: Option<Uuid>,
+    fingerprint: [u8; 32],
+    after: Option<Uuid>,
+}
+
+fn link_page(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    query: &LinkQuery,
+) -> Result<LinkPage, Problem> {
+    let creator = if query.mine {
+        Some(
+            principal
+                .account_id()
+                .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?
+                .uuid(),
+        )
+    } else {
+        None
+    };
+    let fingerprint = if let Some(id) = creator {
+        query_fingerprint(&(id, &query.object))?
+    } else {
+        query_fingerprint(&query.object)?
+    };
+    let after = query
+        .page
+        .cursor
+        .as_deref()
+        .map(|cursor| {
+            let keyset = ctx
+                .cursors()
+                .open(principal, LINKS_OP, fingerprint, cursor)?;
+            keyset["after"]
+                .as_str()
+                .and_then(|after| Uuid::parse_str(after).ok())
+                .ok_or_else(crate::shares::invalid_cursor)
+        })
+        .transpose()?;
+    Ok(LinkPage {
+        creator,
+        fingerprint,
+        after,
+    })
+}
+
+/// `GET /share-links`: live links of an object, the caller's own links with
+/// `mine=true`, or all household links for a manager with `core:admin`.
 ///
 /// # Errors
 ///
@@ -301,21 +351,11 @@ pub async fn list(
     let household = principal
         .household_id()
         .ok_or_else(|| Problem::core(CoreProblem::HouseholdRequired))?;
-    let fingerprint = query_fingerprint(&query.object)?;
-    let after = query
-        .page
-        .cursor
-        .as_deref()
-        .map(|cursor| {
-            let keyset = ctx
-                .cursors()
-                .open(principal, LINKS_OP, fingerprint, cursor)?;
-            keyset["after"]
-                .as_str()
-                .and_then(|after| Uuid::parse_str(after).ok())
-                .ok_or_else(crate::shares::invalid_cursor)
-        })
-        .transpose()?;
+    let LinkPage {
+        creator,
+        fingerprint,
+        after,
+    } = link_page(ctx, principal, query)?;
     let limit = usize::try_from(query.page.limit()).unwrap_or(usize::MAX);
     let scope = TxScope::from_principal(principal)?;
     let mut tx = ctx.begin(&scope).await?;
@@ -329,6 +369,8 @@ pub async fn list(
             .await?
             .require()?;
         Some(object)
+    } else if creator.is_some() {
+        None
     } else {
         let household_object = ObjectRef::new("core/household", household.uuid());
         api.engine()
@@ -351,6 +393,7 @@ pub async fn list(
             AND revoked_at IS NULL AND expires_at > now() \
             AND split_part(object_type, '/', 1) = ANY($4::text[]) \
             AND ($5::uuid IS NULL OR id > $5) \
+            AND ($7::uuid IS NULL OR created_by = $7) \
           ORDER BY id LIMIT $6",
     )
     .bind(household)
@@ -359,12 +402,15 @@ pub async fn list(
     .bind(&enabled)
     .bind(after)
     .bind(i64::try_from(limit).unwrap_or(i64::MAX) + 1)
+    .bind(creator)
     .fetch_all(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
     let more = rows.len() > limit;
     rows.truncate(limit);
     tx.commit().await?;
+    // A whole page of objects may no longer resolve. Advance over the scanned rows.
+    let last = rows.last().map(|row| row.id);
     let summaries = resolve_objects(api, principal, &rows).await?;
     let mut items = Vec::new();
     for row in rows {
@@ -373,12 +419,12 @@ pub async fn list(
         }
     }
     let next_cursor = if more {
-        items.last().map(|last| {
+        last.map(|id| {
             ctx.cursors().seal(
                 principal,
                 LINKS_OP,
                 fingerprint,
-                &serde_json::json!({ "after": last_id(&last.id)?.hyphenated().to_string() }),
+                &serde_json::json!({ "after": id.hyphenated().to_string() }),
             )
         })
     } else {
@@ -392,7 +438,7 @@ pub async fn list(
 ///
 /// # Errors
 ///
-/// `forbidden` for a share-link principal or without `share` on the object;
+/// `forbidden` for a share-link principal or a non-creator without `share`;
 /// `not-found` for a link of an object the caller cannot see; and `internal` when the
 /// database fails.
 pub async fn revoke(
@@ -426,10 +472,15 @@ pub async fn revoke(
         return Err(Problem::core(CoreProblem::NotFound));
     }
     crate::shares::guard_object_writes(&mut tx, &object);
-    api.engine()
-        .access(&mut tx, principal, "share", &object)
-        .await?
-        .require()?;
+    let creator = principal
+        .account_id()
+        .is_some_and(|id| Some(id.uuid()) == row.created_by);
+    if !creator {
+        api.engine()
+            .access(&mut tx, principal, "share", &object)
+            .await?
+            .require()?;
+    }
     // Household lock before link row lock, the order a purge takes them in.
     write::lock_household(tx.conn(), household).await?;
     sqlx::query(
@@ -620,14 +671,6 @@ async fn hash_password(password: String) -> Result<String, Problem> {
 fn parse_link_id(raw: &str) -> Option<Uuid> {
     let id = raw.parse::<GlobalId>().ok()?;
     (id.module() == "core" && id.type_name() == "link").then_some(id.uuid())
-}
-
-/// The uuid at the end of a link id.
-fn last_id(id: &str) -> Result<Uuid, Problem> {
-    id.rsplit(':')
-        .next()
-        .and_then(|id| Uuid::parse_str(id).ok())
-        .ok_or_else(crate::shares::invalid_cursor)
 }
 
 /// `POST /share-links`.
@@ -971,6 +1014,11 @@ pub fn routes(handle: &crate::http::ApiHandle) -> Vec<RouteSpec> {
         .build();
     let list_op = OperationBuilder::new()
         .operation_id(Some("listShareLinks"))
+        .parameter(query_parameter(
+            "mine",
+            "Only links created by the caller",
+            Type::Boolean,
+        ))
         .tag("shares")
         .parameter(query_parameter(
             "object",
@@ -1473,6 +1521,109 @@ mod tests {
         assert_eq!(page.items.len(), 1, "{page:?}");
         assert!(!json.contains("token"), "{json}");
         assert!(!json.contains("\"url\""), "{json}");
+    }
+
+    #[tokio::test]
+    async fn creator_can_stop_request_after_losing_share() {
+        let fx = Fixture::new().await;
+        let h = fx.household("Home").await;
+        let f = folder();
+        let alice = fx.member(h, "member").await;
+        let bob = fx.member(h, "member").await;
+        grant(&fx, h, &alice, &alice, &f, "owner").await;
+        grant(&fx, h, &alice, &bob, &f, "viewer").await;
+        let ctx = context(&fx, &[]);
+        let handle = handle(catalog(&[&f]));
+        let api = handle.get().unwrap();
+        let link = create(&ctx, api, &alice, &link_request(&f, "uploader"))
+            .await
+            .unwrap();
+        grant(&fx, h, &alice, &alice, &f, "viewer").await;
+        let mut tx = fx.tx(h).await;
+        api.engine()
+            .write(
+                &mut tx,
+                &alice,
+                &[],
+                &[TupleKey::new(
+                    f.clone(),
+                    "owner",
+                    SubjectRef::new("core/account", alice.account_id().unwrap().uuid()),
+                )],
+            )
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(
+            revoke(&ctx, api, &bob, &link.id)
+                .await
+                .unwrap_err()
+                .type_uri(),
+            CoreProblem::Forbidden.type_uri()
+        );
+        revoke(&ctx, api, &alice, &link.id).await.unwrap();
+        assert!(
+            list(
+                &ctx,
+                api,
+                &alice,
+                &LinkQuery {
+                    mine: true,
+                    ..LinkQuery::default()
+                }
+            )
+            .await
+            .unwrap()
+            .items
+            .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn creator_lists_only_own_links() {
+        let fx = Fixture::new().await;
+        let h = fx.household("Home").await;
+        let (f, g) = (folder(), folder());
+        let alice = fx.member(h, "member").await;
+        let bob = fx.member(h, "member").await;
+        let ctx = context(&fx, &[]);
+        let handle = handle(catalog(&[&f, &g]));
+        let api = handle.get().unwrap();
+        let query = LinkQuery {
+            mine: true,
+            ..LinkQuery::default()
+        };
+        for (creator, object) in [(&alice, &f), (&bob, &g)] {
+            grant(&fx, h, creator, creator, object, "owner").await;
+            create(&ctx, api, creator, &link_request(object, "uploader"))
+                .await
+                .unwrap();
+        }
+        let page = list(&ctx, api, &alice, &query).await.unwrap();
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].object.id, f.to_string());
+        assert_eq!(page.items[0].role, "uploader");
+        let guest = link_principal(
+            page.items[0].id.parse().unwrap(),
+            h,
+            ["files:submit"].into_iter().collect(),
+        );
+        assert_eq!(
+            list(&ctx, api, &guest, &query)
+                .await
+                .unwrap_err()
+                .type_uri(),
+            CoreProblem::Forbidden.type_uri()
+        );
+        revoke(&ctx, api, &alice, &page.items[0].id).await.unwrap();
+        assert!(
+            list(&ctx, api, &alice, &query)
+                .await
+                .unwrap()
+                .items
+                .is_empty()
+        );
+        assert_eq!(list(&ctx, api, &bob, &query).await.unwrap().items.len(), 1);
     }
 
     #[tokio::test]

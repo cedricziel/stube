@@ -20,13 +20,14 @@ use serde_json::json;
 use stube_sdk::time::OffsetDateTime;
 
 /// Every tool the parity cases drive.
-const CASES: [&str; 6] = [
+const CASES: [&str; 7] = [
     "demo_get",
     "core_whoami",
     "core_list_households",
     "core_resolve",
     "core_search",
     "core_activity",
+    "core_list_my_links",
 ];
 
 /// The tools covered by another case or by `tests/api_*` instead.
@@ -229,6 +230,23 @@ async fn core_search_denied_returns_no_items() {
 
     assert_eq!(mcp.status, 200, "{}", mcp.text);
     assert_eq!(mcp.structured()["items"], json!([]));
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn owner_link_parity() {
+    let f = fixture().await;
+    let rest = f.rest(&user(&f), "GET", "/api/v1/share-links?mine=true", None);
+    let mcp = f.mcp_call(&agent(&f), "core_list_my_links", &json!({}));
+    assert_eq!(rest.status, 200, "{}", rest.text);
+    assert_eq!(mcp.structured(), &rest.body);
+    let denied = f.token("agent", "demo:read", "/mcp", f.home);
+    assert!(
+        f.mcp_call(&denied, "core_list_my_links", &json!({}))
+            .body
+            .get("error")
+            .is_some()
+    );
     f.stop().await;
 }
 

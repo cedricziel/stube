@@ -26,6 +26,8 @@ pub struct CoreModule {
 /// The services the core's tools answer from.
 #[derive(Clone)]
 pub(crate) struct CoreTools {
+    authz: stube_authz::http::ApiHandle,
+    context: std::sync::OnceLock<stube_sdk::ModuleCtx>,
     identity: stube_identity::api::ApiHandle,
     objects: crate::objects::ApiHandle,
     search: stube_search::ApiHandle,
@@ -41,17 +43,45 @@ impl fmt::Debug for CoreTools {
 impl CoreTools {
     /// The tools over identity's and the object resolver's handles.
     pub(crate) fn new(
+        authz: stube_authz::http::ApiHandle,
         identity: stube_identity::api::ApiHandle,
         objects: crate::objects::ApiHandle,
         search: stube_search::ApiHandle,
         activity_public_url: String,
     ) -> Self {
         Self {
+            authz,
+            context: std::sync::OnceLock::new(),
             identity,
             objects,
             search,
             activity_public_url,
         }
+    }
+
+    async fn my_links(
+        &self,
+        principal: &stube_sdk::Principal,
+        args: &Value,
+    ) -> Result<Value, Problem> {
+        let context = self
+            .context
+            .get()
+            .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
+        let cursor = args
+            .get("cursor")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let mut page = self.authz.my_links(context, principal, cursor).await?;
+        page.items.retain(|item| {
+            item.object
+                .type_name
+                .split_once('/')
+                .is_some_and(|(module, _)| {
+                    stube_mcp::catalog::satisfies(principal.scopes(), &format!("{module}:read"))
+                })
+        });
+        serde_json::to_value(page).map_err(|error| Problem::internal(&error))
     }
 
     /// Answers one core tool call.
@@ -121,6 +151,7 @@ impl CoreTools {
                     serde_json::to_value(crate::objects::ResolveResult { items, not_found })
                         .map_err(|error| Problem::internal(&error))
                 }
+                stube_mcp::core_tools::LIST_MY_LINKS => self.my_links(principal, &args).await,
                 stube_mcp::core_tools::SEARCH => {
                     let query = crate::search::parse_json(args)?;
                     let response =
@@ -199,6 +230,13 @@ impl Module for CoreModule {
             part(contributions).map_err(|e| ModuleError(format!("core part `{name}`: {e}")))?;
         }
         Ok(())
+    }
+
+    fn start(&self, ctx: stube_sdk::ModuleCtx) -> BoxFuture<'_, Result<(), ModuleError>> {
+        if let Some(tools) = &self.tools {
+            let _ = tools.context.set(ctx);
+        }
+        Box::pin(async { Ok(()) })
     }
 
     fn call_tool<'a>(
