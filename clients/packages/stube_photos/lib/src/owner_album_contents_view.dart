@@ -7,8 +7,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'album_photo_save.dart';
 import 'album_share_view.dart';
 import 'photo_capture_time.dart';
+import 'photos_send_copy.dart';
 import 'photos_video_page.dart';
 import 'shared_album_leave.dart';
 import 'zoomable_still.dart';
@@ -31,6 +33,7 @@ class OwnerAlbumContentsView extends StatefulWidget {
     this.ownerName,
     this.onLeft,
     this.canShare = false,
+    this.copies,
     this.now,
     super.key,
   });
@@ -77,6 +80,9 @@ class OwnerAlbumContentsView extends StatefulWidget {
 
   /// Whether the owner can choose who sees the album.
   final bool canShare;
+
+  /// Saves an opened photo to the device. Without it, or without its saver, saving is not offered.
+  final PhotosSendCopyService? copies;
 
   /// Clock used by retry countdowns; apps use wall time.
   final DateTime Function()? now;
@@ -1162,6 +1168,26 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
                 : () => _openVideo(asset.id, motion: true),
             icon: const Icon(Icons.motion_photos_on),
             label: const Text('Play motion'),
+          ),
+        if (widget.copies case final copies?
+            when copies.saver != null && _previewImage != null && asset != null)
+          AlbumPhotoSave(
+            key: ValueKey(asset.id),
+            assetId: asset.id,
+            service: copies,
+            session: widget.session,
+            createClient: ({required session, required isCurrent}) =>
+                OwnerAlbumContentsClient(
+                  session: session,
+                  httpClient: widget.httpClient,
+                  isCurrent: isCurrent,
+                  onAuthenticationFailure: widget.onAuthenticationFailure,
+                  endSessionOnAuthenticationFailure: false,
+                ),
+            isCurrent: () => _currentPreview(generation, asset),
+            onSignInRequired: () =>
+                unawaited(widget.onAuthenticationFailure(widget.session)),
+            enabled: !_removing && _remaining == null,
           ),
         if (_previewPosition() case final position?)
           Wrap(

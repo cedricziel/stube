@@ -4067,6 +4067,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           onAuthenticationFailure: _authenticationFailure,
           retryDeadline: _ownerAlbumRetryDeadline,
           onRetryAfter: _rememberOwnerAlbumRetryDeadline,
+          copies: _sendCopy,
           now: widget.now ?? DateTime.now,
           onSignOut: _signOut,
           notice: notice,

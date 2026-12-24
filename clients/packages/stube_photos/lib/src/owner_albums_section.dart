@@ -10,6 +10,7 @@ import 'package:stube_ui/stube_ui.dart';
 import 'owner_album_contents_view.dart';
 import 'photos_link_problem.dart';
 import 'photos_search_screen.dart' show photoFindShortcuts;
+import 'photos_send_copy.dart';
 
 /// A session-scoped view of the albums the active account owns and of those shared with it.
 class OwnerAlbumsSection extends StatefulWidget {
@@ -26,6 +27,7 @@ class OwnerAlbumsSection extends StatefulWidget {
     this.openAlbumId,
     this.findRequests,
     this.canShare = false,
+    this.copies,
     this.now,
     super.key,
   });
@@ -63,6 +65,9 @@ class OwnerAlbumsSection extends StatefulWidget {
   /// Whether an owner can open the share screen. Off until the server accepts album shares
   /// (photos-family-albums, group 5).
   final bool canShare;
+
+  /// Saves an opened photo to the device. Without it, or without its saver, saving is not offered.
+  final PhotosSendCopyService? copies;
 
   /// Clock used by retry countdowns; apps use wall time.
   final DateTime Function()? now;
@@ -1055,6 +1060,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
         ownerName: _names[openAlbum.owner],
         onLeft: _leftAlbum,
         canShare: widget.canShare,
+        copies: widget.copies,
         focusBackOnOpen:
             _sectionFocus.hasFocus &&
             FocusManager.instance.highlightMode ==

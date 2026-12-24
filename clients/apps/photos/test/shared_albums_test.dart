@@ -10,6 +10,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'support/album_session.dart';
 import 'support/app_fixture.dart';
+import 'support/send_copy_fixture.dart';
 
 const _album = 'stube:photos:album:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
 const _photo = 'stube:photos:asset:00000000-0000-7000-8000-000000000001';
@@ -27,6 +28,7 @@ class _Home {
   List<String> subjects = [_bea];
 
   bool membersFail = false;
+  bool originalGone = false;
 
   late final http.Client client = MockClient((request) async {
     requests.add(request);
@@ -77,6 +79,19 @@ class _Home {
     if (path.endsWith('/thumbnail/thumb') ||
         path.endsWith('/thumbnail/preview')) {
       return http.Response.bytes(base64Decode(_png), 200);
+    }
+    if (path.endsWith('/original')) {
+      return originalGone
+          ? _problem('Not found', 404)
+          : http.Response.bytes(
+              base64Decode(_png),
+              200,
+              headers: {
+                'content-disposition':
+                    'attachment; filename="2026-01-01_000000.png"; '
+                    "filename*=UTF-8''2026-01-01_000000.png",
+              },
+            );
     }
     if (path.endsWith('/assets')) {
       return _page([
@@ -150,6 +165,7 @@ void main() {
     WidgetTester tester, {
     String? link,
     List<String>? add,
+    PhotosSendCopyService? copies,
   }) async {
     final session = await albumSession(tester, accountId: _bea, locks: locks);
     await tester.pumpWidget(
@@ -161,6 +177,7 @@ void main() {
               loadOnOpen: true,
               openAlbumId: link,
               addAssetIds: add,
+              copies: copies,
               session: session,
               httpClient: home.client,
               isSessionActive: (_) => true,
@@ -183,8 +200,11 @@ void main() {
     await settle(tester);
   }
 
-  Future<void> openShared(WidgetTester tester) async {
-    await show(tester);
+  Future<void> openShared(
+    WidgetTester tester, {
+    PhotosSendCopyService? copies,
+  }) async {
+    await show(tester, copies: copies);
     await tap(tester, find.text('Shared with me'));
     await tap(tester, find.text('Hillside'));
   }
@@ -252,6 +272,67 @@ void main() {
     await tap(tester, find.text('Back to Albums'));
     expect(find.byTooltip('Edit album Hillside'), findsNothing);
     expect(changes(), isEmpty);
+  });
+
+  Future<void> openPhoto(WidgetTester tester, {PhotosCopySaver? saver}) async {
+    await openShared(
+      tester,
+      copies: PhotosSendCopyService(
+        sharer: FakeSharer(),
+        saver: saver,
+        tempRoot: () async => locks,
+        sweepsShareCache: false,
+      ),
+    );
+    await tap(tester, find.byType(StubeMediaTile));
+    await settle(
+      tester,
+      done: () => find.bySemanticsLabel('Photo preview').evaluate().isNotEmpty,
+    );
+  }
+
+  final save = find.text('Save to device');
+  final agree = find.byKey(const ValueKey('photos-send-copy-confirm'));
+
+  testWidgets('a_viewer_saves_a_photo_to_the_device', (tester) async {
+    final saver = FakeSaver();
+    await openPhoto(tester, saver: saver);
+    await tap(tester, save);
+    expect(home.requests.where(_isOriginal), isEmpty);
+
+    await tester.ensureVisible(agree);
+    await tester.tap(agree);
+    await settleOrFail(
+      tester,
+      done: () => find.text(photosSavedMessage).evaluate().isNotEmpty,
+      what: 'the photo to be saved',
+    );
+    expect(saver.saved.single.bytes, base64Decode(_png));
+    expect(saver.saved.single.file.name, '2026-01-01_000000.png');
+    expect(home.requests.where(_isOriginal), hasLength(1));
+    expect(changes(), isEmpty);
+  });
+
+  testWidgets('a_photo_that_is_gone_is_not_saved', (tester) async {
+    home.originalGone = true;
+    final saver = FakeSaver();
+    await openPhoto(tester, saver: saver);
+    await tap(tester, save);
+    await tester.ensureVisible(agree);
+    await tester.tap(agree);
+    await settleOrFail(
+      tester,
+      done: () =>
+          find.textContaining('Nothing was saved').evaluate().isNotEmpty,
+      what: 'the refusal',
+    );
+    expect(saver.saved, isEmpty);
+  });
+
+  testWidgets('saving_is_not_offered_where_the_device_cannot', (tester) async {
+    await openPhoto(tester);
+    expect(find.bySemanticsLabel('Photo preview'), findsOneWidget);
+    expect(save, findsNothing);
   });
 
   testWidgets('leaving_ends_the_share_that_names_the_person', (tester) async {
@@ -323,5 +404,8 @@ void main() {
     expect(find.text('Mine'), findsNothing);
   });
 }
+
+bool _isOriginal(http.Request request) =>
+    request.url.path.endsWith('/original');
 
 String _id(String global) => global.split(':').last;
