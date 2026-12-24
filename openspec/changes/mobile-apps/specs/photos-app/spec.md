@@ -404,6 +404,17 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 - **THEN** the app loads the list with a loading state and needs no further tap
 - **AND** it requests no album list before the tab was opened, nor for an account that is no longer current
 
+#### Scenario: First look without own albums
+
+- **WHEN** the first album list of the signed-in account loads without a choice by the person, the account owns no album and at least one album is shared with it
+- **THEN** the list starts on Shared with me
+- **AND** it stays on My albums when nothing is shared or the shared albums cannot be read, and it never switches by itself after that first load or after the person chose a list
+
+#### Scenario: Album lists count items
+
+- **WHEN** an album list shows how much an album holds
+- **THEN** it says "1 item" or "N items", as the bar of the open album does, because an album can hold photos and videos
+
 #### Scenario: Coming back refreshes the albums quietly
 
 - **WHEN** a person returns to the Albums tab, or to the app while the tab is open, with My albums or Shared with me chosen
@@ -624,6 +635,11 @@ The signed-in Photos app SHALL load album pages and thumbnails through the accou
 - **AND** the photos fill the rest of the page with the side margins and gaps of the Library, and scroll as one page
 - **AND** the album list, albums left behind, and the pages to create, edit and share an album use the same bar or list title and the same side margins
 - **AND** an album someone else shared shows Shared by with their name below its title, and offers Leave album, with its confirmation, behind More actions
+
+#### Scenario: The bar follows its own tab
+
+- **WHEN** a person scrolls the album list down and then opens the Library, which is at its top
+- **THEN** the Library's bar looks as it does at the top, and the bar of Albums looks scrolled again on the way back
 
 #### Scenario: System Back in Albums
 

@@ -100,6 +100,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
   /// Whether the list holds what others share instead of the account's own albums.
   bool _shared = false;
 
+  /// Whether the first list is still to be chosen; a person's own choice settles it too.
+  bool _choosesList = true;
+
   /// Display names by account id; empty until a shared album needs one.
   Map<String, String> _names = const {};
 
@@ -361,6 +364,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     _filter.clear();
     _sortByName = false;
     _shared = shared;
+    _choosesList = false;
     _albums.clear();
     _nextCursor = null;
     unawaited(_loadFirstPage());
@@ -564,11 +568,42 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     final session = widget.session;
     if (_remaining != null) return;
     try {
-      final page = await _readPage(generation, cursor, asked: asked);
+      var page = await _readPage(generation, cursor, asked: asked);
       if (!_current(generation, session)) return;
+      if (_choosesList) {
+        final shared = await _sharedInstead(page, generation);
+        if (!_current(generation, session)) return;
+        _choosesList = false;
+        if (shared != null) {
+          _shared = true;
+          page = shared;
+        }
+      }
       _showPage(page.items, page.nextCursor, replace: replace);
     } on Object catch (error) {
       if (_current(generation, session)) _pageFailed(error, cursor);
+    }
+  }
+
+  /// What others share, for a person whose first look at their own albums finds none.
+  Future<PhotosAlbumPage?> _sharedInstead(
+    PhotosAlbumPage own,
+    int generation,
+  ) async {
+    if (_shared || own.items.isNotEmpty || widget.addAssetIds != null) {
+      return null;
+    }
+    try {
+      final shared = await _readPage(
+        generation,
+        null,
+        asked: false,
+        shared: true,
+      );
+      return shared.items.isEmpty ? null : shared;
+    } on Object {
+      // Their own empty list is a true answer without it.
+      return null;
     }
   }
 
@@ -576,6 +611,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     int generation,
     String? cursor, {
     required bool asked,
+    bool? shared,
   }) {
     final session = widget.session;
     return OwnerAlbumListClient(
@@ -585,7 +621,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       onAuthenticationFailure: asked || widget.onReauthenticate == null
           ? widget.onAuthenticationFailure
           : (_) async {},
-    ).listAlbums(cursor: cursor, limit: _pageSize, shared: _shared);
+    ).listAlbums(cursor: cursor, limit: _pageSize, shared: shared ?? _shared);
   }
 
   void _showPage(
@@ -1251,8 +1287,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     final details = [
       if (_names[album.owner] case final name? when album.role != 'owner')
         'Shared by $name',
-      if (widget.addAssetIds == null)
-        album.count == 1 ? '1 photo' : '${album.count} photos',
+      if (widget.addAssetIds == null) AlbumPage.count(album.count),
       if (description.isNotEmpty) description,
     ];
     if (details.isEmpty) return null;

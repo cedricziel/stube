@@ -1611,10 +1611,6 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     final count = _hasLoadedContents && _nextCursor == null && _error == null
         ? _assets.length
         : widget.album.count;
-    return switch (count) {
-      0 when !_hasLoadedContents => null,
-      1 => '1 item',
-      _ => '$count items',
-    };
+    return count == 0 && !_hasLoadedContents ? null : AlbumPage.count(count);
   }
 }
