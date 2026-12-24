@@ -16,6 +16,7 @@ export { default as ProgressBar } from "./ProgressBar.svelte";
 export { default as RadioGroup } from "./RadioGroup.svelte";
 export { default as SchemaForm } from "./SchemaForm.svelte";
 export { default as Select } from "./Select.svelte";
+export { default as SharePanel } from "./SharePanel.svelte";
 export { default as Spinner } from "./Spinner.svelte";
 export { default as Switch } from "./Switch.svelte";
 export { default as Stat } from "./Stat.svelte";
@@ -30,6 +31,8 @@ export {
   type Field as SchemaField,
   type JsonSchema,
 } from "./schema-form.ts";
+export { allowed } from "./sharing-api.ts";
+export type { Share } from "./sharing.ts";
 export { presentProblem, type ProblemPresentation } from "./problem.ts";
 export type {
   BreadcrumbItem,

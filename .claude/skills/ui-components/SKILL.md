@@ -35,6 +35,7 @@ A per-screen copy of a shared component is a bug to fix in the PR that touches i
 | Selection | `Switch`, `Checkbox`, `RadioGroup`, `Select` | Use the native-like one that matches the commitment: immediate → `Switch`, submitted → `Checkbox`. |
 | Input | `TextField`, `SchemaForm` | `SchemaForm` renders a module `SettingsSchema`; never hand-build settings fields. |
 | Overlays | `Dialog`, `Popover`, `Tooltip` | Modal decisions use `Dialog`; `Tooltip` is never interactive. |
+| Sharing | `SharePanel` | One panel for the access to any object: the core's share routes, people of the household, view links. Moved from Files; a module passes its `ctx`, the object id and `formats.date`, and never builds its own. |
 | Layout | `Tabs`, `Toolbar`, `Breadcrumbs` | `Toolbar` is one tab stop; bulk actions live here. |
 | Collections | `Collection`, `ListView`, `GridView` | Virtualised, keyboard-driven, selection and drag built in. Plain Space toggles the focused item; an owner that previews passes `onpreview` to take Space on a selected item (Ctrl, Cmd or Shift+Space and Space during type-ahead still select or type). |
 | States | `EmptyState`, `ProblemView`, `Spinner`, `ProgressBar` | Every async screen renders all four states. |
