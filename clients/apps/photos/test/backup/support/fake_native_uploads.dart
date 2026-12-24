@@ -54,6 +54,9 @@ final class FakeNativeUploads implements NativeUploads {
 
   /// Runs first in [submit]; a test holds the hand-over here.
   Future<void> Function()? beforeSubmit;
+
+  /// Runs in [sweep]; a test turns a setting here, as a person would while a start looks.
+  Future<void> Function()? onSweep;
   var lastHeaders = <String, String>{};
   var lastUrl = '';
 
@@ -249,6 +252,7 @@ final class FakeNativeUploads implements NativeUploads {
   Future<void> sweep() async {
     _maybeFail('sweep');
     swept++;
+    await onSweep?.call();
   }
 
   @override

@@ -34,7 +34,9 @@ In Hub, keep bucket items, thumbnail bytes, and decoded images in memory only; d
 
 ## Selection
 
-A selection holds photos of any months, each bound to the accepted month body it was tapped in. Only a loaded tile can be selected. A removed photo leaves the selection; a replaced or dropped body of any month it holds ends it, as do a refresh, access loss and an account change. The limit is 500, what one request to add photos to an album takes. A month heading's **Select** only starts selection mode, and no heading offers it while the mode is on; it selects no month as a whole.
+A selection holds photos of any months, each bound to the accepted month body it was tapped in. Only a loaded tile can be selected. A removed photo leaves the selection. Access loss, an account change and sign-out end it at once.
+
+A refresh, which every app resume runs, keeps it: the app is resumed after answering a message, and picking photos across months again is the loss this avoids. Each selected photo stays bound to its old body until the month is read again; then it is bound to the new body if that holds the same id and `thumb_v`, and leaves the selection otherwise, as it does when its month is no longer listed. Selected months are read again even when out of view. Add to album is offered only while every selected photo is in an accepted body, and the album picker closes when a refresh starts, so nothing is sent from an old body. A month that cannot be read keeps its photos selected and says why next to Add to album, with Retry. A retryable failure of the bucket list shows its state as usual, and the selection returns with the list. The limit is 500, what one request to add photos to an album takes. A month heading's **Select** only starts selection mode, and no heading offers it while the mode is on; it selects no month as a whole.
 
 ## Previous and Next across months
 

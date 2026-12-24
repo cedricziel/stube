@@ -1356,6 +1356,10 @@ void main() {
       String keyOf(AccountSession s) =>
           nativeAccountKey(backupScopeFor(s.record.server, s.record.accountId));
 
+      bool bothDropped(FakeNativeUploads uploads) =>
+          uploads.stopped.contains((keyOf(alex), true)) &&
+          uploads.stopped.contains((keyOf(bea), true));
+
       testWidgets('for every account that is still signed in', (tester) async {
         await arrange(tester);
         final uploads = held();
@@ -1371,12 +1375,58 @@ void main() {
           backgroundTasks: BackgroundTasks(),
           nativeUploads: uploads,
         );
-        for (var i = 0; i < 80 && uploads.stopped.length < 2; i++) {
+        for (var i = 0; i < 80 && !bothDropped(uploads); i++) {
           await real_(tester, const Duration(milliseconds: 25));
         }
 
         expect(uploads.stopped, contains((keyOf(alex), true)));
         expect(uploads.stopped, contains((keyOf(bea), true)));
+      });
+
+      testWidgets('but not for one that turned it on while the start looked', (
+        tester,
+      ) async {
+        await arrange(tester);
+        final uploads = held();
+        final scope = backupScopeFor(alex.record.server, alex.record.accountId);
+        await tester.runAsync(
+          () => AutomaticBackupSwitch(durableOf(alex), scope).write(on: false),
+        );
+        // Both accounts looked and found it off, so each reaches its sweep. Both are held there
+        // until both are there; then the person turns it on for Alex and both go on, so Alex's
+        // stop is decided by the question asked right before it.
+        var swept = 0;
+        final bothLooked = Completer<void>();
+        uploads.onSweep = () async {
+          if (++swept == 2) {
+            await AutomaticBackupSwitch(durableOf(alex), scope).write(on: true);
+            bothLooked.complete();
+          }
+          await bothLooked.future;
+        };
+
+        await start(
+          tester,
+          silentNetwork(),
+          backgroundTasks: BackgroundTasks(),
+          nativeUploads: uploads,
+        );
+        for (
+          var i = 0;
+          i < 80 && !uploads.stopped.any((s) => s.$1 == keyOf(bea));
+          i++
+        ) {
+          await real_(tester, const Duration(milliseconds: 25));
+        }
+        await real_(tester, const Duration(milliseconds: 100));
+
+        expect(
+          swept,
+          2,
+          reason: 'both accounts looked before the choice changed',
+        );
+        expect(uploads.stopped.map((s) => s.$1), contains(keyOf(bea)));
+        expect(uploads.stopped.map((s) => s.$1), isNot(contains(keyOf(alex))));
       });
 
       testWidgets('but not for an account that has it on', (tester) async {

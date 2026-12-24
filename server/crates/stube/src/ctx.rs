@@ -279,11 +279,13 @@ pub(crate) fn module_ctx(
         services.db.clone(),
         Arc::clone(&services.settings),
     )))
-    .instance_settings(Arc::new(crate::instance_settings::ModuleInstanceSettings::new(
-        manifest.id,
-        services.db.clone(),
-        Arc::clone(&services.instance_settings),
-    )))
+    .instance_settings(Arc::new(
+        crate::instance_settings::ModuleInstanceSettings::new(
+            manifest.id,
+            services.db.clone(),
+            Arc::clone(&services.instance_settings),
+        ),
+    ))
     .cursors(Arc::clone(&services.cursors))
     // Kept only when the manifest declares `search`.
     .search(search)
