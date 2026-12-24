@@ -7,12 +7,16 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:photos/backup/background_tasks.dart';
 import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/backup/backup_registration.dart';
+import 'package:photos/backup/backup_run.dart';
 import 'package:photos/backup/backup_run_start.dart';
 import 'package:photos/backup/existing_device_folders.dart';
 import 'package:photos/backup/first_run_launcher.dart';
+import 'package:photos/backup/foreground_backup.dart' show backupLockFile;
 import 'package:photos/backup/foreground_run.dart';
 import 'package:photos/backup/library_source.dart';
 import 'package:photos/backup/pending_continue.dart';
@@ -66,6 +70,113 @@ void main() {
       expect(backup.busy, isFalse);
     },
   );
+
+  group('Back up now when the system started a run', () {
+    const channel = MethodChannel(BackgroundTasks.channelName);
+    late List<String> asked;
+    late bool going;
+    BackupRun? system;
+
+    File lockFile() => backupLockFile(
+      w.directories.durableFor(backupWorldOrigin, backupWorldAccount),
+    );
+
+    setUp(() {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      asked = [];
+      going = true;
+      system = null;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            asked.add(call.method);
+            return call.method == 'yield' ? going : null;
+          });
+    });
+    tearDown(() async {
+      await system?.finish();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+
+    test('the run the system started is told to stop and the press waits for '
+        'its lock, then runs', () async {
+      final backup = w.makeBackup(tasks: BackgroundTasks());
+      await w.register(backup);
+      system = await BackupRun.tryStart(lockFile());
+      w.sleepGate = Completer<void>();
+
+      final pressed = backup.backUpNow();
+      for (var i = 0; i < 40 && !asked.contains('yield'); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(asked, contains('yield'));
+      expect(w.source.opened, isEmpty, reason: 'nothing starts before it ends');
+
+      await system!.finish();
+      system = null;
+      w.sleepGate!.complete();
+
+      expect(await pressed, PhotosBackUpNow.started);
+      final ended = await ends(backup);
+      expect((ended.uploaded, ended.stopReason), (2, null));
+    });
+
+    test('nothing to yield to means no wait', () async {
+      going = false;
+      final backup = w.makeBackup(tasks: BackgroundTasks());
+      await w.register(backup);
+
+      expect(await backup.backUpNow(), PhotosBackUpNow.started);
+      final ended = await ends(backup);
+
+      expect((ended.uploaded, ended.stopReason), (2, null));
+      expect(asked, ['yield']);
+    });
+
+    test(
+      'a lock that stays held is said by the run, after the time given',
+      () async {
+        final backup = w.makeBackup(tasks: BackgroundTasks());
+        await w.register(backup);
+        system = await BackupRun.tryStart(lockFile());
+        final started = w.now;
+        w.pace = 10;
+
+        expect(await backup.backUpNow(), PhotosBackUpNow.started);
+        await backup.launcher.settled;
+
+        expect(backup.launcher.state.result, isA<RunNotStarted>());
+        expect(
+          w.now.difference(started),
+          greaterThanOrEqualTo(const Duration(seconds: 30)),
+        );
+        expect(w.source.opened, isEmpty);
+      },
+    );
+
+    test('a system that cannot be asked does not fail the press', () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            channel,
+            (call) async => throw PlatformException(code: 'unavailable'),
+          );
+      final backup = w.makeBackup(tasks: BackgroundTasks());
+      await w.register(backup);
+
+      expect(await backup.backUpNow(), PhotosBackUpNow.started);
+      expect((await ends(backup)).uploaded, 2);
+    });
+
+    test('where there is no schedule to ask, nothing is asked', () async {
+      final backup = w.makeBackup();
+      await w.register(backup);
+
+      expect(await backup.backUpNow(), PhotosBackUpNow.started);
+      await ends(backup);
+
+      expect(asked, isEmpty);
+    });
+  });
 
   test('items sent by an earlier run are not sent again', () async {
     final backup = w.makeBackup();
