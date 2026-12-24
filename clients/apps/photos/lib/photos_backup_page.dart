@@ -90,6 +90,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
   void initState() {
     super.initState();
     _runStates = widget.backup?.launcher.states.listen(_runChanged);
+    widget.backup?.startWait.addListener(_startWaitChanged);
     WidgetsBinding.instance.addObserver(this);
     unawaited(_look());
   }
@@ -114,7 +115,9 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
           'Press “Back up now” once it has finished.',
         );
       }
-      if (state.phase == FirstRunPhase.failed && _notice == null) {
+      if (state.phase == FirstRunPhase.failed &&
+          !_isUnreachable(state.error) &&
+          _notice == null) {
         _notice = const _Notice(
           'Backup stopped because of an error. Press “Back up now” to try again.',
         );
@@ -122,6 +125,14 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     });
     // A run can complete a setup, a continued one only at its end, so read it again.
     unawaited(_readSetup());
+  }
+
+  void _startWaitChanged() {
+    if (!mounted) return;
+    final wait = widget.backup?.startWait.value;
+    _controller?.showStart(wait);
+    setState(() {});
+    if (wait?.ended ?? false) unawaited(_readSetup());
   }
 
   /// Reads again what the saved setup says: whether it waits to be finished, and where the
@@ -201,6 +212,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
         now: widget.now,
       );
       widget.backup?.attach(controller.runObserver);
+      controller.showStart(widget.backup?.startWait.value);
       unawaited(controller.refresh());
     }
     setState(() {
@@ -266,7 +278,8 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
       setState(() => _starting = false);
       return _openSetup();
     } on Object catch (error) {
-      notice = _launchNotice(error);
+      // The status itself says that the server could not be reached.
+      if (!_isUnreachable(error)) notice = _launchNotice(error);
     }
     if (!mounted) return;
     setState(() {
@@ -348,6 +361,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     _keepScreenOn(false);
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_runStates?.cancel());
+    widget.backup?.startWait.removeListener(_startWaitChanged);
     final route = _setupRoute;
     final navigator = _setupNavigator;
     _setupRoute = null;
@@ -512,6 +526,10 @@ final class _Notice {
   /// The phone's settings are the way out.
   final bool settings;
 }
+
+bool _isUnreachable(Object? error) =>
+    error is BackupRunRefused &&
+    error.refusal == BackupRunRefusal.serverUnreachable;
 
 _Notice _launchNotice(Object error) => switch (error) {
   PhotosBackupAccessOff() => const _Notice(

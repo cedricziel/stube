@@ -6,6 +6,7 @@ import 'package:stube_core/stube_core.dart';
 import 'backup_enrollment.dart';
 import 'backup_ledger.dart';
 import 'backup_policy.dart';
+import 'backup_problem.dart';
 import 'backup_registration.dart';
 import 'continue_completion.dart';
 import 'existing_device_folders.dart';
@@ -36,6 +37,10 @@ enum BackupRunRefusal {
 
   /// The household cannot be told: the session is bound to none, or the server did not name one.
   householdUnknown,
+
+  /// The server gave no answer when asked for the household, so a later try may work. Nothing
+  /// was opened.
+  serverUnreachable,
 
   /// The household of the setup, the ledger device, the session and the server do not agree.
   householdChanged,
@@ -251,6 +256,10 @@ final class BackupRunStart {
   /// The id of the household the account is bound to now (`currentHouseholdReader`), or `null`.
   final Future<String?> Function() currentHousehold;
 
+  /// How long the server has to answer the question for the household: a connection to a host
+  /// that is away can hang for minutes.
+  static const answerWithin = Duration(seconds: 15);
+
   /// Opens the existing ledger of the account.
   final OpenBackupLedger openLedger;
 
@@ -351,11 +360,17 @@ final class BackupRunStart {
 
     final String? served;
     try {
-      served = await _unlessCancelled(currentHousehold(), cancel);
+      served = await _unlessCancelled(
+        currentHousehold().timeout(answerWithin),
+        cancel,
+      );
     } on BackupRunRefused {
       rethrow;
-    } on Exception {
+    } on Exception catch (error) {
       requireActive();
+      if (_unanswered(error)) {
+        throw const BackupRunRefused(BackupRunRefusal.serverUnreachable);
+      }
       throw const BackupRunRefused(BackupRunRefusal.householdUnknown);
     }
     requireActive();
@@ -583,6 +598,17 @@ final class ContinuedRun {
   /// [ContinueCompleted] or why the record is still pending.
   final ContinueCompletion completion;
 }
+
+bool _unanswered(Exception error) =>
+    error is http.ClientException ||
+    error is TimeoutException ||
+    error is StubeProblem &&
+        (error.type == sessionRefreshUnavailable.type ||
+            isServerAway(
+              status: error.status,
+              problemType: error.type,
+              retryAfter: error.retryAfter,
+            ));
 
 /// [asking] unless [cancel] completes first: then [BackupRunRefused] with [BackupRunRefusal.cancelled]
 /// and the answer, whenever it comes, is dropped.

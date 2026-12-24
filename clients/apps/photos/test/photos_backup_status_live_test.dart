@@ -619,6 +619,36 @@ void main() {
       expect(now().holdEnded, isFalse);
     });
 
+    test(
+      'a_press_that_waits_for_the_server_is_shown_over_the_last_run',
+      () async {
+        await scanned(['A']);
+        await completedRun(stopReason: 'cancelled');
+        await controller.refresh();
+        controller.runObserver(_end(1, stop: 'cancelled', total: 1));
+        await pumpEventQueue();
+
+        controller.showStart(
+          const PhotosBackupStartWait(PhotosBackupHold.serverUnreachable),
+        );
+        expect(now().phase, PhotosBackupPhase.waiting);
+        expect(now().holdEnded, isFalse);
+        expect(now().waiting.single.hold, PhotosBackupHold.queued);
+
+        controller.showStart(
+          const PhotosBackupStartWait(
+            PhotosBackupHold.serverUnreachable,
+            ended: true,
+          ),
+        );
+        expect(now().holdEnded, isTrue);
+        expect(now().waiting.single.hold, PhotosBackupHold.notStarted);
+
+        controller.showStart(null);
+        expect(now().hold, isNull);
+      },
+    );
+
     test('a_run_that_waits_counts_what_is_really_left', () async {
       await scanned(['A', 'B', 'C']);
       await controller.refresh();
