@@ -830,6 +830,20 @@ pub trait Authz: Send + Sync {
         Box::pin(async { Ok(false) })
     }
 
+    /// Whether an unexpired tuple of `object` names exactly `subject`, its relation
+    /// included, whatever the tuple's own relation: how a module tells that an audience is
+    /// a set such as `core/household#edit`, which [`Authz::list_subjects`] expands into
+    /// accounts. The default answers `false`.
+    fn has_subject<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        object: &'a ObjectRef,
+        subject: &'a SubjectRef,
+    ) -> BoxFuture<'a, Result<bool, AuthzError>> {
+        let _ = (tx, object, subject);
+        Box::pin(async { Ok(false) })
+    }
+
     /// The ACL epoch of the transaction's household; it rises whenever visibility may
     /// have changed (design D16).
     fn acl_epoch<'a>(&'a self, tx: &'a mut HouseholdTx) -> BoxFuture<'a, Result<u64, AuthzError>>;

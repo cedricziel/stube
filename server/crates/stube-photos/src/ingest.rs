@@ -1605,7 +1605,7 @@ pub(crate) mod tests {
     }
 
     #[derive(Debug, Clone, Copy)]
-    struct TestModules(bool);
+    pub(crate) struct TestModules(pub(crate) bool);
 
     impl HouseholdModules for TestModules {
         fn is_enabled<'a>(
