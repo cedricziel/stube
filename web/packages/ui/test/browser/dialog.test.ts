@@ -49,6 +49,34 @@ describe("Dialog", () => {
     expect(document.activeElement).toBe(opener);
   });
 
+  it("a_corner_control_stays_beside_the_title_and_the_content_fills_the_rest", async () => {
+    await page.viewport(360, 612);
+    render(DialogHarness, { filled: true });
+    await userEvent.click(screen.getByRole("button", { name: "Look" }));
+    const dialog = screen.getByRole("dialog", { name: /A picture/ });
+    await Promise.all(dialog.getAnimations().map((a) => a.finished));
+    const title = screen.getByRole("heading").getBoundingClientRect();
+    const close = screen.getByRole("button", { name: "Close" });
+    const content = dialog.querySelector("[data-content]");
+    const next = screen.getByRole("button", { name: "Next" });
+
+    expect(document.activeElement).toBe(next);
+    expect(close.getBoundingClientRect().top).toBeLessThan(title.bottom);
+    expect(close.getBoundingClientRect().left).toBeGreaterThanOrEqual(
+      title.right,
+    );
+    expect(dialog.scrollHeight).toBe(dialog.clientHeight);
+    expect(next.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      window.innerHeight,
+    );
+    expect(content?.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      next.getBoundingClientRect().top,
+    );
+    expect(await axeViolations(dialog)).toEqual([]);
+    await userEvent.click(close);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("bottom_placement_sits_on_the_bottom_edge", async () => {
     render(DialogHarness, { bottom: true });
     await userEvent.click(screen.getByRole("button", { name: "Rename" }));

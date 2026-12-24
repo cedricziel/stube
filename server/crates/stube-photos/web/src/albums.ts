@@ -61,6 +61,21 @@ export async function listAlbums(
   return { items: body.items, nextCursor: body.next_cursor };
 }
 
+/** Every album others let the member add to; it reads the shared list to its end to find them. */
+export async function listContributable(
+  api: ApiAccess,
+  signal: AbortSignal,
+): Promise<readonly AlbumSummary[]> {
+  const found = new Map<string, AlbumSummary>();
+  let cursor: string | null = null;
+  do {
+    const page: AlbumPage = await listAlbums(api, cursor, signal, "shared");
+    for (const album of page.items) if (mayContribute(album)) found.set(album.id, album);
+    cursor = page.nextCursor;
+  } while (cursor !== null);
+  return [...found.values()];
+}
+
 /**
  * The thumbnail of an album's cover. A summary carries no `thumb_v`, so the URL has no version and
  * the browser revalidates it by its ETag.
@@ -208,9 +223,59 @@ export function serverFieldErrors(problem: ProblemError): DraftErrors & { other?
 export const countLabel = (count: number): string =>
   `${new Intl.NumberFormat("en").format(count)} ${count === 1 ? "item" : "items"}`;
 
+/** Whether the member may add to an album someone else shares with them. */
+export const mayContribute = (album: { readonly role: string }): boolean =>
+  album.role === "contributor";
+
+/**
+ * Whether an open album offers "Add photos": to a person who may add, and to its owner once the
+ * server says who can see the album.
+ */
+export const offersAdding = (album: AlbumDetail): boolean =>
+  mayContribute(album) || (album.role === "owner" && album.audience != null);
+
+/**
+ * What a person reads before they add photos to an album: who can see them now, for anyone but the
+ * owner that the owner can widen that later, and that an original carries its location. People the
+ * household's member list does not name are counted; the person themselves is left out.
+ */
+export function audienceNote(
+  audience: AlbumAudience,
+  { role, owner }: Pick<AlbumDetail, "role" | "owner">,
+  names: ReadonlyMap<string, string>,
+  me: string | null,
+): string {
+  const others = new Set([...(owner ? [owner] : []), ...audience.accounts]);
+  if (me !== null) others.delete(me);
+  const isOwner = role === "owner";
+  if (isOwner && owner) others.delete(owner);
+  if (isOwner && !audience.everyone && others.size === 0)
+    return "Nobody else can see this album now.";
+  const named = [...others].flatMap((id) => names.get(id) ?? []);
+  const unnamed = others.size - named.length;
+  if (unnamed > 0)
+    named.push(
+      `${String(unnamed)} ${named.length > 0 ? "other " : ""}${unnamed === 1 ? "person" : "people"}`,
+    );
+  const who = audience.everyone
+    ? "Everyone in the household"
+    : new Intl.ListFormat("en").format(named);
+  const sharer = (owner ? names.get(owner) : undefined) ?? "The owner";
+  const later = isOwner ? "" : `${sharer} can share the album with more people later. `;
+  return `${who} can see what you add. ${later}Originals include where a photo was taken.`;
+}
+
 /** The line under one of the member's own albums. */
 export const ownCaption = (album: AlbumSummary): string =>
   album.shared ? `${countLabel(album.count)} · Shared` : countLabel(album.count);
+
+/** Who can view an album, as it tells a person who may add photos to it. */
+export interface AlbumAudience {
+  /** Everyone in the household can, guests aside, people who join later included. */
+  readonly everyone: boolean;
+  /** The account ids of the people who can, when it is not everyone. */
+  readonly accounts: readonly string[];
+}
 
 /** One album as `GET /albums/{id}` answers it. It carries no count: the list's is the only one. */
 export interface AlbumDetail {
@@ -222,12 +287,14 @@ export interface AlbumDetail {
   /** `taken_desc`, `taken_asc` or `added_desc`. */
   readonly sort: string;
   readonly revision: number;
-  /** `owner`, or `viewer` of an album shared with the caller. */
+  /** `owner`; of an album shared with the caller `viewer`, or `contributor` when they may add. */
   readonly role: string;
   /** The owner's account id; the album of someone who left has none. */
   readonly owner?: string | null;
   /** For the owner of a shared album: how many of its photos others do not see. */
   readonly not_shown_to_others?: number | null;
+  /** For the owner and a person who may add; a server that lets only the owner add has none. */
+  readonly audience?: AlbumAudience | null;
   readonly updated_at: string;
 }
 
@@ -535,6 +602,10 @@ export const createRemoveKeyHolder = createAddKeyHolder;
 /** What the viewer says once a photo is out of the album; the photo itself is not deleted. */
 export const REMOVED_MESSAGE = "Removed from this album. It's still in your library.";
 
+/** What the owner is told of a photo that is in someone else's library. */
+export const REMOVED_OF_OTHERS_MESSAGE =
+  "Removed from this album. It's still in the library of the person who added it.";
+
 /** What the viewer says when the server did not find the photo in the album. */
 export const NOT_IN_ALBUM_MESSAGE = "That photo isn't in this album any more.";
 
@@ -548,8 +619,9 @@ export type RemoveAnswer =
  * `skipped`, which is `gone`: it was not in the album for the caller. Any other answer is not one
  * this client can tell more about, and is a failure that may be tried again.
  */
-export function removeAnswer(result: RemoveResult, id: string): RemoveAnswer {
-  if (result.removed.includes(id)) return { kind: "removed", message: REMOVED_MESSAGE };
+export function removeAnswer(result: RemoveResult, id: string, own = true): RemoveAnswer {
+  if (result.removed.includes(id))
+    return { kind: "removed", message: own ? REMOVED_MESSAGE : REMOVED_OF_OTHERS_MESSAGE };
   if (result.skipped.some((skipped) => skipped.id === id))
     return { kind: "gone", message: NOT_IN_ALBUM_MESSAGE };
   return { kind: "failed", message: "The photo couldn't be removed from the album" };
@@ -559,9 +631,10 @@ export function removeAnswer(result: RemoveResult, id: string): RemoveAnswer {
  * What removing a selection did, in a sentence, built only from the server's own answer: the photos
  * it removed and the ones it did not find in the album (its only reason to skip). `notSent` counts
  * the selected photos that were left out of the request because a removal of them was already
- * pending; they are said as such and not counted as either.
+ * pending; they are said as such and not counted as either. `own` is whether all of them are in
+ * the member's library.
  */
-export function removeSummary(result: RemoveResult, notSent = 0): string {
+export function removeSummary(result: RemoveResult, notSent = 0, own = true): string {
   const removed = result.removed.length;
   const missing = result.skipped.length;
   const photos = (count: number): string => `${String(count)} ${count === 1 ? "photo" : "photos"}`;
@@ -574,7 +647,13 @@ export function removeSummary(result: RemoveResult, notSent = 0): string {
       `${photos(notSent)} already being removed ${notSent === 1 ? "was" : "were"} left out.`,
     );
   if (removed > 0)
-    parts.push(removed === 1 ? "It's still in your library." : "They're still in your library.");
+    parts.push(
+      own
+        ? removed === 1
+          ? "It's still in your library."
+          : "They're still in your library."
+        : "Whoever added a photo still has it.",
+    );
   return parts.length > 0 ? parts.join(" ") : "No photos were removed from this album.";
 }
 
@@ -663,8 +742,8 @@ export const addBlock = (count: number): string | null =>
   count > ADD_LIMIT ? `Choose up to ${String(ADD_LIMIT)} photos at a time` : null;
 
 /**
- * What a failed add means for the picker. A missing or forbidden album is gone for the member
- * alike; a full one is full; a request the server refused as invalid shows its own title. Anything
+ * What a failed add means for the picker. A missing album and one the member may only look at now
+ * are worded alike; a full one is full; a request the server refused as invalid shows its own title. Anything
  * that may pass (no answer, a 5xx, a 429, a request still running under the same key) is offered
  * again.
  */
@@ -672,7 +751,7 @@ export function addOutcome(error: unknown): Extract<PickerOutcome, { ok: false }
   if (!(error instanceof ProblemError) || retriesWithSameKey(error))
     return { ok: false, message: "The photos couldn't be added", retry: true };
   if (error.status === 404 || error.status === 403)
-    return { ok: false, message: "That album isn't available any more", refresh: true };
+    return { ok: false, message: "You can't add to that album any more", refresh: true };
   if (error.status === 409 && error.type === "urn:stube:problem:photos:album-limit")
     return { ok: false, message: "That album is full" };
   return { ok: false, message: error.title };
@@ -719,5 +798,10 @@ export function notShownLabel(count: number | null | undefined): string | null {
   return `${n} photos are not shown to others. ${NOT_SHOWN_WHY}`;
 }
 
-/** The roles an album is shared as: looking only. */
-export const ALBUM_ROLES_SHARED: Readonly<Record<string, string>> = { viewer: "Can view" };
+/** The roles an album is shared as where the server offers no other: looking only. */
+export const LOOKING: Readonly<Record<string, string>> = { viewer: "Can view" };
+/** The roles of an album people may be let add to; each gives more than the one before it. */
+export const LOOKING_AND_ADDING: Readonly<Record<string, string>> = {
+  ...LOOKING,
+  contributor: "Can view and add",
+};

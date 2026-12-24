@@ -55,6 +55,16 @@
     grid-column: 2;
     grid-row: 1 / span 2;
   }
+  /* The access is a control here, so the remove button is level with it. */
+  .panel :global(.sharing li.changes) {
+    row-gap: var(--space-1);
+  }
+  .panel :global(.sharing li.changes > :not(:last-child)) {
+    grid-column: 1;
+  }
+  .panel :global(.sharing li.changes > :last-child) {
+    grid-row: 2;
+  }
   .panel :global(.sharing .who) {
     flex: 1;
     min-inline-size: 0;

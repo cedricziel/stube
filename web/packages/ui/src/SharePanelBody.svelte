@@ -33,6 +33,7 @@
     roles = ROLES,
     links: withLinks = true,
     everyone = false,
+    changeRoles = false,
     onchange,
     heading = true,
   }: {
@@ -40,7 +41,10 @@
     object: string;
     /** How the window writes a date. */
     formats: { date(iso: string): string };
-    /** The roles an object can be shared as, by id and the words for it; the first is offered first. */
+    /**
+     * The roles an object can be shared as, by id and the words for it. The first is offered first;
+     * with `changeRoles`, each gives more than the one before it.
+     */
     roles?: Readonly<Record<string, string>>;
     /** Whether the object can have view links; an album cannot. */
     links?: boolean;
@@ -49,7 +53,13 @@
      * people, leaves guests out, and says that people who join later see it too.
      */
     everyone?: boolean;
-    /** Called after a share or an access was added or removed and the list was read again. */
+    /** Lets the role of a share be changed on its row, when there is more than one role. */
+    changeRoles?: boolean;
+    /**
+     * Called after a share was added, changed or removed and the list was read again. When the panel
+     * was left meanwhile, it is called once the server answered, also with a failure: a lost answer
+     * says nothing of what the server did.
+     */
     onchange?: (() => void) | undefined;
     /** Shows the "Sharing" heading; a dialog that already has a title leaves it out. The section keeps its name. */
     heading?: boolean;
@@ -127,10 +137,19 @@
   let busy = $state(false);
   /** Ids being removed, so a second click doesn't send a second delete. */
   let removing = $state<ReadonlySet<string>>(new Set());
+  const roleIds = $derived(Object.keys(roles));
+  const roleOptions = $derived(
+    Object.entries(roles).map(([value, label]) => ({ value, label })),
+  );
+  const changeable = $derived(changeRoles && roleIds.length > 1);
+  /** The role last chosen for a share, by its id, until the server has it. */
+  let wanted = $state.raw<ReadonlyMap<string, string>>(new Map());
 
-  // The panel is made per object (App keys it); leaving it cancels its requests.
+  // The panel is made per object (App keys it); leaving it cancels what it reads. A change of who
+  // has access is sent to the end: cancelled, nobody would know whether the server made it.
   const leave = new AbortController();
-  const signal = AbortSignal.any([untrack(() => ctx.signal), leave.signal]);
+  const untilClosed = untrack(() => ctx.signal);
+  const signal = AbortSignal.any([untilClosed, leave.signal]);
   $effect(() => () => {
     leave.abort();
   });
@@ -244,17 +263,77 @@
         object,
         subject,
         role,
-        signal,
+        untilClosed,
         subject === householdId ? "members" : undefined,
       );
       // Busy until the list knows: meanwhile the person still looks shareable.
       await reload("shares");
+      // The next person starts at the first role again, not at what the last one was given.
+      if (changeable) role = roleIds[0] ?? role;
       onchange?.();
     } catch (error) {
       failed(error, "The item could not be shared");
+      if (leave.signal.aborted) onchange?.();
     } finally {
       sharing = false;
     }
+  }
+
+  /**
+   * Gives a share another role by sharing again with the same subject, which keeps the share. A
+   * choice made while one is sent is sent after it, so the last one holds.
+   */
+  async function changeRole(share: Share, next: string): Promise<void> {
+    const { id, subject } = share;
+    if (subject === undefined || removing.has(id)) return;
+    // Read before the first wait: once the panel is left, its props may be another object's.
+    const about = object;
+    const sending = wanted.has(id);
+    wanted = new Map([...wanted, [id, next]]);
+    if (sending) return;
+    try {
+      for (let sent: string | undefined; wanted.get(id) !== sent;) {
+        sent = wanted.get(id) ?? next;
+        await grant(
+          ctx.api,
+          about,
+          subject,
+          sent,
+          untilClosed,
+          share.audience,
+          share.expires_at,
+        );
+        const now = sent;
+        // Known without the list, which may fail to load.
+        if (typeof access === "object" && access)
+          access = {
+            ...access,
+            shares: access.shares.map((s) =>
+              s.id === id ? { ...s, role: now } : s,
+            ),
+          };
+        await reload("shares");
+      }
+    } catch (error) {
+      failed(error, "The access could not be changed");
+      // The answer may be lost and the change made: the list says which role holds.
+      await reload("shares");
+    } finally {
+      wanted = new Map([...wanted].filter(([share]) => share !== id));
+    }
+    onchange?.();
+  }
+
+  /** The words for a role the household share gives this person beyond their own, if it does. */
+  function householdGives(share: Share): string | undefined {
+    if (!everyone || typeof access !== "object" || !access) return undefined;
+    const member =
+      household !== "failed" && household.find((m) => m.id === share.subject);
+    if (!member || member.role === "guest") return undefined;
+    const all = access.shares.find((s) => s.subject === householdId);
+    return all && roleIds.indexOf(all.role) > roleIds.indexOf(share.role)
+      ? roles[all.role]
+      : undefined;
   }
 
   async function remove(
@@ -264,10 +343,11 @@
     if (removing.has(id)) return;
     removing = new Set([...removing, id]);
     try {
-      await unshare(ctx.api, kind, id, signal);
+      await unshare(ctx.api, kind, id, untilClosed);
       if (created?.id === id) created = null;
     } catch (error) {
       failed(error, "Access could not be removed");
+      if (kind === "shares" && leave.signal.aborted) onchange?.();
       return;
     } finally {
       removing = new Set([...removing].filter((r) => r !== id));
@@ -276,9 +356,18 @@
     if (kind === "shares") onchange?.();
   }
 
-  /** Shares without link subjects: links are listed on their own. */
-  const visible = (shares: readonly Share[]): Share[] =>
-    shares.filter((s) => !s.subject?.startsWith("stube:core:link:"));
+  /**
+   * Shares without link subjects: links are listed on their own. With `everyone`, the household
+   * follows the people, as it does among the choices.
+   */
+  function visible(shares: readonly Share[]): Share[] {
+    const listed = shares.filter(
+      (s) => !s.subject?.startsWith("stube:core:link:"),
+    );
+    if (!everyone) return listed;
+    const all = (s: Share): boolean => s.subject === householdId;
+    return [...listed.filter((s) => !all(s)), ...listed.filter(all)];
+  }
 
   /** Who a share names; a household share says which of its members. */
   function subjectOf(share: Share, names: ReadonlyMap<string, string>): string {
@@ -326,16 +415,32 @@
         {#if access.shares.length > 0}
           <ul>
             {#each access.shares as share (share.id)}
-              <li>
-                <span class="who">
-                  {subjectOf(share, access.names)}
-                </span>
-                <span class="meta">{roles[share.role] ?? share.role}</span>
+              {@const who = subjectOf(share, access.names)}
+              {@const more = householdGives(share)}
+              <li class:changes={changeable}>
+                <span class="who">{who}</span>
+                {#if changeable && roles[share.role] !== undefined}
+                  <Select
+                    label={`Access for ${who}`}
+                    hideLabel
+                    options={roleOptions}
+                    disabled={removing.has(share.id)}
+                    bind:value={
+                      () => wanted.get(share.id) ?? share.role,
+                      (next) => void changeRole(share, next)
+                    }
+                  />
+                {:else}
+                  <span class="meta">{roles[share.role] ?? share.role}</span>
+                {/if}
+                {#if more}
+                  <span class="meta">{more} through “{EVERYONE}”</span>
+                {/if}
                 <IconButton
                   label="Remove access"
                   icon="close"
                   size="sm"
-                  disabled={removing.has(share.id)}
+                  disabled={removing.has(share.id) || wanted.has(share.id)}
                   onclick={() => void remove("shares", share.id)}
                 />
               </li>
@@ -383,15 +488,8 @@
                 picked = id;
               }}
             />
-            {#if Object.keys(roles).length > 1}
-              <Select
-                label="Access"
-                options={Object.entries(roles).map(([value, label]) => ({
-                  value,
-                  label,
-                }))}
-                bind:value={role}
-              />
+            {#if roleIds.length > 1}
+              <Select label="Access" options={roleOptions} bind:value={role} />
             {/if}
             <Button
               loading={sharing}

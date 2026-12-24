@@ -55,6 +55,8 @@ async function setup(width: number, { albums = 2, height = 844, ...options }: Op
         if (!options.gateCreates) return Promise.resolve(reply);
         return new Promise<Response>((resolve) => (createGates[one - 1] = resolve));
       }
+      // Nobody shares an album with this member.
+      if (url.searchParams.get("filter") === "shared") return Promise.resolve(pageOf([]));
       reads.push(url.search);
       const cursor = url.searchParams.get("cursor");
       const from = cursor === null ? 0 : Number(cursor);

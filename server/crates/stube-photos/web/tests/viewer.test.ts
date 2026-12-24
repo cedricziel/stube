@@ -1,3 +1,4 @@
+import { photoLabel } from "./albums-helpers.ts";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
 import { tick } from "svelte";
@@ -279,7 +280,7 @@ describe("Photos preview viewer", () => {
     const image = present(dialog.querySelector<HTMLImageElement>("img.preview"));
     expect(image.getAttribute("src")).toContain(`/assets/${assetId(2)}/thumbnail/preview?v=v1`);
     expect(dialog.textContent).toContain("2 of 3 loaded");
-    expect(dialog.textContent).toContain("photo from 2026-07-12T10:00:02");
+    expect(dialog.textContent).toContain(photoLabel("2026-07-12T10:00:02"));
   });
 
   it("enter_opens_active_tile", async () => {
@@ -366,7 +367,7 @@ describe("Photos preview viewer", () => {
       expect(player.hasAttribute("loop")).toBe(false);
       expect(player.getAttribute("poster")).toContain(`/assets/${assetId(1)}/thumbnail/preview`);
       expect(player.getAttribute("src")).toContain(`/assets/${assetId(1)}/original`);
-      expect(player.getAttribute("aria-label")).toBe("video from 2026-07-12T10:00:01");
+      expect(player.getAttribute("aria-label")).toBe(photoLabel("2026-07-12T10:00:01", "video"));
       expect(dialog.querySelector(".badge")).toBeNull();
       expect(dialog.querySelector("img.preview")).toBeNull();
     });
@@ -1360,7 +1361,7 @@ describe("Photos preview viewer", () => {
       expect(player.hasAttribute("playsinline")).toBe(true);
       expect(player.getAttribute("preload")).toBe("auto");
       expect(player.getAttribute("aria-label")).toBe(
-        "photo from 2026-07-12T10:00:01, Live Photo",
+        `${photoLabel("2026-07-12T10:00:01")}, Live Photo`,
       );
       expect(dialog.querySelector("img.preview")).not.toBeNull();
 

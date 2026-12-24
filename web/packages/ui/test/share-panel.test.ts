@@ -1,6 +1,6 @@
 import type { ObjectRef } from "@stube/sdk";
 import { createTestContext } from "@stube/sdk/testing";
-import { render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, render, screen, waitFor } from "@testing-library/svelte";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { SharePanel } from "../src/index.ts";
@@ -74,13 +74,43 @@ describe("SharePanel", () => {
   it("lists_who_has_access_and_removes_one", async () => {
     const user = userEvent.setup();
     const ctx = panel({
-      [`DELETE /api/v1/shares/${SHARE}`]: new Response(null, { status: 204 }),
+      [`DELETE /api/v1/shares/${share.id}`]: new Response(null, {
+        status: 204,
+      }),
     });
 
     expect(await screen.findByText("Can edit")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Remove access" }));
 
-    expect(ctx.calls.api).toContain(`DELETE /api/v1/shares/${SHARE}`);
+    expect(ctx.calls.api).toContain(`DELETE /api/v1/shares/${share.id}`);
+  });
+
+  it("revokes_a_view_link_by_its_full_id", async () => {
+    const user = userEvent.setup();
+    const link = "stube:core:link:0190aa00-0000-7000-8000-000000000081";
+    const ctx = panel({
+      [`GET /api/v1/share-links?object=${object}&limit=200`]: {
+        items: [
+          {
+            ...share,
+            id: link,
+            role: "viewer",
+            expires_at: "2026-12-31T10:00:00Z",
+            has_password: false,
+          },
+        ],
+        next_cursor: null,
+      },
+      [`DELETE /api/v1/share-links/${link}`]: new Response(null, {
+        status: 204,
+      }),
+    });
+
+    await user.click(
+      await screen.findByRole("button", { name: "Revoke link" }),
+    );
+
+    expect(ctx.calls.api).toContain(`DELETE /api/v1/share-links/${link}`);
   });
 
   // The core resolves no `core/account` and leaves what it does not resolve out of its answer.
@@ -334,7 +364,9 @@ describe("SharePanel", () => {
     const onchange = vi.fn();
     panel(
       {
-        [`DELETE /api/v1/shares/${SHARE}`]: new Response(null, { status: 204 }),
+        [`DELETE /api/v1/shares/${share.id}`]: new Response(null, {
+          status: 204,
+        }),
         "POST /api/v1/shares": Response.json(share, { status: 201 }),
       },
       { onchange },
@@ -372,6 +404,368 @@ describe("SharePanel", () => {
     expect(await screen.findByText("Can view")).toBeTruthy();
     expect(screen.getAllByText("Everyone in the household")).toHaveLength(1);
     expect(screen.queryByText("Household, members")).toBeNull();
+  });
+
+  const HOUSEHOLD = "stube:core:household:00000000-0000-7000-8000-000000000002";
+  const EVERYONE = "00000000-0000-7000-8000-0000000000e1";
+  const forAll = {
+    ...share,
+    id: `stube:core:share:${EVERYONE}`,
+    subject: HOUSEHOLD,
+    audience: "members",
+  };
+  /** An album's panel: the owner may let people add, and changes that on their row. */
+  const ALBUM = {
+    roles: { viewer: "Can view", contributor: "Can view and add" },
+    links: false,
+    everyone: true,
+    changeRoles: true,
+  };
+  const listing = (items: readonly unknown[]) => ({
+    [`GET /api/v1/shares?object=${object}&limit=200`]: () =>
+      Promise.resolve(Response.json({ items, next_cursor: null })),
+  });
+  /** The core's shares: a post for the same subject changes the role and keeps the id. */
+  function shares(...start: Record<string, unknown>[]) {
+    const items = start;
+    const sent: Record<string, unknown>[] = [];
+    return {
+      sent,
+      api: {
+        ...listing(items),
+        "POST /api/v1/shares": async (request: Request) => {
+          const body = (await request.json()) as Record<string, unknown>;
+          sent.push(body);
+          const at = items.findIndex((s) => s["subject"] === body["subject"]);
+          items[at] = { ...items[at], role: body["role"] };
+          return Response.json(items[at], { status: 201 });
+        },
+      },
+    };
+  }
+  async function choose(
+    user: ReturnType<typeof userEvent.setup>,
+    row: string,
+    role: string,
+  ): Promise<void> {
+    await user.click(
+      await screen.findByRole("combobox", { name: `Access for ${row}` }),
+    );
+    await user.click(screen.getByRole("option", { name: role }));
+  }
+
+  describe("closed while a change is on its way", () => {
+    const changes = [
+      {
+        name: "a_share",
+        call: "POST /api/v1/shares",
+        start: async (user: ReturnType<typeof userEvent.setup>) => {
+          await user.click(
+            await screen.findByRole("button", { name: "Share" }),
+          );
+        },
+      },
+      {
+        name: "a_role_change",
+        call: "POST /api/v1/shares",
+        start: (user: ReturnType<typeof userEvent.setup>) =>
+          choose(user, "Grace", "Can view and add"),
+      },
+      {
+        name: "a_removal",
+        call: `DELETE /api/v1/shares/${share.id}`,
+        start: async (user: ReturnType<typeof userEvent.setup>) => {
+          await user.click(
+            await screen.findByRole("button", { name: "Remove access" }),
+          );
+        },
+      },
+    ];
+    for (const { name, call, start } of changes)
+      for (const outcome of ["done", "failed"] as const)
+        it(`${name}_that_is_${outcome}_is_still_told_to_its_owner`, async () => {
+          const user = userEvent.setup();
+          const onchange = vi.fn();
+          let answer: (response: Response) => void = () => undefined;
+          const server = shares({ ...share, role: "viewer" });
+          const ctx = panel(
+            {
+              ...server.api,
+              // As a browser does it: a request that is cancelled has no answer.
+              [call]: (request: Request) =>
+                new Promise<Response>((resolve, reject) => {
+                  answer = resolve;
+                  request.signal.addEventListener("abort", () => {
+                    reject(new DOMException("Aborted", "AbortError"));
+                  });
+                }),
+            },
+            { ...ALBUM, onchange },
+          );
+          await start(user);
+          await waitFor(() => {
+            expect(ctx.calls.api).toContain(call);
+          });
+
+          cleanup();
+          // Told now, its owner would read what the server may not have changed yet.
+          await new Promise((resolve) => setTimeout(resolve));
+          expect(onchange).not.toHaveBeenCalled();
+          answer(
+            outcome === "done"
+              ? Response.json(share)
+              : new Response(null, { status: 503 }),
+          );
+
+          await waitFor(() => {
+            expect(onchange).toHaveBeenCalledTimes(1);
+          });
+          expect(ctx.calls.toast).toEqual([]);
+        });
+  });
+
+  it("changes_a_role_without_removing_the_share", async () => {
+    const user = userEvent.setup();
+    const onchange = vi.fn();
+    const server = shares({ ...share, role: "viewer" });
+    const ctx = panel(server.api, { ...ALBUM, onchange });
+
+    await choose(user, "Grace", "Can view and add");
+
+    await waitFor(() => {
+      expect(onchange).toHaveBeenCalledTimes(1);
+    });
+    expect(server.sent).toEqual([
+      { object: OBJECT, subject: GRACE, role: "contributor" },
+    ]);
+    expect(ctx.calls.api.some((call) => call.startsWith("DELETE"))).toBe(false);
+    expect(
+      screen.getByRole("combobox", { name: "Access for Grace" }).textContent,
+    ).toContain("Can view and add");
+  });
+
+  it("keeps_the_audience_when_the_role_changes", async () => {
+    const user = userEvent.setup();
+    const server = shares({ ...forAll, role: "viewer" });
+    panel(server.api, ALBUM);
+
+    await choose(user, "Everyone in the household", "Can view and add");
+
+    await waitFor(() => {
+      expect(server.sent).toEqual([
+        {
+          object: OBJECT,
+          subject: HOUSEHOLD,
+          role: "contributor",
+          audience: "members",
+        },
+      ]);
+    });
+  });
+
+  it("keeps_the_expiry_when_the_role_changes", async () => {
+    const user = userEvent.setup();
+    const server = shares({
+      ...share,
+      role: "viewer",
+      expires_at: "2027-01-31T10:00:00Z",
+    });
+    panel(server.api, ALBUM);
+
+    await choose(user, "Grace", "Can view and add");
+
+    await waitFor(() => {
+      expect(server.sent).toEqual([
+        {
+          object: OBJECT,
+          subject: GRACE,
+          role: "contributor",
+          expires_at: "2027-01-31T10:00:00Z",
+        },
+      ]);
+    });
+  });
+
+  it("a_refused_change_shows_the_role_that_still_holds", async () => {
+    const user = userEvent.setup();
+    const ctx = panel(
+      {
+        ...listing([{ ...share, role: "viewer" }]),
+        "POST /api/v1/shares": Response.json(
+          {
+            type: "urn:stube:problem:forbidden",
+            title: "Not allowed",
+            status: 403,
+          },
+          {
+            status: 403,
+            headers: { "content-type": "application/problem+json" },
+          },
+        ),
+      },
+      ALBUM,
+    );
+
+    await choose(user, "Grace", "Can view and add");
+
+    await waitFor(() => {
+      expect(JSON.stringify(ctx.calls)).toContain(
+        "The access could not be changed: Not allowed",
+      );
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByRole("combobox", { name: "Access for Grace" }).textContent,
+      ).toContain("Can view");
+    });
+    expect(
+      screen.getByRole("combobox", { name: "Access for Grace" }).textContent,
+    ).not.toContain("add");
+  });
+
+  it("the_last_choice_wins_and_no_removal_overtakes_it", async () => {
+    const user = userEvent.setup();
+    const server = shares({ ...share, role: "viewer" });
+    const post = server.api["POST /api/v1/shares"];
+    let go: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      go = resolve;
+    });
+    panel(
+      {
+        ...server.api,
+        "POST /api/v1/shares": async (request: Request) => {
+          await held;
+          return post(request);
+        },
+      },
+      ALBUM,
+    );
+
+    await choose(user, "Grace", "Can view and add");
+    expect(
+      screen
+        .getByRole("button", { name: "Remove access" })
+        .hasAttribute("disabled"),
+    ).toBe(true);
+    await choose(user, "Grace", "Can view");
+    go();
+
+    await waitFor(() => {
+      expect(server.sent.map((s) => s["role"])).toEqual([
+        "contributor",
+        "viewer",
+      ]);
+    });
+    await waitFor(() => {
+      expect(
+        screen
+          .getByRole("button", { name: "Remove access" })
+          .hasAttribute("disabled"),
+      ).toBe(false);
+    });
+  });
+
+  it("says_when_the_household_gives_more", async () => {
+    panel(
+      listing([
+        { ...share, role: "viewer" },
+        { ...forAll, role: "contributor" },
+      ]),
+      ALBUM,
+    );
+
+    expect(
+      await screen.findByText(
+        "Can view and add through “Everyone in the household”",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("everyone_is_listed_after_the_people", async () => {
+    panel(
+      listing([
+        { ...forAll, role: "viewer" },
+        { ...share, role: "viewer" },
+      ]),
+      ALBUM,
+    );
+
+    await screen.findByRole("combobox", { name: "Access for Grace" });
+    const rows = screen
+      .getAllByRole("listitem")
+      .map((row) => row.textContent.trim());
+    expect(rows[0]).toContain("Grace");
+    expect(rows[1]).toContain("Everyone in the household");
+  });
+
+  it("says_nothing_when_the_household_gives_no_more_or_leaves_the_person_out", async () => {
+    panel(
+      {
+        ...listing([
+          { ...share, role: "contributor" },
+          { ...share, id: `${share.id}2`, subject: HEIDI, role: "viewer" },
+          { ...forAll, role: "contributor" },
+        ]),
+        "GET /api/v1/household/members?limit=200": {
+          items: [
+            { id: GRACE, display_name: "Grace", role: "member" },
+            { id: HEIDI, display_name: "Heidi", role: "guest" },
+          ],
+          next_cursor: null,
+        },
+      },
+      ALBUM,
+    );
+
+    await screen.findByRole("combobox", { name: "Access for Heidi" });
+    expect(screen.queryByText(/through “Everyone/)).toBeNull();
+  });
+
+  it("the_next_person_starts_at_looking_only", async () => {
+    const user = userEvent.setup();
+    const sent: unknown[] = [];
+    panel(
+      {
+        ...listing([]),
+        "POST /api/v1/shares": async (request: Request) => {
+          sent.push(await request.json());
+          return Response.json(share, { status: 201 });
+        },
+      },
+      ALBUM,
+    );
+    const access = await screen.findByRole("combobox", { name: "Access" });
+    expect(access.textContent).toContain("Can view");
+    await user.click(access);
+    await user.click(screen.getByRole("option", { name: "Can view and add" }));
+    await user.click(screen.getByRole("button", { name: "Share" }));
+
+    await waitFor(() => {
+      expect(access.textContent).not.toContain("add");
+    });
+    expect(sent).toEqual([
+      { object: OBJECT, subject: GRACE, role: "contributor" },
+    ]);
+  });
+
+  it("a_role_is_only_read_unless_changing_it_is_asked_for", async () => {
+    panel({});
+
+    expect(await screen.findByText("Can edit")).toBeTruthy();
+    expect(screen.queryByRole("combobox", { name: /Access for/ })).toBeNull();
+  });
+
+  it("the_album_panel_has_no_axe_violations", async () => {
+    panel(
+      listing([
+        { ...share, role: "viewer" },
+        { ...forAll, role: "contributor" },
+      ]),
+      ALBUM,
+    );
+    await screen.findByRole("combobox", { name: "Access for Grace" });
+    expect(await axeViolations(document.body)).toEqual([]);
   });
 
   it("has_no_axe_violations", async () => {

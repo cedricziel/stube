@@ -20,6 +20,7 @@
     problemTitle,
   } from "./bulk.ts";
   import AddToAlbum from "./AddToAlbum.svelte";
+  import { provideCaller } from "./members.ts";
   import { emptyState } from "./empty-state.ts";
   import { leavesView, type StateFlag } from "./state.ts";
   import {
@@ -76,6 +77,7 @@
   );
   /** The route on screen. */
   let current: Route = $state(untrack(() => ctx.route));
+  provideCaller(untrack(() => ctx.session.accountId));
   /** Whether the member may use albums; a link or a guest has neither the screen nor its way in. */
   const albumsAllowed = untrack(() => canUseAlbums(ctx.session));
   /** What the route asks of the Albums section, `null` outside it and for a session without albums. */

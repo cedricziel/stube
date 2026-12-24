@@ -106,7 +106,7 @@ describe("A removal still out when the member is back on the list", () => {
     await openFirstAlbum();
     await startRemoval(2, 2);
     await fireEvent.click(screen.getByRole("button", { name: "Next photo" }));
-    await screen.findByRole("dialog", { name: /photo from/ });
+    await screen.findByRole("dialog", { name: /^Photo from/ });
     await fireEvent.click(
       within(screen.getByRole("dialog")).getByRole("button", { name: "Remove from album" }),
     );
@@ -148,7 +148,7 @@ describe("A removal still out when the member is back on the list", () => {
     await openFirstAlbum();
     await startRemoval(2, 2);
     await fireEvent.click(screen.getByRole("button", { name: "Next photo" }));
-    await screen.findByRole("dialog", { name: /photo from/ });
+    await screen.findByRole("dialog", { name: /^Photo from/ });
     await fireEvent.click(
       within(screen.getByRole("dialog")).getByRole("button", { name: "Remove from album" }),
     );

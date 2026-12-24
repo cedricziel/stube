@@ -30,12 +30,12 @@ One group, one PR, about 500 changed lines, in order. Nobody can be given the ro
 
 ## 5. Web: the owner chooses
 
-- [ ] 5.1 The shared share panel changes a share's role on its row, keeping expiry and audience, and says when the household share gives more; albums offer "Can view" and "Can view and add"; prove with `share-panel.test.ts::changes_a_role_without_removing_the_share`, `says_when_the_household_gives_more`, `keeps_the_expiry_when_the_role_changes` and `share-album.test.ts::offers_view_and_add`. Update the `ui-components` skill.
+- [x] 5.1 The shared share panel changes a share's role on its row, keeping expiry and audience, and says when the household share gives more; albums offer "Can view" and "Can view and add"; prove with `share-panel.test.ts::changes_a_role_without_removing_the_share`, `says_when_the_household_gives_more`, `keeps_the_expiry_when_the_role_changes` and `share-album.test.ts::offers_view_and_add`. Update the `ui-components` skill.
 
 ## 6. Web: adding
 
-- [ ] 6.1 "Add photos" in a shared album and shared albums in the "Add to album" picker for those who may add, naming the audience, saying that more people can be added later and that location goes with originals; prove with `contributor-album.test.ts::contributor_adds_photos`, `the_add_screen_names_who_sees_them` and `picker_lists_albums_one_may_add_to`.
-- [ ] 6.2 Who added each photo, removal of one's own, the owner's removal of any, and the warning on leaving; prove with `contributor-album.test.ts::removes_only_own_photos`, `names_who_added_a_photo` and `leaving_says_what_others_lose`.
+- [x] 6.1 "Add photos" in a shared album and shared albums in the "Add to album" picker for those who may add, naming the audience, saying that more people can be added later and that location goes with originals; prove with `contributor-album.test.ts::contributor_adds_photos`, `the_add_screen_names_who_sees_them` and `album-picker-shared.test.ts::picker_lists_albums_one_may_add_to`.
+- [x] 6.2 Who added each photo, removal of one's own, the owner's removal of any, and the warning on leaving; prove with `contributor-album.test.ts::removes_only_own_photos`, `names_who_added_a_photo` and `leaving_says_what_others_lose`.
 
 ## 7. Photos app: the owner chooses
 

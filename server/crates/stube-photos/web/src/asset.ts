@@ -1,5 +1,5 @@
 import type { ApiAccess } from "@stube/sdk";
-import { localId, throwProblem } from "./timeline.ts";
+import { localId, takenText, throwProblem } from "./timeline.ts";
 
 /** What the info panel shows of `GET /api/photos/v1/assets/{id}`; absent means not returned. */
 export interface AssetDetails {
@@ -52,10 +52,7 @@ const join = (separator: string, ...parts: readonly (string | null | undefined)[
 
 /** The capture time in the viewer's locale, with the capture offset or that it is unknown. */
 export function takenLabel(details: AssetDetails): string {
-  const wall = new Date(details.taken_local.replace(" ", "T"));
-  const date = Number.isNaN(wall.getTime())
-    ? details.taken_local
-    : new Intl.DateTimeFormat(undefined, { dateStyle: "long", timeStyle: "medium" }).format(wall);
+  const date = takenText(details.taken_local, "medium");
   const minutes = details.tz_offset_min;
   if (minutes === null) return `${date} (time zone unknown)`;
   const hours = String(Math.floor(Math.abs(minutes) / 60)).padStart(2, "0");

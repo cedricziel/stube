@@ -2,7 +2,8 @@
   import type { ApiAccess } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
   import { Button, Dialog } from "@stube/ui";
-  import { cannotLeave, leave, question, reach, type Reach } from "./leave.ts";
+  import { cannotLeave, countAdded, leave, question, reach, type Reach } from "./leave.ts";
+  import { callerId } from "./members.ts";
 
   /** "Leave album" for an album someone shared with the member, and the question it asks first. */
   let {
@@ -10,6 +11,7 @@
     signal,
     id,
     title,
+    notShown = 0,
     onleft,
   }: {
     api: ApiAccess;
@@ -17,6 +19,8 @@
     /** The global album id. */
     id: string;
     title: string;
+    /** How many photos the member added that others do not see anyway. */
+    notShown?: number | null | undefined;
     /** The member no longer has the album through a share of their own. */
     onleft: () => void;
   } = $props();
@@ -27,6 +31,10 @@
   /** How the album reaches the member, once read; null while nothing was asked. */
   let asked = $state<Reach | null>(null);
   let notice = $state<string | null>(null);
+  /** The photos others lose with the member. */
+  let lost = $state<number | "some">(0);
+  const me = callerId();
+  const left = (): boolean => signal.aborted;
 
   const failed = (error: unknown): string =>
     error instanceof ProblemError ? error.title : "Could not leave the album. Try again.";
@@ -37,16 +45,20 @@
     notice = null;
     try {
       const found = await reach(api, id, signal);
-      if (signal.aborted) return;
+      if (left()) return;
       if (found.own.length === 0 && !found.others) {
         // Nothing reaches the member any more: there is nothing left to leave.
         onleft();
         return;
       }
+      // With the household's share the member stays, and so do their photos.
+      const added = found.others ? 0 : await countAdded(api, id, me, signal);
+      if (left()) return;
+      lost = added === "some" ? added : added - (notShown ?? 0);
       asked = found;
       open = true;
     } catch (error) {
-      if (signal.aborted) return;
+      if (left()) return;
       notice = failed(error);
     } finally {
       checking = false;
@@ -59,11 +71,11 @@
     notice = null;
     try {
       await leave(api, asked.own, signal);
-      if (signal.aborted) return;
+      if (left()) return;
       open = false;
       onleft();
     } catch (error) {
-      if (signal.aborted) return;
+      if (left()) return;
       notice = failed(error);
     } finally {
       leaving = false;
@@ -76,7 +88,7 @@
 <Button loading={checking} onclick={ask}>Leave album</Button>
 {#if notice && !open}<p class="notice" role="alert">{notice}</p>{/if}
 
-<Dialog bind:open title="Leave album" description={asked ? (stays ? cannotLeave(title) : question(title, asked)) : undefined}>
+<Dialog bind:open title="Leave album" description={asked ? (stays ? cannotLeave(title) : question(title, asked, lost)) : undefined}>
   <div role="alert">{#if notice}<p class="notice">{notice}</p>{/if}</div>
   {#snippet actions()}
     {#if stays}

@@ -3,13 +3,15 @@
   import { ProblemError } from "@stube/sdk";
   import type { ApiAccess, ModuleContext } from "@stube/sdk";
   import { Button, ProblemView, Spinner } from "@stube/ui";
+  import AddPhotos from "./AddPhotos.svelte";
   import AlbumPhotos from "./AlbumPhotos.svelte";
   import EditAlbumDialog from "./EditAlbumDialog.svelte";
   import { features } from "./features.ts";
   import LeaveAlbum from "./LeaveAlbum.svelte";
-  import { memberNames } from "./members.ts";
+  import { callerId, memberNames } from "./members.ts";
+  import type { TimelineAsset } from "./timeline.ts";
   import ShareAlbum from "./ShareAlbum.svelte";
-  import { getAlbum, stamp, type AlbumDetail as AlbumDetailData } from "./albums.ts";
+  import { getAlbum, mayContribute, offersAdding, stamp, type AlbumDetail as AlbumDetailData } from "./albums.ts";
 
   /**
    * One album: a way back, its title and description. `id` is `null` for a route that names no
@@ -28,6 +30,7 @@
     onremovalstart,
     onremovalsettled,
     onsharechange,
+    onadded,
   }: {
     ctx: ModuleContext;
     api: ApiAccess;
@@ -49,6 +52,8 @@
     onremovalsettled?: (albumId: string, changed: boolean) => void;
     /** The album was shared, or a share of it removed: the list's entry is out of date. */
     onsharechange?: (albumId: string) => void;
+    /** Photos were added to the album, also after the screen was left: its entry is out of date. */
+    onadded?: (albumId: string) => void;
   } = $props();
 
   let section: HTMLElement | undefined = $state();
@@ -56,9 +61,35 @@
   let status: "loading" | "ready" | "error" | "unavailable" = $state("loading");
   let album: AlbumDetailData | null = $state(null);
   let editing = $state(false);
+  let adding = $state(false);
+  /** Counts the adds that worked: the photos are listed again, from the start. */
+  let adds = $state(0);
   let problem: ProblemError | null = $state(null);
-  /** Who shared the album, once the household's names are read; empty for an album of the member's own. */
-  let ownerName: string | null = $state(null);
+  /** The household's names, once read, for an album more than one person has to do with. */
+  let names: ReadonlyMap<string, string> | null = $state.raw(null);
+  const ownerName = $derived.by(() =>
+    album && album.role !== "owner" && album.owner ? (names?.get(album.owner) ?? null) : null,
+  );
+  const me = callerId();
+
+  /** Whether a photo is in the member's library; without a name to it, it is the album owner's. */
+  const isOwn = (asset: TimelineAsset): boolean =>
+    asset.added_by ? asset.added_by === me : album?.role === "owner";
+  const mayRemove = (asset: TimelineAsset): boolean => album?.role === "owner" || isOwn(asset);
+  /** The owner's own photos go without a word, so an album nobody adds to reads as it always did. */
+  function addedBy(asset: TimelineAsset): string | null {
+    if (!asset.added_by) return null;
+    if (asset.added_by === me) return album?.role === "owner" ? null : "you";
+    if (!names?.size) return null;
+    return names.get(asset.added_by) ?? "someone who left";
+  }
+  const emptyText = $derived.by(() =>
+    album?.role === "owner"
+      ? "Photos added to it show up here."
+      : album && mayContribute(album)
+        ? "Photos you and others add show up here."
+        : "Photos its owner shares will appear here.",
+  );
 
   /** The read that counts: an answer for any other album, or one after a retry, is dropped. */
   let current = 0;
@@ -79,8 +110,9 @@
     current += 1;
     const mine = current;
     editing = false;
+    adding = false;
     album = null;
-    ownerName = null;
+    names = null;
     problem = null;
     if (wanted === null) {
       status = "unavailable";
@@ -95,7 +127,7 @@
       if (mine !== current) return;
       album = found;
       status = "ready";
-      if (found.role !== "owner" && found.owner) void nameOwner(found.owner, mine);
+      if (found.role !== "owner" || found.audience) void readNames(mine);
     } catch (error) {
       if (mine !== current || signal.aborted || own.signal.aborted) return;
       if (error instanceof ProblemError && (error.status === 404 || error.status === 403)) {
@@ -108,10 +140,10 @@
     await settle(mine);
   }
 
-  /** The owner's name is a nicety: without it the line "Shared by" is left out. */
-  async function nameOwner(owner: string, mine: number): Promise<void> {
-    const names = await memberNames(api, signal);
-    if (mine === current) ownerName = names.get(owner) ?? null;
+  /** Names are a nicety: without them the lines "Shared by" and "Added by" are left out. */
+  async function readNames(mine: number): Promise<void> {
+    const found = await memberNames(api, signal);
+    if (mine === current) names = found;
   }
 
   /**
@@ -222,6 +254,13 @@
 >
   <div class="head">
     <Button variant="quiet" onclick={onback}>Back to Albums</Button>
+    {#if status === "ready" && album && offersAdding(album)}
+      <Button
+        onclick={() => {
+          adding = true;
+        }}>Add photos</Button
+      >
+    {/if}
     {#if status === "ready" && album?.role === "owner"}
       <Button
         onclick={() => {
@@ -236,6 +275,7 @@
           id={album.id}
           title={album.title}
           notShown={album.not_shown_to_others}
+          adding={album.audience != null}
           onopen={() => {
             void reread();
           }}
@@ -251,6 +291,7 @@
         {signal}
         id={album.id}
         title={album.title}
+        notShown={album.not_shown_to_others}
         onleft={() => {
           onannounce(`You left “${album?.title ?? "the album"}”`);
           onback();
@@ -272,7 +313,27 @@
       onsaved={saved}
       onrefresh={reread}
     />
-    {#key `${album.id}:${album.sort}`}
+    {#if offersAdding(album)}
+      {@const target = album.id}
+      <AddPhotos
+        bind:open={adding}
+        {api}
+        {signal}
+        id={target}
+        title={album.title}
+        onadded={(message: string) => {
+          onadded?.(target);
+          if (album?.id !== target) return;
+          adds += 1;
+          onannounce(message);
+          void reread();
+        }}
+        onrefused={() => {
+          if (album?.id === target) void load(target);
+        }}
+      />
+    {/if}
+    {#key `${album.id}:${album.sort}:${String(adds)}`}
       <AlbumPhotos
         {api}
         {signal}
@@ -285,8 +346,10 @@
         onstale={stale}
         {onremovalstart}
         {onremovalsettled}
-        canRemove={album.role === "owner"}
-        canChangeState={album.role === "owner"}
+        empty={emptyText}
+        {mayRemove}
+        {isOwn}
+        {addedBy}
         onremoved={() => {
           void reread();
         }}
@@ -330,7 +393,11 @@
     flex-wrap: wrap;
     gap: var(--space-2);
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-end;
+  }
+  /* The way back on one side, what one can do with the album on the other. */
+  .head > :global(:first-child) {
+    margin-inline-end: auto;
   }
   .title {
     margin: 0;

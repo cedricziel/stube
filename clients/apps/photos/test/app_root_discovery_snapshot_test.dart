@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:photos/app_root.dart';
 import 'package:photos/main.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart';
 
 import 'support/app_fixture.dart';
 
@@ -72,8 +73,18 @@ void main() {
       tester,
       done: () => find.bySemanticsLabel('Account, Alex').evaluate().isNotEmpty,
     );
-    await elapse(tester);
+    // A cold start has more to do after the account shows: it asks for its first token and loads
+    // the Library, each on the app's own time. Wait for those, not for a while, so that what a
+    // test compares or counts starts from a quiet app.
     final state = tester.state<AppRootState>(find.byType(AppRoot));
+    await settleOrFail(
+      tester,
+      done: () =>
+          state.discoveryView?.snapshot.status == DiscoveryStatus.succeeded &&
+          asked.any((r) => r.url.path == '/oauth/token') &&
+          find.byType(StubeLoading).evaluate().isEmpty,
+      what: 'the first discovery, the start-up token refresh and the Library',
+    );
     expect(state.discoveryView, isNotNull, reason: 'consumers can read it');
     return state;
   }
@@ -93,6 +104,11 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
   }
+
+  /// The requests for the server's discovery document: what a refresh is, apart from the app's
+  /// own other traffic (a token, the Library) that comes and goes on its own time.
+  int discoveryAsks() =>
+      asked.where((r) => r.url.path == '/.well-known/stube').length;
 
   int refreshes() => asked
       .where((r) => r.url.path == '/.well-known/stube' && !r.followRedirects)
@@ -133,7 +149,7 @@ void main() {
       );
       final before = screen(tester);
       final files = saved();
-      final asks = asked.length;
+      final asks = discoveryAsks();
 
       discovery = (_) => json(
         doc(
@@ -144,9 +160,12 @@ void main() {
         ),
       );
       await foreground(tester);
-      await settle(
+      await settleOrFail(
         tester,
-        done: () => view.snapshot.status == DiscoveryStatus.failed,
+        done: () =>
+            view.snapshot.status == DiscoveryStatus.failed &&
+            find.byType(StubeLoading).evaluate().isEmpty,
+        what: 'the refresh to fail and the Library to settle',
       );
 
       expect(
@@ -157,8 +176,11 @@ void main() {
       expect(search.kind, CapabilityKind.failed);
       expect(search.offered, isFalse, reason: 'never newly offered');
       expect(search.confirmed, isFalse);
-      expect(asked.length, asks + 1, reason: 'one request, no metadata fetch');
-      expect(asked.last.url.path, '/.well-known/stube');
+      expect(
+        discoveryAsks(),
+        asks + 1,
+        reason: 'one request, no metadata fetch',
+      );
       expect(asked.where((r) => r.url.path.contains('openid')), isEmpty);
       expect(screen(tester), before, reason: 'no prompt, route or change');
       expect(saved(), files, reason: 'nothing was written');
@@ -225,9 +247,14 @@ void main() {
       for (final (answer, reason) in cases) {
         discovery = (_) => answer;
         await foreground(tester);
-        await settle(
+        // This case's own answer, not the last case's: the status stays `failed` between them.
+        await settleOrFail(
           tester,
-          done: () => view.snapshot.status == DiscoveryStatus.failed,
+          done: () =>
+              view.snapshot.status == DiscoveryStatus.failed &&
+              view.snapshot.failure == reason &&
+              find.byType(StubeLoading).evaluate().isEmpty,
+          what: 'the refresh to fail with $reason and the Library to settle',
         );
         sent++;
         expect(view.snapshot.failure, reason);

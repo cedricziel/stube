@@ -1,3 +1,4 @@
+import { assetLabel, type TimelineAsset } from "../src/timeline.ts";
 import { afterEach } from "vitest";
 import { createTestContext } from "@stube/sdk/testing";
 import type { TestContext } from "@stube/sdk/testing";
@@ -28,6 +29,10 @@ export const detailOf = (n: number, extra: Record<string, unknown> = {}) => ({
   updated_at: "2026-07-12T10:00:00Z",
   ...extra,
 });
+
+/** What the screens call a photo taken at `taken`. */
+export const photoLabel = (taken: string, kind = "photo"): string =>
+  assetLabel({ kind, taken_local: taken } as TimelineAsset);
 
 /** A photo as the album's photo list and the timeline carry it. */
 export const photo = (n: number, extra: Record<string, unknown> = {}) => ({
@@ -99,6 +104,9 @@ export function open(path: string, options: Options = {}) {
   ctx.api.fetch = (target, init) => {
     const url = new URL(target, "http://stube.test");
     requests.push(`${url.pathname}${url.search}`);
+    // The server takes the bare UUID in these paths, not the global id.
+    if (/\/(albums|assets)\/[^/]*(:|%3A)/i.test(url.pathname))
+      return Promise.resolve(problem("Not found", 404, "urn:stube:problem:not-found"));
     const other = options.other?.(url, init);
     if (other) return Promise.resolve(other);
     const answered = url.pathname.startsWith("/api/photos/v1/timeline/") ? options.timeline?.(url) : undefined;

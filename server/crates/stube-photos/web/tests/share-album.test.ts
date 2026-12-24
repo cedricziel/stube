@@ -6,7 +6,11 @@ import { polyfillDialog } from "./dialog-polyfill.ts";
 import { A, held, settle } from "./album-remove-helpers.ts";
 import { album, detailOf, json, open, pageOf } from "./albums-helpers.ts";
 
-beforeAll(polyfillDialog);
+beforeAll(() => {
+  polyfillDialog();
+  // jsdom lays nothing out, so an opened list has nothing to scroll.
+  Element.prototype.scrollIntoView = () => undefined;
+});
 beforeEach(() => {
   features.sharing = true;
 });
@@ -157,6 +161,45 @@ describe("The share screen of an album", () => {
     expect(await screen.findByText("1 item · Shared")).not.toBeNull();
   });
 
+  it("offers_view_and_add", async () => {
+    server({ audience: { everyone: false, accounts: [] } });
+
+    const dialog = await openShare();
+    const access = await within(dialog).findByRole("combobox", { name: "Access" });
+
+    expect(access.textContent).toContain("Can view");
+    expect(access.textContent).not.toContain("add");
+    await fireEvent.click(access);
+    expect(
+      within(dialog)
+        .getAllByRole("option")
+        .map((option) => option.textContent.trim()),
+    ).toEqual(["Can view", "Can view and add"]);
+  });
+
+  it("a_server_that_does_not_offer_adding_is_shared_with_for_looking_only", async () => {
+    server({}, [
+      {
+        id: "stube:core:share:0190aa00-0000-7000-8000-0000000000b1",
+        object: { id: A },
+        subject: "stube:core:account:0190aa00-0000-7000-8000-0000000000a1",
+        role: "viewer",
+        expires_at: null,
+      },
+    ]);
+
+    const dialog = await openShare();
+
+    expect(await within(dialog).findByText("Can view")).not.toBeNull();
+    expect(within(dialog).queryByRole("combobox", { name: /Access/ })).toBeNull();
+    expect(within(dialog).queryByText(/view and add/)).toBeNull();
+    expect(
+      within(dialog).getByText(
+        "People you share with can look at the photos and videos. They cannot add, change or remove any.",
+      ),
+    ).not.toBeNull();
+  });
+
   /**
    * Two albums on the list, the first opened and about to be shared. `list` and `detail` answer the
    * nth read of the list and of an album first, `shares` the nth read of the first album's shares.
@@ -166,9 +209,11 @@ describe("The share screen of an album", () => {
       list?: (n: number) => Promise<Response> | undefined;
       detail?: (n: number) => Promise<Response> | undefined;
       shares?: (n: number) => Promise<Response> | undefined;
+      /** Waited for before the server shares the album; a cancelled request does not share it. */
+      grant?: Promise<Response>;
     } = {},
   ) => {
-    const state = { shared: false, lists: 0, details: [] as string[], shares: 0 };
+    const state = { shared: false, lists: 0, details: [] as string[], shares: 0, grants: 0 };
     const app = open("/albums", {
       albums: (_url, n) => {
         state.lists = n;
@@ -182,8 +227,20 @@ describe("The share screen of an album", () => {
       other: (url, init) => {
         if (url.pathname === "/api/v1/authz/check") return json({ allowed: true });
         if (url.pathname === "/api/v1/shares" && init?.method === "POST") {
-          state.shared = true;
-          return json({}, { status: 201 });
+          state.grants += 1;
+          const done = (): Response => {
+            state.shared = true;
+            return json({}, { status: 201 });
+          };
+          if (!answers.grant) return done();
+          return new Promise((resolve, reject) => {
+            void answers.grant?.then(() => {
+              resolve(done());
+            });
+            init.signal?.addEventListener("abort", () => {
+              reject(new DOMException("Aborted", "AbortError"));
+            });
+          });
         }
         if (url.pathname === "/api/v1/shares") {
           state.shares += 1;
@@ -233,6 +290,21 @@ describe("The share screen of an album", () => {
     // The album on screen has nothing to do with it.
     expect(state.details).toHaveLength(reads);
     await toList();
+    expect(await screen.findByText("1 item · Shared")).not.toBeNull();
+  });
+
+  it("a_share_still_on_its_way_when_the_album_is_left_shows_on_the_card", async () => {
+    const grant = held();
+    const { state } = await sharing({ grant: grant.promise });
+    await shareIt();
+    await waitFor(() => {
+      expect(state.grants).toBe(1);
+    });
+    await toList();
+    expect(screen.queryByText("1 item · Shared")).toBeNull();
+
+    grant.resolve(json({}));
+
     expect(await screen.findByText("1 item · Shared")).not.toBeNull();
   });
 

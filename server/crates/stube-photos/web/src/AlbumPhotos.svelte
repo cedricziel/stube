@@ -50,8 +50,10 @@
     onannounce,
     ontitle,
     onstale,
-    canRemove = false,
-    canChangeState = true,
+    empty,
+    mayRemove,
+    isOwn,
+    addedBy,
     onremovalstart,
     onremovalsettled,
     onremoved,
@@ -75,10 +77,14 @@
      * screen says and does nothing).
      */
     onstale: () => Promise<"changed" | "same" | "left">;
-    /** Whether the viewer offers "Remove from album": the album is the member's own. */
-    canRemove?: boolean;
-    /** Whether the member may change the photos' own state (favourite, archive); a viewer may not. */
-    canChangeState?: boolean;
+    /** What an album without photos says. */
+    empty: string;
+    /** Whether the member may take a photo out: any from an album of their own, else what they added. */
+    mayRemove: (asset: TimelineAsset) => boolean;
+    /** Whether a photo is the member's: its own state (favourite, archive) is then theirs to change. */
+    isOwn: (asset: TimelineAsset) => boolean;
+    /** Who added a photo, in the words for them; null where that is not worth saying. */
+    addedBy: (asset: TimelineAsset) => string | null;
     /**
      * A removal request is sent, and `onremovalsettled` follows when it is answered or fails, also
      * when the album was left meanwhile: the request runs on the section's signal, not this screen's.
@@ -123,11 +129,12 @@
   let bulkBusy = $state(false);
   /**
    * The photos this screen has taken out, so a page or a re-read that was asked for before the
-   * removal and answers after it cannot bring one back.
+   * removal and answers after it cannot bring one back. One that is still listed, under the name of
+   * someone else who added it too, stays.
    */
   const taken = new SvelteSet<string>();
   const untaken = (list: readonly TimelineAsset[]): readonly TimelineAsset[] =>
-    taken.size === 0 ? list : list.filter((asset) => !taken.has(asset.id));
+    taken.size === 0 ? list : list.filter((asset) => !taken.has(asset.id) || !mayRemove(asset));
   let width = $state(0);
   let baseRow = $state(192);
   let touchTarget = $state(44);
@@ -183,6 +190,8 @@
   const geometry = $derived(gridGeometry(width || 960, baseRow, touchTarget));
   const active = $derived(Math.max(0, items.findIndex((candidate) => candidate.id === activeId)));
   const activeAsset = $derived(items[active]);
+  const viewed = $derived(items.find((candidate) => candidate.id === viewerId));
+  const removable = $derived(items.filter(mayRemove));
   const columns = $derived(geometry.columns);
   const rowHeight = $derived(geometry.rowHeight);
 
@@ -339,12 +348,13 @@
     let changed: boolean;
     const settled = onremovalsettled;
     const album = id;
+    const own = items.every((item) => item.id !== assetId || isOwn(item));
     onremovalstart?.(album);
     try {
       const result = await removeFromAlbum(api, id, [assetId], key, signal);
       holder.release(key);
       removeKeys.delete(assetId);
-      answer = removeAnswer(result, assetId);
+      answer = removeAnswer(result, assetId, own);
       changed = result.removed.length > 0;
     } catch (error) {
       changed = retriesWithSameKey(error);
@@ -511,6 +521,7 @@
       return;
     }
     const key = bulkKeys.keyFor(id, covered);
+    const own = items.every((item) => !selection.ids.has(item.id) || isOwn(item));
     bulkBusy = true;
     for (const asset of covered) pending.add(asset);
     let message: string;
@@ -523,7 +534,7 @@
       const result = await removeFromAlbum(api, id, covered, key, signal);
       bulkKeys.release(key);
       gone = new Set([...result.removed, ...result.skipped.map((skipped) => skipped.id)]);
-      message = removeSummary(result, chosen.length - covered.length);
+      message = removeSummary(result, chosen.length - covered.length, own);
       changed = result.removed.length > 0;
     } catch (error) {
       changed = retriesWithSameKey(error);
@@ -541,9 +552,25 @@
     await settleFocus();
   }
 
+  /** Extends the selection to `asset`, over the photos the member may take out. */
+  function extendTo(asset: TimelineAsset, anchor: string | null): Change {
+    const ends = new Set([asset.id, anchor]);
+    const change = extend(
+      selection,
+      items.filter((item) => mayRemove(item) || ends.has(item.id)).map((item) => item.id),
+      asset.id,
+      anchor,
+    );
+    return {
+      ...change,
+      selection: prune(change.selection, new Set(removable.map((item) => item.id))),
+    };
+  }
+
   /** The photo the member points at: select mode toggles it, a Shift press extends the range. */
   function pick(asset: TimelineAsset, shift: boolean): void {
-    if (shift) choose(extend(selection, items.map((item) => item.id), asset.id));
+    if (shift) choose(extendTo(asset, selection.anchor));
+    else if (!mayRemove(asset)) onannounce("You can only take out photos you added");
     else choose(toggleInSelection(selection, asset.id));
   }
 
@@ -627,9 +654,7 @@
       // With Shift the selection grows from the anchor to the photo the arrow reached; the photo
       // the member was on begins it when there is no anchor yet.
       if (selecting && event.shiftKey && event.defaultPrevented && activeAsset)
-        choose(
-          extend(selection, items.map((item) => item.id), activeAsset.id, selection.anchor ?? before),
-        );
+        choose(extendTo(activeAsset, selection.anchor ?? before));
     }
   }
 
@@ -657,7 +682,7 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="photos" aria-busy={status === "loading" || undefined} onkeydown={onPageKeydown}>
-  {#if status === "ready" && canRemove && items.length > 0}
+  {#if status === "ready" && removable.length > 0}
     <div class="select">
       <Button
         aria-pressed={selecting}
@@ -685,7 +710,7 @@
       <EmptyState
         icon="photos"
         title="No photos in this album yet"
-        description={canRemove ? "Photos added to it show up here." : "Photos its owner shares will appear here."}
+        description={empty}
       />
     </div>
   {:else}
@@ -712,7 +737,7 @@
           height={rowHeight}
           active={index === active}
           picked={selecting && selection.ids.has(asset.id)}
-          {selecting}
+          selecting={selecting && mayRemove(asset)}
         />
       {/each}
     </div>
@@ -734,8 +759,9 @@
     refresh={revalidations}
     {openFile}
     canDownload={true}
-    {canChangeState}
-    {canRemove}
+    canChangeState={viewed !== undefined && isOwn(viewed)}
+    canRemove={viewed !== undefined && mayRemove(viewed)}
+    addedBy={viewed ? addedBy(viewed) : null}
     onremove={(asset: string) => void remove(asset)}
     removing={(asset: string) => pending.has(asset)}
     {canSetCover}

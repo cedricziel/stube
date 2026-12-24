@@ -21,6 +21,8 @@ export interface TimelineAsset {
   readonly archived?: boolean;
   readonly thumbhash: string | null;
   readonly thumb_v: string;
+  /** In an album's list, the account that added it; absent from a server that does not say. */
+  readonly added_by?: string | null;
 }
 
 export interface TimelineResponse<T> {
@@ -148,8 +150,21 @@ export const motionUrl = (api: ApiAccess, asset: TimelineAsset): string =>
 export const PREVIEW_UNAVAILABLE = "Preview unavailable";
 export const PREVIEW_UNAVAILABLE_SUFFIX = `, ${PREVIEW_UNAVAILABLE.toLowerCase()}`;
 
-export const assetLabel = (asset: TimelineAsset): string =>
-  `${asset.kind} from ${asset.taken_local}`;
+/** A capture time without a zone, in words; the text itself when it is no time. */
+export function takenText(
+  taken: string,
+  timeStyle: "short" | "medium",
+  locale?: string,
+): string {
+  const wall = new Date(taken.replace(" ", "T"));
+  return Number.isNaN(wall.getTime())
+    ? taken
+    : new Intl.DateTimeFormat(locale, { dateStyle: "long", timeStyle }).format(wall);
+}
+
+/** What an asset is called: its kind and when it was taken, to the minute, in the viewer's locale. */
+export const assetLabel = (asset: TimelineAsset, locale?: string): string =>
+  `${asset.kind === "video" ? "Video" : "Photo"} from ${takenText(asset.taken_local, "short", locale)}`;
 
 /** The local part of a global asset id, as the timeline tile's DOM id uses it. */
 export const tileId = (asset: TimelineAsset): string => `asset-${localId(asset.id)}`;
