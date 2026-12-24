@@ -7,11 +7,11 @@
 //! reference has committed: the row is written with size zero and completed in a second
 //! transaction within the same request. An SDK `Blobs::meta` would make it one write.
 
-use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{post, put};
+use axum::{Extension, Json};
 use http::{Method, StatusCode};
 use serde::Deserialize;
 use stube_sdk::authz::ObjectRef;
@@ -81,6 +81,15 @@ pub async fn create(
     ctx: &ModuleCtx,
     principal: &Principal,
     request: NewFile,
+) -> Result<(StatusCode, NodeItem), Problem> {
+    create_with_ticket(ctx, principal, request, None).await
+}
+
+async fn create_with_ticket(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    request: NewFile,
+    ticket: Option<&stube_sdk::IdempotencyCompletion>,
 ) -> Result<(StatusCode, NodeItem), Problem> {
     let scope = TxScope::from_principal(principal)?;
     let hash = blob_hash(&request.blob)?;
@@ -167,6 +176,15 @@ pub async fn create(
             }
         };
     let version = content_version(&mut tx, id).await?;
+    if request.private_home_only {
+        let marker = PrivateFile { id, version };
+        if let Some(ticket) = ticket {
+            crate::nodes::save_creation(&mut tx, ticket, &marker).await?;
+        }
+        tx.commit().await?;
+        let item = marker.finish(ctx, principal, &request).await?;
+        return Ok((status, item));
+    }
     tx.commit().await?;
     let item = settle(
         ctx,
@@ -180,6 +198,61 @@ pub async fn create(
     )
     .await?;
     Ok((status, item))
+}
+
+/// The key names only this committed reference. Never infer ownership of an
+/// unfinished upload from a matching sibling or identical bytes.
+#[derive(serde::Serialize, Deserialize)]
+struct PrivateFile {
+    id: Uuid,
+    version: i64,
+}
+
+impl PrivateFile {
+    async fn finish(
+        &self,
+        ctx: &ModuleCtx,
+        principal: &Principal,
+        request: &NewFile,
+    ) -> Result<NodeItem, Problem> {
+        let scope = TxScope::from_principal(principal)?;
+        let hash = blob_hash(&request.blob)?;
+        let mut metadata = None;
+        loop {
+            let mut tx = ctx.begin(&scope).await?;
+            crate::nodes::require_private(ctx, &mut tx, principal, self.id).await?;
+            let item = crate::nodes::item_in(ctx, &mut tx, principal, self.id).await?;
+            if item.parent.as_ref() != Some(&request.parent)
+                || item.name != Name::parse(&request.name, "/name")?.as_str()
+                || item.content_version != self.version
+                || item.blake3.as_ref() != Some(&request.blob)
+            {
+                return Err(Problem::core(CoreProblem::Conflict));
+            }
+            if item.media_type.is_some() {
+                tx.commit().await?;
+                return Ok(item);
+            }
+            if let Some(meta) = metadata {
+                crate::dav::locks::check_rest_lock(&mut tx, principal, self.id).await?;
+                store_meta(
+                    &mut tx,
+                    self.id,
+                    &meta,
+                    self.version,
+                    request.media_type.as_deref(),
+                )
+                .await?;
+                published(ctx, &mut tx, principal, self.id, Verb::Created).await?;
+                let item = crate::nodes::item_in(ctx, &mut tx, principal, self.id).await?;
+                tx.commit().await?;
+                return Ok(item);
+            }
+            // Read outside the path lock and recheck before publication.
+            tx.rollback().await?;
+            metadata = Some(blob_meta(ctx, &scope, self.id, &hash).await?);
+        }
+    }
 }
 
 /// `PUT /files/{id}/content`: replaces a managed file's content in place, releasing the
@@ -1007,11 +1080,25 @@ fn read_only() -> Problem {
 async fn create_route(
     State(ctx): State<ModuleCtx>,
     principal: HouseholdPrincipal,
+    completion: Option<Extension<stube_sdk::IdempotencyCompletion>>,
+    replay: Option<Extension<stube_sdk::StoredResponse>>,
     body: Bytes,
 ) -> Result<Response, Problem> {
     let request: NewFile = serde_json::from_slice(&body)
         .map_err(|e| Problem::validation([FieldError::new("", e.to_string())]))?;
-    let (status, item) = create(&ctx, &principal, request).await?;
+    if let Some(Extension(stored)) = replay {
+        if !request.private_home_only || stored.status != 201 {
+            return crate::nodes::original(stored);
+        }
+        let marker: PrivateFile =
+            serde_json::from_slice(&stored.body).map_err(|e| Problem::internal(&e))?;
+        let item = marker.finish(&ctx, &principal, &request).await?;
+        let mut response = (StatusCode::CREATED, Json(item)).into_response();
+        response.extensions_mut().insert(stored);
+        return Ok(response);
+    }
+    let (status, item) =
+        create_with_ticket(&ctx, &principal, request, completion.as_deref()).await?;
     Ok((status, Json(item)).into_response())
 }
 
@@ -1040,7 +1127,9 @@ pub fn routes() -> Vec<RouteSpec> {
             .build()
     };
     // Both attach a blob the caller uploaded, so both need the upload scope too.
-    let create_meta = RouteMeta::rest(&Method::POST).with_extra_scope("core:write");
+    let create_meta = RouteMeta::rest(&Method::POST)
+        .with_extra_scope("core:write")
+        .with_idempotency(stube_sdk::route::IdempotencyMode::ReplayAuthorized);
     let replace_meta = RouteMeta::rest(&Method::PUT).with_extra_scope("core:write");
     vec![
         RouteSpec::new(

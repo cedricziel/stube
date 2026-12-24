@@ -51,3 +51,13 @@ without writing. New mutations store the structured result sealed in the
 gateway's existing household/account/client record before committing. The
 host validates output and generates provenance and text on both paths.
 Errors release uncommitted tickets. No new schema or web contract.
+
+## REST recovery
+
+Use ReplayAuthorized on both creation routes. Record guarded folder results and
+the identity and content version of a guarded file in the transaction creating
+the node. A retry resolves that node under the private path lock, never by
+sibling name. Files needs a committed reference to read blob metadata. Recheck
+privacy and the original version before filling in missing metadata and emitting
+the creation event. An already settled file needs no second publication.
+Ordinary requests keep their existing replay representation.
