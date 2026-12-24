@@ -228,7 +228,7 @@ async fn private_create_never_adopts_an_unsettled_file() {
     let (space, root) = home(&ctx, &owner).await;
     let mut tx = begin(db.db(), h).await;
     let id = common::linked_file(&mut tx, &owner, space, root, "Pending").await;
-    stube_sdk::db::sqlx::query("UPDATE m_files.nodes SET size=0, media_type=NULL WHERE id=$1")
+    sqlx::query("UPDATE m_files.nodes SET size=0, media_type=NULL WHERE id=$1")
         .bind(id)
         .execute(tx.conn())
         .await
@@ -280,4 +280,70 @@ async fn guarded_upload_replays_with_expected_hash_and_time() {
     assert_eq!(first.1["blake3"], hash.to_string());
     assert_eq!(first.1["modified_at"], "2025-01-02T03:04:05Z");
     assert_eq!(create().await, first);
+}
+
+#[tokio::test]
+async fn interrupted_private_settlement() {
+    let db = migrated().await;
+    let h = household(db.db(), "Trial").await;
+    let owner = member(db.db(), h, "member").await;
+    let reader = member(db.db(), h, "member").await;
+    let storage = common::Storage::unlimited(db.db());
+    let ctx = common::context_with(db.db(), storage.handle());
+    let (_, root) = home(&ctx, &owner).await;
+    let hash = storage.upload(&owner, b"synthetic picture", None).await;
+    let router = app(&db, ctx, owner.clone(), "token");
+    let body = json!({"parent":format!("stube:files:folder:{root}"),"name":"one.jpg","blob":hash.to_string(),"private_home_only":true}).to_string();
+    let create = |key| {
+        call(
+            router.clone(),
+            Method::POST,
+            "/api/files/v1/files",
+            "token",
+            Some(key),
+            Some(&body),
+        )
+    };
+    let admin = sqlx::PgPool::connect(db.admin_url()).await.unwrap();
+    sqlx::query(
+        "ALTER TABLE m_files.nodes ADD CONSTRAINT pause_settlement CHECK (media_type IS NULL)",
+    )
+    .execute(&admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        create("\"first\"").await.0,
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    sqlx::query("ALTER TABLE m_files.nodes DROP CONSTRAINT pause_settlement")
+        .execute(&admin)
+        .await
+        .unwrap();
+    let mut tx = begin(db.db(), h).await;
+    let id: Uuid = sqlx::query_scalar(
+        "SELECT id FROM m_files.nodes WHERE name='one.jpg' AND media_type IS NULL",
+    )
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(create("\"other\"").await.0, StatusCode::CONFLICT);
+    let recovered = create("\"first\"").await;
+    assert_eq!(recovered.0, StatusCode::CREATED, "{recovered:?}");
+    assert_eq!(recovered.1["id"], format!("stube:files:file:{id}"));
+    assert_eq!(recovered.1["size"], 17);
+    assert_eq!(create("\"first\"").await, recovered);
+    let mut tx = begin(db.db(), h).await;
+    grant(
+        &mut tx,
+        &owner,
+        vec![(
+            ObjectRef::new("files/folder", root),
+            "viewer",
+            account_of(&reader),
+        )],
+    )
+    .await;
+    tx.commit().await.unwrap();
+    assert_eq!(create("\"first\"").await.0, StatusCode::FORBIDDEN);
 }

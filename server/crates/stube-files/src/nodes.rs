@@ -88,6 +88,38 @@ pub(crate) async fn item_in(
     Ok(item.with_parent(path.parent().map(|p| global_id(p.kind, p.id))))
 }
 
+/// Record a guarded creation on the same connection as its node and reference.
+pub(crate) async fn save_creation(
+    tx: &mut HouseholdTx,
+    completion: &stube_sdk::IdempotencyCompletion,
+    value: &impl Serialize,
+) -> Result<(), Problem> {
+    let body = serde_json::to_vec(value).map_err(|e| Problem::internal(&e))?;
+    completion
+        .complete(
+            tx.conn(),
+            &stube_sdk::StoredResponse {
+                status: StatusCode::CREATED.as_u16(),
+                headers: vec![("content-type".into(), "application/json".into())],
+                body: body.into(),
+            },
+        )
+        .await
+}
+
+/// Existing ordinary responses and failures keep their original representation.
+pub(crate) fn original(stored: stube_sdk::StoredResponse) -> Result<Response, Problem> {
+    let mut builder = Response::builder().status(stored.status);
+    for (name, value) in &stored.headers {
+        builder = builder.header(name, value);
+    }
+    let mut response = builder
+        .body(axum::body::Body::from(stored.body.clone()))
+        .map_err(|e| Problem::internal(&e))?;
+    response.extensions_mut().insert(stored);
+    Ok(response)
+}
+
 /// Lock the path and serialize authorization writes before validating the audience.
 pub(crate) async fn require_private(
     ctx: &ModuleCtx,
