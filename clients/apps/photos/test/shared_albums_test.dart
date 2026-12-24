@@ -45,8 +45,20 @@ class _Home {
     if (path == '/api/v1/household/members') {
       if (membersFail) return _problem('Not now', 503);
       return _page([
-        {'id': _alex, 'display_name': 'Alex', 'role': 'owner'},
-        {'id': _bea, 'display_name': 'Bea', 'role': 'member'},
+        {
+          'id': _alex,
+          'username': 'alex',
+          'display_name': 'Alex',
+          'email': null,
+          'role': 'owner',
+        },
+        {
+          'id': _bea,
+          'username': 'bea',
+          'display_name': 'Bea',
+          'email': null,
+          'role': 'member',
+        },
       ]);
     }
     if (path == '/api/v1/shares') {

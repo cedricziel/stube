@@ -49,9 +49,27 @@ class _Home {
     if (request.method != 'GET') return _problem('Not expected', 405);
     if (path == '/api/v1/household/members') {
       return _page([
-        {'id': _alex, 'display_name': 'Alex', 'role': 'owner'},
-        {'id': _bea, 'display_name': 'Bea', 'role': 'member'},
-        {'id': _guest, 'display_name': 'Gil', 'role': 'guest'},
+        {
+          'id': _alex,
+          'username': 'alex',
+          'display_name': 'Alex',
+          'email': null,
+          'role': 'owner',
+        },
+        {
+          'id': _bea,
+          'username': 'bea',
+          'display_name': 'Bea',
+          'email': null,
+          'role': 'member',
+        },
+        {
+          'id': _guest,
+          'username': 'gil',
+          'display_name': 'Gil',
+          'email': null,
+          'role': 'guest',
+        },
       ]);
     }
     if (path == '/api/v1/shares') {

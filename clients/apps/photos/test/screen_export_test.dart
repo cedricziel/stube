@@ -131,9 +131,21 @@ void main() {
       if (screen == 'albums-tab-sign-in') return http.Response('{}', 401);
       if (request.url.path == '/api/v1/household/members') {
         return _json([
-          {'id': _sam, 'display_name': 'Sam', 'role': 'member'},
+          {
+            'id': _sam,
+            'username': 'sam',
+            'display_name': 'Sam',
+            'email': null,
+            'role': 'member',
+          },
           if (screen == 'album-share')
-            {'id': _robin, 'display_name': 'Robin', 'role': 'member'},
+            {
+              'id': _robin,
+              'username': 'robin',
+              'display_name': 'Robin',
+              'email': null,
+              'role': 'member',
+            },
         ]);
       }
       if (request.url.path == '/api/v1/shares') {

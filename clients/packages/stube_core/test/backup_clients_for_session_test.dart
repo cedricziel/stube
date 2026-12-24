@@ -167,9 +167,12 @@ void main() {
       onAuthenticationFailure: (_) async {},
     );
 
-    expect(await members.listMembers(), [
-      (id: 'stube:core:account:a', displayName: 'Alex', role: 'owner'),
-    ]);
+    final member = (await members.listMembers()).single;
+    expect(member.id, 'stube:core:account:a');
+    expect(member.username, 'alex');
+    expect(member.displayName, 'Alex');
+    expect(member.email, isNull);
+    expect(member.role, 'owner');
     expect(requests.single.url.path, '/api/v1/household/members');
     expect(requests.single.headers['authorization'], 'Bearer active-token');
 
