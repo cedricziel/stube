@@ -884,3 +884,268 @@ async fn server_side_write_over_quota_is_insufficient_storage_and_creates_nothin
         Vec::new()
     );
 }
+
+impl World {
+    async fn editor(&self, id: Uuid) {
+        let mut tx = begin(self.db.db(), self.alice.household_id().unwrap()).await;
+        grant(
+            &mut tx,
+            &self.alice,
+            vec![(file(id), "editor", account_of(&self.bob))],
+        )
+        .await;
+        tx.commit().await.unwrap();
+    }
+
+    async fn home() -> Self {
+        let mut world = Self::new().await;
+        world.root = common::home(&world.context(), &world.alice).await.1;
+        world
+    }
+
+    async fn retained(&self) -> Vec<(Uuid, i64, Vec<u8>)> {
+        let mut tx = begin(self.db.db(), self.alice.household_id().unwrap()).await;
+        sqlx::query_as(
+            "SELECT v.file_id, v.content_version, r.hash FROM m_files.previous_versions v
+             JOIN core.blob_refs r ON r.owner_id = v.file_id AND r.owner_type = 'history'
+               AND r.owner_module = 'files' AND r.hash = v.blob_hash
+             JOIN core.blobs b ON b.hash = r.hash
+             WHERE b.unreferenced_since IS NULL",
+        )
+        .fetch_all(tx.conn())
+        .await
+        .unwrap()
+    }
+
+    async fn overwrite(&self, actor: &Principal, id: Uuid, bytes: &[u8]) -> StatusCode {
+        let hash = self.storage.upload(actor, bytes, None).await;
+        send(
+            self.app(actor),
+            Method::PUT,
+            &format!("{FILES}/{id}/content"),
+            TOKEN,
+            &[("content-type", "application/json")],
+            Some(&replace_body(&hash)),
+        )
+        .await
+        .0
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn home_overwrite_survives_gc_across_writers() {
+    let world = World::home().await;
+    let id = create_file(&world, "budget.txt", b"first").await;
+    assert_eq!(
+        world.overwrite(&world.bob, id, b"wrong").await,
+        StatusCode::NOT_FOUND
+    );
+    world.editor(id).await;
+    assert_eq!(
+        world.overwrite(&world.bob, id, b"second").await,
+        StatusCode::OK
+    );
+    let first = world.storage.upload(&world.alice, b"first", None).await;
+    // Expire claims and the grace for anything unreferenced. The declined
+    // upload is collected, while both distinct saves must survive.
+    let mut tx = begin(world.db.db(), world.alice.household_id().unwrap()).await;
+    sqlx::query("UPDATE core.blob_claims SET expires_at = now() - interval '1 hour'")
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE core.blobs SET unreferenced_since = now() - interval '8 days' WHERE unreferenced_since IS NOT NULL")
+        .execute(tx.conn()).await.unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(world.storage.collect().await, 1);
+    for bytes in [b"second".as_slice(), b"third"] {
+        assert_eq!(world.retained().await, [(id, 1, first.as_bytes().to_vec())]);
+        let (status, _, _) = send(
+            world.app(&world.alice),
+            Method::PUT,
+            "/dav/files/home/budget.txt",
+            TOKEN,
+            &[("content-type", "text/plain")],
+            Some(bytes),
+        )
+        .await;
+        assert!(status.is_success(), "{status}");
+    }
+    let second = world.storage.upload(&world.bob, b"second", None).await;
+    assert_eq!(
+        world.retained().await,
+        [(id, 3, second.as_bytes().to_vec())]
+    );
+    assert_eq!(
+        world.refs(world.alice.household_id().unwrap()).await.len(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn history_quota_failure_preserves_both_versions() {
+    let mut world = World::home().await;
+    world.storage = Storage::with_account_quota(world.db.db(), 7);
+    let id = create_file(&world, "budget.txt", b"budget").await;
+    world.editor(id).await;
+    assert_eq!(world.overwrite(&world.bob, id, b"BB").await, StatusCode::OK);
+    let before = world.retained().await;
+    // The editor can afford C. The owner still has a six-byte claim on
+    // "budget", so retaining BB would take the owner past seven bytes.
+    assert_eq!(
+        world.overwrite(&world.bob, id, b"C").await,
+        StatusCode::INSUFFICIENT_STORAGE
+    );
+    assert_eq!(world.retained().await, before);
+    assert_eq!(stored_version_and_refs(&world, id).await, (2, 2));
+}
+
+#[tokio::test]
+async fn history_never_follows_copy_or_purge() {
+    let world = World::home().await;
+    let id = create_file(&world, "budget.txt", b"first").await;
+    assert_eq!(
+        world.overwrite(&world.alice, id, b"second").await,
+        StatusCode::OK
+    );
+    let before = world.retained().await;
+    assert_eq!(before.len(), 1);
+    let node = format!("/api/files/v1/nodes/{id}");
+    let copy =
+        serde_json::json!({"parent":format!("stube:files:folder:{}",world.root),"name":"copy.txt"});
+    for (method, path, body) in [
+        (
+            Method::PATCH,
+            node.clone(),
+            Some(serde_json::json!({"name":"renamed.txt"})),
+        ),
+        (Method::POST, format!("{node}/copy"), Some(copy)),
+        (Method::DELETE, node, None),
+        (Method::DELETE, format!("/api/files/v1/trash/{id}"), None),
+    ] {
+        assert_eq!(world.retained().await, before);
+        let (status, _, response) = send(
+            world.app(&world.alice),
+            method,
+            &path,
+            TOKEN,
+            &[("content-type", "application/json")],
+            body.map(|b| b.to_string()).as_deref().map(str::as_bytes),
+        )
+        .await;
+        assert!(status.is_success(), "{path} {status} {response:?}");
+    }
+    assert!(world.retained().await.is_empty());
+    assert_eq!(
+        world.refs(world.alice.household_id().unwrap()).await.len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn history_ends_when_the_file_leaves_home() {
+    let mut world = World::new().await;
+    let shared = world.root;
+    world.root = common::home(&world.context(), &world.alice).await.1;
+    let id = create_file(&world, "budget.txt", b"first").await;
+    assert_eq!(
+        world.overwrite(&world.alice, id, b"B").await,
+        StatusCode::OK
+    );
+    assert_eq!(world.retained().await.len(), 1);
+    let (status, _) = common::call(
+        world.app(&world.alice),
+        Method::PATCH,
+        &format!("/api/files/v1/nodes/{id}"),
+        TOKEN,
+        None,
+        Some(&format!(r#"{{"parent":"stube:files:folder:{shared}"}}"#)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(world.retained().await.is_empty());
+    assert_eq!(
+        world.refs(world.alice.household_id().unwrap()).await.len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn retention_releases_history_after_membership_loss() {
+    let world = World::home().await;
+    let id = create_file(&world, "budget.txt", b"first").await;
+    assert_eq!(
+        world.overwrite(&world.alice, id, b"B").await,
+        StatusCode::OK
+    );
+    let h = world.alice.household_id().unwrap();
+    let scope = TxScope::for_job(h, "files.trash-retention");
+    stube_files::purge::expire(&world.context(), &scope)
+        .await
+        .unwrap();
+    assert_eq!(world.retained().await.len(), 1);
+    let mut tx = world.db.db().instance_tx().await.unwrap();
+    sqlx::query("DELETE FROM core.memberships WHERE household_id = $1 AND account_id = $2")
+        .bind(h)
+        .bind(world.alice.account_id().unwrap().uuid())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    stube_files::purge::expire(&world.context(), &scope)
+        .await
+        .unwrap();
+    assert!(world.retained().await.is_empty());
+    assert_eq!(world.refs(h).await.len(), 1);
+}
+
+#[tokio::test]
+async fn history_cannot_renew_editor_claims() {
+    let world = World::home().await;
+    let id = create_file(&world, "budget.txt", b"budget").await;
+    let original = world.storage.upload(&world.alice, b"budget", None).await;
+    world.editor(id).await;
+    assert_eq!(
+        world.overwrite(&world.bob, id, b"empty").await,
+        StatusCode::OK
+    );
+    let mut tx = begin(world.db.db(), world.alice.household_id().unwrap()).await;
+    revoke(
+        &mut tx,
+        &world.alice,
+        vec![(file(id), "editor", account_of(&world.bob))],
+    )
+    .await;
+    sqlx::query("UPDATE core.blob_claims SET expires_at=now()-interval '1 hour'")
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert!(!world.storage.can_claim(&world.bob, original).await);
+    assert!(world.storage.can_claim(&world.alice, original).await);
+}
+
+#[tokio::test]
+async fn history_uses_committed_blob_size_before_settlement() {
+    let world = World::home().await;
+    let id = create_file(&world, "budget.txt", b"budget").await;
+    let h = world.alice.household_id().unwrap();
+    let mut tx = begin(world.db.db(), h).await;
+    sqlx::query("UPDATE m_files.nodes SET size=0,media_type=NULL WHERE id=$1")
+        .bind(id)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(
+        world.overwrite(&world.alice, id, b"B").await,
+        StatusCode::OK
+    );
+    let mut tx = begin(world.db.db(), h).await;
+    let row: (i64, String) =
+        sqlx::query_as("SELECT size,media_type FROM m_files.previous_versions WHERE file_id=$1")
+            .bind(id)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+    assert_eq!(row, (6, "text/plain".to_owned()));
+}

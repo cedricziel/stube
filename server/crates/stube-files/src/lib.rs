@@ -10,6 +10,7 @@ pub mod dav;
 pub mod download;
 pub mod events;
 pub mod folders;
+mod history;
 pub mod items;
 mod jobs;
 pub mod mounts;
@@ -81,6 +82,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "exclusive_dav_locks",
         sql: include_str!("../migrations/0007_exclusive_dav_locks.sql"),
     },
+    Migration {
+        version: 8,
+        name: "previous_versions",
+        sql: include_str!("../migrations/0008_previous_versions.sql"),
+    },
 ];
 
 /// The Files module.
@@ -96,7 +102,7 @@ impl Module for Files {
         // server refuses a declared capability it does not provide, and discovery would
         // advertise WebDAV before it is served (files design D1, amended).
         Manifest::new(MODULE_ID, env!("CARGO_PKG_VERSION"))
-            .contract("^1")
+            .contract("^1.15")
             .capabilities(&[
                 Capability::Db,
                 Capability::Authz,

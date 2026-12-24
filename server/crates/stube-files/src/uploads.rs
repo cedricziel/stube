@@ -149,7 +149,9 @@ pub async fn create(
                     Grant::Claim,
                     &file.hint,
                     request.modified_at,
-                    file.previous.as_ref(),
+                    file.previous
+                        .as_ref()
+                        .map(|hash| (hash, request.media_type.as_deref())),
                 )
                 .await?;
                 (StatusCode::OK, existing, Verb::Updated)
@@ -207,7 +209,9 @@ pub async fn replace(
         Grant::Claim,
         &file.hint,
         request.modified_at,
-        file.previous.as_ref(),
+        file.previous
+            .as_ref()
+            .map(|hash| (hash, request.media_type.as_deref())),
     )
     .await?;
     let version = content_version(&mut tx, id).await?;
@@ -396,7 +400,9 @@ async fn write_inner(
                 Grant::Receipt(&receipt),
                 &file.hint,
                 None,
-                file.previous.as_ref(),
+                file.previous
+                    .as_ref()
+                    .map(|hash| (hash, options.media_type)),
             )
             .await?;
             (StatusCode::OK, existing, Verb::Updated)
@@ -675,7 +681,7 @@ async fn attach(
     grant: Grant<'_>,
     hint: &str,
     modified_at: Option<OffsetDateTime>,
-    previous: Option<&BlobHash>,
+    previous: Option<(&BlobHash, Option<&str>)>,
 ) -> Result<(), Problem> {
     let owner = owner_of(id)?;
     ctx.blobs()
@@ -683,16 +689,17 @@ async fn attach(
         .reference(tx, principal, hash, &owner, grant, Some(hint))
         .await
         .map_err(Problem::from)?;
-    if let Some(previous) = previous.filter(|previous| *previous != hash) {
+    if let Some((previous, _)) = previous.filter(|(previous, _)| *previous != hash) {
+        crate::history::retain(ctx, tx, principal, &owner, previous).await?;
         ctx.blobs()
             .map_err(|e| Problem::internal(&e))?
             .release(tx, &owner, Some(previous))
             .await
             .map_err(Problem::from)?;
     }
-    if previous.is_some() {
+    if let Some((_, requested)) = previous {
         sqlx::query(
-            "UPDATE m_files.nodes SET blob_hash = $2, size = 0, \
+            "UPDATE m_files.nodes SET blob_hash = $2, size = 0, media_type = $5, \
              content_version = content_version + 1, version = version + 1, \
              modified_at = coalesce($3, now()), modified_by = $4 \
              WHERE household_id = core.current_household() AND id = $1",
@@ -701,6 +708,7 @@ async fn attach(
         .bind(hash.as_bytes().as_slice())
         .bind(modified_at)
         .bind(principal.account_id().map(|a| a.uuid()))
+        .bind(requested)
         .execute(tx.conn())
         .await
         .map_err(|e| Problem::internal(&e))?;
@@ -869,7 +877,7 @@ async fn blob_meta(
 
 /// The media type of a new file (files design D7): the upload's, else the name's guess,
 /// else `application/octet-stream`.
-fn media_type(uploaded: Option<&str>, name: &str) -> String {
+pub(crate) fn media_type(uploaded: Option<&str>, name: &str) -> String {
     uploaded
         .map(str::to_owned)
         .or_else(|| mime_guess::from_path(name).first_raw().map(str::to_owned))
