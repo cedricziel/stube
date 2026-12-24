@@ -118,6 +118,11 @@ A video SHALL become the motion partner of a photo when both are in one Files sp
 - **WHEN** a member can view a paired clip but not its still, or the still is in the trash
 - **THEN** the clip appears in the timeline, its counts and the videos filter, and its detail, preview and original are served like any video, without the pair being revealed, while a member who can view the still never sees the clip listed
 
+#### Scenario: Turning pairing off lets the pairs go
+
+- **WHEN** `live_photos_pairing` is off and a household holds paired stills and clips
+- **THEN** within the hour each clip is an ordinary video again (the timeline, counts, search and the videos filter list it, and the still has no motion), nothing but the pairing changes, so every file, favourite, archive, hide and album row of the still and of the clip stays, and turning pairing on again pairs them again
+
 #### Scenario: Two stills, one clip
 
 - **WHEN** `IMG_0042.HEIC` and `IMG_0042.JPG` share one eligible `IMG_0042.MOV`, in any arrival order

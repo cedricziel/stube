@@ -230,14 +230,11 @@ async fn allowed(
         Err(AuthzError::Undeclared { .. }) => false,
         Err(error) => return Err(Problem::internal(&error)),
     };
-    let referenced = if view {
-        store
+    let referenced = view
+        && store
             .referenced(&mut tx, hash, via)
             .await
-            .map_err(Problem::from)?
-    } else {
-        false
-    };
+            .map_err(Problem::from)?;
     tx.rollback().await?;
     if referenced { Ok(()) } else { Err(not_found()) }
 }

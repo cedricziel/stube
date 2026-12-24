@@ -44,6 +44,75 @@ void main() {
       ),
   ];
 
+  group('a run that ended because the system took all it takes', () {
+    testWidgets('says more photos go out with the next backup, no last time', (
+      tester,
+    ) async {
+      await show(
+        tester,
+        PhotosBackupStatus(
+          phase: PhotosBackupPhase.waiting,
+          hold: PhotosBackupHold.systemFull,
+          holdEnded: true,
+          lastRun: DateTime(2026, 4, 19, 9),
+          waitingCount: 40,
+          sentCount: 12,
+        ),
+      );
+
+      expect(
+        find.text(
+          'More photos go out with the next backup. '
+          'Press “Back up now” to carry on.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Up to date'), findsNothing);
+      expect(find.textContaining('Backup is up to date'), findsNothing);
+      expect(find.textContaining('Last backup'), findsNothing);
+    });
+  });
+
+  group('items sent and not confirmed yet', () {
+    final line = find.byKey(const ValueKey('photos-backup-sent-confirming'));
+
+    testWidgets('are counted apart, and are not backed up', (tester) async {
+      await show(
+        tester,
+        PhotosBackupStatus(
+          phase: PhotosBackupPhase.idle,
+          waitingCount: 3,
+          sentCount: 2,
+        ),
+      );
+
+      expect(find.text('Sent, confirming: 2 items'), findsOneWidget);
+      expect(find.text('3 items not backed up'), findsOneWidget);
+    });
+
+    testWidgets('one item reads in the singular', (tester) async {
+      await show(
+        tester,
+        PhotosBackupStatus(
+          phase: PhotosBackupPhase.idle,
+          waitingCount: 1,
+          sentCount: 1,
+        ),
+      );
+
+      expect(find.text('Sent, confirming: 1 item'), findsOneWidget);
+    });
+
+    testWidgets('none says nothing', (tester) async {
+      await show(
+        tester,
+        PhotosBackupStatus(phase: PhotosBackupPhase.idle, waitingCount: 3),
+      );
+
+      expect(line, findsNothing);
+    });
+  });
+
   group('with automatic backup on', () {
     Future<void> showOn(
       WidgetTester tester,

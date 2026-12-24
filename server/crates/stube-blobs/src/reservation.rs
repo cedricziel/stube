@@ -5,9 +5,10 @@
 use std::path::PathBuf;
 
 use stube_sdk::{AccountId, BlobError, BlobMeta, HouseholdId, TxScope};
+use uuid::Uuid;
 
 use crate::staging::Staged;
-use crate::store::{BlobStore, Commit, problem};
+use crate::store::{BlobStore, Commit, Completing, problem};
 use crate::usage;
 
 /// How much more a growing write reserves at once, so a large write needs one quota
@@ -22,6 +23,8 @@ pub struct Reservation {
     store: BlobStore,
     household: HouseholdId,
     account: Option<AccountId>,
+    /// The upload this write belongs to, whose row then holds the bytes too.
+    upload: Option<(AccountId, Uuid)>,
     path: PathBuf,
     bytes: u64,
     armed: bool,
@@ -40,6 +43,26 @@ impl Reservation {
             store,
             household,
             account,
+            upload: None,
+            path,
+            bytes: 0,
+            armed: true,
+        }
+    }
+
+    /// An empty reservation for the single-request upload `id`, staged at `path`.
+    pub(crate) const fn for_upload(
+        store: BlobStore,
+        household: HouseholdId,
+        account: AccountId,
+        id: Uuid,
+        path: PathBuf,
+    ) -> Self {
+        Self {
+            store,
+            household,
+            account: Some(account),
+            upload: Some((account, id)),
             path,
             bytes: 0,
             armed: true,
@@ -78,6 +101,13 @@ impl Reservation {
                 scope: stube_sdk::QuotaScope::Instance,
             });
         }
+        if let Some((account, id)) = self.upload {
+            self.store
+                .reserve_for_upload(self.household, account, id, bytes)
+                .await?;
+            self.bytes += bytes;
+            return Ok(());
+        }
         let scope = TxScope::for_job(self.household, "core.blobs.reserve");
         let quotas = self.store.settings().quotas;
         let mut tx = self.store.begin(&scope).await?;
@@ -94,24 +124,9 @@ impl Reservation {
     ///
     /// The commit's error.
     pub async fn commit(
-        self,
-        staged: &Staged,
-        media_type: Option<&str>,
-    ) -> Result<BlobMeta, BlobError> {
-        self.commit_upload(staged, media_type, None).await
-    }
-
-    /// [`Reservation::commit`] for an upload completion, which also announces
-    /// `upload.completed`.
-    ///
-    /// # Errors
-    ///
-    /// The commit's error.
-    pub async fn commit_upload(
         mut self,
         staged: &Staged,
         media_type: Option<&str>,
-        upload: Option<uuid::Uuid>,
     ) -> Result<BlobMeta, BlobError> {
         let commit = Commit {
             household: self.household,
@@ -119,7 +134,7 @@ impl Reservation {
             staged,
             media_type,
             reserved: self.bytes,
-            upload,
+            upload: None,
         };
         let result = self.store.commit(commit).await;
         match result {
@@ -129,6 +144,32 @@ impl Reservation {
         result
     }
 
+    /// Completes the upload `id` this reservation was made for, returning its completion.
+    /// From here on the upload's row owns the bytes and the staging file, so a failure or
+    /// a dropped request leaves both for the expiry job to resume.
+    ///
+    /// # Errors
+    ///
+    /// The commit's error.
+    pub(crate) async fn complete(
+        mut self,
+        staged: &Staged,
+        account: AccountId,
+        media_type: Option<&str>,
+        id: Uuid,
+    ) -> Result<serde_json::Value, BlobError> {
+        self.armed = false;
+        self.store
+            .complete(
+                self.household,
+                account,
+                staged,
+                media_type,
+                Completing::new(id),
+            )
+            .await
+    }
+
     /// Gives the reservation back and removes the staging file.
     pub async fn abort(mut self) {
         self.armed = false;
@@ -136,6 +177,7 @@ impl Reservation {
             self.store.clone(),
             self.household,
             self.account,
+            self.upload,
             self.bytes,
             self.path.clone(),
         )
@@ -152,6 +194,7 @@ impl Drop for Reservation {
             self.store.clone(),
             self.household,
             self.account,
+            self.upload,
             self.bytes,
             std::mem::take(&mut self.path),
         );
@@ -173,6 +216,7 @@ async fn release(
     store: BlobStore,
     household: HouseholdId,
     account: Option<AccountId>,
+    upload: Option<(AccountId, Uuid)>,
     bytes: u64,
     path: PathBuf,
 ) {
@@ -189,6 +233,11 @@ async fn release(
     }
     let scope = TxScope::for_job(household, "core.blobs.reserve");
     let result = async {
+        if let Some((account, id)) = upload {
+            return store
+                .release_for_upload(household, account, id, bytes)
+                .await;
+        }
         let mut tx = store.begin(&scope).await?;
         usage::unreserve(tx.conn(), household, account, bytes).await?;
         tx.commit().await.map_err(problem)

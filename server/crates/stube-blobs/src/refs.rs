@@ -352,11 +352,55 @@ async fn settle(
     .await
     .map_err(backend)?;
 
-    let (charged_hashes, accounts): (Vec<Vec<u8>>, Vec<Uuid>) = removed
+    let (hashes, accounts) = removed
         .into_iter()
         .filter_map(|(hash, account)| account.map(|a| (hash, a)))
         .unzip();
-    if charged_hashes.is_empty() {
+    uncharge(tx, hashes, accounts).await
+}
+
+/// Deletes up to `limit` expired claims and ends the charges only they held up; how many
+/// it deleted. The blob and claim rows it takes are the free ones: a blob that is being
+/// referenced, released or committed right now is left for the next run.
+pub(crate) async fn expire_claims(tx: &mut HouseholdTx, limit: usize) -> Result<u64, BlobError> {
+    let household = tx.household().uuid();
+    let expired: Vec<(Vec<u8>, Uuid)> = sqlx::query_as(
+        "SELECT c.hash, c.account_id FROM core.blob_claims c \
+           JOIN core.blobs b ON b.household_id = c.household_id AND b.hash = c.hash \
+          WHERE c.household_id = $1 AND c.expires_at <= now() \
+          ORDER BY c.expires_at LIMIT $2 FOR UPDATE OF b, c SKIP LOCKED",
+    )
+    .bind(household)
+    .bind(i64::try_from(limit).unwrap_or(i64::MAX))
+    .fetch_all(tx.conn())
+    .await
+    .map_err(backend)?;
+    let count = expired.len() as u64;
+    let (hashes, accounts): (Vec<Vec<u8>>, Vec<Uuid>) = expired.into_iter().unzip();
+    sqlx::query(
+        "DELETE FROM core.blob_claims c \
+          USING unnest($2::bytea[], $3::uuid[]) AS x(hash, account_id) \
+          WHERE c.household_id = $1 AND c.hash = x.hash AND c.account_id = x.account_id",
+    )
+    .bind(household)
+    .bind(&hashes)
+    .bind(&accounts)
+    .execute(tx.conn())
+    .await
+    .map_err(backend)?;
+    uncharge(tx, hashes, accounts).await?;
+    Ok(count)
+}
+
+/// Ends the charge of each (blob, account) pair that no reference by the account and no
+/// unexpired claim holds up. The caller has locked the blobs' rows, and runs this after
+/// its deletions, in a new statement that sees every commit it waited for.
+async fn uncharge(
+    tx: &mut HouseholdTx,
+    hashes: Vec<Vec<u8>>,
+    accounts: Vec<Uuid>,
+) -> Result<(), BlobError> {
+    if hashes.is_empty() {
         return Ok(());
     }
     sqlx::query(
@@ -383,9 +427,9 @@ async fn settle(
            FROM freed f JOIN locked l USING (account_id) \
           WHERE u.household_id = $1 AND u.account_id = f.account_id",
     )
-    .bind(household)
-    .bind(&charged_hashes)
-    .bind(&accounts)
+    .bind(tx.household().uuid())
+    .bind(hashes)
+    .bind(accounts)
     .execute(tx.conn())
     .await
     .map_err(backend)?;

@@ -147,6 +147,8 @@ To start an album with that photo, choose **New album**, enter a name and tap **
 
 To add several photos, tap **Select** beside a month, tap each photo, in that month or any other, then choose **Add to album**. Tap **Add** beside an album you own or choose **New album**. **Back** lets you change the selection. You can select up to 500 stills at once; at 500 the count says it is the limit, and tapping one more says so too. Photos already in the album count toward the total. If any are unavailable, the picker tells you how many.
 
+Your selection stays when the Library refreshes, for example after you switch to another app and back. **Add to album** is available again once the selected months have loaded, and photos that are gone leave the selection. If a month cannot be loaded, the reason appears beside the button with **Retry**. Losing access or switching accounts ends the selection.
+
 To take a photo out of an album you own, open it from **Albums**, choose **Remove from album**, check the album name and tap **Remove**. A motion photo’s paired clip leaves the album too. Both stay in your library.
 
 To rename an album you own, open **Albums** and tap the pencil beside its name. If the album is already open, use the pencil next to **Refresh album contents**. Saving returns you to the updated list. Enter a name of up to 200 characters and choose **Save**. If someone changed the album while you were editing, Photos shows its latest name. Review it before trying again.
