@@ -1130,11 +1130,13 @@ async fn history_uses_committed_blob_size_before_settlement() {
     let id = create_file(&world, "budget.txt", b"budget").await;
     let h = world.alice.household_id().unwrap();
     let mut tx = begin(world.db.db(), h).await;
-    sqlx::query("UPDATE m_files.nodes SET size=0,media_type=NULL WHERE id=$1")
-        .bind(id)
-        .execute(tx.conn())
-        .await
-        .unwrap();
+    sqlx::query(
+        "UPDATE m_files.nodes SET size=0,media_type=NULL,pending_media_type='text/csv' WHERE id=$1",
+    )
+    .bind(id)
+    .execute(tx.conn())
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
     assert_eq!(
         world.overwrite(&world.alice, id, b"B").await,
@@ -1147,5 +1149,29 @@ async fn history_uses_committed_blob_size_before_settlement() {
             .fetch_one(tx.conn())
             .await
             .unwrap();
-    assert_eq!(row, (6, "text/plain".to_owned()));
+    assert_eq!(row, (6, "text/csv".to_owned()));
+}
+
+#[tokio::test]
+async fn pending_replacement_is_not_a_retried_create() {
+    let world = World::home().await;
+    let id = create_file(&world, "budget.txt", b"budget").await;
+    let hash = world.storage.upload(&world.alice, b"budget", None).await;
+    let mut tx = begin(world.db.db(), world.alice.household_id().unwrap()).await;
+    sqlx::query("UPDATE m_files.nodes SET size=0,media_type=NULL,content_version=2 WHERE id=$1")
+        .bind(id)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let (status, _, _) = send(
+        world.app(&world.alice),
+        Method::POST,
+        FILES,
+        TOKEN,
+        &[("content-type", "application/json")],
+        Some(&create_body(world.root, "budget.txt", &hash)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
 }

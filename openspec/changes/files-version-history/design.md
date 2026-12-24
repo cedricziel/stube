@@ -22,7 +22,7 @@ Frequent autosaves can displace the useful copy. Describe exactly which save sur
 
 ## Migration Plan
 
-Add the empty table in a schema-only migration. Existing files gain history on their next qualifying overwrite. For rollback pause writes, preserve previous copies in a verified backup, release history references through Files, drop the table and return to the prior binary. Live files are unchanged.
+Add the empty table and a nullable pending create media type on nodes in a schema-only migration. Existing files gain history on their next qualifying overwrite. For rollback pause writes, preserve previous copies in a verified backup, release history references through Files, drop the table and pending column and return to the prior binary. Live files are unchanged.
 
 ### Account-bound retention
 

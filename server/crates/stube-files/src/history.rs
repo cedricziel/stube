@@ -82,7 +82,7 @@ pub(crate) async fn retain(
     sqlx::query(
         "INSERT INTO m_files.previous_versions
          (household_id,file_id,account_id,content_version,size,media_type,blob_hash)
-         SELECT household_id,id,$2,content_version,$3,coalesce(media_type,$4),blob_hash
+         SELECT household_id,id,$2,content_version,$3,coalesce(media_type,pending_media_type,$4),blob_hash
          FROM m_files.nodes WHERE id = $1",
     )
     .bind(id)

@@ -14,3 +14,7 @@ CREATE TABLE previous_versions (
 );
 CREATE INDEX previous_owner ON previous_versions (household_id, account_id);
 SELECT core.enable_tenant_isolation('previous_versions'::regclass);
+
+-- Preserve the creator's explicit type until settlement, even if another
+-- save arrives first. Rollback also drops this nullable column.
+ALTER TABLE nodes ADD COLUMN pending_media_type text;

@@ -132,6 +132,14 @@ pub async fn create(
                     None,
                 )
                 .await?;
+                if let Some(requested) = &request.media_type {
+                    sqlx::query("UPDATE m_files.nodes SET pending_media_type=$2 WHERE id=$1")
+                        .bind(id)
+                        .bind(requested)
+                        .execute(tx.conn())
+                        .await
+                        .map_err(|e| Problem::internal(&e))?;
+                }
                 (StatusCode::CREATED, id, Verb::Created)
             }
             Resolved::Replace(existing) => {
@@ -699,7 +707,7 @@ async fn attach(
     }
     if let Some((_, requested)) = previous {
         sqlx::query(
-            "UPDATE m_files.nodes SET blob_hash = $2, size = 0, media_type = $5, \
+            "UPDATE m_files.nodes SET blob_hash = $2, size = 0, media_type = $5, pending_media_type = NULL, \
              content_version = content_version + 1, version = version + 1, \
              modified_at = coalesce($3, now()), modified_by = $4 \
              WHERE household_id = core.current_household() AND id = $1",
@@ -793,7 +801,7 @@ async fn pending(
         "SELECT id FROM m_files.nodes \
          WHERE household_id = core.current_household() AND parent_id = $1 AND name_key = $2 \
            AND trashed_at IS NULL AND origin = 'managed' AND blob_hash = $3 \
-           AND size = 0 AND media_type IS NULL",
+           AND content_version = 1 AND size = 0 AND media_type IS NULL",
     )
     .bind(parent)
     .bind(key)
@@ -841,7 +849,7 @@ async fn store_meta(
     // between moved the content version (a same-hash replace may only change the media
     // type) and must keep its own metadata.
     sqlx::query(
-        "UPDATE m_files.nodes SET size = $2, media_type = $3, version = version + 1 \
+        "UPDATE m_files.nodes SET size = $2, media_type = $3, pending_media_type = NULL, version = version + 1 \
          WHERE household_id = core.current_household() AND id = $1 \
            AND blob_hash = $4 AND content_version = $5",
     )
