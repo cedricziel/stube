@@ -281,15 +281,20 @@ async fn extract(
         file_time: read.meta.modified_at.to_offset(UtcOffset::UTC),
     });
     let raster_dimensions = if row.kind == "photo" {
-        raster_dimensions(&original).map(|(width, height)| {
-            if resolved
-                .orientation
-                .is_some_and(|orientation| (5..=8).contains(&orientation))
-            {
-                (height, width)
-            } else {
-                (width, height)
-            }
+        // A HEIF container says the size it displays (its own rotation included, which
+        // libvips applies while decoding); any other raster says its stored size, which an
+        // EXIF orientation of 5 to 8 turns.
+        crate::meta::heif::display_size(&original).or_else(|| {
+            raster_dimensions(&original).map(|(width, height)| {
+                if resolved
+                    .orientation
+                    .is_some_and(|orientation| (5..=8).contains(&orientation))
+                {
+                    (height, width)
+                } else {
+                    (width, height)
+                }
+            })
         })
     } else {
         None
@@ -2630,6 +2635,95 @@ pub(crate) mod tests {
         .unwrap();
         tx.commit().await.unwrap();
         assert_eq!(dimensions, (Some(13), Some(9)));
+    }
+
+    /// A HEIC written by another tool, 640 by 480 with no EXIF pixel size, run through the
+    /// extract job; the stored size, or `None` for both when the file gave none.
+    async fn extracted_size(bytes: Vec<u8>) -> (Option<i32>, Option<i32>) {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (asset, _) = insert_asset(
+            db,
+            home,
+            Some("heic-etag"),
+            "image/heic",
+            "IMG_0900.HEIC",
+            bytes.len(),
+        )
+        .await;
+
+        let outcome = run_job(
+            db,
+            home,
+            asset,
+            FixtureContent {
+                bytes,
+                etag: "heic-etag".to_owned(),
+                media_type: "image/heic".to_owned(),
+                offline: false,
+                sidecars: vec![],
+            },
+            Arc::new(JobsRecorder::default()),
+        )
+        .await;
+
+        assert!(matches!(outcome, JobOutcome::Done));
+        let mut tx = ModuleTxSource::new(db.clone(), "photos")
+            .unwrap()
+            .begin(&TxScope::for_job(home, "photos.test"))
+            .await
+            .unwrap();
+        let size = sqlx::query_as(
+            "SELECT width, height FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        size
+    }
+
+    const HEIC_WITHOUT_SIZE: &[u8] = include_bytes!("../testdata/no-exif-size.heic");
+
+    #[tokio::test]
+    async fn heic_without_an_exif_size_gets_its_size_from_the_container() {
+        assert_eq!(
+            extracted_size(HEIC_WITHOUT_SIZE.to_vec()).await,
+            (Some(640), Some(480))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_rotated_heic_is_stored_as_it_is_displayed() {
+        let mut bytes = HEIC_WITHOUT_SIZE.to_vec();
+        let at = bytes
+            .windows(4)
+            .position(|window| window == b"irot")
+            .unwrap()
+            + 4;
+        bytes[at] = 1;
+
+        assert_eq!(extracted_size(bytes).await, (Some(480), Some(640)));
+    }
+
+    #[tokio::test]
+    async fn a_heic_with_broken_boxes_has_no_size_and_extraction_still_ends() {
+        let mut cut = HEIC_WITHOUT_SIZE.to_vec();
+        cut.truncate(0x140);
+        let mut damaged = HEIC_WITHOUT_SIZE.to_vec();
+        let at = damaged
+            .windows(4)
+            .position(|window| window == b"iprp")
+            .unwrap()
+            - 4;
+        damaged[at..at + 4].copy_from_slice(&[0xff; 4]);
+
+        for bytes in [cut, damaged] {
+            assert_eq!(extracted_size(bytes).await, (None, None));
+        }
     }
 
     #[test]
