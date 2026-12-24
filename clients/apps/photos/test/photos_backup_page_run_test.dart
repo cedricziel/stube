@@ -680,6 +680,77 @@ void main() {
     });
   });
 
+  group('what to back up changes during a run', () {
+    pageTest('says so, and not that Photos was left', (tester) async {
+      final backup = w.makeBackup();
+      await tester.runAsync(() => w.register(backup));
+      await show(tester, backup);
+      await untilShown(tester, _backUpNow, 'the status');
+      final read = w.source.hold = Completer<void>();
+      w.source.reached = Completer<void>();
+      await tester.tap(_backUpNow);
+      await until(tester, () => w.source.reached!.isCompleted, 'the run');
+      await tester.runAsync(
+        () => writeAlbumChoice(
+          w.directories.durableFor(backupWorldOrigin, backupWorldAccount),
+          w.scope,
+          {'other'},
+        ),
+      );
+      read.complete();
+      await until(tester, () => !backup.busy, 'the run to end');
+
+      final changed = find.textContaining('what to back up changed');
+      await untilShown(tester, changed, 'the words');
+      expect(find.textContaining('left Photos'), findsNothing);
+
+      w.source.hold = null;
+      await tester.tap(_backUpNow);
+      await untilShown(tester, _backUpNow, 'the next run');
+      await until(tester, () => !backup.busy, 'that run to end');
+      expect(changed, findsNothing);
+    });
+  });
+
+  group('a rule changed in the settings during a run', () {
+    pageTest('that cannot start again does not say Photos was left', (
+      tester,
+    ) async {
+      final backup = w.makeBackup();
+      await tester.runAsync(() => w.register(backup));
+      await show(tester, backup);
+      await untilShown(tester, _backUpNow, 'the status');
+      final read = w.source.hold = Completer<void>();
+      w.source.reached = Completer<void>();
+      await tester.tap(_backUpNow);
+      await until(tester, () => w.source.reached!.isCompleted, 'the run');
+
+      await tester.tap(find.byKey(const ValueKey('photos-backup-settings')));
+      await untilShown(
+        tester,
+        find.text('Only while charging'),
+        'the settings',
+      );
+      await tester.tap(find.text('Only while charging'));
+      await tester.pump();
+      // Nothing can start once the run has ended.
+      w.household = 'stube:core:household:01a26f42-0000-7000-8000-000000000000';
+      await tester.tap(
+        find.byKey(const ValueKey('photos-backup-settings-save')),
+      );
+      read.complete();
+      await until(tester, () => !backup.busy, 'the run to end');
+      await tester.pageBack();
+
+      await untilShown(
+        tester,
+        find.textContaining('what to back up changed'),
+        'the words',
+      );
+      expect(find.textContaining('left Photos'), findsNothing);
+    });
+  });
+
   group('the screen stays on', () {
     pageTest('only while a run goes, on Android, and says so', (tester) async {
       final screen = _Screen();

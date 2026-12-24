@@ -198,7 +198,15 @@ base class PhotosBackup {
       sleep: sleep,
     );
     _keeper.onLost = _lost;
-    _runs = launcher.states.listen((_) => _keep());
+    var last = launcher.state.phase;
+    _runs = launcher.states.listen((state) {
+      // Only a new run: one that is stopping still reports its progress.
+      if (state.phase == FirstRunPhase.running && last != state.phase) {
+        _endedByChoice = false;
+      }
+      last = state.phase;
+      _keep();
+    });
     _startWait.addListener(_keep);
   }
 
@@ -309,14 +317,21 @@ base class PhotosBackup {
   PhotosBackupOnboardingPorts? _ports;
   RunObserver? _attached;
 
+  /// Whether the last run was ended because the backup settings changed, not because the app
+  /// was left.
+  bool get endedByChoice => _endedByChoice;
+  var _endedByChoice = false;
+
   /// The choice to keep backing up automatically and what the system does about it, or null while
   /// the choice is not offered (it is off by default: nothing in the app turns it on until the
   /// iPhone's whole run has been tried). Saving it, or a changed policy, counts at once.
   ///
   /// The control keeps every chunk the system holds that the ledger might still want: it does not
   /// open the ledger, and the next scheduled run drops what is no longer wanted.
-  AutomaticBackupControl? get automatic {
-    if (!_offered) return null;
+  AutomaticBackupControl? get automatic => _offered ? _control : null;
+
+  // The one control of this account, for the switch and for the backup settings.
+  AutomaticBackupControl get _control {
     return _automatic ??= AutomaticBackupControl(
       switchFile: AutomaticBackupSwitch(_durable, scope),
       uploads: _nativeUploads,
@@ -427,17 +442,8 @@ base class PhotosBackup {
       session.record.server,
       session.record.accountId,
     );
-    final switchFile = AutomaticBackupSwitch(durable, scope);
-    final control = AutomaticBackupControl(
-      switchFile: switchFile,
-      uploads: _nativeUploads,
-      accountKey: nativeAccountKey(scope),
-      policy: () async =>
-          (await savedBackupPolicy(durable, scope)) ?? const BackupPolicy(),
-      wanted: (itemKey) =>
-          ForegroundBackup.stillUploading(ledger, deviceId, itemKey),
-      tasks: _tasks,
-    );
+    Future<bool> wanted(String itemKey) =>
+        ForegroundBackup.stillUploading(ledger, deviceId, itemKey);
     void requireCurrent() {
       if (_closed || !_isCurrent()) throw const OnboardingSessionChanged();
     }
@@ -450,6 +456,7 @@ base class PhotosBackup {
     Future<bool> endRun() async {
       final running = busy;
       if (running) {
+        _endedByChoice = true;
         stop();
         await launcher.settled;
       }
@@ -504,7 +511,7 @@ base class PhotosBackup {
           onlyWhileCharging: choices.onlyWhileCharging,
         );
         // The schedule and what the system holds follow the new choice now.
-        final applied = await control.apply();
+        final applied = await _control.apply(wanted: wanted);
         // The run that was going goes on, under the new choice.
         if (running) await _resume();
         return tidied && applied.inEffect;
@@ -513,7 +520,8 @@ base class PhotosBackup {
         requireCurrent();
         await writeBackupOff(durable, scope, off: true);
         await endRun();
-        return (await control.setAutomatic(on: false)).inEffect;
+        final applied = await _control.setAutomatic(on: false, wanted: wanted);
+        return applied.inEffect;
       },
       turnOn: () async {
         requireCurrent();

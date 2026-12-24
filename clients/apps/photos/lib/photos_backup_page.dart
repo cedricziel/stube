@@ -94,13 +94,24 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
   Route<void>? _setupRoute;
   NavigatorState? _setupNavigator;
 
+  // Says why a run ended early, where the person did not press for it on this page.
+  void _noteEnd(FirstRunState? state) {
+    // The backup settings end a run with the same stop as leaving the app.
+    final forChoice = widget.backup?.endedByChoice ?? false;
+    if (_endedByNewChoice(state) || (forChoice && _endedByLeaving(state))) {
+      _notice ??= _choiceNotice;
+    } else if (_endedByLeaving(state)) {
+      _notice ??= _leftNotice;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     _runStates = widget.backup?.launcher.states.listen(_runChanged);
     widget.backup?.startWait.addListener(_startWaitChanged);
     widget.backup?.endsWhenLeft.addListener(_leavingChanged);
-    if (_endedByLeaving(widget.backup?.launcher.state)) _notice = _leftNotice;
+    _noteEnd(widget.backup?.launcher.state);
     WidgetsBinding.instance.addObserver(this);
     unawaited(_look());
   }
@@ -126,10 +137,11 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
         );
       }
       // A run that goes again answers the notice about the one that ended.
-      if (state.phase == FirstRunPhase.running && _notice == _leftNotice) {
+      if (state.phase == FirstRunPhase.running &&
+          (_notice == _choiceNotice || _notice == _leftNotice)) {
         _notice = null;
       }
-      if (_endedByLeaving(state)) _notice ??= _leftNotice;
+      _noteEnd(state);
       if (state.phase == FirstRunPhase.failed &&
           !_isUnreachable(state.error) &&
           _notice == null) {
@@ -614,6 +626,16 @@ bool _endedByLeaving(FirstRunState? state) => switch (state?.result) {
 
 const _leftNotice = _Notice(
   'The backup stopped when you left Photos. Press “Back up now” to carry on.',
+);
+
+bool _endedByNewChoice(FirstRunState? state) => switch (state?.result) {
+  RunEnded(stopReason: 'choice-changed') => true,
+  _ => false,
+};
+
+const _choiceNotice = _Notice(
+  'The backup stopped because what to back up changed. Press “Back up now” '
+  'to carry on.',
 );
 
 bool _isUnreachable(Object? error) =>
