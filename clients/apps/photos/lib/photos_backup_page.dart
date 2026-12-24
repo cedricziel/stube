@@ -11,6 +11,7 @@ import 'backup/backup_registration.dart';
 import 'backup/backup_run_start.dart';
 import 'backup/backup_start.dart';
 import 'backup/first_run_launcher.dart';
+import 'backup/foreground_run.dart';
 import 'backup/pending_continue.dart';
 import 'backup/screen_awake.dart';
 import 'photos_backup_composition.dart';
@@ -107,6 +108,12 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
   void _runChanged(FirstRunState state) {
     if (!mounted) return;
     setState(() {
+      if (state.result is RunNotStarted && _notice == null) {
+        _notice = const _Notice(
+          'Another backup is already running on this phone. '
+          'Press “Back up now” once it has finished.',
+        );
+      }
       if (state.phase == FirstRunPhase.failed && _notice == null) {
         _notice = const _Notice(
           'Backup stopped because of an error. Press “Back up now” to try again.',

@@ -146,6 +146,8 @@ final class _Linker implements BackupLinker {
   }
 }
 
+const _noAnswer = LinkLater(unreachable: true);
+
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
   late Directory dir;
@@ -855,6 +857,119 @@ void main() {
 
       expect(library.opened, ['p3/photo']);
       expect(ended.stopReason, 'waiting-for-wifi');
+    });
+
+    group('a run the person started sits out a server it cannot reach', () {
+      const patience = Duration(minutes: 10);
+
+      /// Nothing answers from now until [after] has passed, or ever with null.
+      void silent({Duration? after}) {
+        final back = after == null ? null : clock.add(after);
+        bool gone() => back == null || clock.isBefore(back);
+        server.loseResponse = (_) => gone();
+        linker.hold = (request) async {
+          if (gone()) linker.replies[request.name] = _noAnswer;
+          if (!gone()) linker.replies.remove(request.name);
+        };
+      }
+
+      test('as_a_whole_and_counts_nothing_against_a_photo', () async {
+        library.assetList = [for (var n = 8; n > 0; n--) photo(n)];
+        linker.onLink = (n) {
+          if (n == 2) silent(after: const Duration(seconds: 40));
+        };
+        final seen = <String?>[];
+
+        final ended = await runOnce(
+          with_: runner(
+            networkWait: patience,
+            maxWaits: 1,
+            observer: (p) => seen.add(p.holding),
+          ),
+        );
+
+        expect((ended.uploaded, ended.failed, ended.stopReason), (8, 0, null));
+        expect(seen, contains('server-unreachable'));
+        expect(seen.last, isNull);
+      });
+
+      test('also_behind_a_proxy_that_answers_502_and_goes_on', () async {
+        library.assetList = [for (var n = 8; n > 0; n--) photo(n)];
+        linker.onLink = (n) {
+          if (n != 2) return;
+          final back = clock.add(const Duration(seconds: 40));
+          server.intercept = (_) => clock.isBefore(back)
+              ? http.StreamedResponse(
+                  Stream.value(utf8.encode('<html></html>')),
+                  502,
+                  headers: {'content-type': 'text/html'},
+                )
+              : null;
+        };
+        final seen = <String?>[];
+
+        final ended = await runOnce(
+          with_: runner(
+            networkWait: patience,
+            maxWaits: 1,
+            observer: (p) => seen.add(p.holding),
+          ),
+        );
+
+        expect((ended.uploaded, ended.failed, ended.stopReason), (8, 0, null));
+        expect(seen, contains('server-unreachable'));
+      });
+
+      test('and_ends_saying_so_when_it_stays_gone', () async {
+        library.assetList = [photo(3), photo(2), photo(1)];
+        silent();
+
+        final ended = await runOnce(with_: runner(networkWait: patience));
+
+        expect(
+          (ended.uploaded, ended.failed, ended.stopReason),
+          (0, 0, 'server-unreachable'),
+        );
+        expect(
+          sleeps.fold(Duration.zero, (sum, d) => sum + d),
+          greaterThanOrEqualTo(patience),
+        );
+        for (final row in await ledger.uploadQueue('dev-1')) {
+          expect(row.retryNotBefore, isNull, reason: 'the next press sends it');
+        }
+      });
+
+      test('but_one_photo_that_fails_alone_is_counted_as_its_own', () async {
+        library.assetList = [photo(3), photo(2), photo(1)];
+        linker.replies['IMG_2.jpg'] = _noAnswer;
+        final seen = <String?>[];
+
+        final ended = await runOnce(
+          with_: runner(
+            networkWait: patience,
+            observer: (p) => seen.add(p.holding),
+          ),
+        );
+
+        expect((ended.uploaded, ended.stopReason), (2, null));
+        expect(seen, isNot(contains('server-unreachable')));
+      });
+
+      test('also_when_it_is_gone_as_the_run_starts', () async {
+        library.assetList = [photo(1)];
+        var asked = 0;
+
+        final ended = await runOnce(
+          with_: runner(
+            networkWait: patience,
+            verifyWith: () async => ++asked < 3
+                ? const DeviceFolderLater(unreachable: true)
+                : const DeviceFolderDone(),
+          ),
+        );
+
+        expect((ended.uploaded, ended.stopReason), (1, null));
+      });
     });
 
     group('a run the person started sits out a lost network', () {
