@@ -343,12 +343,16 @@
     if (behind && route.kind === "list" && !controller.signal.aborted) void refreshCounts();
   }
 
-  /** The fresh entry's count goes in place; its words too, when the read is newer than the entry. */
+  /**
+   * The fresh entry's count goes in place, and whether it is shared: both come from list reads alone,
+   * and `refreshCounts` lets no read through that was sent before the last change to them settled.
+   * Its words go in place too, when the read is newer than the entry.
+   */
   function countRead(fresh: AlbumSummary, sentAt: number): void {
     const entry = seen[fresh.id];
     const newer = entry !== undefined && sentAt > entry.readAt;
     items = items.map((held) =>
-      held.id !== fresh.id ? held : newer ? fresh : { ...held, count: fresh.count },
+      held.id !== fresh.id ? held : newer ? fresh : { ...held, count: fresh.count, shared: fresh.shared },
     );
     if (newer) seen[fresh.id] = { revision: null, readAt: stamp() };
   }

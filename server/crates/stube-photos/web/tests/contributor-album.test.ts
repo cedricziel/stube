@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
 import { albumPath } from "../src/albums.ts";
+import { held, settle } from "./album-remove-helpers.ts";
 import { album, asset, detailOf, json, open, pageOf, photo, problem } from "./albums-helpers.ts";
 import { polyfillDialog } from "./dialog-polyfill.ts";
 
@@ -22,7 +23,7 @@ interface World {
   readonly detail?: Record<string, unknown>;
   readonly shared?: readonly unknown[];
   readonly people?: readonly unknown[];
-  readonly add?: (count: number) => Response;
+  readonly add?: (count: number) => Response | Promise<Response>;
 }
 
 /** Sam's album as the caller, who may add to it, sees it; and two months of the caller's library. */
@@ -33,8 +34,16 @@ function server(path: string, world: World = {}) {
       pageOf(
         url.searchParams.get("filter") === "shared" ? [...(world.shared ?? [SHARED])] : [album(1)],
       ),
-    detail: () =>
-      json(detailOf(2, { title: "Lake", role: "contributor", owner: SAM, audience: SOME, ...world.detail })),
+    detail: (url) =>
+      json(
+        detailOf(url.pathname.endsWith("3") ? 3 : 2, {
+          title: "Lake",
+          role: "contributor",
+          owner: SAM,
+          audience: SOME,
+          ...world.detail,
+        }),
+      ),
     timeline: (url) => {
       if (url.pathname.endsWith("/buckets"))
         return json({
@@ -197,6 +206,37 @@ describe("Adding to an album someone shares", () => {
       expect(page.adds).toHaveLength(2);
     });
     expect(page.adds[1]).toEqual(page.adds[0]);
+  });
+
+  it("photos_added_after_another_album_was_opened_say_nothing_of_that_one", async () => {
+    const answer = held();
+    let sent = 0;
+    const page = server(albumPath(SHARED.id), {
+      add: () => {
+        sent += 1;
+        return answer.promise;
+      },
+    });
+    const dialog = await startAdding();
+    await within(dialog).findByText(NOTE);
+    await fireEvent.click(at(await within(dialog).findAllByRole("option"), 0));
+    await fireEvent.click(addButton(dialog));
+    await waitFor(() => {
+      expect(sent).toBe(1);
+    });
+    page.ctx.navigate(albumPath(album(3).id));
+    await waitFor(() => {
+      expect(page.detailRequests().at(-1)).toContain("000000000003");
+    });
+    await screen.findByRole("button", { name: "Add photos" });
+    await settle();
+    const reads = page.photoRequests().length;
+
+    answer.resolve(json({ added: [asset(11)], skipped: [] }));
+    await settle();
+
+    expect(page.photoRequests()).toHaveLength(reads);
+    expect(screen.queryByText("Added 1 photo.")).toBeNull();
   });
 
   it("the_keyboard_chooses_photos", async () => {
