@@ -66,3 +66,8 @@ without disclosing secrets, deleting files or needing household administration.
 
 - **WHEN** a revoked or expired request is used again
 - **THEN** redemption returns 404 urn:stube:problem:not-found and a previously issued bearer receives 401 urn:stube:problem:unauthenticated
+
+#### Scenario: Creator list parity
+
+- **WHEN** a caller with matching module access uses GET /api/v1/share-links?mine=true and core_list_my_links
+- **THEN** both return the same live links without secrets and the tool excludes modules outside its approved scopes

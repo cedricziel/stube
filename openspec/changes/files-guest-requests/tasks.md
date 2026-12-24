@@ -11,7 +11,7 @@
 
 ## 3. Manage requests
 
-- [ ] 3.1 Start with `creator_lists_only_own_links` and `owner_link_parity`. Support paged creator review and revocation via REST and MCP. Regenerate clients.
+- [ ] 3.1 Start with `creator_lists_only_own_links` and `owner_link_parity`. Support paged creator review via REST and MCP and retain authenticated REST revocation. Regenerate clients.
 
 ## 4. Submit from a browser
 

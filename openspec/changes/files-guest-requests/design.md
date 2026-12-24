@@ -8,7 +8,9 @@ grants read scope. Unfiltered link listing is reserved for managers.
 ## Goals / Non-Goals
 
 Collect files without granting normal write or read scope. Keep viewer browsing
-and member roles independent. No new identity, storage system or SDK contract.
+and member roles independent. No new identity or storage system. Add ScopeLevel::Submit to the non-exhaustive
+Rust route enum (contract 1.15, additive). This maps to an enum case in WIT.
+No ModuleCtx or web contract change.
 
 ## Decisions
 
@@ -26,7 +28,12 @@ and member roles independent. No new identity, storage system or SDK contract.
 4. Keep secrets in the fragment and page memory, clear the fragment, omit cookies
    and use no-referrer. Provide a focused guest form without loading a desktop.
    Treat token-bearing and binary routes as documented parity exemptions.
-   Owner list and revoke must share authorization across REST and MCP.
+   Share the creator list service across REST and MCP. Revocation keeps the
+   existing REST authorization until the host supports confirmed mutations.
+5. The public form accepts the existing 1 MiB request limit. Redemption returns
+   a relative submission URL only for submit credentials. A module offering
+   submit links handles POST /api/{module}/v1/submissions/{id}. The shell
+   rejects redirects and destinations outside this route family.
 
 ## Risks / Trade-offs
 

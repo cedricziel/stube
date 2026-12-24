@@ -31,6 +31,9 @@ Files owns submission and owner controls. Core owns the cross-cutting link
 authorization, redemption, listing and public shell entry. Reuse POST and DELETE
 on /api/v1/share-links and its id route, POST /api/v1/share-links/redeem,
 and extend GET /api/v1/share-links with an own-links filter. Add POST
-/api/files/v1/folders/{id}/submissions. Use RFC 3339 expiry, RFC 9457 errors
-and HTTP bearer authentication. Reuse core_revoke_share_link where available.
-Exclude token creation, anonymous redemption and binary streaming from MCP.
+/api/files/v1/submissions/{id}. Use RFC 3339 expiry, RFC 9457 errors
+and HTTP bearer authentication. Add core_list_my_links.
+ParityExemption applies to bearer creation, anonymous redemption and binary
+submission. Keep revocation on the existing authenticated DELETE until the MCP
+host can enforce destructive confirmation and idempotency (mcp-host group 9).
+No bearer or link URL enters MCP.
