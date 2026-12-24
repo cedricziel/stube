@@ -11,9 +11,9 @@ import 'photo_capture_time.dart';
 import 'photos_video_page.dart';
 import 'zoomable_still.dart';
 
-/// A session-scoped view of one owner's album contents.
+/// A session-scoped view of one album's contents. Only its owner gets the actions that change it.
 class OwnerAlbumContentsView extends StatefulWidget {
-  /// Creates the contents view for a deliberately selected owner album.
+  /// Creates the contents view for a deliberately selected album.
   const OwnerAlbumContentsView({
     required this.album,
     required this.session,
@@ -26,11 +26,12 @@ class OwnerAlbumContentsView extends StatefulWidget {
     this.onEdit,
     this.focusBackOnOpen = false,
     this.onMembershipChanged,
+    this.ownerName,
     this.now,
     super.key,
   });
 
-  /// The album selected from this session's owner list.
+  /// The album selected from this session's lists.
   final PhotosAlbumSummary album;
 
   /// The account and server whose data is displayed.
@@ -62,6 +63,9 @@ class OwnerAlbumContentsView extends StatefulWidget {
 
   /// Requests fresh counts and permissions when the member returns.
   final VoidCallback? onMembershipChanged;
+
+  /// The name of the person who shared the album, when it is known.
+  final String? ownerName;
 
   /// Clock used by retry countdowns; apps use wall time.
   final DateTime Function()? now;
@@ -342,6 +346,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       if (accessLost) {
         if (_previewAsset != null) _invalidatePreview(problem: problem);
         _clearContents();
+        // A share that ended also leaves the list this album was opened from.
+        if (!_owned) widget.onMembershipChanged?.call();
       }
       final retryAfter = problem.retryAfter;
       if (retryAfter != null && retryAfter > Duration.zero) {
@@ -1213,8 +1219,10 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     );
   }
 
+  bool get _owned => widget.album.role == 'owner';
+
   bool get _canEdit =>
-      widget.album.role == 'owner' &&
+      _owned &&
       _hasLoadedContents &&
       !_accessLost &&
       !_loading &&
@@ -1292,7 +1300,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
                       : () => unawaited(_loadPage()),
                   icon: const Icon(Icons.refresh),
                 ),
-                if (_assets.isNotEmpty || _favouritesOnly)
+                if (_owned && (_assets.isNotEmpty || _favouritesOnly))
                   IconButton(
                     tooltip: _favouritesOnly
                         ? 'Show all items'
@@ -1311,6 +1319,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           widget.album.title,
           style: Theme.of(context).textTheme.titleMedium,
         ),
+        if (widget.ownerName case final name? when !_owned)
+          Text('Shared by $name'),
         if (_hasLoadedContents && description.isNotEmpty) ...[
           Align(
             alignment: AlignmentDirectional.centerStart,
@@ -1361,9 +1371,11 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
                   description:
                       'Choose Show all items to see the rest of the album.',
                 )
-              : const StubeEmptyState(
+              : StubeEmptyState(
                   title: 'No photos in this album',
-                  description: 'Photos added to this album will appear here.',
+                  description: _owned
+                      ? 'Photos added to this album will appear here.'
+                      : 'Photos its owner shares will appear here.',
                 ),
         if (visibleAssets.isNotEmpty) ...[
           SizedBox(
