@@ -40,7 +40,7 @@ You can let people in your household look at an album you own, and add to it.
 
 People you share with can look at the photos and videos and save them. They cannot rename or delete the album, and they cannot share it with others.
 
-If your server lets others add, each person has a choice: **Can view** (the default) or **Can view and add**. Choose it before you choose **Share**, or change it later on the person's row. If **Everyone in the household** can add, a person with **Can view** can add too, and their row says so.
+If your server lets others add, each person has a choice: **Can view** (the default) or **Can view and add**. Choose it before you choose **Share**, or change it later on the person's row. If **Everyone in the household** can add, a person with **Can view** can add too, and their row says so. If the share was removed or changed somewhere else while you had the page open, the app says so and changes nothing.
 
 They see only photos that you can edit and have not hidden. The page says how many photos of the album are not shown to others.
 
