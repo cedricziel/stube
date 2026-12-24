@@ -28,9 +28,25 @@ An open album has one bar: a back arrow to **Albums**, the album’s name with i
 
 ![Synthetic open album with its name, item count and actions in one bar](images/photos-getting-started/album-contents.png)
 
-### Albums shared with you
+### Share an album
 
-**Current main, unreleased:** nobody can share an album from the apps or the web yet, so this list stays empty until that part is ready.
+**Current main, unreleased:** sharing albums is not part of Photos 0.1.0, Build 3, and your Stube server must be a version that can share albums. An older server refuses, and the app shows its message.
+
+You can let people in your household look at an album you own.
+
+1. Open the album and choose **Share** (the person with a plus).
+2. Under **Share with**, choose **Share** beside a person, or beside **Everyone in the household**. Everyone also includes people who join later. Guests cannot see shared albums.
+3. Go back with the arrow. In **My albums**, the album now says **Shared**.
+
+People you share with can look at the photos and videos and save them. They cannot add, change or remove any, and they cannot share the album with others.
+
+They see only photos that you can edit and have not hidden. The page says how many photos of the album are not shown to others.
+
+To stop sharing, open the same page and choose **Remove** beside the person or beside **Everyone in the household**. They lose the album. Copies they saved before stay with them.
+
+![Synthetic share page of an album, with the people who can see it and the people to share with](images/photos-getting-started/album-share.png)
+
+### Albums shared with you
 
 Choose **Shared with me** above the list to see the albums other people in your household share with you, with the name of the person who shared each one. You can look at the photos and videos. You cannot change the album. **My albums** goes back to your own. If you have no albums of your own and someone shares one with you, the app starts on **Shared with me**.
 
@@ -43,8 +59,6 @@ To stop seeing an album, open it, choose **More actions** (⋮), then **Leave al
 ![Synthetic open album shared by another person, with their name below the title](images/photos-getting-started/shared-album.png)
 
 ### Albums left behind
-
-**Current main, unreleased:** albums can only be left behind once sharing is available.
 
 When someone leaves the household, the albums they shared stay with the people who see them. If you are an owner of the household and there are such albums, **My albums** ends with **Albums left behind**. The page lists each album, who left and how many people see it. If the name is not known, it says **Someone who left**. It does not show the photos, because the album was not yours.
 

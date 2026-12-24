@@ -245,7 +245,6 @@ void main() {
         theme: StubeTheme.light(),
         home: Scaffold(
           body: OwnerAlbumsSection(
-            canShare: true,
             fillsPage: true,
             session: session,
             httpClient: client,

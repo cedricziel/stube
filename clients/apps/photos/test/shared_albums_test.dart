@@ -322,6 +322,7 @@ void main() {
     expect(find.text('Shared by Alex · 1 item'), findsOneWidget);
     expect(find.byType(StubeMediaTile), findsOneWidget);
     expect(find.byTooltip('Edit album Hillside'), findsNothing);
+    expect(find.byTooltip('Share album Hillside'), findsNothing);
     expect(find.byTooltip('Show favourites only'), findsNothing);
 
     await tap(tester, find.byType(StubeMediaTile));
