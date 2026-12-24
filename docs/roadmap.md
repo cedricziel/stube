@@ -62,7 +62,7 @@ Families coordinate across separate apps with different sharing rules. Two peopl
 
 Bills, receipts and memories are scattered across devices. A member finds a scanned invoice by its contents and can take action without exposing private records.
 
-- **P1 · Scan and find a bill by its contents while keeping the original** [#1614](https://github.com/cedricziel/stube/issues/1614). Scan, recognize text locally, correct the suggested supplier and find the bill by a printed phrase. Export the original and exclude private results from other accounts.
+- **P1 · Scan and find a bill by its contents while keeping the original** [#1614](https://github.com/cedricziel/stube/issues/1614). Scan, recognize text locally, correct the suggested supplier and find the bill by a printed phrase. Export the original and exclude private results from other accounts. [OpenSpec](../openspec/changes/private-bill-scan/proposal.md)
 - **P1 · Search across family files, photos and plans in one place** [#1615](https://github.com/cedricziel/stube/issues/1615). Search for one trip, open a matching photo and document, and verify revoked results disappear from previews and counts. Add events and notes as available. [OpenSpec](../openspec/changes/search-and-activity/proposal.md)
 - **P2 · Ask an assistant about warranties and approve reminders** [#1616](https://github.com/cedricziel/stube/issues/1616). Find the source document, confirm a proposed reminder before saving and verify declining leaves no change. Keep manual use available with AI off.
 
