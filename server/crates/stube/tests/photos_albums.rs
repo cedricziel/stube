@@ -861,6 +861,7 @@ async fn rejoined_member_gets_home_and_albums_back() {
 #[tokio::test(flavor = "multi_thread")]
 async fn household_owner_ends_a_left_behind_album_over_rest() {
     let f = fixture().await;
+    let household_owner = member(&f, "owner").await;
     let leaver = member(&f, "member").await;
     let viewer = member(&f, "member").await;
     let made = f.rest(
@@ -901,14 +902,14 @@ async fn household_owner_ends_a_left_behind_album_over_rest() {
     tx.commit().await.unwrap();
 
     let list = "/api/photos/v1/albums/left-behind";
-    let listed = f.rest(&token(&f, f.account), "GET", list, None);
+    let listed = f.rest(&token(&f, household_owner), "GET", list, None);
     assert_eq!(listed.status, 200, "{}", listed.text);
     assert_eq!(listed.body["items"][0]["title"], "Summer");
     assert_eq!(listed.body["items"][0]["people"], 1);
     assert_eq!(f.rest(&token(&f, viewer), "GET", list, None).status, 403);
 
     let path = format!("{list}/{}", album.uuid());
-    let owner = token(&f, f.account);
+    let owner = token(&f, household_owner);
     let deleted = f.rest_with_idempotency(&owner, "DELETE", &path, None, "end-summer");
     assert_eq!(deleted.status, 204, "{}", deleted.text);
     let again = f.rest_with_idempotency(&owner, "DELETE", &path, None, "end-summer");

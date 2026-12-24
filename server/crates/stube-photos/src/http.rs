@@ -3542,6 +3542,8 @@ pub(crate) mod tests {
                 "/assets/{id}",
                 "/albums",
                 "/albums",
+                "/albums/left-behind",
+                "/albums/left-behind/{id}",
                 "/albums/{id}",
                 "/albums/{id}",
                 "/albums/{id}",

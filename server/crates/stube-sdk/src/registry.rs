@@ -506,7 +506,7 @@ mod tests {
             check_contract(&WithContract("^1.12").manifest(), &MODULE_CONTRACT_VERSION).is_ok()
         );
         assert!(
-            check_contract(&WithContract("^1.13").manifest(), &MODULE_CONTRACT_VERSION).is_err()
+            check_contract(&WithContract("^1.14").manifest(), &MODULE_CONTRACT_VERSION).is_err()
         );
     }
 
