@@ -181,6 +181,11 @@ void main() {
             },
         ]);
       }
+      if (request.url.path == '/api/v1/household/former-members') {
+        return _json([
+          {'id': _sam, 'display_name': 'Sam'},
+        ]);
+      }
       if (request.url.path == '/api/v1/shares') {
         return _json([_shareWithSam]);
       }
@@ -204,7 +209,7 @@ void main() {
           screen == 'albums-empty'
               ? []
               : [
-                  _album(_family, 'Family'),
+                  {..._album(_family, 'Family'), 'shared': true},
                   _album('22222222-2222-7222-8222-222222222222', 'Garden'),
                 ],
         );
