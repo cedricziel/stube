@@ -258,18 +258,24 @@ class PhotosLibraryScreen extends StatefulWidget {
   State<PhotosLibraryScreen> createState() => _PhotosLibraryScreenState();
 }
 
-/// What selection holds: photos of one accepted month.
+/// What selection holds: photos, each with the accepted month it was taken from.
 class _Selection {
-  _Selection(this.accepted);
+  /// As many as one request to add photos to an album takes.
+  static const limit = 500;
 
-  final PhotosLibraryAcceptedMonth accepted;
-  final photos = <String, PhotosTimelineBucketItem>{};
+  static const limitReached = 'You can select up to $limit photos at once.';
+
+  final photos =
+      <
+        String,
+        ({PhotosTimelineBucketItem item, PhotosLibraryAcceptedMonth month})
+      >{};
 
   /// Whether the album picker is open.
   var choosing = false;
 
-  /// Whether a photo of another month was just tapped.
-  var otherMonth = false;
+  /// Whether one photo more than [limit] was just tapped.
+  var overLimit = false;
 }
 
 /// One month as the list last showed it, with everything its row depends on.
@@ -1335,45 +1341,62 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     final selection = _selection;
     final still = _still;
     _loader.keptMonths = {
-      if (selection != null) selection.accepted.key,
+      if (selection != null)
+        for (final photo in selection.photos.values) photo.month.key,
       if (still != null && !still.closed && !still.retired) still.accepted.key,
     };
   }
 
-  /// Ends a selection whose month was replaced, and drops photos that left it.
+  /// Ends a selection when a month it holds photos of was replaced, and drops
+  /// photos that left their month.
   void _dropStaleSelection() {
     final selection = _selection;
     if (selection == null) return;
-    if (!_loader.isAcceptedMonth(selection.accepted)) {
+    final photos = selection.photos;
+    if (photos.values.any((p) => !_loader.isAcceptedMonth(p.month))) {
       _selection = null;
       _keepMonths();
       return;
     }
-    final count = selection.photos.length;
-    selection.photos.removeWhere(
-      (_, item) => !_loader.containsAcceptedItem(selection.accepted, item),
+    final count = photos.length;
+    photos.removeWhere(
+      (_, p) => !_loader.containsAcceptedItem(p.month, p.item),
     );
-    if (selection.photos.length != count) selection.choosing = false;
+    if (photos.length == count) return;
+    selection.choosing = false;
+    selection.overLimit = false;
+    _keepMonths();
   }
 
   void _startSelection(String month) {
-    final accepted = _loader.captureAcceptedMonth(month);
-    if (accepted == null) return;
-    setState(() => _selection = _Selection(accepted));
-    _keepMonths();
+    if (_loader.captureAcceptedMonth(month) == null) return;
+    setState(() => _selection = _Selection());
   }
 
   void _toggleSelected(PhotosTimelineBucketItem item) {
     final selection = _selection;
     if (selection == null) return;
+    final photos = selection.photos;
+    var refused = false;
     setState(() {
-      selection.otherMonth = !identical(_monthOf[item], selection.accepted);
-      if (selection.otherMonth) return;
-      final photos = selection.photos;
-      if (photos.remove(item.id) == null && photos.length < 500) {
-        photos[item.id] = item;
+      if (photos.remove(item.id) == null) {
+        final month = _monthOf[item];
+        if (month == null || !_loader.containsAcceptedItem(month, item)) return;
+        refused = photos.length >= _Selection.limit;
+        if (!refused) photos[item.id] = (item: item, month: month);
       }
+      selection.overLimit = refused;
     });
+    // Outside setState: a month let go notifies the loader's listeners.
+    _keepMonths();
+    if (!refused) return;
+    unawaited(
+      SemanticsService.sendAnnouncement(
+        View.of(context),
+        _Selection.limitReached,
+        Directionality.of(context),
+      ),
+    );
   }
 
   /// Back from the album picker, or out of selection.
@@ -1606,7 +1629,6 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
 
   Widget _selectionBar(_Selection selection) {
     final count = selection.photos.length;
-    final month = _monthLabel(context, selection.accepted);
     return Wrap(
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
@@ -1617,7 +1639,9 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         Semantics(
           liveRegion: true,
           child: Text(
-            count == 500 ? '500 selected (limit)' : '$count selected',
+            count == _Selection.limit
+                ? '$count selected (limit)'
+                : '$count selected',
           ),
         ),
         if (!selection.choosing)
@@ -1627,15 +1651,13 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
                 : () => setState(() => selection.choosing = true),
             child: const Text('Add to album'),
           ),
-        if (selection.otherMonth)
-          Semantics(
-            liveRegion: true,
-            child: Padding(
-              padding: EdgeInsets.symmetric(
-                horizontal: Theme.of(context).extension<StubeTokens>()!.space4,
-              ),
-              child: Text('Only photos from $month can be selected now.'),
+        // Announced on each attempt, which a live region would not do.
+        if (selection.overLimit)
+          Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: Theme.of(context).extension<StubeTokens>()!.space4,
             ),
+            child: const Text(_Selection.limitReached),
           ),
       ],
     );
@@ -1654,12 +1676,10 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         identical(session, widget.session) &&
         generation == _loadGeneration &&
         identical(owner, _loader) &&
-        photos.every(
-          (item) => owner.containsAcceptedItem(selection.accepted, item),
-        );
+        photos.every((p) => owner.containsAcceptedItem(p.month, p.item));
     return OwnerAlbumsSection(
       session: session,
-      addAssetIds: [for (final item in photos) item.id],
+      addAssetIds: [for (final p in photos) p.item.id],
       httpClient: factory(session: session, isCurrent: current).httpClient,
       isSessionActive: (_) => current(),
       onAuthenticationFailure: (_) async {

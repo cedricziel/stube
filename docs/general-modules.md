@@ -205,7 +205,7 @@ Open a photo in the library and choose **Add to album**. Tap **Add** beside an a
 
 To start an album with that photo, choose **New album**, enter a name and an optional description, then tap **Create and add**. If the connection drops, keep the name and description unchanged and tap **Retry** in the open editor. Once the app confirms it created the album, **Retry** only adds the photo. Tap **Done** to return to the album list.
 
-To add several photos from one month, tap **Select** above the grid, tap each photo, then choose **Add to album**. Tap **Add** beside an album you own or choose **New album**. **Back** lets you change the selection. You can select up to 500 stills at once. Photos already in the album count toward the total. If any are unavailable, the picker tells you how many.
+To add several photos, tap **Select** beside a month, tap each photo, in that month or any other, then choose **Add to album**. Tap **Add** beside an album you own or choose **New album**. **Back** lets you change the selection. You can select up to 500 stills at once; at 500 the count says it is the limit, and tapping one more says so too. Photos already in the album count toward the total. If any are unavailable, the picker tells you how many.
 
 To take a photo out of an album you own, open it from **Albums**, choose **Remove from album**, check the album name and tap **Remove**. A motion photo’s paired clip leaves the album too. Both stay in your library.
 

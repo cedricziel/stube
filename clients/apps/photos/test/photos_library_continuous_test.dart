@@ -146,38 +146,123 @@ void main() {
     expect(focused.focusNode!.hasPrimaryFocus, isTrue);
   });
 
-  testWidgets('selecting_in_another_month_is_explained', (tester) async {
+  testWidgets('selects_across_months', (tester) async {
     final rig = await open(
       tester,
       months: {'2026-07': 3, '2026-06': 3, '2026-05': 90, '2026-04': 90},
     );
     await tester.tap(find.text('Select').first);
     await rig.settle();
-
+    await tester.tap(find.byKey(rig.tile('2026-07', 0)));
+    await rig.settle();
     await tester.tap(find.byKey(rig.tile('2026-06', 0)));
     await rig.settle();
 
-    const explained = 'Only photos from July 2026 can be selected now.';
-    expect(find.text(explained), findsOneWidget);
-    expect(find.text('0 selected'), findsOneWidget);
+    expect(find.text('2 selected'), findsOneWidget);
+    expect(find.text('Select'), findsNothing);
+    await tester.tap(find.text('Add to album'));
+    await rig.settle();
     expect(
-      tester.getSemantics(find.text(explained)).flagsCollection.isLiveRegion,
-      isTrue,
+      tester
+          .widget<OwnerAlbumsSection>(find.byType(OwnerAlbumsSection))
+          .addAssetIds,
+      [rig._id('2026-07', 0), rig._id('2026-06', 0)],
     );
+  });
 
+  testWidgets('selected_months_stay_loaded', (tester) async {
+    final rig = await open(
+      tester,
+      months: {for (var m = 7; m > 0; m--) '2026-0$m': 30},
+    );
+    Future<void> jump(double to) async {
+      rig.position.jumpTo(to);
+      await rig.settle();
+    }
+
+    Future<void> toEnd() => jump(rig.position.maxScrollExtent);
+
+    await tester.tap(find.text('Select').first);
+    await rig.settle();
     await tester.tap(find.byKey(rig.tile('2026-07', 0)));
     await rig.settle();
-    expect(find.text(explained), findsNothing);
-    expect(find.text('1 selected'), findsOneWidget);
+    await toEnd();
+    await tester.tap(find.byKey(rig.tile('2026-01', 29)));
+    await rig.settle();
+    await jump(0);
+    await toEnd();
 
-    // Far from July, which stays loaded as long as it is selected from.
-    rig.position.jumpTo(rig.position.maxScrollExtent);
+    expect(rig.reads('2026-07'), 1);
+    expect(rig.reads('2026-01'), 1);
+    expect(rig.reads('2026-06'), 2, reason: 'none of its photos is selected');
+    expect(find.text('2 selected'), findsOneWidget);
+
+    // Without a selected photo the month is dropped like any other.
+    await tester.tap(find.byKey(rig.tile('2026-01', 29)));
     await rig.settle();
-    expect(find.text('1 selected'), findsOneWidget);
-    rig.position.jumpTo(0);
-    await rig.settle();
+    await jump(0);
+    await toEnd();
+    expect(rig.reads('2026-01'), 2);
     expect(rig.reads('2026-07'), 1);
     expect(find.text('1 selected'), findsOneWidget);
+  });
+
+  testWidgets('says_when_500_are_selected', (tester) async {
+    final rig = await open(tester, months: {'2026-07': 260, '2026-06': 260});
+    await tester.tap(find.text('Select').first);
+    await rig.settle();
+    final grid = tester.widget<PhotosLibraryTimelineGrid>(
+      find.byType(PhotosLibraryTimelineGrid),
+    );
+    final items = [for (final month in grid.months) ...month.items!];
+    for (final item in items.take(500)) {
+      grid.onOpen!(item);
+    }
+    await rig.settle();
+    const limit = 'You can select up to 500 photos at once.';
+    expect(find.text('500 selected (limit)'), findsOneWidget);
+    expect(find.text(limit), findsNothing);
+    tester.takeAnnouncements();
+
+    for (var attempt = 0; attempt < 2; attempt++) {
+      grid.onOpen!(items[500]);
+      await rig.settle();
+      expect(tester.takeAnnouncements().map((a) => a.message), [limit]);
+    }
+    expect(find.text(limit), findsOneWidget);
+    expect(find.text('500 selected (limit)'), findsOneWidget);
+
+    grid.onOpen!(items[0]);
+    await rig.settle();
+    expect(find.text('499 selected'), findsOneWidget);
+    expect(find.text(limit), findsNothing);
+  });
+
+  testWidgets('a_removal_prunes_and_a_refresh_ends_a_selection_of_months', (
+    tester,
+  ) async {
+    final rig = await open(tester, months: {'2026-07': 3, '2026-06': 3});
+    await tester.tap(find.text('Select').first);
+    await rig.settle();
+    for (final month in ['2026-07', '2026-06']) {
+      await tester.tap(find.byKey(rig.tile(month, 0)));
+      await rig.settle();
+    }
+
+    expect(find.text('2 selected'), findsOneWidget);
+
+    final loader = rig.loader;
+    final june = loader.captureAcceptedMonth('2026-06')!;
+    loader.removeAcceptedItem(june, loader.acceptedMonths[june]!.first);
+    await rig.settle();
+    expect(find.text('1 selected'), findsOneWidget);
+
+    await tester.tap(find.byKey(rig.tile('2026-06', 1)));
+    await rig.settle();
+    rig.refreshRequest++;
+    await rig.pump();
+    expect(find.textContaining('selected'), findsNothing);
+    expect(find.text('Select'), findsWidgets);
   });
 
   testWidgets('a_thumbnail_arriving_does_not_cut_the_rows_again', (
@@ -225,6 +310,11 @@ void main() {
 }
 
 class _Previews extends Fake implements OwnerAlbumContentsClient {
+  _Previews(this.httpClient);
+
+  @override
+  final http.Client httpClient;
+
   @override
   bool get endSessionOnAuthenticationFailure => false;
 
@@ -258,6 +348,7 @@ class _Rig {
   Completer<void>? held;
   late AccountSession session;
   SavedPhotosLibrary? _saved;
+  late PhotosLibraryMonthLoader loader;
 
   int get indexReads => requests.where((path) => path == _index).length;
 
@@ -345,8 +436,8 @@ class _Rig {
       refreshRequest: refreshRequest,
       isSessionActive: (_) => true,
       createPreviewClient: ({required session, required isCurrent}) =>
-          _Previews(),
-      createLoader: (_) => PhotosLibraryMonthLoader(
+          _Previews(_client),
+      createLoader: (_) => loader = PhotosLibraryMonthLoader(
         readBuckets: saved?.listTimelineBuckets ?? client.listTimelineBuckets,
         readMonth:
             saved?.getTimelineBucket ??
