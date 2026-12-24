@@ -263,3 +263,197 @@ describe("Adding to an album someone shares", () => {
     expect(screen.queryByRole("button", { name: "Add photos" })).toBeNull();
   });
 });
+
+const by = (n: number, adder: string) => photo(n, { added_by: adder });
+const GONE = "stube:core:account:0190aa00-0000-7000-8000-0000000000af";
+
+/** The album with photos of the caller (1), Sam (2) and someone who left (3); it removes as the server does. */
+function filled(detail: Record<string, unknown> = {}, shares: readonly unknown[] = [], pages = 1) {
+  let present = [by(1, ME), by(2, SAM), by(3, GONE)];
+  const removals: string[][] = [];
+  const page = open(albumPath(SHARED.id), {
+    detail: () => json(detailOf(2, { title: "Lake", role: "contributor", owner: SAM, audience: SOME, ...detail })),
+    assets: (url) => {
+      const at = Number(url.searchParams.get("cursor") ?? "0");
+      return at === 0
+        ? pageOf(present, pages > 1 ? "1" : null)
+        : pageOf([by(10 + at, ME)], at + 1 < pages ? String(at + 1) : null);
+    },
+    other: (url, init) => {
+      if (url.pathname === "/api/v1/household/members") return json({ items: PEOPLE, next_cursor: null });
+      if (url.pathname === "/api/v1/shares" && url.searchParams.has("subject"))
+        return json({ items: shares, next_cursor: null });
+      if (init?.method === "POST" && url.pathname.endsWith("/assets/remove")) {
+        const { assets } = JSON.parse(init.body as string) as { assets: string[] };
+        removals.push(assets);
+        present = present.filter((item) => !assets.includes(item.id));
+        return json({ removed: assets, skipped: [] });
+      }
+      return undefined;
+    },
+  });
+  return { ...page, removals };
+}
+
+const tiles = async (): Promise<HTMLElement[]> =>
+  within(await screen.findByRole("listbox", { name: "Photos in this album" })).getAllByRole("option");
+/** Opens the photo at `index` and answers with the viewer. */
+const view = async (index: number): Promise<HTMLElement> => {
+  await fireEvent.click(at(await tiles(), index));
+  return screen.findByRole("dialog");
+};
+const removeIn = (dialog: HTMLElement) => within(dialog).queryByRole("button", { name: "Remove from album" });
+
+describe("Who added a photo", () => {
+  it("names_who_added_a_photo", async () => {
+    filled();
+    const dialog = await view(0);
+
+    expect(await within(dialog).findByText("1 of 3 loaded · Added by you")).not.toBeNull();
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Next photo" }));
+    expect(await within(dialog).findByText("2 of 3 loaded · Added by Sam")).not.toBeNull();
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Next photo" }));
+    expect(await within(dialog).findByText("3 of 3 loaded · Added by someone who left")).not.toBeNull();
+  });
+
+  it("a_server_that_does_not_say_who_added_a_photo_shows_nothing_of_it", async () => {
+    open(albumPath(SHARED.id), {
+      detail: () => json(detailOf(2, { role: "viewer", owner: SAM })),
+      assets: () => pageOf([photo(1)]),
+    });
+
+    const dialog = await view(0);
+
+    expect(within(dialog).getByText("1 of 1 loaded")).not.toBeNull();
+    expect(removeIn(dialog)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Select" })).toBeNull();
+  });
+});
+
+describe("Taking photos out of a shared album", () => {
+  it("removes_only_own_photos", async () => {
+    const page = filled();
+    const dialog = await view(0);
+    expect(removeIn(dialog)).not.toBeNull();
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Next photo" }));
+    expect(removeIn(dialog)).toBeNull();
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Previous photo" }));
+
+    await fireEvent.click(await within(dialog).findByRole("button", { name: "Remove from album" }));
+
+    await waitFor(() => {
+      expect(page.removals).toEqual([[asset(1)]]);
+    });
+    await waitFor(async () => {
+      expect(await tiles()).toHaveLength(2);
+    });
+  });
+
+  it("a_photo_someone_else_added_too_stays_under_their_name", async () => {
+    let taken = false;
+    open(albumPath(SHARED.id), {
+      detail: () => json(detailOf(2, { title: "Lake", role: "contributor", owner: SAM, audience: SOME })),
+      assets: () => pageOf([by(1, taken ? ROBIN : ME), by(2, SAM)]),
+      other: (url, init) => {
+        if (url.pathname === "/api/v1/household/members") return json({ items: PEOPLE, next_cursor: null });
+        if (init?.method !== "POST" || !url.pathname.endsWith("/assets/remove")) return undefined;
+        taken = true;
+        return json({ removed: [asset(1)], skipped: [] });
+      },
+    });
+    await fireEvent.click(await within(await view(0)).findByRole("button", { name: "Remove from album" }));
+    await waitFor(() => {
+      expect(taken).toBe(true);
+    });
+
+    await waitFor(async () => {
+      expect(await tiles()).toHaveLength(2);
+    });
+    await fireEvent.click(await screen.findByRole("button", { name: "Close" }));
+    expect(await within(await view(0)).findByText("1 of 2 loaded · Added by Robin")).not.toBeNull();
+  });
+
+  it("only_own_photos_can_be_selected", async () => {
+    const page = filled();
+    await tiles();
+    await fireEvent.click(screen.getByRole("button", { name: "Select" }));
+
+    await fireEvent.click(at(await tiles(), 1));
+    expect(screen.queryByText("1 selected")).toBeNull();
+    expect(screen.getByText("You can only take out photos you added")).not.toBeNull();
+    // A range over everyone's photos takes the caller's.
+    await fireEvent.click(at(await tiles(), 0));
+    await fireEvent.click(at(await tiles(), 2), { shiftKey: true });
+    await fireEvent.click(screen.getByRole("button", { name: "Remove from album" }));
+
+    await waitFor(() => {
+      expect(page.removals).toEqual([[asset(1)]]);
+    });
+  });
+
+  it("someone_turned_back_into_a_viewer_can_still_take_theirs_out", async () => {
+    filled({ role: "viewer", audience: undefined });
+
+    expect(removeIn(await view(0))).not.toBeNull();
+  });
+
+  it("the_owner_takes_out_any_photo_and_is_told_whose_library_keeps_it", async () => {
+    const page = filled({ role: "owner", owner: ME });
+    const dialog = await view(1);
+    expect(await within(dialog).findByText("2 of 3 loaded · Added by Sam")).not.toBeNull();
+
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Remove from album" }));
+
+    await waitFor(() => {
+      expect(page.removals).toEqual([[asset(2)]]);
+    });
+    expect(
+      await within(dialog).findByText("Removed from this album. It's still in the library of the person who added it."),
+    ).not.toBeNull();
+  });
+
+  it("a_photo_of_someone_else_offers_no_favourite", async () => {
+    filled({ role: "owner", owner: ME });
+    const dialog = await view(0);
+    expect(within(dialog).getByRole("button", { name: "Favourite" })).not.toBeNull();
+
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Next photo" }));
+
+    await waitFor(() => {
+      expect(within(dialog).queryByRole("button", { name: "Favourite" })).toBeNull();
+    });
+  });
+});
+
+describe("Leaving an album one added to", () => {
+  const mine = { id: "stube:core:share:0190aa00-0000-7000-8000-0000000000b1", object: { id: SHARED.id }, subject: ME, role: "contributor" };
+  const everyone = { ...mine, id: "stube:core:share:0190aa00-0000-7000-8000-0000000000b2", subject: "stube:core:household:1" };
+  const ask = async (): Promise<HTMLElement> => {
+    await fireEvent.click(await screen.findByRole("button", { name: "Leave album" }));
+    return screen.findByRole("dialog", { name: "Leave album" });
+  };
+
+  it("leaving_says_what_others_lose", async () => {
+    filled({}, [mine], 3);
+
+    const dialog = await ask();
+
+    expect(
+      within(dialog).getByText(
+        "Leave “Lake”? You will no longer see it. Others will no longer see the 3 photos you added, until the album is shared with you again.",
+      ),
+    ).not.toBeNull();
+  });
+
+  it("photos_others_do_not_see_anyway_are_not_counted", async () => {
+    filled({ not_shown_to_others: 2 }, [mine], 3);
+
+    expect(within(await ask()).getByText(/no longer see the photo you added, until/)).not.toBeNull();
+  });
+
+  it("nothing_is_lost_while_the_household_share_still_covers_the_person", async () => {
+    filled({}, [mine, everyone]);
+
+    expect(within(await ask()).queryByText(/Others will/)).toBeNull();
+  });
+});

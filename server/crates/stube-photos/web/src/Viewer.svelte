@@ -41,6 +41,7 @@
     canChangeState,
     canAddToAlbum = false,
     canRemove = false,
+    addedBy = null,
     onremove,
     removing,
     canSetCover = false,
@@ -72,6 +73,8 @@
     canAddToAlbum?: boolean;
     /** Whether this view offers "Remove from album": an album of the member's own. */
     canRemove?: boolean;
+    /** Who added the shown asset to the album, in the words for them; null says nothing. */
+    addedBy?: string | null;
     /** Asks for the asset to leave the album. The list answers for it, whatever becomes of this viewer. */
     onremove?: (id: string) => void;
     /** Whether the asset has a removal pending, which survives this viewer closing and opening again. */
@@ -733,7 +736,9 @@
   bind:open
   fullscreen
   title={asset ? assetLabel(asset) : "Photo"}
-  description={asset ? `${String(index + 1)} of ${String(items.length)} loaded` : undefined}
+  description={asset
+    ? `${String(index + 1)} of ${String(items.length)} loaded${addedBy ? ` · Added by ${addedBy}` : ""}`
+    : undefined}
   {onclose}
 >
   <div class="frame">

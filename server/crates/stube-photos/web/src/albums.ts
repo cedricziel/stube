@@ -590,6 +590,10 @@ export const createRemoveKeyHolder = createAddKeyHolder;
 /** What the viewer says once a photo is out of the album; the photo itself is not deleted. */
 export const REMOVED_MESSAGE = "Removed from this album. It's still in your library.";
 
+/** What the owner is told of a photo that is in someone else's library. */
+export const REMOVED_OF_OTHERS_MESSAGE =
+  "Removed from this album. It's still in the library of the person who added it.";
+
 /** What the viewer says when the server did not find the photo in the album. */
 export const NOT_IN_ALBUM_MESSAGE = "That photo isn't in this album any more.";
 
@@ -603,8 +607,9 @@ export type RemoveAnswer =
  * `skipped`, which is `gone`: it was not in the album for the caller. Any other answer is not one
  * this client can tell more about, and is a failure that may be tried again.
  */
-export function removeAnswer(result: RemoveResult, id: string): RemoveAnswer {
-  if (result.removed.includes(id)) return { kind: "removed", message: REMOVED_MESSAGE };
+export function removeAnswer(result: RemoveResult, id: string, own = true): RemoveAnswer {
+  if (result.removed.includes(id))
+    return { kind: "removed", message: own ? REMOVED_MESSAGE : REMOVED_OF_OTHERS_MESSAGE };
   if (result.skipped.some((skipped) => skipped.id === id))
     return { kind: "gone", message: NOT_IN_ALBUM_MESSAGE };
   return { kind: "failed", message: "The photo couldn't be removed from the album" };
@@ -614,9 +619,10 @@ export function removeAnswer(result: RemoveResult, id: string): RemoveAnswer {
  * What removing a selection did, in a sentence, built only from the server's own answer: the photos
  * it removed and the ones it did not find in the album (its only reason to skip). `notSent` counts
  * the selected photos that were left out of the request because a removal of them was already
- * pending; they are said as such and not counted as either.
+ * pending; they are said as such and not counted as either. `own` is whether all of them are in
+ * the member's library.
  */
-export function removeSummary(result: RemoveResult, notSent = 0): string {
+export function removeSummary(result: RemoveResult, notSent = 0, own = true): string {
   const removed = result.removed.length;
   const missing = result.skipped.length;
   const photos = (count: number): string => `${String(count)} ${count === 1 ? "photo" : "photos"}`;
@@ -629,7 +635,13 @@ export function removeSummary(result: RemoveResult, notSent = 0): string {
       `${photos(notSent)} already being removed ${notSent === 1 ? "was" : "were"} left out.`,
     );
   if (removed > 0)
-    parts.push(removed === 1 ? "It's still in your library." : "They're still in your library.");
+    parts.push(
+      own
+        ? removed === 1
+          ? "It's still in your library."
+          : "They're still in your library."
+        : "Whoever added a photo still has it.",
+    );
   return parts.length > 0 ? parts.join(" ") : "No photos were removed from this album.";
 }
 
