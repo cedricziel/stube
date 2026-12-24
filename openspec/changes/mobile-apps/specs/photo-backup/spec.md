@@ -243,6 +243,7 @@ On iOS the app SHALL transfer uploads through a background `URLSession` it owns,
 - **THEN** Backup keeps the choice on and says automatic backup could not be scheduled, with a way to back up manually
 - **AND** on iPhone either accepted request suffices because both can start a backup
 - **AND** a later successful schedule or turning the choice off clears the scheduling warning
+- **AND** if saving a rule fails only at scheduling, settings report the scheduling problem without suggesting an upload is still running
 - **AND** refusing a cancellation does not prevent the app from stopping uploads or saving the off choice
 
 #### Scenario: A stale token in a background upload

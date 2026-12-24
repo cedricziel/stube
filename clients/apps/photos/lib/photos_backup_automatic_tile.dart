@@ -105,7 +105,12 @@ class _AutomaticBackupSwitchTileState extends State<AutomaticBackupSwitchTile> {
         : refused
         ? 'Saved, but your ${widget.phone} could not schedule automatic backup. '
               'Use “Back up now”. Photos will try scheduling again next time it starts.'
-        : applied == null || applied.inEffect
+        : !_saving &&
+              on == false &&
+              widget.control.scheduleFailed.value &&
+              (applied?.uploadsSettled ?? true)
+        ? 'Saved, but your ${widget.phone} could not cancel scheduled work. Photos will try again next time it starts.'
+        : applied == null || applied.uploadsSettled
         ? null
         : applied.failed
         ? 'Saved, but the ${widget.phone} could not be reached just now. '

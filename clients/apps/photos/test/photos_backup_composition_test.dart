@@ -424,6 +424,27 @@ void main() {
     expect((await native.list(key)).where((c) => c.running), isEmpty);
   });
 
+  test('a_refused_schedule_does_not_leave_uploads_running', () async {
+    final (backup, settings) = await setUpPhone(offerAutomatic: true);
+    await automaticOn();
+    const channel = MethodChannel('test/background_tasks');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      channel,
+      (_) async => throw PlatformException(code: 'no'),
+    );
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    final settled = await settings.save(
+      const PhotosBackupChoices(onlyWhileCharging: true),
+    );
+
+    expect(settled, isTrue);
+    expect(backup.automatic!.scheduleFailed.value, isTrue);
+    expect((await settings.read()).onlyWhileCharging, isTrue);
+  });
+
   test('changed_network_rule_applies_to_the_next_request', () async {
     final (backup, settings) = await setUpPhone();
     w.link = NetworkLink.cellular;

@@ -31,6 +31,7 @@ void main() {
     bool knowsEmpty = true,
     Future<bool> Function(PhotosBackupChoices)? save,
     bool? phoneAlbums,
+    bool scheduleFailed = false,
   }) async {
     tester.view.physicalSize = const Size(800, 2000);
     tester.view.devicePixelRatio = 1;
@@ -55,6 +56,7 @@ void main() {
                     saves.add(picked.albums);
                     return true;
                   },
+              scheduleFailed: () => scheduleFailed,
               turnOff: () async {
                 turned.add('off');
                 return true;
@@ -168,6 +170,21 @@ void main() {
 
     expect(find.text('A folder with no photos now'), findsOneWidget);
     expect(find.textContaining('no longer'), findsNothing);
+  });
+
+  testWidgets('settings_name_a_refused_schedule', (tester) async {
+    await show(tester, saved: {'camera'}, scheduleFailed: true);
+    await tester.tap(find.text('All photos'));
+    await tester.pump();
+    await tester.tap(_save);
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining('could not schedule automatic backup'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('may still finish'), findsNothing);
+    expect(saveAction(tester), isNull);
   });
 
   testWidgets('a save that leaves work under way, or fails, says so', (

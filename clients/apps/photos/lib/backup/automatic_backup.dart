@@ -176,7 +176,11 @@ Future<void> reapplyOff(
 /// What applying a changed setting did to the system's background uploads.
 final class SettingApplied {
   /// An outcome.
-  const SettingApplied({this.stillRunning = 0, this.failed = false});
+  const SettingApplied({
+    this.stillRunning = 0,
+    this.failed = false,
+    this.scheduleFailed = false,
+  });
 
   /// How many of the system's tasks did not stop in time. They are not dropped: the person is told
   /// they are still ending, and the next apply tries again.
@@ -185,8 +189,14 @@ final class SettingApplied {
   /// The system's channel failed; the setting is saved, and the next start applies it again.
   final bool failed;
 
+  /// The phone refused to update the schedule, independently of any uploads.
+  final bool scheduleFailed;
+
+  /// Whether the phone finished applying the choice to uploads it already holds.
+  bool get uploadsSettled => stillRunning == 0 && !failed;
+
   /// Whether everything the setting asks for is in effect.
-  bool get inEffect => stillRunning == 0 && !failed;
+  bool get inEffect => uploadsSettled && !scheduleFailed;
 }
 
 /// Saves a changed backup setting and makes it count at once, not at the next scheduled run (which
@@ -275,7 +285,9 @@ final class AutomaticBackupControl {
       );
     }
     final native = uploads;
-    if (native == null) return SettingApplied(failed: _scheduleFailed.value);
+    if (native == null) {
+      return SettingApplied(scheduleFailed: _scheduleFailed.value);
+    }
     final automatic = await switchFile.isOn();
     // Off stops everything and drops it, whatever the policy is: it is not even read, so a policy
     // that cannot be read cannot keep the system's tasks going.
@@ -287,7 +299,8 @@ final class AutomaticBackupControl {
         );
     return SettingApplied(
       stillRunning: done.stillRunning,
-      failed: done.failed || _scheduleFailed.value,
+      failed: done.failed,
+      scheduleFailed: _scheduleFailed.value,
     );
   }
 }

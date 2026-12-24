@@ -552,6 +552,7 @@ base class PhotosBackup {
     }
 
     return PhotosBackupSettings(
+      scheduleFailed: () => _control.scheduleFailed.value,
       albums: albums,
       read: () async {
         final saved = await setup();
@@ -625,7 +626,7 @@ base class PhotosBackup {
         final applied = await _control.apply(wanted: wanted);
         // The run that was going goes on, under the new choice.
         if (running) await _resume();
-        return tidied && applied.inEffect;
+        return tidied && applied.uploadsSettled;
       },
       turnOff: () async {
         requireCurrent();
@@ -645,7 +646,7 @@ base class PhotosBackup {
         );
         await endRun();
         final applied = await _control.setAutomatic(on: false, wanted: wanted);
-        return applied.inEffect;
+        return applied.uploadsSettled;
       },
       turnOn: () async {
         requireCurrent();

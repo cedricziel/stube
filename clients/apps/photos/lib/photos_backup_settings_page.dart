@@ -83,6 +83,7 @@ final class PhotosBackupSettings {
     required this.save,
     required this.turnOff,
     required this.turnOn,
+    this.scheduleFailed,
   });
 
   /// The phone's albums to pick from.
@@ -98,11 +99,14 @@ final class PhotosBackupSettings {
   /// Turns backup off. False and a throw as for [save].
   final Future<bool> Function() turnOff;
 
+  /// Whether the phone refused the last schedule change, separate from ongoing uploads.
+  final bool Function()? scheduleFailed;
+
   /// Turns backup on again.
   final Future<void> Function() turnOn;
 }
 
-enum _Outcome { none, busy, saved, late, failed }
+enum _Outcome { none, busy, saved, late, scheduleFailed, failed }
 
 /// The settings of this phone's backup (mobile-apps A36): what is backed up, over which network,
 /// whether only while charging, and turning backup off. The rules are saved when the person
@@ -161,8 +165,13 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
   ) async {
     setState(() => _outcome = _Outcome.busy);
     var outcome = _Outcome.saved;
+    final scheduleFailed = widget.settings.scheduleFailed;
     try {
-      if (!await change()) outcome = _Outcome.late;
+      if (!await change()) {
+        outcome = _Outcome.late;
+      } else if (scheduleFailed?.call() ?? false) {
+        outcome = _Outcome.scheduleFailed;
+      }
     } on Object {
       outcome = _Outcome.failed;
     }
@@ -210,6 +219,11 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
         _Outcome.none || _Outcome.busy => const SizedBox.shrink(),
         _Outcome.saved => const StubeMessageBlock.info(
           message: 'Saved. Nothing was deleted.',
+        ),
+        _Outcome.scheduleFailed => StubeMessageBlock.info(
+          message: saved.off
+              ? 'The phone could not cancel scheduled work. Photos will try again next time it starts.'
+              : 'Saved, but the phone could not schedule automatic backup. Use “Back up now” on Backup.',
         ),
         _Outcome.late => const StubeMessageBlock.info(
           message:
