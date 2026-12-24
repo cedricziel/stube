@@ -398,6 +398,23 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 - **WHEN** a signed-in account opens Albums
 - **THEN** the app requests `GET /albums?filter=owned` for that account and displays only the owner albums returned by the server, paging with the returned cursor without loading album contents
 
+#### Scenario: Albums load without being asked
+
+- **WHEN** a person opens the Albums tab in Photos for the first time after the app starts
+- **THEN** the app loads the list with a loading state and needs no further tap
+- **AND** it requests no album list before the tab was opened, nor for an account that is no longer current
+
+#### Scenario: Coming back refreshes the albums quietly
+
+- **WHEN** a person returns to the Albums tab, or to the app while the tab is open, with My albums or Shared with me chosen
+- **THEN** the app reads the pages already loaded again and shows albums created meanwhile, such as by a backup, while the previous list stays visible and usable
+- **AND** an open album or album editor stays open, and the list behind it is refreshed on the way back
+
+#### Scenario: Loading by itself never signs the person out
+
+- **WHEN** the server has ended the session and the Photos app loads or refreshes the album list by itself
+- **THEN** the app offers Sign in again in place and keeps the account, its saved photos and its unfinished imports
+
 #### Scenario: Empty owner album list
 
 - **WHEN** the owner-list endpoint returns no albums

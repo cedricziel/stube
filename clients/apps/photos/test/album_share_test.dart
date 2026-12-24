@@ -148,7 +148,6 @@ void main() {
       household: _household,
     );
     OwnerAlbumsSection section() => OwnerAlbumsSection(
-      loadOnOpen: true,
       canShare: canShare,
       session: session,
       httpClient: home.client,

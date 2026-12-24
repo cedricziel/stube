@@ -565,7 +565,7 @@ void main() {
     final albumsAsked = Completer<void>();
     final client = MockClient((request) async {
       if (request.url.path == '/api/photos/v1/albums') {
-        albumsAsked.complete();
+        if (!albumsAsked.isCompleted) albumsAsked.complete();
         return albums.future;
       }
       if (request.url.path == '/oauth/token') {
@@ -586,8 +586,10 @@ void main() {
         matching: find.text('Albums'),
       ),
     );
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Load albums'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    // Only what the person asks for ends the session.
+    await tester.tap(find.text('Shared with me'));
     await tester.pump();
     expect(albumsAsked.isCompleted, isTrue);
     await tester.tap(
@@ -1096,8 +1098,10 @@ void main() {
             matching: find.text('Albums'),
           ),
         );
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Load albums'));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        // Only what the person asks for ends the session.
+        await tester.tap(find.text('Shared with me'));
         await tester.pump();
         await tester.tap(
           find.descendant(
