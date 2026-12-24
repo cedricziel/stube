@@ -18,5 +18,5 @@
 
 ## 3. Recover from file details
 
-- [ ] 3.1 Start with `owner_can_cancel_restore_and_undo` and `stale_restore_prompts_refresh`. Add the version details, sharing warning, confirmation and undo. Document the one-save limit and demonstrate recovery in the Files guide.
+- [x] 3.1 Start with `owner_can_cancel_restore_and_undo` and `stale_restore_prompts_refresh`. Check lost-response retry and revoked access. Add the version details, sharing warning, confirmation and undo. Document the one-save limit and demonstrate recovery in the Files guide.
 - [ ] 3.2 Run focused Files and web tests, `make check`, the verify skill and applicable required CI checks. Confirm an owner recovers the budget and a recipient cannot browse its history.
