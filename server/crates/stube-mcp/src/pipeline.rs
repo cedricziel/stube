@@ -150,6 +150,7 @@ impl Pipeline {
 /// call runs in, and the request's cancellation token.
 #[derive(Debug, Clone)]
 pub struct CallCtx {
+    pub(crate) replay: Option<stube_sdk::mcp::ToolReplay>,
     principal: Principal,
     scope: TxScope,
     cancelled: tokio_util::sync::CancellationToken,
@@ -167,11 +168,15 @@ impl CallCtx {
             principal,
             scope,
             cancelled,
+            replay: None,
         }
     }
 }
 
 impl ToolCallCtx for CallCtx {
+    fn replay(&self) -> Option<&stube_sdk::mcp::ToolReplay> {
+        self.replay.as_ref()
+    }
     fn principal(&self) -> &Principal {
         &self.principal
     }

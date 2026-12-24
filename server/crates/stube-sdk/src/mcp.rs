@@ -130,6 +130,8 @@ impl RouteRef {
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct ToolSpec {
+    /// Whether this write saves results atomically and reauthorizes retries.
+    pub transactional_replay: bool,
     /// The action, without the module prefix (`<module>_<action>`).
     pub action: String,
     /// The human title the host lists.
@@ -161,6 +163,7 @@ impl ToolSpec {
         description: impl Into<String>,
     ) -> ToolSpecBuilder {
         ToolSpecBuilder {
+            transactional_replay: false,
             action: action.into(),
             title: title.into(),
             description: description.into(),
@@ -191,6 +194,7 @@ impl ToolSpec {
 /// Builds a [`ToolSpec`]; the schemas and annotations are required.
 #[derive(Debug, Clone)]
 pub struct ToolSpecBuilder {
+    transactional_replay: bool,
     action: String,
     title: String,
     description: String,
@@ -204,6 +208,13 @@ pub struct ToolSpecBuilder {
 }
 
 impl ToolSpecBuilder {
+    /// Opt a mutation into keyed replay. Handle both states of [`ToolReplay`].
+    #[must_use]
+    pub fn transactional_replay(mut self) -> Self {
+        self.transactional_replay = true;
+        self
+    }
+
     /// The input schema, JSON Schema 2020-12 with an object root.
     #[must_use]
     pub fn input_schema(mut self, schema: serde_json::Value) -> Self {
@@ -276,6 +287,7 @@ impl ToolSpecBuilder {
             return missing("annotations");
         };
         Ok(ToolSpec {
+            transactional_replay: self.transactional_replay,
             action: self.action,
             title: self.title,
             description: self.description,
@@ -469,8 +481,56 @@ impl Contribution for ParityExemption {
     }
 }
 
+/// A keyed write must either commit the result with the mutation or
+/// reauthorize the saved object without performing another mutation.
+#[derive(Clone)]
+pub enum ToolReplay {
+    /// Save the structured output with [`Self::complete`] before commit.
+    Execute(crate::IdempotencyCompletion),
+    /// Check current access before returning the original structured output.
+    Stored(serde_json::Value),
+}
+
+impl std::fmt::Debug for ToolReplay {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ToolReplay").finish_non_exhaustive()
+    }
+}
+
+impl ToolReplay {
+    /// Record the structured output on the mutation's transaction.
+    ///
+    /// # Errors
+    /// Roll back on a lost ticket, invalid state or storage failure.
+    pub async fn complete(
+        &self,
+        tx: &mut crate::HouseholdTx,
+        value: &serde_json::Value,
+    ) -> Result<(), crate::Problem> {
+        let Self::Execute(completion) = self else {
+            return Err(crate::Problem::core(crate::CoreProblem::Internal));
+        };
+        completion
+            .complete(
+                tx.conn(),
+                &crate::StoredResponse {
+                    status: 200,
+                    headers: vec![],
+                    body: serde_json::to_vec(value)
+                        .map_err(|e| crate::Problem::internal(&e))?
+                        .into(),
+                },
+            )
+            .await
+    }
+}
+
 /// What a tool, resource or prompt call may read, report and watch.
 pub trait ToolCallCtx: Send + Sync {
+    /// The replay state for an opted-in keyed mutation.
+    fn replay(&self) -> Option<&ToolReplay> {
+        None
+    }
     /// The caller.
     fn principal(&self) -> &Principal;
     /// The transaction scope the host minted for this call; services begin from it.

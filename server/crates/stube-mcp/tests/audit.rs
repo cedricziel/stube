@@ -4,7 +4,7 @@
 #![expect(clippy::unwrap_used, reason = "tests fail by panicking")]
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
@@ -63,6 +63,7 @@ struct Answer {
     roll_back: bool,
     /// How many calls reached the module.
     dispatched: Arc<AtomicUsize>,
+    revoked: Arc<AtomicBool>,
 }
 
 impl Dispatch for Answer {
@@ -73,8 +74,14 @@ impl Dispatch for Answer {
         ctx: &'a dyn ToolCallCtx,
         _: Value,
     ) -> BoxFuture<'a, Result<Value, Problem>> {
-        self.dispatched.fetch_add(1, Ordering::SeqCst);
         Box::pin(async move {
+            if let Some(stube_sdk::mcp::ToolReplay::Stored(value)) = ctx.replay() {
+                if self.revoked.load(Ordering::SeqCst) {
+                    return Err(Problem::core(CoreProblem::NotFound));
+                }
+                return Ok(value.clone());
+            }
+            self.dispatched.fetch_add(1, Ordering::SeqCst);
             if self.roll_back {
                 let mut tx = ModuleTxSource::core(self.db.clone())
                     .begin(ctx.scope())
@@ -90,7 +97,15 @@ impl Dispatch for Answer {
                 .unwrap();
                 tx.rollback().await?;
             }
-            self.reply.clone()
+            let value = self.reply.clone()?;
+            if let Some(replay) = ctx.replay() {
+                let mut tx = ModuleTxSource::core(self.db.clone())
+                    .begin(ctx.scope())
+                    .await?;
+                replay.complete(&mut tx, &value).await?;
+                tx.commit().await?;
+            }
+            Ok(value)
         })
     }
 }
@@ -98,6 +113,7 @@ impl Dispatch for Answer {
 struct Harness {
     audit: Arc<Audit>,
     dispatched: Arc<AtomicUsize>,
+    revoked: Arc<AtomicBool>,
     test_db: TestDb,
     household: HouseholdId,
     account: AccountId,
@@ -136,6 +152,7 @@ impl Harness {
             Arc::new(PgAuditStore::new(test_db.db().clone())),
             &sealer,
         ));
+        let revoked = Arc::new(AtomicBool::new(false));
         let dispatched = Arc::new(AtomicUsize::new(0));
         let tool = ToolSpec::builder("get", "Get", "Gets a thing")
             .input_schema(json!({"type": "object", "additionalProperties": true}))
@@ -146,6 +163,7 @@ impl Harness {
         let write = ToolSpec::builder("create", "Create", "Creates an item")
             .input_schema(json!({"type":"object", "properties":{"name":{"type":"string"}}, "additionalProperties":false}))
             .output_schema(json!({"type":"object"}))
+            .transactional_replay()
             .annotations(ToolAnnotations::new(false, false, false, false))
             .build().unwrap();
         let store: Arc<dyn stube_sdk::Idempotency> = Arc::new(
@@ -163,6 +181,7 @@ impl Harness {
                 db: test_db.db().clone(),
                 reply,
                 roll_back,
+                revoked: Arc::clone(&revoked),
                 dispatched: Arc::clone(&dispatched),
             }),
             Arc::clone(&audit),
@@ -171,6 +190,7 @@ impl Harness {
         Self {
             audit,
             dispatched,
+            revoked,
             test_db,
             household,
             account: AccountId::new(),
@@ -536,4 +556,32 @@ async fn non_replayable_refusal_releases_the_key() {
             .await
             .is_empty()
     );
+}
+
+#[tokio::test]
+async fn replay_rechecks_access() {
+    let harness = Harness::new(Ok(json!({"id":"private"})), false).await;
+    let principal = Principal::mint(
+        PrincipalKind::Agent,
+        Jti::new("t"),
+        Scopes::from_iter(["demo:write"]),
+    )
+    .with_household_id(harness.household)
+    .with_account_id(harness.account)
+    .with_client_id(ClientId::new("agent"));
+    let request = |args| harness.tool_as("demo_create", args, principal.clone(), None);
+
+    let args = r#"{"name":"Box","idempotency_key":"trial"}"#;
+    assert_eq!(
+        request(args).await.1["result"]["structuredContent"]["id"],
+        "private"
+    );
+    harness.revoked.store(true, Ordering::SeqCst);
+    let refused = request(args).await.1;
+    assert_eq!(
+        refused["result"]["_meta"]["dev.stube/problem"]["status"], 404,
+        "{refused}"
+    );
+    assert!(!refused.to_string().contains("private"));
+    assert_eq!(harness.dispatched.load(Ordering::SeqCst), 1);
 }

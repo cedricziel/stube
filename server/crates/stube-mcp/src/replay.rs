@@ -2,15 +2,14 @@
 
 use std::sync::Arc;
 
-use axum::response::IntoResponse as _;
 use rmcp::RoleServer;
 use rmcp::model::{CallToolResult, ErrorData};
 use rmcp::service::RequestContext;
 use serde_json::{Value, json};
-use stube_sdk::mcp::ToolCallCtx as _;
-use stube_sdk::{FieldError, IdemBegin, IdemKey, Idempotency, Problem, StoredResponse};
+use stube_sdk::mcp::{ToolCallCtx as _, ToolReplay};
+use stube_sdk::{FieldError, IdemBegin, IdemKey, Idempotency, IdempotencyCompletion, Problem};
 
-use crate::audit::{Audit, Outcome, Verdict};
+use crate::audit::{Audit, Verdict};
 use crate::catalog::View;
 use crate::pipeline::{CallCtx, Pipeline, PipelineError, settle};
 
@@ -35,6 +34,18 @@ impl Call<'_> {
         let Some(tool) = tool.filter(|t| !t.annotations.read_only) else {
             return settle(self.pipeline.call(self.name, self.view, self.ctx, args)).await;
         };
+        if !tool.transactional_replay {
+            if self.request.meta.get("dev.stube/idempotencyKey").is_some()
+                || args.get("idempotency_key").is_some()
+            {
+                return failure(Problem::validation([FieldError::new(
+                    "/idempotency_key",
+                    "this tool does not support replay",
+                )]))
+                .await;
+            }
+            return settle(self.pipeline.call(self.name, self.view, self.ctx, args)).await;
+        }
         let argument = args
             .as_object_mut()
             .and_then(|obj| obj.remove("idempotency_key"));
@@ -75,51 +86,30 @@ impl Call<'_> {
                 sealed: true,
             })
             .await;
-        match begin {
-            Err(problem) => failure(problem).await,
-            Ok(IdemBegin::Replay(saved)) => replay(&saved).await,
-            Ok(IdemBegin::Execute(ticket)) => {
-                let mut status = 200;
-                let mut can_store = true;
-                let answer = settle(async {
-                    let result = self
-                        .pipeline
-                        .call(self.name, self.view, self.ctx, args)
-                        .await;
-                    if let Err(PipelineError::Problem(p)) = &result {
-                        status = p.status().as_u16();
-                        can_store = status < 500
-                            && !matches!(status, 401 | 403 | 404)
-                            && p.clone()
-                                .into_response()
-                                .extensions()
-                                .get::<stube_sdk::problem::NotReplayable>()
-                                .is_none();
-                    }
-                    result
-                })
-                .await;
-                if let Ok(result) = &answer.0
-                    && can_store
-                {
-                    let Ok(bytes) = serde_json::to_vec(result) else {
-                        return internal().await;
-                    };
-                    let saved = StoredResponse {
-                        status,
-                        headers: vec![],
-                        body: bytes.into(),
-                    };
-                    if let Err(p) = store.complete(ticket, &saved).await {
-                        return failure(p).await;
-                    }
-                } else {
-                    store.abandon(ticket).await;
-                }
-                answer
+        let mut ctx = self.ctx.clone();
+        ctx.replay = Some(match begin {
+            Err(problem) => return failure(problem).await,
+            Ok(IdemBegin::Replay(saved)) => {
+                let Ok(value) = serde_json::from_slice(&saved.body) else {
+                    return internal().await;
+                };
+                ToolReplay::Stored(value)
             }
-            _ => internal().await,
+            Ok(IdemBegin::Execute(ticket)) => {
+                ToolReplay::Execute(IdempotencyCompletion::new(Arc::clone(store), ticket))
+            }
+            _ => return internal().await,
+        });
+        let answer = settle(self.pipeline.call(self.name, self.view, &ctx, args)).await;
+        if let Some(ToolReplay::Execute(completion)) = ctx.replay()
+            && !completion.is_completed()
+        {
+            completion.abandon().await;
+            if answer.0.as_ref().is_ok_and(|r| r.is_error != Some(true)) {
+                return internal().await;
+            }
         }
+        answer
     }
 }
 
@@ -129,28 +119,4 @@ async fn failure(p: Problem) -> Answer {
 
 async fn internal() -> Answer {
     settle(async { Err(PipelineError::Internal) }).await
-}
-
-async fn replay(saved: &StoredResponse) -> Answer {
-    let Ok(result) = serde_json::from_slice::<CallToolResult>(&saved.body) else {
-        return internal().await;
-    };
-    let problem_type = result
-        .meta
-        .as_ref()
-        .and_then(|m| m.get(crate::pipeline::PROBLEM_META))
-        .and_then(|p| p["type"].as_str())
-        .map(str::to_owned);
-    let outcome = if problem_type.is_some() {
-        Outcome::ToolError
-    } else {
-        Outcome::Ok
-    };
-    (
-        Ok(result),
-        Some(Verdict {
-            outcome,
-            problem_type,
-        }),
-    )
 }

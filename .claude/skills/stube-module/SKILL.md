@@ -91,8 +91,9 @@ A successful preflight alone cannot protect a write racing a share.
 
 ### Retrying MCP writes
 
-The host publishes and strips `idempotency_key` for mutating tools.
-Leave it out of module input schemas. A destructive tool requires it.
-The host checks the approved tool and scopes before replay, prefers
-`_meta["dev.stube/idempotencyKey"]`, and seals stored results using the
-gateway store. Mark a transient refusal with `Problem::not_replayable()`.
+Opt in with `ToolSpecBuilder::transactional_replay()` only when the mutation
+can save its structured output in the same transaction. The host strips
+`idempotency_key` and prefers `_meta["dev.stube/idempotencyKey"]`.
+On `ToolReplay::Execute`, call `replay.complete(&mut tx, &value).await?`
+before commit. On `ToolReplay::Stored(value)`, recheck current object access
+and any privacy conditions before returning the result without writing.

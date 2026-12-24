@@ -239,7 +239,7 @@ fn request_parts(
 /// One catalog entry as MCP describes it, with all four hints (design D3).
 fn tool(name: &str, spec: &stube_sdk::mcp::ToolSpec) -> Tool {
     let mut schema = spec.input_schema.clone();
-    if !spec.annotations.read_only {
+    if spec.transactional_replay && !spec.annotations.read_only {
         schema["properties"]["idempotency_key"] =
             serde_json::json!({"type":"string","minLength":1,"maxLength":255});
         if spec.annotations.destructive {
