@@ -20,6 +20,7 @@ final class StubePhoneAlbumRemote implements PhoneAlbumRemote {
     required bool Function() isCurrent,
     required Future<void> Function(AccountSession session)
     onAuthenticationFailure,
+    Future<void>? cancel,
     Duration timeout = const Duration(seconds: 60),
   }) => StubePhoneAlbumRemote._(
     SdkAlbums.forSession(
@@ -27,12 +28,14 @@ final class StubePhoneAlbumRemote implements PhoneAlbumRemote {
       httpClient: httpClient,
       isCurrent: isCurrent,
       onAuthenticationFailure: onAuthenticationFailure,
+      cancel: cancel,
       timeout: timeout,
     ),
     PhotosAlbumsClient.forSession(
       session,
       httpClient: LandingGuard(
         isCurrent: isCurrent,
+        cancel: cancel,
         timeout: timeout,
       ).wrap(httpClient),
       isCurrent: isCurrent,
@@ -43,6 +46,7 @@ final class StubePhoneAlbumRemote implements PhoneAlbumRemote {
       httpClient: httpClient,
       isCurrent: isCurrent,
       onAuthenticationFailure: onAuthenticationFailure,
+      cancel: cancel,
       timeout: timeout,
     ),
   );

@@ -499,3 +499,10 @@ Identity SHALL emit household-scoped CloudEvents (`source` = `/households/<id>/c
 #### Scenario: Household deleted
 - **WHEN** an owner deletes household H
 - **THEN** one `dev.stube.core.household.deleted` event with `household` = H is committed with the soft delete
+
+### Requirement: Deleted accounts are announced to former households
+Account deletion SHALL emit `dev.stube.core.account.deleted` once in every household the account is or was a member of, so a module can delete what it still keeps of that account.
+
+#### Scenario: Someone who left deletes the account
+- **WHEN** an account leaves household A and later deletes itself
+- **THEN** A receives one `dev.stube.core.account.deleted` event naming the account

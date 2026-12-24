@@ -298,8 +298,10 @@ pub fn contribute(
             contributions.add(route);
         }
         for type_ in [
+            crate::events::MEMBERSHIP_CREATED,
             crate::events::MEMBERSHIP_UPDATED,
             crate::events::MEMBERSHIP_REMOVED,
+            crate::events::ACCOUNT_DELETED,
         ] {
             contributions.add(stube_sdk::EventType::new(type_));
         }

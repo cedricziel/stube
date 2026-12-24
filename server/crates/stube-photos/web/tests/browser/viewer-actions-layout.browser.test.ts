@@ -113,7 +113,9 @@ describe.each([375, 390, 414, 1280])("The viewer's controls at %i px", (width) =
     await openViewer(width, motion);
     await waitFor(() => {
       expect(controls().map(name)).toEqual(
-        EVERY.filter((label) => motion || label !== "Play Live Photo"),
+        EVERY.filter((label) => motion || label !== "Play Live Photo").map((label) =>
+          motion && label === "Download original" ? "Download original and motion" : label,
+        ),
       );
     });
     const box = dialog().getBoundingClientRect();

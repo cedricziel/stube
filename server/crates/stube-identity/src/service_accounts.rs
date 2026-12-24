@@ -92,6 +92,14 @@ impl ServiceAccounts {
         .bind(role_str(role))
         .execute(tx.conn())
         .await?;
+        events::publish(
+            &mut tx,
+            household,
+            events::MEMBERSHIP_CREATED,
+            account.id,
+            role,
+        )
+        .await?;
         sqlx::query(
             "INSERT INTO core.oauth_clients \
                (id, kind, name, redirect_uris, grant_types, auth_method, secret_hash, \
@@ -155,6 +163,7 @@ impl ServiceAccounts {
     pub async fn delete(&self, household: HouseholdId, id: AccountId) -> Result<(), AccountError> {
         let mut tx = self.db.instance_tx().await?;
         let memberships = crate::accounts::memberships_of(&mut tx, id).await?;
+        let households_known = crate::accounts::households_of(&mut tx, id).await?;
         let deleted = sqlx::query(
             "DELETE FROM core.accounts a USING core.memberships m \
              WHERE a.id = $2 AND a.kind = 'service' AND m.account_id = a.id \
@@ -169,6 +178,9 @@ impl ServiceAccounts {
         }
         for (household, role) in memberships {
             events::publish(&mut tx, household, events::MEMBERSHIP_REMOVED, id, role).await?;
+        }
+        for household in households_known {
+            events::publish_deleted(&mut tx, household, id).await?;
         }
         tx.commit().await?;
         Ok(())
