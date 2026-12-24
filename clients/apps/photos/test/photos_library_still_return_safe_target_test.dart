@@ -122,6 +122,7 @@ class _Rig {
   var itemCount = 3;
   var failOlder = false;
   var indexForbidden = false;
+  var indexFails = false;
   var holdIndex = false;
   var gridRequests = 0;
 
@@ -185,6 +186,13 @@ class _Rig {
               type: _forbidden,
               title: 'Synthetic',
               status: 403,
+            );
+          }
+          if (indexFails) {
+            throw StubeProblem(
+              type: 'urn:stube:problem:internal',
+              title: 'Synthetic',
+              status: 500,
             );
           }
           return PhotosTimelineBucketList.fromJson({
@@ -878,6 +886,43 @@ void main() {
       await rig.untilClosed();
       await tester.pumpAndSettle();
       expect(old.canRequestFocus, isFalse);
+      final button = Focus.of(
+        tester.element(
+          find.descendant(of: retry, matching: find.text('Retry')),
+        ),
+      )..requestFocus();
+      await tester.pump();
+      expect(
+        button.hasPrimaryFocus,
+        isTrue,
+        reason: 'Retry takes focus after it',
+      );
+    },
+  );
+
+  testWidgets(
+    'photos_library_still_grid_scope_leaves_status_retry_outside_and_focusable',
+    (tester) async {
+      platform(TargetPlatform.android);
+      final rig = _Rig(tester);
+      final session = await rig.session('full-status');
+      await rig.mount(session);
+      final old = await rig.open(_a);
+      rig.client.fail(_a, _forbidden, 403);
+      await rig.untilClosed();
+      await tester.pumpAndSettle();
+      expect(old.canRequestFocus, isFalse);
+
+      rig.indexFails = true;
+      rig.refreshRequest++;
+      await tester.pumpWidget(rig.app(session));
+      final retry = find.widgetWithText(FilledButton, 'Retry');
+      await settle(tester, done: () => retry.evaluate().isNotEmpty);
+      expect(
+        FocusScope.of(tester.element(retry)).debugLabel,
+        isNot('photos-library-grid'),
+        reason: 'Retry sits outside the grid scope',
+      );
       final button = Focus.of(
         tester.element(
           find.descendant(of: retry, matching: find.text('Retry')),
