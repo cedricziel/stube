@@ -80,12 +80,15 @@ services:
     networks: [backend, frontend]
     ports: ["${STUBE_BIND:-127.0.0.1}:${STUBE_PORT:-8080}:8080"]
 
-  # Profile `backup` until `stube backup schedule` exists (distribution group 7).
+  # Enable with compose.backup.yaml and a marked destination.
   backup:
     <<: *hardening
     image: ${STUBE_IMAGE:-ghcr.io/cedricziel/stube:edge}
     command: [backup, schedule]
     profiles: [backup]
+    environment:
+      STUBE_BACKUP__SCHEDULE: ${STUBE_BACKUP_SCHEDULE:-24h}
+      STUBE_BACKUP__KEEP: ${STUBE_BACKUP_KEEP:-7}
     depends_on:
       upgrade: { condition: service_completed_successfully }
     volumes:

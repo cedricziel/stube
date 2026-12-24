@@ -248,3 +248,20 @@ never remove an existing database or blob tree.
 
 - **WHEN** only a household login is available
 - **THEN** no REST or MCP operation permits recovery and the offline command requires the operator credentials
+
+### Requirement: Scheduled portable backups require a marked destination
+
+The Compose scheduler SHALL include local blobs, require a pre-existing
+.stube-backup marker on the configured destination, log the verified set
+path, and fail health checks on destination loss. It SHALL describe how
+to reconnect and retry without creating an alternate local directory.
+
+#### Scenario: Destination disconnected
+
+- **WHEN** the administrator disconnects the marked destination
+- **THEN** the next tick reports the missing destination and retry command, and publishes no local backup
+
+#### Scenario: Retry after reconnecting
+
+- **WHEN** the administrator remounts the destination and restarts the backup service
+- **THEN** a due backup runs, and the log identifies the verified set

@@ -174,3 +174,8 @@ Requires: api-gateway group 13 ("OpenAPI document (scope `server`)"); api-gatewa
 ## 28. Clean replacement only (group 6)
 
 - [x] 28.1 Extend `deploy/tests/recovery.sh` to discard the source cluster, refuse missing and foreign keys, corrupted sets and non-empty destinations, then boot on a new cluster with restored originals and an independently saved key. Preserve the separate destructive replacement task in group 6.
+
+## 29. Scheduled portable copies on separate storage (group 7)
+
+- [x] 29.1 Extend `deploy/tests/recovery.sh` to run a due tick, retry after destination loss, skip a recent set and restore the scheduled copy. Prove capped retry, retention and stale health in `schedule::tests`.
+- [x] 29.2 Prove with `test_backup_overlay` that the operator can select a pre-existing off-host mount with host path creation disabled and no server write access.

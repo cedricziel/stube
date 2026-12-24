@@ -34,7 +34,7 @@ async fn connect() -> Result<(Url, PgConnection)> {
     Ok((url, conn))
 }
 
-async fn objects(conn: &mut PgConnection, set: &Path) -> Result<Value> {
+async fn objects(conn: &mut PgConnection, set: &Path, previous: Option<&Path>) -> Result<Value> {
     let rows: Vec<(Uuid, String, i64)> = sqlx::query_as(
         "SELECT household_id,encode(hash,'hex'),size FROM core.blobs WHERE state='present'",
     )
@@ -51,11 +51,21 @@ async fn objects(conn: &mut PgConnection, set: &Path) -> Result<Value> {
         };
         let path = obj.path()?;
         let dest = blobs.join(&path);
-        let source = data().join(path);
+        let source = data().join(&path);
         if !source.is_file() {
             return Err(Error::Integrity);
         }
-        copy(&source, &dest)?;
+        let mut linked = false;
+        if let Some(previous) = previous {
+            let old = previous.join("blobs").join(&path);
+            if obj.check(&old).is_ok() {
+                directory(dest.parent().ok_or(Error::Config)?, true)?;
+                linked = fs::hard_link(old, &dest).is_ok();
+            }
+        }
+        if !linked {
+            copy(&source, &dest)?;
+        }
         obj.check(&dest)?;
         bytes += obj.size;
         list.push(obj);
@@ -81,7 +91,7 @@ async fn objects(conn: &mut PgConnection, set: &Path) -> Result<Value> {
     )
 }
 
-pub(super) async fn create(kind: &str) -> Result<PathBuf> {
+pub(super) async fn create(kind: &str, previous: Option<&Path>) -> Result<PathBuf> {
     let lock = File::open(root())?;
     lock.try_lock().map_err(|_| Error::Config)?;
     let (url, mut conn) = connect().await?;
@@ -119,7 +129,7 @@ pub(super) async fn create(kind: &str) -> Result<PathBuf> {
         .collect();
     let digest: String = sqlx::query_scalar("SELECT encode(sha256(convert_to(string_agg(source || ':' || version || ':' || encode(checksum,'hex'), E'\\n' ORDER BY source,version),'UTF8')),'hex') FROM core.schema_migrations").fetch_one(&mut *tx).await?;
     let rows = super::verify::counts(&mut tx).await?;
-    let blobs = objects(&mut tx, &set).await?;
+    let blobs = objects(&mut tx, &set, previous).await?;
     tx.commit().await?;
     let manifest = json!({
         "format":1,"kind":kind,"status":"complete","stube_version":version,

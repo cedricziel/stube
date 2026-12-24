@@ -91,6 +91,20 @@ cp "$set_path/database.dump" good.dump
 printf X >>"$set_path/database.dump"
 reject 3 "$bin" backup verify "$set_path"
 mv good.dump "$set_path/database.dump"
+reject 1 "$bin" backup schedule --once 2>failure
+grep -q 'reconnect' failure
+touch offsite/.stube-backup
+"$bin" backup schedule --once
+set_path=$(realpath offsite/scheduled/*)
+test -f "$set_path/manifest.json"
+"$bin" backup schedule --once
+test "$(find offsite/scheduled -name manifest.json | wc -l)" = 1
+mv offsite disconnected
+mkdir offsite
+reject 1 "$bin" backup schedule --once
+test -z "$(ls -A offsite)"
+rmdir offsite
+mv disconnected offsite
 export STUBE_OPS__SECRETS_DIR="$work/keys/db"
 "$bin" backup verify "$set_path" --deep
 cp "$set_path/manifest.json" good.json
