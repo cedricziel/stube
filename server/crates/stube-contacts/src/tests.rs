@@ -498,3 +498,22 @@ async fn revoked_member_multiget() {
     .await;
     assert_eq!(response.status(), 403);
 }
+
+#[test]
+fn contacts_discovery_when_enabled() {
+    assert_eq!(Contacts.manifest().protocols, ["carddav"]);
+    let mut registry = stube_sdk::Registry::default();
+    registry.register(Box::new(Contacts)).unwrap();
+    let order = registry
+        .resolve(&stube_sdk::ModulesConfig::default())
+        .unwrap();
+    let collected =
+        stube_sdk::contributions::collect(&order, &stube_sdk::Validators::new()).unwrap();
+    let (_, claim) = collected
+        .contributions
+        .get::<stube_sdk::WellKnownClaim>()
+        .next()
+        .unwrap();
+    assert_eq!(claim.name(), "carddav");
+    assert_eq!(claim.target(), "/dav/contacts/");
+}

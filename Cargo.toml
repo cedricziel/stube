@@ -77,6 +77,7 @@ sqlx = { version = "0.9.1", default-features = false }
 stube-authz = { path = "server/crates/stube-authz" }
 stube-blobs = { path = "server/crates/stube-blobs" }
 stube-dav = { path = "server/crates/stube-dav" }
+stube-contacts = { path = "server/crates/stube-contacts" }
 stube-db = { path = "server/crates/stube-db" }
 stube-files = { path = "server/crates/stube-files" }
 stube-gateway = { path = "server/crates/stube-gateway" }

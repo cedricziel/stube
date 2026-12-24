@@ -5213,6 +5213,7 @@ dependencies = [
  "sha2 0.11.3",
  "stube-authz",
  "stube-blobs",
+ "stube-contacts",
  "stube-db",
  "stube-files",
  "stube-gateway",

@@ -102,6 +102,7 @@ impl Module for Contacts {
     fn manifest(&self) -> Manifest {
         Manifest::new("contacts", env!("CARGO_PKG_VERSION"))
             .contract("^1.14")
+            .protocols(&["carddav"])
             .capabilities(&[Capability::Db, Capability::Authz])
     }
 
@@ -109,6 +110,7 @@ impl Module for Contacts {
         &self,
         contributions: &mut stube_sdk::Contributions,
     ) -> Result<(), stube_sdk::ModuleError> {
+        contributions.add(stube_sdk::WellKnownClaim::new("carddav", "/dav/contacts/"));
         for route in dav::routes() {
             contributions.add(route);
         }
