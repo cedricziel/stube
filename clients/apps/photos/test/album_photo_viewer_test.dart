@@ -61,6 +61,13 @@ class _Server {
   String role = 'owner';
   bool pageFails = false;
   Completer<void>? pageGate;
+
+  /// Holds back the first page.
+  Completer<void>? refreshGate;
+
+  /// Photos whose thumbnails are refused once [thumbGate] opens.
+  final deniedThumbs = <int>{};
+  final thumbGate = Completer<void>();
   final denied = <int>{};
 
   late final http.Client client = MockClient((request) async {
@@ -100,6 +107,8 @@ class _Server {
       if (cursor != null) {
         await pageGate?.future;
         if (pageFails) return _problem(500, 'internal');
+      } else {
+        await refreshGate?.future;
       }
       final index = int.parse(cursor ?? '0');
       return _json({
@@ -109,6 +118,11 @@ class _Server {
     }
     if (path.endsWith('/thumbnail/preview') &&
         denied.any((n) => path.contains(_id(n).split(':').last))) {
+      return _problem(404, 'not-found');
+    }
+    if (path.endsWith('/thumbnail/thumb') &&
+        deniedThumbs.any((n) => path.contains(_id(n).split(':').last))) {
+      await thumbGate.future;
       return _problem(404, 'not-found');
     }
     if (path.contains('/thumbnail/')) return http.Response.bytes(_png, 200);
@@ -244,6 +258,7 @@ void main() {
       ]
       ..pageFails = true;
     await openPhoto(tester);
+    expect(find.text('Couldn’t load more photos'), findsOneWidget);
     await tap(tester, find.byTooltip('Next photo'));
     expect(find.text('Couldn’t load more photos'), findsOneWidget);
 
@@ -388,6 +403,63 @@ void main() {
     await tap(tester, find.byTooltip('Back to album contents'));
     expect(tester.getRect(tile(11)).top, greaterThanOrEqualTo(window.top));
     expectFocus(11);
+  });
+
+  testWidgets('a_refresh_without_the_open_photo_says_so', (tester) async {
+    await openPhoto(tester);
+    await tap(tester, find.byTooltip('Back to album contents'));
+    server.refreshGate = Completer<void>();
+    await tap(tester, find.byTooltip('Refresh album contents'));
+    await tap(tester, find.byType(StubeMediaTile).first);
+    expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
+
+    server.pages = [
+      [2],
+    ];
+    server.refreshGate!.complete();
+    await settle(tester);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(PhotosLibraryStillPreview), findsNothing);
+    expect(
+      find.text('This photo is no longer available in this album.'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('closing_finds_the_photo_after_others_before_it_went', (
+    tester,
+  ) async {
+    server
+      ..pages = [
+        [for (var n = 11; n <= 110; n++) n],
+      ]
+      ..deniedThumbs.addAll([for (var n = 11; n <= 45; n++) n]);
+    await openPhoto(tester);
+    await tap(tester, find.byTooltip('Back to album contents'));
+    await tester.drag(find.byType(StubeMediaGrid), const Offset(0, -900));
+    await tester.pumpAndSettle();
+    final window = tester.getRect(find.byType(StubeMediaGrid));
+    final shown = find
+        .byType(StubeMediaTile)
+        .evaluate()
+        .firstWhere(
+          (element) =>
+              tester.getRect(find.byWidget(element.widget)).top > window.top,
+        );
+    final id = (shown.widget as StubeMediaTile).item.id;
+    final opened = int.parse(id.split('-').last);
+    expect(opened, greaterThan(45));
+    await tap(tester, find.byWidget(shown.widget));
+
+    server.thumbGate.complete();
+    await settle(tester);
+    await tap(tester, find.byTooltip('Back to album contents'));
+    expectFocus(opened);
+    final tile = tester.getRect(
+      find.byWidgetPredicate((w) => w is StubeMediaTile && w.item.id == id),
+    );
+    expect(tile.top, greaterThanOrEqualTo(window.top - 0.01));
+    expect(tile.bottom, lessThanOrEqualTo(window.bottom + 0.01));
   });
 
   testWidgets('a_photo_that_is_gone_closes_the_viewer', (tester) async {

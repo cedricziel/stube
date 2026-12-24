@@ -566,6 +566,9 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     super.setState(fn);
     // At once: the next page can bring the same photo back before a frame is built.
     if (_viewed case final viewed? when !_holds(viewed)) {
+      if (!_accessLost && !_assets.any((item) => item.id == viewed.id)) {
+        _removalNotice ??= _goneNotice;
+      }
       _viewerOwnership.value++;
     }
     _viewerChanges.value++;
@@ -658,6 +661,13 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     if (!repeated) _loadAhead();
   }
 
+  /// What decides where the tile of [id] is while nobody scrolls: the grid's space and the number
+  /// of tiles before it.
+  (BoxConstraints?, int) _placeOf(String id) => (
+    _gridSpace,
+    _assets.where(_matchesFilter).toList().indexWhere((item) => item.id == id),
+  );
+
   void _openStill(String assetId) {
     final asset = _assets.where((item) => item.id == assetId).firstOrNull;
     if (!mounted ||
@@ -668,7 +678,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         !_eligible(asset)) {
       return;
     }
-    final space = _gridSpace;
+    final place = _placeOf(assetId);
     final session = widget.session;
     setState(() {
       _viewed = asset;
@@ -686,7 +696,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     unawaited(
       Navigator.of(context)
           .push(route)
-          .whenComplete(() => _viewerClosed(route, assetId, space)),
+          .whenComplete(() => _viewerClosed(route, assetId, place)),
     );
     _loadAhead();
   }
@@ -694,19 +704,19 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   void _viewerClosed(
     Route<void> route,
     String openerId,
-    BoxConstraints? space,
+    (BoxConstraints?, int) place,
   ) {
     if (!mounted || !identical(route, _viewerRoute)) return;
     _viewerRoute = null;
     setState(() => _viewed = null);
-    unawaited(_returnTo(_around, openerId, space));
+    unawaited(_returnTo(_around, openerId, place));
   }
 
   /// Goes back to the first of [ids] the album still holds, else to the bar.
   Future<void> _returnTo(
     List<String> ids,
     String openerId,
-    BoxConstraints? space,
+    (BoxConstraints?, int) place,
   ) async {
     bool valid() =>
         mounted &&
@@ -729,7 +739,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       if (!valid()) return;
       final id = target();
       if (id == null) break;
-      if (id != openerId || space != _gridSpace) _gridScroller.reveal(id);
+      if (id != openerId || place != _placeOf(id)) _gridScroller.reveal(id);
       final node = _gridFocus.traversalDescendants
           .where((node) => _tileId(node) == id)
           .firstOrNull;
@@ -768,14 +778,20 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
                   'Remove this photo${asset.hasMotion ? ' and its paired clip' : ''} from “${widget.album.title}”? The photo stays in your library.',
               run: () => _remove(asset),
             ),
-      notice: !_advance
-          ? null
-          : _loadingMore
-          ? 'Loading more photos…'
-          : 'Couldn’t load more photos',
+      notice: _viewerNotice(asset),
       onMove: _moveViewer,
       now: () => _now,
     );
+  }
+
+  /// What the viewer says about the photos after the last loaded one.
+  String? _viewerNotice(PhotosTimelineBucketItem viewed) {
+    final order = _viewedOrder(viewed);
+    if (order.index < 0 || order.next != null || !order.more) return null;
+    if (_loadingMore) return _advance ? 'Loading more photos…' : null;
+    return _advance || _failedCursor != null
+        ? 'Couldn’t load more photos'
+        : null;
   }
 
   /// A client for the pages over the album, which end the session themselves.
