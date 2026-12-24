@@ -66,11 +66,14 @@ final class BackgroundLaunch {
   }
 }
 
-/// The schedule of the phone's system where the app has one (iPhone and Android), or null.
-BackgroundTasks? platformBackgroundTasks() => switch (defaultTargetPlatform) {
-  TargetPlatform.iOS || TargetPlatform.android => BackgroundTasks(),
-  _ => null,
-};
+/// The schedule of the phone's system where the app has one, or null. Android's is asked only when
+/// [androidOffered], the build offering the switch, until it has been tried there.
+BackgroundTasks? platformBackgroundTasks({required bool androidOffered}) =>
+    switch (defaultTargetPlatform) {
+      TargetPlatform.iOS => BackgroundTasks(),
+      TargetPlatform.android when androidOffered => BackgroundTasks(),
+      _ => null,
+    };
 
 /// Dart's side of `dev.stube.photos/background_tasks` (`BackgroundTasks.swift`): asks the system
 /// for the next runs and receives the tasks it starts.

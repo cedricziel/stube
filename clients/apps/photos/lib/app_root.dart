@@ -1430,7 +1430,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   }
 
   BackgroundTasks? get _tasks =>
-      widget.backgroundTasks ?? platformBackgroundTasks();
+      widget.backgroundTasks ??
+      platformBackgroundTasks(androidOffered: widget.offerAutomaticBackup);
 
   // The account the system's schedule was last kept for: set again when another session shows.
   AccountSession? _scheduledFor;

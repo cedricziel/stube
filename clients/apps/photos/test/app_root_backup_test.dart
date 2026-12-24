@@ -1230,19 +1230,21 @@ void main() {
       expect(asked, ['schedule', 'cancel']);
     });
 
-    testWidgets('an_android_phone_is_asked_without_being_told_how', (
-      tester,
-    ) async {
-      await arrange(tester);
-      chooseAutomatic(alex);
+    testWidgets(
+      'an_android_phone_is_not_asked_while_the_switch_is_not_offered',
+      (tester) async {
+        await arrange(tester);
+        chooseAutomatic(alex);
 
-      await start(tester, silentNetwork());
-      for (var i = 0; i < 80 && asked.isEmpty; i++) {
-        await real_(tester, const Duration(milliseconds: 25));
-      }
+        await start(tester, silentNetwork());
+        for (var i = 0; i < 80 && asked.isEmpty; i++) {
+          await real_(tester, const Duration(milliseconds: 25));
+        }
 
-      expect(asked, ['schedule']);
-    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+        expect(asked, isEmpty);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
+    );
 
     testWidgets('a_platform_without_a_schedule_asks_for_nothing', (
       tester,
