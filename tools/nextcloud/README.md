@@ -53,3 +53,9 @@ The synthetic Holiday fixture disconnects partway through the second picture,
 restarts from disk and verifies that the first picture was uploaded once.
 It also exercises a lost reply, an inaccessible subtree and a newly shared
 destination. No household servers or credentials are required.
+
+For the same interruption with a disposable Stube database, run
+`cargo test -p stube --test private_import resume_against_running_files -- --ignored --nocapture`
+from the repository root with the usual test database setup and uv installed.
+This fixture uses loopback HTTP only inside the test, reads synthetic DAV
+responses and checks the resulting names and counts through MCP.
