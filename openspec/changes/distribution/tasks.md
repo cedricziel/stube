@@ -190,4 +190,4 @@ Requires: api-gateway group 13 ("OpenAPI document (scope `server`)"); api-gatewa
 
 ## 32. Image recovery drill (group 19.3)
 
-- [ ] 32.1 Run `deploy/tests/compose_recovery.sh` in the image job against stube:ci. Use a unique project, a separate tmpfs destination and fresh volumes after teardown. Verify the scheduled copy, missing marker refusal, invitation, restored bytes and authorization.
+- [x] 32.1 Run `deploy/tests/compose_recovery.sh` in the image job against stube:ci. Use a unique project, a separate tmpfs destination and fresh volumes after teardown. Verify the scheduled copy, missing marker refusal, invitation, restored bytes and authorization.
