@@ -397,3 +397,25 @@ async fn guest_cannot_discover() {
         );
     }
 }
+
+#[tokio::test]
+async fn capacity_preserves_export() {
+    let (db, ctx) = setup().await;
+    let h = Households::new(db.db().clone())
+        .create("Home")
+        .await
+        .unwrap()
+        .id;
+    let mut book = Book::open(&ctx, &user(h, Role::Member)).await.unwrap();
+    sqlx::query("INSERT INTO cards SELECT $1, i::text, i::text, gen_random_uuid(), $2 FROM generate_series(1,2000) AS i")
+        .bind(h.uuid()).bind(CARD).execute(book.0.conn()).await.unwrap();
+    assert_eq!(
+        book.create("shop.vcf", &Card::parse(CARD).unwrap())
+            .await
+            .unwrap_err()
+            .status()
+            .as_u16(),
+        507
+    );
+    assert_eq!(book.listing().await.unwrap().len(), 2000);
+}

@@ -109,6 +109,9 @@ pub(super) async fn find(
     if depth == Depth::Infinity {
         return Err(Status::FORBIDDEN.into_response());
     }
+    if body.len() > 4096 {
+        return Err(Status::PAYLOAD_TOO_LARGE.into_response());
+    }
     let mode = parse_propfind(body)
         .map_err(|_| Status::BAD_REQUEST.into_response())?
         .mode;
