@@ -337,6 +337,19 @@ Future<BackupSetup?> readBackupSetup(
   }
 }
 
+/// The backup policy saved in the setup record of [scope] in [durable], read now: `null` when
+/// there is no record or it cannot be read (nothing is then known about what the person chose).
+Future<BackupPolicy?> savedBackupPolicy(
+  Directory durable,
+  AccountScope scope,
+) async {
+  try {
+    return (await readBackupSetup(durable, scope))?.policy;
+  } on BackupSetupUnreadable {
+    return null;
+  }
+}
+
 BackupSetup _parseSetup(Object? json, AccountScope scope) {
   if (json is! Map<String, Object?>) throw const BackupSetupUnreadable();
   T field<T>(String key) {
