@@ -703,3 +703,9 @@ the service resets failure backoff. Each daily set contains its own object
 paths. Reuse an immutable object from the previous complete set by hard
 link when supported, after checking the hash. Fall back to copying on
 filesystems without hard links. The manifest is the final publication step.
+
+Run the same synthetic household assertions in the image workflow and on
+local throwaway clusters. On a hosted Linux runner isolate the Compose
+project and database volume with random names and keep the destination
+on /dev/shm (tmpfs). Tear down the source before provisioning replacement
+volumes. The image job never contacts a home server.

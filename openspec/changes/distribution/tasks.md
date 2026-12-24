@@ -187,3 +187,7 @@ Requires: api-gateway group 13 ("OpenAPI document (scope `server`)"); api-gatewa
 ## 31. Operator recovery guide (group 22)
 
 - [x] 31.1 Prove the recovery overlay mounts only the selected destination read-only at /recovery and writes to the replacement data volume with `test_recovery_overlay`. Document key custody, exclusions, retry and the clean restore drill.
+
+## 32. Image recovery drill (group 19.3)
+
+- [ ] 32.1 Run `deploy/tests/compose_recovery.sh` in the image job against stube:ci. Use a unique project, a separate tmpfs destination and fresh volumes after teardown. Verify the scheduled copy, missing marker refusal, invitation, restored bytes and authorization.
