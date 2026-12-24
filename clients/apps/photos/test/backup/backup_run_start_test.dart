@@ -8,16 +8,17 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:drift/drift.dart'
     show ApplyInterceptor, QueryExecutor, QueryInterceptor, driftRuntimeOptions;
 import 'package:drift/native.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:photos/background_backup.dart';
 import 'package:photos/backup/automatic_backup.dart';
+import 'package:photos/backup/background_tasks.dart';
 import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/backup/backup_ledger.dart';
 import 'package:photos/backup/backup_policy.dart';
@@ -1326,6 +1327,57 @@ void main() {
       expect(done, isTrue);
       expect(native.submitted, isEmpty);
       expect(library.untouched, isTrue);
+    });
+  });
+
+  group('the schedule a headless run keeps', () {
+    const channel = MethodChannel(BackgroundTasks.channelName);
+    late List<MethodCall> asked;
+
+    setUp(() async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      asked = [];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            asked.add(call);
+            return null;
+          });
+    });
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+
+    Future<bool> keep() => keepScheduledFor(
+      session,
+      Directory('${dir.path}/app'),
+      BackgroundTasks(),
+    );
+
+    test('the_choice_on_with_a_setup_asks_for_the_next_runs', () async {
+      await register(policy: const BackupPolicy(onlyWhileCharging: true));
+      await AutomaticBackupSwitch(durable, scope).write(on: true);
+
+      expect(await keep(), isTrue);
+
+      expect(asked.map((c) => c.method), ['schedule']);
+      expect(asked.single.arguments, {'requiresExternalPower': true});
+    });
+
+    test('the_choice_off_takes_the_requests_back', () async {
+      await register();
+
+      expect(await keep(), isTrue);
+
+      expect(asked.map((c) => c.method), ['cancel']);
+    });
+
+    test('the_choice_on_without_a_setup_asks_for_nothing', () async {
+      await AutomaticBackupSwitch(durable, scope).write(on: true);
+
+      expect(await keep(), isTrue);
+
+      expect(asked.map((c) => c.method), ['cancel']);
     });
   });
 
