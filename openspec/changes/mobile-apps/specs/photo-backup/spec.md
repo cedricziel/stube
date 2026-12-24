@@ -278,6 +278,13 @@ The app SHALL run at most one backup run per device at a time across isolates an
 - **THEN** that run is asked to stop at a file boundary and counts as done, the press waits up to 30 seconds for the lock, and the person's run starts as soon as it is free
 - **AND** a lock that stays held after that time is said by the run ("Another backup is already running on this phone"), never by a press that fails
 
+#### Scenario: The person's run goes on when they leave Photos (iOS 26 and later)
+
+- **WHEN** the person starts a backup run on an iPhone with iOS 26 or later and leaves Photos
+- **THEN** the system keeps the run going as a continued processing task and shows how far it is, and the Backup screen says that a backup goes on when the person leaves Photos
+- **AND** the task is asked for so that it starts at once or not at all, never waiting in a queue, and ends with the run
+- **AND** where the system says no (an earlier iOS, no room, the system under load) leaving Photos or locking the screen stops the run as before, and the screen says so
+
 ### Requirement: The person chooses all photos or selected albums
 
 Backup setup and the backup settings SHALL offer "All photos", preselected, and "Selected albums" with any number of the phone's albums, shown with name, cover and count. The choice SHALL apply to every run and to every count of what a backup covers or still lacks.
