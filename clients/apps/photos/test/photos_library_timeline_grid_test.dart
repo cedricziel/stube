@@ -245,6 +245,109 @@ void main() {
     expect(title.value, isNull);
   });
 
+  testWidgets('a_fling_goes_on_smoothly_while_a_month_above_loads', (
+    tester,
+  ) async {
+    _phone(tester);
+    // Thirty days: July is thousands of pixels taller than its estimate.
+    final days = [
+      for (var i = 0; i < 90; i++)
+        PhotosTimelineBucketItem(
+          archived: false,
+          favourite: false,
+          hasMotion: false,
+          id: _id('2019-07', i),
+          kind: 'photo',
+          takenLocal:
+              '2019-07-${(30 - i ~/ 3).toString().padLeft(2, '0')}T12:00:00',
+          thumbV: 'v1',
+        ),
+    ];
+    Widget grid({required bool loaded}) => _app(
+      PhotosLibraryTimelineGrid(
+        months: [
+          _month('2019-07', 90, items: loaded ? days : null),
+          _full('2019-06', 600),
+        ],
+      ),
+    );
+
+    // The screen position of one photo, frame by frame, through a fling.
+    Future<(List<double>, double)> fling({required bool load}) async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(grid(loaded: false));
+      _controller(tester).jumpTo(6000);
+      await tester.pumpAndSettle();
+      final before = _controller(tester).position.maxScrollExtent;
+      await tester.fling(
+        find.byType(CustomScrollView),
+        const Offset(0, -300),
+        1500,
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+      // A moving list takes no hits: pick by position, low on the screen.
+      final photo = tester
+          .widgetList<StubeMediaTile>(find.byType(StubeMediaTile))
+          .map((tile) => tile.item.id)
+          .lastWhere((id) {
+            final top = tester
+                .getTopLeft(find.byKey(ValueKey('photos-library-item-$id')))
+                .dy;
+            return top < 600;
+          });
+      final finder = find.byKey(ValueKey('photos-library-item-$photo'));
+      final path = <double>[tester.getTopLeft(finder).dy];
+      for (var frame = 0; frame < 12; frame++) {
+        if (frame == 3 && load) await tester.pumpWidget(grid(loaded: true));
+        await tester.pump(const Duration(milliseconds: 16));
+        path.add(tester.getTopLeft(finder).dy);
+      }
+      final grown = _controller(tester).position.maxScrollExtent - before;
+      await tester.pumpAndSettle();
+      return (path, grown);
+    }
+
+    final (still, _) = await fling(load: false);
+    final (moving, grown) = await fling(load: true);
+
+    expect(grown, greaterThan(1000));
+    // It was moving, and goes on moving after the month arrived.
+    expect(moving.first - moving.last, greaterThan(100));
+    expect(moving[8] - moving.last, greaterThan(20));
+    for (var frame = 1; frame < still.length; frame++) {
+      expect(
+        moving[frame] - moving[frame - 1],
+        closeTo(still[frame] - still[frame - 1], 4),
+        reason: 'frame $frame',
+      );
+    }
+  });
+
+  testWidgets('the_oldest_end_of_a_long_list_is_reached_exactly', (
+    tester,
+  ) async {
+    _phone(tester);
+    await tester.pumpWidget(
+      _app(
+        PhotosLibraryTimelineGrid(
+          months: [
+            for (var m = 12; m > 1; m--)
+              _month('2019-${m.toString().padLeft(2, '0')}', 900),
+            _full('2019-01', 3),
+          ],
+        ),
+      ),
+    );
+    final position = _controller(tester).position;
+    final end = position.maxScrollExtent;
+    _controller(tester).jumpTo(end);
+    await tester.pumpAndSettle();
+
+    expect(position.maxScrollExtent, end);
+    expect(position.pixels, end);
+    expect(_tile('2019-01', 2).hitTestable(), findsOneWidget);
+  });
+
   testWidgets('an_unreadable_month_says_so_in_its_place', (tester) async {
     _phone(tester);
     var retries = 0;
