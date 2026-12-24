@@ -101,3 +101,17 @@ fn rejects_malformed_observance_numbers() {
         .replace("BYDAY=-1SU", "BYDAY=-01SU");
     assert!(Series::parse(padded.as_bytes()).is_some());
 }
+
+#[test]
+fn rejects_malformed_calendar_text() {
+    for invalid in [
+        ORIGINAL.replace("Practice", r"Practice\q"),
+        ORIGINAL.replace("TZNAME:CET", "TZNAME:CE,T"),
+        ORIGINAL.replace("Stube", "Stu;be"),
+        ORIGINAL.replace("pickup\r", "pickup\\\r"),
+    ] {
+        assert!(Series::parse(invalid.as_bytes()).is_none());
+    }
+    let escaped = ORIGINAL.replace("Practice", r"Practice\;\nA\,B\\C");
+    assert!(Series::parse(escaped.as_bytes()).is_some());
+}

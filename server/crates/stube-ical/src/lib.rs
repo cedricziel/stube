@@ -95,6 +95,9 @@ fn properties<'a>(lines: &mut Lines<'a>) -> Option<Fields<'a>> {
     let mut fields = Fields::new();
     while let Some(line) = lines.next_if(|s| !s.starts_with("BEGIN:") && !s.starts_with("END:")) {
         let (key, value) = line.split_once(':')?;
+        if matches!(key, "SUMMARY" | "PRODID" | "TZNAME") {
+            validate_text(value)?;
+        }
         if fields.len() >= 16
             || value.trim().is_empty()
             || line.chars().any(char::is_control)
@@ -104,6 +107,18 @@ fn properties<'a>(lines: &mut Lines<'a>) -> Option<Fields<'a>> {
         }
     }
     Some(fields)
+}
+
+fn validate_text(value: &str) -> Option<()> {
+    let mut chars = value.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            ',' | ';' => return None,
+            '\\' if !matches!(chars.next()?, '\\' | ',' | ';' | 'N' | 'n') => return None,
+            _ => {}
+        }
+    }
+    Some(())
 }
 
 fn timestamp(value: &str) -> Option<NaiveDateTime> {
