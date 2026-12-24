@@ -146,4 +146,12 @@ class PhotoSaverTest {
         }
         assertFalse(item.published > 0)
     }
+
+    @Test
+    fun aMotionClipGoesToMoviesAndAPhotoToPictures() {
+        assertEquals(PhotoPlace.Video, PhotoPlace.of("video/quicktime"))
+        assertEquals(PhotoPlace.Video, PhotoPlace.of("video/mp4"))
+        assertEquals(PhotoPlace.Picture, PhotoPlace.of("image/jpeg"))
+        assertEquals(PhotoPlace.Picture, PhotoPlace.of("image/heic"))
+    }
 }

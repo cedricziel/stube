@@ -24,8 +24,28 @@ enum class PhotoSaveFailure(val code: String) {
 class PhotoSaveException(val failure: PhotoSaveFailure, cause: Throwable? = null) :
     Exception(failure.code, cause)
 
+/** Where a file of a given type is added: photos to Pictures, a motion clip to Movies. */
+enum class PhotoPlace {
+    Picture,
+    Video,
+    ;
+
+    /** The shared folder of this place; read when saving, because it comes from the platform. */
+    val directory: String
+        get() = when (this) {
+            Picture -> Environment.DIRECTORY_PICTURES
+            Video -> Environment.DIRECTORY_MOVIES
+        }
+
+    companion object {
+        fun of(mimeType: String): PhotoPlace =
+            if (mimeType.startsWith("video/")) Video else Picture
+    }
+}
+
 /**
- * Adds an original file to the shared Pictures collection, all or nothing.
+ * Adds an original file to the shared Pictures collection, or a video to Movies, all or nothing.
+ * Android has no Live Photo: a photo's motion clip is added as a video beside it.
  *
  * The row is inserted pending, so no other app sees it while it is written. It is published only
  * after the stream closed, and it is deleted if anything fails, so a full disk or a write error
@@ -38,15 +58,21 @@ object PhotoSaver {
         if (!source.isFile || Files.isSymbolicLink(source.toPath())) {
             throw PhotoSaveException(PhotoSaveFailure.Unsupported)
         }
+        val place = PhotoPlace.of(mimeType)
         val pending = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
             put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, place.directory)
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
         val inserted = try {
             resolver.insert(
-                MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+                when (place) {
+                    PhotoPlace.Picture ->
+                        MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                    PhotoPlace.Video ->
+                        MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                },
                 pending,
             )
         } catch (error: Throwable) {
