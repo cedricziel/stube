@@ -8,7 +8,15 @@ import 'backup/library_source.dart' show LibraryAlbum;
 /// The phone's albums as the choice of what to back up shows them.
 final class BackupSetupAlbums {
   /// Albums read with [list], their pictures with [cover].
-  const BackupSetupAlbums({required this.list, required this.cover});
+  const BackupSetupAlbums({
+    required this.list,
+    required this.cover,
+    this.knowsEmpty = true,
+  });
+
+  /// Whether an empty album is listed, so that one missing from the list is gone. An Android
+  /// folder without a photo is not there at all.
+  final bool knowsEmpty;
 
   /// The albums that hold anything the app may see.
   final Future<List<LibraryAlbum>> Function() list;
@@ -126,7 +134,15 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
                   ),
                 );
               }
-              if (albums.isEmpty) {
+              // An empty album is offered only while it is picked.
+              final offered = [
+                for (final album in albums)
+                  if (album.count > 0 || picked.contains(album.id)) album,
+              ];
+              final missing = picked.difference({
+                for (final album in albums) album.id,
+              });
+              if (offered.isEmpty && missing.isEmpty) {
                 return Padding(
                   padding: EdgeInsets.symmetric(horizontal: tokens.space4),
                   child: const StubeMessageBlock.info(
@@ -136,7 +152,8 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
               }
               return Column(
                 children: <Widget>[
-                  for (final album in albums) _album(album, tokens),
+                  for (final album in offered) _album(album, tokens),
+                  for (final id in missing) _missing(id, tokens),
                 ],
               );
             },
@@ -162,6 +179,26 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
       // An Android folder can be without a name.
       title: Text(album.name.isEmpty ? 'Other' : album.name),
       subtitle: Text(album.count == 1 ? '1 item' : '${album.count} items'),
+    );
+  }
+
+  /// A picked album the phone no longer lists; it can only be taken out.
+  Widget _missing(String id, StubeTokens tokens) {
+    final picked = widget.picked!;
+    final changed = widget.onChanged;
+    return CheckboxListTile(
+      key: ValueKey(('photos-backup-album', id)),
+      value: true,
+      onChanged: changed == null
+          ? null
+          : (_) => changed(picked.difference({id})),
+      // Keeps its words in line with the albums above.
+      secondary: ExcludeSemantics(child: _cover(null, tokens)),
+      title: Text(
+        widget.albums.knowsEmpty
+            ? 'An album no longer on this phone'
+            : 'A folder with no photos now',
+      ),
     );
   }
 

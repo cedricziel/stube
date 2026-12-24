@@ -4,6 +4,7 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:photos/backup/background_tasks.dart';
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -108,13 +109,18 @@ void main() {
         expect(request.url.queryParameters['type'], 'photos/asset');
       }
     }
+    // The phone's schedule is kept as the saved choice says at sign-in: the one thing asked of it.
     expect(
-      scene.channels.where((name) => !name.startsWith('flutter/')),
+      scene.channels.where(
+        (name) =>
+            !name.startsWith('flutter/') && name != BackgroundTasks.channelName,
+      ),
       isEmpty,
     );
     expect(
       scene.channels.where(
         (name) =>
+            name != BackgroundTasks.channelName &&
             RegExp('permission|photo', caseSensitive: false).hasMatch(name),
       ),
       isEmpty,

@@ -231,7 +231,7 @@ Future<bool> runScheduledBackupFor(
   final start = BackupRunStart(
     session: session,
     directories: AccountDirectories(base),
-    source: parts.source ?? deviceLibrarySource(),
+    source: parts.source ?? deviceLibrarySource(withoutScreen: true),
     conditions: parts.conditions ?? deviceConditionsFrom(),
     isCurrent: () => true,
     sessionEnded: never,
@@ -268,7 +268,7 @@ bool scheduledRunDone(ForegroundRunResult result) => switch (result) {
   // Backup is off, the journal could not be read, or another run holds the lock: nothing to retry.
   RunNotStarted() => true,
   RunEnded(:final stopReason) => switch (stopReason) {
-    'error' || 'files-unreachable' || 'cancelled' => false,
+    'error' || 'files-unreachable' || 'cancelled' || 'choice-changed' => false,
     _ => true,
   },
 };

@@ -340,6 +340,41 @@ void main() {
     });
   });
 
+  group('backup settings', () {
+    pageTest('a set-up phone changes what it backs up', (tester) async {
+      w.source.members = {
+        'camera': {'a'},
+      };
+      final backup = w.makeBackup();
+      await tester.runAsync(() => w.register(backup));
+      await show(tester, backup);
+      await untilShown(tester, _backUpNow, 'the status');
+
+      await tester.tap(find.byKey(const ValueKey('photos-backup-settings')));
+      await untilShown(tester, find.text('Selected albums'), 'the settings');
+      await tester.tap(find.text('Selected albums'));
+      await untilShown(tester, find.text('camera'), 'the albums');
+      await tester.tap(find.text('camera'));
+      await tester.pump();
+      await tester.tap(
+        find.byKey(const ValueKey('photos-backup-settings-save')),
+      );
+      await untilShown(
+        tester,
+        find.text('Saved. Nothing was deleted.'),
+        'the save',
+      );
+
+      final setup = await tester.runAsync(
+        () => readBackupSetup(
+          w.directories.durableFor(backupWorldOrigin, backupWorldAccount),
+          w.scope,
+        ),
+      );
+      expect(setup!.albums, {'camera'});
+    });
+  });
+
   group('a backup from a day on', () {
     pageTest('never claims that older items are backed up', (tester) async {
       final backup = w.makeBackup();
@@ -614,6 +649,38 @@ void main() {
       expect(find.textContaining('goes on when you leave'), findsNothing);
       read.complete();
       await until(tester, () => !backup.busy, 'the run to end');
+    });
+  });
+
+  group('what to back up changes during a run', () {
+    pageTest('says so, and not that Photos was left', (tester) async {
+      final backup = w.makeBackup();
+      await tester.runAsync(() => w.register(backup));
+      await show(tester, backup);
+      await untilShown(tester, _backUpNow, 'the status');
+      final read = w.source.hold = Completer<void>();
+      w.source.reached = Completer<void>();
+      await tester.tap(_backUpNow);
+      await until(tester, () => w.source.reached!.isCompleted, 'the run');
+      await tester.runAsync(
+        () => writeAlbumChoice(
+          w.directories.durableFor(backupWorldOrigin, backupWorldAccount),
+          w.scope,
+          {'other'},
+        ),
+      );
+      read.complete();
+      await until(tester, () => !backup.busy, 'the run to end');
+
+      final changed = find.textContaining('what to back up changed');
+      await untilShown(tester, changed, 'the words');
+      expect(find.textContaining('left Photos'), findsNothing);
+
+      w.source.hold = null;
+      await tester.tap(_backUpNow);
+      await untilShown(tester, _backUpNow, 'the next run');
+      await until(tester, () => !backup.busy, 'that run to end');
+      expect(changed, findsNothing);
     });
   });
 
