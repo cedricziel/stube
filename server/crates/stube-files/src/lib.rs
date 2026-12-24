@@ -153,6 +153,9 @@ impl Module for Files {
             contributions.add(route);
         }
         contributions.add(versions::route());
+        contributions.add(versions::restore_route_spec());
+        contributions
+            .add(versions::restore_tool().map_err(|error| ModuleError(error.to_string()))?);
         contributions.add(versions::tool().map_err(|error| ModuleError(error.to_string()))?);
         for route in uploads::routes() {
             contributions.add(route);

@@ -1,14 +1,15 @@
 //! Owner-only recovery of the previous distinct save of a Home file.
 use crate::tree::Chain;
 use axum::{
-    Json,
+    Extension, Json,
     extract::{Path, State},
-    routing::get,
+    response::{IntoResponse, Response},
+    routing::{get, post},
 };
 use http::Method;
 use serde::Serialize;
 use serde_json::{Value, json};
-use stube_sdk::authz::ObjectRef;
+use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::db::sqlx;
 use stube_sdk::http::HouseholdPrincipal;
 use stube_sdk::mcp::{IncompleteTool, OutputTrust, ToolAnnotations, ToolSpec};
@@ -23,7 +24,8 @@ use stube_sdk::openapi::openapi::{
 use stube_sdk::openapi::{PartialSchema as _, ToSchema};
 use stube_sdk::time::OffsetDateTime;
 use stube_sdk::{
-    CoreProblem, GlobalId, HouseholdTx, ModuleCtx, Principal, Problem, RouteSpec, TxScope,
+    CoreProblem, GlobalId, Grant, HouseholdTx, IdempotencyCompletion, ModuleCtx, Principal,
+    Problem, RouteMeta, RouteSpec, StoredResponse, TxScope,
 };
 use uuid::Uuid;
 
@@ -208,6 +210,194 @@ pub(crate) async fn call(
         .ok_or_else(missing)?;
     match action {
         "versions" => Ok(json!(list(ctx, p, file.uuid()).await?)),
+        "restore_version" => {
+            let mut tx = ctx.begin(&TxScope::from_principal(p)?).await?;
+            let current = authorize(ctx, &mut tx, p, file.uuid()).await?;
+            let selection = Selection {
+                id: file.uuid(),
+                version: args["version"].as_i64().unwrap_or_default(),
+                tag: args["if_match"].as_str().unwrap_or_default(),
+            };
+            let result = swap(ctx, &mut tx, p, selection, current).await?;
+            tx.commit().await?;
+            Ok(json!(result))
+        }
         _ => Err(missing()),
     }
+}
+
+struct Selection<'a> {
+    id: Uuid,
+    version: i64,
+    tag: &'a str,
+}
+
+async fn swap(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    p: &Principal,
+    selection: Selection<'_>,
+    current: i64,
+) -> Result<FileVersions, Problem> {
+    let stale = || Problem::core(CoreProblem::PreconditionFailed);
+    let id = selection.id;
+    if selection.tag != format!("\"{current}\"") {
+        return Err(stale());
+    }
+    crate::dav::locks::check_rest_lock(tx, p, id).await?;
+    let account = crate::spaces::home_owner(p).ok_or_else(missing)?;
+    let (bytes, size, media_type): (Vec<u8>, i64, Option<String>) = sqlx::query_as(
+        "SELECT blob_hash,size,media_type FROM m_files.previous_versions
+         WHERE file_id=$1 AND account_id=$2 AND content_version=$3 FOR UPDATE",
+    )
+    .bind(id)
+    .bind(account)
+    .bind(selection.version)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?
+    .ok_or_else(stale)?;
+    let hash = crate::uploads::blake3_of(&bytes).ok_or_else(missing)?;
+    let file = crate::uploads::writable_file(ctx, tx, p, id).await?;
+    let previous = file.previous.as_ref().ok_or_else(missing)?;
+    let source = crate::history::object(id)?;
+    // The blob store requires a view grant on the source. It exists only
+    // inside this transaction, after live authorization, never on a share.
+    let key = TupleKey::new(
+        ObjectRef::from(&source),
+        "owner",
+        SubjectRef::new("core/account", account),
+    );
+    let authz = ctx.authz()?;
+    authz
+        .write(tx, p, &[TupleWrite::permanent(key.clone())], &[])
+        .await?;
+    crate::uploads::attach(
+        ctx,
+        tx,
+        p,
+        id,
+        &hash,
+        Grant::Via(&source),
+        &file.hint,
+        None,
+        Some((previous, media_type.as_deref())),
+    )
+    .await?;
+    authz.write(tx, p, &[], &[key]).await?;
+    sqlx::query("UPDATE m_files.nodes SET size=$2,media_type=$3 WHERE id=$1")
+        .bind(id)
+        .bind(size)
+        .bind(media_type)
+        .execute(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+    crate::uploads::published(ctx, tx, p, id, crate::events::Verb::Updated).await?;
+    read(tx, p, id, current + 1).await
+}
+
+async fn restore_route(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+    Path((id, version)): Path<(Uuid, i64)>,
+    completion: Option<Extension<IdempotencyCompletion>>,
+    replay: Option<Extension<StoredResponse>>,
+    headers: http::HeaderMap,
+) -> Result<Response, Problem> {
+    let mut tx = ctx.begin(&TxScope::from_principal(&p)?).await?;
+    let current = authorize(&ctx, &mut tx, &p, id).await?;
+    if let Some(Extension(stored)) = replay {
+        tx.commit().await?;
+        let mut response = Response::builder().status(stored.status);
+        for (name, value) in &stored.headers {
+            response = response.header(name, value);
+        }
+        let mut response = response
+            .body(axum::body::Body::from(stored.body.clone()))
+            .map_err(|e| Problem::internal(&e))?;
+        response.extensions_mut().insert(stored);
+        return Ok(response);
+    }
+    let mut tags = headers.get_all(http::header::IF_MATCH).iter();
+    let tag = tags
+        .next()
+        .filter(|_| tags.next().is_none())
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    let result = swap(&ctx, &mut tx, &p, Selection { id, version, tag }, current).await?;
+    let etag =
+        http::HeaderValue::from_str(&result.content_etag).map_err(|e| Problem::internal(&e))?;
+    if let Some(Extension(completion)) = completion {
+        let response = StoredResponse {
+            status: 200,
+            headers: vec![
+                ("content-type".into(), "application/json".into()),
+                ("etag".into(), result.content_etag.clone()),
+            ],
+            body: serde_json::to_vec(&result)
+                .map_err(|e| Problem::internal(&e))?
+                .into(),
+        };
+        completion.complete(tx.conn(), &response).await?;
+    }
+    tx.commit().await?;
+    Ok(([(http::header::ETAG, etag)], Json(result)).into_response())
+}
+
+const RESTORE: &str = "/files/{id}/versions/{version}/restore";
+
+pub(crate) fn restore_tool() -> Result<ToolSpec, IncompleteTool> {
+    ToolSpec::builder(
+        "restore_version",
+        "Restore previous save",
+        "Replace the current contents with the selected save. Current recipients can read the restored contents. The displaced save becomes the previous one.",
+    )
+    .input_schema(json!({
+        "type": "object",
+        "properties": {
+            "id": {"type": "string", "description": "Global Files file ID"},
+            "version": {"type": "integer"},
+            "if_match": {"type": "string", "description": "Current quoted content_etag from files_versions"}
+        },
+        "required": ["id", "version", "if_match"],
+        "additionalProperties": false
+    }))
+    .output_schema(output())
+    .annotations(ToolAnnotations::new(false, true, true, false))
+    .output_trust(OutputTrust::Trusted)
+    .rest_counterpart("POST", RESTORE)
+    .build()
+}
+
+pub(crate) fn restore_route_spec() -> RouteSpec {
+    use stube_sdk::openapi::openapi::header::Header;
+    let mut response = ApiResponse::new("Updated content tag and the displaced save");
+    response.content.insert(
+        "application/json".into(),
+        Content::new(Some(Ref::from_schema_name("FileVersions"))).into(),
+    );
+    response.headers.insert(
+        "ETag".into(),
+        Header::new(Schema::Object(
+            ObjectBuilder::new().schema_type(Type::String).build(),
+        ))
+        .into(),
+    );
+    let operation = OperationBuilder::new()
+        .operation_id(Some("restoreFileVersion"))
+        .tag("files")
+        .parameter(parameter("id", ParameterIn::Path))
+        .parameter(parameter("version", ParameterIn::Path))
+        .parameter(parameter("If-Match", ParameterIn::Header))
+        .response("200", response)
+        .response("404", ApiResponse::new("No editable Home file"))
+        .response(
+            "412",
+            ApiResponse::new("Select a previous save with the current content tag"),
+        )
+        .build();
+    RouteSpec::new(1, Method::POST, RESTORE, post(restore_route), operation).with_meta(
+        RouteMeta::rest(&Method::POST)
+            .with_idempotency(stube_sdk::route::IdempotencyMode::ReplayAuthorized),
+    )
 }

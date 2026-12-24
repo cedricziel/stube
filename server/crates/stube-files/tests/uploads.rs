@@ -1296,3 +1296,200 @@ async fn versions_rest_mcp_owner_only() {
         StatusCode::NOT_FOUND
     );
 }
+
+#[tokio::test]
+async fn restore_rest_mcp_swaps_once() {
+    let world = World::home().await;
+    let id = create_file(&world, "budget.txt", b"budget").await;
+    assert_eq!(
+        world.overwrite(&world.alice, id, b"B").await,
+        StatusCode::OK
+    );
+    let mut tx = begin(world.db.db(), world.alice.household_id().unwrap()).await;
+    grant(
+        &mut tx,
+        &world.alice,
+        vec![(file(id), "viewer", account_of(&world.bob))],
+    )
+    .await;
+    tx.commit().await.unwrap();
+    let (ctx, events, _) = common::context_with_recorders(
+        world.db.db(),
+        world.storage.handle(),
+        serde_json::Value::Null,
+    );
+    let path = format!("{FILES}/{id}/versions/1/restore");
+    let router = app(&world.db, ctx, world.alice.clone(), TOKEN);
+    let restore = || {
+        common::call_with(
+            router.clone(),
+            Method::POST,
+            &path,
+            TOKEN,
+            Some("\"restore\""),
+            &[("if-match", "\"2\"")],
+            None,
+        )
+    };
+    let (status, _, first) = restore().await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(first["content_etag"], "\"3\"");
+    assert_eq!(first["previous"]["version"], 2);
+    let (status, headers, replay) = restore().await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["idempotency-replayed"], "true");
+    assert_eq!(replay, first);
+    assert_eq!(events.of_type("dev.stube.files.file.updated").len(), 1);
+    let content = format!("{FILES}/{id}/content");
+    assert_eq!(
+        request(router.clone(), Method::GET, &content, TOKEN, &[])
+            .await
+            .2
+            .as_ref(),
+        b"budget"
+    );
+    let recipient = world.app(&world.bob);
+    assert_eq!(
+        request(recipient.clone(), Method::GET, &content, TOKEN, &[])
+            .await
+            .2
+            .as_ref(),
+        b"budget"
+    );
+    assert_eq!(
+        common::call(
+            recipient,
+            Method::GET,
+            &format!("{FILES}/{id}/versions"),
+            TOKEN,
+            None,
+            None
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    let args =
+        serde_json::json!({"id":format!("stube:files:file:{id}"),"version":2,"if_match":"\"3\""});
+    let undone = world
+        .tool(&world.alice, "restore_version", args.clone())
+        .await
+        .unwrap();
+    assert_eq!(undone["previous"]["version"], 3);
+    assert_eq!(
+        world
+            .tool(&world.alice, "restore_version", args)
+            .await
+            .unwrap_err()
+            .status(),
+        StatusCode::PRECONDITION_FAILED
+    );
+    assert_eq!(
+        request(router.clone(), Method::GET, &content, TOKEN, &[])
+            .await
+            .2
+            .as_ref(),
+        b"B"
+    );
+    let mut tx = begin(world.db.db(), world.alice.household_id().unwrap()).await;
+    revoke(
+        &mut tx,
+        &world.alice,
+        vec![(folder(world.root), "owner", account_of(&world.alice))],
+    )
+    .await;
+    tx.commit().await.unwrap();
+    assert_eq!(restore().await.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn restore_rechecks_access_and_tag() {
+    let world = World::home().await;
+    let id = create_file(&world, "budget.txt", b"budget").await;
+    assert_eq!(
+        world.overwrite(&world.alice, id, b"B").await,
+        StatusCode::OK
+    );
+    let mut tx = begin(world.db.db(), world.alice.household_id().unwrap()).await;
+    grant(
+        &mut tx,
+        &world.alice,
+        vec![(file(id), "editor", account_of(&world.bob))],
+    )
+    .await;
+    tx.commit().await.unwrap();
+    let path = format!("{FILES}/{id}/versions/1/restore");
+    for (actor, tag, status, problem) in [
+        (
+            &world.bob,
+            "\"2\"",
+            StatusCode::NOT_FOUND,
+            "urn:stube:problem:not-found",
+        ),
+        (
+            &world.alice,
+            "\"1\"",
+            StatusCode::PRECONDITION_FAILED,
+            "urn:stube:problem:precondition-failed",
+        ),
+        (
+            &world.alice,
+            "*",
+            StatusCode::PRECONDITION_FAILED,
+            "urn:stube:problem:precondition-failed",
+        ),
+    ] {
+        let (actual, _, body) = common::call_with(
+            world.app(actor),
+            Method::POST,
+            &path,
+            TOKEN,
+            None,
+            &[("if-match", tag)],
+            None,
+        )
+        .await;
+        assert_eq!(actual, status);
+        assert_eq!(body["type"], problem);
+        let args =
+            serde_json::json!({"id":format!("stube:files:file:{id}"),"version":1,"if_match":tag});
+        assert_eq!(
+            world
+                .tool(actor, "restore_version", args)
+                .await
+                .unwrap_err()
+                .type_uri(),
+            problem
+        );
+    }
+    assert_eq!(stored_version_and_refs(&world, id).await, (2, 2));
+    assert_eq!(
+        world.overwrite(&world.bob, id, b"newer").await,
+        StatusCode::OK
+    );
+    let (actual, _, _) = common::call_with(
+        world.app(&world.alice),
+        Method::POST,
+        &path,
+        TOKEN,
+        None,
+        &[("if-match", "\"2\"")],
+        None,
+    )
+    .await;
+    assert_eq!(actual, StatusCode::PRECONDITION_FAILED);
+    assert_eq!(stored_version_and_refs(&world, id).await, (3, 2));
+    assert_eq!(
+        request(
+            world.app(&world.alice),
+            Method::GET,
+            &format!("{FILES}/{id}/content"),
+            TOKEN,
+            &[]
+        )
+        .await
+        .2
+        .as_ref(),
+        b"newer"
+    );
+}
