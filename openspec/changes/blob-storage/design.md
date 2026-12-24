@@ -293,7 +293,7 @@ Counters change in the same transaction as the rows they summarize. Every decrem
 
 Instance scope may select, update and delete these rows but not insert them. Instance jobs that create rows (`expire-uploads` resuming a `committing` upload, scrub recreating a missing usage row) do those writes in a `HouseholdTx` for the row's household, as the commit path does.
 
-Rollback follows R23: restore the pre-upgrade backup and run the previous binary. Blob objects are never rewritten in place, so a restored database finds its objects. Objects written after the backup become orphans, and scrub removes them (decision 6).
+Rollback follows R23: restore the pre-upgrade backup and run the previous binary. Blob objects are never rewritten in place, so a restored database finds its objects. Objects written after the backup become orphans, and orphan cleanup removes them (decision 6).
 
 ### 5. Write path: publish outside the lock
 
@@ -408,8 +408,13 @@ A blob is therefore collected only when it has had no reference for `gc_grace` a
 **Scrub** (`core.blobs.scrub`, continuous instance job):
 
 - **Re-hash.** Read the object and hash it without holding a lock, remembering the `last_verified_at` value seen at the start. Then `UPDATE … SET state='corrupt' WHERE state='present' AND last_verified_at IS NOT DISTINCT FROM $seen`. A heal that finished during the read has set `last_verified_at = now()`, so the stale update matches nothing (review finding 10).
-- **Orphan objects** (review finding 2). List the household prefix. For each key with no row, take the advisory lock, re-check that there is still no row, `head` the object, and delete it only if its `last_modified` is older than `gc_grace`. A concurrent upload inserts its `pending` row (under the same lock) before it publishes, so scrub either sees the row or deletes before the upload's publish rewrites the object.
 - **Counters.** Reconcile usage counters and `unreferenced_since`.
+
+**Orphan cleanup** (`core.blobs.gc-orphans`, hourly instance job; a finished pass is followed by the next a day later). It shares `gc_delete` (report only by default) and `gc_grace` with GC, and does not wait for the re-hash scrub.
+
+- **Objects** (review finding 2). List `v1/`, continuing after the last key a bounded run handled. For each `v1/<household>/<aa>/<bb>/<hash>` of a known household with no row: try the advisory lock (busy keeps it), re-check that there is no row and no `committing` upload, and delete only if its `last_modified` is older than `gc_grace`. A concurrent upload inserts its `pending` row under the same lock before it publishes, so cleanup either sees the row or deletes before the publish writes the object.
+- **Staging files.** `<staging_dir>/<household>/<upload>.part` of a known household, older than `gc_grace`, with no upload in state `open` or `committing`.
+- **Containment.** The local backend and the staging directory are walked without following links (the `object_store` local listing follows them). Anything that does not parse, or belongs to an unknown household, is counted and kept, so an empty or unrelated database removes nothing.
 
 The race cases:
 
@@ -418,7 +423,7 @@ The race cases:
 - **Upload against orphan cleanup.** Covered above.
 - **Release against release.** Serialized by `FOR UPDATE`.
 - **Scrub against heal.** Guarded by `last_verified_at`.
-- **Crash between GC's commit and its object delete.** Leaves an orphan, which scrub removes.
+- **Crash between GC's commit and its object delete.** Leaves an orphan, which orphan cleanup removes.
 
 ### 7. Upload state machine
 
@@ -518,6 +523,7 @@ Jobs (`RecurringJob`, instance scope):
 | Job                         | Schedule                                                                                                                                          |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `core.blobs.gc`             | hourly                                                                                                                                            |
+| `core.blobs.gc-orphans`     | hourly; a new pass at most daily                                                                                                                  |
 | `core.blobs.expire-uploads` | every 15 min. Also resumes or fails `committing` uploads, purges terminal uploads older than 24 h, and deletes expired claims (adjusting charges) |
 | `core.blobs.scrub`          | continuous, token bucket `scrub_rate`                                                                                                             |
 | `core.blobs.manifest`       | daily, plus a debounced enqueue (dedup key per household, 10 min delay) after reference changes                                                   |

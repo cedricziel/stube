@@ -80,6 +80,7 @@ struct Inner {
     events: OnceLock<Arc<dyn Events>>,
     /// What the last collection could free.
     reclaimable: crate::gc::Reclaimable,
+    orphans: crate::orphans::State,
 }
 
 impl fmt::Debug for Inner {
@@ -162,6 +163,7 @@ impl BlobStore {
                 settings,
                 events: OnceLock::new(),
                 reclaimable: crate::gc::Reclaimable::default(),
+                orphans: crate::orphans::State::default(),
             }),
         }
     }
@@ -199,6 +201,10 @@ impl BlobStore {
             .instance_tx()
             .await
             .map_err(|error| BlobError::Backend(error.to_string()))
+    }
+
+    pub(crate) fn orphan_state(&self) -> &crate::orphans::State {
+        &self.inner.orphans
     }
 
     pub(crate) fn reclaimable(&self) -> &crate::gc::Reclaimable {

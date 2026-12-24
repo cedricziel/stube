@@ -82,7 +82,8 @@ Each numbered group is one PR of under ~500 changed lines. This is change 7, and
 ## 12. Scrubbing and orphan cleanup
 
 - [ ] 12.1 Implement the `core.blobs.scrub` re-hash with a rate limit and the `last_verified_at` guard; prove with `scrub_marks_flipped_byte_corrupt_and_emits_blob_corrupted`, `scrub_marks_missing_object_missing` and `scrub_result_is_discarded_when_heal_finished_meanwhile`
-- [ ] 12.2 Add orphan deletion under the advisory lock with a row and age re-check, plus counter and hint reconciliation (missing usage rows are inserted in a `HouseholdTx`); prove with `scrub_deletes_orphan_object_older_than_grace`, `upload_between_orphan_listing_and_delete_keeps_object` and `scrub_repairs_missing_unreferenced_since_hint`
+- [x] 12.2 Add orphan object and staging file cleanup under the advisory lock with a row and age re-check, report-only by default; prove with `scrub_deletes_orphan_object_older_than_grace`, `upload_between_orphan_listing_and_delete_keeps_object`, `unless_deletion_is_on_orphans_are_only_reported`, `what_it_cannot_place_is_reported_and_kept`, `it_never_follows_a_link_out_of_the_store` and `a_leftover_staging_file_goes_and_a_live_uploads_stays`
+- [ ] 12.3 Add counter and hint reconciliation (missing usage rows are inserted in a `HouseholdTx`); prove with `scrub_repairs_missing_unreferenced_since_hint`
 
 ## 13. Recovery manifest
 
