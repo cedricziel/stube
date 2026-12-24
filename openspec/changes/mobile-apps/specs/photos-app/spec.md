@@ -764,7 +764,7 @@ The app SHALL open one still selected from album contents in the Library's full-
 
 - **WHEN** the viewer shows the last eligible loaded photo and a next page is available
 - **THEN** the app loads the next page by itself with the grid cursor and keeps the current photo open
-- **AND** Next stays available meanwhile. It moves on once the photo has loaded, and after a failure the viewer says so and Next asks for the same cursor again.
+- **AND** Next stays available meanwhile. It moves on once the photo has loaded. A failure stays quiet until the person chooses Next, which asks for the same cursor again and then says so.
 - **AND** a page without a further photo, such as one with only videos, is no failure: the app asks for the next page while there is one, and then shows the total
 - **AND** loss of album access closes the viewer and clears the grid
 

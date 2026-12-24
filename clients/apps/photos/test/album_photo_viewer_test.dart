@@ -258,7 +258,7 @@ void main() {
       ]
       ..pageFails = true;
     await openPhoto(tester);
-    expect(find.text('Couldn’t load more photos'), findsOneWidget);
+    expect(find.text('Couldn’t load more photos'), findsNothing);
     await tap(tester, find.byTooltip('Next photo'));
     expect(find.text('Couldn’t load more photos'), findsOneWidget);
 

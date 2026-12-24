@@ -778,20 +778,15 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
                   'Remove this photo${asset.hasMotion ? ' and its paired clip' : ''} from “${widget.album.title}”? The photo stays in your library.',
               run: () => _remove(asset),
             ),
-      notice: _viewerNotice(asset),
+      // Loading ahead stays quiet: nobody asked for those photos yet.
+      notice: !_advance
+          ? null
+          : _loadingMore
+          ? 'Loading more photos…'
+          : 'Couldn’t load more photos',
       onMove: _moveViewer,
       now: () => _now,
     );
-  }
-
-  /// What the viewer says about the photos after the last loaded one.
-  String? _viewerNotice(PhotosTimelineBucketItem viewed) {
-    final order = _viewedOrder(viewed);
-    if (order.index < 0 || order.next != null || !order.more) return null;
-    if (_loadingMore) return _advance ? 'Loading more photos…' : null;
-    return _advance || _failedCursor != null
-        ? 'Couldn’t load more photos'
-        : null;
   }
 
   /// A client for the pages over the album, which end the session themselves.
