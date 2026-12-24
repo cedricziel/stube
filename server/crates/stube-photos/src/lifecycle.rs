@@ -18,7 +18,7 @@ mod tests {
     use crate::http::tests::asset;
     use crate::ingest::tests::{EventRecorder, JobsRecorder, deliver, file_event, handler};
     use crate::test_support::{
-        NoContent, ReferenceSet, begin, engine, household, member, migrated,
+        NoContent, ReferenceSet, begin, engine, household, member, migrated, wait_for_lock_waiter,
     };
 
     const FILE_CREATED: &str = "dev.stube.files.file.created";
@@ -1034,6 +1034,35 @@ mod tests {
         let (items, cover) = b.in_album(db).await;
         assert!(items.contains(&new), "{items:?}");
         assert_eq!(cover, Some(new));
+    }
+
+    /// A folder deletion locks the albums it hands places on and then each file's pairing
+    /// lock; a check holds the pairing lock and wants the same album. Both must finish.
+    #[tokio::test]
+    async fn a_folder_deleted_untrashed_does_not_deadlock_with_an_album_check() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let b = Backups::new(db).await;
+        let (old, _) = b.copy(db, "Old").await;
+        let (new, _) = b.copy(db, "New").await;
+        b.mark(db, old).await;
+        let mut checking = begin(db, b.tree.home).await;
+        crate::sidecar::lock_pairing(&mut checking).await.unwrap();
+
+        let deleted = b.tree.folder(db, Uuid::now_v7(), "Old", FOLDER_DELETED);
+        let checked = async {
+            wait_for_lock_waiter(db, "pg_advisory_xact_lock").await;
+            sqlx::query("SELECT 1 FROM m_photos.albums WHERE id = $1 FOR UPDATE")
+                .bind(b.album)
+                .execute(checking.conn())
+                .await
+                .unwrap();
+            checking.commit().await.unwrap();
+        };
+        tokio::join!(deleted, checked);
+
+        let (items, _) = b.in_album(db).await;
+        assert!(items.contains(&new), "{items:?}");
     }
 
     #[tokio::test]
