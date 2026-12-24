@@ -1352,49 +1352,8 @@ async fn restore_rest_mcp_swaps_once() {
     assert_eq!(headers["idempotency-replayed"], "true");
     assert_eq!(replay, first);
     assert_eq!(events.of_type("dev.stube.files.file.updated").len(), 1);
-    let (status, changes) = common::call(
-        world.app(&world.alice),
-        Method::GET,
-        &delta,
-        TOKEN,
-        None,
-        None,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{changes}");
-    assert_eq!(
-        changes["updated"],
-        serde_json::json!([format!("stube:files:file:{id}")])
-    );
+    assert_restored_budget(&world, id, &delta).await;
     let content = format!("{FILES}/{id}/content");
-    assert_eq!(
-        request(router.clone(), Method::GET, &content, TOKEN, &[])
-            .await
-            .2
-            .as_ref(),
-        b"budget"
-    );
-    let recipient = world.app(&world.bob);
-    assert_eq!(
-        request(recipient.clone(), Method::GET, &content, TOKEN, &[])
-            .await
-            .2
-            .as_ref(),
-        b"budget"
-    );
-    assert_eq!(
-        common::call(
-            recipient,
-            Method::GET,
-            &format!("{FILES}/{id}/versions"),
-            TOKEN,
-            None,
-            None
-        )
-        .await
-        .0,
-        StatusCode::NOT_FOUND
-    );
     let args =
         serde_json::json!({"id":format!("stube:files:file:{id}"),"version":2,"if_match":"\"3\""});
     let undone = world
@@ -1426,6 +1385,52 @@ async fn restore_rest_mcp_swaps_once() {
     .await;
     tx.commit().await.unwrap();
     assert_eq!(restore().await.0, StatusCode::NOT_FOUND);
+}
+
+async fn assert_restored_budget(world: &World, id: Uuid, delta: &str) {
+    let (status, changes) = common::call(
+        world.app(&world.alice),
+        Method::GET,
+        delta,
+        TOKEN,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{changes}");
+    assert_eq!(
+        changes["updated"],
+        serde_json::json!([format!("stube:files:file:{id}")])
+    );
+    let content = format!("{FILES}/{id}/content");
+    assert_eq!(
+        request(world.app(&world.alice), Method::GET, &content, TOKEN, &[])
+            .await
+            .2
+            .as_ref(),
+        b"budget"
+    );
+    let recipient = world.app(&world.bob);
+    assert_eq!(
+        request(recipient.clone(), Method::GET, &content, TOKEN, &[])
+            .await
+            .2
+            .as_ref(),
+        b"budget"
+    );
+    assert_eq!(
+        common::call(
+            recipient,
+            Method::GET,
+            &format!("{FILES}/{id}/versions"),
+            TOKEN,
+            None,
+            None
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
 }
 
 #[tokio::test]

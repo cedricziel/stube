@@ -4495,6 +4495,7 @@
         "operationId": "restoreFileVersion",
         "parameters": [
           {
+            "description": "The file’s UUID",
             "in": "path",
             "name": "id",
             "required": true,
@@ -4503,6 +4504,7 @@
             }
           },
           {
+            "description": "The previous save number listed for this file UUID",
             "in": "path",
             "name": "version",
             "required": true,
@@ -4511,6 +4513,7 @@
             }
           },
           {
+            "description": "The current quoted content_etag from listFileVersions",
             "in": "header",
             "name": "If-Match",
             "required": true,

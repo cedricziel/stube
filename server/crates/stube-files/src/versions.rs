@@ -391,9 +391,17 @@ pub(crate) fn restore_route_spec() -> RouteSpec {
     let operation = OperationBuilder::new()
         .operation_id(Some("restoreFileVersion"))
         .tag("files")
-        .parameter(parameter("id", ParameterIn::Path))
-        .parameter(parameter("version", ParameterIn::Path))
-        .parameter(parameter("If-Match", ParameterIn::Header))
+        .parameter(parameter("id", ParameterIn::Path, "The file’s UUID"))
+        .parameter(parameter(
+            "version",
+            ParameterIn::Path,
+            "The previous save number listed for this file UUID",
+        ))
+        .parameter(parameter(
+            "If-Match",
+            ParameterIn::Header,
+            "The current quoted content_etag from listFileVersions",
+        ))
         .response("200", response)
         .response("404", ApiResponse::new("No editable Home file"))
         .response(
