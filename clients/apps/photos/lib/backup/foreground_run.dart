@@ -10,6 +10,7 @@ import 'backup_run.dart';
 import 'backup_stage.dart';
 import 'continue_reconciliation.dart' show ContinueRefused;
 import 'continued_folder.dart';
+import 'covered_library.dart';
 import 'existing_device_folders.dart'
     show
         DeviceFolderHashes,
@@ -21,7 +22,7 @@ import 'library_scan.dart' show LibraryScanFailed;
 import 'library_source.dart';
 import 'media_store_content.dart';
 import 'run_progress.dart';
-import 'since_library_source.dart';
+import 'since_library_source.dart' show isOnOrAfter;
 import 'staged_copies.dart';
 import 'staging_sweep.dart';
 import 'upload_pipeline.dart';
@@ -181,6 +182,7 @@ final class ForegroundRun {
     this.continuedFolder,
     required this.policy,
     this.since,
+    this.albums,
     required this.conditions,
     required this.lockFile,
     required this.freeBytes,
@@ -240,6 +242,9 @@ final class ForegroundRun {
   /// ([libraryDateOf]) is not scanned, staged or sent, and a row an earlier run left for such an
   /// item is not queued and stays as it is.
   final DateTime? since;
+
+  /// The ids of the albums this backup covers, or `null` for all photos.
+  final Set<String>? albums;
 
   /// The network and battery now, read before every item.
   final Future<DeviceConditions> Function() conditions;
@@ -690,10 +695,20 @@ final class _Session {
   // later run and reported.
   Future<void> _loadLeftovers() async {
     final now = run.clock();
-    for (final row in await run.ledger.uploadQueue(run.deviceId)) {
-      // Outside the range of this backup: not this run's work, and not touched.
+    final rows = await run.ledger.uploadQueue(run.deviceId);
+    final Set<String>? picked;
+    try {
+      picked = run.albums == null || rows.isEmpty
+          ? null
+          : await assetsOfAlbums(run.source, run.albums!);
+    } on LibraryPlatformFailed {
+      return _stopWith('library-scan-failed');
+    }
+    for (final row in rows) {
+      // Outside the range or the albums of this backup: not this run's work, and not touched.
       final dated = row.takenAt ?? row.modifiedAt;
       if (!isOnOrAfter(run.since, dated)) continue;
+      if (picked != null && !picked.contains(row.localId)) continue;
       final item = _Item(row);
       final at = row.retryNotBefore;
       final deadline = at == null
@@ -807,9 +822,11 @@ final class _Session {
 
   Future<void> _produce() async {
     try {
-      final ranged = run.since == null
-          ? run.source
-          : SinceLibrarySource(run.source, run.since);
+      final ranged = coveredLibrary(
+        run.source,
+        since: run.since,
+        albums: run.albums,
+      );
       final outcome = await stageBackup(
         source: _CheckedBeforeOpen(
           _withVideos ? ranged : _WithoutVideos(ranged),

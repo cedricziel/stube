@@ -58,8 +58,12 @@ String _hashOf(List<int> bytes) =>
     (Blake3Hasher()..update(bytes)).finalizeHex();
 
 /// A library with content: assets `p<n>` / `v<n>` hold [_bytes] of `n`, newest first as given.
-final class _Library implements LibrarySource {
+final class _Library implements LibraryAlbumSource {
   var assetList = <LibraryAsset>[];
+
+  /// Album id → the ids of its assets.
+  var members = <String, Set<String>>{};
+  Object? albumsFailure;
   var level = LibraryAccess.full;
   final opened = <String>[];
   var enumerations = 0;
@@ -75,6 +79,23 @@ final class _Library implements LibrarySource {
 
   @override
   Future<LibraryAccess> access() async => level;
+
+  @override
+  Stream<LibraryListing> listing() => assets().map(LibraryListing.of);
+
+  @override
+  Future<LibraryAsset?> named(String localId) async =>
+      assetList.where((a) => a.localId == localId).firstOrNull;
+
+  @override
+  Future<List<LibraryAlbum>> albums() async => const [];
+
+  @override
+  Future<Set<String>> assetsInAlbums(Set<String> albumIds) async {
+    final failure = albumsFailure;
+    if (failure != null) throw failure;
+    return {for (final id in albumIds) ...?members[id]};
+  }
 
   @override
   Stream<LibraryAsset> assets() async* {
@@ -220,6 +241,7 @@ void main() {
     Future<int> Function()? free,
     Future<DeviceFolderResult> Function()? verifyWith,
     DateTime? since,
+    Set<String>? albums,
     Future<DeviceFolderHashes> Function()? continuedFolder,
     Duration networkWait = Duration.zero,
   }) => ForegroundRun(
@@ -233,6 +255,7 @@ void main() {
     networkWait: networkWait,
     policy: policy,
     since: since,
+    albums: albums,
     conditions: () async {
       whenConditionsRead?.call();
       return now;
@@ -607,6 +630,55 @@ void main() {
       final noVideos = await runOnce(with_: runner(since: day3));
       expect(noVideos.uploaded, 1);
       expect(library.opened.map((o) => o.split('/').first), ['p6']);
+    });
+
+    group('the picked albums', () {
+      test('assets_outside_them_are_never_scanned_staged_or_sent', () async {
+        library.assetList = [photo(3), photo(2), photo(1)];
+        library.members = {
+          'camera': {'p3', 'p1'},
+        };
+
+        final ended = await runOnce(with_: runner(albums: {'camera'}));
+
+        expect((ended.uploaded, ended.stopReason), (2, null));
+        expect(linkedNames().toSet(), {'IMG_3.jpg', 'IMG_1.jpg'});
+        expect(await ledger.asset(key('p2')), isNull);
+      });
+
+      test('a_leftover_upload_outside_them_is_not_sent', () async {
+        library.assetList = [photo(4), photo(1)];
+        var seen = 0;
+        library.onOpen = (n) {
+          seen = n;
+          if (n >= 2) now = _offline;
+        };
+        await runOnce(with_: runner(stagedAhead: 8));
+        expect(seen, 2);
+        library.onOpen = null;
+        now = _wifi;
+        library.opened.clear();
+        linker.requests.clear();
+
+        library.members = {
+          'camera': {'p4'},
+        };
+        final ended = await runOnce(with_: runner(albums: {'camera'}));
+
+        expect(ended.uploaded, 1);
+        expect(linkedNames(), ['IMG_4.jpg']);
+        expect(await status('p1'), 'uploading', reason: 'row untouched');
+      });
+
+      test('albums_that_cannot_be_read_send_nothing', () async {
+        library.assetList = [photo(2), photo(1)];
+        library.albumsFailure = const LibraryPlatformFailed('X');
+
+        final ended = await runOnce(with_: runner(albums: {'camera'}));
+
+        expect((ended.uploaded, ended.stopReason), (0, 'library-scan-failed'));
+        expect(library.opened, isEmpty);
+      });
     });
 
     group('what an earlier run left', () {

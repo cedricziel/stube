@@ -149,6 +149,7 @@ final class ForegroundBackup {
     required this.policy,
     this.savedPolicy,
     this.since = _allTime,
+    this.albums = _allPhotos,
     required this.isCurrent,
     required this.sessionEnded,
     required this.onAuthenticationFailure,
@@ -214,7 +215,11 @@ final class ForegroundBackup {
   /// [policy]. What is dated before it is not scanned, staged or sent.
   final DateTime? Function() since;
 
+  /// The ids of the albums to back up, or `null` for all photos; read once per run.
+  final Set<String>? Function() albums;
+
   static DateTime? _allTime() => null;
+  static Set<String>? _allPhotos() => null;
 
   /// Whether [session] is still the active one.
   final bool Function() isCurrent;
@@ -419,6 +424,7 @@ final class ForegroundBackup {
             ),
       policy: policy(),
       since: since(),
+      albums: albums(),
       conditions: conditions,
       lockFile: backupLockFile(durable),
       freeBytes: freeBytesOf(

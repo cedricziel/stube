@@ -1,6 +1,7 @@
 import 'backup/account_scope.dart';
 import 'backup/backup_access.dart';
 import 'backup/backup_access_request.dart';
+import 'backup/covered_library.dart';
 import 'backup/library_source.dart';
 import 'photos_backup_onboarding.dart';
 import 'photos_backup_setup_form.dart';
@@ -132,7 +133,16 @@ final class PhotosBackupOnboardingLibrary {
     _requireCurrent(scope);
     final census = await _censusFor(scope);
     _requireCurrent(scope);
-    return census.count(since: request.since, videos: request.includeVideos);
+    final albums = request.albums;
+    final picked = albums == null
+        ? null
+        : await assetsOfAlbums(_source, albums);
+    _requireCurrent(scope);
+    return census.count(
+      since: request.since,
+      videos: request.includeVideos,
+      picked: picked,
+    );
   }
 
   Future<_Census> _censusFor(AccountScope scope) {
@@ -156,14 +166,17 @@ final class PhotosBackupOnboardingLibrary {
     _requireCurrent(scope);
     final before = await _readableAccess();
     _requireCurrent(scope);
-    final photos = <int>[];
-    final videos = <int>[];
+    final photos = <(String, int)>[];
+    final videos = <(String, int)>[];
     try {
       await for (final asset in _source.listing()) {
         // Leaving the loop cancels the stream: an account that left stops the read.
         _requireCurrent(scope);
         final when = asset.date.millisecondsSinceEpoch;
-        (asset.kind == LibraryKind.video ? videos : photos).add(when);
+        (asset.kind == LibraryKind.video ? videos : photos).add((
+          asset.localId,
+          when,
+        ));
       }
     } on OnboardingSessionChanged {
       rethrow;
@@ -207,17 +220,27 @@ final class _Pass {
   final Future<void> settled;
 }
 
-/// What one pass saw: when each photo and each video was taken, as milliseconds since the epoch.
+/// What one pass saw: the id of each photo and each video and when it was taken, as
+/// milliseconds since the epoch.
 final class _Census {
   const _Census(this._photos, this._videos);
 
-  final List<int> _photos;
-  final List<int> _videos;
+  final List<(String, int)> _photos;
+  final List<(String, int)> _videos;
 
-  int count({required DateTime? since, required bool videos}) {
+  int count({
+    required DateTime? since,
+    required bool videos,
+    required Set<String>? picked,
+  }) {
     final from = since?.millisecondsSinceEpoch;
-    int within(List<int> times) =>
-        from == null ? times.length : times.where((t) => t >= from).length;
+    int within(List<(String, int)> items) => items
+        .where(
+          (item) =>
+              (picked == null || picked.contains(item.$1)) &&
+              (from == null || item.$2 >= from),
+        )
+        .length;
     return within(_photos) + (videos ? within(_videos) : 0);
   }
 }

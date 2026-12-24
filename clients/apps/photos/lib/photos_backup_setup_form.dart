@@ -16,6 +16,7 @@ final class BackupSetupCountRequest {
     required this.scope,
     required this.since,
     required this.includeVideos,
+    this.albums,
   });
 
   /// The account the count is for. A reply for another scope is never shown.
@@ -26,6 +27,9 @@ final class BackupSetupCountRequest {
 
   /// Whether videos count.
   final bool includeVideos;
+
+  /// The ids of the picked albums, or null for all photos.
+  final Set<String>? albums;
 }
 
 /// What the person confirmed in the setup form.

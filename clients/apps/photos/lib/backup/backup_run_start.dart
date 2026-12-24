@@ -9,6 +9,7 @@ import 'backup_ledger.dart';
 import 'backup_policy.dart';
 import 'backup_registration.dart';
 import 'continue_completion.dart';
+import 'covered_library.dart';
 import 'existing_device_folders.dart';
 import 'foreground_backup.dart';
 import 'foreground_run.dart';
@@ -436,6 +437,7 @@ final class BackupRunStart {
               }
             },
             since: () => setup!.since,
+            albums: () => setup!.albums,
             isCurrent: isCurrent,
             sessionEnded: sessionEnded,
             onAuthenticationFailure: onAuthenticationFailure,
@@ -460,6 +462,7 @@ final class BackupRunStart {
                     active: active,
                     recorder: recorder,
                     temporaryToken: temporaryToken,
+                    assetsOfAlbums: (albums) => assetsOfAlbums(source, albums),
                     before: () async {
                       if (!active()) {
                         throw const BackupRunRefused(

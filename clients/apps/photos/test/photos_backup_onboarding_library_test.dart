@@ -24,8 +24,13 @@ BackupSetupCountRequest _ask(
   AccountScope scope, {
   DateTime? since,
   bool videos = true,
-}) =>
-    BackupSetupCountRequest(scope: scope, since: since, includeVideos: videos);
+  Set<String>? albums,
+}) => BackupSetupCountRequest(
+  scope: scope,
+  since: since,
+  includeVideos: videos,
+  albums: albums,
+);
 
 void main() {
   late HeldLibrary library;
@@ -57,6 +62,26 @@ void main() {
       source: library,
       settings: settings,
       currentScope: () => signedIn,
+    );
+  });
+
+  test('the_count_follows_the_picked_albums', () async {
+    library.members = {
+      'camera': {'a', 'b'},
+      'other': {'a', 'c'},
+    };
+
+    expect(await adapter.countItems(_ask(_alex)), 5);
+    expect(await adapter.countItems(_ask(_alex, albums: {'camera'})), 2);
+    expect(
+      await adapter.countItems(_ask(_alex, albums: {'camera', 'other'})),
+      3,
+    );
+    expect(
+      await adapter.countItems(
+        _ask(_alex, albums: {'camera', 'other'}, since: day, videos: false),
+      ),
+      1,
     );
   });
 
