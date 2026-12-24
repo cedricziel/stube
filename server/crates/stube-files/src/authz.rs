@@ -37,12 +37,12 @@ pub fn types() -> [AuthzTypeDef; 4] {
             .visibility("view")
             .share_role("viewer", "view")
             .share_role("editor", "edit"),
-        // A restore temporarily links the saved contents to the original file.
-        // No share or account grant changes when the contents change.
+        // A restore temporarily places the save beside the file. Only the
+        // Home owner can view it, at the same depth as the live file.
         AuthzTypeDef::new("history")
-            .relation("source", [S::type_("files/file")])
-            .structural_relation("source")
-            .permission("view", ["source->own"])
+            .relation("parent", [S::type_("files/folder")])
+            .structural_relation("parent")
+            .permission("view", ["parent->own"])
             .visibility("view"),
         AuthzTypeDef::new("mount")
             .relation("folder", [S::type_("files/folder")])

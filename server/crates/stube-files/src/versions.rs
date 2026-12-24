@@ -263,10 +263,15 @@ async fn swap(
     let source = crate::history::object(id)?;
     // The blob store requires a view grant on the source. It exists only
     // inside this transaction, after live authorization, never on a share.
+    let parent: Uuid = sqlx::query_scalar("SELECT parent_id FROM m_files.nodes WHERE id=$1")
+        .bind(id)
+        .fetch_one(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
     let key = TupleKey::new(
         ObjectRef::from(&source),
-        "source",
-        SubjectRef::new("files/file", id),
+        "parent",
+        SubjectRef::new("files/folder", parent),
     );
     let authz = ctx.authz()?;
     authz

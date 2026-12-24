@@ -1519,3 +1519,26 @@ async fn restore_rechecks_access_and_tag() {
         b"newer"
     );
 }
+
+#[tokio::test]
+async fn restore_at_maximum_file_depth() {
+    let mut world = World::home().await;
+    let (space, _) = common::home(&world.context(), &world.alice).await;
+    let mut tx = begin(world.db.db(), world.alice.household_id().unwrap()).await;
+    for _ in 1..stube_files::tree::MAX_DEPTH {
+        world.root = common::linked_folder(&mut tx, &world.alice, space, world.root, "sub").await;
+    }
+    tx.commit().await.unwrap();
+    let id = create_file(&world, "budget.txt", b"budget").await;
+    assert_eq!(
+        world.overwrite(&world.alice, id, b"B").await,
+        StatusCode::OK
+    );
+    let args =
+        serde_json::json!({"id":format!("stube:files:file:{id}"),"version":1,"if_match":"\"2\""});
+    let restored = world
+        .tool(&world.alice, "restore_version", args)
+        .await
+        .unwrap();
+    assert_eq!(restored["previous"]["version"], 2);
+}
