@@ -1675,16 +1675,16 @@ async fn reindex_run_indexes_existing_assets_without_submission() {
 
 async fn wait_for_reindex(f: &Fixture, started: parity::Reply) {
     assert_eq!(started.status, 202, "{}", started.text);
-    let run = started.body["id"].as_str().expect("run id").to_owned();
+    let run = started.body["id"].as_str().unwrap();
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
     loop {
-        let seen = reindex_status(f, "core:read core:admin", &run);
+        let seen = reindex_status(f, "core:read core:admin", run);
         assert_eq!(seen.status, 200, "{}", seen.text);
-        match seen.body["state"].as_str() {
-            Some("completed") => break,
-            Some("queued" | "running") => {}
-            other => panic!("run ended as {other:?}: {}", seen.text),
+        let state = seen.body["state"].as_str();
+        if state == Some("completed") {
+            break;
         }
+        assert!(matches!(state, Some("queued" | "running")), "{}", seen.text);
         assert!(tokio::time::Instant::now() < deadline, "run did not finish");
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     }
