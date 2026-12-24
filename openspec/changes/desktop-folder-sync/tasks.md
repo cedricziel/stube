@@ -6,8 +6,8 @@
 
 ## 1. Take a document offline
 
-- [ ] 1.1 Start with `pair_home_folder_opens_itinerary_offline` and `hidden_folder_creates_no_pairing`. Add folder selection, retention notice, exclusions and verified local copies. Update the client skill for running the new target.
-- [ ] 1.2 Start with `disconnect_keeps_drafts_and_stops_transfers` and `unsafe_names_and_links_stay_outside_pairing`. Show the local folder, last verified check and how to disconnect safely.
+- [x] 1.1 Start with `interrupted_setup_resumes`, `pair_home_folder_opens_itinerary_offline` and `hidden_folder_creates_no_pairing`. Add folder selection, retention notice, exclusions and verified local copies. Update the client skill for running the new target.
+- [x] 1.2 Start with `disconnect_keeps_drafts_and_stops_transfers` and `unsafe_names_and_links_stay_outside_pairing`. Show the local folder, last verified check and how to disconnect safely.
 
 ## 2. Receive edits from Files
 
