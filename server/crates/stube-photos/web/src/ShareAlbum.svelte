@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { ModuleContext } from "@stube/sdk";
   import { Button, Dialog, SharePanel } from "@stube/ui";
-  import { ALBUM_ROLES_SHARED, notShownLabel } from "./albums.ts";
+  import { LOOKING, LOOKING_AND_ADDING, notShownLabel } from "./albums.ts";
 
   /** "Share" for an album of the member's own: who may look at it, and what they will not see. */
   let {
@@ -9,6 +9,7 @@
     id,
     title,
     notShown,
+    adding,
     onopen,
     onchange,
   }: {
@@ -18,6 +19,8 @@
     title: string;
     /** How many of the album's photos others do not see, as the album was last read. */
     notShown: number | null | undefined;
+    /** Whether people can be let add photos of their own: the server offers it. */
+    adding: boolean;
     /** Called before the dialog opens, so the count is read afresh; its answer is not waited for. */
     onopen?: () => void;
     /** Called after the album was shared or a share removed, so the count is read afresh. */
@@ -42,10 +45,12 @@
   }}>Share</Button
 >
 
-<Dialog bind:open title={`Share “${title}”`} description="People you share with can look at the photos and videos. They cannot add, change or remove any.">
+<Dialog bind:open title={`Share “${title}”`} description={adding
+    ? "People you share with can look at the photos and videos. With “Can view and add” they can also add their own and take those out again."
+    : "People you share with can look at the photos and videos. They cannot add, change or remove any."}>
   {#if open}
     {#key id}
-      <SharePanel {ctx} object={id} {formats} roles={ALBUM_ROLES_SHARED} links={false} everyone heading={false} {onchange} />
+      <SharePanel {ctx} object={id} {formats} roles={adding ? LOOKING_AND_ADDING : LOOKING} links={false} everyone changeRoles heading={false} {onchange} />
     {/key}
     <div aria-live="polite">
       {#if count}<p class="count">{count}</p>{/if}

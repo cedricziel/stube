@@ -6,7 +6,11 @@ import { polyfillDialog } from "./dialog-polyfill.ts";
 import { A } from "./album-remove-helpers.ts";
 import { album, detailOf, json, open, pageOf } from "./albums-helpers.ts";
 
-beforeAll(polyfillDialog);
+beforeAll(() => {
+  polyfillDialog();
+  // jsdom lays nothing out, so an opened list has nothing to scroll.
+  Element.prototype.scrollIntoView = () => undefined;
+});
 beforeEach(() => {
   features.sharing = true;
 });
@@ -155,6 +159,45 @@ describe("The share screen of an album", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Back to Albums" }));
 
     expect(await screen.findByText("1 item · Shared")).not.toBeNull();
+  });
+
+  it("offers_view_and_add", async () => {
+    server({ audience: { everyone: false, accounts: [] } });
+
+    const dialog = await openShare();
+    const access = await within(dialog).findByRole("combobox", { name: "Access" });
+
+    expect(access.textContent).toContain("Can view");
+    expect(access.textContent).not.toContain("add");
+    await fireEvent.click(access);
+    expect(
+      within(dialog)
+        .getAllByRole("option")
+        .map((option) => option.textContent.trim()),
+    ).toEqual(["Can view", "Can view and add"]);
+  });
+
+  it("a_server_that_does_not_offer_adding_is_shared_with_for_looking_only", async () => {
+    server({}, [
+      {
+        id: "stube:core:share:0190aa00-0000-7000-8000-0000000000b1",
+        object: { id: A },
+        subject: "stube:core:account:0190aa00-0000-7000-8000-0000000000a1",
+        role: "viewer",
+        expires_at: null,
+      },
+    ]);
+
+    const dialog = await openShare();
+
+    expect(await within(dialog).findByText("Can view")).not.toBeNull();
+    expect(within(dialog).queryByRole("combobox", { name: /Access/ })).toBeNull();
+    expect(within(dialog).queryByText(/view and add/)).toBeNull();
+    expect(
+      within(dialog).getByText(
+        "People you share with can look at the photos and videos. They cannot add, change or remove any.",
+      ),
+    ).not.toBeNull();
   });
 
   it("a_viewer_is_not_offered_to_share", async () => {
