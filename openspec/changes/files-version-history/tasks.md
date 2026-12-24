@@ -2,7 +2,7 @@
 
 ## 0. Keep private storage claims with the owner
 
-- [ ] 0.1 Start with `retention_charges_only_the_authorized_owner`. Add owner-checked retention and its WIT mapping so an editor cannot reclaim private history. Verify the SDK and blob service.
+- [x] 0.1 Start with `retention_charges_only_the_authorized_owner`. Add owner-checked retention and its WIT mapping so an editor cannot reclaim private history. Verify the SDK and blob service.
 
 ## 1. Keep a recoverable copy for the Home owner
 
