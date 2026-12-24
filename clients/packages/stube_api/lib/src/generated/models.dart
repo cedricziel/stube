@@ -1566,6 +1566,182 @@ class HouseholdMembers {
   };
 }
 
+class IdentityProvider {
+  const IdentityProvider({
+    required this.allowAccountCreation,
+    required this.clientId,
+    required this.displayName,
+    required this.enabled,
+    required this.hasClientSecret,
+    required this.id,
+    required this.issuer,
+    required this.scopes,
+    required this.slug,
+    required this.trustedForAutoJoin,
+  });
+
+  factory IdentityProvider.fromJson(Map<String, dynamic> json) =>
+      IdentityProvider(
+        allowAccountCreation: json['allow_account_creation'] as bool,
+        clientId: json['client_id'] as String,
+        displayName: json['display_name'] as String,
+        enabled: json['enabled'] as bool,
+        hasClientSecret: json['has_client_secret'] as bool,
+        id: json['id'] as String,
+        issuer: json['issuer'] as String,
+        scopes: (json['scopes'] as List<dynamic>)
+            .map((item) => item as String)
+            .toList(),
+        slug: json['slug'] as String,
+        trustedForAutoJoin: json['trusted_for_auto_join'] as bool,
+      );
+
+  final bool allowAccountCreation;
+  final String clientId;
+  final String displayName;
+  final bool enabled;
+  final bool hasClientSecret;
+  final String id;
+  final String issuer;
+  final List<String> scopes;
+  final String slug;
+  final bool trustedForAutoJoin;
+  Map<String, dynamic> toJson() => {
+    'allow_account_creation': allowAccountCreation,
+    'client_id': clientId,
+    'display_name': displayName,
+    'enabled': enabled,
+    'has_client_secret': hasClientSecret,
+    'id': id,
+    'issuer': issuer,
+    'scopes': scopes.map((item) => item).toList(),
+    'slug': slug,
+    'trusted_for_auto_join': trustedForAutoJoin,
+  };
+}
+
+class IdentityProviderChange {
+  const IdentityProviderChange({
+    required this.allowAccountCreation,
+    required this.clientId,
+    this.clientSecret,
+    required this.displayName,
+    required this.enabled,
+    required this.scopes,
+    required this.trustedForAutoJoin,
+  });
+
+  factory IdentityProviderChange.fromJson(Map<String, dynamic> json) =>
+      IdentityProviderChange(
+        allowAccountCreation: json['allow_account_creation'] as bool,
+        clientId: json['client_id'] as String,
+        clientSecret: json['client_secret'] == null
+            ? null
+            : json['client_secret'] as String,
+        displayName: json['display_name'] as String,
+        enabled: json['enabled'] as bool,
+        scopes: (json['scopes'] as List<dynamic>)
+            .map((item) => item as String)
+            .toList(),
+        trustedForAutoJoin: json['trusted_for_auto_join'] as bool,
+      );
+
+  final bool allowAccountCreation;
+  final String clientId;
+  final String? clientSecret;
+  final String displayName;
+  final bool enabled;
+  final List<String> scopes;
+  final bool trustedForAutoJoin;
+  Map<String, dynamic> toJson() => {
+    'allow_account_creation': allowAccountCreation,
+    'client_id': clientId,
+    if (clientSecret != null) 'client_secret': clientSecret!,
+    'display_name': displayName,
+    'enabled': enabled,
+    'scopes': scopes.map((item) => item).toList(),
+    'trusted_for_auto_join': trustedForAutoJoin,
+  };
+}
+
+class IdentityProviderRequest {
+  const IdentityProviderRequest({
+    this.allowAccountCreation,
+    required this.clientId,
+    this.clientSecret,
+    required this.displayName,
+    this.enabled,
+    required this.issuer,
+    this.scopes,
+    required this.slug,
+    this.trustedForAutoJoin,
+  });
+
+  factory IdentityProviderRequest.fromJson(Map<String, dynamic> json) =>
+      IdentityProviderRequest(
+        allowAccountCreation: json['allow_account_creation'] == null
+            ? null
+            : json['allow_account_creation'] as bool,
+        clientId: json['client_id'] as String,
+        clientSecret: json['client_secret'] == null
+            ? null
+            : json['client_secret'] as String,
+        displayName: json['display_name'] as String,
+        enabled: json['enabled'] == null ? null : json['enabled'] as bool,
+        issuer: json['issuer'] as String,
+        scopes: json['scopes'] == null
+            ? null
+            : (json['scopes'] as List<dynamic>)
+                  .map((item) => item as String)
+                  .toList(),
+        slug: json['slug'] as String,
+        trustedForAutoJoin: json['trusted_for_auto_join'] == null
+            ? null
+            : json['trusted_for_auto_join'] as bool,
+      );
+
+  final bool? allowAccountCreation;
+  final String clientId;
+  final String? clientSecret;
+  final String displayName;
+  final bool? enabled;
+  final String issuer;
+  final List<String>? scopes;
+  final String slug;
+  final bool? trustedForAutoJoin;
+  Map<String, dynamic> toJson() => {
+    if (allowAccountCreation != null)
+      'allow_account_creation': allowAccountCreation!,
+    'client_id': clientId,
+    if (clientSecret != null) 'client_secret': clientSecret!,
+    'display_name': displayName,
+    if (enabled != null) 'enabled': enabled!,
+    'issuer': issuer,
+    if (scopes != null) 'scopes': scopes!.map((item) => item).toList(),
+    'slug': slug,
+    if (trustedForAutoJoin != null)
+      'trusted_for_auto_join': trustedForAutoJoin!,
+  };
+}
+
+class IdentityProviders {
+  const IdentityProviders({required this.items});
+
+  factory IdentityProviders.fromJson(Map<String, dynamic> json) =>
+      IdentityProviders(
+        items: (json['items'] as List<dynamic>)
+            .map(
+              (item) => IdentityProvider.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+      );
+
+  final List<IdentityProvider> items;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+  };
+}
+
 /// A safe job summary. The payload is intentionally absent.
 class JobItem {
   const JobItem({

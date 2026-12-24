@@ -159,7 +159,8 @@ Requires: authorization group 7 ("Membership hooks, wiring and performance gate"
 - [ ] 24.1 Admin guard: `instance:admin` scope + flag, step-up on mutations; accounts list/disable/flag; prove with `tests/api_admin.rs::core_admin_token_is_403`, `tests/api_admin.rs::mutation_without_step_up_is_401` and `tests/api_admin.rs::disabled_account_tokens_rejected`
 - [ ] 24.2 Households list (ID, name, status, created_at, member_count only), create, suspend/resume; join-rule approvals; prove with `tests/api_admin.rs::household_listing_has_no_member_identities` and `tests/api_admin.rs::approval_activates_rule`
 - [ ] 24.3 Recovery links and `/recover/{token}` revoking sessions, families (sids), PATs, app passwords, passkeys, password/TOTP, recovery codes and federated links, plus `recovery_audit` row; prove with `tests/api_admin.rs::recovery_link_revokes_everything_once` and `tests/api_admin.rs::recovery_unlinks_federated_identities`
-- [ ] 24.4 Identity providers CRUD with write-only secret, client list/delete; prove with `tests/api_admin.rs::provider_secret_never_returned` and `tests/api_admin.rs::non_admin_gets_403`
+- [x] 24.4 Identity providers CRUD with write-only secret; prove with `tests/api_identity_providers.rs::provider_secret_never_returned` and `tests/api_identity_providers.rs::non_admin_gets_403`
+- [ ] 24.5 Client list and delete; prove with `tests/api_admin.rs::client_list_is_admin_only`
 
 ## 25. Share-link tokens
 
