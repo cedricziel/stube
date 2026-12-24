@@ -158,7 +158,7 @@ void main() {
     await settle(tester);
   }
 
-  Future<void> openAlbum(WidgetTester tester, {bool canShare = false}) async {
+  Future<void> openAlbum(WidgetTester tester) async {
     final session = await albumSession(
       tester,
       accountId: _alex,
@@ -166,7 +166,6 @@ void main() {
       household: _household,
     );
     OwnerAlbumsSection section() => OwnerAlbumsSection(
-      canShare: canShare,
       session: session,
       httpClient: home.client,
       isSessionActive: (_) => true,
@@ -185,7 +184,7 @@ void main() {
   }
 
   Future<void> openSharing(WidgetTester tester) async {
-    await openAlbum(tester, canShare: true);
+    await openAlbum(tester);
     await tap(tester, find.byTooltip('Share album Hillside'));
   }
 
@@ -194,10 +193,9 @@ void main() {
     matching: find.text(action),
   );
 
-  testWidgets('sharing_is_offered_only_when_switched_on', (tester) async {
+  testWidgets('an_owner_is_offered_sharing', (tester) async {
     await openAlbum(tester);
-    expect(find.byTooltip('Refresh album contents'), findsOneWidget);
-    expect(find.byTooltip('Share album Hillside'), findsNothing);
+    expect(find.byTooltip('Share album Hillside'), findsOneWidget);
   });
 
   testWidgets('people_are_offered_before_the_whole_household', (tester) async {

@@ -48,7 +48,7 @@ describe("REST paths", () => {
     ]);
   });
 
-  it("every_path_segment_is_a_bare_uuid", async () => {
+  it("a_path_takes_a_bare_uuid_except_for_a_mount", async () => {
     const signal = new AbortController().signal;
     const calls: readonly [string, (api: ApiAccess) => Promise<unknown>, string][] = [
       [
@@ -69,7 +69,7 @@ describe("REST paths", () => {
       [
         "scanMount",
         (api) => scanMount(api, MOUNT, { accept_new_root: true }, signal),
-        `/api/files/v1/mounts/${UUID}/scan`,
+        `/api/files/v1/mounts/${MOUNT}/scan`,
       ],
       [
         "getPath",
