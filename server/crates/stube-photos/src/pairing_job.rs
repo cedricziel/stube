@@ -140,6 +140,9 @@ async fn pair(
     crate::search::after_pairing(ctx, &mut tx, &outcome)
         .await
         .map_err(|_| retry(crate::search::INDEX_FAILED))?;
+    crate::curation::after_pairing(ctx, &mut tx, &outcome)
+        .await
+        .map_err(|_| retry("curation-enqueue"))?;
     if outcome.overflow && seeds.len() > 1 {
         // One crowded group, or many small ones together, must not keep the others unpaired.
         let (left, right) = seeds.split_at(seeds.len() / 2);
@@ -330,6 +333,7 @@ pub(crate) mod tests {
             .lock()
             .unwrap()
             .drain(..)
+            .filter(|request| request.kind == PAIR_KIND)
             .map(|request| serde_json::from_str(&request.payload).unwrap())
             .collect();
         assert_eq!(queued.len(), 2);
@@ -344,7 +348,11 @@ pub(crate) mod tests {
         assert_eq!(stored(db, home, video).await, Some(still));
         assert_eq!(stored(db, home, crowd).await, None);
         assert!(
-            jobs.0.lock().unwrap().is_empty(),
+            jobs.0
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|request| request.kind != PAIR_KIND),
             "one overflowing seed is not queued again"
         );
     }
