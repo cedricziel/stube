@@ -1606,17 +1606,22 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
                 alignment: Alignment.topCenter,
                 child: _noticeOf(tokens, widget.notice ?? _originalNotice!),
               ),
-            if (canRender && widget.attribution != null)
+            if (canRender)
               Align(
                 alignment: Alignment.bottomCenter,
-                child: _noticeOf(tokens, widget.attribution!),
-              ),
-            if (canRender && _sendCopy != null)
-              Align(
-                alignment: Alignment.bottomCenter,
-                child: PhotosSendCopyPanel(
-                  controller: _sendCopy!,
-                  onConfirm: _confirmSendCopy,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (widget.attribution case final line?)
+                      _noticeOf(tokens, line),
+                    if (_sendCopy case final copy?)
+                      Flexible(
+                        child: PhotosSendCopyPanel(
+                          controller: copy,
+                          onConfirm: _confirmSendCopy,
+                        ),
+                      ),
+                  ],
                 ),
               ),
           ],

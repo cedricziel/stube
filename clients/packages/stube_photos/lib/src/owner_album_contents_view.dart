@@ -481,15 +481,11 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   bool _mine(String assetId) =>
       _addedBy[assetId] == widget.session.record.accountId;
 
-  /// Who added the photo, in words; nothing in an album only its owner sees and adds to.
+  /// Who added the photo, in words. An owner's own photos carry none.
   String? _attribution(String assetId) {
     final adder = _addedBy[assetId];
     if (adder == null) return null;
-    if (_mine(assetId)) {
-      final alone =
-          _owned && !widget.album.shared && _addedBy.keys.every(_mine);
-      return alone ? null : 'Added by you';
-    }
+    if (_mine(assetId)) return _owned ? null : 'Added by you';
     final names = _names;
     return names == null ? null : 'Added by ${albumPersonName(names, adder)}';
   }

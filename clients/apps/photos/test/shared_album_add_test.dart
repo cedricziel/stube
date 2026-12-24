@@ -11,6 +11,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'support/album_session.dart';
 import 'support/app_fixture.dart';
+import 'support/send_copy_fixture.dart';
 
 const _album = 'stube:photos:album:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
 const _alex = 'stube:core:account:00000000-0000-7000-8000-00000000000a';
@@ -140,6 +141,13 @@ class _Home {
     if (path.contains('/thumbnail/')) {
       return http.Response.bytes(base64Decode(_png), 200);
     }
+    if (path.endsWith('/original')) {
+      return http.Response.bytes(
+        base64Decode(_png),
+        200,
+        headers: {'content-disposition': 'attachment; filename="a.png"'},
+      );
+    }
     if (path.endsWith('/assets/remove')) {
       final ids = _assets(request);
       assets.removeWhere(ids.contains);
@@ -253,6 +261,7 @@ void main() {
     List<String>? add,
     AlbumContributions? contributions,
     VoidCallback? onHostBack,
+    PhotosSendCopyService? copies,
   }) async {
     final session = await albumSession(tester, accountId: _bea, locks: locks);
     await tester.pumpWidget(
@@ -268,6 +277,7 @@ void main() {
             child: SingleChildScrollView(
               child: OwnerAlbumsSection(
                 addAssetIds: add,
+                copies: copies,
                 contributions: contributions ?? adding,
                 session: session,
                 httpClient: home.client,
@@ -298,8 +308,9 @@ void main() {
   Future<void> openShared(
     WidgetTester tester, {
     AlbumContributions? contributions,
+    PhotosSendCopyService? copies,
   }) async {
-    await show(tester, contributions: contributions);
+    await show(tester, contributions: contributions, copies: copies);
     await tap(tester, find.text('Shared with me'));
     await tap(tester, find.text('Hillside'));
   }
@@ -551,6 +562,52 @@ void main() {
     expect(find.textContaining('Added by'), findsNothing);
   });
 
+  testWidgets('who_added_it_stays_clear_of_saving', (tester) async {
+    adding.adders[_id(1)] = _alex;
+    await openShared(
+      tester,
+      copies: PhotosSendCopyService(
+        sharer: FakeSharer(),
+        saver: FakeSaver(),
+        tempRoot: () async => locks,
+        sweepsShareCache: false,
+      ),
+    );
+    await tap(tester, tile(_id(1)));
+    final line = find.text('Added by Alex');
+    final panel = find.byKey(const ValueKey('photos-send-copy-panel'));
+
+    await tap(tester, find.byTooltip('Save to device'));
+    expect(
+      tester.getRect(line).bottom,
+      lessThanOrEqualTo(tester.getRect(panel).top),
+    );
+    final agree = find.byKey(const ValueKey('photos-send-copy-confirm'));
+    await tester.ensureVisible(agree);
+    await tester.tap(agree);
+    await settleOrFail(
+      tester,
+      done: () => find.text(photosSavedMessage).evaluate().isNotEmpty,
+      what: 'the photo to be saved',
+    );
+    expect(
+      tester.getRect(line).bottom,
+      lessThanOrEqualTo(tester.getRect(panel).top),
+    );
+  });
+
+  testWidgets('the_owners_own_photos_carry_no_line', (tester) async {
+    home.role = 'owner';
+    adding.adders.addAll({_id(1): _bea, _id(2): _alex});
+    await show(tester);
+    await tap(tester, find.text('Mine'));
+    await tap(tester, tile(_id(1)));
+    expect(find.textContaining('Added by'), findsNothing);
+    await back(tester);
+    await tap(tester, tile(_id(2)));
+    expect(find.text('Added by Alex'), findsOneWidget);
+  });
+
   testWidgets('removes_only_own_photos', (tester) async {
     // Bea may no longer add, and still takes her own photo back.
     home.role = 'viewer';
@@ -614,25 +671,31 @@ void main() {
   const gone = 'Leave “Hillside”? You will no longer see it.';
 
   for (final (name, own, more, words) in [
-    ('one', 1, false, '$gone Others will no longer see the photo you added.'),
+    (
+      'one',
+      1,
+      false,
+      '$gone Others will no longer see the photo you added, until the album is shared with you again.',
+    ),
     (
       'several',
       2,
       false,
-      '$gone Others will no longer see the 2 photos you added.',
+      '$gone Others will no longer see the 2 photos you added, until the album is shared with you again.',
     ),
     ('none', 0, false, gone),
     (
       'more_pages',
       1,
       true,
-      '$gone Others will no longer see the photos you added, at least 1.',
+      '$gone Others will no longer see at least 1 photo you added, until the '
+          'album is shared with you again.',
     ),
     (
       'none_loaded',
       0,
       true,
-      '$gone Others will no longer see any photos you added.',
+      '$gone Others will no longer see any photos you added, until the album is shared with you again.',
     ),
   ]) {
     testWidgets('leaving_says_what_others_lose_$name', (tester) async {

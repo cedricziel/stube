@@ -135,17 +135,20 @@ class _SharedAlbumLeaveState extends State<SharedAlbumLeave> {
   });
 
   /// What others stop seeing when this account no longer sees the album.
-  String get _lost => switch (widget.ownPhotos) {
-    null || (count: 0, complete: true) => '',
-    (count: 0, complete: false) =>
-      ' Others will no longer see any photos you added.',
-    (:final count, complete: false) =>
-      ' Others will no longer see the photos you added, at least $count.',
-    (count: 1, complete: true) =>
-      ' Others will no longer see the photo you added.',
-    (:final count, complete: true) =>
-      ' Others will no longer see the $count photos you added.',
-  };
+  String get _lost {
+    final photos = switch (widget.ownPhotos) {
+      null || (count: 0, complete: true) => null,
+      (count: 0, complete: false) => 'any photos',
+      (count: 1, complete: false) => 'at least 1 photo',
+      (:final count, complete: false) => 'at least $count photos',
+      (count: 1, complete: true) => 'the photo',
+      (:final count, complete: true) => 'the $count photos',
+    };
+    return photos == null
+        ? ''
+        : ' Others will no longer see $photos you added, until the album is '
+              'shared with you again.';
+  }
 
   @override
   Widget build(BuildContext context) {
