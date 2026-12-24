@@ -42,8 +42,9 @@ class LoopbackBrowser extends OAuthApp implements BrowserAuthenticator {
 
   @override
   Future<Uri?> authenticate(Uri authorizationUrl) async {
-    final result = await Process.run('xdg-open', [authorizationUrl.toString()]);
-    if (result.exitCode != 0) return null;
+    await Process.start('xdg-open', [
+      authorizationUrl.toString(),
+    ], mode: ProcessStartMode.detached);
     return callback();
   }
 
@@ -97,7 +98,8 @@ Future<void> _login(
         ? jsonDecode(cache.readAsStringSync()) as Map<String, dynamic>
         : <String, dynamic>{};
     final origin = server.origin.toString();
-    if (!registrations.containsKey(origin)) {
+    final fresh = !registrations.containsKey(origin);
+    if (fresh) {
       final request =
           http.Request('POST', server.origin.resolve('/oauth/register'))
             ..followRedirects = false
@@ -114,9 +116,6 @@ Future<void> _login(
       if (response.statusCode != 201) throw SignedOut();
       final body = jsonDecode(response.body) as Map<String, dynamic>;
       registrations[origin] = body['client_id'] as String;
-      final temp = File('${cache.path}.tmp')
-        ..writeAsStringSync(jsonEncode(registrations), flush: true);
-      temp.renameSync(cache.path);
     }
     browser = LoopbackBrowser(listener, registrations[origin] as String);
     result = await OAuthClient(
@@ -125,6 +124,11 @@ Future<void> _login(
       browser: browser,
       httpClient: transport,
     ).signIn().timeout(const Duration(minutes: 5));
+    if (fresh && result is SignInSucceeded) {
+      final temp = File('${cache.path}.tmp')
+        ..writeAsStringSync(jsonEncode(registrations), flush: true);
+      temp.renameSync(cache.path);
+    }
   } finally {
     await listener.close(force: true);
   }
