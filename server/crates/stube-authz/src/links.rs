@@ -1008,19 +1008,23 @@ async fn redeem_route(
     Ok(Json(redeem(&ctx, api.get()?, &request).await?))
 }
 
-/// The share-link routes of `/api/v1`.
-#[must_use]
-pub fn routes(handle: &crate::http::ApiHandle) -> Vec<RouteSpec> {
+fn json_body(schema: &str) -> RequestBody {
     let mut body = RequestBody::new();
     body.required = Some(Required::True);
     body.content.insert(
         "application/json".to_owned(),
-        Content::new(Some(reference("LinkRequest"))).into(),
+        Content::new(Some(reference(schema))).into(),
     );
+    body
+}
+
+/// The share-link routes of `/api/v1`.
+#[must_use]
+pub fn routes(handle: &crate::http::ApiHandle) -> Vec<RouteSpec> {
     let create_op = OperationBuilder::new()
         .operation_id(Some("createShareLink"))
         .tag("shares")
-        .request_body(Some(body))
+        .request_body(Some(json_body("LinkRequest")))
         .response("201", described("The link and its token", "CreatedLink"))
         .build();
     let list_op = OperationBuilder::new()
@@ -1058,16 +1062,10 @@ pub fn routes(handle: &crate::http::ApiHandle) -> Vec<RouteSpec> {
             stube_sdk::openapi::openapi::response::Response::new("The link is revoked"),
         )
         .build();
-    let mut redeem_body = RequestBody::new();
-    redeem_body.required = Some(Required::True);
-    redeem_body.content.insert(
-        "application/json".to_owned(),
-        Content::new(Some(reference("RedeemRequest"))).into(),
-    );
     let redeem_op = OperationBuilder::new()
         .operation_id(Some("redeemShareLink"))
         .tag("shares")
-        .request_body(Some(redeem_body))
+        .request_body(Some(json_body("RedeemRequest")))
         .response("200", described("The link's access token", "RedeemedToken"))
         .build();
     let components = components();
