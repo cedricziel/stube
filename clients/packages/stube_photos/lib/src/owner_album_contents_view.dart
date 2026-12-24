@@ -1393,7 +1393,17 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           style: Theme.of(context).textTheme.titleMedium,
         ),
         if (widget.ownerName case final name? when !_owned)
-          Text('Shared by $name'),
+          Padding(
+            padding: EdgeInsets.only(
+              bottom: Theme.of(context).extension<StubeTokens>()!.space2,
+            ),
+            child: Text(
+              'Shared by $name',
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
         if (_hasLoadedContents && description.isNotEmpty) ...[
           Align(
             alignment: AlignmentDirectional.centerStart,
