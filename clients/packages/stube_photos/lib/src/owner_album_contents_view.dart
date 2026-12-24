@@ -145,7 +145,10 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   final _gridFocus = FocusNode(skipTraversal: true);
   final _albumsBack = FocusNode();
   final _shareButton = FocusNode();
-  FocusNode? _opener;
+  final _gridScroller = StubeMediaGridScroller();
+
+  /// The space the grid has, to tell whether the window changed behind a photo.
+  BoxConstraints? _gridSpace;
 
   /// The photo open in the viewer, over this page.
   PhotosTimelineBucketItem? _viewed;
@@ -625,9 +628,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         !_eligible(asset)) {
       return;
     }
-    _opener = _gridFocus.traversalDescendants
-        .where((node) => _tileId(node) == assetId)
-        .firstOrNull;
+    final space = _gridSpace;
     final session = widget.session;
     setState(() {
       _viewed = asset;
@@ -645,27 +646,49 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     unawaited(
       Navigator.of(context)
           .push(route)
-          .whenComplete(() => _viewerClosed(route, assetId)),
+          .whenComplete(() => _viewerClosed(route, assetId, space)),
     );
     _loadAhead();
   }
 
-  void _viewerClosed(Route<void> route, String openerId) {
+  void _viewerClosed(
+    Route<void> route,
+    String openerId,
+    BoxConstraints? space,
+  ) {
     if (!mounted || !identical(route, _viewerRoute)) return;
     _viewerRoute = null;
-    final opener = _opener;
-    _opener = null;
+    final lastId = _viewed?.id;
     setState(() => _viewed = null);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !widget.isSessionActive(widget.session)) return;
-      if (opener != null &&
-          _tileId(opener) == openerId &&
-          _assets.any((item) => item.id == openerId && _eligible(item))) {
-        opener.requestFocus();
-      } else {
-        _albumsBack.requestFocus();
-      }
-    });
+    unawaited(_returnTo(lastId, openerId, space));
+  }
+
+  /// Goes back to the photo last looked at, else to the one that was opened, else to the bar.
+  Future<void> _returnTo(
+    String? lastId,
+    String openerId,
+    BoxConstraints? space,
+  ) async {
+    bool valid() =>
+        mounted &&
+        _viewerRoute == null &&
+        widget.isSessionActive(widget.session);
+    String? target() => [lastId, openerId]
+        .where((id) => _assets.any((item) => item.id == id && _eligible(item)))
+        .firstOrNull;
+    // A tile out of view has no focus node until the grid was laid out at its new place.
+    for (var pass = 0; pass < 3; pass++) {
+      await WidgetsBinding.instance.endOfFrame;
+      if (!valid()) return;
+      final id = target();
+      if (id == null) break;
+      if (id != openerId || space != _gridSpace) _gridScroller.reveal(id);
+      final node = _gridFocus.traversalDescendants
+          .where((node) => _tileId(node) == id)
+          .firstOrNull;
+      if (node != null) return node.requestFocus();
+    }
+    if (valid()) _albumsBack.requestFocus();
   }
 
   Widget _viewer(AccountSession session, PhotosTimelineBucketItem asset) {
@@ -1142,43 +1165,48 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     Widget grid({Widget? header, Widget? footer}) => Focus(
       focusNode: _gridFocus,
       child: LayoutBuilder(
-        builder: (context, constraints) => StubeMediaGrid(
-          columns: StubeMediaGridDensity.columnsFor(constraints.maxWidth),
-          margin: tokens.space5,
-          header: header,
-          footer: footer,
-          focusableTiles: true,
-          onOpen: (item) =>
-              item.video ? _openVideo(item.id) : _openStill(item.id),
-          sections: [
-            StubeMediaSection(
-              title: '',
-              items: [
-                for (final (index, asset) in visibleAssets.indexed)
-                  StubeMediaItem(
-                    id: asset.id,
-                    caption: [
-                      asset.kind == 'photo'
-                          ? 'Photo ${index + 1}'
-                          : 'Item ${index + 1}',
-                      ?photoCaptureTime(asset.takenLocal),
-                    ].join(', '),
-                    favourite: asset.favourite,
-                    hasMotion: asset.hasMotion,
-                    duration: asset.kind == 'video' && asset.durationMs != null
-                        ? Duration(milliseconds: asset.durationMs!)
-                        : null,
-                    thumb: _thumbnails[asset.id],
-                    thumbhash:
-                        _awaitingThumbnailAuthorization.contains(asset.id)
-                        ? null
-                        : asset.thumbhash,
-                    video: asset.kind == 'video',
-                  ),
-              ],
-            ),
-          ],
-        ),
+        builder: (context, constraints) {
+          _gridSpace = constraints;
+          return StubeMediaGrid(
+            columns: StubeMediaGridDensity.columnsFor(constraints.maxWidth),
+            margin: tokens.space5,
+            header: header,
+            footer: footer,
+            focusableTiles: true,
+            scroller: _gridScroller,
+            onOpen: (item) =>
+                item.video ? _openVideo(item.id) : _openStill(item.id),
+            sections: [
+              StubeMediaSection(
+                title: '',
+                items: [
+                  for (final (index, asset) in visibleAssets.indexed)
+                    StubeMediaItem(
+                      id: asset.id,
+                      caption: [
+                        asset.kind == 'photo'
+                            ? 'Photo ${index + 1}'
+                            : 'Item ${index + 1}',
+                        ?photoCaptureTime(asset.takenLocal),
+                      ].join(', '),
+                      favourite: asset.favourite,
+                      hasMotion: asset.hasMotion,
+                      duration:
+                          asset.kind == 'video' && asset.durationMs != null
+                          ? Duration(milliseconds: asset.durationMs!)
+                          : null,
+                      thumb: _thumbnails[asset.id],
+                      thumbhash:
+                          _awaitingThumbnailAuthorization.contains(asset.id)
+                          ? null
+                          : asset.thumbhash,
+                      video: asset.kind == 'video',
+                    ),
+                ],
+              ),
+            ],
+          );
+        },
       ),
     );
     if (widget.fillsPage) {

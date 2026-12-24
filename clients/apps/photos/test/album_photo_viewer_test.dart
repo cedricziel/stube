@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -29,7 +30,7 @@ Map<String, Object> _photo(int n) => {
   'has_motion': false,
   'id': _id(n),
   'kind': 'photo',
-  'taken_local': '2026-07-0${n}T09:30:00',
+  'taken_local': '2026-07-${'${(n - 1) % 28 + 1}'.padLeft(2, '0')}T09:30:00',
   'thumb_v': 'v1',
 };
 
@@ -228,6 +229,76 @@ void main() {
     await tap(tester, find.byTooltip('Next photo'));
     expect(find.text('Photo 2 of 2'), findsOneWidget);
     expect(find.text('Couldn’t load more photos'), findsNothing);
+  });
+
+  testWidgets('closing_returns_to_the_photo_last_looked_at', (tester) async {
+    server.pages = [
+      [for (var n = 1; n <= 40; n++) n],
+    ];
+    await openPhoto(tester);
+    Finder tile(int n) => find.byWidgetPredicate(
+      (widget) => widget is StubeMediaTile && widget.item.id == _id(n),
+    );
+    double offset() => tester
+        .state<ScrollableState>(
+          find
+              .ancestor(
+                of: find.byType(StubeMediaTile).first,
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        )
+        .position
+        .pixels;
+    void expectFocus(int n) => expect(
+      FocusManager.instance.primaryFocus?.context
+          ?.findAncestorWidgetOfExactType<StubeMediaTile>()
+          ?.item
+          .id,
+      _id(n),
+    );
+    Future<void> jump(LogicalKeyboardKey key) async {
+      // Keys wait for the decoded picture.
+      final picture = find
+          .descendant(
+            of: find.byType(PhotosLibraryStillPreview),
+            matching: find.byType(Image),
+          )
+          .first;
+      await tester.runAsync(
+        () => precacheImage(
+          tester.widget<Image>(picture).image,
+          tester.element(picture),
+        ),
+      );
+      await tester.pump();
+      await tester.sendKeyEvent(key);
+      await settle(tester);
+    }
+
+    // A photo that is on screen anyway does not move the album.
+    await tap(tester, find.byTooltip('Next photo'));
+    await tap(tester, find.byTooltip('Back to album contents'));
+    expect(offset(), 0);
+    expectFocus(2);
+
+    await tap(tester, tile(2));
+    await jump(LogicalKeyboardKey.end);
+    expect(find.text('Photo 40 of 40'), findsOneWidget);
+    await tap(tester, find.byTooltip('Back to album contents'));
+    expect(tile(40), findsOneWidget);
+    final window = tester.getRect(find.byType(StubeMediaGrid));
+    final last = tester.getRect(tile(40));
+    expect(last.top, greaterThanOrEqualTo(window.top));
+    expect(last.bottom, lessThanOrEqualTo(window.bottom + 0.01));
+    expectFocus(40);
+
+    await tap(tester, tile(40));
+    await jump(LogicalKeyboardKey.home);
+    expect(find.text('Photo 1 of 40'), findsOneWidget);
+    await tap(tester, find.byTooltip('Back to album contents'));
+    expect(tester.getRect(tile(1)).top, greaterThanOrEqualTo(window.top));
+    expectFocus(1);
   });
 
   testWidgets('a_photo_that_is_gone_closes_the_viewer', (tester) async {

@@ -743,7 +743,7 @@ The app SHALL open one still selected from album contents in the Library's full-
 - **WHEN** a member swipes, uses Previous photo or Next photo, or presses an arrow key while the photo has keyboard focus, as it has when the viewer opens
 - **THEN** the app clears the old picture and requests only the chosen preview in loaded server order. It skips videos and unavailable photos without wrapping.
 - **AND** Home and End jump to the first and last eligible loaded photos matching the active filter
-- **AND** a denied selection, inactive session or removal question cannot advance. Back keeps the original grid position and returns keyboard focus to the opening tile when still available.
+- **AND** a denied selection, inactive session or removal question cannot advance. Back returns to the photo last looked at: its tile has keyboard focus, and the grid moves only as far as needed to show it. If that photo is gone, the opening tile has focus.
 
 #### Scenario: Find favourites within an owned album
 
@@ -828,7 +828,7 @@ The app SHALL open one still selected from album contents in the Library's full-
 #### Scenario: Browse an owned album with a keyboard
 
 - **WHEN** a member taps a still in an owned album or tabs to it and presses Enter or Space
-- **THEN** arrow keys and Escape work immediately in the viewer. Going back returns focus to the same tile if it remains available
+- **THEN** arrow keys and Escape work immediately in the viewer. Going back returns focus to the tile of the photo last looked at, if it remains available
 - **AND** a forbidden preview (`urn:stube:problem:forbidden`, HTTP 403) closes the viewer, removes the tile and never focuses it
 
 #### Scenario: Cancel removal with the keyboard

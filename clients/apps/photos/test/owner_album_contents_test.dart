@@ -1998,7 +1998,7 @@ void main() {
           ?.findAncestorWidgetOfExactType<StubeMediaTile>()
           ?.item
           .id,
-      _assetId('one'),
+      _assetId('two'),
     );
   });
 
@@ -2338,7 +2338,7 @@ void main() {
   });
 
   for (final (name, denied, confirm) in [
-    ('album_keyboard_returns_to_source', false, false),
+    ('album_keyboard_returns_to_the_last_photo', false, false),
     ('album_keyboard_skips_denied_source', true, false),
     ('album_escape_cancels_before_returning_to_source', false, true),
   ]) {
@@ -2399,7 +2399,7 @@ void main() {
           isTrue,
         );
       } else {
-        expect(focused(), id);
+        expect(focused(), confirm ? id : _assetId('one'));
       }
     });
   }
