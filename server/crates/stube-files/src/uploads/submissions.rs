@@ -37,10 +37,11 @@ pub(super) fn route() -> RouteSpec {
         ))))
         .into(),
     );
-    let parameter = |name: &str, location| {
+    let parameter = |name: &str, location, description: &str| {
         let mut param = Parameter::new(name);
         param.parameter_in = location;
         param.required = Required::True;
+        param.description = Some(description.to_owned());
         param.schema =
             Some(Schema::Object(ObjectBuilder::new().schema_type(Type::String).build()).into());
         param
@@ -53,8 +54,16 @@ pub(super) fn route() -> RouteSpec {
         OperationBuilder::new()
             .operation_id(Some("submitFile"))
             .tag("files")
-            .parameter(parameter("id", ParameterIn::Path))
-            .parameter(parameter("name", ParameterIn::Query))
+            .parameter(parameter(
+                "id",
+                ParameterIn::Path,
+                "The destination folder’s module-local UUID",
+            ))
+            .parameter(parameter(
+                "name",
+                ParameterIn::Query,
+                "The filename, renamed automatically on conflict",
+            ))
             .request_body(Some(body))
             .response(
                 "204",
