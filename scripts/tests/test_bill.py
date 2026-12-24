@@ -1,3 +1,4 @@
+import io
 import shutil
 import subprocess
 import tempfile
@@ -136,3 +137,19 @@ class HomeTest(unittest.TestCase):
                 self.assertEqual(bill.age(owner, "-d", encrypted), clear)
                 with self.assertRaises(bill.Stop):
                     bill.age(viewer, "-d", encrypted)
+
+    def test_unreadable_transcript_preserves_matches(self):
+        folders = ["Bill-" + digit * 32 for digit in "01"]
+        entries = "".join(f"<response><href>/dav/files/home/{f}/</href></response>"
+                          for f in folders)
+        listing = f'<multistatus xmlns="DAV:">{entries}</multistatus>'.encode()
+        good = b"Supplier: Water\n\nMeter service"
+        for index in (0, 1):
+            values = [bill.Stop("cannot decrypt")] * 2
+            values[index] = good
+            with patch("scripts.bill.age", side_effect=values), \
+                 patch.object(self.home, "request", side_effect=[
+                     (207, listing), (200, b"one"), (200, b"two")
+                 ]), patch("sys.stderr", new_callable=io.StringIO) as errors:
+                self.assertEqual(list(self.home.find("meter")), [(folders[index], "Water")])
+                self.assertIn("incomplete", errors.getvalue())

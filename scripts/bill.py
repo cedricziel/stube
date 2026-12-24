@@ -154,7 +154,12 @@ class Home:
                                         limit=MAX_TEXT + 4096)
             if status == 404:
                 continue
-            text = age(self.identity, "-d", data).decode("utf-8", errors="replace")
+            try:
+                text = age(self.identity, "-d", data).decode("utf-8")
+            except (Stop, UnicodeError):
+                print(f"Search incomplete. Cannot read {folder}. Check age and your key.",
+                      file=sys.stderr)
+                continue
             supplier, _, body = text.partition("\n")
             if supplier.startswith("Supplier: ") and query in " ".join(body.casefold().split()):
                 yield folder, printable(supplier.removeprefix("Supplier: "))
@@ -191,7 +196,7 @@ def main():
         for folder, supplier in matches:
             print(f"{supplier} — Home/{folder}")
         if not matches:
-            print("No matching bills in Home.")
+            print("No matches in readable bills.")
         return
     try:
         with args.scan.open("rb") as source:

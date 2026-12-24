@@ -35,7 +35,7 @@ age-keygen -o ~/.stube-bills.key
 
    A successful `cmp` prints nothing. Discard partial output if decryption fails.
 
-Search reads one transcript per bill over WebDAV and compares the words locally, ignoring case and line breaks. It skips missing transcripts. Moving or renaming the folder or transcript takes it out of this search.
+Search reads one transcript per bill over WebDAV and compares the words locally, ignoring case and line breaks. It skips missing transcripts. If a transcript cannot be decrypted, check the key and the named folder. Other readable matches still appear. Moving or renaming the folder or transcript takes it out of this search.
 
 If a save is interrupted, check the last folder in Home before trying again. A retry creates a separate folder. Keep the local original and remove only incomplete copies you recognize.
 
