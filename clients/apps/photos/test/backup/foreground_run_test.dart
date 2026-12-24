@@ -3113,11 +3113,36 @@ void main() {
 
         await runOnce(with_: watched());
 
-        expect(
-          events.where((e) => e.bytesActive > 0),
-          isEmpty,
-          reason: 'ten bytes are far below the default step',
+        // Two transfers at once: an ordinary report about one item may carry
+        // the bytes of the other. What must not exist is a report whose only
+        // news is those bytes.
+        Object? withoutBytes(RunProgress e) => (
+          e.runId,
+          e.phase,
+          e.itemsFound,
+          e.itemsTotal,
+          e.itemsDone,
+          e.itemsSkipped,
+          e.itemsFailed,
+          e.itemsWaiting,
+          e.itemsActive,
+          e.alreadyBackedUp,
+          e.bytesDone,
+          e.bytesTotal,
+          e.stopReason,
+          e.holding,
         );
+        for (var i = 1; i < events.length; i++) {
+          if (withoutBytes(events[i]) == withoutBytes(events[i - 1])) {
+            expect(
+              events[i].bytesActive,
+              events[i - 1].bytesActive,
+              reason:
+                  'report $i differs from the one before only in bytes '
+                  'under way, which are far below the default step',
+            );
+          }
+        }
       },
     );
 
