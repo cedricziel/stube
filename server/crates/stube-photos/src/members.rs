@@ -250,6 +250,10 @@ async fn forget(
     scope: &TxScope,
     account: Uuid,
 ) -> Result<(), Problem> {
+    // Before any album write: a pairing job takes this lock and then album rows.
+    crate::sidecar::lock_pairing(tx)
+        .await
+        .map_err(|error| Problem::internal(&error))?;
     let albums = albums_of(tx, account)
         .await
         .map_err(|error| Problem::internal(&error))?;
@@ -1008,6 +1012,49 @@ mod tests {
         assert_eq!(world.bob_sees([theirs]).await, [false]);
         world.check().await;
         assert_eq!(world.bob_sees([theirs]).await, [false]);
+    }
+
+    /// A pairing job takes its lock and then album rows, so a deletion must hold none of
+    /// them while it waits for that lock.
+    #[tokio::test]
+    async fn a_deleted_account_waits_for_pairing_before_any_album_write() {
+        let world = World::new().await;
+        // Alice also added to an album of Bob's, which the deletion judges again.
+        let bobs = Uuid::now_v7();
+        let photo = world.own_photo().await;
+        let mut tx = world.begin().await;
+        sqlx::query(
+            "INSERT INTO m_photos.albums (household_id, id, owner_account, title) \
+             VALUES (core.current_household(), $1, $2, 'Bob''s')",
+        )
+        .bind(bobs)
+        .bind(uuid(&world.bob))
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        crate::albums::tests::item(&mut tx, bobs, photo, &world.alice).await;
+        tx.commit().await.unwrap();
+        world.leaves().await;
+        world
+            .statement(
+                "DELETE FROM core.accounts WHERE id = $1",
+                uuid(&world.alice),
+            )
+            .await;
+        let mut pairing = world.begin().await;
+        crate::sidecar::lock_pairing(&mut pairing).await.unwrap();
+
+        let handled = world.deliver("dev.stube.core.account.deleted", &world.alice);
+        let paired = async {
+            wait_for_lock_waiter(world.db.db(), "pg_advisory_xact_lock").await;
+            sqlx::query("SELECT 1 FROM m_photos.albums WHERE id = $1 FOR UPDATE NOWAIT")
+                .bind(world.album)
+                .execute(pairing.conn())
+                .await
+                .expect("the deletion holds no album row yet");
+            pairing.commit().await.unwrap();
+        };
+        tokio::join!(handled, paired);
     }
 
     async fn list_as(world: &World, who: &Principal) -> Result<Vec<serde_json::Value>, Problem> {
