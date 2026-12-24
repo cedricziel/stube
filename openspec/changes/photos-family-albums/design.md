@@ -16,7 +16,7 @@ Guests see nothing in version 1. The audience above excludes them. A share namin
 
 ### 2. Resolver for albums only
 
-Photos registers an `ObjectResolver` for `photos/album`, not for `photos/asset`. That leaves the open asset decision (photos design SA-5) alone. The resolver is the switch that turns sharing on, so it ships last on the server.
+Photos registers an `ObjectResolver` for `photos/album`, not for `photos/asset`. That leaves the open asset decision (photos design SA-5) alone. The resolver is the switch that turns sharing on, so it ships last on the server. Sharing has no MCP tool; the exemption is written in the resolver's module documentation, because `ParityExemption` covers a tool without a route, not a route without a tool.
 
 ### 3. What is passed on
 

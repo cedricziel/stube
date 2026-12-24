@@ -18,6 +18,7 @@ use crate::write::internal;
 /// in the set.
 const DIRECT: &str = "SELECT DISTINCT object_id FROM core.authz_tuples \
     WHERE household_id = $1 AND object_type = $2 AND object_id = ANY($3) AND relation = ANY($4) \
+      AND NOT (subject_type = 'core/account' AND relation = ANY($8)) \
       AND (subject_type, subject_id, coalesce(subject_relation, '')) IN \
           (SELECT * FROM unnest($5::text[], $6::uuid[], $7::text[])) \
       AND (expires_at IS NULL OR expires_at > clock_timestamp())";
@@ -25,11 +26,13 @@ const DIRECT: &str = "SELECT DISTINCT object_id FROM core.authz_tuples \
 /// [`DIRECT`], also over removed objects' tuples valid when they were removed.
 const DIRECT_WITH_REMOVED: &str = "SELECT object_id FROM core.authz_tuples \
     WHERE household_id = $1 AND object_type = $2 AND object_id = ANY($3) AND relation = ANY($4) \
+      AND NOT (subject_type = 'core/account' AND relation = ANY($8)) \
       AND (subject_type, subject_id, coalesce(subject_relation, '')) IN \
           (SELECT * FROM unnest($5::text[], $6::uuid[], $7::text[])) \
       AND (expires_at IS NULL OR expires_at > clock_timestamp()) \
     UNION SELECT object_id FROM core.authz_removed_tuples \
     WHERE household_id = $1 AND object_type = $2 AND object_id = ANY($3) AND relation = ANY($4) \
+      AND NOT (subject_type = 'core/account' AND relation = ANY($8)) \
       AND (subject_type, subject_id, coalesce(subject_relation, '')) IN \
           (SELECT * FROM unnest($5::text[], $6::uuid[], $7::text[])) \
       AND (expires_at IS NULL OR expires_at > removed_at)";
@@ -358,6 +361,7 @@ impl Batch<'_> {
             .bind(types)
             .bind(subjects)
             .bind(subject_relations)
+            .bind(self.subjects.barred(self.schema, type_name))
             .fetch_all(tx.conn())
             .await
             .map_err(internal)?;

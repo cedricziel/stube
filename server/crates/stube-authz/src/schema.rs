@@ -338,6 +338,14 @@ fn validate_type(schema: &CompiledSchema, ty: &CompiledType, report: &mut impl F
         }
     }
 
+    for members_only in &def.members_only_relations {
+        if def.find_relation(members_only).is_none() {
+            report(format!(
+                "members-only relation `{members_only}` is not a declared relation"
+            ));
+        }
+    }
+
     for structural in &def.structural_relations {
         if def.find_relation(structural).is_none() {
             report(format!(
@@ -498,7 +506,15 @@ fn validate_share_roles(def: &AuthzTypeDef, report: &mut impl FnMut(String)) {
                 role.relation
             )),
             Some(relation) => {
-                if let Some(missing) = SubjectType::SHAREES
+                // A members-only relation names who it takes; the others are refused when
+                // shared with.
+                let required: &[SubjectType] =
+                    if def.members_only_relations.contains(&role.relation) {
+                        &[SubjectType::ACCOUNT]
+                    } else {
+                        &SubjectType::SHAREES
+                    };
+                if let Some(missing) = required
                     .iter()
                     .find(|sharee| !relation.allowed.contains(sharee))
                 {

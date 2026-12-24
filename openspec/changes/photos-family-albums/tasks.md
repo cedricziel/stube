@@ -27,8 +27,8 @@ One group, one PR. Land them in the order 1, 3, 4, 2, 5, 7, 6: sharing from the 
 
 ## 5. Sharing switched on
 
-- [ ] 5.1 Members-only relations in `AuthzTypeDef` and the engine; `photos/album#viewer` accepts accounts and household members only; no `editor` share role; prove with `engine::tests::guest_gets_nothing_from_members_only_tuple`.
-- [ ] 5.2 `ObjectResolver` for `photos/album` and a documented MCP parity exemption for sharing; prove with `tests/photos_albums.rs::owner_shares_and_viewer_reads`, `album_link_creation_is_refused` and `asset_share_creation_stays_not_found`.
+- [x] 5.1 Members-only relations in `AuthzTypeDef` and the engine; `photos/album#viewer` accepts accounts and household members only; no `editor` share role; prove with `engine::tests::guest_gets_nothing_from_members_only_tuple`.
+- [x] 5.2 `ObjectResolver` for `photos/album` and a documented MCP parity exemption for sharing; prove with `tests/photos_albums.rs::owner_shares_and_viewer_reads`, `album_link_creation_is_refused` and `asset_share_creation_stays_not_found`.
 
 ## 6. Web
 

@@ -32,14 +32,17 @@ pub fn types() -> [AuthzTypeDef; 2] {
         AuthzTypeDef::new("album")
             .relation("owner", [S::ACCOUNT])
             .relation("editor", S::SHAREES)
-            .relation("viewer", S::SHAREES_AND_LINK)
+            // Named household members and "everyone in the household"; no guest, group
+            // or link sees an album.
+            .relation("viewer", [S::ACCOUNT, S::HOUSEHOLD_EDIT])
+            .members_only_relation("viewer")
             .permission("edit", ["owner", "editor"])
             .permission("view", ["viewer", "edit"])
             .permission("delete", ["owner"])
             .permission("share", ["owner"])
             .visibility("view")
-            .share_role("viewer", "view")
-            .share_role("editor", "edit"),
+            // No `editor` share role: nobody but the owner edits an album yet.
+            .share_role("viewer", "view"),
     ]
 }
 
@@ -227,34 +230,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn link_viewer_sees_only_album_items() {
+    async fn album_takes_no_link_viewer() {
         let test_db = migrated().await;
         let db = test_db.db();
         let home = household(db, "A").await;
         let alice = member(db, home, "member").await;
-        let (album_id, shared, unshared) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+        let album_id = Uuid::now_v7();
         let visitor = link_principal(db, home, &album(album_id)).await;
         let mut tx = begin(db, home).await;
-        let in_album = SubjectRef::new("photos/album", album_id);
-        write(
-            &mut tx,
-            &alice,
-            vec![
-                (album(album_id), "owner", account(&alice)),
-                (
-                    album(album_id),
-                    "viewer",
-                    link(visitor.link_id().unwrap().uuid()),
-                ),
-                (asset(shared), "in_album", in_album),
-            ],
-        )
-        .await;
 
-        assert!(can(&mut tx, &visitor, "view", &album(album_id)).await);
-        assert!(can(&mut tx, &visitor, "view", &asset(shared)).await);
-        assert!(!can(&mut tx, &visitor, "view", &asset(unshared)).await);
-        assert!(!can(&mut tx, &visitor, "edit", &album(album_id)).await);
+        let add = [TupleWrite::permanent(TupleKey::new(
+            album(album_id),
+            "viewer",
+            link(visitor.link_id().unwrap().uuid()),
+        ))];
+        let refused = engine().write(&mut tx, &alice, &add, &[]).await;
+
+        assert!(refused.is_err());
     }
 
     #[tokio::test]

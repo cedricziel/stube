@@ -919,3 +919,118 @@ async fn household_owner_ends_a_left_behind_album_over_rest() {
     assert_eq!(gone.status, 404, "{}", gone.text);
     f.stop().await;
 }
+
+fn global(album: &Value) -> &str {
+    album["id"].as_str().unwrap()
+}
+
+fn account_gid(account: AccountId) -> String {
+    format!("stube:core:account:{}", account.uuid())
+}
+
+/// The owner shares an album with a member and then with everyone in the household: the
+/// named member reads it as a viewer, so does a member who joins later, and nobody else
+/// does; a viewer neither shares it on nor sees with whom it is shared.
+#[tokio::test(flavor = "multi_thread")]
+async fn owner_shares_and_viewer_reads() {
+    let f = fixture().await;
+    let album = create_album(&f);
+    let path = album_path(&album);
+    let owner = token(&f, f.account);
+    let named = member(&f, "member").await;
+    let viewer = token(&f, named);
+    assert_eq!(f.rest(&viewer, "GET", &path, None).status, 404);
+
+    let share = json!({
+        "object": global(&album), "subject": account_gid(named), "role": "viewer",
+    });
+    let shares = "/api/v1/shares";
+    let made = f.rest_with_idempotency(&owner, "POST", shares, Some(share.clone()), "with-b");
+    assert_eq!(made.status, 201, "{}", made.text);
+    let again = f.rest_with_idempotency(&owner, "POST", shares, Some(share.clone()), "with-b");
+    assert_eq!(again.status, 201, "{}", again.text);
+    assert!(again.idempotency_replayed());
+
+    let list = "/api/photos/v1/albums?filter=shared";
+    let listed = f.rest(&viewer, "GET", list, None);
+    assert_eq!(
+        listed.body["items"][0]["id"], album["id"],
+        "{}",
+        listed.text
+    );
+    assert_eq!(listed.body["items"][0]["role"], "viewer");
+
+    assert_eq!(f.rest(&viewer, "POST", shares, Some(share)).status, 403);
+    let object = format!("{shares}?object={}", global(&album));
+    assert_eq!(f.rest(&viewer, "GET", &object, None).status, 403);
+
+    let everyone = json!({
+        "object": global(&album),
+        "subject": format!("stube:core:household:{}", f.home.uuid()),
+        "audience": "members",
+        "role": "viewer",
+    });
+    let made = f.rest(&owner, "POST", shares, Some(everyone));
+    assert_eq!(made.status, 201, "{}", made.text);
+    let later = token(&f, member(&f, "member").await);
+    let seen = f.rest(&later, "GET", &path, None);
+    assert_eq!(seen.status, 200, "{}", seen.text);
+    assert_eq!(seen.body["role"], "viewer");
+
+    let guest = member(&f, "guest").await;
+    let to_guest = json!({
+        "object": global(&album), "subject": account_gid(guest), "role": "viewer",
+    });
+    f.rest(&owner, "POST", shares, Some(to_guest));
+    assert_eq!(f.rest(&token(&f, guest), "GET", &path, None).status, 404);
+    f.join_other().await;
+    let elsewhere = f.token("user", SCOPES, "/api", f.other);
+    assert_eq!(f.rest(&elsewhere, "GET", &path, None).status, 404);
+    f.stop().await;
+}
+
+/// An album takes no public link, no share that reaches guests and no editor.
+#[tokio::test(flavor = "multi_thread")]
+async fn album_link_creation_is_refused() {
+    let f = fixture().await;
+    let album = create_album(&f);
+    let owner = token(&f, f.account);
+    let refused = f.rest(
+        &owner,
+        "POST",
+        "/api/v1/share-links",
+        Some(json!({"object": global(&album), "role": "viewer"})),
+    );
+    assert_eq!(refused.status, 400, "{}", refused.text);
+    let everyone = json!({
+        "object": global(&album),
+        "subject": format!("stube:core:household:{}", f.home.uuid()),
+        "audience": "everyone",
+        "role": "viewer",
+    });
+    let refused = f.rest(&owner, "POST", "/api/v1/shares", Some(everyone));
+    assert_eq!(refused.status, 400, "{}", refused.text);
+    let editor = json!({
+        "object": global(&album),
+        "subject": account_gid(member(&f, "member").await),
+        "role": "editor",
+    });
+    let refused = f.rest(&owner, "POST", "/api/v1/shares", Some(editor));
+    assert_eq!(refused.status, 400, "{}", refused.text);
+    f.stop().await;
+}
+
+/// Sharing is switched on for albums only: a single photo still cannot be shared.
+#[tokio::test(flavor = "multi_thread")]
+async fn asset_share_creation_stays_not_found() {
+    let f = fixture().await;
+    let (asset, _) = seed_photo(&f).await;
+    let share = json!({
+        "object": format!("stube:photos:asset:{asset}"),
+        "subject": account_gid(member(&f, "member").await),
+        "role": "viewer",
+    });
+    let refused = f.rest(&token(&f, f.account), "POST", "/api/v1/shares", Some(share));
+    assert_eq!(refused.status, 404, "{}", refused.text);
+    f.stop().await;
+}
