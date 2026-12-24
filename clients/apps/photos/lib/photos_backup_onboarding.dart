@@ -205,7 +205,12 @@ final class PhotosBackupOnboardingPorts {
     required this.registerDevice,
     required this.startFirstRun,
     this.continuing,
+    this.automaticPhone,
   });
+
+  /// How the setup form names the phone in "Keep backing up automatically", or null where the
+  /// choice is not offered (the form then shows no such row).
+  final String? automaticPhone;
 
   /// Continue an earlier backup, or null where there is none to offer: the flow then has no
   /// choice step and is the one of a new device.
@@ -581,6 +586,7 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
         deviceName: folder.name,
         policy: choice.policy,
         since: choice.since,
+        automatic: choice.automatic,
       ),
       access: access,
     );
@@ -1080,6 +1086,7 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
                           onSkip: _skip,
                           onBack: pinned ? null : _chooseAgain,
                           initialChoice: kept,
+                          automaticPhone: widget.ports.automaticPhone,
                           now: widget.now,
                         ),
                       (_, final other) => PhotosBackupSetupForm(
@@ -1094,6 +1101,7 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
                         countItems: widget.ports.countItems,
                         onSubmit: (choice) => _submit(choice, access),
                         initialChoice: kept,
+                        automaticPhone: widget.ports.automaticPhone,
                         onSkip: _skip,
                         now: widget.now,
                       ),

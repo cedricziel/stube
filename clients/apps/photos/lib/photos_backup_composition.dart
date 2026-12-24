@@ -292,6 +292,19 @@ base class PhotosBackup {
   Directory get _durable =>
       directories.durableFor(session.record.server, session.record.accountId);
 
+  // The choice the person confirmed with the button that sets the backup up. The setup is saved
+  // by now, so the control reads the policy it will schedule under. A failure leaves the backup
+  // set up and the choice as it was: the switch on the Backup screen is where to try again.
+  Future<void> _keepAutomatic(BackupSetupChoice choice) async {
+    final control = automatic;
+    if (control == null) return;
+    try {
+      await control.setAutomatic(on: choice.automatic);
+    } on Object {
+      // See above.
+    }
+  }
+
   /// The ports of the setup flow (opt-in, from the Backup screen).
   PhotosBackupOnboardingPorts get ports => _ports ??= _guarded(host.ports);
 
@@ -316,9 +329,13 @@ base class PhotosBackup {
       showSettings: inner.showSettings,
       countItems: inner.countItems,
       suggestedDeviceName: inner.suggestedDeviceName,
+      automaticPhone: _offerAutomatic
+          ? (defaultTargetPlatform == TargetPlatform.iOS ? 'iPhone' : 'phone')
+          : null,
       registerDevice: (submission) async {
         _setupEpoch = _epoch;
         await inner.registerDevice(submission);
+        await _keepAutomatic(submission.choice);
       },
       startFirstRun: (submission) async {
         try {
@@ -336,6 +353,7 @@ base class PhotosBackup {
               prepareContinue: (submission) async {
                 _setupEpoch = _epoch;
                 await continuing.prepareContinue(submission);
+                await _keepAutomatic(submission.choice);
               },
               startContinue: continuing.startContinue == null
                   ? null

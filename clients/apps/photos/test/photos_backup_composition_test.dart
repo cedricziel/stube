@@ -7,7 +7,10 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:photos/backup/automatic_backup.dart';
+import 'package:photos/backup/background_tasks.dart';
 import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/backup/backup_registration.dart';
 import 'package:photos/backup/backup_run_start.dart';
@@ -20,6 +23,7 @@ import 'package:photos/photos_backup_composition.dart';
 import 'package:photos/photos_backup_onboarding.dart';
 import 'package:photos/photos_backup_setup_form.dart';
 
+import 'backup/support/fake_native_uploads.dart';
 import 'support/backup_world.dart';
 
 void main() {
@@ -33,6 +37,92 @@ void main() {
 
   setUp(() async => w = await BackupWorld.create());
   tearDown(() => w.close());
+
+  group('the choice to keep backing up automatically, at setup', () {
+    const channel = MethodChannel(BackgroundTasks.channelName);
+    late List<String> asked;
+    Object? failure;
+    late Directory chunks;
+
+    setUp(() {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      asked = [];
+      failure = null;
+      chunks = Directory('${w.dir.path}/chunks')..createSync();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            asked.add(call.method);
+            if (failure != null) throw failure!;
+            return null;
+          });
+    });
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+
+    PhotosBackup offering() => w.makeBackup(
+      offerAutomatic: true,
+      uploads: FakeNativeUploads(chunks),
+      tasks: BackgroundTasks(),
+    );
+
+    Future<bool> isOn(PhotosBackup backup) =>
+        backup.automatic!.switchFile.isOn();
+
+    test('is named by the ports only when it is offered', () {
+      expect(offering().ports.automaticPhone, isNotNull);
+      expect(w.makeBackup().ports.automaticPhone, isNull);
+    });
+
+    test('the button that sets the backup up turns it on and asks the system '
+        'for the next runs', () async {
+      final backup = offering();
+
+      await w.register(backup);
+
+      expect(await isOn(backup), isTrue);
+      expect(asked, contains('schedule'));
+    });
+
+    test('a person who turned it off at setup keeps it off', () async {
+      final backup = offering();
+
+      await w.register(backup, automatic: false);
+
+      expect(await isOn(backup), isFalse);
+      expect(asked, isNot(contains('schedule')));
+    });
+
+    test('a system that cannot be reached does not undo the setup', () async {
+      failure = PlatformException(code: 'unavailable');
+      final backup = offering();
+
+      await w.register(backup);
+
+      expect(await isOn(backup), isTrue, reason: 'the choice is saved anyway');
+      final setup = await readBackupSetup(
+        w.directories.durableFor(backupWorldOrigin, backupWorldAccount),
+        w.scope,
+      );
+      expect(setup?.state, BackupSetupState.complete);
+    });
+
+    test('where it is not offered nothing is written or asked', () async {
+      final backup = w.makeBackup(tasks: BackgroundTasks());
+
+      await w.register(backup);
+
+      expect(asked, isEmpty);
+      expect(
+        await AutomaticBackupSwitch(
+          w.directories.durableFor(backupWorldOrigin, backupWorldAccount),
+          w.scope,
+        ).isOn(),
+        isFalse,
+      );
+    });
+  });
 
   test(
     'building it touches nothing: no prompt, library read, request or file',

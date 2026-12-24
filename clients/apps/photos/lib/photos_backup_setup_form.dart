@@ -35,6 +35,7 @@ final class BackupSetupChoice {
     required this.deviceName,
     required this.policy,
     required this.since,
+    this.automatic = true,
   });
 
   /// The device folder name, trimmed: the backup goes to `Photos/<deviceName>`.
@@ -45,6 +46,11 @@ final class BackupSetupChoice {
 
   /// Back up from this local day on, or null for all time.
   final DateTime? since;
+
+  /// Whether the person keeps "Keep backing up automatically" on (mobile-apps 16.4, A34). Only
+  /// asked when the form is given an `automaticPhone`; a choice made elsewhere (a saved setup)
+  /// never reads it.
+  final bool automatic;
 }
 
 /// How many items a backup would cover, asked of the caller; a failure is "could not be counted".
@@ -83,8 +89,13 @@ class PhotosBackupSetupForm extends StatefulWidget {
     this.onBack,
     this.initialChoice,
     this.takenNames = const [],
+    this.automaticPhone,
     super.key,
   });
+
+  /// How the phone is named in the words of "Keep backing up automatically", or null to not offer
+  /// the choice: the row is then not shown and nothing is asked of the system.
+  final String? automaticPhone;
 
   /// The policy and start day to show instead of the defaults, or null for the defaults. Its
   /// device name is ignored. It is for a form shown again for the same folder, so that what the
@@ -161,6 +172,7 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
   var _pauseOnBatterySaver = true;
   var _onlyWhileCharging = false;
   var _includeVideos = true;
+  var _automatic = true;
   var _from = _fromByDefault;
   DateTime? _keptDay;
   _Count _count = const _CountUnavailable();
@@ -209,6 +221,7 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
     _pauseOnBatterySaver = policy.pauseOnBatterySaver;
     _onlyWhileCharging = policy.onlyWhileCharging;
     _includeVideos = policy.includeVideos;
+    _automatic = kept?.automatic ?? true;
     _keptDay = kept?.since;
     _from = switch (kept) {
       null => _fromByDefault,
@@ -298,6 +311,7 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
       includeVideos: _includeVideos,
     ),
     since: _since,
+    automatic: widget.automaticPhone != null && _automatic,
   );
 
   Future<void> _submit() async {
@@ -483,6 +497,23 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
               ),
             ],
           ),
+          if (widget.automaticPhone case final phone?)
+            StubeSettingsGroup(
+              title: 'Automatic backup',
+              children: <Widget>[
+                StubeSwitchTile(
+                  key: const ValueKey('photos-backup-setup-automatic'),
+                  title: 'Keep backing up automatically',
+                  subtitle:
+                      'Your $phone decides when; it can take hours. '
+                      '${_cellular == CellularUse.never ? 'Wi-Fi only.' : 'On the networks chosen above.'}',
+                  value: _automatic,
+                  onChanged: locked
+                      ? null
+                      : (v) => setState(() => _automatic = v),
+                ),
+              ],
+            ),
           if (_submitFailed) ...<Widget>[
             SizedBox(height: tokens.space4),
             StubeMessageBlock.error(

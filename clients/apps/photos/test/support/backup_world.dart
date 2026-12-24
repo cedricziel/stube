@@ -11,6 +11,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:photos/backup/account_scope.dart';
+import 'package:photos/backup/background_tasks.dart';
 import 'package:photos/backup/backup_access.dart';
 import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/backup/backup_policy.dart';
@@ -19,6 +20,7 @@ import 'package:photos/backup/existing_device_folders.dart'
     show ExistingDeviceFolder;
 import 'package:photos/backup/library_source.dart';
 import 'package:photos/backup/media_store_content.dart';
+import 'package:photos/backup/native_uploads.dart';
 import 'package:photos/backup/run_keeper.dart';
 import 'package:photos/backup/run_progress.dart';
 import 'package:photos/backup/staging_space.dart';
@@ -294,7 +296,15 @@ final class BackupWorld {
   final _made = <PhotosBackup>[];
 
   /// A backup of the account, closed by [close].
-  PhotosBackup makeBackup({RunKeeper? keeper}) {
+  ///
+  /// With [offerAutomatic] it offers the choice "Keep backing up automatically" over [uploads]
+  /// and [tasks] (the system's two ends).
+  PhotosBackup makeBackup({
+    RunKeeper? keeper,
+    bool offerAutomatic = false,
+    NativeUploads? uploads,
+    BackgroundTasks? tasks,
+  }) {
     final made = PhotosBackup(
       session: session,
       directories: directories,
@@ -312,8 +322,11 @@ final class BackupWorld {
         ),
         stagingSpace: space,
         keeper: keeper,
+        nativeUploads: uploads,
       ),
       sleep: (_) async {},
+      tasks: tasks,
+      offerAutomatic: offerAutomatic,
     )..attach(progress.add);
     _made.add(made);
     return made;
@@ -324,6 +337,7 @@ final class BackupWorld {
     PhotosBackup backup, {
     String name = 'Synthetic phone',
     DateTime? since,
+    bool automatic = true,
   }) async {
     final access = await backup.ports.readAccess(scope);
     await backup.ports.registerDevice(
@@ -333,6 +347,7 @@ final class BackupWorld {
           deviceName: name,
           policy: const BackupPolicy(),
           since: since,
+          automatic: automatic,
         ),
         access: access,
       ),
