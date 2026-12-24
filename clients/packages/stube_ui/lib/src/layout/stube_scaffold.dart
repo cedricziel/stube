@@ -110,6 +110,9 @@ class _StubeScaffoldState extends State<StubeScaffold> {
   /// The slot of the bar or rail item that last had focus, kept while focus is lost.
   int? _focusedSlot;
 
+  /// The destinations whose page is scrolled away from its top.
+  final _scrolled = <int>{};
+
   bool get _more => widget.destinations.length > StubeScaffold.barSlots;
 
   bool _isWide() {
@@ -201,6 +204,34 @@ class _StubeScaffoldState extends State<StubeScaffold> {
     });
   }
 
+  /// Notes whether the page on screen is at its top. A page behind another, or one under its own
+  /// bar, says nothing about this bar. A page that opens again reports where it starts.
+  bool _trackScroll(Notification notification) {
+    final update = switch (notification) {
+      ScrollUpdateNotification() => notification,
+      ScrollMetricsNotification() => notification.asScrollUpdate(),
+      _ => null,
+    };
+    if (update == null ||
+        !mounted ||
+        !widget.showBar ||
+        update.depth != 0 ||
+        update.metrics.axisDirection != AxisDirection.down) {
+      return false;
+    }
+    final page = update.context;
+    if (page == null || !TickerMode.valuesOf(page).enabled) return false;
+    final scrolled = update.metrics.extentBefore > 0;
+    if (scrolled != _scrolled.contains(widget.current)) {
+      setState(
+        () => scrolled
+            ? _scrolled.add(widget.current)
+            : _scrolled.remove(widget.current),
+      );
+    }
+    return false;
+  }
+
   /// The selected page alone, or, when a destination asks to [StubeDestination.keepAlive], the
   /// selected page above the kept pages, each in its own keyed slot so none loses its state.
   Widget _pages(
@@ -247,7 +278,10 @@ class _StubeScaffoldState extends State<StubeScaffold> {
     final selectedIndex = destinations.isEmpty
         ? 0
         : widget.current.clamp(0, destinations.length - 1);
-    final page = _pages(destinations, selected, selectedIndex);
+    final page = NotificationListener<Notification>(
+      onNotification: _trackScroll,
+      child: _pages(destinations, selected, selectedIndex),
+    );
     final title = selected?.title;
     final bar = AppBar(
       title: title == null
@@ -267,7 +301,20 @@ class _StubeScaffoldState extends State<StubeScaffold> {
     // One tree for both layouts: only the rail and the bar come and go, so the page is never
     // remounted when the window changes width.
     return Scaffold(
-      appBar: widget.showBar ? bar : null,
+      appBar: widget.showBar
+          ? PreferredSize(
+              preferredSize: bar.preferredSize,
+              // The bar alone would keep the tint of whichever page scrolled last.
+              child: FlexibleSpaceBarSettings(
+                toolbarOpacity: 1,
+                minExtent: bar.preferredSize.height,
+                maxExtent: bar.preferredSize.height,
+                currentExtent: bar.preferredSize.height,
+                isScrolledUnder: _scrolled.contains(widget.current),
+                child: bar,
+              ),
+            )
+          : null,
       body: LayoutBuilder(
         builder: (context, bounds) => Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
