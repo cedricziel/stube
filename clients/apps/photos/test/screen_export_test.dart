@@ -438,7 +438,7 @@ void main() {
             .call({true});
         await tester.pump();
         await settle(tester);
-        expect(find.text('Shared by Sam · 3 photos'), findsNWidgets(2));
+        expect(find.text('Shared by Sam · 3 items'), findsNWidgets(2));
         if (screen == 'shared-album') {
           tester
               .widget<ListTile>(

@@ -27,6 +27,9 @@ class AlbumPage extends StatelessWidget {
     horizontal: Theme.of(context).extension<StubeTokens>()!.space5,
   );
 
+  /// How many photos and videos an album holds, in words.
+  static String count(int items) => items == 1 ? '1 item' : '$items items';
+
   /// Gives the rows in [child] the margin of [inset]. Buttons at their end keep their own
   /// padding inside it.
   static Widget rows(BuildContext context, {required Widget child}) {
