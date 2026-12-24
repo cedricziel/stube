@@ -188,7 +188,7 @@ describe("Adding to an album", () => {
 
     expect(await within(picker()).findByText("That album isn't available any more")).not.toBeNull();
     await waitFor(() => {
-      expect(requests.filter((request) => request.startsWith("GET"))).toHaveLength(2);
+      expect(requests.filter((request) => request.startsWith("GET") && !request.includes("filter=shared"))).toHaveLength(2);
     });
   });
 
