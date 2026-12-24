@@ -5,6 +5,7 @@ resolution: workspace
 environment:
   sdk: ^3.14.0
 dependencies:
+  ffi: ^2.2.0
   http: ^1.7.0
   stube_api: ^0.1.0
   stube_core: ^0.1.0

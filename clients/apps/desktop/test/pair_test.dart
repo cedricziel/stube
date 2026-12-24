@@ -21,7 +21,10 @@ void main() {
   var name = 'Trip.txt';
   var transfers = 0;
   late StubeClient client;
+  void Function()? during;
+  File draft() => File('${pair.local.path}/Trip.txt');
   setUp(() {
+    during = null;
     home = Directory.systemTemp.createTempSync();
     addTearDown(() => home.deleteSync(recursive: true));
     denied = false;
@@ -35,6 +38,7 @@ void main() {
         if (request.url.path.endsWith('/content')) {
           transfers++;
           if (interrupted) return http.Response('bad', 200);
+          during?.call();
           return http.Response(body, 200);
         }
         return http.Response(
@@ -70,7 +74,7 @@ void main() {
     await expectLater(pair.start(folder), throwsStateError);
     interrupted = false;
     final restart = Pair(home, client, owner);
-    await restart.resume();
+    await restart.check();
     expect(File('${restart.local.path}/Trip.txt').readAsStringSync(), 'train');
   });
   test('hidden_folder_creates_no_pairing', () async {
@@ -97,5 +101,45 @@ void main() {
     expect(() => install(pair.local, 'Trip.txt', [1]), throwsStateError);
     expect(link.existsSync(), isTrue);
     expect(File('${home.path}/victim').existsSync(), isFalse);
+  });
+
+  test('remote_edit_reaches_unchanged_laptop', () async {
+    await pair.start(folder);
+    body = 'bike';
+    await pair.check();
+    expect(draft().readAsStringSync(), 'bike');
+  });
+  test('interrupted_download_preserves_original', () async {
+    await pair.start(folder);
+    body = 'bike';
+    during = () {
+      body = 'truncated';
+    };
+    await expectLater(pair.check(), throwsStateError);
+    expect(draft().readAsStringSync(), 'train');
+  });
+  test('edit_during_download_survives', () async {
+    await pair.start(folder);
+    body = 'bike';
+    during = () {
+      draft().writeAsStringSync('car');
+    };
+    await pair.check();
+    expect(draft().readAsStringSync(), 'car');
+  });
+  test('removed_document_never_deletes_other_copy', () async {
+    await pair.start(folder);
+    name = 'Moved';
+    await pair.check();
+    expect(draft().readAsStringSync(), 'train');
+    expect(transfers, 1);
+  });
+  test('revoked_access_stops_reconciliation', () async {
+    await pair.start(folder);
+    denied = true;
+    body = 'private';
+    await expectLater(pair.check(), throwsA(isA<StubeProblem>()));
+    expect(transfers, 1);
+    expect(draft().readAsStringSync(), 'train');
   });
 }

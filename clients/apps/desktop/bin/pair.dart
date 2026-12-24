@@ -11,29 +11,6 @@ bool safeName(String name) =>
     !RegExp(r'[/\\\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069\ufffd]')
         .hasMatch(name);
 
-/// A hard link publishes a complete file and fails if anything occupies its name.
-void install(Directory directory, String name, List<int> bytes) {
-  _directory(directory);
-  if (!safeName(name)) throw StateError('Invalid name');
-  final work = directory.parent.createTempSync('.incoming-');
-  try {
-    final temp = File('${work.path}/verified')
-      ..writeAsBytesSync(bytes, flush: true);
-    _directory(directory);
-    if (Process.runSync('/usr/bin/ln', [
-          '-T',
-          '--',
-          temp.path,
-          '${directory.path}/$name',
-        ]).exitCode !=
-        0) {
-      throw StateError('Cannot safely install');
-    }
-  } finally {
-    work.deleteSync(recursive: true);
-  }
-}
-
 typedef _Json = Map<String, dynamic>;
 
 /// One account-bound pairing, loaded only after acquiring the process lock.
@@ -125,30 +102,83 @@ final class Pair {
     return bytes;
   }
 
-  /// Retry initial downloads only after a fresh listing.
-  Future<void> resume() async {
-    if (_data['checked'] != null) return;
-    await _receive(await children(FilesBackupClient(client), folder!));
+  /// Reauthorize before examining any local edit.
+  Future<void> check() async {
+    final items = await children(FilesBackupClient(client), folder!);
+    await _receive(items);
   }
 
   Future<void> _receive(List<FilesNode> items) async {
-    for (final node in items) {
-      final entry = _entries[node.name] as _Json?;
-      if (entry == null || entry['id'] != node.id || entry['hash'] != null) {
-        continue;
+    _directory(local);
+    var complete = true;
+    for (final name in _entries.keys) {
+      final entry = _entries[name] as _Json;
+      final node = items
+          .where((n) => n.id == entry['id'] && n.name == name)
+          .singleOrNull;
+      final result = node == null || !node.managed || node.blake3 == null
+          ? 'Missing or moved in Files'
+          : await _sync(entry, node);
+      if (result != null) complete = false;
+      stdout.writeln('${result ?? "Verified"} ${jsonEncode(name)}');
+    }
+    for (final node in items.where((n) => !_entries.containsKey(n.name))) {
+      stdout.writeln('Outside pairing in Files ${jsonEncode(node.name)}');
+    }
+    for (final file in local.listSync(followLinks: false)) {
+      final name = file.path.split('/').last;
+      if (!_entries.containsKey(name)) {
+        stdout.writeln('Outside pairing locally ${jsonEncode(name)}');
       }
-      final bytes = await _download(node);
-      install(local, node.name, bytes);
+    }
+    if (complete) {
+      _data['checked'] = DateTime.now().toUtc().toIso8601String();
+      _save();
+    }
+  }
+
+  Future<String?> _sync(_Json entry, FilesNode node) async {
+    final name = node.name;
+    final baseline = entry['hash'] as String?;
+    final bytes = _read(local, name);
+    if (entry['recovery'] != null) {
+      return 'Review displaced draft in ${entry["recovery"]}';
+    }
+    if (bytes == null) {
+      if (baseline != null ||
+          FileSystemEntity.typeSync(
+                '${local.path}/$name',
+                followLinks: false,
+              ) !=
+              FileSystemEntityType.notFound) {
+        return 'Missing, moved, linked or too large locally';
+      }
+      install(local, name, await _download(node));
+    } else if (digest(bytes) != node.blake3) {
+      if (digest(bytes) != baseline) {
+        return node.blake3 == baseline
+            ? 'Local edit pending'
+            : 'Conflict, both drafts kept';
+      }
+      final updated = await _download(node);
+      final latest = _read(local, name);
+      if (latest == null || digest(latest) != baseline) {
+        return 'Edited during download, both drafts kept';
+      }
+      final displaced = install(local, name, updated, exchange: true);
+      final old = _read(displaced, name);
+      if (old == null || digest(old) != baseline) {
+        entry['recovery'] = displaced.path;
+        _save();
+        return 'Review displaced draft in ${displaced.path}';
+      }
+      displaced.deleteSync(recursive: true);
+    }
+    if (baseline != node.blake3) {
       entry['hash'] = node.blake3;
       _save();
-      stdout.writeln('Verified ${jsonEncode(node.name)}');
     }
-    if (_entries.values.cast<_Json>().any((e) => e['hash'] == null)) {
-      stdout.writeln('Incomplete. Check missing or moved documents.');
-      return;
-    }
-    _data['checked'] = DateTime.now().toUtc().toIso8601String();
-    _save();
+    return null;
   }
 
   /// Show the retained folder and previous check without contacting Files.

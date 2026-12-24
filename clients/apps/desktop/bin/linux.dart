@@ -1,0 +1,98 @@
+part of 'stube.dart';
+
+// Linux glibc. Pin the directory descriptor while opening or replacing a leaf.
+// O_NOFOLLOW also applies to the leaf and O_NONBLOCK protects against FIFOs.
+final _libc = DynamicLibrary.process();
+final _open = _libc
+    .lookupFunction<
+      Int32 Function(Int32, Pointer<Utf8>, Int32),
+      int Function(int, Pointer<Utf8>, int)
+    >('openat');
+final _close = _libc.lookupFunction<Int32 Function(Int32), int Function(int)>(
+  'close',
+);
+final _rename = _libc
+    .lookupFunction<
+      Int32 Function(Int32, Pointer<Utf8>, Int32, Pointer<Utf8>, Uint32),
+      int Function(int, Pointer<Utf8>, int, Pointer<Utf8>, int)
+    >('renameat2');
+final _stat = _libc
+    .lookupFunction<
+      Int32 Function(Int32, Pointer<Utf8>, Int32, Uint32, Pointer<Uint8>),
+      int Function(int, Pointer<Utf8>, int, int, Pointer<Uint8>)
+    >('statx');
+const _cwd = -100;
+const _noFollow = 0x20000;
+const _directoryFlag = 0x10000;
+const _nonBlock = 0x800;
+
+T _pinned<T>(Directory dir, T Function(int, Arena) action) => using((arena) {
+  final fd = _open(
+    _cwd,
+    dir.path.toNativeUtf8(allocator: arena),
+    _directoryFlag | _noFollow,
+  );
+  if (fd < 0) throw StateError('Folder missing or linked');
+  try {
+    return action(fd, arena);
+  } finally {
+    _close(fd);
+  }
+});
+
+List<int>? _read(Directory dir, String name) => _pinned(dir, (parent, arena) {
+  if (!safeName(name)) return null;
+  final fd = _open(
+    parent,
+    name.toNativeUtf8(allocator: arena),
+    _noFollow | _nonBlock,
+  );
+  if (fd < 0) return null;
+  try {
+    // Linux statx has a fixed layout independent of libc's struct stat.
+    final stat = arena<Uint8>(256);
+    if (_stat(fd, ''.toNativeUtf8(allocator: arena), 0x1000, 0x7ff, stat) !=
+            0 ||
+        stat.cast<Uint16>()[14] & 0xf000 != 0x8000 ||
+        stat.cast<Uint32>()[4] != 1 ||
+        stat.cast<Uint64>()[5] > 16 * 1024 * 1024) {
+      return null;
+    }
+    final file = File('/proc/self/fd/$fd').openSync();
+    try {
+      return file.readSync(16 * 1024 * 1024 + 1);
+    } finally {
+      file.closeSync();
+    }
+  } finally {
+    _close(fd);
+  }
+});
+
+/// Publish a verified download using RENAME_NOREPLACE or RENAME_EXCHANGE.
+/// The displaced inode survives a crash or a late local write.
+Directory install(
+  Directory directory,
+  String name,
+  List<int> bytes, {
+  bool exchange = false,
+}) {
+  if (!safeName(name)) throw StateError('Invalid name');
+  final work = directory.parent.createTempSync('.incoming-');
+  final temp = File('${work.path}/$name')..writeAsBytesSync(bytes, flush: true);
+  _pinned(directory, (parent, arena) {
+    if (_rename(
+          _cwd,
+          temp.path.toNativeUtf8(allocator: arena),
+          parent,
+          name.toNativeUtf8(allocator: arena),
+          exchange ? 2 : 1,
+        ) !=
+        0) {
+      work.deleteSync(recursive: true);
+      throw StateError('Cannot safely install');
+    }
+  });
+  if (!exchange) work.deleteSync();
+  return work;
+}

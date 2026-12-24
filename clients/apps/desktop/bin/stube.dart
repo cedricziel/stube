@@ -1,11 +1,14 @@
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
 
+import 'package:ffi/ffi.dart';
 import 'package:http/http.dart' as http;
 import 'package:stube_api/stube_api.dart' show StubeClient;
 import 'package:stube_core/hashing.dart';
 import 'package:stube_core/stube_core.dart';
 
+part 'linux.dart';
 part 'pair.dart';
 
 /// The original household no longer has a usable session.
@@ -155,7 +158,7 @@ Future<void> _login(
   ]);
   if (pair.folder != null) {
     pair.status();
-    await pair.resume();
+    await _watch(pair);
     return;
   }
   final folders = await choices(client);
@@ -170,6 +173,31 @@ Future<void> _login(
   final selection = int.tryParse(stdin.readLineSync() ?? '');
   if (selection == null || selection < 1 || selection > folders.length) return;
   await pair.start(folders[selection - 1].id);
+  await _watch(pair);
+}
+
+Future<void> _watch(Pair pair) async {
+  stdout.writeln(
+    'Checking every 30 seconds. Ctrl+C stops. Run again with disconnect to forget this folder.',
+  );
+  while (true) {
+    try {
+      await pair.check();
+    } on http.ClientException {
+      stdout.writeln('Offline. Edits pending. Will retry.');
+    } on SocketException {
+      stdout.writeln('Offline. Edits pending. Will retry.');
+    } on StubeProblem catch (e) {
+      if (e.status < 500) {
+        stdout.writeln(
+          'Access or folder changed. Stopped. Local drafts remain.',
+        );
+        rethrow;
+      }
+      stdout.writeln('Server unavailable. Will retry.');
+    }
+    await Future<void>.delayed(const Duration(seconds: 30));
+  }
 }
 
 /// Direct children only. Read every page before displaying the choices.
