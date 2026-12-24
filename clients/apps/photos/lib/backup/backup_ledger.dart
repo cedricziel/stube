@@ -342,6 +342,22 @@ final class BackupLedger {
     return found;
   });
 
+  /// The hash of what Files holds of each backed-up photo and video of [deviceId], by the
+  /// phone's id. An item that changed on the phone is left out until it is sent again.
+  Future<Map<String, String>> uploadedHashes(String deviceId) =>
+      _read(() async {
+        await _requireDevice(deviceId);
+        final rows =
+            await (_db.select(_db.assets)..where(
+                  (a) =>
+                      a.deviceId.equals(deviceId) &
+                      a.status.equals('done') &
+                      a.resource.isIn(const ['photo', 'video']),
+                ))
+                .get();
+        return {for (final row in rows) row.localId: ?row.fileBlake3};
+      });
+
   /// The row for [key], or null; an unregistered device throws
   /// [LedgerUnknownDevice] like every other access.
   Future<AssetRow?> asset(AssetKey key) => _read(() async {

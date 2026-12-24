@@ -164,6 +164,39 @@ void main() {
     return null;
   }
 
+  test('an album is created by one POST under the key given', () async {
+    // As `albums_rest.rs` answers: 201, the album and its Location.
+    answer = (_) => http.Response(
+      jsonEncode({
+        'id': _albumId,
+        'title': 'Holiday',
+        'description': '',
+        'cover': null,
+        'sort': 'taken_desc',
+        'revision': 1,
+        'role': 'owner',
+        'owner': 'stube:core:account:$_uuid',
+        'not_shown_to_others': null,
+        'created_at': '2026-04-01T12:00:00Z',
+        'updated_at': '2026-04-01T12:00:00Z',
+      }),
+      201,
+      headers: {
+        'content-type': 'application/json',
+        'location': '/api/photos/v1/albums/$_uuid',
+      },
+    );
+
+    final id = await client().createAlbum('Holiday', idempotencyKey: _key);
+
+    expect(id, _albumId);
+    final request = seen.single;
+    expect(request.method, 'POST');
+    expect(request.url.path, '/api/photos/v1/albums');
+    expect(request.headers['idempotency-key'], '"$_key"');
+    expect(jsonDecode(request.body), {'title': 'Holiday'});
+  });
+
   group('the album list', () {
     test('is one GET of the owned filter with the session token', () async {
       final page = await client().listPage();

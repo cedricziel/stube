@@ -23,6 +23,7 @@ import 'media_store_platform.dart';
 import 'native_chunk_handoff.dart';
 import 'native_reconcile.dart';
 import 'native_uploads.dart';
+import 'phone_albums_run.dart';
 import 'photo_kit_content.dart';
 import 'photo_manager_library_source.dart';
 import 'photo_manager_platform.dart';
@@ -30,6 +31,7 @@ import 'quiesced_uploader.dart';
 import 'run_progress.dart';
 import 'staged_copies.dart';
 import 'staging_space.dart';
+import 'stube_phone_albums.dart';
 import 'upload_pipeline.dart';
 
 /// The one lock file of an account's backup runs, in the account's durable folder, so every
@@ -471,11 +473,50 @@ final class ForegroundBackup {
         reserve: handoff != null ? nativeChunkReserveBytes : chunkReserveBytes,
       ),
       observer: observer,
-      lockSteps: lockSteps,
+      lockSteps: _thenPhoneAlbums(ledger, deviceId),
       clock: clock,
       sleep: sleep,
     ).run(origin: origin, cancel: cancel, accountSwitched: ended.future);
   }
+
+  // Once a run has taken everything there was, the phone's albums follow what is backed up, still
+  // under the run's lock so that one run at a time writes their record. What fails is tried
+  // again after a later run; the backup itself does not depend on it.
+  RunLockSteps _thenPhoneAlbums(BackupLedger ledger, String deviceId) =>
+      RunLockSteps(
+        before: lockSteps?.before,
+        after: (ended, {required withVideos, required stopped}) async {
+          await lockSteps?.after?.call(
+            ended,
+            withVideos: withVideos,
+            stopped: stopped,
+          );
+          if (ended.stopReason != null || stopped()) return;
+          bool over() => stopped() || !isCurrent();
+          try {
+            final devices = await ledger.devices();
+            await appearPhoneAlbums(
+              durable: durable,
+              scope: backupScopeFor(
+                session.record.server,
+                session.record.accountId,
+              ),
+              source: source,
+              uploaded: () => ledger.uploadedHashes(deviceId),
+              deviceName: devices.firstWhere((d) => d.id == deviceId).name,
+              remote: StubePhoneAlbumRemote.forSession(
+                session,
+                httpClient: httpClient,
+                isCurrent: () => !over(),
+                onAuthenticationFailure: onAuthenticationFailure,
+              ),
+              stopped: over,
+            );
+          } on Object {
+            // Said nowhere: the next run goes on where this one got to.
+          }
+        },
+      );
 
   /// Whether the ledger still has [itemKey] as an item being uploaded: a chunk of anything else is a
   /// second copy of a photo nobody asks to back up.

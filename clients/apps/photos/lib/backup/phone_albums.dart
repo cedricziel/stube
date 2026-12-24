@@ -53,13 +53,21 @@ final class PhoneAlbumRecord {
   /// The record in [file].
   const PhoneAlbumRecord(this.file);
 
+  /// The record of the account whose private folder is [durable].
+  PhoneAlbumRecord.of(Directory durable)
+    : this(File('${durable.path}/phone-albums.json'));
+
   /// Where the record is kept.
   final File file;
 
   /// Whether phone albums are to appear in Stube. Without a choice of the person, they do with
   /// [selected] albums and do not with all photos.
-  Future<bool> enabled({required bool selected}) async {
-    if (!_choice.existsSync()) return selected;
+  Future<bool> enabled({required bool selected}) async =>
+      await choice() ?? selected;
+
+  /// What the person chose, or null while they have not.
+  Future<bool?> choice() async {
+    if (!_choice.existsSync()) return null;
     return switch (await _choice.readAsString()) {
       'on' => true,
       'off' => false,
@@ -167,6 +175,9 @@ final class _Entry {
   };
 }
 
+// The most characters of an album title (`stube-photos` `MAX_TITLE`).
+const _maxTitle = 200;
+
 // The most assets one add request names.
 const _batch = 500;
 
@@ -239,7 +250,7 @@ final class PhoneAlbumSync {
           entry = _Entry(
             key: _newKey(),
             title: _title(
-              album.name.isEmpty ? 'Other' : album.name,
+              album.name.trim().isEmpty ? 'Other' : album.name.trim(),
               onStube: taken,
               // Also those whose creation has not succeeded yet.
               ours: {for (final other in entries.values) other.title},
@@ -282,12 +293,20 @@ final class PhoneAlbumSync {
     required Set<String> onStube,
     required Set<String> ours,
   }) {
-    final base = onStube.contains(name) && !ours.contains(name)
-        ? '$name ($deviceName)'
-        : name;
-    var title = base;
-    for (var n = 2; onStube.contains(title) || ours.contains(title); n++) {
-      title = '$base ($n)';
+    // What the server takes; a longer name is cut, not what is put behind it.
+    String fitted(String suffix) {
+      final room = _maxTitle - suffix.runes.length;
+      return '${String.fromCharCodes(name.runes.take(room)).trimRight()}$suffix';
+    }
+
+    bool taken(String title) => onStube.contains(title) || ours.contains(title);
+    final plain = fitted('');
+    final device = onStube.contains(plain) && !ours.contains(plain)
+        ? ' ($deviceName)'
+        : '';
+    var title = fitted(device);
+    for (var n = 2; taken(title); n++) {
+      title = fitted('$device ($n)');
     }
     return title;
   }

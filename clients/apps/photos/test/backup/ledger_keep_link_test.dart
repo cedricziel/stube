@@ -115,4 +115,14 @@ void main() {
     await ledger.markUploading(_key);
     await expectRefused(ledger.keepLinkedFile(_key), 'uploading');
   });
+
+  test('the hashes of what is backed up, by the phone\'s id', () async {
+    expect(await ledger.uploadedHashes('dev-1'), isEmpty);
+    await backUp();
+    expect(await ledger.uploadedHashes('dev-1'), {'IMG_1': _hash});
+
+    // Changed on the phone: what Files holds is the old content until it is sent.
+    await ledger.recordScan('dev-1', [_scanned(_t1)]);
+    expect(await ledger.uploadedHashes('dev-1'), isEmpty);
+  });
 }
