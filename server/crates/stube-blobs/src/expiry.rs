@@ -1,5 +1,6 @@
 //! The `core.blobs.expire-uploads` job (design decisions 7 and 11): gives back what
-//! uploads nobody finished still hold, and finishes the ones that have all their bytes.
+//! uploads nobody finished still hold, finishes the ones that have all their bytes, and
+//! removes what is left of finished uploads and expired claims.
 //!
 //! It is an instance job, so one run lists the uploads of every household and then
 //! handles each in a transaction of its own household. An upload whose lock a request
@@ -28,6 +29,12 @@ pub const EXPIRE_UPLOADS_JOB: &str = "core.blobs.expire-uploads";
 /// hold in memory and the staging directory they write to.
 pub const QUEUE: &str = "core-uploads";
 
+/// How long a finished upload still answers (design decision 7).
+const KEEP_FINISHED: time::Duration = time::Duration::hours(24);
+
+/// How many uploads or claims one transaction removes.
+const BATCH: usize = 500;
+
 /// Adds the job and its schedule, every 15 minutes.
 pub(crate) fn contribute(handle: &BlobsApiHandle, contributions: &mut Contributions) {
     contributions.add(
@@ -54,20 +61,24 @@ impl JobHandler for ExpireUploads {
             // Each part runs even when the other fails.
             let recovered = store.recover_uploads().await;
             let expired = store.expire_uploads().await;
-            match (recovered, expired) {
-                (Ok(recovered), Ok(expired)) => {
-                    if expired > 0 || recovered != Recovered::default() {
+            let claims = store.expire_claims().await;
+            let purged = store.purge_uploads().await;
+            match recovered.and_then(|recovered| Ok((recovered, expired?, claims?, purged?))) {
+                Ok((recovered, expired, claims, purged)) => {
+                    if expired + claims + purged > 0 || recovered != Recovered::default() {
                         tracing::info!(
                             expired,
                             completed = recovered.completed,
                             failed = recovered.failed,
-                            "cleaned up interrupted uploads"
+                            claims,
+                            purged,
+                            "cleaned up uploads and claims"
                         );
                     }
                     JobOutcome::Done
                 }
-                (Err(error), _) | (_, Err(error)) => {
-                    tracing::warn!(%error, "cleaning up interrupted uploads failed");
+                Err(error) => {
+                    tracing::warn!(%error, "cleaning up uploads and claims failed");
                     retry("blob-storage")
                 }
             }
@@ -149,6 +160,7 @@ impl BlobStore {
             .uploads(
                 "SELECT household_id, id FROM core.uploads \
                  WHERE state = 'committing' AND $1 IS NOT NULL",
+                self.upload_expiry(),
             )
             .await?;
         let mut recovered = Recovered::default();
@@ -284,6 +296,7 @@ impl BlobStore {
                 "SELECT household_id, id FROM core.uploads \
                  WHERE state = 'open' AND last_activity_at <= now() - $1 \
                  ORDER BY last_activity_at",
+                self.upload_expiry(),
             )
             .await?;
         let mut expired = 0;
@@ -301,11 +314,15 @@ impl BlobStore {
         failed.map_or(Ok(expired), Err)
     }
 
-    /// The uploads `query` lists from every household, with the expiry as `$1`.
-    async fn uploads(&self, query: &'static str) -> Result<Vec<(HouseholdId, Uuid)>, BlobError> {
+    /// The uploads `query` lists from every household, with `age` as `$1`.
+    async fn uploads(
+        &self,
+        query: &'static str,
+        age: time::Duration,
+    ) -> Result<Vec<(HouseholdId, Uuid)>, BlobError> {
         let mut tx = self.instance_tx().await?;
         let uploads = sqlx::query_as(query)
-            .bind(self.upload_expiry())
+            .bind(age)
             .fetch_all(tx.conn())
             .await
             .map_err(backend)?;
@@ -363,6 +380,122 @@ impl BlobStore {
         .await?;
         tx.commit().await.map_err(problem)?;
         Ok(true)
+    }
+
+    /// Deletes the expired claims of all households, and ends the charges of accounts that
+    /// held a blob only through one. Blobs and their references stay. Returns how many
+    /// claims it deleted.
+    ///
+    /// # Errors
+    ///
+    /// The last error met. A household that fails does not keep the others from theirs.
+    pub async fn expire_claims(&self) -> Result<u64, BlobError> {
+        let mut tx = self.instance_tx().await?;
+        let households: Vec<HouseholdId> = sqlx::query_scalar(
+            "SELECT DISTINCT household_id FROM core.blob_claims WHERE expires_at <= now()",
+        )
+        .fetch_all(tx.conn())
+        .await
+        .map_err(backend)?;
+        tx.commit()
+            .await
+            .map_err(|error| BlobError::Backend(error.to_string()))?;
+        let mut deleted = 0;
+        let mut failed = None;
+        for household in households {
+            loop {
+                match self.expire_claim_batch(household).await {
+                    Ok(count) => {
+                        deleted += count;
+                        if count < BATCH as u64 {
+                            break;
+                        }
+                    }
+                    Err(error) => {
+                        tracing::warn!(%household, %error, "could not expire claims");
+                        failed = Some(error);
+                        break;
+                    }
+                }
+            }
+        }
+        failed.map_or(Ok(deleted), Err)
+    }
+
+    async fn expire_claim_batch(&self, household: HouseholdId) -> Result<u64, BlobError> {
+        let scope = TxScope::for_job(household, EXPIRE_UPLOADS_JOB);
+        let mut tx = self.begin(&scope).await?;
+        // A request that charged an account and then references another blob can wait for
+        // this batch while the batch waits for the account's usage. Giving up before
+        // PostgreSQL looks for a deadlock (1 s) makes sure the request is not the one to fail.
+        sqlx::query("SET LOCAL lock_timeout = '500ms'")
+            .execute(tx.conn())
+            .await
+            .map_err(backend)?;
+        let count = crate::refs::expire_claims(&mut tx, BATCH).await?;
+        tx.commit().await.map_err(problem)?;
+        Ok(count)
+    }
+
+    /// Deletes the rows of cancelled uploads, and of complete, failed and expired ones
+    /// after 24 hours, with any staging file left behind. Returns how many it deleted.
+    ///
+    /// # Errors
+    ///
+    /// The last error met. An upload whose file cannot be deleted keeps its row for the
+    /// next run; the others still go.
+    pub async fn purge_uploads(&self) -> Result<u64, BlobError> {
+        let finished = self
+            .uploads(
+                "SELECT household_id, id FROM core.uploads \
+                 WHERE state = 'cancelled' \
+                    OR (state IN ('complete', 'failed', 'expired') \
+                        AND last_activity_at <= now() - $1)",
+                KEEP_FINISHED,
+            )
+            .await?;
+        let mut purged = 0;
+        let mut failed = None;
+        for batch in finished.chunks(BATCH) {
+            let (mut households, mut ids, mut locks) = (Vec::new(), Vec::new(), Vec::new());
+            for &(household, id) in batch {
+                // An append that was running when its upload was cancelled still writes.
+                let Some(held) = Held::try_take(household, id) else {
+                    continue;
+                };
+                if let Err(error) = self.remove_staged(household, id).await {
+                    tracing::warn!(%household, upload = %id, %error, "could not purge an upload");
+                    failed = Some(error);
+                    continue;
+                }
+                households.push(household.uuid());
+                ids.push(id);
+                locks.push(held);
+            }
+            match self.delete_uploads(&households, &ids).await {
+                Ok(count) => purged += count,
+                Err(error) => failed = Some(error),
+            }
+        }
+        failed.map_or(Ok(purged), Err)
+    }
+
+    async fn delete_uploads(&self, households: &[Uuid], ids: &[Uuid]) -> Result<u64, BlobError> {
+        let mut tx = self.instance_tx().await?;
+        let deleted = sqlx::query(
+            "DELETE FROM core.uploads u USING unnest($1::uuid[], $2::uuid[]) AS x(household_id, id) \
+             WHERE u.household_id = x.household_id AND u.id = x.id \
+               AND u.state NOT IN ('open', 'committing')",
+        )
+        .bind(households)
+        .bind(ids)
+        .execute(tx.conn())
+        .await
+        .map_err(backend)?;
+        tx.commit()
+            .await
+            .map_err(|error| BlobError::Backend(error.to_string()))?;
+        Ok(deleted.rows_affected())
     }
 
     fn upload_expiry(&self) -> time::Duration {
@@ -515,5 +648,88 @@ mod tests {
         std::fs::remove_dir(&path).unwrap();
         assert_eq!(fx.store.expire_uploads().await.unwrap(), 1);
         assert_eq!(fx.reserved(fx.household).await, [0, 0]);
+    }
+
+    /// Puts the upload `id` in `state`.
+    async fn put_in(fx: &Fixture, id: Uuid, state: &str) {
+        let mut tx = fx.tx(fx.household).await;
+        sqlx::query("UPDATE core.uploads SET state = $2, reserved = 0 WHERE id = $1")
+            .bind(id)
+            .bind(state)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    async fn uploads_left(fx: &Fixture) -> Vec<Uuid> {
+        let mut tx = fx.tx(fx.household).await;
+        sqlx::query_scalar("SELECT id FROM core.uploads ORDER BY id")
+            .fetch_all(tx.conn())
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn finished_uploads_are_purged_after_a_day_and_cancelled_ones_at_once() {
+        let fx = Fixture::new().await;
+        let mut kept = Vec::new();
+        let mut purged = Vec::new();
+        for state in ["complete", "failed", "expired"] {
+            let (recent, old) = (
+                fx.open(fx.household, 1, b"").await,
+                fx.open(fx.household, 1, b"left behind").await,
+            );
+            put_in(&fx, recent, state).await;
+            put_in(&fx, old, state).await;
+            fx.age(old).await;
+            kept.push(recent);
+            purged.push(old);
+        }
+        let cancelled = fx.open(fx.household, 1, b"").await;
+        put_in(&fx, cancelled, "cancelled").await;
+        purged.push(cancelled);
+        // Not finished: however old, these are not the purge's to delete.
+        for state in ["open", "committing"] {
+            let id = fx.open(fx.household, 1, b"photo").await;
+            put_in(&fx, id, state).await;
+            fx.age(id).await;
+            kept.push(id);
+        }
+
+        assert_eq!(fx.store.purge_uploads().await.unwrap(), 4);
+
+        kept.sort();
+        assert_eq!(uploads_left(&fx).await, kept);
+        for id in kept {
+            assert!(fx.staged(fx.household, id).exists());
+        }
+        for id in purged {
+            assert!(!fx.staged(fx.household, id).exists());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_upload_still_in_use_or_with_a_stuck_file_is_not_purged() {
+        let fx = Fixture::new().await;
+        let used = fx.open(fx.household, 1, b"").await;
+        let stuck = fx.open(fx.household, 1, b"").await;
+        let gone = fx.open(fx.household, 1, b"").await;
+        for id in [used, stuck, gone] {
+            put_in(&fx, id, "cancelled").await;
+        }
+        let path = fx.staged(fx.household, stuck);
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        let held = Held::try_take(fx.household, used).unwrap();
+
+        let result = fx.store.purge_uploads().await;
+
+        assert!(matches!(result, Err(BlobError::Backend(_))), "{result:?}");
+        assert_eq!(uploads_left(&fx).await, [used, stuck]);
+
+        drop(held);
+        std::fs::remove_dir(&path).unwrap();
+        assert_eq!(fx.store.purge_uploads().await.unwrap(), 2);
     }
 }
