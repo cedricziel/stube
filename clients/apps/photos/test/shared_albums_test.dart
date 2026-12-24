@@ -212,6 +212,8 @@ void main() {
     await tester.tap(target);
     await tester.pump();
     await settle(tester);
+    // The viewer slides in and out over the album.
+    await tester.pump(const Duration(seconds: 1));
   }
 
   Future<void> openShared(
@@ -340,7 +342,7 @@ void main() {
     );
   }
 
-  final save = find.text('Save to device');
+  final save = find.byTooltip('Save to device');
   final agree = find.byKey(const ValueKey('photos-send-copy-confirm'));
 
   testWidgets('a_viewer_saves_a_photo_to_the_device', (tester) async {

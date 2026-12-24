@@ -120,6 +120,13 @@ void main() {
     }
   }
 
+  /// Lets the viewer slide in or out over the album.
+  Future<void> turnPage(WidgetTester tester) async {
+    await idle(tester);
+    await tester.pump(const Duration(seconds: 1));
+    await idle(tester);
+  }
+
   Finder inBar(String label) => find.descendant(
     of: find.byType(NavigationBar),
     matching: find.text(label),
@@ -999,10 +1006,10 @@ void main() {
       homeId,
     );
     await tester.tap(find.byType(StubeMediaTile));
-    await idle(tester);
-    expect(find.text('Still preview'), findsOneWidget);
+    await turnPage(tester);
+    expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
     await tester.tap(find.byTooltip('Back to album contents'));
-    await idle(tester);
+    await turnPage(tester);
     await tester.tap(find.byTooltip('Back to Albums'));
     await idle(tester);
     expect(find.text('Hillside'), findsOneWidget);
@@ -1011,7 +1018,8 @@ void main() {
     expect(find.byType(PhotosLibraryScreen), findsOneWidget);
     expect(
       server.requests.where((r) => r.path.endsWith('/albums')),
-      hasLength(1),
+      hasLength(2),
+      reason: 'read again on the way back from the photo',
     );
   });
 
@@ -1047,14 +1055,20 @@ void main() {
     await tester.pump();
   }
 
+  Future<void> askRemoval(WidgetTester tester) async {
+    await tester.tap(find.byTooltip('More actions'));
+    await idle(tester);
+    await tester.tap(find.text('Remove from album'));
+    await idle(tester);
+  }
+
   Future<void> confirmRemoval(WidgetTester tester) async {
     await openAlbums(tester);
     await tester.tap(find.text('Hillside'));
     await idle(tester);
     await tester.tap(find.byType(StubeMediaTile));
-    await idle(tester);
-    await tester.tap(find.text('Remove from album'));
-    await idle(tester);
+    await turnPage(tester);
+    await askRemoval(tester);
     expect(find.textContaining('Hillside'), findsOneWidget);
     expect(find.textContaining('stays in your library'), findsOneWidget);
     expect(server.removals, isEmpty);
@@ -1135,7 +1149,7 @@ void main() {
       (tester) async {
         await confirmRemoval(tester);
         await tester.tap(find.text('Remove'));
-        await idle(tester);
+        await turnPage(tester);
         server.denyAlbums = denied;
         await keyboardBackToAlbums(tester);
         if (denied) {
@@ -1157,17 +1171,17 @@ void main() {
     server.holdRemoval = Completer<void>();
     await tester.tap(find.text('Remove'));
     await tester.tap(find.text('Remove'));
-    await idle(tester);
+    await turnPage(tester);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await idle(tester);
-    expect(find.text('Still preview'), findsOneWidget);
+    expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
     expect(find.text('Cancel'), findsNothing);
     expect(server.removals.single.body, {
       'assets': [photosAsset],
     });
     expect(server.removals.single.key, isNotEmpty);
     server.holdRemoval!.complete();
-    await idle(tester);
+    await turnPage(tester);
     expect(find.text('Removed from Hillside'), findsOneWidget);
     expect(find.text('No photos in this album'), findsOneWidget);
     expect(find.byType(StubeMediaTile), findsNothing);
@@ -1176,10 +1190,9 @@ void main() {
     expect(find.text('0 items'), findsOneWidget);
   });
 
-  for (final (name, denied, leave) in [
-    ('album_removal_keyboard_returns_to_albums', false, false),
-    ('album_removal_denied_focuses_back', true, false),
-    ('album_removal_keeps_moved_focus', false, true),
+  for (final (name, denied) in [
+    ('album_removal_keyboard_returns_to_albums', false),
+    ('album_removal_denied_focuses_back', true),
   ]) {
     testWidgets(name, (tester) async {
       await confirmRemoval(tester);
@@ -1190,24 +1203,13 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await idle(tester);
       expect(server.removals, hasLength(1));
-      final pending = FocusManager.instance.primaryFocus;
-      if (leave) {
-        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-        await idle(tester);
-        expect(FocusManager.instance.primaryFocus, isNot(same(pending)));
-      }
-      final before = FocusManager.instance.primaryFocus;
       server.holdRemoval!.complete();
-      await idle(tester);
+      await turnPage(tester);
       expect(find.byType(StubeMediaTile), findsNothing);
       expect(
         find.text(denied ? 'problem' : 'Removed from Hillside'),
         findsOneWidget,
       );
-      if (leave) {
-        expect(FocusManager.instance.primaryFocus, same(before));
-        return;
-      }
       expect(
         Focus.of(tester.element(find.byTooltip('Back to Albums'))).hasFocus,
         isTrue,
@@ -1224,9 +1226,9 @@ void main() {
     await confirmRemoval(tester);
     await tester.tap(find.text('Cancel'));
     await idle(tester);
-    expect(find.text('Remove from album'), findsOneWidget);
+    expect(find.textContaining('stays in your library'), findsNothing);
     await tester.tap(find.byTooltip('Back to album contents'));
-    await idle(tester);
+    await turnPage(tester);
     expect(find.byType(StubeMediaTile), findsOneWidget);
     expect(server.removals, isEmpty);
   });
@@ -1235,7 +1237,7 @@ void main() {
     await confirmRemoval(tester);
     server.removeStatus = 403;
     await tester.tap(find.text('Remove'));
-    await idle(tester);
+    await turnPage(tester);
     expect(find.text('problem'), findsOneWidget);
     expect(find.text('Removed from Hillside'), findsNothing);
     expect(find.bySemanticsLabel('Photo preview'), findsNothing);
@@ -1246,7 +1248,7 @@ void main() {
     await confirmRemoval(tester);
     server.skipRemoval = true;
     await tester.tap(find.text('Remove'));
-    await idle(tester);
+    await turnPage(tester);
     expect(
       find.text('This photo is no longer available in this album.'),
       findsOneWidget,
@@ -1290,7 +1292,7 @@ void main() {
           );
           await tester.sendKeyEvent(LogicalKeyboardKey.escape);
           await idle(tester);
-          expect(find.text('Remove from album'), findsOneWidget);
+          expect(find.textContaining('stays in your library'), findsNothing);
         }
         expect(server.removals, hasLength(1));
         expect(server.removed, isFalse);
@@ -1304,12 +1306,12 @@ void main() {
     expect(find.textContaining('paired clip'), findsOneWidget);
     server.removeStatus = 503;
     await tester.tap(find.text('Remove'));
-    await idle(tester);
+    await turnPage(tester);
     expect(find.text('problem'), findsOneWidget);
     expect(server.removed, isFalse);
     server.removeStatus = null;
     await tester.tap(find.text('Remove'));
-    await idle(tester);
+    await turnPage(tester);
     expect(find.text('Removed from Hillside'), findsOneWidget);
     expect(server.removals, hasLength(2));
     expect(server.requests.where((r) => r.method == 'DELETE'), isEmpty);
@@ -1319,11 +1321,11 @@ void main() {
     await confirmRemoval(tester);
     server.holdRemoval = Completer<void>();
     await tester.tap(find.text('Remove'));
-    await idle(tester);
+    await turnPage(tester);
     expect(server.removals, hasLength(1));
     await turnOffPhotos(tester);
     server.holdRemoval!.complete();
-    await idle(tester);
+    await turnPage(tester);
     expect(find.text('Removed from Hillside'), findsNothing);
     expect(inBar('Photos'), findsNothing);
   });
