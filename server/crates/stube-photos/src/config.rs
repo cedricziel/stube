@@ -60,9 +60,9 @@ pub struct PhotosConfig {
     pub allow_weak_sandbox: bool,
     /// The pixel cap checked from the header before a decode.
     pub max_pixels: u64,
-    /// Whether the `photos.pair` job may write Live Photo pairs (design D3). Keep it `false`
-    /// until the "Before activation" list of the lifecycle is done; turning it off later
-    /// does not unpair anything.
+    /// Whether the `photos.pair` job may write Live Photo pairs (design D3). On by default:
+    /// a still and its clip are one item. Turning it off lets every pair go (SA-7) and turning
+    /// it on again pairs them again; an explicit `false` in a configuration stays `false`.
     pub live_photos_pairing: bool,
     /// The `libvips` toolchain; `None` looks it up on `PATH`.
     pub vips_path: Option<PathBuf>,
@@ -90,7 +90,7 @@ impl Default for PhotosConfig {
             decode_memory: 1 << 30,
             allow_weak_sandbox: false,
             max_pixels: 200_000_000,
-            live_photos_pairing: false,
+            live_photos_pairing: true,
             vips_path: None,
             ffmpeg_path: None,
             ffprobe_path: None,
@@ -443,7 +443,7 @@ mod tests {
         assert_eq!(config.decode_memory, 1 << 30);
         assert!(!config.allow_weak_sandbox);
         assert_eq!(config.max_pixels, 200_000_000);
-        assert!(!config.live_photos_pairing);
+        assert!(config.live_photos_pairing);
         assert_eq!(config.vips_path, None);
         assert_eq!(config.ffmpeg_path, None);
         assert_eq!(config.ffprobe_path, None);
@@ -463,9 +463,11 @@ mod tests {
     }
 
     #[test]
-    fn live_photos_pairing_defaults_off() {
-        assert!(!PhotosConfig::parse(&json!({})).unwrap().live_photos_pairing);
-        assert!(!PhotosConfig::default().live_photos_pairing);
+    fn live_photos_pairing_defaults_on_and_an_explicit_false_stays_off() {
+        assert!(PhotosConfig::parse(&json!({})).unwrap().live_photos_pairing);
+        assert!(PhotosConfig::default().live_photos_pairing);
+        let off = PhotosConfig::parse(&json!({"live_photos_pairing": false})).unwrap();
+        assert!(!off.live_photos_pairing);
     }
 
     #[test]

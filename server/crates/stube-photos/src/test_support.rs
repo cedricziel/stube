@@ -233,6 +233,12 @@ impl Content for NoContent {
 const POLL: std::time::Duration = std::time::Duration::from_millis(20);
 const POLL_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// The module configuration of a test that does not look at Live Photo pairing: the setting is
+/// on by default, and pairing queues jobs of its own that such a test would have to count.
+pub(crate) fn pairing_off() -> serde_json::Value {
+    serde_json::json!({"live_photos_pairing": false})
+}
+
 /// Waits until some backend of the test database is blocked on a lock while running a
 /// statement that contains `fragment`, and panics after ten seconds, so a test that waits for a
 /// lock never hangs.

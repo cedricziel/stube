@@ -68,7 +68,7 @@ mod tests {
         let events: Arc<dyn Events> = events;
         let blobs: Arc<dyn Blobs> = blobs;
         let jobs: Arc<dyn stube_sdk::jobs::Jobs> = Arc::new(JobsRecorder::default());
-        let ctx = ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics)
+        let ctx = ModuleCtxBuilder::new(&manifest, crate::test_support::pairing_off(), metrics)
             .service(Capability::Authz, authz)
             .service(Capability::Events, events)
             .service(Capability::Blobs, blobs)

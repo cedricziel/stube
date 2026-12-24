@@ -1298,7 +1298,7 @@ mod db_tests {
     }
 
     fn fail_ctx(db: &stube_db::Db) -> (ModuleCtx, Arc<JobsRecorder>) {
-        fail_ctx_with(db, serde_json::Value::Null)
+        fail_ctx_with(db, crate::test_support::pairing_off())
     }
 
     fn fail_ctx_with(
