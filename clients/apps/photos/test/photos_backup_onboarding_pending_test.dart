@@ -265,6 +265,64 @@ void main() {
       expect(fake.prepares.single.choice.automatic, isFalse);
     });
 
+    group('a choice turned off stays off when access widens', () {
+      Future<void> turnedOffAtConsent(WidgetTester tester) async {
+        fake.automaticPhone = 'iPhone';
+        await prep();
+        await open(tester);
+        await confirmSaved(LibraryAccess.limited, selected: 2);
+        await tester.tap(automatic);
+        await settle();
+        expect(tester.widget<StubeSwitchTile>(automatic).value, isFalse);
+      }
+
+      testWidgets('while it is being prepared', (tester) async {
+        t = tester;
+        await turnedOffAtConsent(tester);
+
+        await tester.tap(_start);
+        await settle();
+        fake.prepareReplies.single.completeError(
+          OnboardingAccessBroadened(access(LibraryAccess.full)),
+        );
+        await settle();
+
+        expect(tester.widget<StubeSwitchTile>(automatic).value, isFalse);
+        await tester.tap(_start);
+        await settle();
+        expect(fake.prepares.last.choice.automatic, isFalse);
+      });
+
+      testWidgets('while it is being launched', (tester) async {
+        t = tester;
+        await turnedOffAtConsent(tester);
+
+        await tester.tap(_start);
+        await settle();
+        fake.prepareReplies.single.complete();
+        await settle();
+        fake.continueStartReplies.single.completeError(
+          OnboardingAccessBroadened(access(LibraryAccess.full)),
+        );
+        await settle();
+
+        expect(tester.widget<StubeSwitchTile>(automatic).value, isFalse);
+        await tester.tap(_start);
+        await settle();
+        expect(fake.prepares.last.choice.automatic, isFalse);
+      });
+
+      testWidgets('a fresh setup still starts on', (tester) async {
+        t = tester;
+        fake.automaticPhone = 'iPhone';
+        await prep();
+        await open(tester);
+        await confirmSaved(LibraryAccess.limited, selected: 2);
+
+        expect(tester.widget<StubeSwitchTile>(automatic).value, isTrue);
+      });
+    });
+
     for (final asked in <bool>[false, true]) {
       testWidgets('the picked albums of a saved setup are kept when confirmed '
           '(${asked ? 'automatic choice asked' : 'automatic choice saved'})', (
