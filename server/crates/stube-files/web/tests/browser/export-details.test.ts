@@ -127,7 +127,9 @@ it("can retry a blocked destination and stop an active export", async () => {
     changed();
     await ui.findByText("Folder unavailable");
     dialog.getByRole("button", { name: "Stop" }).click();
-    await vi.waitFor(() => expect(cancel).toHaveBeenCalled());
+    await vi.waitFor(() => {
+      expect(cancel).toHaveBeenCalled();
+    });
   } finally {
     await app.unmount();
   }
