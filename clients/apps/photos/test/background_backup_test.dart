@@ -7,6 +7,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -17,6 +18,7 @@ import 'package:photos/background_backup.dart';
 import 'package:photos/backup/background_tasks.dart';
 
 import 'support/app_fixture.dart';
+import 'support/backup_world.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -109,6 +111,34 @@ void main() {
         expect(await run(), isTrue);
       },
     );
+  });
+
+  test('a_home_server_that_is_away_ends_the_task_without_a_wait', () async {
+    driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+    final w = await BackupWorld.create();
+    addTearDown(w.close);
+    await w.register(w.makeBackup());
+    var asked = 0;
+    var slept = 0;
+
+    final done = await runScheduledBackupFor(
+      w.session,
+      Directory('${w.dir.path}/app'),
+      w.network,
+      Completer<void>().future,
+      HeadlessBackupParts(
+        source: w.source,
+        stagingSpace: w.space,
+        currentHousehold: () {
+          asked++;
+          throw http.ClientException('no route to the server');
+        },
+        sleep: (_) async => slept++,
+      ),
+    );
+
+    expect((done, asked, slept), (true, 1, 0));
+    expect(w.source.opened, isEmpty);
   });
 
   group('a task the system took back', () {
