@@ -98,10 +98,7 @@ async fn create_with_ticket(
 
     let mut tx = ctx.begin(&scope).await?;
     if request.private_home_only {
-        if request.on_conflict != OnConflict::Fail {
-            return Err(Problem::core(CoreProblem::Forbidden));
-        }
-        crate::nodes::require_private(ctx, &mut tx, principal, parent).await?;
+        private_parent(ctx, &mut tx, principal, parent, request.on_conflict).await?;
     }
     let chain = editable_parent(ctx, &mut tx, principal, parent).await?;
     // A create that committed its row and reference but failed before settling leaves a
@@ -555,6 +552,19 @@ async fn evaluate_dav_if(
     }
 }
 
+async fn private_parent(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    parent: Uuid,
+    conflict: OnConflict,
+) -> Result<(), Problem> {
+    if conflict != OnConflict::Fail {
+        return Err(Problem::core(CoreProblem::Forbidden));
+    }
+    crate::nodes::require_private(ctx, tx, principal, parent).await
+}
+
 async fn lock_write_parent(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
@@ -562,10 +572,7 @@ async fn lock_write_parent(
     options: &WriteOptions<'_>,
 ) -> Result<(), Problem> {
     if options.private_home_only {
-        if options.on_conflict != OnConflict::Fail {
-            return Err(Problem::core(CoreProblem::Forbidden));
-        }
-        crate::nodes::require_private(ctx, tx, principal, options.parent).await?;
+        private_parent(ctx, tx, principal, options.parent, options.on_conflict).await?;
     } else {
         crate::dav::locks::lock_node(tx, options.parent).await?;
     }
@@ -581,7 +588,7 @@ async fn preflight_write(
     dav: Option<&crate::dav::conditions::DavIf>,
 ) -> Result<(), Problem> {
     let mut tx = ctx.begin(scope).await?;
-    lock_write_parent(ctx, &mut tx, principal, &options).await?;
+    lock_write_parent(ctx, &mut tx, principal, options).await?;
     editable_parent(ctx, &mut tx, principal, options.parent).await?;
     let submitted = evaluate_dav_if(dav, ctx, &mut tx, principal).await?;
     if options.on_conflict == OnConflict::Replace {
