@@ -86,3 +86,18 @@ fn rejects_invalid_sequence_and_negative_zero_offset() {
     let largest = EDITED.replace("SEQUENCE:1", "SEQUENCE:2147483647");
     assert!(Series::parse(largest.as_bytes()).is_some());
 }
+
+#[test]
+fn rejects_malformed_observance_numbers() {
+    for invalid in [
+        ORIGINAL.replace("BYMONTH=3", "BYMONTH=+3"),
+        ORIGINAL.replace("BYMONTH=3", "BYMONTH=003"),
+        ORIGINAL.replace("BYDAY=-1SU", "BYDAY=-001SU"),
+    ] {
+        assert!(Series::parse(invalid.as_bytes()).is_none());
+    }
+    let padded = ORIGINAL
+        .replace("BYMONTH=3", "BYMONTH=03")
+        .replace("BYDAY=-1SU", "BYDAY=-01SU");
+    assert!(Series::parse(padded.as_bytes()).is_some());
+}

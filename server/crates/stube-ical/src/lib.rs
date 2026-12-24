@@ -112,6 +112,10 @@ fn timestamp(value: &str) -> Option<NaiveDateTime> {
     (time.format(format).to_string() == value).then_some(time)
 }
 
+fn short_digits(value: &str) -> Option<()> {
+    ((1..=2).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_digit())).then_some(())
+}
+
 fn timezone<'a>(lines: &mut Lines<'a>) -> Option<&'a str> {
     let mut zone = properties(lines)?;
     let name = zone.remove("TZID")?;
@@ -156,10 +160,12 @@ fn timezone<'a>(lines: &mut Lines<'a>) -> Option<&'a str> {
             let (month, day) = rule
                 .strip_prefix("FREQ=YEARLY;BYMONTH=")?
                 .split_once(";BYDAY=")?;
+            short_digits(month)?;
             (1..=12)
                 .contains(&month.parse::<u8>().ok()?)
                 .then_some(())?;
             let (index, weekday) = day.split_at_checked(day.len().checked_sub(2)?)?;
+            short_digits(index.strip_prefix(['+', '-']).unwrap_or(index))?;
             let index = index.parse::<i8>().ok()?;
             if !matches!(index, -5..=-1 | 1..=5)
                 || !matches!(weekday, "MO" | "TU" | "WE" | "TH" | "FR" | "SA" | "SU")
