@@ -51,6 +51,7 @@
     ontitle,
     onstale,
     canRemove = false,
+    canChangeState = true,
     onremovalstart,
     onremovalsettled,
     onremoved,
@@ -76,6 +77,8 @@
     onstale: () => Promise<"changed" | "same" | "left">;
     /** Whether the viewer offers "Remove from album": the album is the member's own. */
     canRemove?: boolean;
+    /** Whether the member may change the photos' own state (favourite, archive); a viewer may not. */
+    canChangeState?: boolean;
     /**
      * A removal request is sent, and `onremovalsettled` follows when it is answered or fails, also
      * when the album was left meanwhile: the request runs on the section's signal, not this screen's.
@@ -679,7 +682,11 @@
     <div class="state"><ProblemView {problem} onretry={load} /></div>
   {:else if items.length === 0}
     <div class="state">
-      <EmptyState icon="photos" title="No photos in this album yet" description="Photos added to it show up here." />
+      <EmptyState
+        icon="photos"
+        title="No photos in this album yet"
+        description={canRemove ? "Photos added to it show up here." : "Photos its owner shares will appear here."}
+      />
     </div>
   {:else}
     <div
@@ -727,7 +734,7 @@
     refresh={revalidations}
     {openFile}
     canDownload={true}
-    canChangeState={true}
+    {canChangeState}
     {canRemove}
     onremove={(asset: string) => void remove(asset)}
     removing={(asset: string) => pending.has(asset)}

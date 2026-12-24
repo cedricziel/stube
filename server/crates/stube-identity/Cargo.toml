@@ -35,6 +35,7 @@ serde_json.workspace = true
 sha2.workspace = true
 sqlx = { workspace = true, features = ["derive", "ipnet", "json", "postgres", "time", "uuid"] }
 stube-db.workspace = true
+stube-jobs.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }
 subtle = { workspace = true }
 thiserror = { workspace = true }

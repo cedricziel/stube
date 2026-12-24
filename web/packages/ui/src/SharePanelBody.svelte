@@ -1,27 +1,34 @@
 <script lang="ts">
-  import type { ModuleContext } from "@stube/sdk";
-  import { Button, IconButton, Select, Spinner, TextField } from "@stube/ui";
+  import { type ModuleContext, ProblemError } from "@stube/sdk";
+  import { untrack } from "svelte";
+  import Button from "./Button.svelte";
+  import IconButton from "./IconButton.svelte";
+  import Select from "./Select.svelte";
+  import Spinner from "./Spinner.svelte";
+  import TextField from "./TextField.svelte";
   import {
+    type Member,
     type Share,
     type ShareLink,
-    type Member,
     allowed,
     createLink,
     listMembers,
-    share as grant,
     objectLinks,
     objectShares,
+    share as grant,
     unshare,
-  } from "./api.ts";
-  import { ProblemError } from "@stube/sdk";
-  import type { Formats } from "./format.ts";
-  import { untrack } from "svelte";
+  } from "./sharing.ts";
 
   let {
     ctx,
     object,
     formats,
-  }: { ctx: ModuleContext; object: string; formats: Formats } = $props();
+  }: {
+    ctx: ModuleContext;
+    object: string;
+    /** How the window writes a date. */
+    formats: { date(iso: string): string };
+  } = $props();
 
   const ROLES: Readonly<Record<string, string>> = {
     viewer: "Can view",
@@ -346,48 +353,3 @@
     </div>
   {/if}
 </section>
-
-<style>
-  .sharing {
-    margin-block-start: var(--space-4);
-  }
-  h3 {
-    margin: 0 0 var(--space-2);
-    font: var(--type-label);
-    letter-spacing: var(--type-label-tracking);
-  }
-  ul {
-    list-style: none;
-    margin: 0 0 var(--space-3);
-    padding: 0;
-  }
-  /* Who on the first line, the access below, the remove button beside both. */
-  li {
-    display: grid;
-    grid-template-columns: 1fr auto;
-    align-items: center;
-    column-gap: var(--space-2);
-    padding-block: var(--space-1);
-  }
-  li > :global(:last-child) {
-    grid-column: 2;
-    grid-row: 1 / span 2;
-  }
-  .who {
-    flex: 1;
-    min-inline-size: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .meta,
-  .note {
-    color: var(--ink-muted);
-    font: var(--type-meta);
-  }
-  .created,
-  .create {
-    display: grid;
-    gap: var(--space-2);
-    margin-block-end: var(--space-3);
-  }
-</style>

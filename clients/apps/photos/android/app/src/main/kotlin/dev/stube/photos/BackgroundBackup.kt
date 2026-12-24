@@ -37,6 +37,7 @@ object BackgroundBackup {
     private const val MEDIA_DELAY_MILLIS = 30_000L
     private const val MEDIA_MAX_DELAY_MILLIS = 5 * 60_000L
     private const val BACKOFF_MINUTES = 5L
+    private const val MAX_RETRIES = 3
 
     fun schedule(context: Context, wifiOnly: Boolean, requiresCharging: Boolean) {
         val saved = preferences(context)
@@ -53,7 +54,7 @@ object BackgroundBackup {
         val periodic =
             PeriodicWorkRequest.Builder(BackupWorker::class.java, PERIOD_MINUTES, TimeUnit.MINUTES)
                 .setConstraints(constraints(context))
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_MINUTES, TimeUnit.MINUTES)
+                .setBackoffCriteria(BackoffPolicy.LINEAR, BACKOFF_MINUTES, TimeUnit.MINUTES)
                 .build()
         // Update keeps the time of the next run, so asking again at every app start delays none.
         WorkManager.getInstance(context)
@@ -102,27 +103,58 @@ object BackgroundBackup {
         )
     }
 
-    // The library changed: see that a run follows. At most one waits behind a running one; a
-    // waiting one will see the new photo anyway.
+    // What a change of the library asks of the change runs there are.
+    enum class OnChange {
+        // Ask for one, behind a running one if there is one.
+        ASK,
+
+        // The waiting one is a retry, sitting out its backoff: start afresh.
+        REPLACE,
+
+        // One waits for its first attempt and will see the new photo.
+        LEAVE,
+    }
+
+    // The library changed: see that a run follows soon. At most one waits behind a running one.
     fun runForChange(context: Context, done: Runnable) {
         val asked = WorkManager.getInstance(context).getWorkInfosForUniqueWork(CHANGES)
         asked.addListener(
             {
-                val states = runCatching { asked.get().map { it.state } }.getOrDefault(emptyList())
-                if (needsRun(states)) {
-                    enqueueChange(context, ExistingWorkPolicy.APPEND_OR_REPLACE)
-                        .result
-                        .addListener(done, context.mainExecutor)
-                } else {
+                val runs =
+                    runCatching { asked.get().map { it.state to it.runAttemptCount } }
+                        .getOrDefault(emptyList())
+                val policy =
+                    when (onChange(runs)) {
+                        OnChange.ASK -> ExistingWorkPolicy.APPEND_OR_REPLACE
+                        OnChange.REPLACE -> ExistingWorkPolicy.REPLACE
+                        OnChange.LEAVE -> null
+                    }
+                if (policy == null) {
                     done.run()
+                } else {
+                    enqueueChange(context, policy).result.addListener(done, context.mainExecutor)
                 }
             },
             context.mainExecutor,
         )
     }
 
-    fun needsRun(states: List<WorkInfo.State>) =
-        states.none { it == WorkInfo.State.ENQUEUED || it == WorkInfo.State.BLOCKED }
+    // [runs] are the change runs there are, each with the attempts it has made.
+    fun onChange(runs: List<Pair<WorkInfo.State, Int>>): OnChange =
+        when {
+            runs.any { (state, attempts) ->
+                state == WorkInfo.State.ENQUEUED && attempts > 0
+            } -> OnChange.REPLACE
+            runs.any { (state, _) ->
+                state == WorkInfo.State.ENQUEUED || state == WorkInfo.State.BLOCKED
+            } -> OnChange.LEAVE
+            else -> OnChange.ASK
+        }
+
+    // Whether a run that did not finish its work is asked for again, having been retried
+    // [attempts] times. After a few it ends, and the hourly run carries on in its own rhythm: with
+    // ever longer waits the backup would lag hours behind a server that is back.
+    fun retries(attempts: Int) = attempts < MAX_RETRIES
 
     private fun renewChangeRun(context: Context) {
         val asked = WorkManager.getInstance(context).getWorkInfosForUniqueWork(CHANGES)
@@ -145,7 +177,7 @@ object BackgroundBackup {
                 OneTimeWorkRequest.Builder(BackupWorker::class.java)
                     .setConstraints(constraints(context))
                     .setBackoffCriteria(
-                        BackoffPolicy.EXPONENTIAL,
+                        BackoffPolicy.LINEAR,
                         BACKOFF_MINUTES,
                         TimeUnit.MINUTES,
                     )

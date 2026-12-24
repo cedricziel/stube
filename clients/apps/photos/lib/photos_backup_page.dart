@@ -89,9 +89,22 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
   var _setupRead = 0;
   var _starting = false;
   _Notice? _notice;
-  PhotosBackupAlbumSettings? _albumSettings;
+  PhotosBackupSettings? _settings;
+  var _off = false;
   Route<void>? _setupRoute;
   NavigatorState? _setupNavigator;
+
+  // Says why a run ended early, where the person did not press for it on this page.
+  void _noteEnd(FirstRunState? state) {
+    // The backup settings end a run with the same stop as leaving the app.
+    if (widget.backup?.endedByTurnOff ?? false) return;
+    final forChoice = widget.backup?.endedByChoice ?? false;
+    if (_endedByNewChoice(state) || (forChoice && _endedByLeaving(state))) {
+      _notice ??= _choiceNotice;
+    } else if (_endedByLeaving(state)) {
+      _notice ??= _leftNotice;
+    }
+  }
 
   @override
   void initState() {
@@ -103,10 +116,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
       automatic.on.addListener(_leavingChanged);
       unawaited(automatic.read());
     }
-    if (_endedByLeaving(widget.backup?.launcher.state)) _notice = _leftNotice;
-    if (_endedByNewChoice(widget.backup?.launcher.state)) {
-      _notice = _choiceNotice;
-    }
+    _noteEnd(widget.backup?.launcher.state);
     WidgetsBinding.instance.addObserver(this);
     unawaited(_look());
   }
@@ -136,8 +146,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
           (_notice == _choiceNotice || _notice == _leftNotice)) {
         _notice = null;
       }
-      if (_endedByLeaving(state)) _notice ??= _leftNotice;
-      if (_endedByNewChoice(state)) _notice ??= _choiceNotice;
+      _noteEnd(state);
       if (state.phase == FirstRunPhase.failed &&
           !_isUnreachable(state.error) &&
           _notice == null) {
@@ -178,11 +187,15 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     final pending = await _pendingSetup();
     final start = await widget.backup?.startDay() ?? const BackupStartUnknown();
     final selection = await widget.backup?.selection();
+    final off = await widget.backup?.turnedOff() ?? false;
     if (!mounted || read != _setupRead || generation != _generation) return;
     setState(() {
       _pending = pending;
       _start = start;
       _selection = selection;
+      _off = off;
+      // Turning it off stopped the run; the screen already says it is off.
+      if (off) _notice = null;
     });
     unawaited(_count());
   }
@@ -232,6 +245,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     }
     final start = await widget.backup?.startDay() ?? const BackupStartUnknown();
     final selection = await widget.backup?.selection();
+    final off = await widget.backup?.turnedOff() ?? false;
     if (!mounted || generation != _generation) {
       await _close(found is BackupEnrolled ? found.ledger : null);
       return;
@@ -251,10 +265,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
             : () => backup.sentConfirming(ledger, deviceId),
       );
       widget.backup?.attach(controller.runObserver);
-      _albumSettings = widget.backup?.albumSettings(
-        found.ledger,
-        found.deviceId,
-      );
+      _settings = widget.backup?.settings(found.ledger, found.deviceId);
       controller.showStart(widget.backup?.startWait.value);
       unawaited(controller.refresh());
     }
@@ -263,6 +274,9 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
       _pending = pending;
       _start = start;
       _selection = selection;
+      _off = off;
+      // Turning it off stopped the run; the screen already says it is off.
+      if (off) _notice = null;
     });
     unawaited(_count());
     await _close(old);
@@ -292,7 +306,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     widget.backup?.attach(null);
     _controller?.dispose();
     _controller = null;
-    _albumSettings = null;
+    _settings = null;
     final ledger = _ledger;
     _ledger = null;
     return ledger;
@@ -414,7 +428,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
 
   /// Opens the backup settings over this page, and looks again once they are left.
   Future<void> _showBackupSettings() async {
-    final settings = _albumSettings;
+    final settings = _settings;
     if (settings == null) return;
     await _openOver(
       name: 'photos.backup.settings',
@@ -481,9 +495,10 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
                 // Enrolled and confirmed, a saved Continue needs only a run.
                 pending: _pending != null && !_pending!.isConfirmed,
                 busy: backup.busy || _starting,
+                off: _off,
                 notice: _shownNotice,
                 onBackUpNow: _backUpNow,
-                onSettings: _pending != null || _albumSettings == null
+                onSettings: _pending != null || _settings == null
                     ? null
                     : _showBackupSettings,
                 onFinishSetup: _openSetup,
@@ -491,8 +506,9 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
                 screenStaysOn: staysOn,
                 endsWhenLeft: backup.endsWhenLeft.value,
                 overdueNotice: widget.overdueNotice,
-                automaticOn: _automaticOn,
-                automatic: backup.automatic == null
+                // Off means nothing runs by itself; the switch is back once backup is on.
+                automaticOn: !_off && _automaticOn,
+                automatic: _off || backup.automatic == null
                     ? null
                     : AutomaticBackupSwitchTile(
                         control: backup.automatic!,
@@ -687,6 +703,9 @@ _Notice _launchNotice(Object error) => switch (error) {
       'The household of this account '
           'changed or cannot be checked, so nothing was backed up. Try again '
           'later.',
+    BackupRunRefusal.turnedOff =>
+      'Backup is off, so nothing was backed up. Turn it on in Backup '
+          'settings.',
     BackupRunRefusal.sessionEnded =>
       'Your sign-in changed, so nothing was backed up. Close this screen '
           'and open Backup again to carry on.',
@@ -712,6 +731,7 @@ class _BackupBar extends StatelessWidget {
   const _BackupBar({
     required this.pending,
     required this.busy,
+    required this.off,
     required this.notice,
     required this.onBackUpNow,
     required this.onSettings,
@@ -729,6 +749,7 @@ class _BackupBar extends StatelessWidget {
 
   final bool pending;
   final bool busy;
+  final bool off;
   final _Notice? notice;
   final VoidCallback onBackUpNow;
   final VoidCallback? onSettings;
@@ -797,7 +818,13 @@ class _BackupBar extends StatelessWidget {
                       ),
                   ],
                   SizedBox(height: tokens.space3),
-                  if (pending)
+                  if (off)
+                    const StubeMessageBlock.info(
+                      message:
+                          'Backup is off. Nothing new is backed up from this '
+                          'phone.',
+                    )
+                  else if (pending)
                     FilledButton(
                       key: const ValueKey('photos-backup-finish-setup'),
                       onPressed: onFinishSetup,

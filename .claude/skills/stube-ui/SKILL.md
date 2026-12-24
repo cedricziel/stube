@@ -83,6 +83,7 @@ A module that ships a Flutter package (`stube_photos`) implements `NativeModule`
 | `RadioGroup`  | One choice among a few visible options; arrow keys move and select.                                                |
 | `TextField`   | Text input with label, description and error text tied by `aria-describedby`; `pointer` maps problem errors to it. |
 | `Select`      | One choice among many, as a listbox popup.                                                                         |
+| `SharePanel`  | Who has access to an object, shared with household members or by view link; takes the window's `ctx`.              |
 | `Table`       | Tabular data with sorting, debounced filters, selection, summary, export, cursor paging, rich cells and row actions. |
 | `Stat`        | One KPI: label, formatted value, optional unit, delta and hint; `card`, `inline` or `compact`.                     |
 | `StatGrid`    | A `2`/`3`/`4`-column grid of `Stat` tiles that wraps on narrow screens.                                            |

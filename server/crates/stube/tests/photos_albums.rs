@@ -809,3 +809,50 @@ async fn album_delete_shows_in_the_owners_changes_only_and_keeps_the_photo() {
     }
     f.stop().await;
 }
+
+/// The ids of the spaces and albums `account` sees.
+fn home_and_albums(f: &Fixture, account: AccountId) -> (Vec<String>, Vec<String>) {
+    let ids = |path: &str| {
+        let scopes = format!("{SCOPES} files:read");
+        let token = f.token_for(account, "user", &scopes, "/api");
+        let reply = f.rest(&token, "GET", path, None);
+        assert_eq!(reply.status, 200, "{path}: {}", reply.text);
+        reply.body["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|item| item["id"].as_str().map(str::to_owned))
+            .collect()
+    };
+    (ids("/api/files/v1/spaces"), ids("/api/photos/v1/albums"))
+}
+
+/// Issue #1447: a removed member who is invited back owns what they owned.
+#[tokio::test(flavor = "multi_thread")]
+async fn rejoined_member_gets_home_and_albums_back() {
+    let f = fixture().await;
+    let leaver = member(&f, "member").await;
+    let before = home_and_albums(&f, leaver);
+    let made = f.rest(
+        &token(&f, leaver),
+        "POST",
+        "/api/photos/v1/albums",
+        Some(json!({"title": "Summer"})),
+    );
+    assert_eq!(made.status, 201, "{}", made.text);
+    let before = (before.0, home_and_albums(&f, leaver).1);
+    assert_eq!((before.0.len(), before.1.len()), (1, 1), "{before:?}");
+
+    let accounts = stube_identity::accounts::Accounts::new(f.db().clone());
+    accounts
+        .remove_member(f.home, leaver, leaver)
+        .await
+        .unwrap();
+    accounts
+        .add_member(f.home, leaver, Role::Member)
+        .await
+        .unwrap();
+
+    assert_eq!(home_and_albums(&f, leaver), before);
+    f.stop().await;
+}

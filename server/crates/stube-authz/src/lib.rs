@@ -35,7 +35,7 @@ use stube_sdk::Migration;
 /// The migrations of `core/authz`, applied after `core/db` (its tables reference
 /// `core.households`); later migrations add triggers on identity's
 /// `core.memberships`, so the server applies them after `core/identity`.
-const MIGRATIONS: [Migration; 5] = [
+const MIGRATIONS: [Migration; 6] = [
     Migration {
         version: 1,
         name: "tuples",
@@ -60,6 +60,11 @@ const MIGRATIONS: [Migration; 5] = [
         version: 5,
         name: "share_links",
         sql: include_str!("../migrations/0005_share_links.sql"),
+    },
+    Migration {
+        version: 6,
+        name: "held_owner_tuples",
+        sql: include_str!("../migrations/0006_held_owner_tuples.sql"),
     },
 ];
 

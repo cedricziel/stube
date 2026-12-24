@@ -1,0 +1,102 @@
+import { createTestContext } from "@stube/sdk/testing";
+import { render, screen } from "@testing-library/svelte";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+import { SharePanel } from "../src/index.ts";
+import { axeViolations } from "./axe.ts";
+
+const OBJECT = "stube:files:file:0190aa00-0000-7000-8000-000000000051";
+const GRACE = "stube:core:account:0190aa00-0000-7000-8000-000000000009";
+const HEIDI = "stube:core:account:0190aa00-0000-7000-8000-00000000000a";
+const SHARE = "0190aa00-0000-7000-8000-000000000071";
+const object = encodeURIComponent(OBJECT);
+const formats = { date: (iso: string) => iso };
+
+const share = {
+  id: `stube:core:share:${SHARE}`,
+  object: {
+    id: OBJECT,
+    type: "files/file",
+    title: "Plan.txt",
+    icon: "file",
+    updated_at: "2026-12-01T10:00:00Z",
+    deep_link: `/app/files/${OBJECT}`,
+  },
+  subject: GRACE,
+  role: "editor",
+  expires_at: null,
+  created_at: "2026-12-01T10:00:00Z",
+  created_by: GRACE,
+};
+
+function panel(api: Record<string, unknown>) {
+  const ctx = createTestContext({
+    api: {
+      "POST /api/v1/authz/check": { allowed: true },
+      [`GET /api/v1/shares?object=${object}&limit=200`]: {
+        items: [share],
+        next_cursor: null,
+      },
+      [`GET /api/v1/share-links?object=${object}&limit=200`]: {
+        items: [],
+        next_cursor: null,
+      },
+      "GET /api/v1/household/members?limit=200": {
+        items: [
+          { id: GRACE, display_name: "Grace", role: "member" },
+          { id: HEIDI, display_name: "Heidi", role: "member" },
+        ],
+        next_cursor: null,
+      },
+      ...api,
+    },
+  });
+  render(SharePanel, { ctx, object: OBJECT, formats });
+  return ctx;
+}
+
+describe("SharePanel", () => {
+  it("lists_who_has_access_and_removes_one", async () => {
+    const user = userEvent.setup();
+    const ctx = panel({
+      [`DELETE /api/v1/shares/${SHARE}`]: new Response(null, { status: 204 }),
+    });
+
+    expect(await screen.findByText("Can edit")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Remove access" }));
+
+    expect(ctx.calls.api).toContain(`DELETE /api/v1/shares/${SHARE}`);
+  });
+
+  it("offers_sharing_and_links_to_those_who_may_share", async () => {
+    panel({});
+
+    expect(
+      await screen.findByRole("button", { name: "Create link" }),
+    ).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Share" })).toBeTruthy();
+  });
+
+  it("says_only_that_to_those_who_may_not_share", async () => {
+    panel({ "POST /api/v1/authz/check": { allowed: false } });
+
+    expect(
+      await screen.findByText(
+        "Only people who can share this item see who has access.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Create link" })).toBeNull();
+  });
+
+  it("has_no_axe_violations", async () => {
+    const { container } = render(SharePanel, {
+      ctx: createTestContext({
+        api: { "POST /api/v1/authz/check": { allowed: false } },
+      }),
+      object: OBJECT,
+      formats,
+    });
+    await screen.findByText(/Only people who can share/);
+    expect(await axeViolations(container)).toEqual([]);
+  });
+});
