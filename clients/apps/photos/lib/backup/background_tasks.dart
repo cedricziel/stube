@@ -80,11 +80,16 @@ final class BackgroundTasks {
   var _listening = false;
 
   /// Asks the system for the next refresh and backup runs, in place of the ones asked for before.
-  /// [requiresExternalPower] is the policy's "only while charging".
-  Future<void> schedule({required bool requiresExternalPower}) =>
-      _channel.invokeMethod<void>('schedule', {
-        'requiresExternalPower': requiresExternalPower,
-      });
+  /// [requiresExternalPower] is the policy's "only while charging", [wifiOnly] that nothing goes
+  /// over mobile data: Android waits for the network they name before it starts a run, iOS cannot
+  /// ask for that and the run's policy checks it.
+  Future<void> schedule({
+    required bool requiresExternalPower,
+    required bool wifiOnly,
+  }) => _channel.invokeMethod<void>('schedule', {
+    'requiresExternalPower': requiresExternalPower,
+    'wifiOnly': wifiOnly,
+  });
 
   /// The person asked for a run now: every run that is going, of whatever kind, is told to stop (its
   /// launch's [BackgroundLaunch.yielded]). True when there was any; false means nothing to wait for.

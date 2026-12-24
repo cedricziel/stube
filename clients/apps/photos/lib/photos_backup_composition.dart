@@ -1,7 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart'
-    show TargetPlatform, ValueListenable, ValueNotifier, defaultTargetPlatform;
+import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier;
 import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
 import 'package:stube_core/stube_core.dart';
@@ -182,11 +181,7 @@ base class PhotosBackup {
       openLedger: openLedger,
       stagingSpace:
           device.stagingSpace ?? const MethodChannelStagingSpaceBridge(),
-      nativeUploads:
-          device.nativeUploads ??
-          (defaultTargetPlatform == TargetPlatform.iOS
-              ? MethodChannelNativeUploads()
-              : null),
+      nativeUploads: device.nativeUploads ?? platformNativeUploads(),
       clock: clock,
       sleep: sleep,
     );
