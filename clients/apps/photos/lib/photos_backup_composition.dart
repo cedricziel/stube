@@ -208,6 +208,7 @@ base class PhotosBackup {
       // Only a new run: one that is stopping still reports its progress.
       if (state.phase == FirstRunPhase.running && last != state.phase) {
         _endedByChoice = false;
+        _endedByTurnOff = false;
       }
       last = state.phase;
       _keep();
@@ -326,6 +327,11 @@ base class PhotosBackup {
   /// was left.
   bool get endedByChoice => _endedByChoice;
   var _endedByChoice = false;
+
+  /// Whether backup was turned off since the last run began. A run that was going ends either
+  /// by the stop or by reading that it is off; neither is something to tell the person.
+  bool get endedByTurnOff => _endedByTurnOff;
+  var _endedByTurnOff = false;
 
   /// The choice to keep backing up automatically and what the system does about it, or null while
   /// the choice is not offered (it is off by default: nothing in the app turns it on until the
@@ -523,14 +529,30 @@ base class PhotosBackup {
       },
       turnOff: () async {
         requireCurrent();
-        await writeBackupOff(durable, scope, off: true);
+        // Before "off" is saved: the run may read it and end at once.
+        _endedByTurnOff = true;
+        final before = await setup();
+        // Kept so that turning backup on again brings back what was on.
+        final automaticWasOn = before.off
+            ? before.resumeAutomatic
+            : await AutomaticBackupSwitch(durable, scope).isOn();
+        await writeBackupOff(
+          durable,
+          scope,
+          off: true,
+          resumeAutomatic: automaticWasOn,
+        );
         await endRun();
         final applied = await _control.setAutomatic(on: false, wanted: wanted);
         return applied.inEffect;
       },
       turnOn: () async {
         requireCurrent();
+        final before = await setup();
         await writeBackupOff(durable, scope, off: false);
+        if (before.resumeAutomatic) {
+          await _control.setAutomatic(on: true, wanted: wanted);
+        }
       },
     );
   }

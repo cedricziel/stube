@@ -243,8 +243,6 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
                 ? null
                 : (picked) => _change(_choices.copyWith(albums: () => picked)),
           ),
-          if (_noAlbum)
-            const StubeMessageBlock.info(message: 'Pick at least one album.'),
           PhotosBackupNetworkChoice(
             value: _choices.cellular,
             onChanged: busy
@@ -264,7 +262,6 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
             ],
           ),
           SizedBox(height: tokens.space4),
-          said,
           TextButton(
             key: const ValueKey('photos-backup-settings-turn-off'),
             onPressed: busy
@@ -277,7 +274,11 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
           ),
         ],
       ),
+      // What a press said stays beside the button, however long the albums are.
       actions: <Widget>[
+        if (_noAlbum)
+          const StubeMessageBlock.info(message: 'Pick at least one album.'),
+        said,
         FilledButton(
           key: const ValueKey('photos-backup-settings-save'),
           onPressed: busy || _noAlbum || _choices == saved

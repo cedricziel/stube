@@ -240,7 +240,12 @@ final class BackupSetup {
     this.confirmedAccess,
     this.albums,
     this.off = false,
+    this.resumeAutomatic = false,
   });
+
+  /// Whether automatic backup was on when backup was turned off, so that turning it on brings
+  /// it back. Only ever true while [off].
+  final bool resumeAutomatic;
 
   /// Whether the person turned backup off (mobile-apps A36). The device, its folder and the
   /// ledger stay; no run starts until it is turned on again.
@@ -300,6 +305,7 @@ final class BackupSetup {
       since == other.since &&
       _sameAlbums(albums, other.albums) &&
       off == other.off &&
+      resumeAutomatic == other.resumeAutomatic &&
       confirmedAt == other.confirmedAt &&
       continueFolder?.id == other.continueFolder?.id &&
       continueFolder?.name == other.continueFolder?.name &&
@@ -468,6 +474,7 @@ BackupSetup _parseSetup(Object? json, AccountScope scope) {
   }
   return BackupSetup(
     off: off,
+    resumeAutomatic: off && json['resumeAutomatic'] == true,
     albums: albums,
     confirmedAccess: confirmed,
     continueFolder: target,
@@ -1211,6 +1218,7 @@ Map<String, Object?> _setupRecord(
   BackupAccess? confirmedAccess,
   Set<String>? albums,
   bool off = false,
+  bool resumeAutomatic = false,
 }) => <String, Object?>{
   'version': off
       ? _offSetupVersion
@@ -1220,6 +1228,7 @@ Map<String, Object?> _setupRecord(
       ? _setupVersion
       : _continueSetupVersion,
   if (albums != null) 'albums': albums.toList()..sort(),
+  if (off && resumeAutomatic) 'resumeAutomatic': true,
   if (continueFolder != null) ...{
     'mode': _continueMode,
     'continueFolderId': continueFolder.id,
@@ -1300,7 +1309,12 @@ Future<BackupSetup> writeAlbumChoice(
   return _changeSetup(
     durable,
     scope,
-    (setup) => (albums: albums, policy: setup.policy, off: setup.off),
+    (setup) => (
+      albums: albums,
+      policy: setup.policy,
+      off: setup.off,
+      resumeAutomatic: setup.resumeAutomatic,
+    ),
     temporaryToken,
   );
 }
@@ -1323,6 +1337,7 @@ Future<BackupSetup> writeBackupRules(
       includeVideos: setup.policy.includeVideos,
     ),
     off: setup.off,
+    resumeAutomatic: setup.resumeAutomatic,
   ),
 );
 
@@ -1331,13 +1346,24 @@ Future<BackupSetup> writeBackupOff(
   Directory durable,
   AccountScope scope, {
   required bool off,
+  bool resumeAutomatic = false,
 }) => _changeSetup(
   durable,
   scope,
-  (setup) => (albums: setup.albums, policy: setup.policy, off: off),
+  (setup) => (
+    albums: setup.albums,
+    policy: setup.policy,
+    off: off,
+    resumeAutomatic: off && resumeAutomatic,
+  ),
 );
 
-typedef _Choices = ({Set<String>? albums, BackupPolicy policy, bool off});
+typedef _Choices = ({
+  Set<String>? albums,
+  BackupPolicy policy,
+  bool off,
+  bool resumeAutomatic,
+});
 
 Future<BackupSetup> _changeSetup(
   Directory durable,
@@ -1363,6 +1389,7 @@ Future<BackupSetup> _changeSetup(
       confirmedAccess: setup.confirmedAccess,
       albums: changed.albums,
       off: changed.off,
+      resumeAutomatic: changed.resumeAutomatic,
     ),
     (temporaryToken ?? _randomToken)(),
     () {},
@@ -1409,6 +1436,7 @@ Future<void> finishContinueSetup(
     confirmedAccess: expected.confirmedAccess,
     albums: expected.albums,
     off: expected.off,
+    resumeAutomatic: expected.resumeAutomatic,
   );
   await _replaceSetupFile(
     '${durable.path}/$backupSetupFileName',

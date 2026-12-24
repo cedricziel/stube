@@ -20,6 +20,7 @@ import 'package:photos/backup/ledger_file.dart';
 import 'package:photos/backup/ledger_upload_state_store.dart';
 import 'package:photos/backup/library_source.dart';
 import 'package:photos/backup/native_uploads.dart';
+import 'package:photos/backup/overdue_backup.dart';
 import 'package:photos/backup/pending_continue.dart';
 import 'package:photos/photos_backup_composition.dart';
 import 'package:photos/photos_backup_onboarding.dart';
@@ -146,6 +147,21 @@ void main() {
     );
   });
 
+  test('a changed network rule applies to what the system holds', () async {
+    final native = await holding('a');
+    final (_, settings) = await setUpPhone(native: native);
+    await automaticOn();
+    final key = nativeAccountKey(w.scope);
+    expect(await native.list(key), isNotEmpty);
+
+    await settings.save(
+      const PhotosBackupChoices(cellular: CellularUse.photos),
+    );
+
+    // Handled at the save, not at the next scheduled run.
+    expect((await native.list(key)).where((c) => c.running), isEmpty);
+  });
+
   test('changed_network_rule_applies_to_the_next_request', () async {
     final (backup, settings) = await setUpPhone();
     w.link = NetworkLink.cellular;
@@ -198,7 +214,13 @@ void main() {
     await off;
 
     expect(backup.busy, isFalse);
-    expect((await ends(backup)).stopReason, 'cancelled');
+    // The stop, or the run reading "off" between two items: whichever comes first.
+    expect(
+      (await ends(backup)).stopReason,
+      anyOf('cancelled', 'choice-changed'),
+    );
+    expect(backup.endedByTurnOff, isTrue);
+    expect(w.filed(), isEmpty);
     expect(w.scheduled.last.method, 'cancel');
     expect(
       await AutomaticBackupSwitch(durableOfAccount(), w.scope).isOn(),
@@ -232,6 +254,70 @@ void main() {
     expect(after.matches(before), isTrue);
     expect(w.filed(), ['a.jpg', 'b.jpg'], reason: 'nothing sent twice');
     expect(w.source.opened.length, opened);
+  });
+
+  test('turning backup on brings automatic backup back', () async {
+    final (_, settings) = await setUpPhone();
+    await automaticOn();
+    final automatic = AutomaticBackupSwitch(durableOfAccount(), w.scope);
+
+    await settings.turnOff();
+    expect(await automatic.isOn(), isFalse);
+    // A second press while off keeps what was on before the first.
+    await settings.turnOff();
+    await settings.turnOn();
+
+    expect(await automatic.isOn(), isTrue);
+    expect(w.scheduled.last.method, 'schedule');
+  });
+
+  test('turning backup on leaves an automatic backup that was off', () async {
+    final (_, settings) = await setUpPhone();
+
+    await settings.turnOff();
+    await settings.turnOn();
+
+    expect(
+      await AutomaticBackupSwitch(durableOfAccount(), w.scope).isOn(),
+      isFalse,
+    );
+  });
+
+  test('a backup that is off is never called overdue', () async {
+    final (_, settings) = await setUpPhone();
+    await automaticOn();
+    Future<OverdueBackup?> overdue() => readOverdueBackup(
+      durable: durableOfAccount(),
+      scope: w.scope,
+      openLedger: openExistingBackupLedger,
+      now: DateTime.now().add(const Duration(hours: 48)),
+    );
+    expect(await overdue(), isNotNull);
+
+    await settings.turnOff();
+
+    expect(await overdue(), isNull);
+  });
+
+  test('rules changed during a run apply from its next item', () async {
+    final (backup, settings) = await setUpPhone();
+    await settings.save(
+      const PhotosBackupChoices(cellular: CellularUse.photos),
+    );
+    w.link = NetworkLink.cellular;
+    final release = await holdRun(backup);
+
+    // Saved from elsewhere: nothing stops the run, it reads the rules itself.
+    await writeBackupRules(
+      durableOfAccount(),
+      w.scope,
+      cellular: CellularUse.never,
+      onlyWhileCharging: false,
+    );
+    release();
+
+    expect((await ends(backup)).stopReason, 'waiting-for-wifi');
+    expect(w.filed(), isEmpty);
   });
 
   test('turn_off_cancels_held_chunks', () async {

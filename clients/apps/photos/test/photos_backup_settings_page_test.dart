@@ -168,4 +168,60 @@ void main() {
     expect(turned, ['off', 'on']);
     expect(find.text('What to back up'), findsOneWidget);
   });
+
+  testWidgets('turning backup on shows the saved values, not dropped edits', (
+    tester,
+  ) async {
+    await show(tester);
+    await tester.tap(find.text('Only while charging'));
+    await tester.pump();
+
+    await tester.tap(find.text('Turn off backup'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Turn backup on'));
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
+      isFalse,
+    );
+    expect(saveAction(tester), isNull);
+  });
+
+  testWidgets('what a save said is in view under a long album list', (
+    tester,
+  ) async {
+    var fail = false;
+    await show(
+      tester,
+      saved: {'a0'},
+      albums: [
+        for (var i = 0; i < 40; i++)
+          LibraryAlbum(id: 'a$i', name: 'Album $i', count: 1),
+      ],
+      save: (_) async => fail ? throw StateError('no') : true,
+    );
+    tester.view.physicalSize = const Size(360, 640);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Album 0'));
+    await tester.pumpAndSettle();
+    expect(find.text('Pick at least one album.').hitTestable(), findsOneWidget);
+
+    await tester.tap(find.text('Album 1'));
+    await tester.pumpAndSettle();
+    await tester.tap(_save);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Saved.').hitTestable(), findsOneWidget);
+
+    fail = true;
+    await tester.tap(find.text('Album 2'));
+    await tester.pumpAndSettle();
+    await tester.tap(_save);
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('could not be saved').hitTestable(),
+      findsOneWidget,
+    );
+  });
 }

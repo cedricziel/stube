@@ -880,6 +880,53 @@ void main() {
     });
   });
 
+  group('backup turned off during a run', () {
+    // Both ways the run can end: by the stop, or by reading "off" before the stop arrives.
+    for (final readsFirst in [false, true]) {
+      pageTest('says nothing about how it ended ($readsFirst)', (tester) async {
+        final backup = w.makeBackup();
+        await tester.runAsync(() => w.register(backup));
+        await show(tester, backup);
+        await untilShown(tester, _backUpNow, 'the status');
+        final read = w.source.hold = Completer<void>();
+        w.source.reached = Completer<void>();
+        await tester.tap(_backUpNow);
+        await until(tester, () => w.source.reached!.isCompleted, 'the run');
+        final durable = w.directories.durableFor(
+          backupWorldOrigin,
+          backupWorldAccount,
+        );
+        if (readsFirst) {
+          await tester.runAsync(
+            () => writeBackupOff(durable, w.scope, off: true),
+          );
+          read.complete();
+          await until(tester, () => !backup.busy, 'the run to end');
+        }
+        await tester.tap(find.byKey(const ValueKey('photos-backup-settings')));
+        if (readsFirst) {
+          await untilShown(tester, find.text('Turn backup on'), 'the settings');
+          await tester.tap(find.text('Turn backup on'));
+          await untilShown(tester, find.text('Turn off backup'), 'on again');
+        }
+        await untilShown(tester, find.text('Turn off backup'), 'the settings');
+        await tester.tap(find.text('Turn off backup'));
+        if (!readsFirst) read.complete();
+        await untilShown(tester, find.text('Turn backup on'), 'off');
+        await until(tester, () => !backup.busy, 'the run to end');
+        await tester.pageBack();
+
+        await untilShown(
+          tester,
+          find.textContaining('Backup is off'),
+          'the words',
+        );
+        expect(find.textContaining('left Photos'), findsNothing);
+        expect(find.textContaining('what to back up changed'), findsNothing);
+      });
+    }
+  });
+
   group('the screen stays on', () {
     pageTest('only while a run goes, on Android, and says so', (tester) async {
       final screen = _Screen();

@@ -97,6 +97,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
   // Says why a run ended early, where the person did not press for it on this page.
   void _noteEnd(FirstRunState? state) {
     // The backup settings end a run with the same stop as leaving the app.
+    if (widget.backup?.endedByTurnOff ?? false) return;
     final forChoice = widget.backup?.endedByChoice ?? false;
     if (_endedByNewChoice(state) || (forChoice && _endedByLeaving(state))) {
       _notice ??= _choiceNotice;

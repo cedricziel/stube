@@ -448,6 +448,21 @@ final class ForegroundBackup {
       since: since(),
       albums: picked,
       stillChosen: holds == null ? () async => true : () => holds(picked),
+      // Where the system holds the chunks, a changed network rule is followed by the session
+      // each chunk goes into: it is handed over and sent when that network is there.
+      savedPolicy: handoff == null
+          ? savedPolicy
+          : () async {
+              final saved = await savedPolicy?.call();
+              return saved == null
+                  ? null
+                  : BackupPolicy(
+                      cellular: policy().cellular,
+                      pauseOnBatterySaver: saved.pauseOnBatterySaver,
+                      onlyWhileCharging: saved.onlyWhileCharging,
+                      includeVideos: saved.includeVideos,
+                    );
+            },
       conditions: conditions,
       lockFile: backupLockFile(durable),
       freeBytes: freeBytesOf(
