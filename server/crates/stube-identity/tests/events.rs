@@ -44,6 +44,13 @@ async fn events(fx: &Fixture) -> Vec<(HouseholdId, String, String, Value)> {
     rows
 }
 
+/// [`events`] without the arrivals, for the tests about what happens to a member later.
+async fn changes(fx: &Fixture) -> Vec<(HouseholdId, String, String, Value)> {
+    let mut all = events(fx).await;
+    all.retain(|(_, type_, ..)| type_ != "dev.stube.core.membership.created");
+    all
+}
+
 fn membership(
     household: HouseholdId,
     change: &str,
@@ -82,7 +89,7 @@ async fn role_change_and_removal_emit_one_event_each() {
     accounts.remove_member(home, bob, bob).await.unwrap();
 
     assert_eq!(
-        events(&fx).await,
+        changes(&fx).await,
         [
             membership(home, "updated", bob, "guest"),
             membership(home, "removed", bob, "guest"),
@@ -108,7 +115,8 @@ async fn account_deletion_emits_removed_per_household() {
 
     accounts.delete(carl).await.unwrap();
 
-    let mut got = events(&fx).await;
+    let mut got = changes(&fx).await;
+    got.retain(|(_, type_, ..)| type_ != "dev.stube.core.account.deleted");
     got.sort_by_key(|(household, ..)| household.uuid());
     let mut expected = [
         membership(a, "removed", carl, "member"),
@@ -133,8 +141,11 @@ async fn deleting_a_service_account_emits_removed() {
         .unwrap();
 
     assert_eq!(
-        events(&fx).await,
-        [membership(home, "removed", robot, "guest")]
+        changes(&fx).await,
+        [
+            membership(home, "removed", robot, "guest"),
+            deleted(home, robot),
+        ]
     );
 }
 
@@ -162,6 +173,65 @@ async fn rolled_back_removal_emits_nothing() {
 
     accounts.remove_member(home, alice, bob).await.unwrap_err();
 
-    assert_eq!(events(&fx).await, []);
+    assert_eq!(changes(&fx).await, []);
     assert_eq!(accounts.role(home, bob).await.unwrap(), Some(Role::Member));
+}
+
+fn deleted(household: HouseholdId, account: AccountId) -> (HouseholdId, String, String, Value) {
+    let id = format!("stube:core:account:{}", account.uuid());
+    (
+        household,
+        "dev.stube.core.account.deleted".to_owned(),
+        id.clone(),
+        json!({"account": id}),
+    )
+}
+
+#[tokio::test]
+async fn joining_emits_membership_created() {
+    let fx = Fixture::new().await;
+    let accounts = Accounts::new(fx.db().clone());
+    let (alice, bob) = (
+        person(&accounts, "alice").await,
+        person(&accounts, "bob").await,
+    );
+    let home = household(&accounts, alice).await;
+    accounts.add_member(home, bob, Role::Member).await.unwrap();
+
+    assert_eq!(
+        events(&fx).await,
+        [
+            membership(home, "created", alice, "owner"),
+            membership(home, "created", bob, "member"),
+        ]
+    );
+}
+
+/// A household the person has left keeps things of theirs, so it has to hear that the
+/// account is gone for good.
+#[tokio::test]
+async fn account_deletion_is_told_to_former_households_too() {
+    let fx = Fixture::new().await;
+    let accounts = Accounts::new(fx.db().clone());
+    let (alice, bea, carl) = (
+        person(&accounts, "alice").await,
+        person(&accounts, "bea").await,
+        person(&accounts, "carl").await,
+    );
+    let (a, b) = (
+        household(&accounts, alice).await,
+        household(&accounts, bea).await,
+    );
+    accounts.add_member(a, carl, Role::Member).await.unwrap();
+    accounts.add_member(b, carl, Role::Member).await.unwrap();
+    accounts.remove_member(a, carl, carl).await.unwrap();
+
+    accounts.delete(carl).await.unwrap();
+
+    let mut got = events(&fx).await;
+    got.retain(|(_, type_, ..)| type_ == "dev.stube.core.account.deleted");
+    got.sort_by_key(|(household, ..)| household.uuid());
+    let mut expected = [deleted(a, carl), deleted(b, carl)];
+    expected.sort_by_key(|(household, ..)| household.uuid());
+    assert_eq!(got, expected);
 }
