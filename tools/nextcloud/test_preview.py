@@ -61,7 +61,7 @@ class Preview(unittest.TestCase):
         with patch.object(self.source, 'properties', return_value=listing((ROOT, 'folder'))), \
                 patch('builtins.input', return_value='no'), patch('builtins.print'), \
                 patch('trial.Stube.get', side_effect=[
-                    {'account_id': 'member', 'household_id': 'family'},
+                    {'account_id': 'member', 'household_id': 'family', 'scopes': ['core:read', 'core:write', 'files:read', 'files:write']},
                     {'account': {'limit_bytes': None}, 'household': None}
                 ]) as get, patch('trial.HTTPSConnection') as connect:
             run(self.source, 'https://new.test', 'token', 'Trial')
@@ -81,9 +81,8 @@ class Preview(unittest.TestCase):
             self.assertIn('unreadable', self.source.scan()[1].gap)
         for invalid in [data.replace(b'multistatus', b'other'),
                         denied.replace(b'<status>', b'<href>extra</href><status>')]:
-            with patch.object(self.source, 'properties', side_effect=[data, invalid]):
-                with self.assertRaises(Stop):
-                    self.source.scan()
+            with patch.object(self.source, 'properties', side_effect=[data, invalid]), self.assertRaises(Stop):
+                self.source.scan()
 
     def test_stube_denial_and_capacity(self):
         from trial import Stube
