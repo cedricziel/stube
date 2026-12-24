@@ -32,7 +32,6 @@ class OwnerAlbumsSection extends StatefulWidget {
     this.addAssetIds,
     this.openAlbumId,
     this.findRequests,
-    this.canShare = false,
     this.copies,
     this.fillsPage = false,
     this.onBack,
@@ -70,10 +69,6 @@ class OwnerAlbumsSection extends StatefulWidget {
 
   /// Focuses the filter on each notification, for a host whose shortcut works outside this list.
   final Listenable? findRequests;
-
-  /// Whether an owner can open the share screen. Off until the server accepts album shares
-  /// (photos-family-albums, group 5).
-  final bool canShare;
 
   /// Saves an opened photo to the device. Without it, or without its saver, saving is not offered.
   final PhotosSendCopyService? copies;
@@ -1353,7 +1348,6 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
         onMembershipChanged: () => _needsRefresh = true,
         ownerName: _names[openAlbum.owner],
         onLeft: _leftAlbum,
-        canShare: widget.canShare,
         copies: widget.copies,
         fillsPage: widget.fillsPage,
         innerBack: _innerBack,

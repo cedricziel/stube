@@ -1,3 +1,4 @@
+import type { ObjectRef } from "@stube/sdk";
 import { createTestContext } from "@stube/sdk/testing";
 import { render, screen, waitFor } from "@testing-library/svelte";
 import userEvent from "@testing-library/user-event";
@@ -41,6 +42,7 @@ async function pick(
 function panel(
   api: Record<string, unknown>,
   props: Record<string, unknown> = {},
+  resolve?: (ids: readonly string[]) => Promise<ObjectRef[]>,
 ) {
   const ctx = createTestContext({
     api: {
@@ -63,6 +65,7 @@ function panel(
       ...api,
     },
   });
+  if (resolve) Object.assign(ctx.objects, { resolve });
   render(SharePanel, { ctx, object: OBJECT, formats, ...props });
   return ctx;
 }
@@ -78,6 +81,56 @@ describe("SharePanel", () => {
     await user.click(screen.getByRole("button", { name: "Remove access" }));
 
     expect(ctx.calls.api).toContain(`DELETE /api/v1/shares/${SHARE}`);
+  });
+
+  // The core resolves no `core/account` and leaves what it does not resolve out of its answer.
+  const GROUP = "stube:core:group:0190aa00-0000-7000-8000-000000000021";
+  const GONE = "stube:core:account:0190aa00-0000-7000-8000-00000000000f";
+  const asTheCoreResolves = (ids: readonly string[]) =>
+    Promise.resolve(
+      ids
+        .filter((id) => id === GROUP)
+        .map((id) => ({ id, type: "core/group", title: "Cousins" })),
+    );
+
+  it("names_accounts_from_the_member_list_and_the_rest_from_resolve", async () => {
+    const ctx = createTestContext();
+    const me = ctx.session.accountId ?? "";
+    let answer: (response: Response) => void = () => undefined;
+    const members = new Promise<Response>((resolve) => {
+      answer = resolve;
+    });
+    panel(
+      {
+        [`GET /api/v1/shares?object=${object}&limit=200`]: {
+          items: [GRACE, HEIDI, me, GROUP, GONE].map((subject, i) => ({
+            ...share,
+            id: `${share.id}${String(i)}`,
+            subject,
+          })),
+          next_cursor: null,
+        },
+        "GET /api/v1/household/members?limit=200": () => members,
+      },
+      {},
+      asTheCoreResolves,
+    );
+
+    // The shares are listed before the members have arrived.
+    expect(await screen.findByText("Cousins")).toBeTruthy();
+    answer(
+      Response.json({
+        items: [
+          { id: me, display_name: "Ada", role: "owner" },
+          { id: GRACE, display_name: "Grace", role: "member" },
+          { id: HEIDI, display_name: "Heidi", role: "guest" },
+        ],
+        next_cursor: null,
+      }),
+    );
+
+    for (const name of ["Grace", "Heidi", "Ada", "Cousins", "Someone"])
+      expect(await screen.findByText(name, { selector: ".who" })).toBeTruthy();
   });
 
   it("offers_sharing_and_links_to_those_who_may_share", async () => {

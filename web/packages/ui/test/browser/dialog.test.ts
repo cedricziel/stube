@@ -1,6 +1,7 @@
+import "@stube/tokens/tokens.css";
 import { render, screen } from "@testing-library/svelte";
 import { describe, expect, it } from "vitest";
-import { userEvent } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { axeViolations } from "../axe.ts";
 import DialogHarness from "./DialogHarness.svelte";
 
@@ -52,12 +53,25 @@ describe("Dialog", () => {
     render(DialogHarness, { bottom: true });
     await userEvent.click(screen.getByRole("button", { name: "Rename" }));
     const dialog = screen.getByRole("dialog", { name: "Rename folder" });
+    // It slides in; its place is where it comes to rest.
+    await Promise.all(dialog.getAnimations().map((a) => a.finished));
     const box = dialog.getBoundingClientRect();
     expect(Math.round(box.bottom)).toBe(window.innerHeight);
     expect(Math.round(box.left + box.width / 2)).toBe(
       Math.round(window.innerWidth / 2),
     );
     expect(getComputedStyle(dialog).borderBottomLeftRadius).toBe("0px");
+  });
+
+  it("keeps_to_a_phones_width", async () => {
+    await page.viewport(411, 800);
+    render(DialogHarness);
+    await userEvent.click(screen.getByRole("button", { name: "Rename" }));
+    const box = screen
+      .getByRole("dialog", { name: "Rename folder" })
+      .getBoundingClientRect();
+    expect(box.left).toBeGreaterThan(0);
+    expect(box.right).toBeLessThan(window.innerWidth);
   });
 
   it("axe_clean", async () => {
