@@ -240,7 +240,9 @@ void main() {
                     ? Scaffold(
                         appBar: AppBar(title: const Text('Photos')),
                         body: SingleChildScrollView(
-                          padding: const EdgeInsets.all(16),
+                          padding: EdgeInsets.all(
+                            StubeTheme.light().extension<StubeTokens>()!.space4,
+                          ),
                           child: OwnerAlbumsSection(
                             session: activeSession,
                             httpClient: client,
