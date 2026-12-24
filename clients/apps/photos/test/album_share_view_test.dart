@@ -70,6 +70,7 @@ http.Response _json(Object body) => http.Response(
 http.Client _server({
   List<Map<String, Object?>> shares = const [],
   String beaRole = 'member',
+  Map<String, Object>? audience,
 }) => MockClient((request) async {
   final path = request.url.path;
   if (request.method == 'DELETE') return http.Response('', 204);
@@ -104,6 +105,7 @@ http.Client _server({
     'sort': 'taken_desc',
     'created_at': '2026-01-01T00:00:00Z',
     'updated_at': '2026-01-01T00:00:00Z',
+    'audience': ?audience,
   });
 });
 
@@ -308,6 +310,15 @@ void main() {
     expect(find.textContaining('Can view'), findsNothing);
     expect(find.textContaining('cannot add, change'), findsOneWidget);
     expect(find.text('Share with'), findsNothing);
+  });
+
+  testWidgets('an_audience_from_the_server_offers_roles', (tester) async {
+    await open(
+      tester,
+      client: _server(audience: {'everyone': false, 'accounts': <String>[]}),
+    );
+    expect(find.textContaining('Can view'), findsWidgets);
+    expect(find.textContaining('cannot add, change'), findsNothing);
   });
 
   testWidgets('without_roles_the_screen_is_as_today', (tester) async {
