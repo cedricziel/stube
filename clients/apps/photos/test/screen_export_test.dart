@@ -32,6 +32,7 @@ final _screens = {
   'albums-empty',
   'shared-albums',
   'shared-album',
+  'shared-album-photo',
   'album-share',
   'album-new',
   'album-edit',
@@ -314,7 +315,10 @@ void main() {
                     : SignedInScreen(
                         session: activeSession,
                         httpClient: client,
-                        copies: screen == 'album-save'
+                        copies:
+                            screen == 'album-save' ||
+                                screen == 'album-still-preview' ||
+                                screen == 'shared-album-photo'
                             ? PhotosSendCopyService(
                                 sharer: FakeSharer(),
                                 saver: FakeSaver(),
@@ -430,6 +434,7 @@ void main() {
         break;
       case 'shared-albums':
       case 'shared-album':
+      case 'shared-album-photo':
         await tester.pump();
         await settle(tester);
         tester
@@ -439,7 +444,7 @@ void main() {
         await tester.pump();
         await settle(tester);
         expect(find.text('Shared by Sam · 3 items'), findsNWidgets(2));
-        if (screen == 'shared-album') {
+        if (screen.startsWith('shared-album') && screen != 'shared-albums') {
           tester
               .widget<ListTile>(
                 find.widgetWithText(ListTile, 'Summer by the lake'),
@@ -452,6 +457,12 @@ void main() {
             done: () => find.byType(RawImage).evaluate().length >= 3,
           );
           expect(find.text('Shared by Sam · 3 items'), findsOneWidget);
+        }
+        if (screen == 'shared-album-photo') {
+          await _openFirstPhoto(tester);
+          expect(find.byTooltip('Save to device'), findsOneWidget);
+          expect(find.byTooltip('Photo info'), findsNothing);
+          expect(find.byTooltip('More actions'), findsNothing);
         }
         break;
       case 'album-new':
@@ -518,31 +529,11 @@ void main() {
           expect(find.text('Robin'), findsOneWidget);
         }
         if (screen == 'album-still-preview' || screen == 'album-save') {
-          final grid = tester.widget<StubeMediaGrid>(
-            find.byType(StubeMediaGrid),
-          );
-          grid.onOpen!(grid.sections.first.items.first);
-          await tester.pump();
-          final decodedPreview = await _waitForDecodedPreviewImage(tester);
-          expect(
-            decodedPreview,
-            isNotNull,
-            reason: 'the still-preview image must decode before export',
-          );
-          expect(find.text('Still preview'), findsOneWidget);
-          expect(find.byTooltip('Back to album contents'), findsOneWidget);
+          await _openFirstPhoto(tester);
+          expect(find.byTooltip('More actions'), findsOneWidget);
         }
         if (screen == 'album-save') {
-          await tester.ensureVisible(find.text('Save to device'));
-          tester
-              .widget<TextButton>(
-                find.ancestor(
-                  of: find.text('Save to device'),
-                  matching: find.bySubtype<TextButton>(),
-                ),
-              )
-              .onPressed!
-              .call();
+          await tester.tap(find.byTooltip('Save to device'));
           await tester.pump();
           await settle(tester);
           expect(
@@ -611,10 +602,22 @@ Future<void> _export(
   image.dispose();
 }
 
-Future<ui.Image?> _waitForDecodedPreviewImage(WidgetTester tester) async {
-  final preview = find.byWidgetPredicate(
-    (widget) => widget is Image && widget.semanticLabel == 'Photo preview',
+/// Opens the first photo of the open album and waits for its picture and the page turn.
+Future<void> _openFirstPhoto(WidgetTester tester) async {
+  final grid = tester.widget<StubeMediaGrid>(find.byType(StubeMediaGrid));
+  grid.onOpen!(grid.sections.first.items.first);
+  await tester.pump();
+  expect(
+    await _waitForDecodedPreviewImage(tester),
+    isNotNull,
+    reason: 'the photo must decode before export',
   );
+  await tester.pump(const Duration(seconds: 1));
+  expect(find.byTooltip('Back to album contents'), findsOneWidget);
+}
+
+Future<ui.Image?> _waitForDecodedPreviewImage(WidgetTester tester) async {
+  final preview = find.byKey(const ValueKey('photos-library-still-image'));
   final rawImages = find.descendant(
     of: preview,
     matching: find.byType(RawImage),
@@ -723,13 +726,21 @@ Future<Uint8List> _thumbnail(String seed) async {
   final recorder = ui.PictureRecorder();
   final canvas = ui.Canvas(recorder);
   final id = _syntheticThumbnailColors.keys.firstWhere(seed.contains);
+  final large = seed.endsWith('/preview');
+  if (large) {
+    canvas
+      ..scale(16)
+      ..translate(8, 0);
+  }
   canvas.drawColor(ui.Color(_syntheticThumbnailColors[id]!), ui.BlendMode.src);
   // The synthetic scene's light shapes take the theme's surface, not a literal colour.
   final paint = ui.Paint()..color = StubeTheme.light().colorScheme.surface;
   canvas.drawCircle(const ui.Offset(22, 24), 12, paint);
   canvas.drawRect(const ui.Rect.fromLTWH(34, 30, 22, 25), paint);
   final picture = recorder.endRecording();
-  final image = await picture.toImage(64, 64);
+  final image = await (large
+      ? picture.toImage(1280, 960)
+      : picture.toImage(64, 64));
   final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
   final result = bytes!.buffer.asUint8List();
   image.dispose();

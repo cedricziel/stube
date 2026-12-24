@@ -52,19 +52,23 @@ To end an album for everyone who sees it, choose **Delete** and confirm with **D
 
 ![Synthetic albums left behind, each with Delete](images/photos-getting-started/albums-left-behind.png)
 
-### Preview a still from an owned album
+### Open a photo from an album
 
-**Current main, unreleased:** the still-preview flow is not part of Photos 0.1.0, Build 3. This sample documents the implementation on `main`; it makes no TestFlight availability claim.
+**Current main, unreleased:** opening album photos this way is not part of Photos 0.1.0, Build 3. This sample documents the implementation on `main`; it makes no TestFlight availability claim.
 
-In the contents of an album you own, tap a photo tile to open **Still preview**. A video tile [plays the video](photos-online-library.md#play-a-video) instead. If the server has not generated the preview yet, its problem message appears with **Retry**. Tap **Retry** to request the preview again. If the server supplies a `Retry-After` delay, wait until it expires before retrying.
+Tap a photo in an album to open it in the same viewer as in the Library, with the date it was taken as the title. A video tile [plays the video](photos-online-library.md#play-a-video) instead. If the server has not generated the preview yet, its problem message appears with **Retry**. Tap **Retry** to request the preview again. If the server supplies a `Retry-After` delay, wait until it expires before retrying.
 
-With a keyboard, press **Tab** to reach a photo and **Enter** or **Space** to preview it. Press **Escape** or activate the back arrow to return to the same photo.
+Swipe, or use **Previous photo** and **Next photo**, to move through the album. The position between them, such as **Photo 1 of 2**, leaves out videos and unavailable photos. In a long album, more photos load by themselves as you reach the last one, and the total appears once everything has loaded. If loading fails, choose **Next photo** to try again.
 
-If you choose **Remove from album**, focus starts on **Cancel**. Press **Escape** once to cancel and again to leave the preview. If you stay in the preview while waiting, focus moves to the album’s back arrow when the photo is removed or no longer available. A temporary failure returns focus to **Cancel**.
+In your own album you can also open **Photo info**, send a copy, save the photo to your device, and choose **More actions** (⋮) to add it to another album or remove it from this one. In an album someone shares with you, you can look, zoom, play a motion photo and save.
 
-Choose the back arrow to return to the grid. The app keeps the same grid and scroll position, loaded pages, and next-page cursor, so you can continue where you left off. Choose the back arrow of the grid when you want to select a different owned album.
+With a keyboard, press **Tab** to reach a photo and **Enter** or **Space** to open it. The left and right arrow keys work at once, and **Home** and **End** go to the first and last loaded photo. Press **Escape** or activate the back arrow to return to the same photo in the album.
 
-![Synthetic current-main still preview from an owned album; not in the Build 3 release](images/photos-getting-started/album-still-preview.png)
+If you choose **Remove from album**, focus starts on **Cancel**. Press **Escape** once to cancel and again to leave the photo. When the photo is removed or no longer available, the app returns to the album. If removing fails, the question stays open and says why.
+
+The back arrow returns to the album at the place you left. Choose the back arrow of the album to select a different one.
+
+![Synthetic photo opened from an owned album in the viewer; not in the Build 3 release](images/photos-getting-started/album-still-preview.png)
 
 If the list says **No albums yet**, the account has no albums that it owns. This describes server albums; it does not describe the photos in the phone's library.
 
