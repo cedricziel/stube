@@ -27,7 +27,7 @@ import 'photos_send_copy.dart';
 import 'photos_send_copy_panel.dart';
 import 'photos_video_page.dart';
 
-/// Where to move within the open Library month.
+/// Where to move among the Library's stills.
 enum PhotosLibraryStillDirection {
   /// The still before the current one.
   previous,
@@ -35,10 +35,10 @@ enum PhotosLibraryStillDirection {
   /// The still after the current one.
   next,
 
-  /// The first eligible still in the month.
+  /// The first eligible still in the month shown.
   first,
 
-  /// The last eligible still in the month.
+  /// The last eligible still in the month shown.
   last,
 }
 
@@ -47,11 +47,13 @@ class PhotosLibraryStillOrder {
   /// Orders [stills] and finds [current] among them by id and `thumb_v`.
   PhotosLibraryStillOrder(
     List<PhotosTimelineBucketItem> stills,
-    PhotosTimelineBucketItem current,
-  ) : stills = List.unmodifiable(stills),
-      index = stills.indexWhere(
-        (still) => still.id == current.id && still.thumbV == current.thumbV,
-      );
+    PhotosTimelineBucketItem current, {
+    this.newerMonth = false,
+    this.olderMonth = false,
+  }) : stills = List.unmodifiable(stills),
+       index = stills.indexWhere(
+         (still) => still.id == current.id && still.thumbV == current.thumbV,
+       );
 
   /// Every still the month shows, in the order the grid renders them.
   final List<PhotosTimelineBucketItem> stills;
@@ -59,21 +61,28 @@ class PhotosLibraryStillOrder {
   /// Position of the current still, or -1 once it left the month.
   final int index;
 
+  /// Whether a newer month may hold a still.
+  final bool newerMonth;
+
+  /// Whether an older month may hold a still.
+  final bool olderMonth;
+
   /// How many stills the month shows.
   int get count => stills.length;
 
-  /// Whether a still precedes the current one.
-  bool get hasPrevious => index > 0;
+  /// Whether a still precedes the current one, in this month or a newer one.
+  bool get hasPrevious => index > 0 || (index == 0 && newerMonth);
 
-  /// Whether a still follows the current one.
-  bool get hasNext => index >= 0 && index < count - 1;
+  /// Whether a still follows the current one, in this month or an older one.
+  bool get hasNext => index >= 0 && (index < count - 1 || olderMonth);
 
-  /// The still before the current one, if any.
+  /// The still before the current one in this month, if any.
   PhotosTimelineBucketItem? get previous =>
-      hasPrevious ? stills[index - 1] : null;
+      index > 0 ? stills[index - 1] : null;
 
-  /// The still after the current one, if any.
-  PhotosTimelineBucketItem? get next => hasNext ? stills[index + 1] : null;
+  /// The still after the current one in this month, if any.
+  PhotosTimelineBucketItem? get next =>
+      index >= 0 && index < count - 1 ? stills[index + 1] : null;
 }
 
 /// Moves the open Library still preview through the same path its controls use.
@@ -237,6 +246,7 @@ class PhotosLibraryStillPreview extends StatefulWidget {
     this.onAutomaticRetire = _noRetireHook,
     this.order,
     this.monthLabel = '',
+    this.monthNotice,
     this.onMove,
     this.onClose,
     this.beside = false,
@@ -295,11 +305,14 @@ class PhotosLibraryStillPreview extends StatefulWidget {
   /// its own: ownership lost, a typed denial or a 401. Never on manual Back.
   final VoidCallback onAutomaticRetire;
 
-  /// The month's stills in grid order around [item]; none shows no navigation.
+  /// The stills of [item]'s month in grid order; none shows no navigation.
   final PhotosLibraryStillOrder? order;
 
   /// The month heading the position is exposed with.
   final String monthLabel;
+
+  /// Says that a neighboring month is being read, or why it was not.
+  final String? monthNotice;
 
   /// Moves to the adjacent still, the one path Previous, Next and a swipe call.
   final bool Function(PhotosLibraryStillDirection direction)? onMove;
@@ -342,10 +355,10 @@ enum _Original { none, loading, shown, failed, unshowable }
 typedef _Zoom = ({double scale, Alignment pivot});
 const _fit = (scale: 1.0, pivot: Alignment.center);
 
-/// "Photo 3 of 42", or null when [order] offers no navigation: the shown still
-/// has left the month or is its only still.
+/// "Photo 3 of 42" within the month, or null when [order] offers no navigation:
+/// the shown still has left its month or is the only one to show.
 String? _positionOf(PhotosLibraryStillOrder? order) =>
-    order == null || order.index < 0 || order.count < 2
+    order == null || !(order.hasPrevious || order.hasNext)
     ? null
     : 'Photo ${order.index + 1} of ${order.count}';
 
@@ -460,25 +473,30 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     final moved =
         oldWidget.item.id != widget.item.id ||
         oldWidget.item.thumbV != widget.item.thumbV;
-    if (_positionOf(widget.order) != _positionOf(oldWidget.order)) {
-      _announce(moved: moved);
+    final newMonth = widget.monthLabel != oldWidget.monthLabel;
+    if (newMonth || _positionOf(widget.order) != _positionOf(oldWidget.order)) {
+      _announce(moved: moved, newMonth: newMonth);
     }
     if (moved) _moveToCurrentItem();
   }
 
   /// Says the position once the frame is built, plus the edge a move reached.
-  void _announce({bool moved = false}) {
+  void _announce({bool moved = false, bool newMonth = false}) {
     final order = widget.order;
     final position = _positionOf(order);
     if (order == null || position == null) return;
-    final edge = !moved
+    final edge = !moved || newMonth
         ? null
-        : !order.hasNext
+        : order.next == null
         ? 'Last photo in this month'
-        : !order.hasPrevious
+        : order.previous == null
         ? 'First photo in this month'
         : null;
-    final message = edge == null ? position : '$position. $edge';
+    final message = newMonth
+        ? '$position, ${widget.monthLabel}'
+        : edge == null
+        ? position
+        : '$position. $edge';
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _closed || _retired) return;
       unawaited(
@@ -1429,10 +1447,14 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
                   ),
                 ),
               ),
-            if (showImage && _originalNotice != null)
+            if (canRender && widget.monthNotice != null ||
+                showImage && _originalNotice != null)
               Align(
                 alignment: Alignment.topCenter,
-                child: _noticeOf(tokens, _originalNotice!),
+                child: _noticeOf(
+                  tokens,
+                  widget.monthNotice ?? _originalNotice!,
+                ),
               ),
             if (canRender && _sendCopy != null)
               Align(
@@ -1556,7 +1578,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
         final first = key == LogicalKeyboardKey.home;
         if (event is! KeyRepeatEvent &&
             order != null &&
-            (first ? order.hasPrevious : order.hasNext)) {
+            (first ? order.previous : order.next) != null) {
           _move(
             first
                 ? PhotosLibraryStillDirection.first

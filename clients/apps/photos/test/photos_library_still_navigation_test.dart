@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show max;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -15,6 +16,9 @@ import 'support/library_session.dart';
 const _forbidden = 'urn:stube:problem:forbidden';
 const _april = '2026-04';
 const _march = '2026-03';
+const _february = '2026-02';
+const _january = '2026-01';
+const _december = '2025-12';
 
 /// One synthetic item: [n] names it, [day] places it on the grid.
 Map<String, Object?> _item(int n, {String kind = 'photo', int day = 5}) => {
@@ -28,6 +32,15 @@ Map<String, Object?> _item(int n, {String kind = 'photo', int day = 5}) => {
   'taken_local': '2026-04-${day.toString().padLeft(2, '0')}T12:00:00',
   'thumb_v': 'revision-$n',
 };
+
+List<Map<String, Object?>> _month(
+  String month,
+  Iterable<int> ns, {
+  String kind = 'photo',
+}) => [
+  for (final n in ns)
+    {..._item(n, kind: kind), 'taken_local': '$month-05T12:00:00'},
+];
 
 /// Server order is p0, p1, p2, v3, p4; the grid shows day 5 (p0, p2, v3) before
 /// day 4 (p1, p4), so the rendered stills are p0, p2, p1, p4.
@@ -118,6 +131,10 @@ class _Rig {
   final loaders = <PhotosLibraryMonthLoader>[];
   final thumbnails = <PhotosLibraryThumbnailLoader>[];
   final deniedThumbnails = <String>{};
+  final reads = <String>[];
+  var indexReads = 0;
+  final gates = <String, Completer<void>>{};
+  final failing = <String, Object>{};
   late AccountSession session;
 
   Future<void> open(String account, int n) async {
@@ -130,9 +147,17 @@ class _Rig {
     final tile = _tile(n);
     await settle(tester, done: () => tile.evaluate().isNotEmpty);
     await tester.ensureVisible(tile);
+    await tester.pump();
     await tester.tap(tile);
     await settle(tester, done: () => client.requests.length == 1);
     expect(client.requests, [_id(n)]);
+  }
+
+  /// Opens April's first photo and jumps to its last, so that the list behind
+  /// stays at the top and reads no month past March itself.
+  Future<void> openAtAprilsEnd(String account) async {
+    await open(account, 0);
+    expect(await move(PhotosLibraryStillDirection.last), isTrue);
   }
 
   Finder _tile(int n) => find.byKey(ValueKey('photos-library-item-${_id(n)}'));
@@ -169,14 +194,29 @@ class _Rig {
         isSessionActive: (_) => true,
         createLoader: (_) {
           final loader = PhotosLibraryMonthLoader(
-            readBuckets: () async => PhotosTimelineBucketList.fromJson({
-              'buckets': [
-                for (final key in months.keys)
-                  {'count': months[key]!.length, 'etag': 'e-$key', 'key': key},
-              ],
-            }),
-            readMonth: (key) async =>
-                PhotosTimelineBucketContents.fromJson({'items': months[key]}),
+            readBuckets: () async {
+              indexReads++;
+              return PhotosTimelineBucketList.fromJson({
+                'buckets': [
+                  for (final key in months.keys)
+                    {
+                      // The server counts no month at nothing; one that reads
+                      // as empty was counted before its photos left.
+                      'count': max(1, months[key]!.length),
+                      'etag': 'e-$key',
+                      'key': key,
+                    },
+                ],
+              });
+            },
+            readMonth: (key) async {
+              reads.add(key);
+              await gates[key]?.future;
+              if (failing[key] case final error?) throw error;
+              return PhotosTimelineBucketContents.fromJson({
+                'items': months[key],
+              });
+            },
             isSessionCurrent: () => true,
             refreshGeneration: () => 1,
           );
@@ -331,31 +371,178 @@ void main() {
     expect(rig.driver.debugStillOrder()!.count, 4);
   });
 
-  testWidgets('photos_library_still_does_not_cross_months', (tester) async {
+  testWidgets('next_on_the_last_photo_opens_the_older_month', (tester) async {
     platform(TargetPlatform.android);
     final rig = _Rig(tester, {
-      _april: [_item(0), _item(1)],
-      _march: [
-        for (final n in [10, 11])
-          {..._item(n), 'taken_local': '2026-03-05T12:00:00'},
-      ],
+      _april: _month(_april, [0, 1]),
+      _march: _month(_march, [10, 11]),
     });
-    await rig.open('months', 0);
-    final loader = rig.loaders.last;
-    await tester.runAsync(() => loader.loadOlderThan(_april));
-    final april = loader.captureAcceptedMonth(_april);
-    final march = loader.captureAcceptedMonth(_march);
-    expect(april, isNotNull, reason: 'April stays accepted');
-    expect(march, isNotNull, reason: 'March was loaded');
-    expect(loader.containsAcceptedItem(april!, _model(0)), isTrue);
-    expect(loader.containsAcceptedItem(march!, _model(10)), isTrue);
+    await rig.open('older', 1);
+    rig.announced();
 
-    expect(rig.orderIds, [_id(0), _id(1)], reason: 'April stills only');
-    expect(await rig.walk(PhotosLibraryStillDirection.next), [_id(1)]);
-    expect(rig.driver.debugStillOrder()!.hasNext, isFalse);
+    await rig.press(rig.nextControl);
+    expect(rig.client.requests.last, _id(10));
+    expect(find.text('Photo 1 of 2'), findsOneWidget);
+    expect(rig.orderIds, [_id(10), _id(11)]);
+    expect(rig.announced(), ['Photo 1 of 2, March 2026']);
+
+    expect(await rig.walk(PhotosLibraryStillDirection.next), [_id(11)]);
+    expect(
+      rig.nextControl,
+      findsNothing,
+      reason: 'oldest photo of the Library',
+    );
+  });
+
+  testWidgets('previous_on_the_first_photo_opens_the_newer_month', (
+    tester,
+  ) async {
+    platform(TargetPlatform.android);
+    final rig = _Rig(tester, {
+      _april: _month(_april, [0, 1]),
+      _march: _month(_march, [10]),
+    });
+    await rig.open('newer', 10);
+    expect(find.text('Photo 1 of 1'), findsOneWidget);
+
+    await rig.swipe(const Offset(300, 0));
+    expect(rig.client.requests.last, _id(1));
+    expect(find.text('Photo 2 of 2'), findsOneWidget);
     expect(await rig.walk(PhotosLibraryStillDirection.previous), [_id(0)]);
-    expect(rig.client.requests, isNot(contains(_id(10))));
-    expect(rig.client.requests, isNot(contains(_id(11))));
+    expect(rig.previousControl, findsNothing, reason: 'newest photo');
+  });
+
+  testWidgets('a_month_without_stills_is_read_and_passed_over', (tester) async {
+    platform(TargetPlatform.android);
+    final rig = _Rig(tester, {
+      _april: _month(_april, Iterable.generate(20)),
+      _march: _month(_march, [100]),
+      _february: [],
+      _january: _month(_january, [200], kind: 'video'),
+      _december: _month(_december, [300]),
+    });
+    await rig.openAtAprilsEnd('empty');
+    await rig.press(rig.nextControl);
+    expect(rig.reads, [_april, _march]);
+
+    await rig.press(rig.nextControl);
+    expect(rig.client.requests.last, _id(300));
+    expect(rig.reads, [_april, _march, _february, _january, _december]);
+  });
+
+  testWidgets('a_late_month_after_the_person_moved_changes_nothing', (
+    tester,
+  ) async {
+    platform(TargetPlatform.android);
+    final rig = _Rig(tester, {
+      _april: _month(_april, Iterable.generate(20)),
+      _march: _month(_march, [100, 101]),
+      _february: _month(_february, [200]),
+    });
+    final gate = rig.gates[_february] = Completer<void>();
+    await rig.openAtAprilsEnd('late');
+    await rig.press(rig.nextControl);
+    await rig.press(rig.nextControl);
+
+    await tester.tap(rig.nextControl);
+    await tester.pump();
+    expect(find.text('Loading February 2026\u2026'), findsOneWidget);
+    await tester.tap(rig.nextControl);
+    await tester.pump();
+    expect(rig.reads.where((key) => key == _february), hasLength(1));
+
+    await rig.press(rig.previousControl);
+    expect(find.textContaining('Loading February'), findsNothing);
+    final requests = rig.client.requests.length;
+    gate.complete();
+    await settle(tester);
+    expect(rig.client.requests, hasLength(requests));
+    expect(rig.client.requests.last, _id(100));
+  });
+
+  for (final (name, problem, note) in [
+    (
+      'offline',
+      http.ClientException('Synthetic') as Object,
+      'Its photos need the server',
+    ),
+    (
+      'rate_limited',
+      const StubeProblem(
+        type: 'urn:stube:problem:rate-limited',
+        title: 'Synthetic',
+        status: 429,
+        retryAfter: Duration(seconds: 30),
+      ),
+      'Too many requests',
+    ),
+    (
+      'not_found',
+      const StubeProblem(
+        type: 'urn:stube:problem:not-found',
+        title: 'Synthetic',
+        status: 404,
+      ),
+      'Month no longer available',
+    ),
+  ]) {
+    testWidgets('a_failed_neighbor_read_keeps_the_photo_$name', (tester) async {
+      platform(TargetPlatform.android);
+      final rig = _Rig(tester, {
+        _april: _month(_april, Iterable.generate(20)),
+        _march: _month(_march, [100]),
+        _february: _month(_february, [200]),
+      });
+      rig.failing[_february] = problem;
+      await rig.openAtAprilsEnd('failed-$name');
+      await rig.press(rig.nextControl);
+
+      await tester.tap(rig.nextControl);
+      await settle(tester);
+      expect(
+        find.text('Couldn\u2019t load February 2026. $note.'),
+        findsOneWidget,
+      );
+      expect(rig.client.requests.last, _id(100));
+      expect(find.text('Photo 1 of 1'), findsOneWidget);
+      expect(rig.reads.where((key) => key == _february), hasLength(1));
+      expect(rig.indexReads, 1);
+      expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
+
+      await tester.tap(rig.nextControl);
+      await settle(tester);
+      expect(
+        rig.reads.where((key) => key == _february),
+        hasLength(name == 'rate_limited' ? 1 : 2),
+        reason: 'one read a press, and none during a wait',
+      );
+    });
+  }
+
+  testWidgets('back_returns_to_the_tile_in_the_other_month', (tester) async {
+    platform(TargetPlatform.android);
+    final rig = _Rig(tester, {
+      _april: _month(_april, Iterable.generate(20)),
+      _march: _month(_march, [100]),
+      _february: _month(_february, [200]),
+    });
+    await rig.openAtAprilsEnd('return');
+    await rig.press(rig.nextControl);
+    await rig.press(rig.nextControl);
+    expect(rig.client.requests.last, _id(200));
+
+    await tester.tap(find.byTooltip('Back to Library'));
+    await tester.pumpAndSettle();
+    final tile = rig._tile(200);
+    expect(tile.hitTestable(), findsOneWidget);
+    expect(
+      Focus.of(
+        tester.element(
+          find.descendant(of: tile, matching: find.byType(InkWell)).first,
+        ),
+      ).hasFocus,
+      isTrue,
+    );
   });
 
   testWidgets(

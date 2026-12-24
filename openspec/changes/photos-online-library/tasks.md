@@ -87,4 +87,4 @@ Requires: photos-online-library group 8
 
 Requires: photos-online-library group 8
 
-- [ ] 12.1 Let Previous, Next and swipe go on into the neighboring month, loading it when needed. Amend `photos-library-still-navigation` ("Previous and Next follow the displayed grouping within the opened month"). Prove with `next_on_the_last_photo_opens_the_older_month` and `previous_on_the_first_photo_opens_the_newer_month` in `photos_library_still_navigation_test.dart`.
+- [x] 12.1 Let Previous, Next and swipe go on into the neighboring month, loading it when needed. Amend `photos-library-still-navigation` (now "Previous and Next follow the list's order across months"). Prove with `next_on_the_last_photo_opens_the_older_month` and `previous_on_the_first_photo_opens_the_newer_month` in `photos_library_still_navigation_test.dart`.
