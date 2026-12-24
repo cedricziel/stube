@@ -61,6 +61,21 @@ export async function listAlbums(
   return { items: body.items, nextCursor: body.next_cursor };
 }
 
+/** Every album others let the member add to; it reads the shared list to its end to find them. */
+export async function listContributable(
+  api: ApiAccess,
+  signal: AbortSignal,
+): Promise<readonly AlbumSummary[]> {
+  const found = new Map<string, AlbumSummary>();
+  let cursor: string | null = null;
+  do {
+    const page: AlbumPage = await listAlbums(api, cursor, signal, "shared");
+    for (const album of page.items) if (mayContribute(album)) found.set(album.id, album);
+    cursor = page.nextCursor;
+  } while (cursor !== null);
+  return [...found.values()];
+}
+
 /**
  * The thumbnail of an album's cover. A summary carries no `thumb_v`, so the URL has no version and
  * the browser revalidates it by its ETag.
@@ -208,6 +223,36 @@ export function serverFieldErrors(problem: ProblemError): DraftErrors & { other?
 export const countLabel = (count: number): string =>
   `${new Intl.NumberFormat("en").format(count)} ${count === 1 ? "item" : "items"}`;
 
+/** Whether the member may add to an album someone else shares with them. */
+export const mayContribute = (album: { readonly role: string }): boolean =>
+  album.role === "contributor";
+
+/**
+ * What a person reads before they add photos to an album of `owner`: who can see them now, that the
+ * owner can widen that later, and that an original carries its location. People the household's
+ * member list does not name are counted; the person themselves is left out.
+ */
+export function audienceNote(
+  audience: AlbumAudience,
+  owner: string | null | undefined,
+  names: ReadonlyMap<string, string>,
+  me: string | null,
+): string {
+  const others = new Set([...(owner ? [owner] : []), ...audience.accounts]);
+  if (me !== null) others.delete(me);
+  const named = [...others].flatMap((id) => names.get(id) ?? []);
+  const unnamed = others.size - named.length;
+  if (unnamed > 0)
+    named.push(
+      `${String(unnamed)} ${named.length > 0 ? "other " : ""}${unnamed === 1 ? "person" : "people"}`,
+    );
+  const who = audience.everyone
+    ? "Everyone in the household"
+    : new Intl.ListFormat("en").format(named);
+  const sharer = (owner ? names.get(owner) : undefined) ?? "The owner";
+  return `${who} can see what you add. ${sharer} can share the album with more people later. Originals include where a photo was taken.`;
+}
+
 /** The line under one of the member's own albums. */
 export const ownCaption = (album: AlbumSummary): string =>
   album.shared ? `${countLabel(album.count)} · Shared` : countLabel(album.count);
@@ -230,7 +275,7 @@ export interface AlbumDetail {
   /** `taken_desc`, `taken_asc` or `added_desc`. */
   readonly sort: string;
   readonly revision: number;
-  /** `owner`, or `viewer` of an album shared with the caller. */
+  /** `owner`; of an album shared with the caller `viewer`, or `contributor` when they may add. */
   readonly role: string;
   /** The owner's account id; the album of someone who left has none. */
   readonly owner?: string | null;
