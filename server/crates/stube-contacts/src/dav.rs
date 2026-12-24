@@ -12,7 +12,7 @@ use http::{
     HeaderMap, Method, StatusCode as Status, Uri,
     header::{CONTENT_LENGTH, CONTENT_TYPE, IF_MATCH, IF_NONE_MATCH},
 };
-use stube_sdk::{ETag, IfMatch, IfNoneMatch, ModuleCtx, Principal, Problem, ProtocolSpec};
+use stube_sdk::{ETag, IfMatch, IfNoneMatch, ModuleCtx, Principal, ProtocolSpec};
 use uuid::Uuid;
 
 const BOOK: &str = "/dav/contacts/household/";
@@ -35,10 +35,6 @@ fn resource(path: &str) -> Option<&str> {
 fn error(element: &str) -> Response {
     (Status::FORBIDDEN,[(CONTENT_TYPE,"application/xml; charset=utf-8")],
         format!(r#"<D:error xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:carddav">{element}</D:error>"#)).into_response()
-}
-
-fn problem(p: Problem) -> Response {
-    p.status().into_response()
 }
 
 fn conflict(href: &str) -> Response {
@@ -79,13 +75,13 @@ async fn handle(
     };
     let mut book = match Book::open(&ctx, &principal).await {
         Ok(book) => book,
-        Err(p) => return problem(p),
+        Err(p) => return p.status().into_response(),
     };
     let result = transfer(&mut book, &request, &bytes).await;
     match result {
         Ok(response) => match book.commit().await {
             Ok(()) => response,
-            Err(p) => problem(p),
+            Err(p) => p.status().into_response(),
         },
         Err(response) => response,
     }
@@ -99,11 +95,16 @@ async fn transfer(book: &mut Book, req: &Request, body: &[u8]) -> Result<Respons
     ) {
         return Err(Status::METHOD_NOT_ALLOWED.into_response());
     }
-    let current = book.get(href).await.map_err(problem)?;
+    let current = book
+        .get(href)
+        .await
+        .map_err(|p| p.status().into_response())?;
     if matches!(req.method, Method::GET | Method::HEAD) {
         let (id, source) = current.ok_or_else(|| Status::NOT_FOUND.into_response())?;
         let etag = tag(id);
-        req.matching.check(&etag).map_err(problem)?;
+        req.matching
+            .check(&etag)
+            .map_err(|p| p.status().into_response())?;
         req.none.check(&etag).map_err(IntoResponse::into_response)?;
         let len = source.len().to_string();
         let data = if req.method == Method::HEAD {
@@ -129,13 +130,17 @@ async fn transfer(book: &mut Book, req: &Request, body: &[u8]) -> Result<Respons
             return Err(Status::PRECONDITION_REQUIRED.into_response());
         }
         let (id, _) = current.ok_or_else(|| Status::PRECONDITION_FAILED.into_response())?;
-        req.matching.check(&tag(id)).map_err(problem)?;
+        req.matching
+            .check(&tag(id))
+            .map_err(|p| p.status().into_response())?;
         Some(id)
     };
     if req.method == Method::DELETE
         && let Some(id) = expected
     {
-        book.delete(href, id).await.map_err(problem)?;
+        book.delete(href, id)
+            .await
+            .map_err(|p| p.status().into_response())?;
         return Ok(Status::NO_CONTENT.into_response());
     }
     let card = std::str::from_utf8(body)
@@ -149,14 +154,17 @@ async fn transfer(book: &mut Book, req: &Request, body: &[u8]) -> Result<Respons
     let id = match result {
         Ok(id) => id,
         Err(p) if p.status() == Status::CONFLICT => {
-            let existing = book.href_for_uid(card.uid()).await.map_err(problem)?;
+            let existing = book
+                .href_for_uid(card.uid())
+                .await
+                .map_err(|p| p.status().into_response())?;
             let target = existing
                 .as_deref()
                 .filter(|name| resource(&format!("{BOOK}{name}")).is_some())
                 .unwrap_or(href);
             return Err(conflict(target));
         }
-        Err(p) => return Err(problem(p)),
+        Err(p) => return Err(p.status().into_response()),
     };
     Ok((status, tag(id), ()).into_response())
 }
