@@ -7,18 +7,20 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'album_page.dart';
+import 'album_sharing.dart';
 
 /// What the share screen shows, read together so names, shares and the count agree.
 typedef _Sharing = ({
   List<HouseholdMember> members,
-  List<ObjectShare> shares,
+  List<AlbumShare> shares,
   int? notShown,
+  bool adding,
 });
 
 /// Lets the owner of an album choose who in the household can look at it.
 ///
 /// It offers household members and the household itself; guests, groups, links and roles that
-/// may change an album are not offered.
+/// may manage an album are not offered. Where the server lets others add, each has a role.
 class AlbumShareView extends StatefulWidget {
   /// Creates the screen for [album].
   const AlbumShareView({
@@ -32,6 +34,7 @@ class AlbumShareView extends StatefulWidget {
     required this.onBack,
     this.enabled = true,
     this.fillsPage = false,
+    this.sharing,
     super.key,
   });
 
@@ -65,6 +68,9 @@ class AlbumShareView extends StatefulWidget {
   /// Whether the view has the height of a page to itself; see [AlbumPage.fills].
   final bool fillsPage;
 
+  /// Where the shares are read and changed; the session's server when null.
+  final AlbumSharing? sharing;
+
   @override
   State<AlbumShareView> createState() => _AlbumShareViewState();
 }
@@ -78,6 +84,13 @@ class _AlbumShareViewState extends State<AlbumShareView> {
   bool _failed = false;
   bool _busy = false;
 
+  /// The share whose role is being changed, and the one a change failed for.
+  String? _changing;
+  String? _failedRow;
+
+  /// The roles chosen for people the album is not shared with yet.
+  final _picked = <String, AlbumRole>{};
+
   bool get _current => mounted && widget.isSessionActive(widget.session);
 
   SharingClient get _client => SharingClient.forSession(
@@ -86,6 +99,20 @@ class _AlbumShareViewState extends State<AlbumShareView> {
     isCurrent: () => _current,
     onAuthenticationFailure: widget.onAuthenticationFailure,
   );
+
+  AlbumSharing get _repository =>
+      widget.sharing ??
+      CoreAlbumSharing(
+        _client,
+        OwnerAlbumContentsClient(
+          session: widget.session,
+          httpClient: widget.httpClient,
+          isCurrent: () => _current,
+          onAuthenticationFailure: widget.onAuthenticationFailure,
+        ),
+      );
+
+  bool get _adding => _sharing?.adding ?? false;
 
   @override
   void initState() {
@@ -109,28 +136,31 @@ class _AlbumShareViewState extends State<AlbumShareView> {
         isCurrent: () => _current,
         onAuthenticationFailure: widget.onAuthenticationFailure,
       ).listMembers(),
-      _client.shares(widget.album.id),
-      OwnerAlbumContentsClient(
-        session: widget.session,
-        httpClient: widget.httpClient,
-        isCurrent: () => _current,
-        onAuthenticationFailure: widget.onAuthenticationFailure,
-      ).album(widget.album.id),
+      _repository.shares(widget.album.id),
+      _repository.album(widget.album.id),
     ).wait;
-    return (members: members, shares: shares, notShown: album.notShownToOthers);
+    return (
+      members: members,
+      shares: shares,
+      notShown: album.notShown,
+      adding: album.offersAdding,
+    );
   }
 
   /// Runs [change] and reads the sharing again, so the screen only ever shows what the server
-  /// says.
+  /// says. [done] is worded after that reading.
   Future<void> _run(
     Future<void> Function() change, {
     required String failure,
-    String? done,
+    String Function()? done,
+    String? row,
   }) async {
     if (_busy || !widget.enabled) return;
     setState(() {
       _busy = true;
       _notice = null;
+      _changing = row;
+      _failedRow = null;
     });
     var message = failure;
     try {
@@ -141,7 +171,7 @@ class _AlbumShareViewState extends State<AlbumShareView> {
       final sharing = await _read();
       if (!_current) return;
       _sharing = sharing;
-      _notice = done;
+      _notice = done?.call();
       _failed = false;
     } on Object catch (error) {
       if (!_current) return;
@@ -153,8 +183,14 @@ class _AlbumShareViewState extends State<AlbumShareView> {
       if (message == _loadFailure) _sharing = null;
       _notice = problem == null ? '$message Try again.' : problem.title;
       _failed = true;
+      _failedRow = row;
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _changing = null;
+        });
+      }
     }
   }
 
@@ -169,21 +205,87 @@ class _AlbumShareViewState extends State<AlbumShareView> {
     _ => null,
   };
 
-  void _share(String subject, String name) => unawaited(
+  void _share(String subject, String name) {
+    final role = _picked[subject] ?? AlbumRole.view;
+    unawaited(
+      _run(
+        () async {
+          await _repository.share(
+            widget.album.id,
+            subject: subject,
+            role: role,
+          );
+          _picked.remove(subject);
+        },
+        failure: 'Could not share the album.',
+        done: () => role == AlbumRole.add
+            ? '$name can see this album and add to it now.'
+            : '$name can see this album now.',
+      ),
+    );
+  }
+
+  void _remove(AlbumShare share, String name) => unawaited(
     _run(
-      () => _client.shareToView(widget.album.id, subject: subject),
-      failure: 'Could not share the album.',
-      done: '$name can see this album now.',
+      () => _repository.end(share.id),
+      failure: 'Could not remove access.',
+      done: () => _removed(share.subject, name),
     ),
   );
 
-  void _remove(ObjectShare share, String name) => unawaited(
-    _run(
-      () => _client.end(share.id),
-      failure: 'Could not remove access.',
-      done: 'The album is no longer shared with $name.',
-    ),
-  );
+  /// What to say once the share with [subject] is gone.
+  String _removed(String subject, String name) => _stillCovered(subject)
+      ? '$name can still see this album through “$_everyone”.'
+      : 'The album is no longer shared with $name.';
+
+  /// Whether the household's share reaches [subject], a person who is not a guest.
+  bool _stillCovered(String subject) =>
+      !_isHousehold(subject) &&
+      (_sharing?.shares.any((share) => _isHousehold(share.subject)) ?? false) &&
+      (_sharing?.members.any(
+            (member) => member.id == subject && member.role != 'guest',
+          ) ??
+          false);
+
+  Future<AlbumRole?> _chooseRole(String name, AlbumRole current) =>
+      showStubeChoiceSheet<AlbumRole, AlbumRole>(
+        context: context,
+        title: 'Access for $name',
+        choices: AlbumRole.values,
+        labelOf: (role) => role.label,
+        row: (sheet, role) => ListTile(
+          title: Text(role.label),
+          subtitle: Text(switch (role) {
+            AlbumRole.view => 'Look at and save the photos.',
+            AlbumRole.add => 'Also add their own photos and take them out.',
+          }),
+          selected: role == current,
+          trailing: role == current ? const StubeIcon('check') : null,
+          onTap: () => Navigator.pop(sheet, role),
+        ),
+      );
+
+  Future<void> _changeRole(AlbumShare share, String name) async {
+    final current = share.role!;
+    final role = await _chooseRole(name, current);
+    if (!_current || role == null || role == current) return;
+    var ended = false;
+    await _run(
+      () async {
+        ended = !await _repository.setRole(widget.album.id, share, role);
+      },
+      failure: 'The access for $name could not be changed.',
+      done: () => ended
+          ? _removed(share.subject, name)
+          : '$name is set to “${role.label}”.',
+      row: share.id,
+    );
+  }
+
+  Future<void> _pickRole(String subject, String name) async {
+    final role = await _chooseRole(name, _picked[subject] ?? AlbumRole.view);
+    if (mounted && role != null) setState(() => _picked[subject] = role);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -209,24 +311,22 @@ class _AlbumShareViewState extends State<AlbumShareView> {
             Padding(
               padding: inset,
               child: Text(
-                'People you share with can look at the photos and videos. They '
-                'cannot add, change or remove any.',
+                _adding
+                    ? 'People you share with can look at the photos and videos. '
+                          'With “Can view and add” they can also add their own '
+                          'and take those out again.'
+                    : 'People you share with can look at the photos and videos. '
+                          'They cannot add, change or remove any.',
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
               ),
             ),
-            if (_notice case final notice?)
-              Padding(
-                padding: inset,
-                child: Semantics(
-                  liveRegion: true,
-                  child: _failed
-                      ? StubeMessageBlock.error(message: notice)
-                      : StubeMessageBlock.info(message: notice),
-                ),
-              ),
-            if (_busy) const StubeLoading(label: 'Updating who can see it'),
+            if (_notice case final notice?
+                when _failedRow == null || sharing == null)
+              _message(notice, error: _failed),
+            if (_busy && _changing == null)
+              const StubeLoading(label: 'Updating who can see it'),
             if (sharing != null)
               ..._people(sharing)
             else if (!_busy)
@@ -245,13 +345,27 @@ class _AlbumShareViewState extends State<AlbumShareView> {
   /// The side margin of the rows, for everything between them.
   EdgeInsets get _inset => AlbumPage.inset(context);
 
+  Widget _message(String text, {required bool error}) => Padding(
+    padding: _inset,
+    child: Semantics(
+      liveRegion: true,
+      child: error
+          ? StubeMessageBlock.error(message: text)
+          : StubeMessageBlock.info(message: text),
+    ),
+  );
+
   List<Widget> _people(_Sharing sharing) {
+    final roles = sharing.adding;
     final household = widget.session.tokens.household;
-    final names = {
-      for (final member in sharing.members) member.id: member.displayName,
-    };
+    final members = {for (final member in sharing.members) member.id: member};
     final shared = {for (final share in sharing.shares) share.subject};
-    final withEveryone = shared.any(_isHousehold);
+    final everyone = sharing.shares
+        .where((share) => _isHousehold(share.subject))
+        .firstOrNull;
+    final shares = roles
+        ? [...sharing.shares.where((share) => share != everyone), ?everyone]
+        : sharing.shares;
     final others = [
       for (final member in sharing.members)
         if (member.role != 'guest' &&
@@ -259,19 +373,26 @@ class _AlbumShareViewState extends State<AlbumShareView> {
             !shared.contains(member.id))
           member,
     ];
+    // Someone can still be given more than everyone has.
+    final offerPeople =
+        everyone == null || (roles && everyone.role == AlbumRole.view);
+    final offerEveryone = everyone == null && household != null;
     return [
       StubeSettingsGroup(
         title: 'Who can see it',
         children: [
-          if (sharing.shares.isEmpty) const ListTile(title: Text('Only you')),
-          for (final share in sharing.shares)
-            _row(
+          if (shares.isEmpty) const ListTile(title: Text('Only you')),
+          for (final share in shares)
+            _sharedRow(
+              share,
               name: _isHousehold(share.subject)
                   ? _everyone
-                  : names[share.subject] ?? 'Someone else',
-              everyone: _isHousehold(share.subject),
-              action: 'Remove',
-              onPressed: (name) => _remove(share, name),
+                  : members[share.subject]?.displayName ?? 'Someone else',
+              householdAdds:
+                  roles &&
+                  everyone?.role == AlbumRole.add &&
+                  share.role == AlbumRole.view &&
+                  !const {null, 'guest'}.contains(members[share.subject]?.role),
             ),
         ],
       ),
@@ -280,27 +401,115 @@ class _AlbumShareViewState extends State<AlbumShareView> {
           padding: _inset,
           child: StubeMessageBlock.info(message: _notShown(sharing.notShown)),
         ),
-      if (!withEveryone && (household != null || others.isNotEmpty))
+      if (offerEveryone || (offerPeople && others.isNotEmpty))
         StubeSettingsGroup(
           title: 'Share with',
           children: [
-            for (final member in others)
-              _row(
-                name: member.displayName,
-                action: 'Share',
-                onPressed: (name) => _share(member.id, name),
-              ),
-            if (household != null)
-              _row(
-                name: _everyone,
-                everyone: true,
-                action: 'Share',
-                onPressed: (name) => _share(household, name),
-              ),
+            if (offerPeople)
+              for (final member in others)
+                _candidateRow(member.id, member.displayName),
+            if (offerEveryone) _candidateRow(household, _everyone),
           ],
         ),
     ];
   }
+
+  Widget _sharedRow(
+    AlbumShare share, {
+    required String name,
+    required bool householdAdds,
+  }) {
+    final changing = _changing == share.id;
+    return Column(
+      key: ValueKey(share.id),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _row(
+          name: name,
+          everyone: _isHousehold(share.subject),
+          action: 'Remove',
+          onPressed: (name) => _remove(share, name),
+        ),
+        if (_adding)
+          if (share.role case final role?)
+            _roleButton(
+              name,
+              role,
+              // Stays enabled during its own change to keep keyboard focus.
+              changing
+                  ? () {}
+                  : _busy || !widget.enabled
+                  ? null
+                  : () => unawaited(_changeRole(share, name)),
+            ),
+        if (householdAdds)
+          Padding(
+            padding: _inset,
+            child: const StubeMessageBlock.info(
+              message: 'Can view and add through “$_everyone”',
+            ),
+          ),
+        if (changing)
+          Semantics(
+            liveRegion: true,
+            child: StubeProgressRow(
+              label: 'Changing access for $name',
+              done: 0,
+              total: null,
+            ),
+          ),
+        if (_failedRow == share.id)
+          if (_notice case final notice?) _message(notice, error: true),
+      ],
+    );
+  }
+
+  Widget _candidateRow(String subject, String name) => Column(
+    key: ValueKey(subject),
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      _row(
+        name: name,
+        everyone: _isHousehold(subject),
+        action: 'Share',
+        onPressed: (name) => _share(subject, name),
+      ),
+      if (_adding)
+        _roleButton(
+          name,
+          _picked[subject] ?? AlbumRole.view,
+          _busy || !widget.enabled
+              ? null
+              : () => unawaited(_pickRole(subject, name)),
+        ),
+    ],
+  );
+
+  Widget _roleButton(String name, AlbumRole role, VoidCallback? onPressed) =>
+      Padding(
+        padding: _inset.copyWith(
+          bottom: Theme.of(context).extension<StubeTokens>()!.space2,
+        ),
+        child: Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: OutlinedButton(
+            style: touchTarget(),
+            onPressed: onPressed,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: Text(
+                    role.label,
+                    semanticsLabel: 'Access for $name: ${role.label}',
+                  ),
+                ),
+                const StubeIcon('chevron-down'),
+              ],
+            ),
+          ),
+        ),
+      );
 
   Widget _row({
     required String name,
