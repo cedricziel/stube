@@ -117,22 +117,29 @@ final class _Entry {
     this.albumId,
     this.gone = false,
     Set<String>? added,
-  }) : added = added ?? {};
+    Set<String>? assets,
+  }) : added = added ?? {},
+       assets = assets ?? {};
 
   factory _Entry.parse(Object? json) {
-    if (json case {
-      'key': final String key,
-      'title': final String title,
-      'album': final String? albumId,
-      'gone': final bool gone,
-      'added': final List<Object?> added,
-    }) {
+    if (json
+        case {
+          'key': final String key,
+          'title': final String title,
+          'album': final String? albumId,
+          'gone': final bool gone,
+          'added': final List<Object?> added,
+          'assets': final List<Object?> assets,
+        }
+        when added.every((e) => e is String) &&
+            assets.every((e) => e is String)) {
       return _Entry(
         key: key,
         title: title,
         albumId: albumId,
         gone: gone,
-        added: added.whereType<String>().toSet(),
+        added: added.cast<String>().toSet(),
+        assets: assets.cast<String>().toSet(),
       );
     }
     throw const PhoneAlbumsUnreadable();
@@ -143,9 +150,12 @@ final class _Entry {
   String? albumId;
   bool gone;
 
-  /// The phone's ids of what was put into the album, so that what the person takes out stays
-  /// out.
+  /// The phone's ids of what was put into the album, or is in it as a copy of the same bytes.
   final Set<String> added;
+
+  /// Stube's ids of what was put into the album, so that what the person takes out stays out,
+  /// also when another copy of it appears on the phone.
+  final Set<String> assets;
 
   Map<String, Object?> toJson() => {
     'key': key,
@@ -153,6 +163,7 @@ final class _Entry {
     'album': albumId,
     'gone': gone,
     'added': added.toList()..sort(),
+    'assets': assets.toList()..sort(),
   };
 }
 
@@ -161,6 +172,10 @@ const _batch = 500;
 
 /// Makes the phone's albums appear in Stube, one way and additions only. It writes into no
 /// album it did not create, renames nothing and deletes nothing.
+///
+/// An add whose answer is lost is tried again: it cannot be told from one that never arrived,
+/// and a photo missing from the album is worse than one the person took out coming back in that
+/// rare case.
 final class PhoneAlbumSync {
   /// Over [record] and [remote], for the phone called [deviceName].
   const PhoneAlbumSync({
@@ -206,13 +221,29 @@ final class PhoneAlbumSync {
         ]);
         final assets = {for (final id in part) id: ?found[uploaded[id]]};
         if (assets.isEmpty) continue;
+        // A copy of what was added before is handled, not sent: the person may have taken it
+        // out.
+        final copies = [
+          for (final MapEntry(:key, :value) in assets.entries)
+            if (entry?.assets.contains(value) ?? false) key,
+        ];
+        if (copies.isNotEmpty) {
+          entry!.added.addAll(copies);
+          assets.removeWhere((id, _) => copies.contains(id));
+          await record._write(entries);
+          if (assets.isEmpty) continue;
+        }
         if (entry == null) {
           if (!await wanted()) return;
           taken ??= await remote.ownedTitles();
-          final name = album.name.isEmpty ? 'Other' : album.name;
           entry = _Entry(
             key: _newKey(),
-            title: taken.contains(name) ? '$name ($deviceName)' : name,
+            title: _title(
+              album.name.isEmpty ? 'Other' : album.name,
+              onStube: taken,
+              // Also those whose creation has not succeeded yet.
+              ours: {for (final other in entries.values) other.title},
+            ),
           );
           entries[album.id] = entry;
           // Kept before the request: if its answer is lost, the same key finds the album.
@@ -234,13 +265,31 @@ final class PhoneAlbumSync {
           await record._write(entries);
           break;
         }
-        entry.added.addAll([
-          for (final MapEntry(:key, :value) in assets.entries)
-            if (inAlbum.contains(value)) key,
-        ]);
+        for (final MapEntry(:key, :value) in assets.entries) {
+          if (!inAlbum.contains(value)) continue;
+          entry.added.add(key);
+          entry.assets.add(value);
+        }
         await record._write(entries);
       }
     }
+  }
+
+  // A name somebody else's album has gets the device; a second album of this phone with one
+  // name gets a number.
+  String _title(
+    String name, {
+    required Set<String> onStube,
+    required Set<String> ours,
+  }) {
+    final base = onStube.contains(name) && !ours.contains(name)
+        ? '$name ($deviceName)'
+        : name;
+    var title = base;
+    for (var n = 2; onStube.contains(title) || ours.contains(title); n++) {
+      title = '$base ($n)';
+    }
+    return title;
   }
 
   static String _newKey() {
