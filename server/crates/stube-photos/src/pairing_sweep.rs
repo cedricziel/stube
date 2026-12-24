@@ -1,8 +1,13 @@
-//! `photos.pair-sweep`: hands clips that still have an unpaired photo to `photos.pair` (design
-//! D3, "Lifecycle").
+//! `photos.pair-sweep`: hands clips that still have an unpaired photo to `photos.pair` while
+//! `live_photos_pairing` is on, and lets every pair go while it is off (design D3,
+//! "Lifecycle").
 //!
-//! It runs every hour per household and writes nothing itself. It pairs the library that was
-//! there before `live_photos_pairing` was turned on, and a group that was once too big to plan.
+//! It runs every hour per household. With the setting on it only enqueues: it pairs the
+//! library that was there before the setting was turned on, and a group that was once too big
+//! to plan. With the setting off it clears `motion_of` of every paired clip through
+//! [`crate::pairing_apply::apply`], so off means off: each clip is an ordinary video again.
+//! Nothing but `motion_of` changes, so no file, flag or album row is lost, and turning the
+//! setting on again pairs them again.
 
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -17,7 +22,10 @@ use uuid::Uuid;
 
 use crate::PhotosConfig;
 use crate::extract::{permanent, retry};
+use crate::pairing_apply::apply;
 use crate::pairing_job::{classify, enqueue_pair};
+use crate::pairing_plan::{Guards, Plan};
+use crate::sidecar::lock_pairing;
 
 const SWEEP_KIND: &str = "photos.pair-sweep";
 
@@ -73,10 +81,12 @@ impl JobHandler for SweepJob {
             let Ok(config) = ctx.config::<PhotosConfig>() else {
                 return retry("config-unavailable");
             };
-            if !config.live_photos_pairing {
-                return JobOutcome::Done;
-            }
-            match sweep(ctx, &job, payload.after, page).await {
+            let swept = if config.live_photos_pairing {
+                sweep(ctx, &job, payload.after, page).await
+            } else {
+                release(ctx, &job, payload.after, page).await
+            };
+            match swept {
                 Ok(()) => JobOutcome::Done,
                 Err(outcome) => outcome,
             }
@@ -99,20 +109,81 @@ async fn sweep(
         .await
         .map_err(|_| retry("pair-enqueue"))?;
     if clips.len() == page {
-        let next = EnqueueRequest::typed(&SweepPayload {
-            after: clips.last().copied(),
-        })
-        .map_err(|_| permanent("payload"))?;
-        ctx.jobs()
-            .map_err(|_| retry("jobs-unavailable"))?
-            .enqueue(&mut tx, next)
-            .await
-            .map_err(|_| retry("sweep-enqueue"))?;
+        enqueue_next(ctx, &mut tx, clips.last().copied()).await?;
     }
     job.complete_in(&mut tx)
         .await
         .map_err(|_| retry("lease-lost"))?;
     tx.commit().await.map_err(|_| retry("database"))
+}
+
+/// Lets the paired clips after `after` go: up to `page` of them, by id, in one transaction,
+/// then the next page in another job. Clearing is always safe, so no plan is made.
+async fn release(
+    ctx: &ModuleCtx,
+    job: &JobCtx,
+    after: Option<Uuid>,
+    page: usize,
+) -> Result<(), JobOutcome> {
+    let scope = job.scope().ok_or_else(|| permanent("wrong-scope"))?;
+    let mut tx = ctx.begin(&scope).await.map_err(|_| retry("database"))?;
+    lock_pairing(&mut tx)
+        .await
+        .map_err(|error| classify(&error))?;
+    let clips = paired_clips(&mut tx, after, page)
+        .await
+        .map_err(|error| classify(&error))?;
+    let plan = Plan {
+        clear: clips.clone(),
+        ..Plan::default()
+    };
+    let outcome = apply(&mut tx, &plan, &Guards::new())
+        .await
+        .map_err(|error| classify(&error))?;
+    crate::search::after_pairing(ctx, &mut tx, &outcome)
+        .await
+        .map_err(|_| retry(crate::search::INDEX_FAILED))?;
+    if clips.len() == page {
+        enqueue_next(ctx, &mut tx, clips.last().copied()).await?;
+    }
+    job.complete_in(&mut tx)
+        .await
+        .map_err(|_| retry("lease-lost"))?;
+    tx.commit().await.map_err(|_| retry("database"))
+}
+
+/// Up to `page` clips after `after`, by id, that are paired with a still.
+async fn paired_clips(
+    tx: &mut HouseholdTx,
+    after: Option<Uuid>,
+    page: usize,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT id FROM m_photos.assets \
+         WHERE household_id = $1 AND ($2::uuid IS NULL OR id > $2) AND motion_of IS NOT NULL \
+         ORDER BY id LIMIT $3",
+    )
+    .bind(tx.household())
+    .bind(after)
+    .bind(i64::try_from(page).unwrap_or(i64::MAX))
+    .fetch_all(tx.conn())
+    .await
+}
+
+/// Continues the sweep after `last` in another job.
+async fn enqueue_next(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    last: Option<Uuid>,
+) -> Result<(), JobOutcome> {
+    let next =
+        EnqueueRequest::typed(&SweepPayload { after: last }).map_err(|_| permanent("payload"))?;
+    ctx.jobs()
+        .map_err(|_| retry("jobs-unavailable"))?
+        .enqueue(tx, next)
+        .await
+        .map_err(|_| retry("sweep-enqueue"))?;
+    Ok(())
 }
 
 /// Up to `page` unpaired clips after `after`, by id, that share a space and folder and either
@@ -164,7 +235,7 @@ mod tests {
     use super::*;
     use crate::extract::tests::{JobControl, JobsRecorder};
     use crate::pairing_job::tests::context;
-    use crate::pairing_plan::tests::{Spec, clip, insert, pair, photo};
+    use crate::pairing_plan::tests::{Spec, clip, insert, motion_of, pair, photo};
     use crate::test_support::{begin, household, migrated};
 
     async fn run(
@@ -338,6 +409,173 @@ mod tests {
         assert_eq!(
             run(db, home, on(), 2, first[1].1.to_string()).await,
             [("photos.pair".to_owned(), json!({ "seeds": clips[2..] }))]
+        );
+    }
+
+    async fn paired_library(
+        db: &stube_db::Db,
+        home: HouseholdId,
+        names: &[(&'static str, &'static str)],
+    ) -> Vec<(Uuid, Uuid)> {
+        let space = Uuid::now_v7();
+        let mut tx = begin(db, home).await;
+        let mut pairs = Vec::new();
+        for &(still, video) in names {
+            let still = insert(&mut tx, &photo(still, space)).await;
+            let video = insert(&mut tx, &clip(video, space)).await;
+            pair(&mut tx, still, video).await;
+            pairs.push((still, video));
+        }
+        tx.commit().await.unwrap();
+        pairs
+    }
+
+    #[tokio::test]
+    async fn with_the_setting_off_the_sweep_lets_every_pair_go() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let other = household(db, "B").await;
+        let pairs = paired_library(db, home, &[("1.HEIC", "1.MOV"), ("2.HEIC", "2.MOV")]).await;
+        let foreign = paired_library(db, other, &[("1.HEIC", "1.MOV")]).await;
+
+        assert_eq!(run(db, home, json!({}), PAGE, "{}".to_owned()).await, []);
+
+        let mut tx = begin(db, home).await;
+        for (still, video) in pairs {
+            assert_eq!(motion_of(&mut tx, video).await, None);
+            assert!(still != video);
+        }
+        drop(tx);
+        let mut tx = begin(db, other).await;
+        assert_eq!(motion_of(&mut tx, foreign[0].1).await, Some(foreign[0].0));
+    }
+
+    #[tokio::test]
+    async fn with_the_setting_on_the_sweep_keeps_the_pairs() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let pairs = paired_library(db, home, &[("1.HEIC", "1.MOV")]).await;
+
+        assert_eq!(run(db, home, on(), PAGE, "{}".to_owned()).await, []);
+
+        let mut tx = begin(db, home).await;
+        assert_eq!(motion_of(&mut tx, pairs[0].1).await, Some(pairs[0].0));
+    }
+
+    #[tokio::test]
+    async fn releasing_continues_after_a_full_page() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let pairs = paired_library(
+            db,
+            home,
+            &[
+                ("1.HEIC", "1.MOV"),
+                ("2.HEIC", "2.MOV"),
+                ("3.HEIC", "3.MOV"),
+            ],
+        )
+        .await;
+        let mut clips: Vec<Uuid> = pairs.iter().map(|&(_, video)| video).collect();
+        clips.sort();
+
+        let first = run(db, home, json!({}), 2, "{}".to_owned()).await;
+        assert_eq!(
+            first,
+            [(SWEEP_KIND.to_owned(), json!({ "after": clips[1] }))]
+        );
+        assert_eq!(
+            run(db, home, json!({}), 2, first[0].1.to_string()).await,
+            []
+        );
+
+        let mut tx = begin(db, home).await;
+        for clip in clips {
+            assert_eq!(motion_of(&mut tx, clip).await, None);
+        }
+    }
+
+    /// Everything a person set on the two files, as it stands.
+    async fn kept(db: &stube_db::Db, home: HouseholdId) -> (Vec<String>, Vec<String>) {
+        let mut tx = begin(db, home).await;
+        let flags = sqlx::query_scalar(
+            "SELECT asset_id || ':' || account_id || ':' || favourite || archived || hidden \
+             FROM m_photos.asset_account_state ORDER BY 1",
+        )
+        .fetch_all(tx.conn())
+        .await
+        .unwrap();
+        let albums = sqlx::query_scalar(
+            "SELECT album_id || ':' || asset_id FROM m_photos.album_items ORDER BY 1",
+        )
+        .fetch_all(tx.conn())
+        .await
+        .unwrap();
+        (flags, albums)
+    }
+
+    #[tokio::test]
+    async fn a_pair_that_goes_keeps_the_flags_and_albums_of_both_files() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let pairs = paired_library(db, home, &[("1.HEIC", "1.MOV")]).await;
+        let (still, video) = pairs[0];
+        let (owner, album) = (Uuid::now_v7(), Uuid::now_v7());
+        let mut tx = begin(db, home).await;
+        sqlx::query(
+            "INSERT INTO m_photos.albums (household_id, id, owner_account, title) \
+             VALUES (core.current_household(), $1, $2, 'Trip')",
+        )
+        .bind(album)
+        .bind(owner)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        for (asset, favourite, archived, hidden) in
+            [(still, true, false, false), (video, false, true, true)]
+        {
+            sqlx::query(
+                "INSERT INTO m_photos.asset_account_state \
+                 (household_id, asset_id, account_id, favourite, archived, hidden) \
+                 VALUES (core.current_household(), $1, $2, $3, $4, $5)",
+            )
+            .bind(asset)
+            .bind(owner)
+            .bind(favourite)
+            .bind(archived)
+            .bind(hidden)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO m_photos.album_items (household_id, album_id, asset_id, added_by) \
+                 VALUES (core.current_household(), $1, $2, $3)",
+            )
+            .bind(album)
+            .bind(asset)
+            .bind(owner)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        }
+        tx.commit().await.unwrap();
+        let before = kept(db, home).await;
+        assert_eq!((before.0.len(), before.1.len()), (2, 2));
+
+        assert_eq!(run(db, home, json!({}), PAGE, "{}".to_owned()).await, []);
+
+        let mut tx = begin(db, home).await;
+        assert_eq!(motion_of(&mut tx, video).await, None);
+        drop(tx);
+        assert_eq!(kept(db, home).await, before);
+        // Turned on again, the same clip is a candidate for its still again.
+        assert_eq!(
+            run(db, home, on(), PAGE, "{}".to_owned()).await,
+            [("photos.pair".to_owned(), json!({ "seeds": [video] }))]
         );
     }
 }
