@@ -6,7 +6,8 @@ use stube_sdk::authz::ObjectRef;
 use stube_sdk::events::NewEvent;
 use stube_sdk::scope::TxScope;
 use stube_sdk::{
-    ChangeKind, HouseholdTx, IdempotencyCompletion, ModuleCtx, Principal, Problem, StoredResponse,
+    ChangeKind, GlobalId, HouseholdTx, IdempotencyCompletion, ModuleCtx, Principal, Problem,
+    StoredResponse,
 };
 use uuid::Uuid;
 
@@ -40,25 +41,18 @@ pub(crate) async fn delete_album(
     Ok(())
 }
 
-/// Deletes the caller's own album `id`, behind the gate an edit has: everyone else, and an
-/// unknown id, gets the same `404`; a link principal gets `403`. The row is locked first, so a
-/// racing edit or add finishes before it or finds no album.
-async fn delete(
+/// Deletes the row of album `id`, its items with it, and publishes that it is gone. The
+/// caller removes its tuples and records the change of the returned id.
+pub(crate) async fn delete_row(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
-    principal: &Principal,
     id: Uuid,
-) -> Result<(), Problem> {
-    own_album(ctx, tx, principal, id, true).await?;
-    // The items go with the row.
+) -> Result<GlobalId, Problem> {
     let revision: i64 = sqlx::query_scalar("DELETE FROM albums WHERE id = $1 RETURNING revision")
         .bind(id)
         .fetch_one(tx.conn())
         .await
         .map_err(|error| Problem::internal(&error))?;
-    ctx.authz()?
-        .remove_object(tx, principal, &ObjectRef::new("photos/album", id))
-        .await?;
     let global = global_id(id)?;
     let revision = revision + 1;
     let data = serde_json::json!({ "revision": revision });
@@ -71,6 +65,23 @@ async fn delete(
         )
         .await
         .map_err(|error| Problem::internal(&error))?;
+    Ok(global)
+}
+
+/// Deletes the caller's own album `id`, behind the gate an edit has: everyone else, and an
+/// unknown id, gets the same `404`; a link principal gets `403`. The row is locked first, so a
+/// racing edit or add finishes before it or finds no album.
+async fn delete(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    id: Uuid,
+) -> Result<(), Problem> {
+    own_album(ctx, tx, principal, id, true).await?;
+    ctx.authz()?
+        .remove_object(tx, principal, &ObjectRef::new("photos/album", id))
+        .await?;
+    let global = delete_row(ctx, tx, id).await?;
     // Last: the collection's counter stays locked until commit.
     ctx.changes()
         .map_err(|error| Problem::internal(&error))?

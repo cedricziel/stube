@@ -81,9 +81,12 @@ Today, leaving deletes nothing and purges every tuple that names the account, so
 
 ## Schema, events and portability
 
-- `m_photos`: forward-only migrations add what decision 2 needs: who a left-behind album belonged to, and the account of a file's home. The account is recorded once per home space (`home_spaces`), not on each asset: assets already record their space, so no existing row is rewritten. A replay of the Files snapshot fills it for files already there; until then a file's home is unknown, and leaving keeps nothing it cannot place. `album_grants` mirrors the grants, which are authorization tuples. Rollback: the column is ignored by the previous version.
+- `m_photos`: forward-only migrations add what decision 2 needs: which albums are left behind with what they showed, and the account of a file's home. A left-behind album keeps its owner account, which says who left. The account is recorded once per home space (`home_spaces`), not on each asset: assets already record their space, so no existing row is rewritten. A replay of the Files snapshot fills it for files already there; until then a file's home is unknown, and leaving keeps nothing it cannot place. `album_grants` mirrors the grants, which are authorization tuples. Rollback: the new tables are ignored by the previous version.
 - Files events gain the account a home space belongs to (additive).
-- Events consumed: `dev.stube.core.share.created|updated|deleted`, `dev.stube.core.membership.updated|removed`, `dev.stube.files.file.*`.
+- Events consumed: `dev.stube.core.share.created|updated|deleted`, `dev.stube.core.membership.created|updated|removed`, `dev.stube.core.account.deleted`, `dev.stube.files.file.*`.
+- An album is left behind while its owner does not hold `delete` on it, which the membership handler and the curation check both judge under the album's row lock. Whichever sees it first records what the album shows (`left_albums`, `left_album_photos`); from then on it shows that set as far as it is in the leaver's home, so a home learned late by the Files replay brings its photos back.
+- The household owners' list tells "everyone in the household" from named people with `Authz::has_subject` (module contract 1.13, additive): `list_subjects` expands a household audience into accounts. The list and delete are REST only; no MCP tool.
+- `account.deleted` reaches every household the account was ever in because core never lifts a join block: only deleting the household removes one. A change that lifts blocks has to keep that record. Photos follows it even while it is switched off for the household: core events reach a switched-off module, only once.
 - Portability: unchanged. Sharing writes no file.
 - SDK: additive (members-only relation). The relation shape maps to the WIT interface as a boolean per relation.
 

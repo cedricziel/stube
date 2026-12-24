@@ -613,6 +613,22 @@ class OwnerAlbumContentsClient {
     transfer: transfer,
   );
 
+  /// Opens the authenticated stream of a photo's paired motion clip, whole and byte for byte as
+  /// the server stores it. Staleness, cancellation and the send guards behave as for
+  /// [getAssetOriginal]; a photo without a clip the account may see is a not-found problem.
+  Future<Stream<List<int>>> getAssetMotion({
+    required String assetId,
+    bool Function()? canSendRequest,
+    bool Function()? isFresh,
+    ThumbnailTransfer? transfer,
+  }) => _openAssetStream(
+    assetId: assetId,
+    open: (api, id) => api.getAssetMotion(id: id),
+    canSendRequest: canSendRequest,
+    isFresh: isFresh,
+    transfer: transfer,
+  );
+
   Future<Stream<List<int>>> _openAssetStream({
     required String assetId,
     required Future<Stream<List<int>>> Function(PhotosApi api, String id) open,

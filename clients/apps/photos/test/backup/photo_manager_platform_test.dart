@@ -184,6 +184,24 @@ void main() {
       });
     });
 
+    test('the iPhone\'s smart albums are automatic groups', () {
+      bool automatic(PMDarwinAssetCollectionType? type) =>
+          PhotoManagerPlatform.isAutomaticGroup(
+            AssetPathEntity(
+              id: 'a',
+              name: 'A',
+              albumTypeEx: type == null
+                  ? null
+                  : AlbumType(darwin: DarwinAlbumType(type: type)),
+            ),
+          );
+
+      expect(automatic(PMDarwinAssetCollectionType.smartAlbum), isTrue);
+      expect(automatic(PMDarwinAssetCollectionType.album), isFalse);
+      // An Android folder has no such type.
+      expect(automatic(null), isFalse);
+    });
+
     test('cloud_shared_albums_are_not_offered', () async {
       await source().albums();
 

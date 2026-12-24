@@ -21,6 +21,7 @@ class AlbumPhotoSave extends StatefulWidget {
     required this.isCurrent,
     required this.onSignInRequired,
     this.enabled = true,
+    this.hasMotion = false,
     super.key,
   });
 
@@ -49,6 +50,9 @@ class AlbumPhotoSave extends StatefulWidget {
   /// Whether a save may start now.
   final bool enabled;
 
+  /// Whether the photo has a motion clip, which the save takes along.
+  final bool hasMotion;
+
   @override
   State<AlbumPhotoSave> createState() => _AlbumPhotoSaveState();
 }
@@ -70,6 +74,7 @@ class _AlbumPhotoSaveState extends State<AlbumPhotoSave> {
   void _ask() => _copy.ask(
     action: PhotosCopyAction.save,
     savedBefore: widget.service.hasSaved(widget.session, widget.assetId),
+    hasMotion: widget.hasMotion,
   );
 
   void _confirm() => unawaited(

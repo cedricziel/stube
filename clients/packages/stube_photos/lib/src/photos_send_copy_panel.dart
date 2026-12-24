@@ -86,6 +86,20 @@ const photosRemoveMetadataQuestion =
 /// The words for a copy that landed on the device.
 const photosSavedMessage = 'Saved to your Photos library, unchanged.';
 
+/// The words for a photo that landed with its motion as one Live Photo.
+const photosSavedLivePhotoMessage =
+    'Saved to your Photos library as a Live Photo, unchanged.';
+
+/// The words for a photo that landed with its motion as a video beside it, on a device that
+/// keeps no Live Photos.
+const photosSavedWithVideoMessage =
+    'Saved to your Photos library, unchanged: the photo and, beside it, its '
+    'motion as a video.';
+
+/// The words for a photo that landed without its motion clip.
+const photosSavedWithoutMotionMessage =
+    'The photo was saved to your Photos library, but without its motion.';
+
 /// One viewer's "Send copy": the person's agreement, the fetch and its cancellation.
 ///
 /// It owns no route and no dialog, so a viewer that retires takes it along; [dispose] and
@@ -119,6 +133,7 @@ class PhotosSendCopyController extends ChangeNotifier {
   var _phase = PhotosSendCopyPhase.idle;
   var _action = PhotosCopyAction.send;
   var _savedBefore = false;
+  var _hasMotion = false;
   String? _failure;
   String? _notice;
   ThumbnailTransfer? _transfer;
@@ -146,6 +161,9 @@ class PhotosSendCopyController extends ChangeNotifier {
   /// Whether this photo was already saved by this run of the app, so saving it again adds a
   /// second copy.
   bool get savedBefore => _savedBefore;
+
+  /// Whether the photo has a motion clip that a save takes along.
+  bool get hasMotion => _hasMotion;
 
   /// Whether the person chose to send a copy without its metadata. It is off for every send
   /// and never remembered, and it does not apply to saving.
@@ -178,16 +196,19 @@ class PhotosSendCopyController extends ChangeNotifier {
   }
 
   /// Shows what a copy contains and asks the person to agree. [savedBefore] says that a save
-  /// of this photo already happened, which the question then states.
+  /// of this photo already happened, which the question then states. [hasMotion] says that the
+  /// photo has a motion clip: a save takes it along, a send does not.
   void ask({
     PhotosCopyAction action = PhotosCopyAction.send,
     bool savedBefore = false,
+    bool hasMotion = false,
   }) {
     if (busy) return;
     _failure = null;
     _notice = null;
     _action = action;
     _savedBefore = savedBefore;
+    _hasMotion = hasMotion;
     _preview = false;
     _removeMetadata = false;
     _phase = PhotosSendCopyPhase.confirming;
@@ -245,6 +266,7 @@ class PhotosSendCopyController extends ChangeNotifier {
     }
     final removeMetadata =
         !_preview && _removeMetadata && _action == PhotosCopyAction.send;
+    final withMotion = _hasMotion;
     final transfer = ThumbnailTransfer();
     _transfer = transfer;
     _phase = PhotosSendCopyPhase.preparing;
@@ -264,6 +286,7 @@ class PhotosSendCopyController extends ChangeNotifier {
               assetId: assetId,
               transfer: transfer,
               isCurrent: () => isCurrent() && !transfer.isCancelled,
+              withMotion: withMotion,
               onCommitting: () {
                 _committing = true;
                 if (identical(_transfer, transfer) && !_disposed) {
@@ -299,9 +322,14 @@ class PhotosSendCopyController extends ChangeNotifier {
       action: _action,
       preview: _preview,
     );
-    _notice = result.status == PhotosSendCopyStatus.saved
-        ? photosSavedMessage
-        : null;
+    _notice = switch (result.status) {
+      PhotosSendCopyStatus.saved when withMotion => photosSavedLivePhotoMessage,
+      PhotosSendCopyStatus.saved => photosSavedMessage,
+      PhotosSendCopyStatus.savedWithVideo => photosSavedWithVideoMessage,
+      PhotosSendCopyStatus.savedWithoutMotion =>
+        photosSavedWithoutMotionMessage,
+      _ => null,
+    };
     notifyListeners();
     if (result.status == PhotosSendCopyStatus.signInRequired) {
       onSignInRequired();
@@ -367,9 +395,15 @@ class PhotosSendCopyPanel extends StatelessWidget {
     },
   );
 
+  /// What a save does with the motion, for the device it runs on.
+  String get _motionText => controller.service.saver?.pairsLivePhotos ?? false
+      ? 'Its motion is saved with it, as a Live Photo.'
+      : 'Its motion is saved beside it as a video.';
+
   String get _questionText => controller.action == PhotosCopyAction.save
       ? 'This adds the original file, unchanged, to your Photos library on '
             'this device. It can include where and when the photo was taken. '
+            '${controller.hasMotion ? '$_motionText ' : ''}'
             '${controller.savedBefore ? 'You saved this photo already, so this adds another copy. ' : ''}'
             'Nothing is sent to anyone.'
       : controller.preview

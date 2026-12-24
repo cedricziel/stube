@@ -398,6 +398,23 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 - **WHEN** a signed-in account opens Albums
 - **THEN** the app requests `GET /albums?filter=owned` for that account and displays only the owner albums returned by the server, paging with the returned cursor without loading album contents
 
+#### Scenario: Albums load without being asked
+
+- **WHEN** a person opens the Albums tab in Photos for the first time after the app starts
+- **THEN** the app loads the list with a loading state and needs no further tap
+- **AND** it requests no album list before the tab was opened, nor for an account that is no longer current
+
+#### Scenario: Coming back refreshes the albums quietly
+
+- **WHEN** a person returns to the Albums tab, or to the app while the tab is open, with My albums or Shared with me chosen
+- **THEN** the app reads the pages already loaded again and shows albums created meanwhile, such as by a backup, while the previous list stays visible and usable
+- **AND** an open album or album editor stays open, and the list behind it is refreshed on the way back
+
+#### Scenario: Loading by itself never signs the person out
+
+- **WHEN** the server has ended the session and the Photos app loads or refreshes the album list by itself
+- **THEN** the app offers Sign in again in place and keeps the account, its saved photos and its unfinished imports
+
 #### Scenario: Empty owner album list
 
 - **WHEN** the owner-list endpoint returns no albums
@@ -915,6 +932,21 @@ The app SHALL let the person save the original of a photo open in the Library vi
 
 - **WHEN** the person chooses "Save to device" and agrees
 - **THEN** the original file, metadata included, is added to the device's photo library, nothing is sent to anyone, no link is created, and the app says it was saved
+
+#### Scenario: Save a photo with its motion
+
+- **WHEN** the photo has a motion clip (a Live Photo) and the person agrees to save it
+- **THEN** the question says the motion is taken along, and the clip is fetched before anything is stored: on an iPhone the photo and the clip are added as one Live Photo, on another device as the photo and, beside it, the clip as a video
+
+#### Scenario: Clip not available
+
+- **WHEN** the server does not hand out the clip (not found or not allowed, such as for a viewer of a shared album without access to the clip, or when the pair just went)
+- **THEN** the photo is saved alone and the app says it was saved without its motion; a clip that fails for any passing reason (network, server error, cancel) saves nothing and the app says to try again
+
+#### Scenario: Device keeps no Live Photo
+
+- **WHEN** the device has no Live Photos, or says it cannot keep this photo and its clip as one (the pair is unsupported)
+- **THEN** the photo is added and the clip is added as a video next to it, the app says that the motion is a video, and a clip the device then cannot store is reported as a photo saved without its motion, never as a full save; any other refusal of the pair (permission, no space) saves nothing, as under "Device refuses", and is not retried as two files
 
 #### Scenario: Saving again
 

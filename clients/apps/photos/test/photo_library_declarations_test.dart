@@ -163,9 +163,29 @@ void main() {
     // read; the optional-returning image request that gal force-unwrapped is not used.
     expect(swift, contains('.addOnly'));
     expect(swift, isNot(contains('.readWrite')));
-    expect(swift, contains('PHAssetCreationRequest.forAsset()'));
-    expect(swift, contains('addResource(with: .photo, fileURL: url'));
+    expect(swift, isNot(contains('PHAsset.fetch')));
+    expect(swift, isNot(contains('PHFetchOptions')));
+    expect(swift, isNot(contains('requestImage')));
     expect(swift, isNot(contains('creationRequestForAssetFromImage')));
+    // One change request carries the photo and, for a Live Photo, its paired video, so the
+    // library stores both together or neither: both resources are added inside the one
+    // `performChanges` block, to the one request.
+    expect('PHAssetCreationRequest.forAsset()'.allMatches(swift), hasLength(1));
+    expect('performChanges('.allMatches(swift), hasLength(1));
+    final change = swift.indexOf('performChanges(');
+    final request = swift.indexOf('PHAssetCreationRequest.forAsset()');
+    final original = swift.indexOf(
+      'request.addResource(with: isVideo ? .video : .photo, fileURL: url',
+    );
+    final paired = swift.indexOf(
+      'request.addResource(with: .pairedVideo, fileURL: motion.url',
+    );
+    final completed = swift.indexOf('completionHandler');
+    expect(change, isNonNegative);
+    expect(request, greaterThan(change));
+    expect(original, greaterThan(request));
+    expect(paired, greaterThan(original));
+    expect(completed, greaterThan(paired));
     expect(
       swift,
       isNot(RegExp(r'\)!\s')),

@@ -285,7 +285,7 @@ fn role(mine: bool) -> &'static str {
     if mine { "owner" } else { "viewer" }
 }
 
-fn account_id(account: Uuid) -> Result<String, Problem> {
+pub(crate) fn account_id(account: Uuid) -> Result<String, Problem> {
     GlobalId::from_parts("core", "account", account)
         .map(|id| id.to_string())
         .map_err(|error| Problem::internal(&error))

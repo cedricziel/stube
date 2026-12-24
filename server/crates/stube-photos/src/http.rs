@@ -1727,7 +1727,7 @@ pub(crate) mod tests {
         }
     }
 
-    const CLIP_BYTES: &[u8] = b"motion clip bytes";
+    pub(crate) const CLIP_BYTES: &[u8] = b"motion clip bytes";
 
     /// The `(object, via)` of every `read_for`; ids are random per test, so tests do not mix.
     static VIA_SEEN: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
@@ -2636,7 +2636,7 @@ pub(crate) mod tests {
         tx.commit().await.unwrap();
     }
 
-    async fn motion(
+    pub(crate) async fn motion(
         app: &Router,
         still: Uuid,
         query: &str,
@@ -3542,6 +3542,8 @@ pub(crate) mod tests {
                 "/assets/{id}",
                 "/albums",
                 "/albums",
+                "/albums/left-behind",
+                "/albums/left-behind/{id}",
                 "/albums/{id}",
                 "/albums/{id}",
                 "/albums/{id}",

@@ -64,8 +64,20 @@ void main() {
         }),
         '/api/v1/household/members' when members == 200 => jsonOf({
           'items': [
-            {'id': _sam, 'display_name': 'Sam', 'role': 'member'},
-            {'id': _bea, 'display_name': 'Bea', 'role': 'member'},
+            {
+              'id': _sam,
+              'username': 'sam',
+              'display_name': 'Sam',
+              'email': null,
+              'role': 'member',
+            },
+            {
+              'id': _bea,
+              'username': 'bea',
+              'display_name': 'Bea',
+              'email': null,
+              'role': 'member',
+            },
           ],
         }),
         _ => http.Response('{}', members),

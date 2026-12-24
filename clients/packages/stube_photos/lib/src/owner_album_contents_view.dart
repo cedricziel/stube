@@ -1188,6 +1188,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             onSignInRequired: () =>
                 unawaited(widget.onAuthenticationFailure(widget.session)),
             enabled: !_removing && _remaining == null,
+            hasMotion: asset.hasMotion,
           ),
         if (_previewPosition() case final position?)
           Wrap(

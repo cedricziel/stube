@@ -511,6 +511,37 @@ impl Engine {
         Ok(found.is_some())
     }
 
+    /// Whether an unexpired tuple of `object` names exactly `subject`, behind
+    /// `Authz::has_subject`.
+    ///
+    /// # Errors
+    ///
+    /// [`AuthzError::Internal`] when the database fails.
+    pub async fn has_subject(
+        &self,
+        tx: &mut HouseholdTx,
+        object: &ObjectRef,
+        subject: &SubjectRef,
+    ) -> Result<bool, AuthzError> {
+        let found: Option<i32> = sqlx::query_scalar(
+            "SELECT 1 FROM core.authz_tuples \
+              WHERE household_id = $1 AND object_type = $2 AND object_id = $3 \
+                AND subject_type = $4 AND subject_id = $5 \
+                AND subject_relation IS NOT DISTINCT FROM $6 \
+                AND (expires_at IS NULL OR expires_at > clock_timestamp()) LIMIT 1",
+        )
+        .bind(tx.household().uuid())
+        .bind(&object.type_name)
+        .bind(object.id)
+        .bind(&subject.type_name)
+        .bind(subject.id)
+        .bind(subject.relation.as_deref())
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(internal)?;
+        Ok(found.is_some())
+    }
+
     /// One check at the snapshot its top-level call read.
     pub(crate) async fn check_at(
         &self,
