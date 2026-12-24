@@ -3,7 +3,7 @@
 use super::{
     Book, IntoResponse, Response, Status,
     discovery::{CARD, card_props, entry, xml},
-    problem, resource,
+    resource,
 };
 use quick_xml::{
     NsReader,
@@ -41,7 +41,7 @@ fn parse(body: &[u8]) -> Option<Selection> {
                     1 if !prop && uri == DAV && name == "prop" => prop = true,
                     1 if prop && uri == DAV && name == "href" => in_href = true,
                     2 if !in_href && names.len() < 16 && uri.len() + name.len() <= 256 => {
-                        names.push(PropName::new(uri, name))
+                        names.push(PropName::new(uri, name));
                     }
                     _ => return None,
                 }
@@ -78,7 +78,11 @@ pub(super) async fn multiget(book: &mut Book, body: &[u8]) -> Result<Response, R
     let mut result = Multistatus::new();
     for path in selection.hrefs {
         let href = resource(&path).ok_or_else(|| Status::BAD_REQUEST.into_response())?;
-        if let Some((id, source)) = book.get(href).await.map_err(problem)? {
+        if let Some((id, source)) = book
+            .get(href)
+            .await
+            .map_err(|p| p.status().into_response())?
+        {
             let mut props = card_props(id);
             if include {
                 props.push(Property::text(data.clone(), source));

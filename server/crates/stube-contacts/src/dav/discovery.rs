@@ -1,8 +1,6 @@
 //! Principal, home and address book discovery.
 
-use super::{
-    BOOK, Book, CONTENT_TYPE, IntoResponse, Request, Response, Status, VCARD, problem, resource,
-};
+use super::{BOOK, Book, CONTENT_TYPE, IntoResponse, Request, Response, Status, VCARD, resource};
 use stube_dav::{
     Depth, Multistatus, PropFindMode, PropName, PropStat, Property, Response as Entry, parse_depth,
     parse_propfind,
@@ -129,7 +127,7 @@ pub(super) async fn find(
             let (id, _) = book
                 .get(href)
                 .await
-                .map_err(problem)?
+                .map_err(|p| p.status().into_response())?
                 .ok_or_else(|| Status::NOT_FOUND.into_response())?;
             result.push(entry(path, card_props(id), &mode));
         }
@@ -138,7 +136,10 @@ pub(super) async fn find(
         match path {
             HOME => result.push(entry(BOOK, collection(BOOK), &mode)),
             BOOK => {
-                let cards = book.listing().await.map_err(problem)?;
+                let cards = book
+                    .listing()
+                    .await
+                    .map_err(|p| p.status().into_response())?;
                 if cards.len() > 2000 {
                     return Err(Status::INSUFFICIENT_STORAGE.into_response());
                 }
