@@ -16,6 +16,7 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'support/album_session.dart';
 import 'support/app_fixture.dart';
 import 'support/identity_fixture.dart';
 
@@ -2602,7 +2603,7 @@ void main() {
               if (!showScreen) return const SizedBox.shrink();
               return SignedInScreen(
                 session: activeSession,
-                httpClient: client,
+                httpClient: NoHouseholdOwner(client),
                 isSessionActive: (session) => identical(session, activeSession),
                 onAuthenticationFailure: (_) async {},
                 onSignOut: (_) async {
@@ -2820,7 +2821,7 @@ void main() {
         theme: StubeTheme.light(),
         home: SignedInScreen(
           session: fixture.alex,
-          httpClient: client,
+          httpClient: NoHouseholdOwner(client),
           isSessionActive: (_) => true,
           onAuthenticationFailure: (_) async {},
           retryDeadline: (_) => null,
@@ -3175,7 +3176,7 @@ Future<void> _start(
 }) async {
   await tester.pumpWidget(
     StubeApp(
-      httpClient: client,
+      httpClient: NoHouseholdOwner(client),
       browser: browser,
       selectionLog: selectionLog,
       openStorage: fixture.phone.open,
