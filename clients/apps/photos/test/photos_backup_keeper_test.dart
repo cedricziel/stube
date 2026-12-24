@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/run_keeper.dart';
 import 'package:photos/photos_backup_composition.dart';
@@ -88,6 +89,64 @@ void main() {
     await finish(tester, read);
   });
 
+  /// A press while the home server is away, waiting for it.
+  Future<PhotosBackup> waiting(WidgetTester tester) async {
+    final backup = w.makeBackup(keeper: keeper);
+    await tester.runAsync(() => w.register(backup));
+    w
+      ..askHousehold = (() => Future.error(http.ClientException('away')))
+      ..pace = 50
+      ..sleepGate = Completer<void>();
+    unawaited(backup.backUpNow().then<void>((_) {}, onError: (Object _) {}));
+    await settleOrFail(
+      tester,
+      done: () => backup.startWait.value != null,
+      what: 'the wait',
+    );
+    return backup;
+  }
+
+  testWidgets('a start that waits for the server is held up to and '
+      'through its run', (tester) async {
+    final backup = await waiting(tester);
+    expect((keeper.holds, keeper.releases, backup.keptAlive), (1, 0, true));
+    final read = w.source.hold = Completer<void>();
+
+    w.askHousehold = null;
+    w.sleepGate!.complete();
+    await settleOrFail(
+      tester,
+      done: () => w.source.opened.isNotEmpty,
+      what: 'the run to read',
+    );
+
+    // Android lets an app that was left start no new hold, so there must be no gap.
+    expect((keeper.holds, keeper.releases, backup.keptAlive), (1, 0, true));
+    read.complete();
+    await settleOrFail(
+      tester,
+      done: () => !backup.busy,
+      what: 'the run to end',
+    );
+    expect((keeper.holds, keeper.releases), (1, 1));
+    await finish(tester, read);
+  });
+
+  testWidgets('a start that waited in vain is let go', (tester) async {
+    final backup = await waiting(tester);
+
+    w.sleepGate!.complete();
+    await settleOrFail(
+      tester,
+      done: () => !backup.busy,
+      what: 'the wait to end',
+    );
+
+    expect(backup.startWait.value!.ended, isTrue);
+    expect((keeper.holds, keeper.releases, backup.keptAlive), (1, 1, false));
+    await finish(tester, Completer<void>());
+  });
+
   testWidgets('a phone that will not hold it keeps nothing alive', (
     tester,
   ) async {
@@ -95,6 +154,7 @@ void main() {
     final (backup, read) = await running(tester);
 
     expect(backup.keptAlive, isFalse);
+    expect(backup.endsWhenLeft.value, isTrue);
     await finish(tester, read);
   });
 

@@ -260,6 +260,58 @@ void main() {
       if (n.kind == 'file' && n.live) n.name,
   ];
 
+  group('a scheduled run without the system\'s uploads (Android)', () {
+    late AutomaticBackupSwitch automatic;
+
+    setUp(() {
+      automatic = AutomaticBackupSwitch(durable, scopeOf(_account));
+      library.assetList = [photo(1)];
+      claim([1]);
+    });
+
+    test('does_nothing_while_automatic_backup_is_off', () async {
+      final result = await assemble().run(origin: RunOrigin.scheduled);
+
+      expect(result, isA<RunNotStarted>());
+      expect(requests, isEmpty);
+      expect(filed(), isEmpty);
+    });
+
+    test('sends_the_photos_itself_while_automatic_backup_is_on', () async {
+      await automatic.write(on: true);
+
+      final ended =
+          await assemble().run(origin: RunOrigin.scheduled) as RunEnded;
+
+      expect(ended.stopReason, isNull);
+      expect(filed(), hasLength(1));
+    });
+
+    test('a_stopped_one_leaves_the_lock_free_for_back_up_now', () async {
+      await automatic.write(on: true);
+      final stop = Completer<void>();
+      final answer = network;
+      var stopped = false;
+      network = MockClient.streaming((request, body) async {
+        if (!stopped) {
+          stopped = true;
+          stop.complete();
+        }
+        return answer.send(
+          http.Request(request.method, request.url)
+            ..headers.addAll(request.headers)
+            ..bodyBytes = await body.toBytes(),
+        );
+      });
+
+      await assemble().run(origin: RunOrigin.scheduled, cancel: stop.future);
+      final ended = await assemble().run() as RunEnded;
+
+      expect(ended.stopReason, isNull);
+      expect(filed(), hasLength(1));
+    });
+  });
+
   group('with the system\'s background uploads', () {
     late Directory chunks;
     late FakeNativeUploads native;
@@ -614,6 +666,7 @@ void main() {
           network: NetworkState(link: NetworkLink.wifi),
           batterySaver: true,
         );
+        await AutomaticBackupSwitch(durable, scopeOf(_account)).write(on: true);
         final runner = assemble();
 
         final scheduled =

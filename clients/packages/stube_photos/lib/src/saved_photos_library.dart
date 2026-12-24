@@ -67,9 +67,13 @@ class SavedPhotosLibrary {
   // the Library shows its own failure with a Retry.
   var _indexUnreachable = false;
 
-  /// Whether what the Library shows is the saved copy or its failure for want of the server, so
-  /// that looking again once the server is there again changes what the person sees.
-  bool get needsLook => _offline.value || _indexUnreachable;
+  // The month index could not be read because no token could be asked for (the account's lock was
+  // busy): not an offline server, but the Library shows its failure until it looks again.
+  var _tokenBusy = false;
+
+  /// Whether what the Library shows is the saved copy or its failure for want of the server (or of
+  /// a token), so that looking again once it is there again changes what the person sees.
+  bool get needsLook => _offline.value || _indexUnreachable || _tokenBusy;
 
   /// Reads the month index, or the saved months when the server can't be reached.
   Future<PhotosTimelineBucketList> listTimelineBuckets() async {
@@ -78,6 +82,7 @@ class SavedPhotosLibrary {
       final list = await _answerInTime(_client.listTimelineBuckets());
       _offline.value = false;
       _indexUnreachable = false;
+      _tokenBusy = false;
       _etags = {for (final bucket in list.buckets) bucket.key: bucket.etag};
       _write(() => _saveIndex(list));
       return list;
@@ -86,6 +91,7 @@ class SavedPhotosLibrary {
           error.type == 'urn:stube:problem:not-found') {
         _write(() => _delete(_base));
       }
+      _tokenBusy = _refreshBusy(error);
       if (!_unreachable(error)) {
         if (error is! StateError) _offline.value = false;
         rethrow;
@@ -240,13 +246,21 @@ class SavedPhotosLibrary {
     return answer.future;
   }
 
+  bool _refreshBusy(Object error) =>
+      error is StubeProblem &&
+      error.type == sessionRefreshUnavailable.type &&
+      _session.tokens.lastRefreshFailure == RefreshFailure.busy;
+
   bool _unreachable(Object error) =>
       error is TimeoutException ||
       (error is http.ClientException &&
           error is! http.RequestAbortedException) ||
       (error is StubeProblem &&
           error.type == sessionRefreshUnavailable.type &&
-          _session.tokens.serverUnreachable);
+          _session.tokens.serverUnreachable &&
+          // A refresh that could not start (its lock is busy) asked nobody: the flag is still the
+          // one an earlier request left, and the server may be there.
+          !_refreshBusy(error));
 
   void _check(int generation) {
     if (!_isCurrent() || _client.refreshGeneration() != generation) {

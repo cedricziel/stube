@@ -13,7 +13,7 @@ The owner of an album SHALL share it with accounts of household members or with 
 #### Scenario: Share with a member
 
 - **WHEN** owner A shares an album with member B as `viewer`
-- **THEN** the response is 201 and B finds the album under `filter=shared` with A's name and `role` `viewer`
+- **THEN** the response is 201 and B finds the album under `filter=shared` with A's account id as `owner` (the name is in the household's member list) and `role` `viewer`
 
 #### Scenario: A later member sees it
 
@@ -48,6 +48,11 @@ The owner of an album SHALL share it with accounts of household members or with 
 ### Requirement: A viewer looks and does not change
 
 A viewer SHALL read the album, list its photos and read their thumbnails, previews, motion and originals, over REST and, for the album reads, MCP with the same results. A viewer SHALL NOT change the album, its photos or their state, SHALL NOT receive file names or paths, a download's headers included, and SHALL be able to leave a share that names their account. A shared photo SHALL NOT appear in the viewer's timeline, search or lookup through the album.
+
+#### Scenario: A photo shared directly keeps its name private too
+
+- **WHEN** a person with no library right on a photo reads or downloads it, whether they reach it through an album or a direct share
+- **THEN** the name they get says when it was taken, not what the owner called the file
 
 #### Scenario: View and download
 

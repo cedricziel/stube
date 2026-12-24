@@ -39,7 +39,7 @@ class SignedInScreen extends StatefulWidget {
     this.onBackup,
     this.importsOffered,
     this.onImports,
-    this.shareTray,
+    this.aboveNavigation,
     this.recoveryOffered,
     this.onRecoverImports,
     this.busy = false,
@@ -101,8 +101,9 @@ class SignedInScreen extends StatefulWidget {
   /// Opens the Imports screen for [session]; null offers none.
   final void Function(AccountSession session)? onImports;
 
-  /// The one row for the shares that run, drawn above the Library's navigation; null for none.
-  final Widget? shareTray;
+  /// What sits above the Library's navigation: a backup notice and the shares that run; null for
+  /// nothing.
+  final Widget? aboveNavigation;
 
   /// The session the app offers to remove unfinished import copies for (an account whose import
   /// is closed because what a sign-out left is unknown); null, or a listenable holding null or
@@ -280,7 +281,7 @@ class _SignedInScreenState extends State<SignedInScreen> {
           onLibraryWillHide: () =>
               widget.onLibraryWillHide?.call(renderedSession),
           notice: notice,
-          aboveNavigation: widget.shareTray,
+          aboveNavigation: widget.aboveNavigation,
           searchOffered: widget.searchOffered?.call(renderedSession),
           onFindAlbum: () => _albumFinds.value++,
           onSearch: widget.onSearch == null

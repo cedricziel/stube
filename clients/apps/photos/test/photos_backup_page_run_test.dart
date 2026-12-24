@@ -8,11 +8,15 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/backup_access.dart';
 import 'package:photos/backup/backup_enrollment.dart';
+import 'package:photos/backup/backup_policy.dart' show NetworkLink;
 import 'package:photos/backup/backup_registration.dart';
 import 'package:photos/backup/backup_run.dart';
+import 'package:photos/backup/current_household.dart';
 import 'package:photos/backup/foreground_backup.dart';
 import 'package:photos/backup/ledger_file.dart';
 import 'package:photos/backup/library_source.dart';
@@ -142,6 +146,197 @@ void main() {
 
       expect(w.source.opened, isEmpty);
       await tester.runAsync(other!.finish);
+    });
+  });
+
+  group('while the home server cannot be reached', () {
+    final waiting = find.text('Waiting for your home server');
+    final gaveUp = find.text(
+      'Waiting for your home server. Press “Back up now” to carry on.',
+    );
+    Future<String?> away() =>
+        Future.error(http.ClientException('no route to the server'));
+
+    Future<PhotosBackup> press(
+      WidgetTester tester,
+      Future<String?> Function() answer,
+    ) async {
+      final backup = w.makeBackup();
+      await tester.runAsync(() => w.register(backup));
+      await show(tester, backup);
+      await untilShown(tester, _backUpNow, 'the status');
+      w
+        ..askHousehold = answer
+        ..sleepGate = Completer<void>();
+      await tester.tap(_backUpNow);
+      return backup;
+    }
+
+    void letTimePass() {
+      w.pace = 50;
+      final gate = w.sleepGate!;
+      w.sleepGate = null;
+      gate.complete();
+    }
+
+    pageTest('a press waits, says so, and starts by itself', (tester) async {
+      final backup = await press(tester, away);
+      await untilShown(tester, waiting, 'the wait');
+
+      expect(tester.widget<FilledButton>(_backUpNow).onPressed, isNull);
+      expect(find.textContaining('household'), findsNothing);
+      expect(find.textContaining('because of an error'), findsNothing);
+      expect(w.source.opened, isEmpty);
+
+      w.askHousehold = null;
+      letTimePass();
+      await untilShown(
+        tester,
+        find.text('Backup is up to date'),
+        'the run that started by itself',
+      );
+      expect(w.filed(), ['a.jpg', 'b.jpg']);
+      expect(backup.busy, isFalse);
+    });
+
+    pageTest('a press during a 502 of a proxy waits and then starts', (
+      tester,
+    ) async {
+      final read = currentHouseholdReader(
+        session: w.session,
+        httpClient: MockClient(
+          (_) async => http.Response('<html>502 Bad Gateway</html>', 502),
+        ),
+        isCurrent: () => true,
+        onAuthenticationFailure: (_) async {},
+      );
+      await press(tester, read);
+      await untilShown(tester, waiting, 'the wait');
+      expect(w.source.opened, isEmpty);
+
+      w.askHousehold = null;
+      letTimePass();
+      await untilShown(
+        tester,
+        find.text('Backup is up to date'),
+        'the run that started by itself',
+      );
+      expect(w.filed(), ['a.jpg', 'b.jpg']);
+    });
+
+    pageTest('a server that never answers is named before it times out', (
+      tester,
+    ) async {
+      var asked = 0;
+      final backup = await press(tester, () {
+        asked++;
+        return Completer<String?>().future;
+      });
+      await tester.pump(const Duration(seconds: 2));
+      expect(waiting, findsNothing);
+
+      await untilShown(tester, waiting, 'the wait');
+
+      expect(asked, 1);
+
+      letTimePass();
+      await until(tester, () => asked > 1, 'the question to be asked again');
+      expect(waiting, findsOneWidget);
+
+      backup.stop();
+      await until(tester, () => !backup.busy, 'the press to be over');
+    });
+
+    pageTest('after 10 minutes the press is over and says what to do', (
+      tester,
+    ) async {
+      final before = w.now;
+      final backup = await press(tester, away);
+      await untilShown(tester, waiting, 'the wait');
+      letTimePass();
+      await untilShown(tester, gaveUp, 'the end of the wait');
+
+      expect(
+        w.now.difference(before),
+        greaterThanOrEqualTo(const Duration(minutes: 10)),
+      );
+      expect(backup.busy, isFalse);
+      expect(tester.widget<FilledButton>(_backUpNow).onPressed, isNotNull);
+      expect(w.source.opened, isEmpty);
+
+      w.askHousehold = null;
+      await tester.tap(_backUpNow);
+      await untilShown(
+        tester,
+        find.text('Backup is up to date'),
+        'the next press',
+      );
+    });
+
+    pageTest('leaving the app ends the wait and nothing starts later', (
+      tester,
+    ) async {
+      final backup = await press(tester, away);
+      await untilShown(tester, waiting, 'the wait');
+
+      backup.stop();
+      await untilShown(
+        tester,
+        find.textContaining('stopped when you left the app'),
+        'the reason',
+      );
+      w.askHousehold = null;
+      letTimePass();
+      await tester.pump(const Duration(seconds: 5));
+
+      expect(waiting, findsNothing);
+      expect(backup.busy, isFalse);
+      expect(w.source.opened, isEmpty);
+    });
+
+    pageTest('the page opened again still shows the wait and its end', (
+      tester,
+    ) async {
+      final backup = await press(tester, away);
+      await untilShown(tester, waiting, 'the wait');
+      await tester.pumpWidget(const SizedBox());
+
+      await show(tester, backup);
+      await untilShown(tester, waiting, 'the wait again');
+      expect(tester.widget<FilledButton>(_backUpNow).onPressed, isNull);
+
+      letTimePass();
+      await untilShown(tester, gaveUp, 'the end of the wait');
+      expect(tester.widget<FilledButton>(_backUpNow).onPressed, isNotNull);
+    });
+
+    pageTest('a phone without a network says that instead', (tester) async {
+      w.link = NetworkLink.none;
+      final backup = await press(tester, away);
+      await untilShown(
+        tester,
+        find.text('Waiting for a network connection'),
+        'the wait',
+      );
+
+      expect(waiting, findsNothing);
+      w.link = NetworkLink.wifi;
+      letTimePass();
+      await untilShown(tester, gaveUp, 'the server named in the end');
+      expect(backup.busy, isFalse);
+    });
+
+    pageTest('a server that answers without a household is not waited for', (
+      tester,
+    ) async {
+      await press(tester, () async => null);
+
+      await untilShown(
+        tester,
+        find.textContaining('household of this account'),
+        'the reason',
+      );
+      expect(waiting, findsNothing);
     });
   });
 
@@ -391,6 +586,72 @@ void main() {
     }
   });
 
+  group('leaving the app during a run', () {
+    final left = find.textContaining('stopped when you left Photos');
+
+    Future<PhotosBackup> leave(WidgetTester tester) async {
+      final backup = w.makeBackup();
+      await tester.runAsync(() => w.register(backup));
+      await show(tester, backup);
+      await untilShown(tester, _backUpNow, 'the status');
+      final read = w.source.hold = Completer<void>();
+      w.source.reached = Completer<void>();
+      await tester.tap(_backUpNow);
+      await until(tester, () => w.source.reached!.isCompleted, 'the run');
+      expect(left, findsNothing);
+      backup.stop();
+      read.complete();
+      await until(tester, () => !backup.busy, 'the run to end');
+      return backup;
+    }
+
+    pageTest('says afterwards that it stopped, until the next press', (
+      tester,
+    ) async {
+      platform(TargetPlatform.iOS);
+      await leave(tester);
+      expect(left, findsOneWidget);
+
+      w.source.hold = null;
+      await tester.tap(_backUpNow);
+      await untilShown(tester, find.text('Backup is up to date'), 'the run');
+      expect(left, findsNothing);
+    });
+
+    pageTest('says so also when Backup is opened only later', (tester) async {
+      platform(TargetPlatform.iOS);
+      final backup = await leave(tester);
+      await tester.pumpWidget(const SizedBox());
+
+      await show(tester, backup);
+      await untilShown(tester, left, 'the words');
+    });
+
+    pageTest('an Android phone that will not keep it going says so', (
+      tester,
+    ) async {
+      // No channel answers here, as on a phone that refuses.
+      platform(TargetPlatform.android);
+      final backup = w.makeBackup();
+      await tester.runAsync(() => w.register(backup));
+      await show(tester, backup);
+      await untilShown(tester, _backUpNow, 'the status');
+      expect(find.textContaining('goes on when you leave'), findsOneWidget);
+      final read = w.source.hold = Completer<void>();
+
+      await tester.tap(_backUpNow);
+      await untilShown(
+        tester,
+        find.textContaining('Keep Photos open until it is done'),
+        'the other words',
+      );
+
+      expect(find.textContaining('goes on when you leave'), findsNothing);
+      read.complete();
+      await until(tester, () => !backup.busy, 'the run to end');
+    });
+  });
+
   group('the screen stays on', () {
     pageTest('only while a run goes, on Android, and says so', (tester) async {
       final screen = _Screen();
@@ -436,14 +697,14 @@ void main() {
   });
 
   group('not set up', () {
-    pageTest('on an iPhone says that backup only runs while Photos is open', (
+    pageTest('on an iPhone says that leaving Photos stops a backup', (
       tester,
     ) async {
       platform(TargetPlatform.iOS);
       await show(tester, w.makeBackup());
       await untilShown(
         tester,
-        find.textContaining('only while Photos is open'),
+        find.textContaining('stops when you leave Photos or the screen locks'),
         'the words',
       );
     });

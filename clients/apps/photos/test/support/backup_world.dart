@@ -324,6 +324,19 @@ final class BackupWorld {
   /// The household the server names.
   var household = backupWorldHousehold;
 
+  /// Answers the question for the household instead of [household], as a server that is away
+  /// does by throwing or never completing.
+  Future<String?> Function()? askHousehold;
+
+  /// The time as the backup sees it: a wait of the backup moves it on.
+  DateTime now = DateTime.now();
+
+  /// How many times faster than real a wait of the backup passes.
+  var pace = 1;
+
+  /// Holds every wait of the backup until it completes; null lets each pass at once.
+  Completer<void>? sleepGate;
+
   final _made = <PhotosBackup>[];
 
   /// A backup of the account, closed by [close].
@@ -340,7 +353,7 @@ final class BackupWorld {
       httpClient: network,
       isCurrent: () => current,
       onAuthenticationFailure: (_) async {},
-      currentHousehold: () async => household,
+      currentHousehold: () => askHousehold?.call() ?? Future.value(household),
       device: PhotosBackupDevice(
         source: source,
         requester: requester,
@@ -355,7 +368,11 @@ final class BackupWorld {
         nativeUploads: nativeUploads,
         tasks: BackgroundTasks(channel: channel),
       ),
-      sleep: (_) async {},
+      clock: () => now,
+      sleep: (wait) async {
+        await sleepGate?.future;
+        now = now.add(wait * pace);
+      },
     )..attach(progress.add);
     _made.add(made);
     return made;
