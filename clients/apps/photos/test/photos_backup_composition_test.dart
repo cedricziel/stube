@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photos/backup/automatic_backup.dart';
 import 'package:photos/backup/background_tasks.dart';
+import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/backup/backup_ledger.dart';
 import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/backup/backup_registration.dart';
@@ -19,6 +20,7 @@ import 'package:photos/backup/backup_run_start.dart';
 import 'package:photos/backup/existing_device_folders.dart';
 import 'package:photos/backup/first_run_launcher.dart';
 import 'package:photos/backup/foreground_run.dart';
+import 'package:photos/backup/ledger_file.dart';
 import 'package:photos/backup/ledger_upload_state_store.dart';
 import 'package:photos/backup/library_source.dart';
 import 'package:photos/backup/native_uploads.dart';
@@ -67,7 +69,7 @@ void main() {
 
     PhotosBackup offering() => w.makeBackup(
       offerAutomatic: true,
-      uploads: FakeNativeUploads(chunks),
+      nativeUploads: FakeNativeUploads(chunks),
       tasks: BackgroundTasks(),
     );
 
@@ -136,7 +138,7 @@ void main() {
 
       PhotosBackup backup() => w.makeBackup(
         offerAutomatic: true,
-        uploads: uploads,
+        nativeUploads: uploads,
         tasks: BackgroundTasks(),
       );
 
@@ -179,11 +181,6 @@ void main() {
     test('is named by the ports only when it is offered', () {
       expect(offering().ports.automaticPhone, isNotNull);
       expect(w.makeBackup().ports.automaticPhone, isNull);
-    });
-
-    test('is not named where the system has no schedule to ask, even when '
-        'offered', () {
-      expect(w.makeBackup(offerAutomatic: true).ports.automaticPhone, isNull);
     });
 
     test('the button that sets the backup up turns it on and asks the system '
@@ -301,6 +298,56 @@ void main() {
         reason: 'the screen hears the run',
       );
       expect(backup.busy, isFalse);
+    },
+  );
+
+  test(
+    'a new album choice is saved and stops held chunks of dropped items',
+    () async {
+      final native = FakeNativeUploads(
+        Directory('${w.dir.path}/chunks')..createSync(),
+      );
+      final backup = w.makeBackup(nativeUploads: native);
+      await w.register(backup);
+      w.source.members = {
+        'camera': {'a'},
+      };
+      final accountKey = nativeAccountKey(w.scope);
+      final policy = NativeTransferPolicy.forResource(
+        const BackupPolicy(),
+        'photo',
+      );
+      File('${native.root.path}/chunk').writeAsBytesSync([1]);
+      await native.submit(
+        accountKey,
+        policy,
+        id: 'chunk',
+        itemKey: ItemKeyCodec.encode('b', 'photo'),
+        file: 'chunk',
+        url: 'https://home.example/upload',
+        offset: 0,
+        length: 1,
+        headers: const {},
+        authorization: 'Bearer test',
+      );
+      final durable = w.directories.durableFor(
+        w.session.record.server,
+        w.session.record.accountId,
+      );
+      final setup = (await readBackupSetup(durable, w.scope))!;
+      final ledger = await openExistingBackupLedger(
+        File('${durable.path}/$backupLedgerFileName'),
+        w.scope,
+      );
+      addTearDown(ledger.close);
+      final settings = backup.albumSettings(ledger, setup.deviceId)!;
+      expect(await settings.read(), isNull);
+      await AutomaticBackupSwitch(durable, w.scope).write(on: true);
+
+      await settings.save({'camera'});
+
+      expect(await settings.read(), {'camera'});
+      expect((await native.list(accountKey)).where((c) => c.running), isEmpty);
     },
   );
 

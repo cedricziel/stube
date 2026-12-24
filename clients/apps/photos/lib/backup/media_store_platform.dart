@@ -22,20 +22,28 @@ import 'photo_library_platform.dart';
 /// * An album is a media folder (`BUCKET_ID`), one per volume. Reading albums walks every
 ///   volume on its own, so it leaves a listing under way where it was.
 /// * The permission is read from [permissionSource] (photo_manager's, which never
-///   prompts); this class cannot ask. With partial access MediaStore returns
+///   prompts), or with [access] where there is no screen; this class cannot ask. With partial access MediaStore returns
 ///   only the selected items, so the merge needs no special case.
 final class MediaStorePlatform implements AlbumPhotoLibraryPlatform {
   /// A platform over [_bridge] that reports what [permissionSource] reads.
-  MediaStorePlatform(this._bridge, {required this.permissionSource});
+  MediaStorePlatform(
+    this._bridge, {
+    required this.permissionSource,
+    this.access,
+  });
 
   final MediaStoreBridge _bridge;
 
   /// Where the permission is read (never prompting).
   final PhotoLibraryPlatform permissionSource;
+
+  /// Reads the permission instead of [permissionSource], which needs an activity.
+  final Future<PlatformPermission> Function()? access;
   _Scan? _scan;
 
   @override
-  Future<PlatformPermission> permission() => permissionSource.permission();
+  Future<PlatformPermission> permission() =>
+      access?.call() ?? permissionSource.permission();
 
   @override
   Future<List<PlatformAsset>> assetPage({

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photos/backup/background_tasks.dart';
@@ -38,6 +39,18 @@ void main() {
     await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .handlePlatformMessage(channel.name, message, (_) {});
   }
+
+  test('the_phones_that_have_a_schedule', () {
+    bool has(TargetPlatform platform) {
+      debugDefaultTargetPlatformOverride = platform;
+      return platformBackgroundTasks() != null;
+    }
+
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    expect(has(TargetPlatform.iOS), isTrue);
+    expect(has(TargetPlatform.android), isTrue);
+    expect(has(TargetPlatform.linux), isFalse);
+  });
 
   test('schedule_sends_the_policys_choices_and_cancel_takes_it_back', () async {
     final tasks = BackgroundTasks();

@@ -62,12 +62,21 @@ Directory backupStagingDirectory(Directory durable, String deviceId) {
 ///
 /// Android lists through the media-store channel, because its reader needs the volume and
 /// version of an item, which `photo_manager`'s ids do not carry.
-LibrarySource deviceLibrarySource({PhotoKit kit = const PhotoKit()}) {
+///
+/// A run [withoutScreen] reads the permission in a way that needs no activity.
+LibrarySource deviceLibrarySource({
+  PhotoKit kit = const PhotoKit(),
+  bool withoutScreen = false,
+}) {
   const bridge = MethodChannelMediaStoreBridge();
   final photos = PhotoManagerPlatform(kit: kit);
   return PhotoManagerLibrarySource(
     defaultTargetPlatform == TargetPlatform.android
-        ? MediaStorePlatform(bridge, permissionSource: photos)
+        ? MediaStorePlatform(
+            bridge,
+            permissionSource: photos,
+            access: withoutScreen ? bridge.access : null,
+          )
         : photos,
     content: defaultTargetPlatform == TargetPlatform.iOS
         ? PhotoKitContent(kit: kit)
@@ -343,7 +352,7 @@ final class ForegroundBackup {
       backupScopeFor(session.record.server, session.record.accountId),
     );
     Future<bool> wanted(String itemKey) =>
-        _stillUploading(ledger, deviceId, itemKey);
+        stillUploading(ledger, deviceId, itemKey);
     final reconcile = native == null
         ? null
         : NativeReconcile(uploads: native, accountKey: accountKey);
@@ -455,7 +464,7 @@ final class ForegroundBackup {
 
   /// Whether the ledger still has [itemKey] as an item being uploaded: a chunk of anything else is a
   /// second copy of a photo nobody asks to back up.
-  static Future<bool> _stillUploading(
+  static Future<bool> stillUploading(
     BackupLedger ledger,
     String deviceId,
     String itemKey,

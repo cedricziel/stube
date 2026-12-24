@@ -119,8 +119,9 @@ final class PhotoManagerPlatform
     final albums = <LibraryAlbum>[];
     for (final path in await _albumPathList()) {
       final count = await path.assetCountAsync;
-      if (count == 0) continue;
-      final cover = await path.getAssetListRange(start: 0, end: 1);
+      final cover = count == 0
+          ? const <AssetEntity>[]
+          : await path.getAssetListRange(start: 0, end: 1);
       albums.add(
         LibraryAlbum(
           id: path.id,

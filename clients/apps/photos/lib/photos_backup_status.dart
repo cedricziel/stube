@@ -223,11 +223,32 @@ enum PhotosBackupHold {
   /// per item would bury the list. Most holds are short enough to be their own label.
   String get itemLabel => shortMessage ?? message;
 
-  /// [message] as [platform] reads it: only an iPhone has an iCloud.
-  String messageOn(TargetPlatform platform) => _on(platform, message);
+  /// [message] as [platform] reads it: only an iPhone has an iCloud. With [automatic] the phone
+  /// also backs up by itself, so a hold that a later run can end says so.
+  String messageOn(TargetPlatform platform, {bool automatic = false}) =>
+      _on(platform, automatic ? _message ?? message : message);
 
-  /// [itemLabel] as [platform] reads it.
-  String itemLabelOn(TargetPlatform platform) => _on(platform, itemLabel);
+  /// [itemLabel] as [platform] reads it; for [automatic] see [messageOn].
+  String itemLabelOn(TargetPlatform platform, {bool automatic = false}) => _on(
+    platform,
+    automatic ? shortMessage ?? _message ?? message : itemLabel,
+  );
+
+  /// The words while the phone also backs up by itself; null where they are the same.
+  String? get _message => switch (this) {
+    notStarted => 'Goes with the next automatic backup',
+    stillWaiting => 'Still waiting. The next automatic backup tries again.',
+    serverStillBusy =>
+      'The server is busy, so some items are not backed up yet. '
+          'The next automatic backup tries again.',
+    waitingForOriginal =>
+      'Some items could not be read from this phone or iCloud, so they are not backed up yet. '
+          'The next automatic backup tries again.',
+    _ => null,
+  };
+
+  /// Whether the next automatic backup goes on with what this holds, without the person.
+  bool get endsByItself => !needsPerson || _message != null;
 
   static String _on(TargetPlatform platform, String words) =>
       platform == TargetPlatform.android

@@ -59,7 +59,7 @@ LibraryAsset backupWorldPhoto(String id) => LibraryAsset(
 
 /// A library with bytes. It counts the enumerations that are open at once, so a test can say that
 /// two runs never read side by side, and can hold the read of an item.
-final class WorldLibrary implements LibrarySource {
+final class WorldLibrary implements LibraryAlbumSource {
   WorldLibrary(this.items);
 
   List<LibraryAsset> items;
@@ -88,6 +88,27 @@ final class WorldLibrary implements LibrarySource {
 
   /// Holds every read of the access until it completes.
   Completer<void>? accessGate;
+
+  /// Album id → the ids of its assets.
+  Map<String, Set<String>> members = {};
+
+  @override
+  Future<List<LibraryAlbum>> albums() async => [
+    for (final MapEntry(key: id, value: ids) in members.entries)
+      LibraryAlbum(id: id, name: id, count: ids.length),
+  ];
+
+  @override
+  Future<Set<String>> assetsInAlbums(Set<String> albumIds) async => {
+    for (final id in albumIds) ...?members[id],
+  };
+
+  @override
+  Stream<LibraryListing> listing() => assets().map(LibraryListing.of);
+
+  @override
+  Future<LibraryAsset?> named(String localId) async =>
+      items.where((item) => item.localId == localId).firstOrNull;
 
   @override
   Future<LibraryAccess> access() async {
@@ -313,13 +334,13 @@ final class BackupWorld {
 
   /// A backup of the account, closed by [close].
   ///
-  /// With [offerAutomatic] it offers the choice "Keep backing up automatically" over [uploads]
+  /// With [offerAutomatic] it offers the choice "Keep backing up automatically" over [nativeUploads]
   /// and [tasks] (the system's two ends).
   PhotosBackup makeBackup({
     RunKeeper? keeper,
     bool offerAutomatic = false,
-    NativeUploads? uploads,
     BackgroundTasks? tasks,
+    NativeUploads? nativeUploads,
   }) {
     final made = PhotosBackup(
       session: session,
@@ -337,15 +358,15 @@ final class BackupWorld {
             DeviceConditions(network: NetworkState(link: link)),
         stagingSpace: space,
         keeper: keeper,
-        nativeUploads: uploads,
+        nativeUploads: nativeUploads,
       ),
       clock: () => now,
       sleep: (wait) async {
         await sleepGate?.future;
         now = now.add(wait * pace);
       },
-      tasks: tasks,
       offerAutomatic: offerAutomatic,
+      tasks: tasks ?? (offerAutomatic ? BackgroundTasks() : null),
     )..attach(progress.add);
     _made.add(made);
     return made;
