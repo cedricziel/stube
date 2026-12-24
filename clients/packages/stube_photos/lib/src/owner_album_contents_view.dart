@@ -1291,7 +1291,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
                     onCancel: _stay,
                     onLeaving: (running) => _leaveRunning = running,
                     enabled: _remaining == null,
-                    ownPhotos: widget.contributions.supported
+                    // Nobody is named by a server that does not record who added what.
+                    ownPhotos: _addedBy.isNotEmpty
                         ? (
                             count: _assets.where((a) => _mine(a.id)).length,
                             complete: _nextCursor == null && _error == null,

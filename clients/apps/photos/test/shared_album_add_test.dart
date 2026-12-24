@@ -604,6 +604,15 @@ void main() {
     });
   }
 
+  testWidgets('leaving_claims_nothing_where_nobody_is_recorded', (
+    tester,
+  ) async {
+    home.morePages = true;
+    await openShared(tester);
+    await leave(tester);
+    expect(find.text(gone), findsOneWidget);
+  });
+
   testWidgets('leaving_loses_nothing_while_the_household_still_covers', (
     tester,
   ) async {
