@@ -129,12 +129,17 @@ A confirmed import SHALL land in the person's own home space and join no album u
 #### Scenario: An empty share list proves nothing
 
 - **WHEN** the share and share-link routes would answer an empty list for the album
-- **THEN** the app does not read them for albums and does not treat the album as private
+- **THEN** the app does not treat the album as private, and it reads the share route only for an album the list reports as shared
 
 #### Scenario: A listed album reports sharing
 
 - **WHEN** the album list shows `shared: true` or a role other than `owner` for the chosen album
 - **THEN** the warning says the album is shared, and the acknowledgement is asked again if it was given for another state
+
+#### Scenario: The people who see a shared album are named
+
+- **WHEN** the person picks their own album that the list reports as shared, and its shares and the household's members can be read
+- **THEN** the warning names the people, or says "everyone in the household, including people who join later"; when they cannot be read it only says that the album is shared
 
 #### Scenario: An album the person cannot write to
 

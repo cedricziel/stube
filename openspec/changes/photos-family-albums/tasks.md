@@ -38,5 +38,5 @@ One group, one PR. Land them in the order 1, 3, 4, 2, 5, 7, 6: sharing from the 
 ## 7. Photos app
 
 - [ ] 7.1 The same in the Photos app; prove with widget tests of the same two names. Tell the owners of the album screens before changing their files. The share screen is built behind `OwnerAlbumsSection.canShare`, which is off; switching it on, with the guide text, waits for group 5.
-- [ ] 7.2 The share import screen names the audience of a shared album.
+- [x] 7.2 The share import screen names the audience of a shared album; prove with `album_audience_test.dart::names_who_sees_a_shared_album` (`photos-share-import` amendment A29).
 - [ ] 7.3 Run the focused checks for what changed and the `verify` skill; all required CI checks pass.

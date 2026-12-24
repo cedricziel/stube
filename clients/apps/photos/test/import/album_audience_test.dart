@@ -1,0 +1,156 @@
+// The import names who sees a shared album, wherever its audience warning is shown.
+
+import 'dart:async';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:material_ui/material_ui.dart';
+import 'package:photos/import/album_guard.dart';
+import 'package:photos/import/album_picker.dart';
+import 'package:photos/import/destination_rules.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+import 'albums_adapter_support.dart';
+
+const _bea = 'stube:core:account:b';
+const _sam = 'stube:core:account:s';
+const _household = 'stube:core:household:h';
+
+final class _Albums implements AlbumList, AlbumAudiences {
+  _Albums(this.listed);
+
+  final List<AlbumListing> listed;
+  final names = Completer<String?>();
+  final asked = <String>[];
+
+  @override
+  Future<List<AlbumListing>> list() async => listed;
+
+  @override
+  Future<String?> audience(String albumId) {
+    asked.add(albumId);
+    return names.future;
+  }
+}
+
+void main() {
+  group('the names', () {
+    late AlbumWorld w;
+
+    setUp(() async => w = await AlbumWorld.open());
+    tearDown(() async => w.close());
+
+    void sharedWith(List<String> subjects, {int members = 200}) {
+      w.wire.answer = (request, _) => switch (request.url.path) {
+        '/api/v1/shares' => jsonOf({
+          'items': [
+            for (final subject in subjects)
+              {
+                'id': 'share-$subject',
+                'object': {
+                  'id': albumGlobal,
+                  'type': 'photos/album',
+                  'title': 'Holiday',
+                  'icon': 'album',
+                  'updated_at': '2026-01-01T00:00:00Z',
+                  'deep_link': '/photos/albums/x',
+                },
+                'subject': subject,
+                'role': 'viewer',
+                'created_at': '2026-01-01T00:00:00Z',
+              },
+          ],
+          'next_cursor': null,
+        }),
+        '/api/v1/household/members' when members == 200 => jsonOf({
+          'items': [
+            {'id': _sam, 'display_name': 'Sam', 'role': 'member'},
+            {'id': _bea, 'display_name': 'Bea', 'role': 'member'},
+          ],
+        }),
+        _ => http.Response('{}', members),
+      };
+    }
+
+    for (final (subjects, words) in [
+      ([_bea], 'Bea'),
+      ([_sam, _bea], 'Bea and Sam'),
+      ([_sam, _bea, 'stube:core:account:x'], 'Bea, Sam and one other person'),
+      (['stube:core:account:x', 'stube:core:account:y'], '2 people'),
+      (
+        [_bea, _household],
+        'everyone in the household, including people who join later',
+      ),
+    ]) {
+      test('are "$words" for ${subjects.length} shares', () async {
+        sharedWith(subjects);
+        expect(await w.albums().audience(albumGlobal), words);
+        expect(w.wire.seen.first.url.queryParameters['object'], albumGlobal);
+      });
+    }
+
+    test('are unknown, not private, when no share is listed', () async {
+      sharedWith([]);
+      expect(await w.albums().audience(albumGlobal), isNull);
+    });
+
+    test('are unknown when the household cannot be read', () async {
+      sharedWith([_bea], members: 500);
+      expect(await w.albums().audience(albumGlobal), isNull);
+    });
+  });
+
+  group('the warning', () {
+    const shared = AlbumListing(id: 'a', role: 'owner', shared: true);
+    const plain = AlbumListing(id: 'b', role: 'owner');
+
+    Future<_Albums> show(WidgetTester tester, String id) async {
+      final albums = _Albums(const [shared, plain]);
+      final offer = await DestinationOffer.read(albums);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          home: Scaffold(
+            body: AlbumPicker(
+              offer: offer,
+              broken: false,
+              destination: offer.choose(id)!,
+              acknowledged: false,
+              onChoose: (_) {},
+              onAcknowledged: (_) {},
+            ),
+          ),
+        ),
+      );
+      return albums;
+    }
+
+    testWidgets('names_who_sees_a_shared_album', (tester) async {
+      final albums = await show(tester, 'a');
+      expect(find.textContaining('This album is shared.'), findsOneWidget);
+
+      albums.names.complete('Bea and Sam');
+      await tester.pump();
+      expect(
+        find.textContaining('This album is shared with Bea and Sam.'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('with their location'), findsOneWidget);
+    });
+
+    testWidgets('stays_when_the_names_are_unknown', (tester) async {
+      final albums = await show(tester, 'a');
+      albums.names.complete(null);
+      await tester.pump();
+      expect(find.textContaining('This album is shared.'), findsOneWidget);
+    });
+
+    testWidgets('asks_nothing_for_an_album_not_listed_as_shared', (
+      tester,
+    ) async {
+      final albums = await show(tester, 'b');
+      expect(albums.asked, isEmpty);
+      expect(find.textContaining("can't check who can see"), findsOneWidget);
+    });
+  });
+}
