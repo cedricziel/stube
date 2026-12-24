@@ -1,6 +1,6 @@
 ## 1. Try the same series in two calendar apps
 
-- [ ] 1.1 Start with `test_pickup_in_both_zones` against missing files. Supply synthetic before and after .ics files and a repeatable import drill so members can check both local displays without sharing personal data. Confirm with an independent calendar reader.
+- [x] 1.1 Start with `test_pickup_in_both_zones` against missing files. Supply synthetic before and after .ics files and a repeatable import drill so members can check both local displays without sharing personal data. Confirm with an independent calendar reader.
 
 ## 2. Keep unrelated appointments out of an import
 
