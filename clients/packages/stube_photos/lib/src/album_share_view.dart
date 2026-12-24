@@ -265,18 +265,18 @@ class _AlbumShareViewState extends State<AlbumShareView> {
         StubeSettingsGroup(
           title: 'Share with',
           children: [
+            for (final member in others)
+              _row(
+                name: member.displayName,
+                action: 'Share',
+                onPressed: (name) => _share(member.id, name),
+              ),
             if (household != null)
               _row(
                 name: _everyone,
                 everyone: true,
                 action: 'Share',
                 onPressed: (name) => _share(household, name),
-              ),
-            for (final member in others)
-              _row(
-                name: member.displayName,
-                action: 'Share',
-                onPressed: (name) => _share(member.id, name),
               ),
           ],
         ),
