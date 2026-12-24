@@ -1,7 +1,7 @@
 import { createTestContext } from "@stube/sdk/testing";
-import { render, screen } from "@testing-library/svelte";
+import { render, screen, waitFor } from "@testing-library/svelte";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { SharePanel } from "../src/index.ts";
 import { axeViolations } from "./axe.ts";
 
@@ -29,7 +29,19 @@ const share = {
   created_by: GRACE,
 };
 
-function panel(api: Record<string, unknown>) {
+/** Opens the "Share with" list and chooses `name`. */
+async function pick(
+  user: ReturnType<typeof userEvent.setup>,
+  name: string,
+): Promise<void> {
+  await user.click(screen.getByRole("combobox", { name: "Share with" }));
+  await user.click(screen.getByRole("option", { name }));
+}
+
+function panel(
+  api: Record<string, unknown>,
+  props: Record<string, unknown> = {},
+) {
   const ctx = createTestContext({
     api: {
       "POST /api/v1/authz/check": { allowed: true },
@@ -51,7 +63,7 @@ function panel(api: Record<string, unknown>) {
       ...api,
     },
   });
-  render(SharePanel, { ctx, object: OBJECT, formats });
+  render(SharePanel, { ctx, object: OBJECT, formats, ...props });
   return ctx;
 }
 
@@ -86,6 +98,227 @@ describe("SharePanel", () => {
       ),
     ).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Create link" })).toBeNull();
+  });
+
+  it("an_album_is_shared_with_the_household_for_looking_only", async () => {
+    const user = userEvent.setup();
+    let sent: unknown = null;
+    const ctx = panel(
+      {
+        [`GET /api/v1/shares?object=${object}&limit=200`]: {
+          items: [],
+          next_cursor: null,
+        },
+        "POST /api/v1/shares": async (request: Request) => {
+          sent = await request.json();
+          return Response.json({ ...share, id: SHARE }, { status: 201 });
+        },
+      },
+      { roles: { viewer: "Can view" }, links: false, everyone: true },
+    );
+
+    await screen.findByRole("combobox", { name: "Share with" });
+    expect(
+      screen.getByText(
+        "“Everyone in the household” also includes people who join later. Guests cannot see it.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Create link" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Access" })).toBeNull();
+
+    await pick(user, "Everyone in the household");
+    await user.click(screen.getByRole("button", { name: "Share" }));
+
+    expect(sent).toEqual({
+      object: OBJECT,
+      subject: ctx.session.householdId,
+      role: "viewer",
+      audience: "members",
+    });
+  });
+
+  it("people_come_before_everyone_and_one_click_never_shares_with_everyone", async () => {
+    const user = userEvent.setup();
+    let sent: unknown = null;
+    panel(
+      {
+        [`GET /api/v1/shares?object=${object}&limit=200`]: {
+          items: [],
+          next_cursor: null,
+        },
+        "POST /api/v1/shares": async (request: Request) => {
+          sent = await request.json();
+          return Response.json({ ...share, id: SHARE }, { status: 201 });
+        },
+      },
+      { roles: { viewer: "Can view" }, links: false, everyone: true },
+    );
+
+    const person = await screen.findByRole("combobox", { name: "Share with" });
+    expect(person.textContent).toContain("Grace");
+    await user.click(person);
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent.trim()),
+    ).toEqual(["Grace", "Heidi", "Everyone in the household"]);
+    await user.keyboard("{Escape}");
+
+    await user.click(screen.getByRole("button", { name: "Share" }));
+
+    expect(sent).toMatchObject({ subject: GRACE });
+    expect(sent).not.toHaveProperty("audience");
+  });
+
+  it("everyone_alone_is_not_picked_until_the_person_does", async () => {
+    const user = userEvent.setup();
+    let sent: unknown = null;
+    const ctx = panel(
+      {
+        [`GET /api/v1/shares?object=${object}&limit=200`]: {
+          items: [],
+          next_cursor: null,
+        },
+        "GET /api/v1/household/members?limit=200": {
+          items: [],
+          next_cursor: null,
+        },
+        "POST /api/v1/shares": async (request: Request) => {
+          sent = await request.json();
+          return Response.json({ ...share, id: SHARE }, { status: 201 });
+        },
+      },
+      { roles: { viewer: "Can view" }, links: false, everyone: true },
+    );
+
+    await screen.findByRole("combobox", { name: "Share with" });
+    const button = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Share",
+    });
+    expect(button.disabled).toBe(true);
+
+    await pick(user, "Everyone in the household");
+    await user.click(screen.getByRole("button", { name: "Share" }));
+
+    expect(sent).toMatchObject({ subject: ctx.session.householdId });
+  });
+
+  it("after_a_share_the_next_person_is_offered_not_everyone", async () => {
+    const user = userEvent.setup();
+    const shared: unknown[] = [];
+    panel(
+      {
+        [`GET /api/v1/shares?object=${object}&limit=200`]: () =>
+          Response.json({ items: shared, next_cursor: null }),
+        "POST /api/v1/shares": async (request: Request) => {
+          const body = (await request.json()) as { subject: string };
+          shared.push({
+            ...share,
+            id: `stube:core:share:${SHARE}`,
+            subject: body.subject,
+            role: "viewer",
+          });
+          return Response.json({ ...share, id: SHARE }, { status: 201 });
+        },
+      },
+      { roles: { viewer: "Can view" }, links: false, everyone: true },
+    );
+
+    const person = await screen.findByRole("combobox", { name: "Share with" });
+    await user.click(screen.getByRole("button", { name: "Share" }));
+
+    await waitFor(() => {
+      expect(person.textContent).toContain("Heidi");
+    });
+    expect(person.textContent).not.toContain("Everyone");
+  });
+
+  it("a_dialog_with_its_own_title_leaves_out_the_heading_and_keeps_the_name", async () => {
+    panel({}, { heading: false });
+
+    await screen.findByRole("button", { name: "Share" });
+
+    expect(screen.queryByRole("heading", { name: "Sharing" })).toBeNull();
+    expect(screen.getByRole("region", { name: "Sharing" })).toBeTruthy();
+  });
+
+  it("the_heading_is_there_by_default", async () => {
+    panel({});
+
+    expect(
+      await screen.findByRole("heading", { name: "Sharing" }),
+    ).toBeTruthy();
+  });
+
+  it("guests_are_not_offered_an_album", async () => {
+    const user = userEvent.setup();
+    panel(
+      {
+        [`GET /api/v1/shares?object=${object}&limit=200`]: {
+          items: [],
+          next_cursor: null,
+        },
+        "GET /api/v1/household/members?limit=200": {
+          items: [
+            { id: GRACE, display_name: "Grace", role: "member" },
+            { id: HEIDI, display_name: "Heidi", role: "guest" },
+          ],
+          next_cursor: null,
+        },
+      },
+      { roles: { viewer: "Can view" }, links: false, everyone: true },
+    );
+
+    await user.click(
+      await screen.findByRole("combobox", { name: "Share with" }),
+    );
+
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent.trim()),
+    ).toEqual(["Grace", "Everyone in the household"]);
+  });
+
+  it("tells_its_owner_after_a_share_and_after_a_removal", async () => {
+    const user = userEvent.setup();
+    const onchange = vi.fn();
+    panel(
+      {
+        [`DELETE /api/v1/shares/${SHARE}`]: new Response(null, { status: 204 }),
+        "POST /api/v1/shares": Response.json(share, { status: 201 }),
+      },
+      { onchange },
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Share" }));
+    await waitFor(() => {
+      expect(onchange).toHaveBeenCalledTimes(1);
+    });
+    await user.click(screen.getByRole("button", { name: "Remove access" }));
+    await waitFor(() => {
+      expect(onchange).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it("a_household_share_is_named_for_everyone_and_not_offered_twice", async () => {
+    panel(
+      {
+        [`GET /api/v1/shares?object=${object}&limit=200`]: {
+          items: [
+            {
+              ...share,
+              subject:
+                "stube:core:household:00000000-0000-7000-8000-000000000002",
+              audience: "members",
+              role: "viewer",
+            },
+          ],
+          next_cursor: null,
+        },
+      },
+      { roles: { viewer: "Can view" }, links: false, everyone: true },
+    );
+
+    expect(await screen.findByText("Can view")).toBeTruthy();
+    expect(screen.getAllByText("Everyone in the household")).toHaveLength(1);
+    expect(screen.queryByText("Household, members")).toBeNull();
   });
 
   it("has_no_axe_violations", async () => {

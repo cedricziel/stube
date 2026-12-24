@@ -26,6 +26,7 @@ import 'package:photos/backup/library_source.dart';
 import 'package:photos/backup/native_uploads.dart';
 import 'package:photos/backup/overdue_backup.dart';
 import 'package:photos/backup/pending_continue.dart';
+import 'package:photos/backup/run_keeper.dart';
 import 'package:photos/photos_backup_composition.dart';
 import 'package:photos/photos_backup_onboarding.dart';
 import 'package:photos/photos_backup_settings_page.dart';
@@ -33,6 +34,33 @@ import 'package:photos/photos_backup_setup_form.dart';
 
 import 'backup/support/fake_native_uploads.dart';
 import 'support/backup_world.dart';
+
+/// The phone's hold on a run (a foreground service, or on an iPhone a continued processing task),
+/// which counts what it was asked.
+final class _CountingKeeper implements RunKeeper {
+  var holds = 0;
+  var releases = 0;
+
+  @override
+  Future<bool> hold() async {
+    holds++;
+    return true;
+  }
+
+  @override
+  Future<void> show({
+    required int done,
+    required int? total,
+    int bytes = 0,
+    int? bytesTotal,
+  }) async {}
+
+  @override
+  Future<void> release() async => releases++;
+
+  @override
+  set onLost(VoidCallback? callback) {}
+}
 
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
@@ -310,9 +338,11 @@ void main() {
 
   Future<(PhotosBackup, PhotosBackupSettings)> setUpPhone({
     FakeNativeUploads? native,
+    RunKeeper? keeper,
     bool offerAutomatic = false,
   }) async {
     final backup = w.makeBackup(
+      keeper: keeper,
       nativeUploads: native,
       offerAutomatic: offerAutomatic,
     );
@@ -467,6 +497,27 @@ void main() {
           BackupRunRefusal.turnedOff,
         ),
       ),
+    );
+  });
+
+  test('turn_off_ends_the_run_the_phone_holds_and_lets_it_go', () async {
+    final keeper = _CountingKeeper();
+    final (backup, settings) = await setUpPhone(keeper: keeper);
+    final release = await holdRun(backup);
+    expect(keeper.holds, 1, reason: 'the run is held by the phone');
+    expect(keeper.releases, 0);
+
+    final off = settings.turnOff();
+    release();
+    await off;
+    await ends(backup);
+    await pumpEventQueue();
+
+    expect(backup.busy, isFalse);
+    expect(
+      keeper.releases,
+      1,
+      reason: 'the continued task ends and its request is taken back',
     );
   });
 

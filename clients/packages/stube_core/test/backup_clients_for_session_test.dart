@@ -138,4 +138,42 @@ void main() {
       expect(request.headers['authorization'], isNull);
     }
   });
+
+  test('household_members_are_read_with_the_account_token', () async {
+    Object? body = {
+      'items': [
+        {
+          'id': 'stube:core:account:a',
+          'username': 'alex',
+          'display_name': 'Alex',
+          'email': null,
+          'role': 'owner',
+        },
+      ],
+      'next_cursor': null,
+    };
+    final requests = <http.Request>[];
+    final members = HouseholdMembersClient(
+      session: session,
+      httpClient: MockClient((request) async {
+        requests.add(request);
+        return http.Response(
+          jsonEncode(body),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
+      isCurrent: () => true,
+      onAuthenticationFailure: (_) async {},
+    );
+
+    expect(await members.listMembers(), [
+      (id: 'stube:core:account:a', displayName: 'Alex', role: 'owner'),
+    ]);
+    expect(requests.single.url.path, '/api/v1/household/members');
+    expect(requests.single.headers['authorization'], 'Bearer active-token');
+
+    body = {'items': 'none'};
+    expect(members.listMembers(), throwsFormatException);
+  });
 }

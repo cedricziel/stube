@@ -5,10 +5,13 @@ import 'package:stube_core/stube_core.dart'
     show
         AccountSession,
         AlbumAssetSkip,
+        HouseholdMembersClient,
+        ObjectShare,
         OwnedAlbumsPage,
         PhotosAlbumsClient,
         PhotosAlbumsMalformed,
         RequestPastDeadline,
+        SharingClient,
         StubeProblem;
 import 'package:stube_core/upload.dart'
     show UploadFailed, UploadFailureKind, UploadServerFailure;
@@ -57,8 +60,8 @@ const _pageBound = 50;
 ///
 /// [SdkAlbums.forSession] is the one way to build it. It is not constructed anywhere in the
 /// app yet.
-final class SdkAlbums implements AlbumAdds {
-  SdkAlbums._(this._client, this._guard);
+final class SdkAlbums implements AlbumAdds, AlbumAudiences {
+  SdkAlbums._(this._client, this._sharing, this._members, this._guard);
 
   /// The adapter for one run of [session]'s account.
   ///
@@ -81,10 +84,23 @@ final class SdkAlbums implements AlbumAdds {
       cancel: cancel,
       timeout: timeout,
     );
+    final guarded = guard.wrap(httpClient);
     return SdkAlbums._(
       PhotosAlbumsClient.forSession(
         session,
-        httpClient: guard.wrap(httpClient),
+        httpClient: guarded,
+        isCurrent: isCurrent,
+        onAuthenticationFailure: onAuthenticationFailure,
+      ),
+      SharingClient.forSession(
+        session,
+        httpClient: guarded,
+        isCurrent: isCurrent,
+        onAuthenticationFailure: onAuthenticationFailure,
+      ),
+      HouseholdMembersClient(
+        session: session,
+        httpClient: guarded,
         isCurrent: isCurrent,
         onAuthenticationFailure: onAuthenticationFailure,
       ),
@@ -93,6 +109,8 @@ final class SdkAlbums implements AlbumAdds {
   }
 
   final PhotosAlbumsClient _client;
+  final SharingClient _sharing;
+  final HouseholdMembersClient _members;
   final LandingGuard _guard;
 
   // One call: the run is looked at before and after, and a fault is read only after that look,
@@ -137,6 +155,34 @@ final class SdkAlbums implements AlbumAdds {
       cursor = next;
     }
     throw const RemoteFailure();
+  }
+
+  @override
+  Future<String?> audience(String albumId) async {
+    try {
+      final shares = await _run(() => _sharing.shares(albumId));
+      if (shares.isEmpty) return null;
+      if (shares.any((s) => s.subject.startsWith('stube:core:household:'))) {
+        return 'everyone in the household, including people who join later';
+      }
+      final members = await _run(_members.listMembers);
+      return _people(shares, {for (final m in members) m.id: m.displayName});
+    } on Object {
+      return null;
+    }
+  }
+
+  static String _people(List<ObjectShare> shares, Map<String, String> names) {
+    final known = [for (final share in shares) ?names[share.subject]]..sort();
+    final unknown = shares.length - known.length;
+    final all = [
+      ...known,
+      if (unknown == 1) known.isEmpty ? 'one person' : 'one other person',
+      if (unknown > 1)
+        known.isEmpty ? '$unknown people' : '$unknown other people',
+    ];
+    if (all.length == 1) return all.single;
+    return '${all.take(all.length - 1).join(', ')} and ${all.last}';
   }
 
   Future<OwnedAlbumsPage> _read(String? cursor) async {

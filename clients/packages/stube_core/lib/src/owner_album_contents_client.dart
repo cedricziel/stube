@@ -94,6 +94,29 @@ final class ThumbnailTransfer {
     }
   }
 
+  /// The file name the server gave the body, from the encoded `filename*` of its
+  /// `Content-Disposition` (RFC 6266); null when it gave none that can be read. It is the
+  /// server's text: a caller that names a file with it cleans it first.
+  String? get fileName => _fileName;
+  String? _fileName;
+
+  static final _encodedName = RegExp(
+    r"filename\*=UTF-8''([^;\s]+)",
+    caseSensitive: false,
+  );
+
+  void _readFileName(http.StreamedResponse response) {
+    if (response.statusCode != 200) return;
+    final header = response.headers['content-disposition'] ?? '';
+    final encoded = _encodedName.firstMatch(header)?.group(1);
+    if (encoded == null) return;
+    try {
+      _fileName = Uri.decodeComponent(encoded);
+    } on Object {
+      // A name that is not valid percent-encoded UTF-8 is no name.
+    }
+  }
+
   /// Whether [cancel] was called.
   bool get isCancelled => _abort.isCompleted;
 
@@ -341,7 +364,8 @@ class OwnerAlbumContentsClient {
   /// Reads the name, description, photo order and revision together before the owner edits an album.
   Future<({String title, String description, String sort, int revision})>
   albumDetails(String albumId) async {
-    final album = await ownedAlbum(albumId);
+    final album = await this.album(albumId);
+    if (album.role != 'owner') throw StateError('Expected an owned album');
     return (
       title: album.title,
       description: album.description,
@@ -350,15 +374,15 @@ class OwnerAlbumContentsClient {
     );
   }
 
-  /// Reads one album the account owns.
-  Future<PhotosAlbum> ownedAlbum(String albumId) async {
+  /// Reads one album the account owns or that is shared with it.
+  Future<PhotosAlbum> album(String albumId) async {
     final id = _localId(albumId, 'album');
     await _prepareRequest();
     final api = PhotosApi(_client(transport: _guardedTransport(isCurrent)));
     final album = await api.getAlbum(id: id);
     _checkCurrent();
-    if (album.id != 'stube:photos:album:$id' || album.role != 'owner') {
-      throw StateError('Expected the requested owned album');
+    if (album.id != 'stube:photos:album:$id') {
+      throw StateError('Expected the requested album');
     }
     return album;
   }
@@ -937,6 +961,7 @@ class _OwnerAlbumThumbnailSendGuard extends http.BaseClient {
       transfer._sendFinished();
       rethrow;
     }
+    transfer._readFileName(response);
     final body = transfer._track(response.stream);
     try {
       // Never read an error body, or refresh and replay, for a stale call.
