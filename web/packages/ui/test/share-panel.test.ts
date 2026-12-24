@@ -135,7 +135,8 @@ describe("SharePanel", () => {
           items: [
             {
               ...share,
-              subject: "stube:core:household:00000000-0000-7000-8000-000000000002",
+              subject:
+                "stube:core:household:00000000-0000-7000-8000-000000000002",
               audience: "members",
               role: "viewer",
             },
