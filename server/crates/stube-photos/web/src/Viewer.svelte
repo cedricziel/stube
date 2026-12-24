@@ -735,6 +735,7 @@
 <Dialog
   bind:open
   fullscreen
+  fill
   title={asset ? assetLabel(asset) : "Photo"}
   description={asset
     ? `${String(index + 1)} of ${String(items.length)} loaded${addedBy ? ` · Added by ${addedBy}` : ""}`
@@ -872,9 +873,12 @@
        live region that is replaced together with its message may not be announced. -->
   <p class="notice state-notice" role="status">{statusText}</p>
   </div>
+  {#snippet corner()}
+    <IconButton label="Close" icon="close" onclick={() => (open = false)} />
+  {/snippet}
   {#snippet actions()}
     <!-- The dialog's own row does not wrap and squeezes its buttons on a narrow screen. The tools wrap on
-         their own and keep their size; Previous, Next and Close stay together. The DOM order is the tab
+         their own and keep their size; Previous and Next stay together. The DOM order is the tab
          order. A wrapping variant of the shared `actions` row is for the second consumer. -->
     <div class="viewer-actions">
       <div class="tools">
@@ -945,7 +949,6 @@
       <div class="steps">
         <IconButton class="nav" label="Previous photo" icon="chevron-left" aria-disabled={index <= 0} onclick={() => { move(-1); }} />
         <IconButton class="nav" label="Next photo" icon="chevron-right" aria-disabled={index >= items.length - 1} onclick={() => { move(1); }} />
-        <IconButton label="Close" icon="close" onclick={() => (open = false)} />
       </div>
     </div>
   {/snippet}
@@ -958,25 +961,21 @@
 <style>
   .frame {
     position: relative;
-    /* What the dialog spends around the stage: its padding, title and the row of controls. On a phone
-       the controls take a second row. */
-    --viewer-chrome: calc(var(--space-16) * 3);
+    min-block-size: 0;
   }
-  @media (max-width: 30rem) {
-    .frame {
-      --viewer-chrome: calc(var(--space-16) * 3 + var(--control-md) + var(--space-2));
-    }
-  }
+  /* The dialog gives the picture the height that its title and controls leave. */
   .viewer {
     display: grid;
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-3);
+    block-size: 100%;
   }
   .viewer.withInfo {
-    grid-template-columns: 1fr calc(var(--space-16) * 5);
+    grid-template-columns: minmax(0, 1fr) calc(var(--space-16) * 5);
   }
   .info {
     min-inline-size: 0;
-    max-block-size: calc(100vh - var(--viewer-chrome));
     overflow: auto;
     padding: var(--space-3);
     border-radius: var(--radius-md);
@@ -1010,20 +1009,14 @@
   }
   @media (max-width: 720px) {
     .viewer.withInfo {
-      grid-template-columns: 1fr;
-    }
-    .viewer.withInfo .stage {
-      block-size: calc((100vh - var(--viewer-chrome)) / 2);
-    }
-    .info {
-      max-block-size: calc((100vh - var(--viewer-chrome)) / 2 - var(--space-3));
+      grid-template-rows: repeat(2, minmax(0, 1fr));
+      grid-template-columns: minmax(0, 1fr);
     }
   }
   .stage {
     position: relative;
     display: grid;
     place-items: center;
-    block-size: calc(100vh - var(--viewer-chrome));
     background: var(--surface-sunken);
     border-radius: var(--radius-md);
     overflow: hidden;
