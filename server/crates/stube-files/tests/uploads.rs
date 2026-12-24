@@ -1108,8 +1108,9 @@ async fn retention_releases_history_after_membership_loss() {
         None,
     )
     .await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    assert_eq!(body["type"], error.type_uri());
+    // A fresh HTTP request is rejected before dispatch by the gateway.
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(body.get("previous").is_none());
     stube_files::purge::expire(&world.context(), &scope)
         .await
         .unwrap();
