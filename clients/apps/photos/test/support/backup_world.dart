@@ -11,6 +11,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:photos/backup/account_scope.dart';
+import 'package:photos/backup/background_tasks.dart';
 import 'package:photos/backup/backup_access.dart';
 import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/backup/backup_policy.dart';
@@ -332,7 +333,11 @@ final class BackupWorld {
   final _made = <PhotosBackup>[];
 
   /// A backup of the account, closed by [close].
-  PhotosBackup makeBackup({RunKeeper? keeper, NativeUploads? nativeUploads}) {
+  PhotosBackup makeBackup({
+    RunKeeper? keeper,
+    BackgroundTasks? tasks,
+    NativeUploads? nativeUploads,
+  }) {
     final made = PhotosBackup(
       session: session,
       directories: directories,
@@ -351,6 +356,7 @@ final class BackupWorld {
         keeper: keeper,
         nativeUploads: nativeUploads,
       ),
+      tasks: tasks,
       clock: () => now,
       sleep: (wait) async {
         await sleepGate?.future;

@@ -1328,6 +1328,20 @@ void main() {
       expect(asked, ['schedule', 'cancel']);
     });
 
+    testWidgets('an_android_phone_is_asked_without_being_told_how', (
+      tester,
+    ) async {
+      await arrange(tester);
+      chooseAutomatic(alex);
+
+      await start(tester, silentNetwork());
+      for (var i = 0; i < 80 && asked.isEmpty; i++) {
+        await real_(tester, const Duration(milliseconds: 25));
+      }
+
+      expect(asked, ['schedule']);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
     group('a choice saved as off is applied again at start', () {
       FakeNativeUploads held() {
         final chunks = Directory.systemTemp.createTempSync('native-start');
@@ -1390,8 +1404,8 @@ void main() {
       await start(tester, silentNetwork());
       await real_(tester, const Duration(milliseconds: 200));
 
-      expect(asked, isEmpty, reason: 'the test platform is not an iPhone');
-    });
+      expect(asked, isEmpty);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
     testWidgets('a_build_that_does_not_offer_the_switch_shows_none', (
       tester,

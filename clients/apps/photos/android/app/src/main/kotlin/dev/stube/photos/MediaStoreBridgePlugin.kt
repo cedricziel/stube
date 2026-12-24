@@ -85,6 +85,7 @@ class MediaStoreBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                     "read" -> readItem(app, call)
                     "close" -> closeItem(call)
                     "mediaLocation" -> mediaLocationGranted(app)
+                    "access" -> accessTo(app)
                     else -> {
                         main.post { result.notImplemented() }
                         return@execute
@@ -174,6 +175,26 @@ class MediaStoreBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     private fun mediaLocationGranted(app: Context): Boolean =
         app.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) ==
             PackageManager.PERMISSION_GRANTED
+
+    // Which photos and videos the app may read, asked of the app's context: photo_manager needs an
+    // activity for it, which a backup run without a screen does not have.
+    private fun accessTo(app: Context): String {
+        fun granted(permission: String) =
+            app.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            return if (granted(Manifest.permission.READ_EXTERNAL_STORAGE)) "all" else "none"
+        }
+        val images = granted(Manifest.permission.READ_MEDIA_IMAGES)
+        val videos = granted(Manifest.permission.READ_MEDIA_VIDEO)
+        val selected =
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+                granted(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+        return when {
+            images && videos -> "all"
+            images || videos || selected -> "some"
+            else -> "none"
+        }
+    }
 
     private fun closeItem(call: MethodCall): Map<String, Any> {
         val handle = call.argument<Int>("handle") ?: throw IllegalArgumentException()
