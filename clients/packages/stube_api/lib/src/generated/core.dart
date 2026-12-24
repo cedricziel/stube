@@ -385,12 +385,14 @@ class CoreApi {
 
   /// listShareLinks
   Future<LinksPage> listShareLinks({
+    bool? mine,
     String? object,
     String? cursor,
     int? limit,
   }) => _client.get<LinksPage>(
     '/api/v1/share-links',
     query: {
+      'mine': mine?.toString(),
       'object': object?.toString(),
       'cursor': cursor?.toString(),
       'limit': limit?.toString(),
@@ -400,12 +402,14 @@ class CoreApi {
 
   /// listShareLinks, all pages.
   Stream<LinkItem> listShareLinksAll({
+    bool? mine,
     String? object,
     String? cursor,
     int? limit,
   }) => _client.pages(
     '/api/v1/share-links',
     query: {
+      'mine': mine?.toString(),
       'object': object?.toString(),
       'cursor': cursor?.toString(),
       'limit': limit?.toString(),
