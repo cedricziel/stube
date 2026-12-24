@@ -45,7 +45,13 @@ impl<'a> Card<'a> {
             if field.chars().any(|c| c.is_control() && c != '\t') {
                 return None;
             }
-            let (key, value) = field.split_once(':')?;
+            let mut quoted = false;
+            let (key, value) = field.split_once(|c| {
+                if c == '"' {
+                    quoted = !quoted;
+                }
+                c == ':' && !quoted
+            })?;
             let key = key.split(';').next()?.rsplit('.').next()?;
             if key.is_empty() || !key.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-') {
                 return None;

@@ -18,6 +18,7 @@ fn selected_card_round_trip() {
 fn reject_ambiguous_import() {
     for invalid in [
         CARD.repeat(2),
+        CARD.replace("UID:shop", r#"UID;X-SOURCE="urn:example:shop"#),
         CARD.replace("FN:", "BEGIN:VCARD\r\nFN:"),
         CARD.replace("FN:", "item.BEGIN:VCARD\r\nFN:"),
         CARD.replace("UID:shop", "UID:a\r\nUID:b"),
@@ -31,4 +32,10 @@ fn reject_ambiguous_import() {
     ] {
         assert!(Card::parse(&invalid).is_none());
     }
+}
+
+#[test]
+fn quoted_parameter_does_not_change_identity() {
+    let source = CARD.replace("UID:shop", r#"UID;X-SOURCE="urn:example":shop"#);
+    assert_eq!(Card::parse(&source).as_ref().map(Card::uid), Some("shop"));
 }
