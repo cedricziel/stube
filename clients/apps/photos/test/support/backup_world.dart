@@ -342,6 +342,7 @@ final class BackupWorld {
   /// A backup of the account, closed by [close].
   PhotosBackup makeBackup({
     RunKeeper? keeper,
+    BackgroundTasks? tasks,
     NativeUploads? nativeUploads,
     bool offerAutomatic = false,
   }) {
@@ -371,7 +372,7 @@ final class BackupWorld {
         keeper: keeper,
         nativeUploads: nativeUploads,
       ),
-      tasks: BackgroundTasks(channel: channel),
+      tasks: tasks ?? BackgroundTasks(channel: channel),
       offerAutomatic: offerAutomatic,
       clock: () => now,
       sleep: (wait) async {
