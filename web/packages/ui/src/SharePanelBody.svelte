@@ -49,7 +49,7 @@
      */
     everyone?: boolean;
     /** Called after a share or an access was added or removed and the list was read again. */
-    onchange?: () => void;
+    onchange?: (() => void) | undefined;
   } = $props();
 
   const EXPIRY_OPTIONS = [

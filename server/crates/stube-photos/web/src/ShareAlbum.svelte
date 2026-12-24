@@ -60,9 +60,6 @@
 </Dialog>
 
 <style>
-  .notes {
-    margin-block-start: var(--space-3);
-  }
   .count {
     margin: var(--space-3) 0 0;
     color: var(--ink);
