@@ -141,7 +141,8 @@ fn timezone<'a>(lines: &mut Lines<'a>) -> Option<&'a str> {
         timestamp(fields.remove("DTSTART")?)?;
         for key in ["TZOFFSETFROM", "TZOFFSETTO"] {
             let offset = fields.remove(key)?;
-            if offset.len() != 5
+            if offset == "-0000"
+                || offset.len() != 5
                 || !offset.starts_with(['+', '-'])
                 || !offset[1..].bytes().all(|b| b.is_ascii_digit())
                 || &offset[1..3] > "23"
@@ -194,7 +195,7 @@ fn validate_events(events: Vec<Fields<'_>>, zone: &str) -> Option<String> {
         (end > start).then_some(())?;
         fields.remove("SUMMARY")?;
         if let Some(sequence) = fields.remove("SEQUENCE") {
-            sequence.parse::<u32>().ok()?;
+            i32::try_from(sequence.parse::<u32>().ok()?).ok()?;
         }
         if let Some(original) = fields.remove(recurrence_key.as_str()) {
             exception

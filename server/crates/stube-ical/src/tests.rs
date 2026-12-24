@@ -73,3 +73,16 @@ fn rejects_excessive_count_and_malformed_folds() {
         assert!(Series::parse(invalid.as_bytes()).is_none());
     }
 }
+
+#[test]
+fn rejects_invalid_sequence_and_negative_zero_offset() {
+    for invalid in [
+        EDITED.replace("SEQUENCE:1", "SEQUENCE:4294967295"),
+        EDITED.replace("SEQUENCE:1", "SEQUENCE:-1"),
+        EDITED.replace("TZOFFSETTO:+0100", "TZOFFSETTO:-0000"),
+    ] {
+        assert!(Series::parse(invalid.as_bytes()).is_none());
+    }
+    let largest = EDITED.replace("SEQUENCE:1", "SEQUENCE:2147483647");
+    assert!(Series::parse(largest.as_bytes()).is_some());
+}
