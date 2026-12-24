@@ -1,0 +1,183 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:photos/signed_in_screen.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+import 'support/album_session.dart';
+import 'support/app_fixture.dart';
+
+const _alex = 'stube:core:account:00000000-0000-7000-8000-00000000000a';
+const _album = '018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
+const _photos = 60;
+
+http.Response _page(List<Object> items) => http.Response(
+  jsonEncode({'items': items, 'next_cursor': null}),
+  200,
+  headers: {'content-type': 'application/json'},
+);
+
+/// A server with one album of [_photos] photos that have no thumbnails yet.
+http.Client _server() => MockClient((request) async {
+  final path = request.url.path;
+  if (path == '/api/photos/v1/albums') {
+    return _page([
+      {
+        'count': _photos,
+        'description': '',
+        'id': _album,
+        'role': 'owner',
+        'shared': false,
+        'title': 'Hillside',
+        'updated_at': '2026-01-01T00:00:00Z',
+      },
+    ]);
+  }
+  if (path.endsWith('/assets')) {
+    return _page([
+      for (var i = 0; i < _photos; i++)
+        {
+          'archived': false,
+          'favourite': false,
+          'has_motion': false,
+          'id':
+              'stube:photos:asset:00000000-0000-7000-8000-${'$i'.padLeft(12, '0')}',
+          'kind': 'photo',
+          'taken_local': '2026-01-01T00:00:00',
+          'thumb_v': 'v1',
+          'thumbhash': 'AQID',
+        },
+    ]);
+  }
+  if (path.contains('/thumbnail/')) {
+    return http.Response(
+      '{"type":"urn:stube:problem:derivative-unavailable",'
+      '"title":"No thumbnail yet","status":404}',
+      404,
+      headers: {'content-type': 'application/problem+json'},
+    );
+  }
+  return http.Response('', 404);
+});
+
+void main() {
+  late Directory locks;
+  late http.Client client;
+
+  setUp(() async {
+    locks = await Directory.systemTemp.createTemp('album-page');
+    client = _server();
+  });
+
+  tearDown(() async {
+    client.close();
+    await locks.delete(recursive: true);
+  });
+
+  Future<void> openAlbum(
+    WidgetTester tester, {
+    Size size = const Size(390, 844),
+    double textScale = 1,
+  }) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = textScale;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final session = await albumSession(tester, accountId: _alex, locks: locks);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: SignedInScreen(
+          session: session,
+          httpClient: client,
+          isSessionActive: (_) => true,
+          onAuthenticationFailure: (_) async {},
+          onReauthenticate: (_) {},
+          onSignOut: (_) async {},
+          libraryContentBuilder: (_) => const Text('The Library'),
+        ),
+      ),
+    );
+    await settle(tester);
+    await tester.tap(find.text('Albums'));
+    await settle(tester);
+    await tester.tap(find.text('Hillside'));
+    await settle(tester);
+    expect(find.byType(StubeMediaGrid), findsOneWidget);
+  }
+
+  testWidgets('open_album_has_one_bar_with_its_name_and_count', (tester) async {
+    await openAlbum(tester);
+    expect(find.byType(AppBar), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(StubePageBar),
+        matching: find.text('Hillside'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('$_photos items'), findsOneWidget);
+    expect(find.byTooltip('Account'), findsNothing);
+
+    await tester.tap(find.byTooltip('Back to Albums'));
+    await settle(tester);
+    expect(find.byType(StubePageBar), findsNothing);
+    expect(find.byType(AppBar), findsOneWidget);
+    expect(find.byTooltip('Account'), findsOneWidget);
+  });
+
+  testWidgets('library_tab_keeps_its_bar_while_an_album_is_open', (
+    tester,
+  ) async {
+    await openAlbum(tester);
+    await tester.tap(find.text('Library'));
+    await settle(tester);
+    expect(find.text('The Library'), findsOneWidget);
+    expect(find.byTooltip('Account'), findsOneWidget);
+
+    await tester.tap(find.text('Albums'));
+    await settle(tester);
+    expect(find.text('$_photos items'), findsOneWidget);
+    expect(find.byTooltip('Account'), findsNothing);
+  });
+
+  testWidgets('album_photos_fill_the_page_with_the_library_margins', (
+    tester,
+  ) async {
+    await openAlbum(tester);
+    final tokens = StubeTheme.light().extension<StubeTokens>()!;
+    final grid = tester.getRect(find.byType(StubeMediaGrid));
+    expect(grid.top, tester.getRect(find.byType(StubePageBar)).bottom);
+    expect(grid.bottom, tester.getRect(find.byType(NavigationBar)).top);
+    final tiles = [
+      for (final tile in find.byType(StubeMediaTile).evaluate())
+        tester.getRect(find.byWidget(tile.widget)),
+    ];
+    expect(
+      tiles.map((tile) => tile.left).reduce((a, b) => a < b ? a : b),
+      tokens.space5,
+    );
+    expect(
+      tiles.map((tile) => tile.right).reduce((a, b) => a > b ? a : b),
+      moreOrLessEquals(390 - tokens.space5, epsilon: 0.1),
+    );
+  });
+
+  for (final (name, size, textScale) in const [
+    ('small_phone', Size(320, 568), 1.0),
+    ('small_phone_with_large_text', Size(320, 568), 2.0),
+    ('landscape', Size(844, 390), 1.0),
+  ]) {
+    testWidgets('open_album_fits_$name', (tester) async {
+      await openAlbum(tester, size: size, textScale: textScale);
+      expect(tester.takeException(), isNull);
+      expect(find.byTooltip('Back to Albums').hitTestable(), findsOneWidget);
+      expect(find.byType(StubeMediaTile).hitTestable(), findsWidgets);
+    });
+  }
+}

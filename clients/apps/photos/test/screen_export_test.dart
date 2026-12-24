@@ -47,7 +47,19 @@ const _forcePreviewUnavailable = bool.fromEnvironment(
   'PHOTOS_PREVIEW_EXPORT_FAIL',
 );
 const _dark = bool.fromEnvironment('PHOTOS_SCREEN_DARK');
-const _size = Size(393, 852);
+
+/// Another window for the album screens, as width x height, and its text size.
+const _window = String.fromEnvironment('PHOTOS_SCREEN_SIZE');
+final _size = switch (_window.split('x')) {
+  [final width, final height] => Size(
+    double.parse(width),
+    double.parse(height),
+  ),
+  _ => const Size(393, 852),
+};
+final _textScale = double.parse(
+  const String.fromEnvironment('PHOTOS_SCREEN_TEXT', defaultValue: '1'),
+);
 const _pixelRatio = 3.0;
 const _fontFamily = 'Atkinson Hyperlegible Next';
 final _fontPath =
@@ -124,7 +136,7 @@ void main() {
     final size = libraryCapture?.size ?? _size;
     tester.view.physicalSize = size * _pixelRatio;
     tester.view.devicePixelRatio = _pixelRatio;
-    tester.platformDispatcher.textScaleFactorTestValue = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = _textScale;
     addTearDown(tester.view.reset);
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
 
@@ -284,20 +296,15 @@ void main() {
                 // The app does not offer sharing yet, so the section stands alone here.
                 home: screen == 'album-share'
                     ? Scaffold(
-                        appBar: AppBar(title: const Text('Photos')),
-                        body: SingleChildScrollView(
-                          padding: EdgeInsets.all(
-                            StubeTheme.light().extension<StubeTokens>()!.space4,
-                          ),
-                          child: OwnerAlbumsSection(
-                            session: activeSession,
-                            httpClient: client,
-                            isSessionActive: (_) => true,
-                            onAuthenticationFailure: (_) async {},
-                            canShare: true,
-                            retryDeadline: (_) => null,
-                            onRetryAfter: (_, _) {},
-                          ),
+                        body: OwnerAlbumsSection(
+                          fillsPage: true,
+                          session: activeSession,
+                          httpClient: client,
+                          isSessionActive: (_) => true,
+                          onAuthenticationFailure: (_) async {},
+                          canShare: true,
+                          retryDeadline: (_) => null,
+                          onRetryAfter: (_, _) {},
                         ),
                       )
                     : SignedInScreen(
@@ -314,7 +321,7 @@ void main() {
                         isSessionActive: (_) => true,
                         onAuthenticationFailure: (_) async {},
                         onReauthenticate: (_) {},
-                        libraryContentBuilder: screen.startsWith('albums-tab')
+                        libraryContentBuilder: _onTab(screen)
                             ? (_) => const SizedBox.shrink()
                             : null,
                         onSignOut: (_) async {},
@@ -323,6 +330,11 @@ void main() {
       ),
     );
     await (library?.settleScreen(tester) ?? settle(tester));
+    if (_onTab(screen) && !screen.startsWith('albums-tab')) {
+      await tester.tap(find.text('Albums'));
+      await tester.pump();
+      await settle(tester);
+    }
 
     switch (screen) {
       case 'library':
@@ -504,7 +516,7 @@ void main() {
             reason: 'the still-preview image must decode before export',
           );
           expect(find.text('Still preview'), findsOneWidget);
-          expect(find.text('Back to album contents'), findsOneWidget);
+          expect(find.byTooltip('Back to album contents'), findsOneWidget);
         }
         if (screen == 'album-save') {
           await tester.ensureVisible(find.text('Save to device'));
@@ -536,6 +548,15 @@ void main() {
     );
   }, skip: output == null);
 }
+
+/// The screens of an open album are captured on the Albums tab, where people see them.
+bool _onTab(String screen) => const [
+  'albums-tab',
+  'album-contents',
+  'album-still-preview',
+  'album-save',
+  'shared-album',
+].any(screen.startsWith);
 
 /// Writes the settled capture boundary of [screen] as a PNG into [output].
 Future<void> _export(

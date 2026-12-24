@@ -275,17 +275,14 @@ class _SignedInScreenState extends State<SignedInScreen> {
             copies: widget.copies,
             now: now,
             findRequests: _albumFinds,
+            fillsPage: libraryContentBuilder != null,
           );
     if (libraryContentBuilder case final buildLibrary?) {
       if (albums case final ownerAlbums?) {
         return PhotosLibraryNavigation(
           key: ObjectKey(session),
           library: buildLibrary(session),
-          albums: SingleChildScrollView(
-            key: const ValueKey<String>('owner-albums-scroll'),
-            primary: true,
-            child: ownerAlbums,
-          ),
+          albums: ownerAlbums,
           accountName: name ?? '',
           onAccount: busy ? null : () => _pickAccount(context, renderedSession),
           onLibraryReturned: () =>

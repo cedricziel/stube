@@ -616,6 +616,13 @@ The signed-in Photos app SHALL load album pages and thumbnails through the accou
 - **WHEN** a signed-in owner opens one of the albums returned by that account's owner list
 - **THEN** the app requests `GET /albums/{id}/assets` through generated `PhotosApi.listAlbumAssets`, requests each next page with the returned cursor, displays server-returned assets in order, and loads visible previews through `PhotosApi.getAssetThumbnail` using the same account-bound SDK session
 
+#### Scenario: An open album has one bar
+
+- **WHEN** a person opens an album in Photos or Hub
+- **THEN** one bar replaces the bar of the album list and shows a back arrow named Back to Albums, the album's name, its number of items when known, and its actions in the order Share, Edit, favourites, Refresh
+- **AND** actions that do not fit beside a readable name are behind More actions, last ones first
+- **AND** the photos fill the rest of the page with the side margins and gaps of the Library, and scroll as one page
+
 #### Scenario: Read a full album description
 
 - **WHEN** an owner opens an album with a nonblank description and its contents load successfully, including an empty album

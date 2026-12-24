@@ -279,8 +279,8 @@ void main() {
     expect(find.bySemanticsLabel('Photo preview'), findsOneWidget);
     expect(find.text('Remove from album'), findsNothing);
 
-    await tap(tester, find.text('Back to album contents'));
-    await tap(tester, find.text('Back to Albums'));
+    await tap(tester, find.byTooltip('Back to album contents'));
+    await tap(tester, find.byTooltip('Back to Albums'));
     expect(find.byTooltip('Edit album Hillside'), findsNothing);
     expect(changes(), isEmpty);
   });
@@ -414,7 +414,7 @@ void main() {
     await tap(tester, find.byTooltip('Refresh album contents'));
     expect(find.byType(StubeMediaTile), findsNothing);
     expect(find.text('Leave album'), findsNothing);
-    await tap(tester, find.text('Back to Albums'));
+    await tap(tester, find.byTooltip('Back to Albums'));
     expect(find.text('Hillside'), findsNothing);
   });
 
@@ -424,7 +424,7 @@ void main() {
     expect(find.text('Shared by Alex'), findsOneWidget);
     expect(find.byType(StubeMediaTile), findsOneWidget);
 
-    await tap(tester, find.text('Back to Albums'));
+    await tap(tester, find.byTooltip('Back to Albums'));
     expect(find.text('Hillside'), findsOneWidget);
     expect(find.text('Mine'), findsNothing);
   });

@@ -78,6 +78,9 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
   final _monthTitle = PhotosLibraryMonthName();
   int _current = 0;
 
+  /// Whether an open album draws the bar.
+  bool _albumBar = false;
+
   @override
   void initState() {
     super.initState();
@@ -155,7 +158,13 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
         'photos-albums',
         PrimaryScrollController(
           controller: _albumsController,
-          child: widget.albums,
+          child: NotificationListener<StubePageBarNotification>(
+            onNotification: (notice) {
+              setState(() => _albumBar = notice.covers);
+              return true;
+            },
+            child: widget.albums,
+          ),
         ),
       ),
     ];
@@ -170,6 +179,7 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
         current: _current,
         onSelected: _selectDestination,
         aboveNavigation: widget.aboveNavigation,
+        showBar: _current == 0 || !_albumBar,
         destinations: <StubeDestination>[
           StubeDestination(
             label: 'Library',
@@ -223,51 +233,59 @@ class _RetainedPages extends StatelessWidget {
     return Column(
       children: <Widget>[
         if (notice case final text?)
-          Padding(
-            padding: EdgeInsets.fromLTRB(
-              tokens.space4,
-              tokens.space2,
-              tokens.space4,
-              tokens.space2,
-            ),
-            child: Semantics(
-              liveRegion: true,
-              child: Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: Text(
-                  text,
-                  style: Theme.of(context).textTheme.bodyMedium,
+          SafeArea(
+            bottom: false,
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                tokens.space4,
+                tokens.space2,
+                tokens.space4,
+                tokens.space2,
+              ),
+              child: Semantics(
+                liveRegion: true,
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Text(
+                    text,
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
                 ),
               ),
             ),
           ),
         Expanded(
-          child: IndexedStack(
-            index: current,
-            children: <Widget>[
-              for (final (index, page) in pages.indexed)
-                TickerMode(
-                  key: ValueKey<String>('photos-destination-ticker-$index'),
-                  enabled: index == current,
-                  child: ExcludeFocus(
-                    key: ValueKey<String>('photos-destination-focus-$index'),
-                    excluding: index != current,
-                    child: ExcludeSemantics(
-                      key: ValueKey<String>(
-                        'photos-destination-semantics-$index',
-                      ),
+          child: MediaQuery.removePadding(
+            context: context,
+            // The notice already keeps clear of the status bar.
+            removeTop: notice != null,
+            child: IndexedStack(
+              index: current,
+              children: <Widget>[
+                for (final (index, page) in pages.indexed)
+                  TickerMode(
+                    key: ValueKey<String>('photos-destination-ticker-$index'),
+                    enabled: index == current,
+                    child: ExcludeFocus(
+                      key: ValueKey<String>('photos-destination-focus-$index'),
                       excluding: index != current,
-                      child: IgnorePointer(
+                      child: ExcludeSemantics(
                         key: ValueKey<String>(
-                          'photos-destination-pointer-$index',
+                          'photos-destination-semantics-$index',
                         ),
-                        ignoring: index != current,
-                        child: page,
+                        excluding: index != current,
+                        child: IgnorePointer(
+                          key: ValueKey<String>(
+                            'photos-destination-pointer-$index',
+                          ),
+                          ignoring: index != current,
+                          child: page,
+                        ),
                       ),
                     ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
         ),
       ],
