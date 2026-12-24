@@ -5310,6 +5310,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "http",
+ "quick-xml 0.43.0",
  "sqlx",
  "stube-authz",
  "stube-dav",

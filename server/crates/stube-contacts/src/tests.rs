@@ -419,3 +419,82 @@ async fn capacity_preserves_export() {
     );
     assert_eq!(book.listing().await.unwrap().len(), 2000);
 }
+const MULTIGET: &str = r#"<C:addressbook-multiget xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:carddav">
+<D:prop><D:getetag/><C:address-data/></D:prop>
+<D:href>/dav/contacts/household/shop.vcf</D:href>
+<D:href>/dav/contacts/household/missing.vcf</D:href>
+</C:addressbook-multiget>"#;
+
+#[tokio::test]
+async fn second_member_multiget() {
+    let (db, ctx) = setup().await;
+    let h = Households::new(db.db().clone())
+        .create("Home")
+        .await
+        .unwrap()
+        .id;
+    let a = app(&ctx, user(h, Role::Member));
+    let b = app(&ctx, user(h, Role::Member));
+    let created = send(&a, "PUT", SHOP, Some((IF_NONE_MATCH, "*")), CARD).await;
+    let tag = created.headers()[ETAG].to_str().unwrap();
+    let edited = CARD.replace("0100", "0101").replace("Café", "Café & Co.");
+    assert_eq!(
+        send(&a, "PUT", SHOP, Some((IF_MATCH, tag)), &edited)
+            .await
+            .status(),
+        204
+    );
+    let response = send(&b, "REPORT", "/dav/contacts/household/", None, MULTIGET).await;
+    assert_eq!(response.status(), 207);
+    let xml = String::from_utf8(
+        to_bytes(response.into_body(), 65536)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(xml.contains("Café &amp; Co."));
+    assert!(xml.contains("+15550101"));
+    assert!(!xml.contains("+15550100"));
+    assert!(xml.contains("404 Not Found"));
+    let exported = send(&b, "GET", SHOP, None, "").await;
+    assert_eq!(
+        to_bytes(exported.into_body(), 65536)
+            .await
+            .unwrap()
+            .as_ref(),
+        edited.as_bytes()
+    );
+    for bad in [
+        MULTIGET.replace("shop.vcf", "../private.vcf"),
+        format!("<!DOCTYPE x>{MULTIGET}"),
+        MULTIGET.repeat(2),
+    ] {
+        assert_eq!(
+            send(&b, "REPORT", "/dav/contacts/household/", None, &bad)
+                .await
+                .status(),
+            400
+        );
+    }
+}
+
+#[tokio::test]
+async fn revoked_member_multiget() {
+    let (db, ctx) = setup().await;
+    let h = Households::new(db.db().clone())
+        .create("Home")
+        .await
+        .unwrap()
+        .id;
+    let former = user(h, Role::Member).with_membership_role(Role::Guest);
+    let response = send(
+        &app(&ctx, former),
+        "REPORT",
+        "/dav/contacts/household/",
+        None,
+        MULTIGET,
+    )
+    .await;
+    assert_eq!(response.status(), 403);
+}

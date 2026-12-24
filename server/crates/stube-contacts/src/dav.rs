@@ -86,6 +86,7 @@ async fn handle(
     };
     let result = match request.method.as_str() {
         "OPTIONS" => Ok(discovery::options()),
+        "REPORT" if request.uri.path() == BOOK => report::multiget(&mut book, &bytes).await,
         "PROPFIND" => discovery::find(&mut book, &request, &bytes).await,
         _ => transfer(&mut book, &request, &bytes).await,
     };
@@ -168,3 +169,4 @@ async fn transfer(book: &mut Book, req: &Request, body: &[u8]) -> Result<Respons
     Ok((status, tag(id), ()).into_response())
 }
 mod discovery;
+mod report;
