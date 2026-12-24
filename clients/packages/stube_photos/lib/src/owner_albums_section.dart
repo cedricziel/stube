@@ -1206,9 +1206,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     if (_loading && _albums.isEmpty) {
       return const StubeLoading(label: 'Loading albums');
     }
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
     final error = _error;
     if (error?.status == 401 && widget.onReauthenticate != null) {
-      final tokens = Theme.of(context).extension<StubeTokens>()!;
       return Padding(
         padding: EdgeInsets.all(tokens.space4),
         child: Column(
@@ -1280,7 +1280,13 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
         Row(
           mainAxisAlignment: MainAxisAlignment.end,
           children: [
-            if (_showFilter) Expanded(child: _albumFilter(query, matches)),
+            if (_showFilter)
+              Expanded(
+                child: Padding(
+                  padding: EdgeInsetsDirectional.only(start: tokens.space4),
+                  child: _albumFilter(query, matches),
+                ),
+              ),
             if (_albums.length > 1 || _sortByName)
               IconButton(
                 tooltip: _sortByName

@@ -340,4 +340,16 @@ void main() {
     );
     expect(find.text('Family'), findsOneWidget);
   });
+
+  testWidgets('the_filter_starts_where_the_albums_do', (tester) async {
+    server.pages['owned']!.single.add('Garden');
+    await start(tester);
+    await open(tester, 'Albums');
+    await settle(tester);
+
+    expect(
+      tester.getRect(find.byType(StubeFilterField)).left,
+      tester.getRect(find.byIcon(Icons.photo_album_outlined).first).left,
+    );
+  });
 }
