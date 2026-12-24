@@ -33,3 +33,44 @@ class ScanTest(unittest.TestCase):
         with patch("scripts.bill.subprocess.run") as run, self.assertRaises(bill.Stop):
             bill.review(b"not an image")
         run.assert_not_called()
+
+
+class HomeTest(unittest.TestCase):
+    def setUp(self):
+        self.home = bill.Home("https://stube.example", "member", "secret")
+        self.scan = bill.Scan(b"unchanged", "original.jpg", "Supplier: Water\n\nMeter")
+        self.http = self.enterContext(patch("scripts.bill.HTTPSConnection")).return_value
+        self.response = self.http.getresponse.return_value
+        self.response.status = 201
+        self.response.read.return_value = b""
+
+    def test_private_pair(self):
+        folder = self.home.save(self.scan)
+        self.assertRegex(folder, r"^Bill-[a-f0-9]{32}$")
+        start = "/dav/files/home/" + folder + "/"
+        create, image, text = self.http.request.call_args_list
+        self.assertEqual(create.args[:2], ("MKCOL", start))
+        self.assertEqual(image.args[:3], ("PUT", start + "original.jpg", b"unchanged"))
+        self.assertEqual(text.args[:3], ("PUT", start + "bill.txt", self.scan.text.encode()))
+        for request in [image, text]:
+            self.assertEqual(request.args[3]["If-None-Match"], "*")
+
+    def test_failed_write_stops(self):
+        for status in (301, 401, 403, 409):
+            self.http.reset_mock()
+            self.response.status = status
+            with self.assertRaisesRegex(bill.Stop, str(status)):
+                self.home.save(self.scan)
+            self.assertEqual(self.http.request.call_count, 1)
+        self.http.reset_mock()
+        self.http.getresponse.side_effect = [self.response, self.response]
+        self.response.status = 201
+        self.http.request.side_effect = [None, TimeoutError()]
+        with self.assertRaisesRegex(bill.Stop, "Bill-"):
+            self.home.save(self.scan)
+        self.assertEqual(self.http.request.call_count, 2)
+
+    def test_refuse_unsafe_origin(self):
+        for url in ("http://stube", "https://user@other", "https://host/share", "https://"):
+            with self.assertRaises(bill.Stop):
+                bill.Home(url, "member", "secret")

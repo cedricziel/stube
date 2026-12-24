@@ -31,7 +31,7 @@ The client SHALL create a fresh opaque bill folder directly under the authentica
 
 #### Scenario: Denial or retry
 
-- **WHEN** authentication fails (401), writes are denied (403), folder creation collides (405) or a conditional write fails (412)
+- **WHEN** authentication fails (401), writes are denied (403), folder creation collides (409) or a conditional write fails (412)
 - **THEN** the client stops without overwriting, identifies any possibly incomplete folder and never retries into it
 - **AND** WebDAV status codes apply, without RFC 9457 bodies or Idempotency-Key replay
 

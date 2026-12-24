@@ -1,6 +1,12 @@
 """Review a camera scan on this computer before filing it in Stube Home."""
 
 import argparse
+from base64 import b64encode
+from getpass import GetPassWarning, getpass
+import warnings
+from http.client import HTTPException, HTTPSConnection
+from secrets import token_hex
+from urllib.parse import urlsplit
 from dataclasses import dataclass
 from pathlib import Path
 import subprocess
@@ -63,8 +69,71 @@ def review(image: bytes) -> Scan:
     return Scan(image, name, text)
 
 
+class Home:
+    root = "/dav/files/home/"
+
+    def __init__(self, origin, username, password):
+        try:
+            url = urlsplit(origin)
+            if (url.scheme != "https" or not url.hostname or url.username is not None
+                    or url.path not in ("", "/") or url.query or url.fragment):
+                raise ValueError
+            self.host, self.port = url.hostname, url.port
+        except ValueError as error:
+            raise Stop("Use an HTTPS origin such as https://stube.example.") from error
+        if not username or ":" in username:
+            raise Stop("Enter a valid Stube username.")
+        credentials = b64encode(f"{username}:{password}".encode()).decode("ascii")
+        self.authorization = "Basic " + credentials
+
+    def request(self, method, path, expected, body=None, headers=None, limit=4096):
+        connection = HTTPSConnection(self.host, self.port, timeout=30)
+        try:
+            connection.request(method, self.root + path, body, {
+                "Authorization": self.authorization, **(headers or {}),
+            })
+            response = connection.getresponse()
+            if response.status not in expected:
+                raise Stop(f"Stube returned HTTP {response.status} for {method}.")
+            data = response.read(limit + 1)
+            if len(data) > limit:
+                raise Stop("Response too large.")
+            return response.status, data
+        except (OSError, HTTPException, UnicodeError) as error:
+            raise Stop("Could not complete the secure connection to Stube.") from error
+        finally:
+            connection.close()
+
+    def save(self, scan: Scan) -> str:
+        folder = "Bill-" + token_hex(16)
+        path = folder + "/"
+        try:
+            self.request("MKCOL", path, {201})
+            media = "image/png" if scan.name.endswith(".png") else "image/jpeg"
+            for name, body, kind in [(scan.name, scan.image, media),
+                                     ("bill.txt", scan.text.encode(), "text/plain")]:
+                self.request("PUT", path + name, {201}, body, {
+                    "If-None-Match": "*", "Content-Type": kind,
+                })
+        except Stop as error:
+            raise Stop(f"{error} Check Home/{folder} for an incomplete upload.") from error
+        return folder
+
+
+def connect(origin):
+    username = input("Stube username: ").strip()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", GetPassWarning)
+        try:
+            password = getpass("Stube app password: ")
+        except GetPassWarning as error:
+            raise Stop("Run from a terminal that can hide your password.") from error
+    return Home(origin, username, password)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("origin", help="Stube HTTPS origin")
     parser.add_argument("image", type=Path)
     args = parser.parse_args()
     try:
@@ -72,8 +141,10 @@ def main():
             image = source.read(MAX_IMAGE + 1)
     except OSError as error:
         raise Stop("Cannot read the image.") from error
-    review(image)
-    print("Review complete. Nothing was saved.")
+    scan = review(image)
+    print(f"Save the original and transcript to Home on {printable(args.origin)}.")
+    home = connect(args.origin)
+    print("Saved in Home/" + home.save(scan))
 
 
 if __name__ == "__main__":
