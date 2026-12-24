@@ -27,7 +27,7 @@ use stube_db::migrate::MigrationSource;
 use stube_sdk::Migration;
 
 /// The migrations of `core/identity`, applied after `core/db`.
-const MIGRATIONS: [Migration; 14] = [
+const MIGRATIONS: [Migration; 15] = [
     Migration {
         version: 1,
         name: "accounts",
@@ -97,6 +97,11 @@ const MIGRATIONS: [Migration; 14] = [
         version: 14,
         name: "federated_identities",
         sql: include_str!("../migrations/0014_federated_identities.sql"),
+    },
+    Migration {
+        version: 15,
+        name: "federated_flows",
+        sql: include_str!("../migrations/0015_federated_flows.sql"),
     },
 ];
 
@@ -337,6 +342,13 @@ impl Identity {
         let passkeys =
             authn::passkey::Passkeys::new(db.clone(), &server.public_url, clock.clone())?;
         let egress = std::sync::Arc::new(egress::Egress::new(config.egress_deny.clone())?);
+        let federation = federation::flow::Federation::new(
+            db.clone(),
+            sealer.clone(),
+            egress.clone(),
+            server.public_url.clone(),
+            clock.clone(),
+        );
         let api = api::ApiServices::with_passkeys(
             db.clone(),
             sealer.clone(),
@@ -345,7 +357,7 @@ impl Identity {
             clock.clone(),
         )
         .with_household_creation(config.household_creation)
-        .with_upstream(egress.clone());
+        .with_federation(federation.clone());
         let sessions = authn::session::Sessions::new(db.clone(), clock.clone());
         let bootstrap = bootstrap::Bootstrap::new(
             db.clone(),
@@ -365,9 +377,8 @@ impl Identity {
             clock.clone(),
             client_ip.clone(),
         );
-        let consent = oauth::consent::ConsentExtensions::default();
-        let mut authorizer = authorizer_parts(&db, &clients, egress, &server, &sealer, &clock)?;
-        authorizer.consent = consent.clone();
+        let authorizer = authorizer_parts(&db, &clients, egress, &server, &sealer, &clock)?;
+        let consent = authorizer.consent.clone();
         let server_url = server.public_url.clone();
         let mut page_config = pages::PagesConfig::new(server.public_url);
         page_config.client_ip = client_ip;
@@ -383,7 +394,8 @@ impl Identity {
                 clock.clone(),
             )
             .with_authorizer(oauth::authorize::Authorizer::new(authorizer))
-            .with_invitations(api.invitations()),
+            .with_invitations(api.invitations())
+            .with_federation(federation),
         );
         let keys = tokens::keys::SigningKeys::new(db.clone(), sealer, clock.clone());
         // Keys exist before anything is served; afterwards hourly checks.

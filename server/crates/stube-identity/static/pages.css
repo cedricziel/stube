@@ -44,6 +44,18 @@ button {
   font-weight: 600;
   cursor: pointer;
 }
+a.button {
+  display: grid;
+  place-items: center;
+  min-height: var(--control-lg);
+  margin-top: var(--space-3);
+  padding: 0 var(--space-5);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: none;
+}
 button.primary { width: 100%; border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
 /* A transparent outline stays visible in forced colours, where box-shadow is dropped. */
 input:focus-visible, button:focus-visible, a:focus-visible { outline: 2px solid transparent; outline-offset: 2px; box-shadow: var(--focus-ring); }

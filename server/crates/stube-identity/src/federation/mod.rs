@@ -1,6 +1,9 @@
 //! Sign-in through upstream `OpenID` Providers (the `federation` spec): the
-//! providers an instance admin configures, and how the server reaches them.
+//! providers an instance admin configures, how the server reaches them, and the
+//! sign-in itself.
 
+pub mod flow;
+mod id_token;
 pub mod providers;
 
 use serde::Deserialize;
@@ -18,11 +21,29 @@ const MAX_BODY: usize = 64 * 1024;
 pub trait Upstream: Send + Sync {
     /// Fetches the JSON document at `url`.
     fn get<'a>(&'a self, url: &'a Url) -> FetchFuture<'a>;
+
+    /// Posts the urlencoded `form` to `url` with the `Authorization` header
+    /// `authorization`, if any.
+    fn post_form<'a>(
+        &'a self,
+        url: &'a Url,
+        form: String,
+        authorization: Option<&'a str>,
+    ) -> FetchFuture<'a>;
 }
 
 impl Upstream for Egress {
     fn get<'a>(&'a self, url: &'a Url) -> FetchFuture<'a> {
         Box::pin(self.get_up_to(url, MAX_BODY))
+    }
+
+    fn post_form<'a>(
+        &'a self,
+        url: &'a Url,
+        form: String,
+        authorization: Option<&'a str>,
+    ) -> FetchFuture<'a> {
+        Box::pin(self.post_form_up_to(url, form, authorization, MAX_BODY))
     }
 }
 
@@ -56,6 +77,16 @@ pub struct Metadata {
     /// How a client may authenticate at the token endpoint.
     #[serde(default)]
     pub token_endpoint_auth_methods_supported: Option<Vec<String>>,
+}
+
+impl Metadata {
+    /// Whether the token endpoint takes HTTP Basic client authentication,
+    /// the default when the document does not say (Discovery §3).
+    fn takes_basic(&self) -> bool {
+        self.token_endpoint_auth_methods_supported
+            .as_ref()
+            .is_none_or(|methods| methods.iter().any(|method| method == "client_secret_basic"))
+    }
 }
 
 /// Fetches and checks the metadata of `issuer` (`OpenID` Connect Discovery

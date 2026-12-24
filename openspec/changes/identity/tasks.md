@@ -118,7 +118,7 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 ## 18. Federation login and linking
 
 - [x] 18.1 Migration `0014_federated_identities`; provider service with discovery validation through the egress client and sealed client secret; prove with `tests/federation_providers.rs::issuer_mismatch_rejected` and `tests/federation_providers.rs::client_secret_is_sealed_and_only_replaced_on_request` against a mock OP
-- [ ] 18.2 `/login/federated/{slug}` + callback with PKCE, nonce and `state` bound to the `__Host-stube_fed` cookie; prove with `tests/federation.rs::state_mismatch_fails` and `tests/federation.rs::callback_in_other_browser_fails`
+- [x] 18.2 Migration `0015_federated_flows`; `/login/federated/{slug}` + callback with PKCE, nonce, `state` bound to the `__Host-stube_fed` cookie and the provider's `auth_time`; prove with `tests/federation.rs::state_mismatch_fails`, `tests/federation.rs::callback_in_other_browser_fails` and `tests/federation.rs::step_up_needs_a_new_upstream_authentication`
 - [ ] 18.3 `/account/link/{slug}` with step-up and confirmation page; linking only by (`iss`, `sub`); prove with `tests/federation.rs::same_email_does_not_link`, `tests/federation.rs::link_requires_recent_auth` and `tests/federation.rs::link_csrf_creates_nothing`
 
 ## 19. Join rules and auto-join offers

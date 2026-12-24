@@ -124,22 +124,32 @@ impl Fixture {
 
     /// The sign-in pages for `https://home.example`, trusting no proxy.
     pub fn pages(&self) -> axum::Router {
+        self.pages_with(None)
+    }
+
+    /// [`Self::pages`], signing in through `federation` too.
+    pub fn pages_with(
+        &self,
+        federation: Option<stube_identity::federation::flow::Federation>,
+    ) -> axum::Router {
+        let mut services = PageServices::new(
+            self.sessions(),
+            self.login(),
+            self.passkeys(),
+            stube_identity::accounts::Accounts::new(self.db().clone()),
+            self.sealer.clone(),
+            self.bootstrap(),
+            self.clock.clone(),
+        )
+        .with_invitations(stube_identity::invitations::Invitations::new(
+            self.db().clone(),
+            authenticator::ORIGIN.parse().unwrap(),
+            self.clock.clone(),
+        ));
+        services.federation = federation;
         Pages::new(
             PagesConfig::new(authenticator::ORIGIN.parse().unwrap()),
-            PageServices::new(
-                self.sessions(),
-                self.login(),
-                self.passkeys(),
-                stube_identity::accounts::Accounts::new(self.db().clone()),
-                self.sealer.clone(),
-                self.bootstrap(),
-                self.clock.clone(),
-            )
-            .with_invitations(stube_identity::invitations::Invitations::new(
-                self.db().clone(),
-                authenticator::ORIGIN.parse().unwrap(),
-                self.clock.clone(),
-            )),
+            services,
         )
         .router()
     }

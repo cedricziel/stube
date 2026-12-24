@@ -38,8 +38,7 @@ use crate::authn::password::Passwords;
 use crate::authn::recovery::RecoveryCodes;
 use crate::clock::Clock;
 use crate::config::HouseholdCreation;
-use crate::federation::Upstream;
-use crate::federation::providers::Providers;
+use crate::federation::flow::Federation;
 use crate::household::HouseholdStore;
 use crate::invitations::Invitations;
 use crate::join_rules::JoinRules;
@@ -66,8 +65,7 @@ pub struct ApiServices {
     personal_access_tokens: PersonalAccessTokens,
     app_passwords: AppPasswords,
     household_creation: HouseholdCreation,
-    sealer: Arc<dyn Sealer>,
-    providers: Option<Providers>,
+    federation: Option<Federation>,
 }
 
 impl std::fmt::Debug for ApiServices {
@@ -106,7 +104,7 @@ impl ApiServices {
             accounts: Accounts::new(db.clone()),
             passkeys,
             passwords: Passwords::new(db.clone(), sealer.clone(), clock.clone()),
-            recovery: RecoveryCodes::new(db.clone(), sealer.clone()),
+            recovery: RecoveryCodes::new(db.clone(), sealer),
             households: HouseholdStore::new(db.clone()),
             invitations: Invitations::new(db.clone(), public_url.clone(), clock.clone()),
             join_rules: JoinRules::new(db.clone()),
@@ -114,8 +112,7 @@ impl ApiServices {
             personal_access_tokens: PersonalAccessTokens::new(db.clone(), clock.clone()),
             app_passwords: AppPasswords::new(db.clone(), clock.clone()),
             household_creation: HouseholdCreation::default(),
-            sealer,
-            providers: None,
+            federation: None,
             db,
             clock,
         }
@@ -126,15 +123,11 @@ impl ApiServices {
         self.invitations.clone()
     }
 
-    /// The services managing sign-in providers, which they reach through
-    /// `upstream`; without it those routes answer `not-ready`.
+    /// The services managing the sign-in providers of `federation`; without it
+    /// those routes answer `not-ready`.
     #[must_use]
-    pub fn with_upstream(mut self, upstream: Arc<dyn Upstream>) -> Self {
-        self.providers = Some(Providers::new(
-            self.db.clone(),
-            self.sealer.clone(),
-            upstream,
-        ));
+    pub fn with_federation(mut self, federation: Federation) -> Self {
+        self.federation = Some(federation);
         self
     }
 
