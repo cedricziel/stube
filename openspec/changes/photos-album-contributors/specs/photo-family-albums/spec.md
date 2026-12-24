@@ -124,8 +124,13 @@ A photo SHALL be shown to others only while the person who added it can view the
 
 #### Scenario: Turned back into a viewer
 
-- **WHEN** A sets contributor B to `viewer`
+- **WHEN** A sets contributor B to `viewer`, and no other share lets B add
 - **THEN** B's photos stay, B cannot add, and B can still remove them
+
+#### Scenario: The household may still add
+
+- **WHEN** A sets B's share to `viewer` while everyone in the household has a `contributor` share
+- **THEN** B can still add
 
 #### Scenario: Loses the share
 
@@ -153,8 +158,18 @@ A shared album SHALL show identical photos once, whoever added them. An add SHAL
 
 #### Scenario: Two people add the same picture
 
-- **WHEN** B and C each add their own identical copy
-- **THEN** the album shows it once; and when B removes theirs, it stays with C's name
+- **WHEN** B adds a picture and C then adds their own identical copy
+- **THEN** C's answer is `already-present`, the album shows the picture once, and when B removes theirs it stays with C's name
+
+#### Scenario: Added again
+
+- **WHEN** C adds that copy a second time
+- **THEN** the answer is `already-present` and C still has one row
+
+#### Scenario: A copy leaves
+
+- **WHEN** B and C added a picture, and the file of that asset is deleted while the owner, B and C each still hold an identical copy
+- **THEN** B's and C's additions both remain
 
 #### Scenario: An unseen copy
 

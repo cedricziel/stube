@@ -52,11 +52,11 @@ A person who added photos and can see them gets `not_shown_to_others` for their 
 
 The gate of an add is `add` on the album, checked under the album's row lock, and the album not being left behind. A person who can view but not add gets 403. A person who cannot view gets 404.
 
-The answer says `already-present` only when the caller already has a row with that content, or the album shows that content to them. A row the caller cannot see never changes the answer: the add succeeds, and the list shows the photo once.
+Each person who adds a photo gets a row of their own. When the album already shows the caller that content through someone else's row, the add still stores theirs and answers `already-present`: nothing new appears, and the photo stays under their name if the other row goes. Adding it again answers `already-present` and stores nothing. A row the caller cannot see never changes the answer: the add stores theirs, answers `added`, and the list shows the photo once. A removal that leaves another row with the same content has the album checked again, so that row is granted.
 
 A removal needs `view`. The owner removes any photo, and with it every row with the same content, whoever added it. Anyone else removes only their own rows; another id answers the existing per-item `not-found`. So a person turned back into a viewer can still take their photos back. If someone else added an identical photo, it stays, under their name.
 
-A removed photo can be added again by anyone who may add. The owner stops that by setting the person to "Can view".
+A removed photo can be added again by anyone who may add. The owner stops that only by leaving the person no share that lets them add: their own row set to "Can view", and no "Everyone in the household" share that may add.
 
 Limits are unchanged: 500 ids for each request and 50 000 rows for each album, all adders together (409 `album-limit`). The gateway's rate limits and `Idempotency-Key` apply as today.
 
@@ -105,6 +105,7 @@ A contributor cannot list an album's shares, yet must be told who will see their
 
 - `m_photos.album_items`: the primary key becomes `(household_id, album_id, asset_id, added_by)`, so two people who hold the same photo each keep their own row, and an index on `(household_id, added_by)` finds a person's albums. No row is written or deleted. Existing rows name the owner.
 - Rollback: turn contributor shares off (delete the `contributor` shares), delete the rows whose `added_by` is not the album's owner, then restore the old key. The older server judges every row by the owner's right, so those rows must go before it runs.
+- When a copy leaves, `photos-identical-once` hands its album places on. It hands each adder's row on by itself, to an identical copy that adder holds.
 - `account.deleted` also deletes that account's rows in other people's albums. Membership and share events recheck the albums a person added to, not only the ones they own.
 - Events: none new. `dev.stube.photos.album.updated`, the change record and the activity are written as today, with the adder as the actor.
 - Portability: unchanged. Nothing is written to disk.
@@ -114,7 +115,7 @@ A contributor cannot list an album's shares, yet must be told who will see their
 
 - Contributors publish to an audience the owner controls. The owner can widen it later, also to everyone. The add screens name the audience, and a contributor can take photos back at any time.
 - Originals carry their location, and everyone in the audience can download them. The add screens say so.
-- A person who may add can fill the album up to its limit. The owner removes photos or sets the person to "Can view".
+- A person who may add can fill the album up to its limit. The owner removes photos, and leaves the person no share that lets them add.
 
 ## Decisions of 2026-12-24
 

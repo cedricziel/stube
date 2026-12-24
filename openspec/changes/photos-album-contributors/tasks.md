@@ -9,9 +9,11 @@ One group, one PR, about 500 changed lines, in order. Nobody can be given the ro
 - [ ] 1.3 Recheck the albums a person added to on membership changes, and delete their rows with their account; prove with `members::tests::leaver_photos_are_hidden_and_return` and `deleted_contributor_leaves_no_row`.
 - [ ] 1.4 Keep other people's photos in a left-behind album; prove with `members::tests::left_behind_album_keeps_contributed_photos`.
 
+- [ ] 1.5 Hand each adder's row on when a copy leaves; prove with `each_adder_keeps_their_row_when_a_copy_leaves`.
+
 ## 2. Adding and removing
 
-- [ ] 2.1 Add by `add`, with `forbidden` for a photo a contributor may not pass on, the `already-present` rule and the left-behind refusal; prove with `album_items::tests::contributor_adds_own_photo`, `viewer_add_is_forbidden`, `view_only_photo_is_skipped`, `unseen_copy_is_not_revealed` and `left_behind_album_takes_no_photo`.
+- [ ] 2.1 Add by `add`, with `forbidden` for a photo a contributor may not pass on, the `already-present` rule and the left-behind refusal; prove with `album_items::tests::contributor_adds_own_photo`, `viewer_add_is_forbidden`, `view_only_photo_is_skipped`, `unseen_copy_is_not_revealed`, `a_visible_copy_is_stored_and_answers_already_present` and `left_behind_album_takes_no_photo`.
 - [ ] 2.2 Removal of one's own rows, and of any photo by the owner; prove with `album_items::tests::contributor_cannot_remove_others_photos`, `owner_removes_every_copy` and `viewer_again_removes_their_own`.
 
 ## 3. Reading
