@@ -8,13 +8,12 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'album_page.dart';
-import 'album_photo_save.dart';
 import 'album_share_view.dart';
 import 'photo_capture_time.dart';
+import 'photos_library_still_preview.dart';
 import 'photos_send_copy.dart';
 import 'photos_video_page.dart';
 import 'shared_album_leave.dart';
-import 'zoomable_still.dart';
 
 /// Closes the photo or the share page open inside an album, for a system Back.
 class AlbumInnerBack {
@@ -145,26 +144,30 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   final _gridFocus = FocusNode(skipTraversal: true);
   final _albumsBack = FocusNode();
   final _shareButton = FocusNode();
-  final _previewFocus = FocusNode();
-  final _previewBack = FocusNode();
-  final _removeButton = FocusNode();
-  final _cancelButton = FocusNode();
-  FocusNode? _opener;
-  String? _openerId;
-  PhotosTimelineBucketItem? _previewAsset;
+  final _gridScroller = StubeMediaGridScroller();
+
+  /// The space the grid has, to tell whether the window changed behind a photo.
+  BoxConstraints? _gridSpace;
+
+  /// The photo open in the viewer, over this page.
+  PhotosTimelineBucketItem? _viewed;
+  Route<void>? _viewerRoute;
+
+  /// Rebuilds the viewer, which lies on a page of its own.
+  final _viewerChanges = ValueNotifier<int>(0);
+  final _viewerOwnership = ValueNotifier<int>(0);
+
+  /// The photo in the viewer and the others by their distance from it, from when the album last
+  /// held it.
+  List<String> _around = const [];
+
+  /// Reads the album again after a removal.
+  Future<void>? _reload;
+
+  /// Whether the person asked for the photo after the last loaded one.
+  bool _advance = false;
   Route<void>? _videoRoute;
-  StubeProblem? _previewProblem;
-  MemoryImage? _previewImage;
-  StreamIterator<List<int>>? _previewIterator;
-  MemoryImage? _decodeFailureScheduledFor;
-  int _previewGeneration = 0;
-  bool _confirmRemoval = false;
-  bool _removing = false;
-  String? _removalError;
   String? _removalNotice;
-  bool _previewLoading = false;
-  bool _previewWaitingForDeadline = false;
-  bool _previewUnavailable = false;
 
   DateTime get _now => widget.now?.call() ?? DateTime.now();
   DateTime? get _activeDeadline => widget.retryDeadline(widget.session);
@@ -206,17 +209,13 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     _gridFocus.dispose();
     _albumsBack.dispose();
     _shareButton.dispose();
-    _previewFocus.dispose();
-    _previewBack.dispose();
-    _removeButton.dispose();
-    _cancelButton.dispose();
     ++_generation;
-    ++_previewGeneration;
     _deadlineTimer?.cancel();
-    final iterator = _previewIterator;
-    if (iterator != null) unawaited(_cancelPreviewIterator(iterator));
-    final image = _previewImage;
-    if (image != null) unawaited(_evictImage(image));
+    // An open viewer retires and leaves with the page it was opened from.
+    _viewerOwnership
+      ..value += 1
+      ..dispose();
+    _viewerChanges.dispose();
     super.dispose();
   }
 
@@ -317,16 +316,6 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       final newItems = pageCandidates
           .where((item) => knownIds.add(item.id))
           .toList();
-      final selectedPreview = _previewAsset;
-      if (replace && selectedPreview != null) {
-        final replacementIndex = newItems.indexWhere(
-          (item) => item.id == selectedPreview.id,
-        );
-        if (replacementIndex < 0 ||
-            newItems[replacementIndex].thumbV != selectedPreview.thumbV) {
-          _returnToContents();
-        }
-      }
       final awaitingThumbnails = newItems
           .where(
             (item) =>
@@ -370,6 +359,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           ),
         );
       }
+      _pageArrived(repeated: page.nextCursor == cursor);
     } on Object catch (error) {
       if (!_current(generation)) return;
       final problem = error is StubeProblem
@@ -386,7 +376,6 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           problem.status == 403 ||
           problem.status == 404;
       if (accessLost) {
-        if (_previewAsset != null) _invalidatePreview(problem: problem);
         _clearContents();
         // A share that ended also leaves the list this album was opened from.
         if (!_owned) widget.onMembershipChanged?.call();
@@ -482,7 +471,6 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           problem.type == 'urn:stube:problem:forbidden' ||
           problem.type == 'urn:stube:problem:not-found') {
         if (problem.status == 401) {
-          if (_previewAsset != null) _invalidatePreview(problem: problem);
           setState(() {
             _clearContents();
             _loading = false;
@@ -496,10 +484,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           _fenceThumbnailAttempts(asset.id);
           final thumbnail = _thumbnails.remove(asset.id);
           if (thumbnail is MemoryImage) unawaited(_evictImage(thumbnail));
-          if (_previewAsset?.id == asset.id) {
-            _invalidatePreview(problem: problem);
-          }
           setState(() {
+            if (_viewed?.id == asset.id) _removalNotice = _goneNotice;
             _awaitingThumbnailAuthorization.remove(asset.id);
             _assets.removeWhere((item) => item.id == asset.id);
             if (_requestedThumbnails[asset.id] == pageRequestId) {
@@ -568,67 +554,250 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       !_previewDeniedAssets.containsKey(asset.id) &&
       !_deniedBeforePageRequest.containsKey(asset.id);
 
-  PhotosTimelineBucketItem? _targetPhoto(int step, {required bool edge}) {
-    final current = _previewAsset;
-    if (current == null ||
-        _previewImage == null ||
-        _accessLost ||
-        _confirmRemoval ||
-        _removing ||
-        _remaining != null) {
-      return null;
+  @override
+  void setState(VoidCallback fn) {
+    if (_viewed case final viewed? when _holds(viewed)) {
+      _around = _nearestFirst(viewed.id);
     }
-    final index = _assets.indexWhere((item) => item.id == current.id);
-    if (index < 0) return null;
-    if (edge) {
-      final ordered = step < 0 ? _assets : _assets.reversed;
-      final target = ordered.where(_eligible).firstOrNull;
-      return target?.id == current.id ? null : target;
-    }
-    for (var i = index + step; i >= 0 && i < _assets.length; i += step) {
-      if (_eligible(_assets[i])) return _assets[i];
-    }
-    return null;
-  }
-
-  VoidCallback? _stepAction(int step, {bool edge = false}) {
-    final target = _targetPhoto(step, edge: edge);
-    if (target == null) return null;
-    final generation = _previewGeneration;
-    return () {
-      if (!mounted ||
-          generation != _previewGeneration ||
-          !widget.isSessionActive(widget.session) ||
-          !identical(target, _targetPhoto(step, edge: edge))) {
-        return;
+    super.setState(fn);
+    // At once: the next page can bring the same photo back before a frame is built.
+    if (_viewed case final viewed? when !_holds(viewed)) {
+      if (!_accessLost && !_assets.any((item) => item.id == viewed.id)) {
+        _removalNotice ??= _goneNotice;
       }
-      unawaited(_evictImage(_previewImage!));
-      _previewBack.requestFocus();
-      _showStill(target);
-    };
+      _viewerOwnership.value++;
+    }
+    _viewerChanges.value++;
   }
 
-  void _openStillPreview(String assetId) {
+  List<String> _nearestFirst(String id) {
+    final ids = [
+      for (final item in _assets)
+        if (item.id == id || _eligible(item)) item.id,
+    ];
+    final at = ids.indexOf(id);
+    if (at < 0) return [id];
+    return [
+      id,
+      for (var step = 1; step < ids.length; step++) ...[
+        if (at + step < ids.length) ids[at + step],
+        if (at - step >= 0) ids[at - step],
+      ],
+    ];
+  }
+
+  /// Whether the album still shows this very picture.
+  bool _holds(PhotosTimelineBucketItem asset) =>
+      _assets.any((item) => item.id == asset.id && item.thumbV == asset.thumbV);
+
+  @override
+  void didUpdateWidget(OwnerAlbumContentsView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _viewerChanges.value++;
+    });
+  }
+
+  PhotosLibraryStillOrder _viewedOrder(PhotosTimelineBucketItem viewed) =>
+      PhotosLibraryStillOrder(
+        _assets.where(_eligible).toList(),
+        viewed,
+        more: _nextCursor != null,
+      );
+
+  bool _moveViewer(PhotosLibraryStillDirection direction) {
+    final viewed = _viewed;
+    if (viewed == null || !_current(_generation)) return false;
+    final order = _viewedOrder(viewed);
+    final target = switch (direction) {
+      _ when order.index < 0 => null,
+      PhotosLibraryStillDirection.previous => order.previous,
+      PhotosLibraryStillDirection.next => order.next,
+      PhotosLibraryStillDirection.first => order.stills.first,
+      PhotosLibraryStillDirection.last => order.stills.last,
+    };
+    if (target == null) {
+      if (direction != PhotosLibraryStillDirection.next || !order.more) {
+        return false;
+      }
+      setState(() => _advance = true);
+      if (!_loading) _failedCursor == null ? _loadMore() : _retry();
+      return true;
+    }
+    if (target.id == viewed.id) return false;
+    setState(() {
+      _viewed = target;
+      _advance = false;
+    });
+    _loadAhead();
+    return true;
+  }
+
+  /// Loads the next page once the viewer shows the last photo of the ones loaded.
+  void _loadAhead() {
+    final viewed = _viewed;
+    if (viewed == null) return;
+    final order = _viewedOrder(viewed);
+    if (order.index >= 0 && order.next == null) _loadMore();
+  }
+
+  /// Goes on after a page without an error: to the photo asked for, else to the next page, since
+  /// one can hold no further photo. [repeated] says that the server gave the same cursor again.
+  void _pageArrived({required bool repeated}) {
+    final viewed = _viewed;
+    if (viewed == null) return;
+    final order = _viewedOrder(viewed);
+    if (_advance && order.next != null) {
+      _moveViewer(PhotosLibraryStillDirection.next);
+      return;
+    }
+    if (_advance && (order.index < 0 || !order.more)) {
+      setState(() => _advance = false);
+    }
+    if (!repeated) _loadAhead();
+  }
+
+  /// What decides where the tile of [id] is while nobody scrolls: the grid's space and the number
+  /// of tiles before it.
+  (BoxConstraints?, int) _placeOf(String id) => (
+    _gridSpace,
+    _assets.where(_matchesFilter).toList().indexWhere((item) => item.id == id),
+  );
+
+  void _openStill(String assetId) {
+    final asset = _assets.where((item) => item.id == assetId).firstOrNull;
     if (!mounted ||
         !widget.isSessionActive(widget.session) ||
         _accessLost ||
-        _previewAsset != null ||
-        _previewUnavailable) {
+        _viewerRoute != null ||
+        asset == null ||
+        !_eligible(asset)) {
       return;
     }
-    final assetIndex = _assets.indexWhere((item) => item.id == assetId);
-    if (assetIndex < 0) return;
-    final asset = _assets[assetIndex];
-    if (!_eligible(asset)) return;
-    _opener = _gridFocus.traversalDescendants
-        .where((node) => _tileId(node) == assetId)
-        .firstOrNull;
-    _openerId = assetId;
-    _previewBack.requestFocus();
-    _showStill(asset);
+    final place = _placeOf(assetId);
+    final session = widget.session;
+    setState(() {
+      _viewed = asset;
+      _advance = false;
+      _removalNotice = null;
+    });
+    var shown = asset;
+    final route = MaterialPageRoute<void>(
+      builder: (_) => ListenableBuilder(
+        listenable: _viewerChanges,
+        builder: (context, _) => _viewer(session, shown = _viewed ?? shown),
+      ),
+    );
+    _viewerRoute = route;
+    unawaited(
+      Navigator.of(context)
+          .push(route)
+          .whenComplete(() => _viewerClosed(route, assetId, place)),
+    );
+    _loadAhead();
   }
 
-  void _openVideo(String assetId, {bool motion = false}) {
+  void _viewerClosed(
+    Route<void> route,
+    String openerId,
+    (BoxConstraints?, int) place,
+  ) {
+    if (!mounted || !identical(route, _viewerRoute)) return;
+    _viewerRoute = null;
+    setState(() => _viewed = null);
+    unawaited(_returnTo(_around, openerId, place));
+  }
+
+  /// Goes back to the first of [ids] the album still holds, else to the bar.
+  Future<void> _returnTo(
+    List<String> ids,
+    String openerId,
+    (BoxConstraints?, int) place,
+  ) async {
+    bool valid() =>
+        mounted &&
+        _viewerRoute == null &&
+        widget.isSessionActive(widget.session);
+    String? target() {
+      final held = {for (final item in _assets.where(_eligible)) item.id};
+      return ids.where(held.contains).firstOrNull;
+    }
+
+    if (_reload case final reload? when _loading) {
+      _albumsBack.requestFocus();
+      await reload;
+      // The person went on meanwhile.
+      if (!valid() || !_albumsBack.hasFocus) return;
+    }
+    // A tile out of view has no focus node until the grid was laid out at its new place.
+    for (var pass = 0; pass < 3; pass++) {
+      await WidgetsBinding.instance.endOfFrame;
+      if (!valid()) return;
+      final id = target();
+      if (id == null) break;
+      if (id != openerId || place != _placeOf(id)) _gridScroller.reveal(id);
+      final node = _gridFocus.traversalDescendants
+          .where((node) => _tileId(node) == id)
+          .firstOrNull;
+      if (node != null) return node.requestFocus();
+    }
+    if (valid()) _albumsBack.requestFocus();
+  }
+
+  Widget _viewer(AccountSession session, PhotosTimelineBucketItem asset) {
+    return PhotosLibraryStillPreview(
+      session: session,
+      item: asset,
+      isSessionActive: widget.isSessionActive,
+      isCurrent: () =>
+          mounted && identical(session, widget.session) && _holds(asset),
+      ownershipChanges: _viewerOwnership,
+      createClient: _viewerClient,
+      onAssetDenied: () => _quarantineAsset(asset),
+      onReauthenticationRequired: () =>
+          unawaited(widget.onAuthenticationFailure(session)),
+      retryDeadline: () => widget.retryDeadline(session),
+      onRetryAfter: (deadline) {
+        widget.onRetryAfter(session, deadline);
+        _watchDeadline();
+      },
+      sendCopy: widget.copies,
+      order: _viewedOrder(asset),
+      monthLabel: widget.album.title,
+      place: 'this album',
+      backLabel: 'Back to album contents',
+      viewOnly: !_owned,
+      removal: !_owned
+          ? null
+          : (
+              question:
+                  'Remove this photo${asset.hasMotion ? ' and its paired clip' : ''} from “${widget.album.title}”? The photo stays in your library.',
+              run: () => _remove(asset),
+            ),
+      // Loading ahead stays quiet: nobody asked for those photos yet.
+      notice: !_advance
+          ? null
+          : _loadingMore
+          ? 'Loading more photos…'
+          : 'Couldn’t load more photos',
+      onMove: _moveViewer,
+      now: () => _now,
+    );
+  }
+
+  /// A client for the pages over the album, which end the session themselves.
+  OwnerAlbumContentsClient _viewerClient({
+    required AccountSession session,
+    required bool Function() isCurrent,
+  }) => OwnerAlbumContentsClient(
+    session: session,
+    httpClient: widget.httpClient,
+    isCurrent: isCurrent,
+    onAuthenticationFailure: (_) async {},
+    endSessionOnAuthenticationFailure: false,
+  );
+
+  void _openVideo(String assetId) {
     final asset = _assets.where((item) => item.id == assetId).firstOrNull;
     if (!mounted ||
         !widget.isSessionActive(widget.session) ||
@@ -645,179 +814,18 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     final route = MaterialPageRoute<void>(
       builder: (_) => PhotosVideoPage(
         assetId: asset.id,
-        motion: motion,
         session: session,
         isCurrent: current,
-        createClient: ({required session, required isCurrent}) =>
-            OwnerAlbumContentsClient(
-              session: session,
-              httpClient: widget.httpClient,
-              isCurrent: isCurrent,
-              onAuthenticationFailure: (_) async {},
-              endSessionOnAuthenticationFailure: false,
-            ),
+        createClient: _viewerClient,
         onReauthenticationRequired: () =>
             unawaited(widget.onAuthenticationFailure(session)),
-        // A refused clip says nothing about its photo.
-        onDenied: motion ? null : () => _quarantinePreviewAsset(asset),
+        onDenied: () => _quarantineAsset(asset),
       ),
     );
     _videoRoute = route;
     unawaited(
       Navigator.of(context).push(route).whenComplete(() => _videoRoute = null),
     );
-  }
-
-  void _showStill(PhotosTimelineBucketItem asset) {
-    final generation = ++_previewGeneration;
-    setState(() {
-      _previewAsset = asset;
-      _removalNotice = null;
-      _removalError = null;
-      _confirmRemoval = false;
-      _removing = false;
-      _previewProblem = null;
-      _previewUnavailable = false;
-      _previewImage = null;
-      _previewWaitingForDeadline = false;
-      _previewLoading = true;
-    });
-    unawaited(_loadStillPreview(asset, generation));
-  }
-
-  bool _currentPreview(int generation, PhotosTimelineBucketItem asset) =>
-      mounted &&
-      generation == _previewGeneration &&
-      identical(_previewAsset, asset) &&
-      !_previewDeniedAssets.containsKey(asset.id) &&
-      !_deniedBeforePageRequest.containsKey(asset.id) &&
-      widget.isSessionActive(widget.session);
-
-  Future<void> _loadStillPreview(
-    PhotosTimelineBucketItem asset,
-    int generation,
-  ) async {
-    if (_remaining != null) {
-      if (_currentPreview(generation, asset)) {
-        setState(() {
-          _previewLoading = false;
-          _previewWaitingForDeadline = true;
-        });
-        _watchDeadline();
-      }
-      return;
-    }
-    StreamIterator<List<int>>? iterator;
-    try {
-      final stream =
-          await OwnerAlbumContentsClient(
-            session: widget.session,
-            httpClient: widget.httpClient,
-            isCurrent: () => _currentPreview(generation, asset),
-            onAuthenticationFailure: widget.onAuthenticationFailure,
-          ).getAssetThumbnail(
-            assetId: asset.id,
-            variant: 'preview',
-            version: asset.thumbV,
-            canSendRequest: () => _remaining == null,
-          );
-      if (!_currentPreview(generation, asset)) {
-        await _discardStream(stream);
-        return;
-      }
-      final bytes = BytesBuilder(copy: false);
-      iterator = StreamIterator(stream);
-      _previewIterator = iterator;
-      while (await iterator.moveNext()) {
-        if (!_currentPreview(generation, asset)) return;
-        bytes.add(iterator.current);
-      }
-      if (!_currentPreview(generation, asset)) return;
-      setState(() {
-        _previewImage = MemoryImage(bytes.takeBytes());
-        _decodeFailureScheduledFor = null;
-        _previewLoading = false;
-        _previewProblem = null;
-      });
-    } on OwnerAlbumThumbnailRequestDeferred {
-      if (!_currentPreview(generation, asset)) return;
-      setState(() {
-        _previewLoading = false;
-        _previewWaitingForDeadline = true;
-      });
-    } on Object catch (error) {
-      _showPreviewProblem(error, generation, asset);
-    } finally {
-      if (iterator != null) {
-        if (identical(_previewIterator, iterator)) _previewIterator = null;
-        await _cancelPreviewIterator(iterator);
-      }
-    }
-  }
-
-  void _showPreviewProblem(
-    Object error,
-    int generation,
-    PhotosTimelineBucketItem asset,
-  ) {
-    if (!_currentPreview(generation, asset)) return;
-    final problem = error is StubeProblem
-        ? error
-        : const StubeProblem(
-            type: 'urn:stube:problem:internal',
-            title: 'Could not load preview',
-            status: 500,
-          );
-    if (problem.retryAfter case final delay? when delay > Duration.zero) {
-      widget.onRetryAfter(widget.session, _now.add(delay));
-      WidgetsBinding.instance.addPostFrameCallback((_) => _watchDeadline());
-    }
-    final derivativeUnavailable =
-        problem.status == 404 &&
-        problem.type == 'urn:stube:problem:derivative-unavailable';
-    if (!derivativeUnavailable &&
-        (problem.status == 403 ||
-            problem.type == 'urn:stube:problem:forbidden' ||
-            problem.status == 404 ||
-            problem.type == 'urn:stube:problem:not-found')) {
-      _quarantinePreviewAsset(asset);
-      _invalidatePreview(problem: problem);
-      return;
-    }
-    final image = _previewImage;
-    if (image != null) unawaited(_evictImage(image));
-    setState(() {
-      _previewImage = null;
-      _previewLoading = false;
-      _previewWaitingForDeadline = false;
-      _previewProblem = problem;
-    });
-  }
-
-  bool _canRetryStillPreview(PhotosTimelineBucketItem asset, int generation) {
-    if (!_currentPreview(generation, asset) ||
-        _previewLoading ||
-        _previewIterator != null ||
-        _previewImage != null ||
-        _remaining != null) {
-      return false;
-    }
-    if (_previewWaitingForDeadline) return true;
-    final problemType = _previewProblem?.type;
-    return problemType != null &&
-        problemType != 'urn:stube:problem:forbidden' &&
-        problemType != 'urn:stube:problem:not-found';
-  }
-
-  void _retryStillPreview(PhotosTimelineBucketItem asset, int generation) {
-    if (!_canRetryStillPreview(asset, generation)) return;
-    final retryGeneration = ++_previewGeneration;
-    setState(() {
-      _previewProblem = null;
-      _previewWaitingForDeadline = false;
-      _previewLoading = true;
-    });
-    unawaited(_loadStillPreview(asset, retryGeneration));
   }
 
   void _clearContents() {
@@ -835,23 +843,13 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     _failedFirstPage = false;
   }
 
-  Future<void> _remove(PhotosTimelineBucketItem asset, int generation) async {
-    bool current() => _currentPreview(generation, asset);
-    if (!current() ||
-        !_confirmRemoval ||
-        _removing ||
-        _loading ||
-        widget.album.role != 'owner' ||
-        _remaining != null ||
-        _previewImage == null) {
-      return;
-    }
-    // The confirmation buttons leave the tree while the request runs.
-    if (_previewFocus.hasFocus) _previewFocus.requestFocus();
-    setState(() {
-      _removing = true;
-      _removalError = null;
-    });
+  /// Takes [asset] out of the album and closes the viewer; else says why not.
+  Future<String?> _remove(PhotosTimelineBucketItem asset) async {
+    if (_remaining != null) return 'Try again later';
+    bool current() =>
+        mounted &&
+        _viewed?.id == asset.id &&
+        widget.isSessionActive(widget.session);
     try {
       final removed = await OwnerAlbumContentsClient(
         session: widget.session,
@@ -859,45 +857,39 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         isCurrent: current,
         onAuthenticationFailure: widget.onAuthenticationFailure,
       ).removePhotoFromAlbum(widget.album.id, asset.id);
-      if (!current()) return;
+      if (!current()) return null;
       widget.onMembershipChanged?.call();
-      _clearContents();
-      _returnToContents();
-      _removalNotice = removed
-          ? 'Removed from ${widget.album.title}'
-          : 'This photo is no longer available in this album.';
-      await _loadPage();
+      // Without its photo the viewer closes.
+      setState(() {
+        _clearContents();
+        _removalNotice = removed
+            ? 'Removed from ${widget.album.title}'
+            : _goneNotice;
+      });
+      unawaited(_reload = _loadPage());
+      return null;
     } on Object catch (error) {
-      if (!current()) return;
+      if (!current()) return null;
       final problem = error is StubeProblem ? error : null;
       if (problem != null && const {401, 403, 404}.contains(problem.status)) {
-        _clearContents();
-        _accessLost = true;
-        _error = problem;
+        setState(() {
+          _clearContents();
+          _accessLost = true;
+          _error = problem;
+        });
         widget.onMembershipChanged?.call();
-        _returnToContents();
-        return;
+        return null;
       }
       final delay = problem?.retryAfter;
       if (delay != null && delay > Duration.zero) {
         widget.onRetryAfter(widget.session, _now.add(delay));
         _watchDeadline();
       }
-      setState(() {
-        _removing = false;
-        _removalError =
-            problem?.title ?? 'Could not remove this photo. Try again.';
-      });
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (current() &&
-            _previewFocus.hasPrimaryFocus &&
-            _confirmRemoval &&
-            !_removing) {
-          _cancelButton.requestFocus();
-        }
-      });
+      return problem?.title ?? 'Could not remove this photo. Try again.';
     }
   }
+
+  static const _goneNotice = 'This photo is no longer available in this album.';
 
   String? _tileId(FocusNode? node) {
     final tileContext = node?.context;
@@ -905,77 +897,16 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     return tileContext.findAncestorWidgetOfExactType<StubeMediaTile>()?.item.id;
   }
 
-  void _cancelRemoval() {
-    setState(() {
-      _confirmRemoval = false;
-      _removalError = null;
-    });
-    _removeButton.requestFocus();
-  }
-
-  void _escapePreview() {
-    if (_previewAsset != null) {
-      if (_removing) return;
-      if (_confirmRemoval) return _cancelRemoval();
-    }
-    _backToContents();
-  }
-
-  void _backToContents() => _returnToContents(restoreTile: true);
-
-  /// Does what the arrow of an open photo or of the share page does; false with neither open.
+  /// Closes what is open on this page: the share page or a question. False with neither open.
   bool _closeInner() {
     if (_sharing) {
       _closeSharing();
-    } else if (_previewAsset != null || _previewUnavailable) {
-      if (!_removing || _previewAsset == null) _backToContents();
     } else if (_leaving) {
       _stay();
     } else {
       return false;
     }
     return true;
-  }
-
-  void _returnToContents({bool restoreTile = false}) {
-    final restoreFocus = _previewFocus.hasFocus;
-    final opener = restoreTile ? _opener : null;
-    final openerId = _openerId;
-    _openerId = null;
-    _opener = null;
-    ++_previewGeneration;
-    final iterator = _previewIterator;
-    _previewIterator = null;
-    if (iterator != null) unawaited(_cancelPreviewIterator(iterator));
-    final image = _previewImage;
-    if (image != null) unawaited(_evictImage(image));
-    setState(() {
-      _previewAsset = null;
-      _previewProblem = null;
-      _previewUnavailable = false;
-      _previewImage = null;
-      _previewLoading = false;
-      _previewWaitingForDeadline = false;
-    });
-    if (!restoreFocus) return;
-    final generation = _previewGeneration;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted ||
-          generation != _previewGeneration ||
-          !widget.isSessionActive(widget.session) ||
-          ModalRoute.isCurrentOf(context) == false) {
-        return;
-      }
-      if (!_accessLost &&
-          opener != null &&
-          openerId != null &&
-          _tileId(opener) == openerId &&
-          _assets.any((item) => item.id == openerId && _eligible(item))) {
-        opener.requestFocus();
-      } else {
-        _albumsBack.requestFocus();
-      }
-    });
   }
 
   void _fenceThumbnailAttempts(String assetId) {
@@ -985,13 +916,14 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     }
   }
 
-  void _quarantinePreviewAsset(PhotosTimelineBucketItem asset) {
+  void _quarantineAsset(PhotosTimelineBucketItem asset) {
     _fenceThumbnailAttempts(asset.id);
     _previewDeniedAssets[asset.id] = _pageRequestId;
     _deniedBeforePageRequest[asset.id] = _pageRequestId;
     final thumbnail = _thumbnails.remove(asset.id);
     if (thumbnail is MemoryImage) unawaited(_evictImage(thumbnail));
     setState(() {
+      if (asset.kind == 'photo') _removalNotice = _goneNotice;
       _assets.removeWhere((item) => item.id == asset.id);
       _requestedThumbnails.remove(asset.id);
       _deferredThumbnails.remove(asset.id);
@@ -1001,33 +933,6 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
 
   Future<void> _evictImage(MemoryImage image) async {
     await image.evict();
-  }
-
-  void _invalidatePreview({required StubeProblem problem}) {
-    ++_previewGeneration;
-    final iterator = _previewIterator;
-    _previewIterator = null;
-    if (iterator != null) unawaited(_cancelPreviewIterator(iterator));
-    final image = _previewImage;
-    if (image != null) unawaited(_evictImage(image));
-    setState(() {
-      _previewAsset = null;
-      _previewProblem = problem;
-      _previewUnavailable = true;
-      _previewImage = null;
-      _previewLoading = false;
-      _previewWaitingForDeadline = false;
-    });
-  }
-
-  Future<void> _cancelPreviewIterator(
-    StreamIterator<List<int>> iterator,
-  ) async {
-    try {
-      await iterator.cancel();
-    } on Object {
-      // The selection lifetime ended; cancellation must not surface a stale error.
-    }
   }
 
   Future<void> _discardStream(Stream<List<int>> stream) async {
@@ -1059,11 +964,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
 
   @override
   Widget build(BuildContext context) {
-    final previewAsset = _previewAsset;
-    final previous = _stepAction(-1);
-    final next = _stepAction(1);
     final contents = Visibility(
-      visible: !_sharing && previewAsset == null && !_previewUnavailable,
+      visible: !_sharing,
       maintainState: true,
       child: CallbackShortcuts(
         bindings: {
@@ -1085,27 +987,6 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             enabled: _remaining == null,
             fillsPage: widget.fillsPage,
           )
-        : previewAsset != null || _previewUnavailable
-        ? CallbackShortcuts(
-            bindings: {
-              const SingleActivator(LogicalKeyboardKey.escape): _escapePreview,
-              const SingleActivator(LogicalKeyboardKey.arrowLeft): ?previous,
-              const SingleActivator(LogicalKeyboardKey.arrowRight): ?next,
-              const SingleActivator(LogicalKeyboardKey.home): ?_stepAction(
-                -1,
-                edge: true,
-              ),
-              const SingleActivator(LogicalKeyboardKey.end): ?_stepAction(
-                1,
-                edge: true,
-              ),
-            },
-            child: Focus(
-              focusNode: _previewFocus,
-              skipTraversal: true,
-              child: _buildStillPreview(context, previous, next),
-            ),
-          )
         : null;
     if (widget.fillsPage) {
       return Stack(fit: StackFit.expand, children: [contents, ?above]);
@@ -1116,194 +997,6 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     );
   }
 
-  String? _previewPosition() {
-    final current = _previewAsset;
-    if (current == null || _previewImage == null || _accessLost) return null;
-    var count = 0;
-    int? position;
-    for (final item in _assets.where(_eligible)) {
-      count++;
-      if (item.id == current.id) position = count;
-    }
-    return position == null ? null : 'Photo $position of $count loaded';
-  }
-
-  Widget _buildStillPreview(
-    BuildContext context,
-    VoidCallback? previous,
-    VoidCallback? next,
-  ) {
-    final asset = _previewAsset;
-    final generation = _previewGeneration;
-    final retry = asset != null && _canRetryStillPreview(asset, generation)
-        ? () => _retryStillPreview(asset, generation)
-        : null;
-    final title = _previewAsset == null
-        ? 'Preview unavailable'
-        : 'Still preview';
-    return AlbumPage(
-      fills: widget.fillsPage,
-      bar: StubePageBar(
-        primary: widget.fillsPage,
-        title: title,
-        backLabel: 'Back to album contents',
-        backFocus: _previewBack,
-        onBack: _removing && asset != null ? null : _backToContents,
-      ),
-      children: [
-        if (asset != null &&
-            _previewImage != null &&
-            widget.album.role == 'owner')
-          if (!_confirmRemoval)
-            TextButton(
-              focusNode: _removeButton,
-              onPressed: _loading || _remaining != null
-                  ? null
-                  : () {
-                      setState(() => _confirmRemoval = true);
-                      _cancelButton.requestFocus();
-                    },
-              child: const Text('Remove from album'),
-            )
-          else ...[
-            Text(
-              'Remove this photo${asset.hasMotion ? ' and its paired clip' : ''} from “${widget.album.title}”? The photo stays in your library.',
-            ),
-            if (_removalError != null)
-              Semantics(liveRegion: true, child: Text(_removalError!)),
-            if (_removing)
-              const StubeLoading(label: 'Removing from album')
-            else
-              Wrap(
-                children: [
-                  TextButton(
-                    focusNode: _cancelButton,
-                    onPressed: _cancelRemoval,
-                    child: const Text('Cancel'),
-                  ),
-                  TextButton(
-                    onPressed: _remaining != null || _loading
-                        ? null
-                        : () => _remove(asset, generation),
-                    child: const Text('Remove'),
-                  ),
-                ],
-              ),
-          ],
-        if (_previewImage != null && asset != null)
-          if (photoCaptureTime(asset.takenLocal) case final taken?)
-            Text('Taken $taken', textAlign: TextAlign.center),
-        if (_previewImage != null && asset != null && asset.hasMotion)
-          TextButton.icon(
-            onPressed: _removing
-                ? null
-                : () => _openVideo(asset.id, motion: true),
-            icon: const Icon(Icons.motion_photos_on),
-            label: const Text('Play motion'),
-          ),
-        if (widget.copies case final copies?
-            when copies.saver != null && _previewImage != null && asset != null)
-          AlbumPhotoSave(
-            key: ValueKey(asset.id),
-            assetId: asset.id,
-            service: copies,
-            session: widget.session,
-            createClient: ({required session, required isCurrent}) =>
-                OwnerAlbumContentsClient(
-                  session: session,
-                  httpClient: widget.httpClient,
-                  isCurrent: isCurrent,
-                  onAuthenticationFailure: widget.onAuthenticationFailure,
-                  endSessionOnAuthenticationFailure: false,
-                ),
-            isCurrent: () => _currentPreview(generation, asset),
-            onSignInRequired: () =>
-                unawaited(widget.onAuthenticationFailure(widget.session)),
-            enabled: !_removing && _remaining == null,
-            hasMotion: asset.hasMotion,
-          ),
-        if (_previewPosition() case final position?)
-          Wrap(
-            alignment: WrapAlignment.center,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              if (previous != null)
-                IconButton(
-                  tooltip: 'Previous photo',
-                  onPressed: previous,
-                  icon: const StubeIcon('chevron-left'),
-                ),
-              Semantics(liveRegion: true, child: Text(position)),
-              if (next != null)
-                IconButton(
-                  tooltip: 'Next photo',
-                  onPressed: next,
-                  icon: const StubeIcon('chevron-right'),
-                ),
-            ],
-          ),
-        if (_previewImage != null &&
-            !_confirmRemoval &&
-            !_removing &&
-            next == null &&
-            (_error == null || _failedCursor != null)) ...[
-          ..._pageStatus(),
-          ..._moreButton(),
-        ],
-        if (_previewLoading) const StubeLoading(label: 'Loading still preview'),
-        if (_previewWaitingForDeadline)
-          TextButton(onPressed: retry, child: const Text('Retry preview')),
-        if (_previewProblem case final problem?)
-          StubeProblemView(
-            problem: problem,
-            onRetry: retry,
-            now: widget.now ?? DateTime.now,
-          ),
-        if (_previewImage case final image?)
-          ZoomableStill(
-            imageHeight: MediaQuery.sizeOf(context).height * 0.62,
-            key: ObjectKey(image),
-            canZoom: !_confirmRemoval && !_removing,
-            previous: previous,
-            next: next,
-            child: Image(
-              image: image,
-              fit: BoxFit.contain,
-              semanticLabel: 'Photo preview',
-              errorBuilder: (context, error, stackTrace) {
-                if (!identical(_decodeFailureScheduledFor, image)) {
-                  _decodeFailureScheduledFor = image;
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    if (identical(_decodeFailureScheduledFor, image)) {
-                      _decodeFailureScheduledFor = null;
-                    }
-                    if (!mounted ||
-                        !_currentPreview(generation, asset!) ||
-                        !identical(_previewImage, image)) {
-                      unawaited(_evictImage(image));
-                      return;
-                    }
-                    unawaited(_evictImage(image));
-                    setState(() {
-                      _previewImage = null;
-                      _previewLoading = false;
-                      _previewWaitingForDeadline = false;
-                      _previewProblem = const StubeProblem(
-                        type: 'urn:stube:problem:internal',
-                        title: 'Could not load preview',
-                        status: 500,
-                      );
-                    });
-                  });
-                }
-                return const SizedBox.shrink();
-              },
-            ),
-          ),
-      ],
-    );
-  }
-
   bool get _owned => widget.album.role == 'owner';
 
   bool get _canEdit =>
@@ -1311,10 +1004,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       _hasLoadedContents &&
       !_accessLost &&
       !_loading &&
-      !_removing &&
       _error == null &&
-      _remaining == null &&
-      _previewAsset == null;
+      _remaining == null;
 
   List<Widget> _pageStatus() => [
     if (_loadingMore)
@@ -1532,43 +1223,48 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     Widget grid({Widget? header, Widget? footer}) => Focus(
       focusNode: _gridFocus,
       child: LayoutBuilder(
-        builder: (context, constraints) => StubeMediaGrid(
-          columns: StubeMediaGridDensity.columnsFor(constraints.maxWidth),
-          margin: tokens.space5,
-          header: header,
-          footer: footer,
-          focusableTiles: true,
-          onOpen: (item) =>
-              item.video ? _openVideo(item.id) : _openStillPreview(item.id),
-          sections: [
-            StubeMediaSection(
-              title: '',
-              items: [
-                for (final (index, asset) in visibleAssets.indexed)
-                  StubeMediaItem(
-                    id: asset.id,
-                    caption: [
-                      asset.kind == 'photo'
-                          ? 'Photo ${index + 1}'
-                          : 'Item ${index + 1}',
-                      ?photoCaptureTime(asset.takenLocal),
-                    ].join(', '),
-                    favourite: asset.favourite,
-                    hasMotion: asset.hasMotion,
-                    duration: asset.kind == 'video' && asset.durationMs != null
-                        ? Duration(milliseconds: asset.durationMs!)
-                        : null,
-                    thumb: _thumbnails[asset.id],
-                    thumbhash:
-                        _awaitingThumbnailAuthorization.contains(asset.id)
-                        ? null
-                        : asset.thumbhash,
-                    video: asset.kind == 'video',
-                  ),
-              ],
-            ),
-          ],
-        ),
+        builder: (context, constraints) {
+          _gridSpace = constraints;
+          return StubeMediaGrid(
+            columns: StubeMediaGridDensity.columnsFor(constraints.maxWidth),
+            margin: tokens.space5,
+            header: header,
+            footer: footer,
+            focusableTiles: true,
+            scroller: _gridScroller,
+            onOpen: (item) =>
+                item.video ? _openVideo(item.id) : _openStill(item.id),
+            sections: [
+              StubeMediaSection(
+                title: '',
+                items: [
+                  for (final (index, asset) in visibleAssets.indexed)
+                    StubeMediaItem(
+                      id: asset.id,
+                      caption: [
+                        asset.kind == 'photo'
+                            ? 'Photo ${index + 1}'
+                            : 'Item ${index + 1}',
+                        ?photoCaptureTime(asset.takenLocal),
+                      ].join(', '),
+                      favourite: asset.favourite,
+                      hasMotion: asset.hasMotion,
+                      duration:
+                          asset.kind == 'video' && asset.durationMs != null
+                          ? Duration(milliseconds: asset.durationMs!)
+                          : null,
+                      thumb: _thumbnails[asset.id],
+                      thumbhash:
+                          _awaitingThumbnailAuthorization.contains(asset.id)
+                          ? null
+                          : asset.thumbhash,
+                      video: asset.kind == 'video',
+                    ),
+                ],
+              ),
+            ],
+          );
+        },
       ),
     );
     if (widget.fillsPage) {

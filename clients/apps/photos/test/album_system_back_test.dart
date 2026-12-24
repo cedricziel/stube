@@ -122,19 +122,25 @@ void main() {
     await tester.ensureVisible(finder);
     await tester.pump();
     await tester.tap(finder);
+    await tester.pump();
     await settle(tester);
+    // The viewer slides in and out over the album.
+    await tester.pump(const Duration(seconds: 1));
   }
 
   /// Whether a system Back would leave the app now, which is what Android's predictive back shows.
-  bool leaves(WidgetTester tester) =>
-      ModalRoute.of(tester.element(find.byType(Scaffold).first))!
-          .popDisposition !=
-      RoutePopDisposition.doNotPop;
+  bool leaves(WidgetTester tester) {
+    final route = ModalRoute.of(tester.element(find.byType(Scaffold).first))!;
+    return route.isFirst &&
+        route.popDisposition != RoutePopDisposition.doNotPop;
+  }
 
   Future<void> back(WidgetTester tester) async {
     expect(leaves(tester), isFalse, reason: 'Back stays in the app');
     await tester.binding.handlePopRoute();
+    await tester.pump();
     await settle(tester);
+    await tester.pump(const Duration(seconds: 1));
   }
 
   Finder onScreen(String text) => find.text(text).hitTestable();
@@ -148,7 +154,7 @@ void main() {
       done: () => find.byType(StubeMediaTile).evaluate().isNotEmpty,
     );
     await tap(tester, find.byType(StubeMediaTile));
-    expect(find.text('Remove from album'), findsOneWidget);
+    expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
   }
 
   testWidgets('back_leaves_a_photo_then_the_album_then_the_tab', (
@@ -180,6 +186,7 @@ void main() {
 
   testWidgets('back_waits_for_a_running_removal', (tester) async {
     await openPhoto(tester);
+    await tap(tester, find.byTooltip('More actions'));
     await tap(tester, find.text('Remove from album'));
     await tester.tap(find.text('Remove'));
     await tester.pump(const Duration(milliseconds: 100));
@@ -197,6 +204,7 @@ void main() {
       }),
     );
     await settle(tester);
+    await tester.pump(const Duration(seconds: 1));
     expect(find.text('Removing from album'), findsNothing);
     await back(tester);
     expect(find.byType(StubeMediaGrid), findsNothing);
