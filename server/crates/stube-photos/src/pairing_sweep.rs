@@ -143,6 +143,9 @@ async fn release(
     crate::search::after_pairing(ctx, &mut tx, &outcome)
         .await
         .map_err(|_| retry(crate::search::INDEX_FAILED))?;
+    crate::curation::after_pairing(ctx, &mut tx, &scope, &outcome)
+        .await
+        .map_err(|_| retry("curation"))?;
     if clips.len() == page {
         enqueue_next(ctx, &mut tx, clips.last().copied()).await?;
     }
@@ -261,6 +264,7 @@ mod tests {
         let queued = jobs.0.lock().unwrap();
         queued
             .iter()
+            .filter(|request| request.kind != "photos.curation-check")
             .map(|request| {
                 let payload = serde_json::from_str(&request.payload).unwrap();
                 (request.kind.clone(), payload)
