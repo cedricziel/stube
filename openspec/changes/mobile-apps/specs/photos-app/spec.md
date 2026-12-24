@@ -928,8 +928,8 @@ The app SHALL let the person save the original of a photo open in the Library vi
 
 #### Scenario: Device keeps no Live Photo
 
-- **WHEN** the device refuses to keep the photo and its clip as one Live Photo, or has none
-- **THEN** the photo is added and the clip is added as a video next to it, the app says that the motion is a video, and a clip the device then cannot store is reported as a photo saved without its motion, never as a full save
+- **WHEN** the device has no Live Photos, or says it cannot keep this photo and its clip as one (the pair is unsupported)
+- **THEN** the photo is added and the clip is added as a video next to it, the app says that the motion is a video, and a clip the device then cannot store is reported as a photo saved without its motion, never as a full save; any other refusal of the pair (permission, no space) saves nothing, as under "Device refuses", and is not retried as two files
 
 #### Scenario: Saving again
 
