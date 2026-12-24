@@ -4,7 +4,13 @@ part of 'photos_library_month_grid.dart';
 @immutable
 class PhotosLibraryTimelineMonth {
   /// A month by its bucket key.
-  const PhotosLibraryTimelineMonth(this.key, {required this.count, this.items});
+  const PhotosLibraryTimelineMonth(
+    this.key, {
+    required this.count,
+    this.items,
+    this.note,
+    this.onRetry,
+  });
 
   /// The bucket key, formatted as `YYYY-MM`.
   final String key;
@@ -14,6 +20,12 @@ class PhotosLibraryTimelineMonth {
 
   /// The loaded items in server order, or null while not loaded.
   final List<PhotosTimelineBucketItem>? items;
+
+  /// Why the photos are not shown, said in place of the count.
+  final String? note;
+
+  /// Reads the month again; without it there is nothing to try.
+  final VoidCallback? onRetry;
 }
 
 /// Every month of the Library in one list.
@@ -253,7 +265,12 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
               inner,
             );
             final count = _textHeight('0', theme.textTheme.bodySmall, inner);
-            final labels = compact ? math.max(month, count) : month + count;
+            // A note is a sentence: it gets a second line, on every heading so
+            // that they stay one height.
+            final meta = widget.months.any((m) => m.note != null)
+                ? count * 2
+                : count;
+            final labels = compact ? math.max(month, meta) : month + meta;
             final rows = _cut(
               PhotosTimelineMetrics(
                 columns: columns,
@@ -261,7 +278,8 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
                 rowSpacing: tokens.space1,
                 monthHeadingExtent:
                     padding +
-                    (widget.onSelect == null
+                    (widget.onSelect == null &&
+                            widget.months.every((m) => m.onRetry == null)
                         ? labels
                         : math.max(labels, kMinInteractiveDimension)),
                 dayHeadingExtent:
@@ -350,12 +368,15 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
           padding: headingPadding,
           child: _PhotosLibraryMonthBlock(
             monthLabel: _monthName(month.key),
-            count: _countLabel(localizations, shown),
+            count: month.note ?? _countLabel(localizations, shown),
             compact: compact,
             headingFocus: null,
-            onSelect: select == null || items == null
-                ? null
-                : () => select(month.key),
+            actionLabel: month.onRetry == null ? 'Select' : 'Retry',
+            onSelect:
+                month.onRetry ??
+                (select == null || items == null
+                    ? null
+                    : () => select(month.key)),
           ),
         );
       case PhotosTimelineRowKind.day:

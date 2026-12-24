@@ -240,8 +240,10 @@ class _PhotosLibraryMonthBlock extends StatelessWidget {
     required this.compact,
     required this.headingFocus,
     required this.onSelect,
+    this.actionLabel = 'Select',
   });
 
+  final String actionLabel;
   final String monthLabel;
   final String count;
   final bool compact;
@@ -267,6 +269,8 @@ class _PhotosLibraryMonthBlock extends StatelessWidget {
       key: const ValueKey('photos-library-month-count'),
       style: text.bodySmall,
       softWrap: true,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
     );
     final labels = compact
         ? Wrap(
@@ -282,7 +286,7 @@ class _PhotosLibraryMonthBlock extends StatelessWidget {
     return Row(
       children: [
         Expanded(child: labels),
-        TextButton(onPressed: onSelect, child: const Text('Select')),
+        TextButton(onPressed: onSelect, child: Text(actionLabel)),
       ],
     );
   }

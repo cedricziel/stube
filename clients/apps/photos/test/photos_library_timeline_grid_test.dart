@@ -245,6 +245,38 @@ void main() {
     expect(title.value, isNull);
   });
 
+  testWidgets('an_unreadable_month_says_so_in_its_place', (tester) async {
+    _phone(tester);
+    var retries = 0;
+    await tester.pumpWidget(
+      _app(
+        PhotosLibraryTimelineGrid(
+          months: [
+            PhotosLibraryTimelineMonth(
+              '2019-07',
+              count: 6,
+              note: 'Could not load these photos',
+              onRetry: () => retries++,
+            ),
+            const PhotosLibraryTimelineMonth(
+              '2019-06',
+              count: 3,
+              note: 'These photos need the server',
+            ),
+          ],
+        ),
+      ),
+    );
+
+    expect(find.text('July 2019'), findsOneWidget);
+    expect(find.text('Could not load these photos'), findsOneWidget);
+    expect(find.text('These photos need the server'), findsOneWidget);
+    expect(find.text('6 items'), findsNothing);
+    expect(find.text('Retry'), findsOneWidget);
+    await tester.tap(find.text('Retry'));
+    expect(retries, 1);
+  });
+
   testWidgets('asks_only_for_thumbnails_on_screen', (tester) async {
     _phone(tester);
     final asked = <String>{};
