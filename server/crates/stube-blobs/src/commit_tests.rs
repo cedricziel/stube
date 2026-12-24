@@ -102,6 +102,12 @@ impl ObjectStore for Asking {
     }
 }
 
+/// Makes the transaction that finishes an upload fail.
+const REFUSE_COMPLETION: &str = "CREATE FUNCTION core.refuse() RETURNS trigger LANGUAGE plpgsql AS \
+           $$ BEGIN RAISE 'refused'; END $$; \
+         CREATE TRIGGER refuse BEFORE UPDATE ON core.uploads FOR EACH ROW \
+           WHEN (NEW.state = 'complete') EXECUTE FUNCTION core.refuse()";
+
 /// What the household holds: its blob rows' states, its claims and charges, and the used
 /// bytes of the household and the account.
 #[derive(Debug, PartialEq, Eq)]
@@ -151,6 +157,23 @@ impl Fixture {
         )
         .await
         .map_or_else(|problem| problem.status(), |response| response.status())
+    }
+
+    /// Runs the recovery, which must not fail; what it completed and failed.
+    async fn recover(&self) -> (u64, u64) {
+        let recovered = self.store.recover_uploads().await.unwrap();
+        (recovered.completed, recovered.failed)
+    }
+
+    /// An upload of `photo!` whose finishing transaction failed: its content is staged,
+    /// its hash recorded and its blob row `pending`.
+    async fn interrupted(&self) -> Uuid {
+        let id = self.open(self.household, 6, b"").await;
+        self.sql(REFUSE_COMPLETION).await;
+        let status = self.finish_upload(id, Body::from("photo!")).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        self.sql("DROP FUNCTION core.refuse CASCADE").await;
+        id
     }
 
     async fn sql(&self, statement: &'static str) {
@@ -247,13 +270,7 @@ async fn a_failed_publish_alone_takes_its_pending_row_back() {
 async fn a_failed_finish_leaves_the_upload_whole_and_charges_nothing() {
     let fx = Fixture::new().await;
     let id = fx.open(fx.household, 6, b"").await;
-    fx.sql(
-        "CREATE FUNCTION core.refuse() RETURNS trigger LANGUAGE plpgsql AS \
-           $$ BEGIN RAISE 'refused'; END $$; \
-         CREATE TRIGGER refuse BEFORE UPDATE ON core.uploads FOR EACH ROW \
-           WHEN (NEW.state = 'complete') EXECUTE FUNCTION core.refuse()",
-    )
-    .await;
+    fx.sql(REFUSE_COMPLETION).await;
 
     let status = fx.finish_upload(id, Body::from("photo!")).await;
 
@@ -355,4 +372,166 @@ async fn a_single_request_upload_holds_its_lock_until_the_request_ends() {
     assert!(Held::try_take(fx.household, id).is_some());
     assert_eq!(fx.state(fx.household, id).await, "committing");
     assert_eq!(fx.holdings().await.blobs, Vec::<String>::new());
+}
+
+/// Everything `photo!` holds once one account uploaded it.
+fn stored() -> Holdings {
+    Holdings {
+        blobs: vec!["present".into()],
+        claims: 1,
+        charges: 1,
+        used: vec![6, 6],
+    }
+}
+
+/// What is left when an upload of `photo!` failed.
+fn nothing() -> Holdings {
+    Holdings {
+        blobs: Vec::new(),
+        claims: 0,
+        charges: 0,
+        used: vec![0, 0],
+    }
+}
+
+#[tokio::test]
+async fn committing_upload_resumes_from_staging_after_crash() {
+    let fx = Fixture::new().await;
+    let id = fx.interrupted().await;
+
+    assert_eq!(fx.recover().await, (1, 0));
+
+    assert_eq!(fx.state(fx.household, id).await, "complete");
+    assert_eq!(fx.holdings().await, stored());
+    assert_eq!(fx.reserved(fx.household).await, [0, 0]);
+    assert!(!fx.staged(fx.household, id).exists());
+    // Another run changes nothing.
+    assert_eq!(fx.recover().await, (0, 0));
+    assert_eq!(fx.holdings().await, stored());
+}
+
+#[tokio::test]
+async fn a_committing_upload_without_a_recorded_hash_resumes_when_its_file_is_whole() {
+    let fx = Fixture::new().await;
+    fx.open(fx.household, 6, b"photo!").await;
+    fx.sql("UPDATE core.uploads SET state = 'committing', \"offset\" = 6")
+        .await;
+
+    assert_eq!(fx.recover().await, (1, 0));
+
+    assert_eq!(fx.holdings().await, stored());
+    assert_eq!(fx.reserved(fx.household).await, [0, 0]);
+}
+
+#[tokio::test]
+async fn a_single_request_upload_cut_short_by_a_crash_is_not_stored() {
+    let fx = Fixture::new().await;
+    // Its body was still arriving: `committing`, with no offset and no hash.
+    let id = fx.open_with(fx.household, None, b"pho").await;
+    fx.store
+        .reserve_for_upload(fx.household, fx.account, id, 6)
+        .await
+        .unwrap();
+    fx.sql("UPDATE core.uploads SET state = 'committing'").await;
+
+    assert_eq!(fx.recover().await, (0, 1));
+
+    assert_eq!(fx.state(fx.household, id).await, "failed");
+    assert_eq!(fx.head(id).await, StatusCode::NOT_FOUND);
+    assert!(!fx.staged(fx.household, id).exists());
+    assert_eq!(fx.holdings().await, nothing());
+    assert_eq!(fx.reserved(fx.household).await, [0, 0]);
+}
+
+#[tokio::test]
+async fn a_committing_upload_whose_file_is_gone_fails_and_takes_its_pending_row_back() {
+    let fx = Fixture::new().await;
+    let id = fx.interrupted().await;
+    std::fs::remove_file(fx.staged(fx.household, id)).unwrap();
+
+    assert_eq!(fx.recover().await, (0, 1));
+
+    assert_eq!(fx.state(fx.household, id).await, "failed");
+    assert_eq!(fx.holdings().await, nothing());
+    assert_eq!(fx.reserved(fx.household).await, [0, 0]);
+}
+
+#[tokio::test]
+async fn a_lost_upload_leaves_the_pending_row_another_one_is_committing() {
+    let fx = Fixture::new().await;
+    let lost = fx.interrupted().await;
+    let other = fx.interrupted().await;
+    std::fs::remove_file(fx.staged(fx.household, lost)).unwrap();
+    // A request still works on the other one.
+    let busy = Held::try_take(fx.household, other).unwrap();
+
+    assert_eq!(fx.recover().await, (0, 1));
+
+    assert_eq!(fx.state(fx.household, lost).await, "failed");
+    assert_eq!(fx.state(fx.household, other).await, "committing");
+    assert_eq!(fx.holdings().await.blobs, ["pending"]);
+    assert_eq!(fx.reserved(fx.household).await, [6, 6]);
+
+    drop(busy);
+    assert_eq!(fx.recover().await, (1, 0));
+    assert_eq!(fx.holdings().await, stored());
+}
+
+#[tokio::test]
+async fn a_photo_already_stored_stays_when_its_upload_cannot_be_completed() {
+    let fx = Fixture::new().await;
+    // An earlier server stored the photo and then failed to mark the upload.
+    let id = fx.open(fx.household, 6, b"").await;
+    assert_eq!(
+        fx.finish_upload(id, Body::from("photo!")).await,
+        StatusCode::CREATED
+    );
+    fx.sql("UPDATE core.uploads SET state = 'committing', result_hash = NULL")
+        .await;
+
+    assert_eq!(fx.recover().await, (0, 1));
+
+    assert_eq!(fx.state(fx.household, id).await, "failed");
+    assert_eq!(fx.holdings().await, stored());
+}
+
+#[tokio::test]
+async fn an_upload_that_cannot_be_stored_is_retried_until_it_expires() {
+    let fx = Fixture::new().await;
+    let id = fx.interrupted().await;
+    fx.sql(REFUSE_COMPLETION).await;
+
+    assert!(fx.store.recover_uploads().await.is_err());
+    assert_eq!(fx.state(fx.household, id).await, "committing");
+    assert!(fx.staged(fx.household, id).exists());
+
+    fx.age(id).await;
+    assert_eq!(fx.recover().await, (0, 1));
+
+    assert_eq!(fx.state(fx.household, id).await, "failed");
+    assert!(!fx.staged(fx.household, id).exists());
+    assert_eq!(fx.holdings().await, nothing());
+    assert_eq!(fx.reserved(fx.household).await, [0, 0]);
+}
+
+#[tokio::test]
+async fn a_committing_upload_that_is_not_what_the_client_declared_fails() {
+    for change in [
+        "UPDATE core.uploads SET state = 'committing', \"offset\" = 6, length = 7",
+        "UPDATE core.uploads SET state = 'committing', \"offset\" = 6, \
+         expect_blake3 = decode(repeat('00', 32), 'hex')",
+        "UPDATE core.uploads SET state = 'committing', \"offset\" = 6, \
+         expect_sha256 = decode(repeat('00', 32), 'hex')",
+    ] {
+        let fx = Fixture::new().await;
+        let id = fx.open(fx.household, 6, b"photo!").await;
+        fx.sql(change).await;
+
+        assert_eq!(fx.recover().await, (0, 1), "{change}");
+
+        assert_eq!(fx.state(fx.household, id).await, "failed", "{change}");
+        assert!(!fx.staged(fx.household, id).exists(), "{change}");
+        assert_eq!(fx.holdings().await, nothing(), "{change}");
+        assert_eq!(fx.reserved(fx.household).await, [0, 0], "{change}");
+    }
 }

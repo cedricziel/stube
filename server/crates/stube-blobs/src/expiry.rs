@@ -1,5 +1,5 @@
 //! The `core.blobs.expire-uploads` job (design decisions 7 and 11): gives back what
-//! uploads nobody finished still hold.
+//! uploads nobody finished still hold, and finishes the ones that have all their bytes.
 //!
 //! It is an instance job, so one run lists the uploads of every household and then
 //! handles each in a transaction of its own household. An upload whose lock a request
@@ -10,13 +10,15 @@ use std::time::Duration;
 
 use stube_sdk::jobs::{ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, RecurringJob};
 use stube_sdk::scope::TxScope;
-use stube_sdk::{AccountId, BlobError, BoxFuture, Contributions, HouseholdId};
+use stube_sdk::{
+    AccountId, BlobError, BlobHash, BoxFuture, Contributions, CoreProblem, HouseholdId, Problem,
+};
 use uuid::Uuid;
 
 use crate::api::BlobsApiHandle;
 use crate::append::Held;
-use crate::staging::staging_path;
-use crate::store::{BlobStore, problem};
+use crate::staging::{StageError, Staged, staging_path};
+use crate::store::{BlobStore, Completing, problem};
 use crate::usage::{self, backend};
 
 /// The job kind, and the name of its schedule.
@@ -49,15 +51,23 @@ impl JobHandler for ExpireUploads {
             let Ok(store) = handle.get() else {
                 return retry("not-ready");
             };
-            match store.expire_uploads().await {
-                Ok(expired) => {
-                    if expired > 0 {
-                        tracing::info!(expired, "expired idle uploads");
+            // Each part runs even when the other fails.
+            let recovered = store.recover_uploads().await;
+            let expired = store.expire_uploads().await;
+            match (recovered, expired) {
+                (Ok(recovered), Ok(expired)) => {
+                    if expired > 0 || recovered != Recovered::default() {
+                        tracing::info!(
+                            expired,
+                            completed = recovered.completed,
+                            failed = recovered.failed,
+                            "cleaned up interrupted uploads"
+                        );
                     }
                     JobOutcome::Done
                 }
-                Err(error) => {
-                    tracing::warn!(%error, "expiring uploads failed");
+                (Err(error), _) | (_, Err(error)) => {
+                    tracing::warn!(%error, "cleaning up interrupted uploads failed");
                     retry("blob-storage")
                 }
             }
@@ -72,7 +82,196 @@ fn retry(code: &'static str) -> JobOutcome {
     }
 }
 
+/// What [`BlobStore::recover_uploads`] did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Recovered {
+    /// Uploads it completed from their staging file.
+    pub completed: u64,
+    /// Uploads that could not be completed any more.
+    pub failed: u64,
+}
+
+/// A `committing` upload, as the recovery reads it.
+#[derive(sqlx::FromRow)]
+struct Interrupted {
+    account_id: AccountId,
+    length: Option<i64>,
+    offset: i64,
+    media_type: Option<String>,
+    result_hash: Option<Vec<u8>>,
+    expect_blake3: Option<Vec<u8>>,
+    expect_sha256: Option<Vec<u8>>,
+    idle: bool,
+}
+
+impl Interrupted {
+    fn hash(&self) -> Option<BlobHash> {
+        let bytes = <[u8; 32]>::try_from(self.result_hash.as_deref()?).ok()?;
+        Some(BlobHash::from_bytes(bytes))
+    }
+
+    /// Whether `staged` is all of the upload. A single-request upload is `committing`
+    /// while its body arrives, so a crash can leave a file that is cut short. The hash is
+    /// recorded only once the content is whole; before that, a file is only whole when an
+    /// append recorded its length as the offset.
+    fn is_whole(&self, staged: &Staged) -> bool {
+        self.hash().map_or_else(
+            || self.offset > 0 && u64::try_from(self.offset) == Ok(staged.len),
+            |hash| hash == staged.digests.blake3,
+        ) && self
+            .length
+            .is_none_or(|length| u64::try_from(length) == Ok(staged.len))
+    }
+
+    /// Whether `staged` is what the client said it would send.
+    fn is_expected(&self, staged: &Staged) -> bool {
+        self.expect_blake3
+            .as_deref()
+            .is_none_or(|hash| hash == staged.digests.blake3.as_bytes())
+            && self
+                .expect_sha256
+                .as_deref()
+                .is_none_or(|sha256| sha256 == staged.digests.sha256)
+    }
+}
+
 impl BlobStore {
+    /// Finishes every `committing` upload that no request is working on, in all
+    /// households: completes it from its staging file, or fails it when the file is gone
+    /// or not whole.
+    ///
+    /// # Errors
+    ///
+    /// The last error met. The upload it concerns stays `committing` for the next run;
+    /// the others are still finished.
+    pub async fn recover_uploads(&self) -> Result<Recovered, BlobError> {
+        let interrupted = self
+            .uploads(
+                "SELECT household_id, id FROM core.uploads \
+                 WHERE state = 'committing' AND $1 IS NOT NULL",
+            )
+            .await?;
+        let mut recovered = Recovered::default();
+        let mut failed = None;
+        for (household, id) in interrupted {
+            match self.recover_upload(household, id).await {
+                Ok(Some(true)) => recovered.completed += 1,
+                Ok(Some(false)) => recovered.failed += 1,
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::warn!(%household, upload = %id, %error, "could not recover an upload");
+                    failed = Some(error);
+                }
+            }
+        }
+        failed.map_or(Ok(recovered), Err)
+    }
+
+    /// Finishes one upload; whether it completed, or `None` when it is in use or done.
+    async fn recover_upload(
+        &self,
+        household: HouseholdId,
+        id: Uuid,
+    ) -> Result<Option<bool>, BlobError> {
+        let Some(_held) = Held::try_take(household, id) else {
+            return Ok(None);
+        };
+        let Some(upload) = self.interrupted(household, id).await? else {
+            return Ok(None);
+        };
+        let path = staging_path(self.backend().staging_dir(), household, id);
+        let staged = match crate::staging::staged_file(path).await {
+            Ok(staged) if upload.is_whole(&staged) => staged,
+            Err(StageError::Disk(error)) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(BlobError::Backend(format!("staging file: {error}")));
+            }
+            // The bytes are not all here; the client gets a 404 and starts over.
+            _ => {
+                let problem = Problem::core(CoreProblem::NotFound);
+                return self.give_up(household, id, &upload, &problem).await;
+            }
+        };
+        if !upload.is_expected(&staged) {
+            let problem = crate::upload::digest_mismatch();
+            return self.give_up(household, id, &upload, &problem).await;
+        }
+        let completed = self
+            .complete(
+                household,
+                upload.account_id,
+                &staged,
+                upload.media_type.as_deref(),
+                Completing::new(id),
+            )
+            .await;
+        match completed {
+            Ok(_) => Ok(Some(true)),
+            // It had its time: what cannot be stored must not hold its space forever.
+            Err(error) if upload.idle => {
+                tracing::warn!(%household, upload = %id, %error, "gave up on an upload");
+                // The attempt may have recorded the hash this row was read without.
+                let upload = self.interrupted(household, id).await?.unwrap_or(upload);
+                let problem = Problem::core(CoreProblem::NotFound);
+                self.give_up(household, id, &upload, &problem).await
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    async fn interrupted(
+        &self,
+        household: HouseholdId,
+        id: Uuid,
+    ) -> Result<Option<Interrupted>, BlobError> {
+        let scope = TxScope::for_job(household, EXPIRE_UPLOADS_JOB);
+        let mut tx = self.begin(&scope).await?;
+        let upload = sqlx::query_as(
+            "SELECT account_id, length, \"offset\", media_type, result_hash, expect_blake3, \
+                    expect_sha256, last_activity_at <= now() - $3 AS idle \
+             FROM core.uploads WHERE household_id = $1 AND id = $2 AND state = 'committing'",
+        )
+        .bind(household.uuid())
+        .bind(id)
+        .bind(self.upload_expiry())
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(backend)?;
+        tx.commit().await.map_err(problem)?;
+        Ok(upload)
+    }
+
+    /// Fails an upload that cannot be completed: deletes its staging file, takes back the
+    /// `pending` row its commit inserted, then releases its reservation. The upload stays
+    /// `committing` until the last step, so a run that stops early is repeated.
+    async fn give_up(
+        &self,
+        household: HouseholdId,
+        id: Uuid,
+        upload: &Interrupted,
+        cause: &Problem,
+    ) -> Result<Option<bool>, BlobError> {
+        self.remove_staged(household, id).await?;
+        if let Some(hash) = upload.hash() {
+            self.try_abandon(household, &hash, Some(id)).await?;
+        }
+        let scope = TxScope::for_job(household, EXPIRE_UPLOADS_JOB);
+        let failure = crate::upload::failure(cause, None);
+        self.mark_failed(&scope, upload.account_id, id, &failure)
+            .await?;
+        Ok(Some(false))
+    }
+
+    /// Deletes an upload's staging file; one already gone is not an error.
+    async fn remove_staged(&self, household: HouseholdId, id: Uuid) -> Result<(), BlobError> {
+        let path = staging_path(self.backend().staging_dir(), household, id);
+        match tokio::fs::remove_file(&path).await {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                Err(BlobError::Backend(format!("staging file: {error}")))
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// Expires every `open` upload idle for `blobs.upload_expiry`, in all households:
     /// deletes its staging file and releases its reservation. Returns how many expired.
     ///
@@ -80,7 +279,13 @@ impl BlobStore {
     ///
     /// The last error met. One upload that fails does not keep the others from expiring.
     pub async fn expire_uploads(&self) -> Result<u64, BlobError> {
-        let idle = self.idle_uploads().await?;
+        let idle = self
+            .uploads(
+                "SELECT household_id, id FROM core.uploads \
+                 WHERE state = 'open' AND last_activity_at <= now() - $1 \
+                 ORDER BY last_activity_at",
+            )
+            .await?;
         let mut expired = 0;
         let mut failed = None;
         for (household, id) in idle {
@@ -96,22 +301,18 @@ impl BlobStore {
         failed.map_or(Ok(expired), Err)
     }
 
-    /// The `open` uploads past their expiry, of every household.
-    async fn idle_uploads(&self) -> Result<Vec<(HouseholdId, Uuid)>, BlobError> {
+    /// The uploads `query` lists from every household, with the expiry as `$1`.
+    async fn uploads(&self, query: &'static str) -> Result<Vec<(HouseholdId, Uuid)>, BlobError> {
         let mut tx = self.instance_tx().await?;
-        let idle = sqlx::query_as(
-            "SELECT household_id, id FROM core.uploads \
-             WHERE state = 'open' AND last_activity_at <= now() - $1 \
-             ORDER BY last_activity_at",
-        )
-        .bind(self.upload_expiry())
-        .fetch_all(tx.conn())
-        .await
-        .map_err(backend)?;
+        let uploads = sqlx::query_as(query)
+            .bind(self.upload_expiry())
+            .fetch_all(tx.conn())
+            .await
+            .map_err(backend)?;
         tx.commit()
             .await
             .map_err(|error| BlobError::Backend(error.to_string()))?;
-        Ok(idle)
+        Ok(uploads)
     }
 
     /// Expires one upload if it is still open, idle and not in use; whether it did.
@@ -143,13 +344,7 @@ impl BlobStore {
         // Before the reservation goes: bytes that cannot be deleted stay accounted for.
         // If the commit then fails, the upload is still past its expiry and the next run
         // finishes it.
-        let path = staging_path(self.backend().staging_dir(), household, id);
-        match tokio::fs::remove_file(&path).await {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                return Err(BlobError::Backend(format!("staging file: {error}")));
-            }
-            _ => {}
-        }
+        self.remove_staged(household, id).await?;
         sqlx::query(
             "UPDATE core.uploads SET state = 'expired', reserved = 0, last_activity_at = now() \
              WHERE household_id = $1 AND id = $2",
@@ -183,7 +378,6 @@ mod tests {
     use axum::response::Response;
     use bytes::Bytes;
     use http::StatusCode;
-    use stube_sdk::Problem;
     use tokio::sync::{mpsc, oneshot};
 
     use super::*;

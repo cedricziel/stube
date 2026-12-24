@@ -165,7 +165,7 @@ impl Reservation {
                 account,
                 staged,
                 media_type,
-                Completing { id, replay: None },
+                Completing::new(id),
             )
             .await
     }
