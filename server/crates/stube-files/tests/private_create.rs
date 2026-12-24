@@ -304,6 +304,20 @@ async fn interrupted_private_settlement() {
             Some(&body),
         )
     };
+    let invalid = body.replace("files:folder:", "files:file:");
+    assert_eq!(
+        call(
+            router.clone(),
+            Method::POST,
+            "/api/files/v1/files",
+            "token",
+            None,
+            Some(&invalid)
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
     let admin = sqlx::PgPool::connect(db.admin_url()).await.unwrap();
     sqlx::query("ALTER TABLE m_files.nodes ADD CONSTRAINT pause_settlement CHECK (size = 0)")
         .execute(&admin)
@@ -319,11 +333,16 @@ async fn interrupted_private_settlement() {
         .unwrap();
     let mut tx = begin(db.db(), h).await;
     let id: Uuid = sqlx::query_scalar(
-        "SELECT id FROM m_files.nodes WHERE name='one.jpg' AND size = 0 AND media_type IS NOT NULL",
+        "SELECT id FROM m_files.nodes WHERE name='one.jpg' AND size = 0 AND guarded_pending",
     )
     .fetch_one(tx.conn())
     .await
     .unwrap();
+    sqlx::query("UPDATE m_files.nodes SET version = version + 1 WHERE id=$1")
+        .bind(id)
+        .execute(tx.conn())
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
     assert_eq!(create("\"other\"").await.0, StatusCode::CONFLICT);
     let ordinary = body.replace("\"private_home_only\":true", "\"private_home_only\":false");
