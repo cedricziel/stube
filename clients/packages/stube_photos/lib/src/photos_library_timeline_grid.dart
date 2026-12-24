@@ -229,15 +229,15 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
   String _monthName(String key) =>
       MaterialLocalizations.of(context).formatMonthYear(_monthFromKey(key));
 
-  double _textHeight(String text, TextStyle? style, double width) {
+  Size _textSize(String text, TextStyle? style, double width) {
     final painter = TextPainter(
       text: TextSpan(text: text, style: style),
       textDirection: Directionality.of(context),
       textScaler: MediaQuery.textScalerOf(context),
-    )..layout(maxWidth: width);
-    final height = painter.height;
+    )..layout(maxWidth: math.max(0, width));
+    final size = Size(painter.width, painter.height.ceilToDouble());
     painter.dispose();
-    return height.ceilToDouble();
+    return size;
   }
 
   @override
@@ -261,21 +261,48 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
           builder: (columns) {
             final inner = width - tokens.space5 * 2;
             final padding = tokens.space4 + tokens.space2;
+            final actions =
+                widget.onSelect != null ||
+                widget.months.any((m) => m.onRetry != null);
+            // A heading's labels share their line with its button, whose
+            // padding is under space5 on each side.
+            final labelWidth =
+                inner -
+                (actions
+                    ? math.max(
+                        kMinInteractiveDimension + tokens.space5,
+                        _textSize(
+                              'Select',
+                              theme.textTheme.labelLarge,
+                              inner,
+                            ).width +
+                            tokens.space5 * 2,
+                      )
+                    : 0);
             // The longest month name, so that every heading has one height.
-            final month = _textHeight(
+            final month = _textSize(
               _monthName('2000-09'),
               compact
                   ? theme.textTheme.titleMedium
                   : theme.textTheme.headlineSmall,
-              inner,
+              labelWidth,
             );
-            final count = _textHeight('0', theme.textTheme.bodySmall, inner);
+            final count = _textSize('0', theme.textTheme.bodySmall, labelWidth);
             // A note is a sentence: it gets a second line, on every heading so
             // that they stay one height.
             final meta = widget.months.any((m) => m.note != null)
-                ? count * 2
-                : count;
-            final labels = compact ? math.max(month, meta) : month + meta;
+                ? Size(labelWidth, count.height * 2)
+                : _textSize(
+                    _countLabel(MaterialLocalizations.of(context), 88888),
+                    theme.textTheme.bodySmall,
+                    labelWidth,
+                  );
+            // A short screen puts both on one line while they fit.
+            final labels =
+                compact &&
+                    month.width + tokens.space2 + meta.width <= labelWidth
+                ? math.max(month.height, meta.height)
+                : month.height + meta.height;
             final cut = _cut(
               PhotosTimelineMetrics(
                 columns: columns,
@@ -283,13 +310,12 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
                 rowSpacing: tokens.space1,
                 monthHeadingExtent:
                     padding +
-                    (widget.onSelect == null &&
-                            widget.months.every((m) => m.onRetry == null)
-                        ? labels
-                        : math.max(labels, kMinInteractiveDimension)),
+                    (actions
+                        ? math.max(labels, kMinInteractiveDimension)
+                        : labels),
                 dayHeadingExtent:
                     padding +
-                    _textHeight('0', theme.textTheme.titleSmall, inner),
+                    _textSize('0', theme.textTheme.titleSmall, inner).height,
               ),
             );
             return _scrollView(cut, tokens, compact);
