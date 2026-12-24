@@ -200,9 +200,12 @@ class _AlbumShareViewState extends State<AlbumShareView> {
             'Share “${widget.album.title}”',
             style: Theme.of(context).textTheme.titleMedium,
           ),
-          const Text(
+          Text(
             'People you share with can look at the photos and videos. They '
             'cannot add, change or remove any.',
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
           ),
           if (_notice case final notice?)
             Semantics(
