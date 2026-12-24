@@ -2,6 +2,8 @@
 // idempotency key of the link, a name that is taken, and what each refusal means for the
 // backup. The server is a fake that follows `stube-files`; the client and the ledger are real.
 
+import 'dart:convert';
+
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -131,6 +133,51 @@ void main() {
       reason: 'Photos and the device folder, once',
     );
     expect(server.filesIn(server.folderAt('Photos/Pixel 8')!.id), hasLength(2));
+  });
+
+  group('what a proxy answers for a server that is away', () {
+    http.StreamedResponse page(int status) => http.StreamedResponse(
+      Stream.value(utf8.encode('<html><body>Bad gateway</body></html>')),
+      status,
+      headers: {'content-type': 'text/html'},
+    );
+
+    for (final status in [502, 503, 504]) {
+      test('a $status page, on a link and on the folder checks', () async {
+        expect(await target().link(request()), isA<Linked>());
+        server.intercept = (_) => page(status);
+
+        final link = await target().link(request(id: 2, name: 'IMG_2.jpg'));
+        final verify = await target().verifyDeviceFolder();
+        final ensure = await target().ensureDeviceFolder();
+
+        expect((link as LinkLater).unreachable, isTrue);
+        expect((verify as DeviceFolderLater).unreachable, isTrue);
+        expect((ensure as DeviceFolderLater).unreachable, isTrue);
+      });
+    }
+
+    test('our own 503 is an answer', () async {
+      server.intercept = (_) =>
+          server.refuse(503, 'urn:stube:problem:not-ready');
+
+      final link = await target().link(request());
+
+      expect((link as LinkLater).unreachable, isFalse);
+    });
+
+    test('a 503 that says when to come back is an answer', () async {
+      server.intercept = (_) => http.StreamedResponse(
+        Stream.value(utf8.encode('busy')),
+        503,
+        headers: {'retry-after': '30'},
+      );
+
+      final link = await target().link(request());
+
+      expect((link as LinkLater).unreachable, isFalse);
+      expect(link.wait, const Duration(seconds: 30));
+    });
   });
 
   group('a link whose answer did not arrive', () {
