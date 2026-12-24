@@ -133,6 +133,8 @@ void main() {
       await tester.pump();
       expect(entryInDetails, findsOneWidget);
 
+      await tester.ensureVisible(entryInDetails);
+      await tester.pump();
       await tester.tap(entryInDetails);
       // The albums below stay loading: the token lock is real file I/O.
       await tester.pump();
