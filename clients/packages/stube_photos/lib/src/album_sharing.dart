@@ -43,8 +43,9 @@ abstract interface class AlbumSharing {
     required AlbumRole role,
   });
 
-  /// Gives [share] another role without removing it.
-  Future<void> setRole(String album, AlbumShare share, AlbumRole role);
+  /// Gives [share] another role without removing it. False, with nothing changed, when the
+  /// share has ended meanwhile.
+  Future<bool> setRole(String album, AlbumShare share, AlbumRole role);
 
   /// Ends the share [id].
   Future<void> end(String id);
@@ -71,7 +72,11 @@ final class CoreAlbumSharing implements AlbumSharing {
   @override
   Future<List<AlbumShare>> shares(String album) async => [
     for (final share in await client.shares(album))
-      (id: share.id, subject: share.subject, role: null),
+      (
+        id: share.id,
+        subject: share.subject,
+        role: AlbumRole.fromApi(share.role),
+      ),
   ];
 
   @override
@@ -79,14 +84,24 @@ final class CoreAlbumSharing implements AlbumSharing {
     String album, {
     required String subject,
     required AlbumRole role,
-  }) {
-    if (role != AlbumRole.view) throw UnsupportedError('adding');
-    return client.shareToView(album, subject: subject);
-  }
+  }) => client.share(album, subject: subject, role: role.api);
 
   @override
-  Future<void> setRole(String album, AlbumShare share, AlbumRole role) =>
-      throw UnsupportedError('roles');
+  Future<bool> setRole(String album, AlbumShare share, AlbumRole role) async {
+    // Read now: posting for a share that has ended since would bring it back.
+    final current = (await client.shares(album))
+        .where((other) => other.id == share.id)
+        .firstOrNull;
+    if (current == null) return false;
+    await client.share(
+      album,
+      subject: current.subject,
+      role: role.api,
+      expiresAt: current.expiresAt,
+      audience: current.audience,
+    );
+    return true;
+  }
 
   @override
   Future<void> end(String id) => client.end(id);

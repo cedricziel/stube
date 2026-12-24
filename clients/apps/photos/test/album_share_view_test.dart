@@ -46,12 +46,14 @@ class _Roles implements AlbumSharing {
   }
 
   @override
-  Future<void> setRole(String album, AlbumShare share, AlbumRole role) async {
+  Future<bool> setRole(String album, AlbumShare share, AlbumRole role) async {
     sent.add('role ${share.id} ${role.api}');
     await hold?.future;
     if (failure case final error?) throw error;
     final at = list.indexWhere((other) => other.id == share.id);
+    if (at < 0) return false;
     list[at] = (id: share.id, subject: share.subject, role: role);
+    return true;
   }
 
   @override
@@ -65,43 +67,45 @@ http.Response _json(Object body) => http.Response(
 );
 
 /// The members and the album; [shares] answers the share list of the real client.
-http.Client _server({List<Map<String, Object?>> shares = const []}) =>
-    MockClient((request) async {
-      final path = request.url.path;
-      if (request.method == 'DELETE') return http.Response('', 204);
-      if (path == '/api/v1/shares') {
-        return _json({'items': shares, 'next_cursor': null});
-      }
-      if (path == '/api/v1/household/members') {
-        return _json({
-          'items': [
-            for (final (id, name, role) in [
-              (_alex, 'Alex', 'owner'),
-              (_bea, 'Bea', 'member'),
-            ])
-              {
-                'id': id,
-                'username': name.toLowerCase(),
-                'display_name': name,
-                'email': null,
-                'role': role,
-              },
-          ],
-          'next_cursor': null,
-        });
-      }
-      return _json({
-        'description': '',
-        'id': _album,
-        'owner': _alex,
-        'role': 'owner',
-        'title': 'Hillside',
-        'revision': 1,
-        'sort': 'taken_desc',
-        'created_at': '2026-01-01T00:00:00Z',
-        'updated_at': '2026-01-01T00:00:00Z',
-      });
+http.Client _server({
+  List<Map<String, Object?>> shares = const [],
+  String beaRole = 'member',
+}) => MockClient((request) async {
+  final path = request.url.path;
+  if (request.method == 'DELETE') return http.Response('', 204);
+  if (path == '/api/v1/shares') {
+    return _json({'items': shares, 'next_cursor': null});
+  }
+  if (path == '/api/v1/household/members') {
+    return _json({
+      'items': [
+        for (final (id, name, role) in [
+          (_alex, 'Alex', 'owner'),
+          (_bea, 'Bea', beaRole),
+        ])
+          {
+            'id': id,
+            'username': name.toLowerCase(),
+            'display_name': name,
+            'email': null,
+            'role': role,
+          },
+      ],
+      'next_cursor': null,
     });
+  }
+  return _json({
+    'description': '',
+    'id': _album,
+    'owner': _alex,
+    'role': 'owner',
+    'title': 'Hillside',
+    'revision': 1,
+    'sort': 'taken_desc',
+    'created_at': '2026-01-01T00:00:00Z',
+    'updated_at': '2026-01-01T00:00:00Z',
+  });
+});
 
 void main() {
   late Directory locks;
@@ -242,6 +246,49 @@ void main() {
     expect(find.text(note), findsNothing);
   });
 
+  for (final (beaRole, notice) in [
+    ('member', 'Bea can still see this album through “$_everyone”.'),
+    ('guest', 'The album is no longer shared with Bea.'),
+  ]) {
+    testWidgets('removing_a_share_of_a_${beaRole}_says_what_is_left', (
+      tester,
+    ) async {
+      roles
+        ..offersAdding = false
+        ..list.addAll([
+          (id: 'h', subject: _household, role: AlbumRole.view),
+          (id: 'b', subject: _bea, role: AlbumRole.view),
+        ]);
+      await open(
+        tester,
+        sharing: roles,
+        client: _server(beaRole: beaRole),
+      );
+      await tap(tester, find.bySemanticsLabel('Remove: Bea'));
+      expect(find.text(notice), findsOneWidget);
+    });
+  }
+
+  for (final (covered, notice) in [
+    (false, 'The album is no longer shared with Bea.'),
+    (true, 'Bea can still see this album through “$_everyone”.'),
+  ]) {
+    testWidgets('a_role_change_for_an_ended_share_covered_$covered', (
+      tester,
+    ) async {
+      roles.list.addAll([
+        if (covered) (id: 'h', subject: _household, role: AlbumRole.view),
+        (id: 'b', subject: _bea, role: AlbumRole.view),
+      ]);
+      await open(tester, sharing: roles);
+      roles.list.removeWhere((share) => share.id == 'b');
+      await choose(tester, 'Bea', AlbumRole.view, AlbumRole.add);
+      expect(find.text(notice), findsOneWidget);
+      expect(find.textContaining('Try again'), findsNothing);
+      expect(find.bySemanticsLabel('Remove: Bea'), findsNothing);
+    });
+  }
+
   testWidgets('a_person_can_add_while_everyone_only_views', (tester) async {
     roles.list.add((id: 'h', subject: _household, role: AlbumRole.view));
     await open(tester, sharing: roles);
@@ -320,5 +367,78 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(find.text('Access for Bea'), findsNothing);
+  });
+
+  testWidgets('a_role_change_keeps_expiry_and_audience_and_revives_nothing', (
+    tester,
+  ) async {
+    final session = await albumSession(
+      tester,
+      accountId: _alex,
+      locks: locks,
+      household: _household,
+    );
+    final posted = <Object?>[];
+    final live = <Map<String, Object?>>[
+      {
+        'id': 'h',
+        'object': {
+          'id': _album,
+          'type': 'photos/album',
+          'title': 'Hillside',
+          'icon': 'album',
+          'updated_at': '2026-01-01T00:00:00Z',
+          'deep_link': '/photos/albums/x',
+        },
+        'subject': _household,
+        'role': 'viewer',
+        'audience': 'everyone',
+        'expires_at': '2027-01-01T00:00:00Z',
+        'created_at': '2026-01-01T00:00:00Z',
+      },
+    ];
+    final httpClient = MockClient((request) async {
+      if (request.method == 'GET') {
+        return _json({'items': live, 'next_cursor': null});
+      }
+      posted.add(jsonDecode(request.body));
+      return http.Response('', 403);
+    });
+    final sharing = CoreAlbumSharing(
+      SharingClient.forSession(
+        session,
+        httpClient: httpClient,
+        isCurrent: () => true,
+        onAuthenticationFailure: (_) async {},
+      ),
+      OwnerAlbumContentsClient(
+        session: session,
+        httpClient: httpClient,
+        isCurrent: () => true,
+        onAuthenticationFailure: (_) async {},
+      ),
+    );
+    const share = (id: 'h', subject: _household, role: AlbumRole.view);
+
+    Future<Object?> change() => tester.runAsync<Object?>(() async {
+      try {
+        return await sharing.setRole(_album, share, AlbumRole.add);
+      } catch (error) {
+        return error;
+      }
+    });
+
+    expect(await change(), isNotNull);
+    expect(posted.single, {
+      'object': _album,
+      'subject': _household,
+      'role': 'contributor',
+      'audience': 'everyone',
+      'expires_at': '2027-01-01T00:00:00Z',
+    });
+
+    live.clear();
+    expect(await change(), isFalse);
+    expect(posted, hasLength(1));
   });
 }
