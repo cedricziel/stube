@@ -5,6 +5,8 @@
   import { Button, ProblemView, Spinner } from "@stube/ui";
   import AlbumPhotos from "./AlbumPhotos.svelte";
   import EditAlbumDialog from "./EditAlbumDialog.svelte";
+  import LeaveAlbum from "./LeaveAlbum.svelte";
+  import { memberNames } from "./members.ts";
   import { getAlbum, stamp, type AlbumDetail as AlbumDetailData } from "./albums.ts";
 
   /**
@@ -48,6 +50,8 @@
   let album: AlbumDetailData | null = $state(null);
   let editing = $state(false);
   let problem: ProblemError | null = $state(null);
+  /** Who shared the album, once the household's names are read; empty for an album of the member's own. */
+  let ownerName: string | null = $state(null);
 
   /** The read that counts: an answer for any other album, or one after a retry, is dropped. */
   let current = 0;
@@ -69,6 +73,7 @@
     const mine = current;
     editing = false;
     album = null;
+    ownerName = null;
     problem = null;
     if (wanted === null) {
       status = "unavailable";
@@ -83,6 +88,7 @@
       if (mine !== current) return;
       album = found;
       status = "ready";
+      if (found.role !== "owner" && found.owner) void nameOwner(found.owner, mine);
     } catch (error) {
       if (mine !== current || signal.aborted || own.signal.aborted) return;
       if (error instanceof ProblemError && (error.status === 404 || error.status === 403)) {
@@ -93,6 +99,12 @@
       }
     }
     await settle(mine);
+  }
+
+  /** The owner's name is a nicety: without it the line "Shared by" is left out. */
+  async function nameOwner(owner: string, mine: number): Promise<void> {
+    const names = await memberNames(api, signal);
+    if (mine === current) ownerName = names.get(owner) ?? null;
   }
 
   /**
@@ -211,12 +223,24 @@
       >
         Edit album
       </Button>
+    {:else if status === "ready" && album}
+      <LeaveAlbum
+        {api}
+        {signal}
+        id={album.id}
+        title={album.title}
+        onleft={() => {
+          onannounce(`You left “${album?.title ?? "the album"}”`);
+          onback();
+        }}
+      />
     {/if}
   </div>
   {#if status === "loading"}
     <div class="state"><Spinner label="Loading album" /></div>
   {:else if status === "ready" && album}
     <h1 class="title" tabindex="-1" data-album-heading bind:this={heading}>{album.title}</h1>
+    {#if album.role !== "owner" && ownerName}<p class="owner">Shared by {ownerName}</p>{/if}
     {#if album.description}<p class="description">{album.description}</p>{/if}
     <EditAlbumDialog
       bind:open={editing}
@@ -240,6 +264,7 @@
         {onremovalstart}
         {onremovalsettled}
         canRemove={album.role === "owner"}
+        canChangeState={album.role === "owner"}
         onremoved={() => {
           void reread();
         }}
@@ -292,6 +317,7 @@
     font: var(--type-heading);
     letter-spacing: var(--type-heading-tracking);
   }
+  .owner,
   .description {
     margin: 0;
     overflow-wrap: anywhere;

@@ -28,6 +28,16 @@ export interface ShareLink {
   readonly created_by: string | null;
 }
 
+/** A share that names the caller, a group of theirs or their household, as `GET /api/v1/shares?subject=me` lists it. */
+export interface ReceivedShare {
+  readonly id: string;
+  /** The shared object, as the core describes it; `id` is its global id. */
+  readonly object: { readonly id: string };
+  /** An account, group or household audience. */
+  readonly subject: string;
+  readonly role: string;
+}
+
 /** A member of the household (identity `GET /api/v1/household/members`). */
 export interface Member {
   readonly id: string;
@@ -110,6 +120,13 @@ export async function allowed(
   );
   return ((await response.json()) as { allowed: boolean }).allowed;
 }
+
+/** Every share that names the caller, a group of theirs or their household, whoever made it. */
+export const sharesWithMe = (
+  api: ApiAccess,
+  signal: AbortSignal,
+): Promise<ReceivedShare[]> =>
+  listAll<ReceivedShare>(api, "/api/v1/shares?subject=me", signal);
 
 const about = <T>(
   api: ApiAccess,

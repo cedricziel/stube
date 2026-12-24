@@ -3,20 +3,23 @@
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import type { ApiAccess } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
-  import { Button, EmptyState, Icon, ProblemView, Spinner } from "@stube/ui";
+  import { Button, EmptyState, ProblemView, Spinner } from "@stube/ui";
   import {
     albumPath,
     ALBUMS_PATH,
     countLabel,
-    coverUrl,
     listAlbums,
+    MY_ALBUMS,
+    SHARED_WITH_ME,
     stamp,
     type AlbumDetail,
     type AlbumRoute,
     type AlbumSummary,
   } from "./albums.ts";
   import AlbumDetailScreen from "./AlbumDetail.svelte";
+  import AlbumGrid from "./AlbumGrid.svelte";
   import NewAlbumDialog from "./NewAlbumDialog.svelte";
+  import SharedAlbums from "./SharedAlbums.svelte";
 
   let {
     api,
@@ -40,6 +43,8 @@
 
   let section: HTMLElement | undefined = $state();
   let creating = $state(false);
+  /** Which list the list screen shows; it stays while an album is open, so Back returns to it. */
+  let listing: "mine" | "shared" = $state("mine");
 
   let items: readonly AlbumSummary[] = $state([]);
   let nextCursor: string | null = $state(null);
@@ -405,9 +410,33 @@
 >
   <div class="head">
     <h1 class="heading" tabindex="-1" data-albums-heading bind:this={heading}>Albums</h1>
-    {#if (status === "ready" && items.length > 0) || status === "error"}{@render newAlbum()}{/if}
+    {#if listing === "mine" && ((status === "ready" && items.length > 0) || status === "error")}{@render newAlbum()}{/if}
   </div>
-  {#if status === "loading"}
+  <div class="switch" role="group" aria-label="Albums to show">
+    <Button
+      variant={listing === "mine" ? "secondary" : "quiet"}
+      aria-pressed={listing === "mine"}
+      onclick={() => {
+        listing = "mine";
+      }}>{MY_ALBUMS}</Button
+    >
+    <Button
+      variant={listing === "shared" ? "secondary" : "quiet"}
+      aria-pressed={listing === "shared"}
+      onclick={() => {
+        listing = "shared";
+      }}>{SHARED_WITH_ME}</Button
+    >
+  </div>
+  {#if listing === "shared"}
+    <SharedAlbums
+      {api}
+      signal={controller.signal}
+      onopen={(id) => {
+        onnavigate(albumPath(id));
+      }}
+    />
+  {:else if status === "loading"}
     <div class="state"><Spinner label="Loading albums" /></div>
   {:else if status === "error" && problem}
     <div class="state"><ProblemView {problem} onretry={load} /></div>
@@ -421,33 +450,19 @@
       />
     </div>
   {:else}
-    <ul class="grid">
-      {#each items as album (album.id)}
-        <li>
-          <button
-            type="button"
-            class="tile"
-            data-album-id={album.id}
-            onclick={() => {
-              onnavigate(albumPath(album.id));
-            }}
-          >
-            <span class="cover">
-              {#if album.cover}
-                <img src={coverUrl(api, album.cover)} alt="" loading="lazy" />
-              {:else}
-                <span class="placeholder"><Icon name="photos" size="lg" /></span>
-              {/if}
-            </span>
-            <span class="title">{album.title}</span>
-            <span class="count"
-              >{#if unavailable.has(album.id) && !pending.has(album.id)}Count unavailable{:else if dirty.has(album.id) || pending.has(album.id)}Updating
-                count…{:else}{countLabel(album.count)}{/if}</span
-            >
-          </button>
-        </li>
-      {/each}
-    </ul>
+    <AlbumGrid
+      {api}
+      {items}
+      onopen={(id) => {
+        onnavigate(albumPath(id));
+      }}
+      caption={(album) =>
+        unavailable.has(album.id) && !pending.has(album.id)
+          ? "Count unavailable"
+          : dirty.has(album.id) || pending.has(album.id)
+            ? "Updating count…"
+            : countLabel(album.count)}
+    />
     {#if more === "error" && moreProblem}
       <p class="more-problem">{moreProblem.title}</p>
     {/if}
@@ -485,10 +500,9 @@
     justify-content: space-between;
     gap: var(--space-4);
   }
-  .tile:focus-visible {
-    outline: none;
-    border-radius: var(--radius-md);
-    box-shadow: var(--focus-ring);
+  .switch {
+    display: flex;
+    gap: var(--space-2);
   }
   .heading {
     margin: 0;
@@ -501,56 +515,6 @@
     place-items: center;
     flex: 1;
   }
-  .grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(calc(var(--space-16) * 2), 1fr));
-    gap: var(--space-4);
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-  .tile {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-1);
-    inline-size: 100%;
-    min-width: 0;
-    padding: 0;
-    border: 0;
-    background: none;
-    color: inherit;
-    font: inherit;
-    text-align: start;
-    cursor: pointer;
-  }
-  .cover {
-    display: block;
-    aspect-ratio: 1;
-    overflow: hidden;
-    border-radius: var(--radius-md);
-    background: var(--surface-sunken);
-  }
-  .cover img {
-    display: block;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-  }
-  .placeholder {
-    display: grid;
-    place-items: center;
-    width: 100%;
-    height: 100%;
-    color: var(--ink-muted);
-  }
-  .title {
-    overflow: hidden;
-    font: var(--type-label);
-    letter-spacing: var(--type-label-tracking);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .count,
   .more-problem {
     margin: 0;
     color: var(--ink-muted);
