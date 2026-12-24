@@ -347,6 +347,16 @@ pub async fn list(
     principal: &Principal,
     query: &LinkQuery,
 ) -> Result<LinksPage, Problem> {
+    list_visible(ctx, api, principal, query, |_| true).await
+}
+
+pub(crate) async fn list_visible(
+    ctx: &ModuleCtx,
+    api: &Api,
+    principal: &Principal,
+    query: &LinkQuery,
+    visible: impl Fn(&str) -> bool,
+) -> Result<LinksPage, Problem> {
     crate::shares::refuse_link(principal)?;
     let household = principal
         .household_id()
@@ -382,7 +392,8 @@ pub async fn list(
         }
         None
     };
-    let enabled = crate::shares::enabled_modules(ctx, household).await?;
+    let mut enabled = crate::shares::enabled_modules(ctx, household).await?;
+    enabled.retain(|module| visible(module));
     let mut rows: Vec<LinkRow> = sqlx::query_as(
         "SELECT id, object_type, object_id, relation, password_hash IS NOT NULL AS has_password, \
                 expires_at, created_by, created_at \

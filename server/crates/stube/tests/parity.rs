@@ -235,11 +235,45 @@ async fn core_search_denied_returns_no_items() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn owner_link_parity() {
+    use stube_db::ModuleTxSource;
+    use stube_sdk::scope::{TxScope, TxSource as _};
     let f = fixture().await;
-    let rest = f.rest(&user(&f), "GET", "/api/v1/share-links?mine=true", None);
-    let mcp = f.mcp_call(&agent(&f), "core_list_my_links", &json!({}));
+    let item = item_id(&create_item(&f, &user(&f), "Collection"));
+    let mut tx = ModuleTxSource::core(f.db().clone())
+        .begin(&TxScope::for_job(f.home, "links.test"))
+        .await
+        .unwrap();
+    stube_sdk::db::sqlx::query(
+        "INSERT INTO core.share_links (id, household_id, object_type, object_id, relation, \
+          token_hash, expires_at, created_by, created_at) \
+         VALUES ($1, $2, 'demo/item', $3, 'viewer', $4, now() + interval '1 day', $5, now())",
+    )
+    .bind(uuid::Uuid::now_v7())
+    .bind(f.home)
+    .bind(item.uuid())
+    .bind(&[1_u8; 32][..])
+    .bind(f.account.uuid())
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let mut rest = f.rest(&user(&f), "GET", "/api/v1/share-links?mine=true", None);
+    let mut mcp = f
+        .mcp_call(&agent(&f), "core_list_my_links", &json!({}))
+        .structured()
+        .clone();
     assert_eq!(rest.status, 200, "{}", rest.text);
-    assert_eq!(mcp.structured(), &rest.body);
+    assert_eq!(rest.body["items"][0]["object"]["id"], item.to_string());
+    project(&mut rest.body);
+    project(&mut mcp);
+    assert_eq!(mcp, rest.body);
+    let restricted = f.token("agent", "core:read", "/mcp", f.home);
+    assert_eq!(
+        f.mcp_call(&restricted, "core_list_my_links", &json!({}))
+            .structured(),
+        &json!({"items":[], "next_cursor":null})
+    );
     let denied = f.token("agent", "demo:read", "/mcp", f.home);
     assert!(
         f.mcp_call(&denied, "core_list_my_links", &json!({}))

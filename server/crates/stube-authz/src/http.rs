@@ -199,13 +199,14 @@ impl ApiHandle {
         ctx: &ModuleCtx,
         principal: &Principal,
         cursor: Option<String>,
+        visible: impl Fn(&str) -> bool,
     ) -> Result<crate::links::LinksPage, Problem> {
         let mut query = crate::links::LinkQuery {
             mine: true,
             ..Default::default()
         };
         query.page.cursor = cursor;
-        crate::links::list(ctx, self.get()?, principal, &query).await
+        crate::links::list_visible(ctx, self.get()?, principal, &query, visible).await
     }
 
     /// One batch of the module data purge (D17), in one transaction of `scope`'s

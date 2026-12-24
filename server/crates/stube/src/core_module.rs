@@ -72,15 +72,12 @@ impl CoreTools {
             .get("cursor")
             .and_then(Value::as_str)
             .map(str::to_owned);
-        let mut page = self.authz.my_links(context, principal, cursor).await?;
-        page.items.retain(|item| {
-            item.object
-                .type_name
-                .split_once('/')
-                .is_some_and(|(module, _)| {
-                    stube_mcp::catalog::satisfies(principal.scopes(), &format!("{module}:read"))
-                })
-        });
+        let page = self
+            .authz
+            .my_links(context, principal, cursor, |module| {
+                stube_mcp::catalog::satisfies(principal.scopes(), &format!("{module}:read"))
+            })
+            .await?;
         serde_json::to_value(page).map_err(|error| Problem::internal(&error))
     }
 
