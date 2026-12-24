@@ -13,7 +13,7 @@
 - [ ] 2.1d Start with `private_retry_after_share` and `interrupted_private_settlement`. Bind guarded REST retries to the committed node and recheck privacy before publication or replay.
 
 - [x] 2.2 Start with `holiday_copy_keeps_dates_and_empty_folders`, `conflict_never_overwrites` and `denied_write_stops_copy`. Copy the confirmed tree into a fresh private folder with existing Files operations.
-- [ ] 2.3 Start with `changed_source_or_wrong_hash_blocks_success` and `private_copy_listing_matches_rest_and_mcp`. Verify bytes, account for every entry and link to the folder. Test both authorized and uninvited accounts.
+- [x] 2.3 Start with `changed_source_or_wrong_hash_blocks_success` and `private_copy_listing_matches_rest_and_mcp`. Verify bytes, account for every entry and link to the folder. Test both authorized and uninvited accounts.
 
 ## 3. Finish after a disruption
 
