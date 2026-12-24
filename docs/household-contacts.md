@@ -9,11 +9,11 @@ Stube cannot distinguish a private card deliberately saved to Household.
 
 1. On a test server built with `cargo build -p stube --features contacts`,
    enable Contacts for the household and use HTTPS.
-2. Each member opens **Settings → App passwords → Create app password**,
+2. Each member opens **Settings → App passwords and tokens → Create app password**,
    chooses **Contacts** only and creates a separate password for their phone.
 3. Add a CardDAV account to each phone with that member's username and app
    password. Use the server's HTTPS address for discovery or the explicit
-   path `/dav/contacts/` including the trailing slash. Select **Household**.
+   path `/dav/contacts/` add the trailing slash to the URL shown in Settings. Select **Household**.
    Stop if the client asks to merge or upload all local contacts.
 
 ## Check the result

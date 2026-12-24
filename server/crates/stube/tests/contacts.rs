@@ -86,7 +86,10 @@ async fn two_accounts_share_one_number() {
     assert_eq!(mixed.status, 403);
     let imported = a.send("PUT", SHOP, &create, CARD);
     assert_eq!(imported.status, 201);
-    let other = CARD.replace("shop", "school").replace("Shop", "School");
+    let other = CARD
+        .replace("shop", "school")
+        .replace("Shop", "School")
+        .replace("0100", "0102");
     assert_eq!(
         a.send("PUT", "/dav/contacts/household/school.vcf", &create, &other)
             .status,
@@ -114,6 +117,9 @@ async fn two_accounts_share_one_number() {
     assert!(!refresh.text.contains("private"));
     let export = b.send("GET", SHOP, &[], "");
     assert_eq!(export.text, updated);
+    let school = b.send("GET", "/dav/contacts/household/school.vcf", &[], "");
+    assert_eq!(school.text, other);
+    assert!(!format!("{}{}", export.text, school.text).contains("+12025550100"));
     assert_eq!(export.headers["etag"], corrected.headers["etag"]);
     let mut tx = f.db().instance_tx().await.unwrap();
     sqlx::query("DELETE FROM core.memberships WHERE household_id=$1 AND account_id=$2")
