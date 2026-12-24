@@ -129,10 +129,11 @@ async fn list_route(
 
 const LIST: &str = "/files/{id}/versions";
 
-fn parameter(name: &str, location: ParameterIn) -> Parameter {
+fn parameter(name: &str, location: ParameterIn, description: &str) -> Parameter {
     Parameter::builder()
         .name(name)
         .parameter_in(location)
+        .description(Some(description))
         .required(Required::True)
         .schema(Some(Schema::Object(
             ObjectBuilder::new().schema_type(Type::String).build(),
@@ -161,7 +162,7 @@ pub(crate) fn route() -> RouteSpec {
         OperationBuilder::new()
             .operation_id(Some("listFileVersions"))
             .tag("files")
-            .parameter(parameter("id", ParameterIn::Path))
+            .parameter(parameter("id", ParameterIn::Path, "The file’s UUID"))
             .response("200", response)
             .response("404", ApiResponse::new("No editable Home file"))
             .build(),

@@ -4424,6 +4424,7 @@
         "operationId": "listFileVersions",
         "parameters": [
           {
+            "description": "The file’s UUID",
             "in": "path",
             "name": "id",
             "required": true,
