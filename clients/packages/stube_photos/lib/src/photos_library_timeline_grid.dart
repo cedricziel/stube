@@ -92,7 +92,7 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
   final _visibilityChanges = ValueNotifier<int>(0);
   bool _refreshScheduled = false;
 
-  PhotosTimelineRows? _rows;
+  _PhotosLibraryCut? _cutRows;
   Object? _rowsInput;
   String? _anchorId;
   (String, String)? _inView;
@@ -121,7 +121,7 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
   }
 
   /// Cuts the rows for these sizes, keeping the top photo where it was.
-  PhotosTimelineRows _cut(PhotosTimelineMetrics metrics) {
+  _PhotosLibraryCut _cut(PhotosTimelineMetrics metrics) {
     final input = (
       widget.months,
       metrics.columns,
@@ -129,19 +129,24 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
       metrics.monthHeadingExtent,
       metrics.dayHeadingExtent,
     );
-    final old = _rows;
+    final old = _cutRows;
     if (old != null && input == _rowsInput) return old;
     _rowsInput = input;
+    // Grouped once here: rows are built one at a time while scrolling.
+    final groups = [
+      for (final month in widget.months)
+        month.items == null ? null : _groupByLocalDay(month.items!),
+    ];
     final rows = PhotosTimelineRows(
       months: [
-        for (final month in widget.months)
+        for (var m = 0; m < widget.months.length; m++)
           PhotosTimelineMonthRows(
-            month.key,
-            count: month.count,
-            days: month.items == null
+            widget.months[m].key,
+            count: widget.months[m].count,
+            days: groups[m] == null
                 ? null
                 : [
-                    for (final group in _groupByLocalDay(month.items!))
+                    for (final group in groups[m]!)
                       [
                         for (final item in group.items)
                           PhotosLibraryTileReturn.keyOf(item),
@@ -151,20 +156,20 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
       ],
       metrics: metrics,
     );
-    _rows = rows;
+    final cut = _cutRows = _PhotosLibraryCut(rows, groups);
     _scheduleRefresh();
     // At the very top, new photos are what the person wants to see.
     if (old != null && _controller.hasClients) {
       final position = _controller.position;
       if (position.pixels > 0) {
-        final anchor = old.anchorAt(position.pixels, keep: _anchorId);
+        final anchor = old.rows.anchorAt(position.pixels, keep: _anchorId);
         final offset = anchor == null ? null : rows.offsetFor(anchor);
         _anchorId = anchor?.id;
         // Moved before this frame lays out, so nothing is seen to jump.
         if (offset != null) position.correctBy(offset - position.pixels);
       }
     }
-    return rows;
+    return cut;
   }
 
   bool _scheduleRefresh() {
@@ -182,7 +187,7 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
   /// Names the months on screen, and the top one in the bar once its heading
   /// has scrolled away.
   void _report() {
-    final rows = _rows;
+    final rows = _cutRows?.rows;
     if (rows == null || !_controller.hasClients) return;
     final position = _controller.position;
     final seen = rows.monthsBetween(
@@ -254,7 +259,7 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
             );
             final count = _textHeight('0', theme.textTheme.bodySmall, inner);
             final labels = compact ? math.max(month, count) : month + count;
-            final rows = _cut(
+            final cut = _cut(
               PhotosTimelineMetrics(
                 columns: columns,
                 tileExtent: (inner - tokens.space1 * (columns - 1)) / columns,
@@ -269,20 +274,15 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
                     _textHeight('0', theme.textTheme.titleSmall, inner),
               ),
             );
-            return _scrollView(rows, tokens, compact);
+            return _scrollView(cut, tokens, compact);
           },
         );
       },
     );
   }
 
-  Widget _scrollView(
-    PhotosTimelineRows rows,
-    StubeTokens tokens,
-    bool compact,
-  ) {
-    final keys = [for (final row in rows.rows) _rowKey(rows, row)];
-    final indexes = {for (var i = 0; i < keys.length; i++) keys[i]: i};
+  Widget _scrollView(_PhotosLibraryCut cut, StubeTokens tokens, bool compact) {
+    final rows = cut.rows;
     return _PhotosLibraryVisibilitySignal(
       notifier: _visibilityChanges,
       child: NotificationListener<ScrollMetricsNotification>(
@@ -293,18 +293,17 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
             controller: _controller,
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
-              SliverVariedExtentList(
+              _PhotosLibraryRowList(
+                rows: rows,
                 delegate: _PhotosLibraryRowDelegate(
                   (context, index) => KeyedSubtree(
-                    key: keys[index],
-                    child: _row(rows, rows.rows[index], tokens, compact),
+                    key: cut.keys[index],
+                    child: _row(cut, rows.rows[index], tokens, compact),
                   ),
                   height: rows.extent,
                   childCount: rows.rows.length,
-                  findChildIndexCallback: (key) => indexes[key],
+                  findChildIndexCallback: (key) => cut.indexes[key],
                 ),
-                itemExtentBuilder: (index, _) =>
-                    index < rows.rows.length ? rows.rows[index].extent : null,
               ),
               SliverToBoxAdapter(child: SizedBox(height: tokens.space5)),
             ],
@@ -314,19 +313,8 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
     );
   }
 
-  /// A row keeps its element, and its tiles their thumbnails, while rows
-  /// arrive above it: it is named by what it shows, not where it is.
-  Key _rowKey(PhotosTimelineRows rows, PhotosTimelineRow row) {
-    final month = rows.months[row.month];
-    final days = month.days;
-    final name = days != null && row.kind == PhotosTimelineRowKind.tiles
-        ? days[row.day!][row.first]
-        : '${month.key}/${row.kind.name}/${row.day}/${row.first}';
-    return ValueKey(name);
-  }
-
   Widget _row(
-    PhotosTimelineRows rows,
+    _PhotosLibraryCut cut,
     PhotosTimelineRow row,
     StubeTokens tokens,
     bool compact,
@@ -341,7 +329,7 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
       tokens.space2,
     );
     final items = month.items;
-    final groups = items == null ? null : _groupByLocalDay(items);
+    final groups = cut.groups[row.month];
     switch (row.kind) {
       case PhotosTimelineRowKind.month:
         final shown = items?.length ?? month.count;
@@ -376,7 +364,7 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
           ),
         );
       case PhotosTimelineRowKind.tiles:
-        final size = rows.metrics.tileExtent;
+        final size = cut.rows.metrics.tileExtent;
         final group = groups?[row.day!];
         return Padding(
           padding: EdgeInsets.symmetric(horizontal: tokens.space5),
@@ -423,6 +411,103 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
         tileReturn: widget.tileReturn,
         dayLabel: MaterialLocalizations.of(context).formatFullDate(day),
       );
+}
+
+/// The rows of one layout with what building them needs, made once per change:
+/// the list rebuilds whenever a thumbnail arrives.
+class _PhotosLibraryCut {
+  _PhotosLibraryCut(this.rows, this.groups) {
+    for (var i = 0; i < rows.rows.length; i++) {
+      final row = rows.rows[i];
+      final month = rows.months[row.month];
+      final days = month.days;
+      // A row keeps its element, and its tiles their thumbnails, while rows
+      // arrive above it: it is named by what it shows, not where it is.
+      final key = ValueKey(
+        days != null && row.kind == PhotosTimelineRowKind.tiles
+            ? days[row.day!][row.first]
+            : '${month.key}/${row.kind.name}/${row.day}/${row.first}',
+      );
+      keys.add(key);
+      indexes[key] = i;
+    }
+  }
+
+  final PhotosTimelineRows rows;
+
+  /// Each month's days, or null while it is not loaded.
+  final List<List<_PhotosLibraryDayGroup>?> groups;
+
+  final List<Key> keys = [];
+  final Map<Key, int> indexes = {};
+}
+
+/// [SliverVariedExtentList] finds a row by adding up every height above it, on
+/// every layout. The rows already know where they start.
+class _PhotosLibraryRowList extends SliverVariedExtentList {
+  _PhotosLibraryRowList({required super.delegate, required this.rows})
+    : super(
+        itemExtentBuilder: (index, _) =>
+            index < rows.rows.length ? rows.rows[index].extent : null,
+      );
+
+  final PhotosTimelineRows rows;
+
+  @override
+  RenderSliverVariedExtentList createRenderObject(BuildContext context) =>
+      _RenderPhotosLibraryRows(
+        childManager: context as SliverMultiBoxAdaptorElement,
+        itemExtentBuilder: itemExtentBuilder,
+        rows: rows,
+      );
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    RenderSliverVariedExtentList renderObject,
+  ) {
+    super.updateRenderObject(context, renderObject);
+    (renderObject as _RenderPhotosLibraryRows).rows = rows;
+  }
+}
+
+class _RenderPhotosLibraryRows extends RenderSliverVariedExtentList {
+  _RenderPhotosLibraryRows({
+    required super.childManager,
+    required super.itemExtentBuilder,
+    required this._rows,
+  });
+
+  PhotosTimelineRows _rows;
+  set rows(PhotosTimelineRows value) {
+    if (identical(_rows, value)) return;
+    _rows = value;
+    markNeedsLayout();
+  }
+
+  @override
+  double indexToLayoutOffset(double itemExtent, int index) =>
+      index < _rows.rows.length ? _rows.rows[index].offset : _rows.extent;
+
+  int _indexAt(double scrollOffset) => math.max(
+    0,
+    // A boundary belongs to the row that ends there, as in the sliver.
+    _rows.rowAt(math.max(0, scrollOffset - precisionErrorTolerance)),
+  );
+
+  @override
+  int getMinChildIndexForScrollOffset(double scrollOffset, double itemExtent) =>
+      _indexAt(scrollOffset);
+
+  @override
+  int getMaxChildIndexForScrollOffset(double scrollOffset, double itemExtent) =>
+      _indexAt(scrollOffset);
+
+  @override
+  double computeMaxScrollOffset(
+    SliverConstraints constraints,
+    double itemExtent,
+  ) => _rows.extent;
 }
 
 /// Every row's height is known, so the list's is too: without this the sliver
