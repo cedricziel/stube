@@ -338,6 +338,25 @@ fn validate_type(schema: &CompiledSchema, ty: &CompiledType, report: &mut impl F
         }
     }
 
+    for members_only in &def.members_only_relations {
+        let Some(relation) = def.find_relation(members_only) else {
+            report(format!(
+                "members-only relation `{members_only}` is not a declared relation"
+            ));
+            continue;
+        };
+        // Only a guest's account tuple is ignored, not what a set of theirs holds.
+        if relation
+            .allowed
+            .iter()
+            .any(|s| *s == SubjectType::HOUSEHOLD_VIEW || *s == SubjectType::GROUP_MEMBERS)
+        {
+            report(format!(
+                "members-only relation `{members_only}` accepts a subject guests are part of"
+            ));
+        }
+    }
+
     for structural in &def.structural_relations {
         if def.find_relation(structural).is_none() {
             report(format!(
@@ -498,7 +517,15 @@ fn validate_share_roles(def: &AuthzTypeDef, report: &mut impl FnMut(String)) {
                 role.relation
             )),
             Some(relation) => {
-                if let Some(missing) = SubjectType::SHAREES
+                // A members-only relation names who it takes; the others are refused when
+                // shared with.
+                let required: &[SubjectType] =
+                    if def.members_only_relations.contains(&role.relation) {
+                        &[SubjectType::ACCOUNT]
+                    } else {
+                        &SubjectType::SHAREES
+                    };
+                if let Some(missing) = required
                     .iter()
                     .find(|sharee| !relation.allowed.contains(sharee))
                 {
@@ -852,6 +879,20 @@ mod tests {
                 .share_role("viewer", "view"),
         );
         assert!(message.contains("every sharee"), "{message}");
+    }
+
+    #[test]
+    fn rejects_members_only_relation_a_guest_reaches_as_part_of_a_set() {
+        for subject in [S::HOUSEHOLD_VIEW, S::GROUP_MEMBERS] {
+            let message = single_error(
+                AuthzTypeDef::new("folder")
+                    .relation("viewer", [S::ACCOUNT, subject])
+                    .members_only_relation("viewer")
+                    .permission("view", ["viewer"])
+                    .visibility("view"),
+            );
+            assert!(message.contains("guests are part of"), "{message}");
+        }
     }
 
     #[test]

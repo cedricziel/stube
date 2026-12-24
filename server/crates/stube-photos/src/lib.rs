@@ -35,6 +35,7 @@ mod pairing_apply;
 mod pairing_job;
 mod pairing_plan;
 mod pairing_sweep;
+mod resolver;
 mod search;
 mod sidecar;
 mod state;
@@ -86,6 +87,7 @@ impl Module for Photos {
         curation::contribute(contributions, self.0.clone());
         members::contribute(contributions, self.0.clone());
         search::contribute(contributions, self.0.clone());
+        contributions.add::<Box<dyn stube_sdk::ObjectResolver>>(Box::new(resolver::AlbumResolver));
         contributions.add(surface::surface());
         contributions.add(stube_web_embed::bundle!("web/dist"));
         Ok(())
@@ -144,7 +146,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn photos_contributes_source_summaries_and_no_object_resolver() {
+    fn photos_resolves_albums_but_no_asset() {
         let mut registry = Registry::default();
         for capability in manifest::manifest().capabilities {
             registry.provide(*capability);
@@ -159,6 +161,7 @@ mod tests {
         let summaries = sources[0].1.summaries.as_ref().unwrap();
         assert_eq!(summaries.object_type(), "photos/asset");
         let resolvers = collected.contributions.get::<Box<dyn ObjectResolver>>();
-        assert_eq!(resolvers.count(), 0);
+        let types: Vec<_> = resolvers.map(|(_, r)| r.object_type()).collect();
+        assert_eq!(types, ["photos/album"]);
     }
 }

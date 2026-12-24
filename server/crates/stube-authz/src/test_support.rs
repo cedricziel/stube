@@ -120,6 +120,18 @@ pub(crate) fn test_schema() -> crate::CompiledSchema {
             .permission("comment", ["commenter", "folder->edit"])
             .permission("manage", ["folder->share"])
             .visibility("view"),
+        AuthzTypeDef::new("shelf")
+            .relation("owner", [S::ACCOUNT])
+            .relation("viewer", [S::ACCOUNT, S::HOUSEHOLD_EDIT])
+            .members_only_relation("viewer")
+            .permission("view", ["viewer", "owner"])
+            .permission("share", ["owner"])
+            .visibility("view")
+            .share_role("viewer", "view"),
+        AuthzTypeDef::new("book")
+            .relation("shelf", [S::type_("files/shelf")])
+            .permission("view", ["shelf->view"])
+            .visibility("view"),
     ];
     let core = crate::builtins::builtins();
     crate::schema::compile(
