@@ -123,6 +123,11 @@ The `backups` directory, every set directory and every file in a set SHALL be cr
 
 `stube backup verify <set>` SHALL check the manifest, the dump checksum, that `pg_restore --list` reads the dump, and (when blobs are included) that every listed object exists with the recorded size. `--deep` SHALL additionally create a scratch database with the administrator credential, restore the set into it, run the server's invariant check and row-count comparison against the manifest, and drop the scratch database even on failure.
 
+#### Scenario: Isolate the instance login
+
+- **WHEN** a deep verification restores a dump and compares its inventory
+- **THEN** it uses a unique disposable login without membership in the application role and removes it on success or failure
+
 #### Scenario: Shallow verify detects corruption
 
 - **WHEN** one byte of `database.dump` is changed
