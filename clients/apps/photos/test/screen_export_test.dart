@@ -303,42 +303,28 @@ void main() {
             : MaterialApp(
                 debugShowCheckedModeBanner: false,
                 theme: _dark ? StubeTheme.dark() : StubeTheme.light(),
-                // The app does not offer sharing yet, so the section stands alone here.
-                home: screen == 'album-share'
-                    ? Scaffold(
-                        body: OwnerAlbumsSection(
-                          fillsPage: true,
-                          session: activeSession,
-                          httpClient: client,
-                          isSessionActive: (_) => true,
-                          onAuthenticationFailure: (_) async {},
-                          canShare: true,
-                          retryDeadline: (_) => null,
-                          onRetryAfter: (_, _) {},
-                        ),
-                      )
-                    : SignedInScreen(
-                        session: activeSession,
-                        httpClient: client,
-                        copies:
-                            screen == 'album-save' ||
-                                screen == 'album-still-preview' ||
-                                screen == 'shared-album-photo'
-                            ? PhotosSendCopyService(
-                                sharer: FakeSharer(),
-                                saver: FakeSaver(),
-                                tempRoot: () async => locks,
-                                sweepsShareCache: false,
-                              )
-                            : null,
-                        isSessionActive: (_) => true,
-                        onAuthenticationFailure: (_) async {},
-                        onReauthenticate: (_) {},
-                        libraryContentBuilder: _onTab(screen)
-                            ? (_) => const SizedBox.shrink()
-                            : null,
-                        onSignOut: (_) async {},
-                      ),
+                home: SignedInScreen(
+                  session: activeSession,
+                  httpClient: client,
+                  copies:
+                      screen == 'album-save' ||
+                          screen == 'album-still-preview' ||
+                          screen == 'shared-album-photo'
+                      ? PhotosSendCopyService(
+                          sharer: FakeSharer(),
+                          saver: FakeSaver(),
+                          tempRoot: () async => locks,
+                          sweepsShareCache: false,
+                        )
+                      : null,
+                  isSessionActive: (_) => true,
+                  onAuthenticationFailure: (_) async {},
+                  onReauthenticate: (_) {},
+                  libraryContentBuilder: _onTab(screen)
+                      ? (_) => const SizedBox.shrink()
+                      : null,
+                  onSignOut: (_) async {},
+                ),
               ),
       ),
     );
@@ -568,6 +554,7 @@ bool _onTab(String screen) => const [
   'album-still-preview',
   'album-save',
   'shared-album',
+  'album-share',
 ].any(screen.startsWith);
 
 /// Writes the settled capture boundary of [screen] as a PNG into [output].

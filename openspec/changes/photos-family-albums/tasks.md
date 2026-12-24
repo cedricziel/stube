@@ -40,7 +40,7 @@ One group, one PR. Land them in the order 1, 3, 4, 2, 5, 7, 6: sharing from the 
 
 ## 7. Photos app
 
-- [ ] 7.1 The same in the Photos app; prove with widget tests of the same two names. Tell the owners of the album screens before changing their files. The share screen is built behind `OwnerAlbumsSection.canShare`, which is off; switching it on, with the guide text, waits for group 5.
+- [x] 7.1 The same in the Photos app; prove with widget tests of the same two names, and `album_share_test.dart::an_owner_is_offered_sharing` for sharing switched on with the guide text. Tell the owners of the album screens before changing their files.
 - [x] 7.2 The share import screen names the audience of a shared album; prove with `album_audience_test.dart::names_who_sees_a_shared_album` (`photos-share-import` amendment A29).
 - [x] 7.1b The household owners' list and delete of left-behind albums in the Albums tab, without a name for who left until core names former members; prove with `left_behind_albums_test.dart::a_household_owner_sees_the_albums_left_behind`, `nobody_else_sees_an_entry` and `delete_asks_first_and_ends_one_album`.
 - [x] 7.1c My albums say which albums are shared, and Albums left behind name who left, from core's list of former members; prove with `shared_albums_test.dart::my_albums_say_which_ones_are_shared`, `left_behind_albums_test.dart::a_household_owner_sees_the_albums_left_behind` and `a_name_that_cannot_be_read_leaves_the_list_as_it_was`.

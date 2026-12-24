@@ -201,7 +201,8 @@ export async function scanMount(
   body: { accept_new_root: true } | { confirm_removals: number },
   signal: AbortSignal,
 ): Promise<void> {
-  await post(api, `${BASE}/mounts/${pathId(mount)}/scan`, body, signal);
+  // Mounts are the one Files path that takes the global id; a bare UUID is answered with a 404.
+  await post(api, `${BASE}/mounts/${mount}/scan`, body, signal);
 }
 
 /** The node's ancestors, from the highest one the caller can view down to its parent. */

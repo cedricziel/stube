@@ -41,7 +41,6 @@ class OwnerAlbumContentsView extends StatefulWidget {
     this.onMembershipChanged,
     this.ownerName,
     this.onLeft,
-    this.canShare = false,
     this.copies,
     this.fillsPage = false,
     this.innerBack,
@@ -88,9 +87,6 @@ class OwnerAlbumContentsView extends StatefulWidget {
   /// Called when the person left an album that was shared with them. Without it leaving is not
   /// offered.
   final VoidCallback? onLeft;
-
-  /// Whether the owner can choose who sees the album.
-  final bool canShare;
 
   /// Saves an opened photo to the device. Without it, or without its saver, saving is not offered.
   final PhotosSendCopyService? copies;
@@ -1070,7 +1066,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       backFocus: _albumsBack,
       onBack: widget.onBack,
       actions: [
-        if (widget.canShare && _owned && !_accessLost)
+        if (_owned && !_accessLost)
           StubeBarAction(
             focusNode: _shareButton,
             label: 'Share album ${widget.album.title}',
