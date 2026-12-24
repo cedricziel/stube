@@ -262,13 +262,27 @@ void main() {
         break;
       case 'shared-albums':
       case 'shared-album':
-        await tester.tap(find.text('Load albums'));
+        tester
+            .widget<TextButton>(find.widgetWithText(TextButton, 'Load albums'))
+            .onPressed!
+            .call();
+        await tester.pump();
         await settle(tester);
-        await tester.tap(find.text('Shared with me'));
+        tester
+            .widget<SegmentedButton<bool>>(find.byType(SegmentedButton<bool>))
+            .onSelectionChanged!
+            .call({true});
+        await tester.pump();
         await settle(tester);
         expect(find.text('Shared by Sam · 3 photos'), findsNWidgets(2));
         if (screen == 'shared-album') {
-          await tester.tap(find.text('Summer by the lake'));
+          tester
+              .widget<ListTile>(
+                find.widgetWithText(ListTile, 'Summer by the lake'),
+              )
+              .onTap!
+              .call();
+          await tester.pump();
           await settle(
             tester,
             done: () => find.byType(RawImage).evaluate().length >= 3,

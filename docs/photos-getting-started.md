@@ -38,6 +38,8 @@ To stop seeing an album, open it, choose **Leave album** below the photos and co
 
 ![Synthetic albums shared by another person](images/photos-getting-started/shared-albums.png)
 
+![Synthetic open album shared by another person, with Leave album below the photos](images/photos-getting-started/shared-album.png)
+
 ### Preview a still from an owned album
 
 **Current main, unreleased:** the still-preview flow is not part of Photos 0.1.0, Build 3. This sample documents the implementation on `main`; it makes no TestFlight availability claim.
