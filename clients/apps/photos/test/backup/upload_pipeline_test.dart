@@ -427,6 +427,43 @@ void main() {
     expect((await row(k)).attempts, 0);
   });
 
+  group('what a proxy answers for a server that is away', () {
+    final hash = 'a' * 64;
+    const ours = 'urn:stube:problem:not-ready';
+
+    http.StreamedResponse page(int status) => http.StreamedResponse(
+      Stream.value(utf8.encode('<html><body>Bad gateway</body></html>')),
+      status,
+      headers: {'content-type': 'text/html'},
+    );
+
+    for (final (name, answer, away)
+        in <(String, http.StreamedResponse Function(), bool)>[
+          ('a 502 page', () => page(502), true),
+          ('a 504 page', () => page(504), true),
+          ('a 503 page', () => page(503), true),
+          ('a 500 page', () => page(500), false),
+          ('our own 503', () => _problem(503, ours), false),
+        ]) {
+      test('$name, on the batch check', () async {
+        server.intercept = (_) => answer();
+
+        final outcome = await pipeline().checkPresence([hash]);
+
+        expect((outcome as PresenceUnknown).unreachable, away);
+      });
+
+      test('$name, on an upload', () async {
+        final k = await seed();
+        server.intercept = (_) => answer();
+
+        final outcome = await pipeline().upload(k);
+
+        expect((outcome as ItemWaiting).unreachable, away);
+      });
+    }
+  });
+
   test('expired_upload_starts_new_one', () async {
     final k = await seed();
     server.loseResponse = (r) => r.method == 'PATCH';
