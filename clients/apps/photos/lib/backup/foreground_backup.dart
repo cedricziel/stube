@@ -23,6 +23,7 @@ import 'media_store_platform.dart';
 import 'native_chunk_handoff.dart';
 import 'native_reconcile.dart';
 import 'native_uploads.dart';
+import 'phone_albums_run.dart';
 import 'photo_kit_content.dart';
 import 'photo_manager_library_source.dart';
 import 'photo_manager_platform.dart';
@@ -30,6 +31,7 @@ import 'quiesced_uploader.dart';
 import 'run_progress.dart';
 import 'staged_copies.dart';
 import 'staging_space.dart';
+import 'stube_phone_albums.dart';
 import 'upload_pipeline.dart';
 
 /// The one lock file of an account's backup runs, in the account's durable folder, so every
@@ -285,6 +287,12 @@ final class ForegroundBackup {
 
   final Directory _staging;
 
+  /// Set by [run] when the server had not processed yet what that run sent for an album: looks
+  /// again a few times, ending early when [stop] completes. It holds neither the ledger nor,
+  /// while waiting, the lock, so it is the caller's to start once the run is reported.
+  Future<void> Function(Future<void> stop)? get lookAgain => _lookAgain;
+  Future<void> Function(Future<void> stop)? _lookAgain;
+
   /// Runs once for [origin] (an explicit run ignores battery saver; see
   /// [BackupPolicy.decide]) and reports how it goes to [observer], in order, until its last
   /// report. [cancel] ends it early, and so does the end of the session ([sessionEnded]).
@@ -471,10 +479,92 @@ final class ForegroundBackup {
         reserve: handoff != null ? nativeChunkReserveBytes : chunkReserveBytes,
       ),
       observer: observer,
-      lockSteps: lockSteps,
+      lockSteps: _thenPhoneAlbums(ledger, deviceId),
       clock: clock,
       sleep: sleep,
     ).run(origin: origin, cancel: cancel, accountSwitched: ended.future);
+  }
+
+  // Once a run has taken everything there was, the phone's albums follow what is backed up, still
+  // under the run's lock so that one run at a time writes their record. What fails is tried
+  // again after a later run; the backup itself does not depend on it.
+  RunLockSteps _thenPhoneAlbums(BackupLedger ledger, String deviceId) {
+    // What was backed up before this run: only what it sent itself is worth waiting for.
+    Set<String>? earlier;
+    _lookAgain = null;
+    final scope = backupScopeFor(
+      session.record.server,
+      session.record.accountId,
+    );
+    StubePhoneAlbumRemote remote(
+      bool Function() stopped, [
+      Future<void>? cancel,
+    ]) => StubePhoneAlbumRemote.forSession(
+      session,
+      httpClient: httpClient,
+      isCurrent: () => !stopped() && isCurrent(),
+      onAuthenticationFailure: onAuthenticationFailure,
+      cancel: cancel,
+    );
+    return RunLockSteps(
+      before: () async {
+        await lockSteps?.before?.call();
+        try {
+          earlier = (await ledger.uploadedHashes(deviceId)).keys.toSet();
+        } on Object {
+          earlier = null;
+        }
+      },
+      after: (ended, {required withVideos, required stopped}) async {
+        await lockSteps?.after?.call(
+          ended,
+          withVideos: withVideos,
+          stopped: stopped,
+        );
+        if (ended.stopReason != null || stopped()) return;
+        bool over() => stopped() || !isCurrent();
+        try {
+          final devices = await ledger.devices();
+          final deviceName = devices.firstWhere((d) => d.id == deviceId).name;
+          final uploaded = await ledger.uploadedHashes(deviceId);
+          final chosen = albums();
+          final missing = await appearPhoneAlbums(
+            durable: durable,
+            scope: scope,
+            source: source,
+            uploaded: () async => uploaded,
+            deviceName: deviceName,
+            remote: remote(over),
+            stopped: over,
+          );
+          final known = earlier;
+          if (known == null) return;
+          final fresh = {
+            for (final id in missing)
+              if (!known.contains(id)) id: uploaded[id]!,
+          };
+          if (fresh.isEmpty) return;
+          _lookAgain = (stop) {
+            var told = false;
+            unawaited(stop.then((_) => told = true));
+            return lookAgainForPhoneAlbums(
+              durable: durable,
+              scope: scope,
+              source: source,
+              missing: fresh,
+              chosen: chosen,
+              deviceName: deviceName,
+              remote: remote(() => told, stop),
+              stop: Future.any([stop, sessionEnded.catchError((Object _) {})]),
+              stopped: () => !isCurrent(),
+              sleep: sleep,
+            );
+          };
+        } on Object {
+          // Said nowhere: the next run goes on where this one got to.
+        }
+      },
+    );
   }
 
   /// Whether the ledger still has [itemKey] as an item being uploaded: a chunk of anything else is a

@@ -116,6 +116,8 @@ pub struct NodeData {
     pub root: Uuid,
     /// The space.
     pub space: Uuid,
+    /// The account whose home the space is; `None` for any other space.
+    pub account: Option<Uuid>,
     /// The parent folder; `None` for a space root.
     pub parent: Option<Uuid>,
     /// The name.
@@ -160,8 +162,11 @@ impl NodeData {
             .id;
         let row: Row = sqlx::query_as(
             "SELECT kind, space_id, parent_id, name, size, media_type, modified_at, origin, \
-                    blob_hash, mount_id, content_version, version \
-               FROM m_files.nodes \
+                    blob_hash, mount_id, content_version, version, \
+                    (SELECT s.account_id FROM m_files.spaces s \
+                      WHERE s.household_id = n.household_id AND s.id = n.space_id \
+                        AND s.kind = 'home') \
+               FROM m_files.nodes n \
               WHERE household_id = core.current_household() AND id = $1",
         )
         .bind(id)
@@ -193,12 +198,14 @@ impl NodeData {
             mount,
             content_version,
             version,
+            account,
         ) = row;
         Ok(Self {
             id,
             kind: Kind::parse(&kind)?,
             root,
             space,
+            account,
             parent,
             name,
             path,
@@ -234,6 +241,12 @@ impl NodeData {
             Value::String(crate::tree::global_id(self.kind, self.id)),
         );
         data.insert("space".to_owned(), Value::String(self.space.to_string()));
+        data.insert(
+            "account".to_owned(),
+            self.account.map_or(Value::Null, |account| {
+                Value::String(format!("stube:core:account:{account}"))
+            }),
+        );
         data.insert(
             "parent".to_owned(),
             self.parent.map_or(Value::Null, |parent| {
@@ -300,7 +313,28 @@ type Row = (
     Option<Uuid>,
     i64,
     i64,
+    Option<Uuid>,
 );
+
+/// The account whose home `space` is, if it is one.
+///
+/// # Errors
+///
+/// `internal` on a database failure.
+pub(crate) async fn home_account(
+    tx: &mut HouseholdTx,
+    space: Uuid,
+) -> Result<Option<Uuid>, Problem> {
+    let account: Option<Option<Uuid>> = sqlx::query_scalar(
+        "SELECT account_id FROM m_files.spaces \
+          WHERE household_id = core.current_household() AND id = $1 AND kind = 'home'",
+    )
+    .bind(space)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    Ok(account.flatten())
+}
 
 /// A node whose chain has no root, which the schema forbids.
 #[derive(Debug, thiserror::Error)]

@@ -395,6 +395,143 @@ void main() {
     expect(w.filed(), ['a.jpg', 'b.jpg']);
   });
 
+  test('the selected albums appear in Stube after a backup', () async {
+    final (backup, settings) = await setUpPhone();
+    w.source.members = {
+      'camera': {'a'},
+      'trips': {'b'},
+    };
+    await settings.save(const PhotosBackupChoices(albums: {'camera'}));
+    expect((await settings.read()).phoneAlbums, isNull, reason: 'the default');
+
+    await backup.backUpNow();
+    await ends(backup);
+
+    expect(w.albums, {
+      'camera': {BackupWorld.assetOf(backupWorldHash('a'))},
+    });
+  });
+
+  test('a switched off setting is kept and makes no album', () async {
+    final (backup, settings) = await setUpPhone();
+    w.source.members = {
+      'camera': {'a'},
+    };
+    await settings.save(
+      const PhotosBackupChoices(albums: {'camera'}, phoneAlbums: false),
+    );
+    expect((await settings.read()).phoneAlbums, isFalse);
+
+    await backup.backUpNow();
+    await ends(backup);
+
+    expect(w.filed(), ['a.jpg']);
+    expect(w.albums, isEmpty);
+  });
+
+  test('albums that cannot be made leave the backup as it went', () async {
+    final (backup, settings) = await setUpPhone();
+    w.source.members = {
+      'camera': {'a'},
+    };
+    w.albumsFail = true;
+    await settings.save(const PhotosBackupChoices(albums: {'camera'}));
+
+    await backup.backUpNow();
+    final ended = await ends(backup);
+
+    expect((ended.uploaded, ended.failed, ended.stopReason), (1, 0, null));
+    expect(w.albums, isEmpty);
+  });
+
+  Future<void> waitsAsked(int n) async {
+    while (w.slept.length < n) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+  }
+
+  test(
+    'a photo the server had not processed reaches its album after the run',
+    () async {
+      final (backup, settings) = await setUpPhone();
+      w.source.members = {
+        'camera': {'a'},
+      };
+      await settings.save(const PhotosBackupChoices(albums: {'camera'}));
+      w.unprocessed = 1;
+      w.sleepGate = Completer<void>();
+
+      await backup.backUpNow();
+      await ends(backup);
+      // The run is reported finished while the second look still waits.
+      await waitsAsked(1);
+      expect(backup.busy, isFalse);
+      expect(w.albums, isEmpty);
+
+      w.sleepGate!.complete();
+      while (w.albums['camera']?.isEmpty ?? true) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+    },
+  );
+
+  test('what an earlier run sent costs a later one no wait', () async {
+    final (backup, settings) = await setUpPhone();
+    w.source.members = {
+      'camera': {'a'},
+    };
+    await settings.save(const PhotosBackupChoices(albums: {'camera'}));
+    w.unprocessed = 100;
+    await backup.backUpNow();
+    await ends(backup);
+    await waitsAsked(3);
+    w.slept.clear();
+
+    await backup.backUpNow();
+    await ends(backup);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+
+    expect(w.slept, isEmpty);
+  });
+
+  test('a press while it waits runs at once', () async {
+    final (backup, settings) = await setUpPhone();
+    w.source.members = {
+      'camera': {'a'},
+    };
+    await settings.save(const PhotosBackupChoices(albums: {'camera'}));
+    w.unprocessed = 1;
+    w.sleepGate = Completer<void>();
+    await backup.backUpNow();
+    await ends(backup);
+    await waitsAsked(1);
+
+    expect(await backup.backUpNow(), PhotosBackUpNow.started);
+    await ends(backup);
+
+    // The new run does the album itself.
+    expect(w.albums['camera'], isNotEmpty);
+  });
+
+  test('stopped while waiting, nothing more is asked', () async {
+    final (backup, settings) = await setUpPhone();
+    w.source.members = {
+      'camera': {'a'},
+    };
+    await settings.save(const PhotosBackupChoices(albums: {'camera'}));
+    w.unprocessed = 1;
+    w.sleepGate = Completer<void>();
+    await backup.backUpNow();
+    await ends(backup);
+    await waitsAsked(1);
+
+    backup.stop();
+    w.sleepGate!.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+
+    expect(w.albums, isEmpty);
+  });
+
   test('turn_off_cancels_held_chunks', () async {
     final native = await holding('a');
     final (_, settings) = await setUpPhone(native: native);

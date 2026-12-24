@@ -1350,6 +1350,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
                             widget.session,
                             widget.item.id,
                           ),
+                          hasMotion: widget.item.hasMotion,
                         ),
                   icon: StubeIcon('download', size: tokens.targetMin),
                 ),

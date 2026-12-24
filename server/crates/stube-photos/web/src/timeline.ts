@@ -139,8 +139,11 @@ export const originalUrl = (api: ApiAccess, asset: TimelineAsset): string =>
  * The Live Photo clip of a photo, built only when the member asks to play it. It carries no
  * version and no hidden flag: the server decides whether this caller may be served the clip.
  */
+export const motionPath = (asset: TimelineAsset): string =>
+  `/api/photos/v1/assets/${encodeURIComponent(localId(asset.id))}/motion`;
+
 export const motionUrl = (api: ApiAccess, asset: TimelineAsset): string =>
-  api.mediaUrl(`/api/photos/v1/assets/${encodeURIComponent(localId(asset.id))}/motion`);
+  api.mediaUrl(motionPath(asset));
 
 export const PREVIEW_UNAVAILABLE = "Preview unavailable";
 export const PREVIEW_UNAVAILABLE_SUFFIX = `, ${PREVIEW_UNAVAILABLE.toLowerCase()}`;

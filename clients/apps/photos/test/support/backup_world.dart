@@ -209,6 +209,9 @@ final class BackupWorld {
           headers: {'content-type': 'application/json'},
         );
       }
+      if (path.startsWith('/api/photos/v1/')) {
+        return _photos(request, await body.toBytes());
+      }
       final target =
           path.startsWith('/api/files/') ||
               path == '/api/v1/shares' ||
@@ -242,6 +245,78 @@ final class BackupWorld {
         }
       };
     }
+  }
+
+  /// The albums the person has in Stube: title → the asset ids in it.
+  final albums = <String, Set<String>>{};
+
+  /// How many lookups answer that the server has not processed anything.
+  var unprocessed = 0;
+
+  /// The waits that were asked for.
+  final slept = <Duration>[];
+
+  /// Every Photos request answers 500.
+  var albumsFail = false;
+
+  /// The id the library gives the content [blake3].
+  static String assetOf(String blake3) =>
+      'stube:photos:asset:01a26f42-61de-7532-a567-${blake3.substring(0, 12)}';
+
+  static String _albumId(int n) =>
+      'stube:photos:album:01a26f42-61de-7532-a567-${'$n'.padLeft(12, '0')}';
+
+  http.StreamedResponse _photos(http.BaseRequest request, List<int> body) {
+    final path = request.url.path;
+    final sent = body.isEmpty
+        ? const <String, Object?>{}
+        : jsonDecode(utf8.decode(body)) as Map<String, Object?>;
+    if (albumsFail) {
+      return http.StreamedResponse(Stream.value(const []), 500);
+    }
+    final Object answer;
+    var status = 200;
+    final headers = {'content-type': 'application/json'};
+    if (path == '/api/photos/v1/assets/lookup') {
+      answer = {
+        'found': {
+          if (unprocessed == 0)
+            for (final hash in sent['blake3']! as List<Object?>)
+              hash! as String: assetOf(hash as String),
+        },
+      };
+      if (unprocessed > 0) unprocessed--;
+    } else if (path == '/api/photos/v1/albums' && request.method == 'GET') {
+      answer = {'items': <Object?>[], 'next_cursor': null};
+    } else if (path == '/api/photos/v1/albums') {
+      final title = sent['title']! as String;
+      albums[title] = {};
+      // As `albums_rest.rs` answers: 201, the album and its Location.
+      final id = _albumId(albums.length);
+      status = 201;
+      headers['location'] = '/api/photos/v1/albums/${id.split(':').last}';
+      answer = {
+        'id': id,
+        'title': title,
+        'description': '',
+        'cover': null,
+        'sort': 'taken_desc',
+        'revision': 1,
+        'role': 'owner',
+        'created_at': '2026-04-01T12:00:00Z',
+        'updated_at': '2026-04-01T12:00:00Z',
+      };
+    } else {
+      final n = int.parse(path.split('/')[5].split('-').last);
+      final assets = [for (final a in sent['assets']! as List<Object?>) '$a'];
+      albums.values.elementAt(n - 1).addAll(assets);
+      answer = {'added': assets, 'skipped': <Object?>[]};
+    }
+    return http.StreamedResponse(
+      Stream.value(utf8.encode(jsonEncode(answer))),
+      status,
+      headers: headers,
+    );
   }
 
   /// A world that is ready to use.
@@ -376,6 +451,7 @@ final class BackupWorld {
       offerAutomatic: offerAutomatic,
       clock: () => now,
       sleep: (wait) async {
+        slept.add(wait);
         await sleepGate?.future;
         now = now.add(wait * pace);
       },

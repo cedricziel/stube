@@ -553,13 +553,30 @@ final class BackupRunStart {
         isCurrent: active,
       );
 
+  /// With [waitForAlbums] it returns only after [ForegroundBackup.lookAgain], for a caller that
+  /// ends with the run.
+  ///
   /// Prepares, runs once and releases the ledger, whatever happens. Throws [BackupRunRefused]
   /// before anything is done; the rest is what [ForegroundBackup.run] returns or throws.
   Future<ForegroundRunResult> run({
     RunOrigin origin = RunOrigin.explicit,
     RunObserver? observer,
     Future<void>? cancel,
-  }) => _run(prepare, origin, observer, cancel);
+    bool waitForAlbums = false,
+  }) async {
+    ForegroundBackup? ran;
+    final result = await _run(
+      prepare,
+      origin,
+      observer,
+      cancel,
+      ran: (backup) => ran = backup,
+    );
+    if (waitForAlbums) {
+      await ran?.lookAgain?.call(cancel ?? Completer<void>().future);
+    }
+    return result;
+  }
 
   /// Like [run], for the device of a pending Continue ([prepareContinuing]).
   Future<ForegroundRunResult> runContinuing({
@@ -598,9 +615,11 @@ final class BackupRunStart {
     Future<PreparedBackup> Function({Future<void>? cancel}) prepare,
     RunOrigin origin,
     RunObserver? observer,
-    Future<void>? cancel,
-  ) async {
+    Future<void>? cancel, {
+    void Function(ForegroundBackup backup)? ran,
+  }) async {
     final prepared = await prepare(cancel: cancel);
+    ran?.call(prepared.backup);
     try {
       return await prepared.backup.run(
         origin: origin,

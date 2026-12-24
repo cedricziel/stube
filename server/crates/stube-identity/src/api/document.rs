@@ -19,6 +19,9 @@ pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) ->
             "200",
             json("The households the account belongs to", "MyHouseholds"),
         ),
+        ("GET", "/household/members") => {
+            operation.response("200", json("The household's members", "HouseholdMembers"))
+        }
         ("GET", "/household/join-rules") => operation.response(
             "200",
             json("The household's rules and trusted providers", "JoinRules"),
@@ -58,8 +61,9 @@ pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) ->
 /// Whether the route documents bodies or responses of its own.
 #[must_use]
 pub(super) fn documents(method: &str, path: &str) -> bool {
-    const ROUTES: [(&str, &str); 8] = [
+    const ROUTES: [(&str, &str); 9] = [
         ("GET", "/me/households"),
+        ("GET", "/household/members"),
         ("GET", "/household/join-rules"),
         ("POST", "/household/join-rules"),
         ("DELETE", "/household/join-rules/{id}"),
@@ -86,6 +90,8 @@ pub(super) fn components() -> Components {
         ("RecoveryNamed", named()),
         ("RecoveryEntry", recovery()),
         ("RecoveryAudit", recovery_list()),
+        ("HouseholdMember", household_member()),
+        ("HouseholdMembers", household_members()),
         ("MyHousehold", my_household()),
         ("MyHouseholds", my_households()),
     ] {
@@ -258,6 +264,32 @@ fn recovery_list() -> Schema {
 /// A boolean schema.
 fn flag() -> Schema {
     Schema::Object(ObjectBuilder::new().schema_type(Type::Boolean).build())
+}
+
+/// One member of the household, as `GET /household/members` lists it. `email` is always there and
+/// null unless the caller manages the household's members.
+fn household_member() -> Schema {
+    object(
+        &[
+            ("id", inline(text())),
+            ("username", inline(text())),
+            ("display_name", inline(text())),
+            ("email", inline(nullable_text())),
+            ("role", inline(text())),
+        ],
+        &["id", "username", "display_name", "email", "role"],
+    )
+}
+
+/// The household's members. The list is not paged: `next_cursor` is always null.
+fn household_members() -> Schema {
+    object(
+        &[
+            ("items", array_of("HouseholdMember")),
+            ("next_cursor", inline(nullable_text())),
+        ],
+        &["items", "next_cursor"],
+    )
 }
 
 /// One household of the caller, as `GET /me/households` lists it.

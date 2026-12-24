@@ -61,3 +61,14 @@ export function filenameFrom(disposition: string | null, fallback: string): stri
     fallback
   );
 }
+
+/**
+ * The name of a Live Photo's clip when it is downloaded beside its still `stillName`: the same
+ * name with the extension its media type says (an MP4, else a QuickTime movie).
+ */
+export function clipName(stillName: string, contentType: string | null): string {
+  const dot = stillName.lastIndexOf(".");
+  const stem = dot > 0 ? stillName.slice(0, dot) : stillName;
+  const type = contentType?.split(";")[0]?.trim().toLowerCase();
+  return `${stem}${type === "video/mp4" ? ".mp4" : ".mov"}`;
+}

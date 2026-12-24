@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show kDebugMode, visibleForTesting;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kDebugMode, visibleForTesting;
 import 'package:http/http.dart' as http;
 import 'package:stube_core/flutter.dart';
 import 'package:stube_core/stube_core.dart';
@@ -253,7 +254,13 @@ Future<bool> runScheduledBackupFor(
     sleep: parts.sleep,
   );
   try {
-    final result = await start.run(origin: RunOrigin.scheduled, cancel: cancel);
+    final result = await start.run(
+      origin: RunOrigin.scheduled,
+      cancel: cancel,
+      // Android's task lives as long as this does. An iPhone's background time is too short
+      // to wait in.
+      waitForAlbums: defaultTargetPlatform == TargetPlatform.android,
+    );
     return scheduledRunDone(result);
   } on BackupRunRefused {
     // Whatever the refusal says (no setup, an unfinished or foreign one, a session that ended, a

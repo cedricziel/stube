@@ -30,6 +30,7 @@ void main() {
     List<LibraryAlbum> albums = const [_camera, _trips],
     bool knowsEmpty = true,
     Future<bool> Function(PhotosBackupChoices)? save,
+    bool? phoneAlbums,
   }) async {
     tester.view.physicalSize = const Size(800, 2000);
     tester.view.devicePixelRatio = 1;
@@ -45,7 +46,8 @@ void main() {
                 cover: (_) async => null,
                 knowsEmpty: knowsEmpty,
               ),
-              read: () async => PhotosBackupChoices(albums: saved),
+              read: () async =>
+                  PhotosBackupChoices(albums: saved, phoneAlbums: phoneAlbums),
               save:
                   save ??
                   (picked) async {
@@ -68,6 +70,58 @@ void main() {
 
   VoidCallback? saveAction(WidgetTester tester) =>
       tester.widget<FilledButton>(_save).onPressed;
+
+  final phoneAlbumSwitch = find.widgetWithText(
+    SwitchListTile,
+    'Create my phone albums in Stube',
+  );
+  bool switchedOn(WidgetTester tester) =>
+      tester.widget<SwitchListTile>(phoneAlbumSwitch).value;
+
+  testWidgets('setting_is_on_for_selected_and_off_for_all', (tester) async {
+    await show(tester);
+    expect(switchedOn(tester), isFalse);
+
+    await tester.tap(find.text('Selected albums'));
+    await tester.pumpAndSettle();
+    expect(switchedOn(tester), isTrue);
+  });
+
+  testWidgets('the phone albums switch is saved as chosen', (tester) async {
+    await show(tester, saved: {'camera'});
+    await tester.tap(phoneAlbumSwitch);
+    await tester.pumpAndSettle();
+    await tester.tap(_save);
+    await tester.pumpAndSettle();
+
+    expect(choices.single.phoneAlbums, isFalse);
+    expect(switchedOn(tester), isFalse);
+  });
+
+  testWidgets('automatic groups come after the own albums, under a heading', (
+    tester,
+  ) async {
+    await show(
+      tester,
+      saved: {'camera'},
+      albums: const [
+        LibraryAlbum(id: 'videos', name: 'Videos', count: 3, automatic: true),
+        _camera,
+      ],
+    );
+
+    double top(String words) => tester.getTopLeft(find.text(words)).dy;
+    expect(top('Camera'), lessThan(top('Automatic groups')));
+    expect(top('Automatic groups'), lessThan(top('Videos')));
+  });
+
+  testWidgets('without automatic groups there is no heading for them', (
+    tester,
+  ) async {
+    await show(tester, saved: {'camera'});
+
+    expect(find.text('Automatic groups'), findsNothing);
+  });
 
   testWidgets('settings_change_the_selection', (tester) async {
     await show(tester);
@@ -162,6 +216,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('Backup is off'), findsOneWidget);
     expect(find.text('What to back up'), findsNothing);
+    // One sentence says it; a second about the save would repeat it.
+    expect(find.textContaining('Saved'), findsNothing);
 
     await tester.tap(find.text('Turn backup on'));
     await tester.pumpAndSettle();
@@ -182,7 +238,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
+      tester
+          .widget<SwitchListTile>(
+            find.widgetWithText(SwitchListTile, 'Only while charging'),
+          )
+          .value,
       isFalse,
     );
     expect(saveAction(tester), isNull);

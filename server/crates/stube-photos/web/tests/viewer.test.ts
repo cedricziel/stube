@@ -96,6 +96,8 @@ function open(
     new Response("original-bytes", {
       headers: { "content-disposition": 'attachment; filename="IMG_0001.jpg"' },
     });
+  let motionAnswer: (init?: RequestInit) => Response | Promise<Response> = () =>
+    new Response("clip-bytes", { headers: { "content-type": "video/quicktime" } });
   let state: (init?: RequestInit) => Response | Promise<Response> = (init) => {
     const body = JSON.parse(bodyOf(init)) as {
       assets: string[];
@@ -126,6 +128,8 @@ function open(
     }
     if (/^\/api\/photos\/v1\/assets\/[^/]+\/original$/.test(pathname))
       return Promise.resolve(original(init));
+    if (/^\/api\/photos\/v1\/assets\/[^/]+\/motion$/.test(pathname))
+      return Promise.resolve(motionAnswer(init));
     if (pathname === "/api/photos/v1/timeline/buckets" && list) {
       const answer = list;
       list = undefined;
@@ -175,6 +179,10 @@ function open(
     /** Answers `POST .../assets/state` with `answer` from now on. */
     answerState(answer: (init?: RequestInit) => Response | Promise<Response>) {
       state = answer;
+    },
+    /** Answers `GET .../motion` with `answer` from now on. */
+    answerMotion(answer: (init?: RequestInit) => Response | Promise<Response>) {
+      motionAnswer = answer;
     },
     /** Answers `GET .../original` with `answer` from now on. */
     answerOriginal(answer: (init?: RequestInit) => Response | Promise<Response>) {
@@ -2586,9 +2594,9 @@ describe("Photos preview viewer", () => {
       });
       await fireEvent.click(screen.getByRole("button", { name: "Play Live Photo" }));
       expect(document.querySelector("video")?.getAttribute("src")).toContain("/motion");
-      await fireEvent.click(screen.getByRole("button", { name: "Download original" }));
+      await fireEvent.click(screen.getByRole("button", { name: "Download original and motion" }));
       await waitFor(() => {
-        expect(created).toHaveLength(1);
+        expect(created).toHaveLength(2);
       });
       await fireEvent.click(heart());
       await waitFor(() => {
@@ -5186,10 +5194,10 @@ describe("Photos preview viewer", () => {
       });
       await fireEvent.click(screen.getByRole("button", { name: "Play Live Photo" }));
       expect(document.querySelector("video")?.getAttribute("src")).toContain("/motion");
-      await fireEvent.click(screen.getByRole("button", { name: "Download original" }));
+      await fireEvent.click(screen.getByRole("button", { name: "Download original and motion" }));
 
       await waitFor(() => {
-        expect(created).toHaveLength(1);
+        expect(created).toHaveLength(2);
       });
       expect(app.writes).toHaveLength(1);
       Reflect.deleteProperty(URL, "createObjectURL");
@@ -5500,9 +5508,6 @@ describe("Photos preview viewer", () => {
     });
 
     it("download_original_for_videos_and_live_photos", async () => {
-      vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
-      vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
-      vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => undefined);
       const app = open([asset(1, { kind: "video", duration_ms: 5_000 }), asset(2, { has_motion: true })]);
       await openFirst();
 
@@ -5511,20 +5516,77 @@ describe("Photos preview viewer", () => {
         expect(saves).toHaveLength(1);
       });
       await next();
-      await fireEvent.click(screen.getByRole("button", { name: "Play Live Photo" }));
-      expect(document.querySelector("video")?.getAttribute("src")).toContain("/motion");
-      await fireEvent.click(present(button()));
+      await fireEvent.click(screen.getByRole("button", { name: "Download original and motion" }));
       await waitFor(() => {
-        expect(saves).toHaveLength(2);
+        expect(saves).toHaveLength(3);
       });
 
       expect(originalCalls(app)).toEqual([
         `GET /api/photos/v1${originalOf(1)}?v=v1`,
         `GET /api/photos/v1${originalOf(2)}?v=v1`,
       ]);
-      expect(app.ctx.calls.api.some((call) => call.includes("/motion"))).toBe(false);
+      expect(app.ctx.calls.api.filter((call) => call.includes("/motion"))).toEqual([
+        `GET /api/photos/v1/assets/${assetId(2)}/motion`,
+      ]);
       expect(document.querySelector('a[href*="/motion"]')).toBeNull();
     });
+
+    it("download_of_a_live_photo_saves_the_still_and_its_clip", async () => {
+      const app = open([asset(1, { has_motion: true })]);
+      app.answerOriginal(
+        () =>
+          new Response("still-bytes", {
+            headers: { "content-disposition": `attachment; filename*=UTF-8''IMG_0100.heic` },
+          }),
+      );
+      await openFirst();
+
+      await fireEvent.click(screen.getByRole("button", { name: "Download original and motion" }));
+      await waitFor(() => {
+        expect(saves).toHaveLength(2);
+      });
+
+      expect(saves.map((save) => save.name)).toEqual(["IMG_0100.heic", "IMG_0100.mov"]);
+      expect(saves.map((save) => save.blob.size)).toEqual(["still-bytes".length, "clip-bytes".length]);
+      expect(viewerStatus().textContent).toBe("");
+    });
+
+    for (const status of [404, 403]) {
+      it(`download_of_a_live_photo_without_its_clip_${String(status)}_saves_the_still_and_says_so`, async () => {
+        const app = open([asset(1, { has_motion: true })]);
+        app.answerMotion(() => new Response(null, { status }));
+        await openFirst();
+
+        await fireEvent.click(screen.getByRole("button", { name: "Download original and motion" }));
+        await waitFor(() => {
+          expect(saves).toHaveLength(1);
+        });
+
+        expect(saves[0]?.name).toBe("IMG_0001.jpg");
+        await waitFor(() => {
+          expect(viewerStatus().textContent).toBe("Downloaded without the motion clip, which isn't available");
+        });
+      });
+    }
+
+    const clipFailures: [string, () => Response | Promise<Response>][] = [
+      ["503", () => new Response(null, { status: 503 })],
+      ["a lost connection", () => Promise.reject(new TypeError("offline"))],
+    ];
+    for (const [name, failure] of clipFailures) {
+      it(`download_of_a_live_photo_whose_clip_fails_with_${name.replaceAll(" ", "_")}_saves_nothing`, async () => {
+        const app = open([asset(1, { has_motion: true })]);
+        app.answerMotion(failure);
+        await openFirst();
+
+        await fireEvent.click(screen.getByRole("button", { name: "Download original and motion" }));
+
+        await waitFor(() => {
+          expect(viewerStatus().textContent).toBe("The original couldn't be downloaded");
+        });
+        expect(saves).toEqual([]);
+      });
+    }
 
     it("heic_zoom_failure_still_offers_download", async () => {
       open(three());

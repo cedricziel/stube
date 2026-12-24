@@ -39,8 +39,16 @@ enum PhotosSendCopyStatus {
   /// does not claim it was.
   unconfirmed,
 
-  /// The copy was added to this device's photo library.
+  /// The copy was added to this device's photo library. With motion it is one Live Photo.
   saved,
+
+  /// The photo was added with its motion clip as a second file, a video next to it, because
+  /// this device cannot keep the two as one Live Photo.
+  savedWithVideo,
+
+  /// The photo was added, but its motion clip could not be: the photo is in the library
+  /// without its motion.
+  savedWithoutMotion,
 
   /// The device would not let the app add to its photo library.
   permissionDenied,
@@ -188,7 +196,31 @@ abstract interface class PhotosCopySaver {
   /// Adds the file's bytes, unchanged, to the photo library, all or nothing: a copy that
   /// could not be stored completely is not left behind. Throws a [PhotosCopySaveException]
   /// when the device refuses.
-  Future<void> save(PhotosCopyFile file);
+  ///
+  /// With a [motion] clip the photo is kept with its motion: as one Live Photo where the
+  /// device has them, else as the photo and the clip as a video beside it. The result says
+  /// which. A photo that landed but whose clip did not is [PhotosCopySaved.photoOnly]; a photo
+  /// that did not land throws.
+  Future<PhotosCopySaved> save(PhotosCopyFile file, {PhotosCopyFile? motion});
+
+  /// Whether this device keeps a photo and its motion clip as one Live Photo. Where it does
+  /// not, a motion clip is saved beside the photo as a video.
+  bool get pairsLivePhotos;
+}
+
+/// How a saved photo landed in the library.
+enum PhotosCopySaved {
+  /// One photo, as it was asked.
+  photo,
+
+  /// A photo and its motion clip as one Live Photo.
+  livePhoto,
+
+  /// A photo and, beside it, its motion clip as a video.
+  photoAndVideo,
+
+  /// The photo, without the motion clip that could not be stored.
+  photoOnly,
 }
 
 /// The channel to the app's own photo library code on each platform.
@@ -201,11 +233,21 @@ const photosSaveChannel = MethodChannel('dev.stube.photos/save');
 /// closed, and deletes the row if anything failed. The file is copied byte for byte, so its
 /// metadata stays in it.
 class PlatformCopySaver implements PhotosCopySaver {
-  /// Creates the saver over [channel].
-  const PlatformCopySaver({this.channel = photosSaveChannel});
+  /// Creates the saver over [channel]. [pairsLivePhotos] says whether this device keeps a
+  /// photo and its clip as one Live Photo (iOS); where it does not, or where it refuses a pair,
+  /// the clip is stored as a video beside the photo.
+  const PlatformCopySaver({
+    this.channel = photosSaveChannel,
+    this._pairsLivePhotos,
+  });
 
   /// The channel to the native code.
   final MethodChannel channel;
+
+  final bool? _pairsLivePhotos;
+
+  @override
+  bool get pairsLivePhotos => _pairsLivePhotos ?? Platform.isIOS;
 
   @override
   Future<bool> requestAccess() async {
@@ -219,12 +261,42 @@ class PlatformCopySaver implements PhotosCopySaver {
   }
 
   @override
-  Future<void> save(PhotosCopyFile file) async {
+  Future<PhotosCopySaved> save(
+    PhotosCopyFile file, {
+    PhotosCopyFile? motion,
+  }) async {
+    if (motion == null) {
+      await _store(file);
+      return PhotosCopySaved.photo;
+    }
+    if (pairsLivePhotos) {
+      try {
+        await _store(file, motion: motion);
+        return PhotosCopySaved.livePhoto;
+      } on PhotosCopySaveException catch (error) {
+        // A pair the device refuses (the two do not belong together) is stored as two files;
+        // any other refusal would refuse them as well.
+        if (error.failure != PhotosCopySaveFailure.unsupported) rethrow;
+      }
+    }
+    await _store(file);
+    try {
+      await _store(motion);
+    } on Object {
+      return PhotosCopySaved.photoOnly;
+    }
+    return PhotosCopySaved.photoAndVideo;
+  }
+
+  Future<void> _store(PhotosCopyFile file, {PhotosCopyFile? motion}) async {
     try {
       await channel.invokeMethod<void>('save', {
         'path': file.path,
         'name': file.name,
         'mimeType': file.mimeType,
+        if (motion != null) 'motionPath': motion.path,
+        if (motion != null) 'motionName': motion.name,
+        if (motion != null) 'motionMimeType': motion.mimeType,
       });
     } on MissingPluginException {
       // No native side took the call, so nothing can have been stored.
@@ -270,6 +342,17 @@ class PhotosCopyKind {
     'avif': PhotosCopyKind._('image/avif', '.avif'),
     'tiff': PhotosCopyKind._('image/tiff', '.tiff'),
   };
+
+  /// The kind of a motion clip that starts with [head]: a `QuickTime` movie, as an iPhone
+  /// writes it, or an MP4.
+  static PhotosCopyKind clip(List<int> head) {
+    final brand = head.length >= 12
+        ? String.fromCharCodes(head.sublist(4, 12))
+        : '';
+    return brand.startsWith('ftypqt')
+        ? const PhotosCopyKind._('video/quicktime', '.mov')
+        : const PhotosCopyKind._('video/mp4', '.mp4');
+  }
 
   /// The kind [head] (the first bytes of a file) starts like.
   static PhotosCopyKind of(List<int> head) {
@@ -427,7 +510,7 @@ class PhotosSendCopyService {
     assetId: assetId,
     transfer: transfer,
     isCurrent: isCurrent,
-    deliver: (file, interrupted) async {
+    deliver: (file, _, _, interrupted) async {
       var offered = file;
       if (removeMetadata) {
         final clean = await _withoutMetadata(file, interrupted);
@@ -492,18 +575,28 @@ class PhotosSendCopyService {
   /// permission stops everything. Just before it is asked, [onCommitting] runs, and from then
   /// on the save cannot be undone: it is neither interrupted nor reported as not saved. An
   /// answer that does not say whether the copy landed is [PhotosSendCopyStatus.unconfirmed].
+  ///
+  /// With [withMotion] the photo's motion clip is fetched too, before anything is stored. A clip
+  /// the server does not hand out (not found, not allowed) is left out and the photo is saved
+  /// alone ([PhotosSendCopyStatus.savedWithoutMotion]); any other failure of the clip ends the
+  /// save with nothing added. The device then keeps the two as
+  /// one Live Photo ([PhotosSendCopyStatus.saved]) or, where it cannot, as the photo and a video
+  /// ([PhotosSendCopyStatus.savedWithVideo]). A photo that landed while its clip did not is
+  /// [PhotosSendCopyStatus.savedWithoutMotion].
   Future<PhotosSendCopyResult> save({
     required OwnerAlbumContentsClient client,
     required String assetId,
     required ThumbnailTransfer transfer,
     required bool Function() isCurrent,
     void Function()? onCommitting,
+    bool withMotion = false,
   }) => _deliver(
     client: client,
     assetId: assetId,
     transfer: transfer,
     isCurrent: isCurrent,
-    deliver: (file, interrupted) async {
+    withMotion: withMotion,
+    deliver: (file, motion, given, interrupted) async {
       final target = saver;
       if (target == null || file.name == 'Photo') {
         return PhotosSendCopyStatus.unsupported;
@@ -515,13 +608,18 @@ class PhotosSendCopyService {
       final early = interrupted();
       if (early != null) return early;
       onCommitting?.call();
+      final PhotosCopySaved landed;
       try {
-        await target.save(
-          PhotosCopyFile(
-            path: file.path,
-            name: _savedName(transfer.fileName, file.name),
-            mimeType: file.mimeType,
-          ),
+        final name = _savedName(given, file.name);
+        landed = await target.save(
+          PhotosCopyFile(path: file.path, name: name, mimeType: file.mimeType),
+          motion: motion == null
+              ? null
+              : PhotosCopyFile(
+                  path: motion.path,
+                  name: _withExtension(name, motion.name),
+                  mimeType: motion.mimeType,
+                ),
         );
       } on PhotosCopySaveException catch (error) {
         return switch (error.failure) {
@@ -535,9 +633,18 @@ class PhotosSendCopyService {
         return PhotosSendCopyStatus.unconfirmed;
       }
       _saved.add(_savedKey(client.session, assetId));
-      return PhotosSendCopyStatus.saved;
+      return switch (landed) {
+        PhotosCopySaved.photoAndVideo => PhotosSendCopyStatus.savedWithVideo,
+        PhotosCopySaved.photoOnly => PhotosSendCopyStatus.savedWithoutMotion,
+        PhotosCopySaved.photo ||
+        PhotosCopySaved.livePhoto => PhotosSendCopyStatus.saved,
+      };
     },
   );
+
+  /// [name] with the extension of [other].
+  static String _withExtension(String name, String other) =>
+      '${name.substring(0, name.lastIndexOf('.'))}${other.substring(other.lastIndexOf('.'))}';
 
   /// The server's [given] name with the extension of [plain], which the bytes decided, or
   /// [plain] when no usable name was given. Nothing in it can name a folder.
@@ -554,12 +661,15 @@ class PhotosSendCopyService {
 
   Future<PhotosSendCopyResult> _deliver({
     bool preview = false,
+    bool withMotion = false,
     required OwnerAlbumContentsClient client,
     required String assetId,
     required ThumbnailTransfer transfer,
     required bool Function() isCurrent,
     required Future<PhotosSendCopyStatus> Function(
       PhotosCopyFile file,
+      PhotosCopyFile? motion,
+      String? givenName,
       PhotosSendCopyStatus? Function() interrupted,
     )
     deliver,
@@ -598,14 +708,45 @@ class PhotosSendCopyService {
         folder: folder,
       );
       if (file is PhotosSendCopyStatus) return PhotosSendCopyResult(file);
+      // The clip's own answer must not rename the photo.
+      final givenName = transfer.fileName;
+      Object? clip;
+      var motionMissing = false;
+      if (withMotion) {
+        try {
+          clip = await _fetch(
+            motion: true,
+            client: client,
+            assetId: assetId,
+            transfer: transfer,
+            isCurrent: isCurrent,
+            folder: folder,
+          );
+        } on StubeProblem catch (problem) {
+          // A clip this person cannot get (no access through a shared album, the pair is gone)
+          // never keeps the photo from being saved; any other failure may pass, so it ends the
+          // save for a retry.
+          if (_statusOf(problem) != PhotosSendCopyStatus.unavailable) rethrow;
+          motionMissing = true;
+        }
+        if (clip is PhotosSendCopyStatus) return PhotosSendCopyResult(clip);
+      }
       if (transfer.isCancelled) {
         return const PhotosSendCopyResult(PhotosSendCopyStatus.cancelled);
       }
       if (!isCurrent()) {
         return const PhotosSendCopyResult(PhotosSendCopyStatus.stale);
       }
+      final status = await deliver(
+        file as PhotosCopyFile,
+        clip as PhotosCopyFile?,
+        givenName,
+        interrupted,
+      );
       return PhotosSendCopyResult(
-        await deliver(file as PhotosCopyFile, interrupted),
+        motionMissing && status == PhotosSendCopyStatus.saved
+            ? PhotosSendCopyStatus.savedWithoutMotion
+            : status,
       );
     } on StubeProblem catch (problem) {
       return PhotosSendCopyResult(_statusOf(problem));
@@ -628,7 +769,8 @@ class PhotosSendCopyService {
   /// Waiting for the next chunk, a flush or the close also ends when the person cancels or the
   /// file cannot be written, so a stalled body cannot hold a send open.
   Future<Object> _fetch({
-    required bool preview,
+    bool preview = false,
+    bool motion = false,
     required OwnerAlbumContentsClient client,
     required String assetId,
     required ThumbnailTransfer transfer,
@@ -654,7 +796,9 @@ class PhotosSendCopyService {
       return first as PhotosSendCopyStatus?;
     }
 
-    final stream = preview
+    final stream = motion
+        ? await client.getAssetMotion(assetId: assetId, transfer: transfer)
+        : preview
         ? await client.getAssetThumbnail(
             assetId: assetId,
             variant: 'preview',
@@ -680,8 +824,11 @@ class PhotosSendCopyService {
     }
 
     void open() {
-      final kind = PhotosCopyKind.of(head.toBytes());
-      final name = 'Photo${kind.extension}';
+      final bytes = head.toBytes();
+      final kind = motion
+          ? PhotosCopyKind.clip(bytes)
+          : PhotosCopyKind.of(bytes);
+      final name = '${motion ? 'Motion' : 'Photo'}${kind.extension}';
       described = PhotosCopyFile(
         path: '${folder.path}/$name',
         name: name,

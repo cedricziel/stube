@@ -39,6 +39,7 @@ import 'backup/library_scan.dart';
 import 'backup/library_source.dart';
 import 'backup/native_uploads.dart';
 import 'backup/pending_continue.dart';
+import 'backup/phone_albums.dart';
 import 'backup/run_keeper.dart';
 import 'backup/run_progress.dart';
 import 'backup/staged_copies.dart';
@@ -499,7 +500,15 @@ base class PhotosBackup {
       albums: albums,
       read: () async {
         final saved = await setup();
+        bool? phoneAlbums;
+        try {
+          phoneAlbums = await PhoneAlbumRecord.of(durable).choice();
+        } on PhoneAlbumsUnreadable {
+          // Shown as off, which is what happens; saving a choice writes it anew.
+          phoneAlbums = false;
+        }
         return PhotosBackupChoices(
+          phoneAlbums: phoneAlbums,
           albums: saved.albums,
           cellular: saved.policy.cellular,
           onlyWhileCharging: saved.policy.onlyWhileCharging,
@@ -508,6 +517,7 @@ base class PhotosBackup {
       },
       save: (choices) async {
         requireCurrent();
+        launcher.stopLooking();
         final running = await endRun();
         final before = await setup();
         var tidied = true;
@@ -542,6 +552,20 @@ base class PhotosBackup {
           cellular: choices.cellular,
           onlyWhileCharging: choices.onlyWhileCharging,
         );
+        // Kept only where it is not what the album choice says by itself.
+        final phoneAlbums = choices.phoneAlbums;
+        if (phoneAlbums != null) {
+          final record = PhoneAlbumRecord.of(durable);
+          bool? chosen;
+          try {
+            chosen = await record.choice();
+          } on PhoneAlbumsUnreadable {
+            chosen = null;
+          }
+          if (chosen != null || phoneAlbums != (choices.albums != null)) {
+            await record.setEnabled(on: phoneAlbums);
+          }
+        }
         // The schedule and what the system holds follow the new choice now.
         final applied = await _control.apply(wanted: wanted);
         // The run that was going goes on, under the new choice.
@@ -550,6 +574,7 @@ base class PhotosBackup {
       },
       turnOff: () async {
         requireCurrent();
+        launcher.stopLooking();
         // Before "off" is saved: the run may read it and end at once.
         _endedByTurnOff = true;
         final before = await setup();

@@ -1473,6 +1473,61 @@ class HouseholdList {
   };
 }
 
+class HouseholdMember {
+  const HouseholdMember({
+    required this.displayName,
+    required this.email,
+    required this.id,
+    required this.role,
+    required this.username,
+  });
+
+  factory HouseholdMember.fromJson(Map<String, dynamic> json) =>
+      HouseholdMember(
+        displayName: json['display_name'] as String,
+        email: json['email'] == null ? null : json['email'] as String,
+        id: json['id'] as String,
+        role: json['role'] as String,
+        username: json['username'] as String,
+      );
+
+  final String displayName;
+  final String? email;
+  final String id;
+  final String role;
+  final String username;
+  Map<String, dynamic> toJson() => {
+    'display_name': displayName,
+    'email': email == null ? null : email,
+    'id': id,
+    'role': role,
+    'username': username,
+  };
+}
+
+class HouseholdMembers {
+  const HouseholdMembers({required this.items, required this.nextCursor});
+
+  factory HouseholdMembers.fromJson(Map<String, dynamic> json) =>
+      HouseholdMembers(
+        items: (json['items'] as List<dynamic>)
+            .map(
+              (item) => HouseholdMember.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+        nextCursor: json['next_cursor'] == null
+            ? null
+            : json['next_cursor'] as String,
+      );
+
+  final List<HouseholdMember> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    'next_cursor': nextCursor == null ? null : nextCursor,
+  };
+}
+
 /// A safe job summary. The payload is intentionally absent.
 class JobItem {
   const JobItem({
