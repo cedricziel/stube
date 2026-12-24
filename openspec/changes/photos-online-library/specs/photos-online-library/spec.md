@@ -53,49 +53,82 @@ The Photos app SHALL make Library the default `StubeScaffold` destination, place
 - **WHEN** the person views Library
 - **THEN** no inactive search, backup, selection, upload, or viewer action is displayed or exposed to assistive technology
 
-### Requirement: Library loads months and days in a bounded chronological grid
+### Requirement: Library shows one continuous chronological list
 
-The Library SHALL order months newest first and load older months as the person scrolls. It SHALL group visible assets by localized day headings and order items by the existing timeline order. It SHALL retain at most three complete month bodies: the active month and its nearest older and newer neighbors. It SHALL use a lazy shared media grid or additive variant and SHALL NOT truncate a month.
+The Library SHALL show every month in one list, newest first, each with its month heading and its days under localized day headings in the existing timeline order. It SHALL NOT make the person switch months. It SHALL use a lazy shared media grid or additive variant and SHALL NOT truncate a month.
 
-#### Scenario: Browse newest then older months
+#### Scenario: Scroll from one month into the next
 
-- **WHEN** the person opens Library and scrolls toward older content
-- **THEN** the newest month is shown first, older months load in chronological order as needed, no more than three bucket-content requests and six visible-thumbnail requests are in flight, and no more than three complete month bodies are retained
+- **WHEN** the person scrolls past the last photo of a month
+- **THEN** the next older month follows in the same list, and scrolling back up returns through the same photos, with no button and no pull between months
 
-#### Scenario: Return to a newer month
+#### Scenario: A month that is not loaded yet
 
-- **WHEN** the person pulls at least 60 px down past the top of an older month, or activates **Newer** there
-- **THEN** the next newer month opens at its end, so scrolling up continues in reverse order; a pending or failed step to an older month is dropped, and the newest month offers no **Newer**
+- **WHEN** a part of a month that has no loaded body comes into view
+- **THEN** the list shows its heading and empty tiles sized from the bucket's count, and loads its body with at most three bucket-content requests in flight
 
-#### Scenario: Nudge at the end of a month
+#### Scenario: A loaded month keeps the person's place
 
-- **WHEN** the person drags less than 60 px past either end of a month
-- **THEN** the month stays open; a longer pull opens the neighbouring month, one month per drag, and separate drags do not add up
+- **WHEN** a body arrives, is refreshed, or changes height for any month, including one above the view
+- **THEN** the photo at the top of the view stays where it is
+
+#### Scenario: Photos per row keeps the person's place
+
+- **WHEN** the person changes Photos per row or the window is resized
+- **THEN** the photo at the top of the view stays at the top
 
 #### Scenario: Month heading out of view
 
-- **WHEN** the open month's heading is scrolled out of view
-- **THEN** the bar above the grid shows the month's name until the heading is back
-
-#### Scenario: Another month opens
-
-- **WHEN** a month replaces another one in the Library
-- **THEN** a screen reader hears its name once; a refresh of the same month says nothing
+- **WHEN** the month heading of the photos at the top is scrolled out of view
+- **THEN** the bar above the grid shows that month's name until a heading takes its place
 
 #### Scenario: Tap the Library tab while Library is shown
 
-- **WHEN** the person taps the Library tab of the Photos app while Library is shown
-- **THEN** the month scrolls to its top; a tap at the top of an older month opens the newest month at its top, except while photos are being selected; neither starts a refresh
+- **WHEN** the person taps the Library tab of the Photos app while Library is shown, and no photos are being selected
+- **THEN** the list goes to the newest photo without starting a refresh
 
-#### Scenario: Retain a bounded month window
+### Requirement: Library finds a month quickly
 
-- **WHEN** the person scrolls to another month
-- **THEN** the app retains the active month and at most its nearest older and newer month bodies, evicting farther bodies and their thumbnail and decoded-image bytes while keeping all bucket headings available
+The Library SHALL offer a handle at the edge of the list that can be dragged to any month, and a **Go to month** choice that reaches the same months without dragging. Both SHALL take month names and order from the bucket list, never from loaded photos.
+
+#### Scenario: Drag the handle
+
+- **WHEN** the person drags the handle
+- **THEN** a label beside it names the month and year under it, taken from the bucket list, and the list follows with headings and tiles
+
+#### Scenario: Nothing is requested while the handle moves
+
+- **WHEN** the handle is moving
+- **THEN** no bucket body and no thumbnail is requested until it rests for 200 ms or is released, and then only for what is in view and the month on each side
+
+#### Scenario: Go to month
+
+- **WHEN** the person opens **Go to month**, chooses a year and then a month that has photos
+- **THEN** the list shows that month from its first photo, focus moves to its heading and a screen reader hears its name once
+
+#### Scenario: Keyboard
+
+- **WHEN** the list has keyboard focus
+- **THEN** Page Up and Page Down move by one view, Home goes to the newest photo and End to the oldest, and **Go to month** is reachable without a pointer
+
+### Requirement: Library keeps a bounded amount in memory
+
+The Library SHALL keep the bucket list, the month bodies in view with the nearest month on each side, tiles only for what is in or near view, and thumbnail bytes for at most 600 tiles, dropping the least recently shown first. Decoded images SHALL stay within the platform image cache's limit.
+
+#### Scenario: Scroll through years
+
+- **WHEN** the person scrolls or jumps across many months
+- **THEN** bodies of months that are no longer in view or next to it are dropped with their pending requests and thumbnails, while every month keeps its place in the list
 
 #### Scenario: Reach every row in a dense month
 
 - **WHEN** a month has more authorized assets than fit in memory as rendered widgets
 - **THEN** the lazy grid makes every authorized row reachable by scrolling without truncation and requests thumbnails only for visible tiles
+
+#### Scenario: Offline, a month that was not saved
+
+- **WHEN** the server cannot be reached and a month in view has no saved copy
+- **THEN** the list keeps that month's place and says its photos need the server, and saved months show as usual
 
 #### Scenario: Show localized day headings
 
@@ -178,13 +211,8 @@ The app SHALL revalidate unconditionally when Library is opened, returns to fore
 
 #### Scenario: Revalidate on foreground, return, and explicit refresh
 
-- **WHEN** Library opens, the app resumes in the foreground, navigation returns to Library, or the person pulls to refresh in the newest month or in a month that does not scroll
-- **THEN** the app requests a fresh bucket index and the visible months through the active account session
-
-#### Scenario: Pull at the top of an older month
-
-- **WHEN** the person pulls down at the top of an older month that scrolls
-- **THEN** the next newer month opens and no refresh starts
+- **WHEN** Library opens, the app resumes in the foreground, navigation returns to Library, or the person pulls to refresh at the newest end of the list
+- **THEN** the app requests a fresh bucket index and the months in view through the active account session
 
 #### Scenario: A late response belongs to an older refresh
 
