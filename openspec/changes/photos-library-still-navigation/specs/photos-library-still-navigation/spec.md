@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines an online, memory-only still viewer opened from the Library still preview: adjacent navigation inside the opened month, 2x preview zoom and a stable return position. It builds on photos-online-library task 3.1, fails closed like it, and leaves the full viewer to mobile-apps task 20.1. A valid Library is one that is mounted, not disposed, and in the current session, including its reset and reauthentication states. Each rule is stated once here; design.md holds the Back target table and tasks.md names the tests.
+Defines an online, memory-only still viewer opened from the Library still preview: adjacent navigation across the Library, 2x preview zoom and a stable return position. It builds on photos-online-library task 3.1, fails closed like it, and leaves the full viewer to mobile-apps task 20.1. A valid Library is one that is mounted, not disposed, and in the current session, including its reset and reauthentication states. Each rule is stated once here; design.md holds the Back target table and tasks.md names the tests.
 
 ## ADDED Requirements
 
@@ -88,9 +88,9 @@ A typed 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found` o
 - **WHEN** the current preview answers 404 `urn:stube:problem:derivative-unavailable`
 - **THEN** the asset stays in the Library, the viewer shows Retry for the same `preview`, and requests no thumbnail, original or motion rendition
 
-### Requirement: Previous and Next follow the displayed grouping within the opened month
+### Requirement: Previous and Next follow the list's order across months
 
-The viewer SHALL move between the available still photos of the opened asset's month body as currently retained, in the order the Library grid renders after day grouping, which is authoritative. Each control SHALL appear only when an available still exists in its direction, and controls and the count SHALL update immediately on every sibling removal. The viewer SHALL NOT move into another month.
+The viewer SHALL move between the available still photos in the order the Library list renders them: the months of the bucket list, newest first, and each month's stills after day grouping. Videos are passed over. Controls and the count SHALL update immediately on every sibling removal.
 
 #### Scenario: Move to the next photo
 
@@ -102,9 +102,9 @@ The viewer SHALL move between the available still photos of the opened asset's m
 - **WHEN** the loader order is a morning photo, an item from another day, then an evening photo of the first day, and the grid renders both photos of the first day together
 - **THEN** Next from the morning photo shows the evening photo, and the position follows the rendered order
 
-#### Scenario: A month with one still
+#### Scenario: One still in the Library
 
-- **WHEN** the month body holds exactly one available still
+- **WHEN** the Library holds exactly one available still
 - **THEN** neither Previous nor Next is shown
 
 #### Scenario: Videos are skipped
@@ -112,19 +112,48 @@ The viewer SHALL move between the available still photos of the opened asset's m
 - **WHEN** the rendered order contains a video between two stills
 - **THEN** Next and Previous pass over the video and the position counts only stills
 
-#### Scenario: Navigation does not cross months
-
-- **WHEN** the person is on the last still of a month and an older month exists
-- **THEN** the viewer does not load or show the older month, and cross-month navigation remains a follow-up
-
 #### Scenario: A sibling is quarantined elsewhere
 
 - **WHEN** a thumbnail denial removes a sibling while another still is shown
 - **THEN** the accepted-month token is unchanged so the viewer stays open, the controls and the count update at once, no control targets the removed sibling, and if the focused Previous or Next vanishes focus moves to the surviving opposite control, else the image region, while the new "Photo N of M" is announced once without revealing the removed item
 
+### Requirement: Previous and Next go on into the neighboring month
+
+Previous, Next and swipe SHALL go on into the neighboring month, reading it when it is not loaded, and pass over a month that holds no still. A control SHALL be absent when the Library has no still in its direction; a month not yet read is assumed to hold one. The month shown stays loaded, and a month left is kept only as the list keeps it.
+
+#### Scenario: Next goes into the older month
+
+- **WHEN** the person activates Next on the last still of a month and an older month exists
+- **THEN** the viewer reads that month if it is not loaded, says that it is loading it, and shows its first still; Previous likewise shows the last still of the newer month
+
+#### Scenario: A month without a still is passed over
+
+- **WHEN** the neighboring month reads as empty or holds only videos
+- **THEN** the viewer goes on to the month beyond it, and when there is none the control disappears and the viewer says "No more photos"
+
+#### Scenario: A neighboring month cannot be read
+
+- **WHEN** the read fails because the server cannot be reached, asks to wait, or answers not-found for that month
+- **THEN** the current photo stays, the viewer says which month it could not load and why, no further read happens until the person activates the control again, none happens while a `Retry-After` wait runs, and a not-found answer does not read the bucket list again
+
+#### Scenario: Access or account is lost while reading
+
+- **WHEN** the read answers that access was lost or sign-in is needed, or the account or refresh generation changes
+- **THEN** the viewer closes as for any such change
+
+#### Scenario: A late month changes nothing
+
+- **WHEN** the person moves to another photo or closes the viewer before the read answers
+- **THEN** the late answer does not change the photo shown, the controls or any message
+
 ### Requirement: Navigation is announced and never depends on a gesture
 
-Previous and Next SHALL be buttons with accessible names. The viewer SHALL announce its position, such as "Photo 3 of 42", counting the available stills of the retained month, and each edge it reaches. Horizontal swipe SHALL navigate only at 1x zoom. Only when a control that disappears had focus, focus SHALL move to the surviving opposite control, and when none survives to the image region, never the position label; a swipe SHALL NOT move focus except by that rule.
+Previous and Next SHALL be buttons with accessible names. The viewer SHALL announce its position, such as "Photo 3 of 42", counting the available stills of the shown month with that month's heading after a move into it, and each end of a month it reaches. Horizontal swipe SHALL navigate only at 1x zoom. A vanishing focused control hands on focus as below, and a swipe moves focus no other way.
+
+#### Scenario: A focused control vanishes
+
+- **WHEN** a control that had focus disappears
+- **THEN** focus moves to the surviving opposite control, and when none survives to the image region, never the position label
 
 #### Scenario: Announce the position
 
@@ -133,8 +162,8 @@ Previous and Next SHALL be buttons with accessible names. The viewer SHALL annou
 
 #### Scenario: Reach an end of the month
 
-- **WHEN** the person moves to the last or first available still in the retained month body
-- **THEN** the matching Next or Previous is absent, the viewer announces "Last photo in this month" or "First photo in this month", and focus moves to the opposite control if present, otherwise to the image region, only if the vanishing control had focus
+- **WHEN** the person moves to the last or first available still of the shown month
+- **THEN** the viewer announces "Last photo in this month" or "First photo in this month", the matching Next or Previous is absent only when the Library has no still beyond, and focus then moves to the opposite control if present, otherwise to the image region, only if the vanishing control had focus
 
 #### Scenario: Keyboard operation
 
@@ -153,12 +182,12 @@ Previous and Next SHALL be buttons with accessible names. The viewer SHALL annou
 
 ### Requirement: Inspect a focused photo with arrow keys
 
-While a loaded photo has keyboard focus, the shared viewer SHALL use plain Left and Right at 1x to move once per press to the previous or next available still in the same month. Above 1x the four arrow keys SHALL pan toward the indicated edge within the same bounds as a drag. Neither action may operate on a retired photo or interrupt a copy.
+While a loaded photo has keyboard focus, the shared viewer SHALL use plain Left and Right at 1x to move once per press as Previous and Next do, into the neighboring month too. Home and End SHALL jump to the first or last still of the shown month. Above 1x the four arrow keys SHALL pan toward the indicated edge within the same bounds as a drag. Neither action may operate on a retired photo or interrupt a copy.
 
-#### Scenario: Browse within the month
+#### Scenario: Browse with the keys
 
-- **WHEN** a person presses Right at 1x on the penultimate still, holds the key and then presses Right again
-- **THEN** the last still is loaded once, focus stays on the photo and no month boundary is crossed
+- **WHEN** a person presses Right at 1x on the penultimate still of a month, holds the key and then presses Right again
+- **THEN** the month's last still is loaded once, the next press shows the older month's first still, and focus stays on the photo
 
 #### Scenario: Reach a corner while zoomed
 

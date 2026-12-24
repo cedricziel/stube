@@ -36,6 +36,10 @@ In Hub, keep bucket items, thumbnail bytes, and decoded images in memory only; d
 
 A selection holds photos of any months, each bound to the accepted month body it was tapped in. Only a loaded tile can be selected. A removed photo leaves the selection; a replaced or dropped body of any month it holds ends it, as do a refresh, access loss and an account change. The limit is 500, what one request to add photos to an album takes. A month heading's **Select** only starts selection mode, and no heading offers it while the mode is on; it selects no month as a whole.
 
+## Previous and Next across months
+
+The still viewer's Previous, Next and swipe follow the list's order into the neighboring month, as `photos-library-still-navigation` specifies. The shown month and the one being read join the kept months, so memory stays bounded by the same window. Back returns to the tile of the photo shown, in whichever month.
+
 ## Navigation and layout
 
 Use the shared `StubeScaffold` and `StubeMediaGrid`. Library is the default destination, Albums is adjacent, and the trailing Account avatar opens the existing account-selection surface and has the accessible name Account. The Library has no search, backup, selection, viewer, upload, or other inactive affordance. A separate later task may reuse the still-preview flow only after mobile-apps 38.1 ships.
