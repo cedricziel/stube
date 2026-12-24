@@ -31,7 +31,11 @@ pub fn with_compression(router: Router) -> Router {
     router
         // Only the codings in `stube_sdk::ETAG_CODINGS`, which the conditional headers map
         // back; deflate stays off.
-        .layer(CompressionLayer::new().no_deflate().compress_when(predicate))
+        .layer(
+            CompressionLayer::new()
+                .no_deflate()
+                .compress_when(predicate),
+        )
         .layer(middleware::map_response(suffix_etag))
 }
 
@@ -49,7 +53,11 @@ async fn suffix_etag(mut response: Response) -> Response {
         .get(ETAG)
         .and_then(ETag::parse)
         // A handler that encoded its own body may already have sent a coded tag.
-        .filter(|etag| !ETAG_CODINGS.iter().any(|c| etag.opaque().ends_with(&format!("-{c}"))))
+        .filter(|etag| {
+            !ETAG_CODINGS
+                .iter()
+                .any(|c| etag.opaque().ends_with(&format!("-{c}")))
+        })
         .and_then(|etag| etag.with_coding(coding));
     if let Some(coded) = coded {
         response.headers_mut().insert(ETAG, coded.header_value());

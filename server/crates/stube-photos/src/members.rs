@@ -1,14 +1,15 @@
 //! What happens to albums when their owner leaves the household, comes back or deletes the
 //! account (change `photos-family-albums`, decision 2).
 //!
-//! An album is left behind while its owner does not hold `delete` on it. It then shows what
+//! An album is left behind while its owner does not hold `delete` on it, unless they are a
+//! guest of the household now: that owner is still there. It then shows what
 //! it showed when they left, and of that only the photos in their home: who let them pass on
 //! another one cannot be told any more, and that person must be able to take it back.
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock};
 
-use stube_sdk::authz::{Authz, ObjectRef};
+use stube_sdk::authz::{Authz, ObjectRef, SubjectRef};
 use stube_sdk::changes::ChangeKind;
 use stube_sdk::db::sqlx;
 use stube_sdk::events::{DeliveryTx, EventEnvelope, EventHandler, EventSubscriber};
@@ -44,7 +45,7 @@ pub(crate) async fn settle(
     let account = AccountId::from_uuid(owner).map_err(|error| Problem::internal(&error))?;
     let object = [ObjectRef::new("photos/album", album)];
     let holds = authz.check_batch_as(tx, account, "delete", &object).await?;
-    if holds == [true] {
+    if holds == [true] || is_guest_owner(tx, authz, account, &object[0]).await? {
         sqlx::query("DELETE FROM m_photos.left_albums WHERE album_id = $1")
             .bind(album)
             .execute(tx.conn())
@@ -72,6 +73,27 @@ pub(crate) async fn settle(
         .map_err(|error| Problem::internal(&error))?;
     }
     Ok(true)
+}
+
+/// Whether `account` is a guest now whose tuple on `album` is still there.
+async fn is_guest_owner(
+    tx: &mut HouseholdTx,
+    authz: &dyn Authz,
+    account: AccountId,
+    album: &ObjectRef,
+) -> Result<bool, Problem> {
+    let household = [ObjectRef::new("core/household", tx.household().uuid())];
+    let views = authz
+        .check_batch_as(tx, account, "view", &household)
+        .await?;
+    let edits = authz
+        .check_batch_as(tx, account, "edit", &household)
+        .await?;
+    if views != [true] || edits != [false] {
+        return Ok(false);
+    }
+    let subject = SubjectRef::new("core/account", account.uuid());
+    Ok(authz.has_subject(tx, album, &subject).await?)
 }
 
 /// What the left-behind `album` of `owner` shows: what it showed, as far as it is in their
@@ -493,6 +515,17 @@ mod tests {
             tx.commit().await.unwrap();
         }
 
+        async fn role(&self, who: &Principal, role: &'static str) {
+            let mut tx = self.db.db().instance_tx().await.unwrap();
+            sqlx::query("UPDATE core.memberships SET role = $1 WHERE account_id = $2")
+                .bind(role)
+                .bind(uuid(who))
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        }
+
         async fn remove(&self, who: &Principal) {
             self.statement(
                 "DELETE FROM core.memberships WHERE account_id = $1",
@@ -605,6 +638,48 @@ mod tests {
         for who in [&world.bob, &world.boss] {
             assert!(!world.can(who, "view", album_object(private)).await);
         }
+    }
+
+    #[tokio::test]
+    async fn an_owner_made_a_guest_loses_the_album_and_nobody_else_does() {
+        let world = World::new().await;
+        world.home_is_known().await;
+        let mine = world.own_photo().await;
+        let theirs = world.photo(&world.carol, Uuid::now_v7()).await;
+        world.check().await;
+        let album = || album_object(world.album);
+
+        world.role(&world.alice, "guest").await;
+        world
+            .deliver("dev.stube.core.membership.updated", &world.alice)
+            .await;
+        world.check().await;
+
+        for permission in ["view", "edit", "delete", "share"] {
+            assert!(
+                !world.can(&world.alice, permission, album()).await,
+                "{permission}"
+            );
+        }
+        assert!(world.can(&world.bob, "view", album()).await);
+        assert_eq!(world.bob_sees([mine, theirs]).await, [true, true]);
+        // Still a member of the household, so the album is not left behind.
+        let marked = world
+            .count("SELECT count(*) FROM m_photos.left_albums")
+            .await;
+        assert_eq!(marked, 0);
+
+        world.role(&world.alice, "member").await;
+        world
+            .deliver("dev.stube.core.membership.updated", &world.alice)
+            .await;
+        for permission in ["view", "edit", "delete", "share"] {
+            assert!(
+                world.can(&world.alice, permission, album()).await,
+                "{permission}"
+            );
+        }
+        assert_eq!(world.bob_sees([mine, theirs]).await, [true, true]);
     }
 
     #[tokio::test]

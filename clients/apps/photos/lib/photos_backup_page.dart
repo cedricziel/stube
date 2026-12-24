@@ -253,12 +253,16 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     final old = _release();
     PhotosBackupStatusController? controller;
     if (found is BackupEnrolled) {
-      _ledger = found.ledger;
-      _deviceId = found.deviceId;
+      final ledger = _ledger = found.ledger;
+      final deviceId = _deviceId = found.deviceId;
+      final backup = widget.backup;
       controller = _controller = PhotosBackupStatusController(
-        ledger: found.ledger,
-        deviceId: found.deviceId,
+        ledger: ledger,
+        deviceId: deviceId,
         now: widget.now,
+        sentConfirming: backup == null
+            ? null
+            : () => backup.sentConfirming(ledger, deviceId),
       );
       widget.backup?.attach(controller.runObserver);
       _settings = widget.backup?.settings(found.ledger, found.deviceId);

@@ -45,6 +45,11 @@ The owner of an album SHALL share it with accounts of household members or with 
 - **WHEN** the owner repeats the share with the same `Idempotency-Key`
 - **THEN** the response replays and one share exists
 
+#### Scenario: The owner is made a guest
+
+- **WHEN** owner A is made a guest of the household
+- **THEN** A can neither read, list, change, delete nor share the album, nor list or remove its shares, the people it was shared with keep seeing it, it is not listed as left behind, and making A a member again restores all of it
+
 ### Requirement: A viewer looks and does not change
 
 A viewer SHALL read the album, list its photos and read their thumbnails, previews, motion and originals, over REST and, for the album reads, MCP with the same results. A viewer SHALL NOT change the album, its photos or their state, SHALL NOT receive file names or paths, a download's headers included, and SHALL be able to leave a share that names their account. A shared photo SHALL NOT appear in the viewer's timeline, search or lookup through the album.
@@ -82,6 +87,11 @@ A viewer SHALL read the album, list its photos and read their thumbnails, previe
 ### Requirement: Only what the owner may pass on is shown
 
 The album SHALL show others a photo only while its owner holds `edit` on the photo's file. A right to share that comes from managing the household SHALL NOT count, and a photo the owner has hidden SHALL NOT be shown. The owner SHALL keep seeing every photo of the album, and the share screen SHALL say how many of them others do not see. When the owner loses or gains that right, what others see SHALL follow.
+
+#### Scenario: Shared photos are there at once
+
+- **WHEN** the owner shares an album that holds photos, or adds a photo to a shared one
+- **THEN** the people it is shared with see the photos within a few seconds, also while a check after file changes is waiting
 
 #### Scenario: A view-only photo is not passed on
 

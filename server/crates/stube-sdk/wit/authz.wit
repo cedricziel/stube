@@ -1,7 +1,7 @@
 // Authorization host interface (authorization design D1, D2). The principal and the
 // household transaction are implicit in the host call context, so a WASM module cannot
 // check or write on behalf of anyone else.
-package stube:core@1.13.0;
+package stube:core@1.14.0;
 
 interface authz-types {
   // `<module>/<type>` and the object's UUID.
@@ -39,6 +39,10 @@ interface authz-types {
     permissions: list<permission-def>,
     visibility: string,
     share-roles: list<share-role>,
+    // Relations that grant guests nothing through their account: a `core/account` tuple
+    // on one is ignored while the account is a guest of the household. They accept
+    // neither `core/household#view` nor a group, which guests can be part of.
+    members-only-relations: list<string>,
   }
 }
 
