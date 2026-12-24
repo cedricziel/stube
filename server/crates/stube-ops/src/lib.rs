@@ -1,6 +1,7 @@
 //! Offline Compose operations. No HTTP or MCP surface.
 mod pg;
 mod snapshot;
+mod verify;
 
 use std::ffi::OsString;
 use std::fs::{self, File};
@@ -41,6 +42,8 @@ pub async fn run(args: &[OsString]) -> ExitCode {
         .map(|a| a.to_str().unwrap_or_default())
         .collect();
     let result = match args.as_slice() {
+        ["backup", "verify", set] => verify::verify(set, false).await,
+        ["backup", "verify", set, "--deep"] => verify::verify(set, true).await,
         ["backup", "create", "--with-blobs"] => snapshot::create("manual").await,
         _ => Err(Error::Config),
     };
@@ -61,7 +64,10 @@ pub async fn run(args: &[OsString]) -> ExitCode {
                     "database operation failed; check PostgreSQL tools and credentials".to_owned(),
                 ),
                 Error::Storage(e) => (1, format!("storage unavailable: {e}")),
-                Error::Integrity => (3, "missing or corrupt backup data".to_owned()),
+                Error::Integrity => (
+                    3,
+                    "missing data, checksum mismatch or inconsistent restore".to_owned(),
+                ),
             };
             let _ = writeln!(io::stderr(), "stube: {message}");
             ExitCode::from(code)
@@ -139,10 +145,7 @@ impl Object {
 
     fn check(&self, path: &Path) -> Result<()> {
         let mut hash = blake3::Hasher::new();
-        let size = io::copy(
-            &mut File::open(path).map_err(|_| Error::Integrity)?,
-            &mut hash,
-        )?;
+        let size = io::copy(&mut regular(path)?, &mut hash)?;
         if size != self.size || hash.finalize().to_hex().as_str() != self.hash {
             return Err(Error::Integrity);
         }

@@ -69,6 +69,38 @@ async fn execute(mut cmd: Command) -> Result<()> {
     }
 }
 
+pub(super) async fn list(path: &std::path::Path) -> Result<()> {
+    let mut cmd = Command::new("pg_restore");
+    cmd.env_clear()
+        .arg("--list")
+        .arg("--")
+        .arg(path)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    for key in ["PATH", "LD_LIBRARY_PATH"] {
+        if let Some(value) = std::env::var_os(key) {
+            cmd.env(key, value);
+        }
+    }
+    execute(cmd).await.map_err(|_| Error::Integrity)
+}
+
+pub(super) async fn restore(url: &Url, path: &std::path::Path) -> Result<()> {
+    let (mut cmd, _file) = client("pg_restore", url)?;
+    cmd.args([
+        "--no-owner",
+        "--no-privileges",
+        "--exit-on-error",
+        "--single-transaction",
+        "--dbname",
+        url.path().trim_start_matches('/'),
+        "--",
+    ])
+    .arg(path);
+    execute(cmd).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

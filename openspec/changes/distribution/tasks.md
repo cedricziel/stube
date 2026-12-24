@@ -166,3 +166,7 @@ Requires: api-gateway group 13 ("OpenAPI document (scope `server`)"); api-gatewa
 ## 26. Portable Compose snapshot (D7, first slice of group 4)
 
 - [x] 26.1 Exercise `deploy/tests/recovery.sh` against local PostgreSQL. Reject the application URL, capture all household rows and original bytes, reject a missing object, keep the key separate and publish only complete sets. Exercise child credential isolation with `pg::tests::passfile_is_private_and_ephemeral`.
+
+## 27. Verify portable recovery sets (group 5)
+
+- [x] 27.1 Extend `deploy/tests/recovery.sh` to catch a changed dump and a missing object offline and to verify forced RLS, row counts and scratch cleanup on success and mismatch.

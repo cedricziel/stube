@@ -13,6 +13,7 @@ trap cleanup EXIT
 port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
 export PGHOST=127.0.0.1 PGPORT=$(port) PGUSER=stube_admin PGDATABASE=stube
 export STUBE_OPS__DB_HOST=$PGHOST STUBE_OPS__ADMIN_USER=$PGUSER
+export STUBE_OPS__DB_PORT=$PGPORT
 export STUBE_OPS__ADMIN_PASSWORD_FILE="$work/password"
 export STUBE_OPS__SECRETS_DIR="$work/reader/db" STUBE_BACKUP__DIR="$work/offsite"
 export STUBE_SERVER__DATA_DIR="$work/data"
@@ -36,7 +37,7 @@ cd "$work"
 addr=127.0.0.1:$(port)
 start() {
     env -u STUBE_OPS__SECRETS_DIR -u STUBE_BACKUP__DIR -u STUBE_OPS__ADMIN_PASSWORD_FILE \
-        -u STUBE_OPS__ADMIN_USER -u STUBE_OPS__DB_HOST -u PGPASSWORD -u STUBE_CONFIG \
+        -u STUBE_OPS__ADMIN_USER -u STUBE_OPS__DB_PORT -u STUBE_OPS__DB_HOST -u PGPASSWORD -u STUBE_CONFIG \
         STUBE_SERVER__LISTEN="$addr" STUBE_SERVER__PUBLIC_URL="http://$addr" \
         STUBE_SERVER__MASTER_KEY_FILE="$work/keys/master.key" STUBE_DATABASE__URL_FILE="$url" \
         STUBE_OBSERVABILITY__ADMIN_ENABLED=false "$bin" >server.log 2>&1 &
@@ -76,3 +77,31 @@ status=0
 test "$status" = 3
 if grep -R -F -q -f "$work/reader/db/backup.url" offsite; then exit 1; fi
 mv -f readme data/blobs/v1/README.txt
+reject() {
+    local expected=$1 status=0
+    shift
+    "$@" || status=$?
+    test "$status" = "$expected"
+}
+"$bin" backup verify "$set_path"
+mv "$set_path/blobs" saved
+reject 3 "$bin" backup verify "$set_path"
+mv saved "$set_path/blobs"
+cp "$set_path/database.dump" good.dump
+printf X >>"$set_path/database.dump"
+reject 3 "$bin" backup verify "$set_path"
+mv good.dump "$set_path/database.dump"
+export STUBE_OPS__SECRETS_DIR="$work/keys/db"
+"$bin" backup verify "$set_path" --deep
+cp "$set_path/manifest.json" good.json
+python3 - "$set_path/manifest.json" <<'PY'
+import json, sys
+path = sys.argv[1]
+manifest = json.load(open(path))
+manifest['rows']['core.blobs'] += 1
+with open(path, 'w') as f:
+    json.dump(manifest, f)
+PY
+reject 3 "$bin" backup verify "$set_path" --deep
+test "$(psql -Atc "SELECT count(*) FROM pg_database WHERE datname LIKE 'stube_drill_%'")" = 0
+mv good.json "$set_path/manifest.json"

@@ -169,7 +169,7 @@ The `backups` directory, every set directory and every file in a set SHALL be cr
 
 ### Requirement: Restore rebuilds the database and blobs and verifies them
 
-After its preconditions pass, `stube restore` SHALL provision, restore the dump with `pg_restore --role=stube --no-owner --exit-on-error --single-transaction` as the administrator, copy `blobs/` back unless `--no-blobs`, run the startup invariant check and verify every `present` blob row has an object of the recorded size. It SHALL exit 0 only when every step passed, and 3 when blob verification found gaps.
+After its preconditions pass, `stube restore` SHALL provision, restore the dump with `pg_restore --no-owner --exit-on-error --single-transaction` as the provisioned application role, copy `blobs/` back unless `--no-blobs`, run the startup invariant check and verify every `present` blob row has an object of the recorded size. It SHALL exit 0 only when every step passed, and 3 when blob verification found gaps.
 
 #### Scenario: Restore into a new instance
 

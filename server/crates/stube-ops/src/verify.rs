@@ -1,0 +1,206 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde::Deserialize;
+use sqlx::{AssertSqlSafe, Connection, Executor, PgConnection};
+use stube_db::{Db, DbSettings, invariants};
+use url::Url;
+use uuid::Uuid;
+
+use super::{Error, Object, Result, checksum, pg, setting};
+
+#[derive(Deserialize)]
+pub(super) struct Manifest {
+    format: u32,
+    status: String,
+    database: Dump,
+    pub blobs: Blobs,
+    rows: BTreeMap<String, i64>,
+    pub key: Keys,
+}
+
+#[derive(Deserialize)]
+struct Dump {
+    file: String,
+    bytes: u64,
+    sha256: String,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Blobs {
+    mode: String,
+    count: usize,
+    bytes: u64,
+    pub objects: Vec<Object>,
+    pub metadata: BTreeMap<PathBuf, String>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Keys {
+    pub versions: Vec<Version>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Version {
+    pub version: u32,
+    pub fingerprint: String,
+}
+
+pub(super) async fn inspect(set: &Path) -> Result<Manifest> {
+    let m: Manifest =
+        serde_json::from_slice(&fs::read(set.join("manifest.json")).map_err(|_| Error::Integrity)?)
+            .map_err(|_| Error::Integrity)?;
+    let dump = set.join("database.dump");
+    if m.format != 1
+        || m.status != "complete"
+        || m.database.file != "database.dump"
+        || m.database.bytes != dump.metadata().map_err(|_| Error::Integrity)?.len()
+        || checksum(&dump)? != m.database.sha256
+        || m.blobs.mode != "included"
+        || m.blobs.count != m.blobs.objects.len()
+        || m.key.versions.is_empty()
+        || m.key
+            .versions
+            .iter()
+            .any(|k| k.version == 0 || k.fingerprint.is_empty())
+        || m.rows.is_empty()
+    {
+        return Err(Error::Integrity);
+    }
+    pg::list(&dump).await?;
+    if !m.blobs.metadata.contains_key(Path::new("v1/README.txt")) {
+        return Err(Error::Integrity);
+    }
+    for (path, expected) in &m.blobs.metadata {
+        let valid = match path
+            .to_str()
+            .unwrap_or_default()
+            .split('/')
+            .collect::<Vec<_>>()
+            .as_slice()
+        {
+            ["v1", "README.txt"] => true,
+            ["v1", home, "manifest.jsonl" | "household.json"] => Uuid::parse_str(home).is_ok(),
+            _ => false,
+        };
+        if !valid || checksum(&set.join("blobs").join(path))? != *expected {
+            return Err(Error::Integrity);
+        }
+    }
+    let mut total = 0u64;
+    for object in &m.blobs.objects {
+        object.check(&set.join("blobs").join(object.path()?))?;
+        total = total.checked_add(object.size).ok_or(Error::Integrity)?;
+    }
+    if total != m.blobs.bytes {
+        return Err(Error::Integrity);
+    }
+    Ok(m)
+}
+
+pub(super) async fn counts(conn: &mut PgConnection) -> Result<BTreeMap<String, i64>> {
+    let tables: Vec<String> = sqlx::query_scalar(
+        "SELECT format('%I.%I',schemaname,tablename) FROM pg_tables
+         WHERE schemaname='core' OR starts_with(schemaname,'m_') ORDER BY 1",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut rows = BTreeMap::new();
+    for table in tables {
+        // Both identifiers are quoted by PostgreSQL's format(%I).
+        let n = sqlx::query_scalar(AssertSqlSafe(format!("SELECT count(*) FROM {table}")))
+            .fetch_one(&mut *conn)
+            .await?;
+        rows.insert(table, n);
+    }
+    Ok(rows)
+}
+
+pub(super) fn credentials() -> Result<(Url, Url)> {
+    let path = setting("STUBE_OPS__SECRETS_DIR", "/keys/db").join("app.url");
+    let app = Url::parse(fs::read_to_string(path)?.trim()).map_err(|_| Error::Config)?;
+    if app.username() != "stube" || app.query().is_some() {
+        return Err(Error::Config);
+    }
+    if app.host_str() != std::env::var("STUBE_OPS__DB_HOST").ok().as_deref()
+        || app.port().unwrap_or(5432)
+            != std::env::var("STUBE_OPS__DB_PORT")
+                .unwrap_or_else(|_| "5432".into())
+                .parse::<u16>()
+                .map_err(|_| Error::Config)?
+        || app.path() != "/stube"
+    {
+        return Err(Error::Config);
+    }
+    let mut admin = app.clone();
+    admin
+        .set_username(&std::env::var("STUBE_OPS__ADMIN_USER").map_err(|_| Error::Config)?)
+        .map_err(|()| Error::Config)?;
+    let password = fs::read_to_string(
+        std::env::var_os("STUBE_OPS__ADMIN_PASSWORD_FILE").ok_or(Error::Config)?,
+    )?;
+    admin
+        .set_password(Some(password.trim()))
+        .map_err(|()| Error::Config)?;
+    Ok((app, admin))
+}
+
+pub(super) async fn load(
+    set: &Path,
+    manifest: &Manifest,
+    app: &Url,
+    admin: &mut PgConnection,
+) -> Result<()> {
+    let db = Db::connect_lazy(&DbSettings {
+        url: app.to_string(),
+        max_connections: 1,
+        acquire_timeout: Duration::from_secs(10),
+    })
+    .map_err(|_| Error::Config)?;
+    invariants::check_role(&db)
+        .await
+        .map_err(|_| Error::Config)?;
+    // Schema-filtered dumps omit the extension supplying the UUID GIN operator class.
+    admin
+        .execute("CREATE EXTENSION IF NOT EXISTS btree_gin WITH SCHEMA public")
+        .await?;
+    pg::restore(app, &set.join("database.dump")).await?;
+    invariants::check_schema(&db)
+        .await
+        .map_err(|_| Error::Integrity)?;
+    db.pool().close().await;
+    if counts(admin).await? != manifest.rows {
+        return Err(Error::Integrity);
+    }
+    Ok(())
+}
+
+async fn scratch(set: &Path, m: &Manifest, app: &Url, admin: &Url) -> Result<()> {
+    let mut conn = PgConnection::connect(admin.as_str()).await?;
+    conn.execute("CREATE EXTENSION vector").await?;
+    load(set, m, app, &mut conn).await
+}
+
+pub(super) async fn verify(path: &str, deep: bool) -> Result<PathBuf> {
+    let set = Path::new(path);
+    let m = inspect(set).await?;
+    if deep {
+        let (mut app, mut admin) = credentials()?;
+        let mut conn = PgConnection::connect(admin.as_str()).await?;
+        let db = format!("stube_drill_{}", Uuid::now_v7().simple());
+        app.set_path(&db);
+        admin.set_path(&db);
+        conn.execute(AssertSqlSafe(format!("CREATE DATABASE {db}")))
+            .await?;
+        let result = async {
+            conn.execute(AssertSqlSafe(format!("REVOKE TEMP ON DATABASE {db} FROM PUBLIC; GRANT CONNECT, CREATE ON DATABASE {db} TO stube"))).await?;
+            scratch(set, &m, &app, &admin).await
+        }.await;
+        conn.execute(AssertSqlSafe(format!("DROP DATABASE {db} WITH (FORCE)")))
+            .await?;
+        result?;
+    }
+    Ok(set.to_owned())
+}
