@@ -460,6 +460,20 @@ impl Expansion<'_> {
         true
     }
 
+    /// The household's accounts with `role` now.
+    async fn members_with_role(
+        &self,
+        conn: &mut PgConnection,
+        role: &str,
+    ) -> Result<Vec<Uuid>, AuthzError> {
+        sqlx::query_scalar(MEMBERS_WITH_ROLE)
+            .bind(self.household)
+            .bind(role)
+            .fetch_all(conn)
+            .await
+            .map_err(internal)
+    }
+
     fn expand<'a>(
         &'a mut self,
         conn: &'a mut PgConnection,
@@ -482,12 +496,7 @@ impl Expansion<'_> {
             };
             if ty.is_virtual(&name) {
                 if object.type_name == HOUSEHOLD && object.id == self.household.uuid() {
-                    let accounts: Vec<Uuid> = sqlx::query_scalar(MEMBERS_WITH_ROLE)
-                        .bind(self.household)
-                        .bind(&name)
-                        .fetch_all(&mut *conn)
-                        .await
-                        .map_err(internal)?;
+                    let accounts = self.members_with_role(conn, &name).await?;
                     self.found.extend(
                         accounts
                             .into_iter()
@@ -506,13 +515,8 @@ impl Expansion<'_> {
                     .await
                     .map_err(internal)?;
                 // A members-only relation counts no account that is a guest now.
-                let guests: Vec<Uuid> = if ty.def().members_only_relations.contains(&name) {
-                    sqlx::query_scalar(MEMBERS_WITH_ROLE)
-                        .bind(self.household)
-                        .bind("guest")
-                        .fetch_all(&mut *conn)
-                        .await
-                        .map_err(internal)?
+                let guests = if ty.def().members_only_relations.contains(&name) {
+                    self.members_with_role(conn, "guest").await?
                 } else {
                     Vec::new()
                 };
