@@ -300,8 +300,19 @@ class CoreApi {
   );
 
   /// listHouseholdMembers
-  Future<void> listHouseholdMembers() =>
-      _client.get<void>('/api/v1/household/members');
+  Future<HouseholdMembers> listHouseholdMembers() =>
+      _client.get<HouseholdMembers>(
+        '/api/v1/household/members',
+        decode: (json) =>
+            HouseholdMembers.fromJson(json as Map<String, dynamic>),
+      );
+
+  /// listHouseholdMembers, all pages.
+  Stream<HouseholdMember> listHouseholdMembersAll() => _client.pages(
+    '/api/v1/household/members',
+
+    item: (json) => HouseholdMember.fromJson(json as Map<String, dynamic>),
+  );
 
   /// listHouseholdModules
   Future<ModulesPage> listHouseholdModules() => _client.get<ModulesPage>(
