@@ -22,6 +22,7 @@ class SharedAlbumLeave extends StatefulWidget {
     required this.onCancel,
     required this.onLeaving,
     this.enabled = true,
+    this.ownPhotos,
     super.key,
   });
 
@@ -54,6 +55,10 @@ class SharedAlbumLeave extends StatefulWidget {
 
   /// Whether requests may be sent now.
   final bool enabled;
+
+  /// How many of the loaded photos this account added, and whether all are loaded. Null where the
+  /// server does not say who added what.
+  final ({int count, bool complete})? ownPhotos;
 
   @override
   State<SharedAlbumLeave> createState() => _SharedAlbumLeaveState();
@@ -129,6 +134,22 @@ class _SharedAlbumLeaveState extends State<SharedAlbumLeave> {
     if (_current) widget.onLeft();
   });
 
+  /// What others stop seeing when this account no longer sees the album.
+  String get _lost {
+    final photos = switch (widget.ownPhotos) {
+      null || (count: 0, complete: true) => null,
+      (count: 0, complete: false) => 'any photos',
+      (count: 1, complete: false) => 'at least 1 photo',
+      (:final count, complete: false) => 'at least $count photos',
+      (count: 1, complete: true) => 'the photo',
+      (:final count, complete: true) => 'the $count photos',
+    };
+    return photos == null
+        ? ''
+        : ' Others will no longer see $photos you added, until the album is '
+              'shared with you again.';
+  }
+
   @override
   Widget build(BuildContext context) {
     final asked = _asked;
@@ -139,7 +160,7 @@ class _SharedAlbumLeaveState extends State<SharedAlbumLeave> {
         if (asked != null)
           Text(
             'Leave “${widget.album.title}”? '
-            '${asked.others ? 'It is also shared with everyone in the household, so you will still see it.' : 'You will no longer see it.'}',
+            '${asked.others ? 'It is also shared with everyone in the household, so you will still see it.' : 'You will no longer see it.$_lost'}',
           ),
         if (_notice case final notice?)
           Semantics(liveRegion: true, child: Text(notice)),
