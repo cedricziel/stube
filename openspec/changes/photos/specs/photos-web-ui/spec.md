@@ -545,7 +545,12 @@ The viewer SHALL show the preview first and the original when zoomed to actual s
 #### Scenario: Download original
 
 - **WHEN** a member session views an asset, photo, video or Live Photo
-- **THEN** a "Download original" button is offered; nothing is requested until it is pressed, then the original is fetched through the session's transport from that asset's `/original?v=<thumb_v>` (never the motion clip), held in memory, and saved under the server's `Content-Disposition` filename (the asset id when there is none) while the button shows a busy state and ignores repeat presses; it follows navigation, a download keeps running when the member navigates, while closing the viewer (`Esc`, the Close button or any other way) cancels it, so it saves nothing and leaves no error or busy state for the next open, and a failure shows the status "The original couldn't be downloaded", keeps focus on the button and leaves the dialog open; a link session gets no such button
+- **THEN** a "Download original" button is offered; nothing is requested until it is pressed, then the original is fetched through the session's transport from that asset's `/original?v=<thumb_v>` (for a Live Photo, see the next scenario), held in memory, and saved under the server's `Content-Disposition` filename (the asset id when there is none) while the button shows a busy state and ignores repeat presses; it follows navigation, a download keeps running when the member navigates, while closing the viewer (`Esc`, the Close button or any other way) cancels it, so it saves nothing and leaves no error or busy state for the next open, and a failure shows the status "The original couldn't be downloaded", keeps focus on the button and leaves the dialog open; a link session gets no such button
+
+#### Scenario: Download a Live Photo with its motion
+
+- **WHEN** a member session views a photo with a motion clip and presses its download button, named "Download original and motion"
+- **THEN** the original and then the clip (`/motion`) are fetched through the session's transport and held in memory before anything is saved, then saved as two files, the still under the server's filename and the clip under the same name with the extension its media type says (`.mov` or `.mp4`); a clip the server does not hand out (`404` or `403`) never keeps the still from being saved: only the still is saved and the status "Downloaded without the motion clip, which isn't available" is shown; any other failure of the clip (network, server error, cancel) saves nothing and shows "The original couldn't be downloaded"; a browser may ask once to allow several downloads
 
 #### Scenario: Favourite in the viewer
 

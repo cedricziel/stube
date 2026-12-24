@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { filenameFrom } from "../src/save.ts";
+import { clipName, filenameFrom } from "../src/save.ts";
 
 describe("filenameFrom", () => {
   const fallback = "00000000-0000-7000-8000-000000000001";
@@ -32,5 +32,16 @@ describe("filenameFrom", () => {
     expect(filenameFrom(`attachment; filename*=ISO-8859-1''x.jpg; filename="y.jpg"`, fallback)).toBe(
       "y.jpg",
     );
+  });
+});
+
+describe("clipName", () => {
+  it("names_the_clip_after_its_still_with_the_extension_of_its_type", () => {
+    expect(clipName("IMG_0100.heic", "video/quicktime")).toBe("IMG_0100.mov");
+    expect(clipName("IMG_0100.heic", "video/mp4; codecs=avc1")).toBe("IMG_0100.mp4");
+    expect(clipName("IMG_0100.heic", null)).toBe("IMG_0100.mov");
+    expect(clipName("a.b.jpg", "video/quicktime")).toBe("a.b.mov");
+    expect(clipName("noextension", "video/quicktime")).toBe("noextension.mov");
+    expect(clipName(".hidden", "video/mp4")).toBe(".hidden.mp4");
   });
 });
