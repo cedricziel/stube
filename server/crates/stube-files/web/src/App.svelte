@@ -82,6 +82,7 @@
   } from "./places.ts";
   import { type Picked, fromDrop, fromPicker } from "./picked.ts";
   import CopyLink from "./CopyLink.svelte";
+  import FolderExport from "./FolderExport.svelte";
   import Sidebar from "./Sidebar.svelte";
   import { uploads } from "./upload.ts";
   import UploadPanel from "./UploadPanel.svelte";
@@ -1000,6 +1001,13 @@
     ({ sort, descending } = nextSort({ sort, descending }, key));
   }
 
+  // A live refresh can change the selection while the copy is running.
+  let exporting = $state<{
+    folder: string;
+    label: string;
+    space: string | null;
+  } | null>(null);
+
   /** The item whose actions the phone's action sheet is for; the sheet is open while set. */
   let acting = $state<FileNode | null>(null);
   let sheetOpen = $state(false);
@@ -1351,6 +1359,16 @@
       {/snippet}
       {#snippet link(item: FileNode)}
         {#key item.id}
+          {#if item.kind === "folder" && item.available && item.origin === "managed" && !ctx.objects.save && typeof Reflect.get(window, "showDirectoryPicker") === "function"}
+            <Button
+              variant="secondary"
+              onclick={() => {
+                exporting = { folder: item.id, label: labelOf(item), space: currentSpace };
+              }}
+            >
+              Export folder…
+            </Button>
+          {/if}
           <CopyLink {ctx} node={item} label={labelOf(item)} />
         {/key}
       {/snippet}
@@ -1376,6 +1394,15 @@
     label={dropLabel}
     {formats}
     onclose={() => { requests = false; }}
+  />
+{/if}
+{#if exporting}
+  <FolderExport
+    {ctx}
+    {...exporting}
+    onclose={() => {
+      exporting = null;
+    }}
   />
 {/if}
 {#if previewing}
