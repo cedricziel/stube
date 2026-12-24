@@ -400,6 +400,11 @@ void main() {
       );
       expect(_backUpNow, findsNothing);
       expect(find.byType(AutomaticBackupSwitchTile), findsNothing);
+      // Nothing can be started, so nothing is said about what leaving does to a start.
+      expect(
+        find.byKey(const ValueKey('photos-backup-foreground-note')),
+        findsNothing,
+      );
     });
   });
 

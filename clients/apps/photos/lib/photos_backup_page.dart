@@ -780,16 +780,17 @@ class _BackupBar extends StatelessWidget {
                     automatic!,
                     SizedBox(height: tokens.space3),
                   ],
-                  Text(
-                    _leavingNote(
-                      defaultTargetPlatform,
-                      endsWhenLeft: endsWhenLeft,
-                      automaticOn: automaticOn,
+                  if (!off)
+                    Text(
+                      _leavingNote(
+                        defaultTargetPlatform,
+                        endsWhenLeft: endsWhenLeft,
+                        automaticOn: automaticOn,
+                      ),
+                      key: const ValueKey('photos-backup-foreground-note'),
+                      style: Theme.of(context).textTheme.bodyMedium
+                          ?.copyWith(color: scheme.onSurfaceVariant),
                     ),
-                    key: const ValueKey('photos-backup-foreground-note'),
-                    style: Theme.of(context).textTheme.bodyMedium
-                        ?.copyWith(color: scheme.onSurfaceVariant),
-                  ),
                   if (screenStaysOn) ...<Widget>[
                     SizedBox(height: tokens.space2),
                     Text(

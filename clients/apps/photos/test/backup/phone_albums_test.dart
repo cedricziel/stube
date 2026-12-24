@@ -196,6 +196,17 @@ void main() {
     expect(stube.created, ['Holiday (2)', 'Holiday']);
   });
 
+  test('a name too long for Stube is cut, the device kept', () async {
+    final long = 'x' * 300;
+    stube.albums['theirs'] = (title: 'x' * 200, assets: <String>{});
+
+    await sync([
+      _camera({'l1'}, name: long),
+    ]);
+
+    expect(stube.created.single, '${'x' * 187} (Test phone)');
+  });
+
   test('a copy of a removed photo does not bring it back', () async {
     await sync([
       _camera({'l1'}),

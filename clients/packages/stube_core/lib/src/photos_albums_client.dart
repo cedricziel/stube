@@ -151,7 +151,7 @@ final class AlbumAssetsAdded {
 }
 
 /// The album routes of one signed-in account session: the caller's own albums, page by page,
-/// and the add of photos under a key the caller chose, so a replay after a lost answer is the
+/// the creation of one and the add of photos, both under a key the caller chose, so a replay after a lost answer is the
 /// same request to the server.
 ///
 /// Every call sends one request, with these exceptions that `StubeClient` makes on a `401`
@@ -219,6 +219,35 @@ final class PhotosAlbumsClient {
     ).toString();
     final response = await _client.send('GET', path);
     return _page(_ok(response));
+  }
+
+  /// `POST /api/photos/v1/albums` under [idempotencyKey], sent once, and the new album's global
+  /// id. The same title and key name the same album, so a lost answer makes no second one.
+  Future<String> createAlbum(
+    String title, {
+    required String idempotencyKey,
+  }) async {
+    if (!_keyShape.hasMatch(idempotencyKey)) {
+      throw ArgumentError.value('shape', 'idempotencyKey', 'not a usable key');
+    }
+    _ready();
+    final bytes = utf8.encode(jsonEncode({'title': title}));
+    final response = await _client.send(
+      'POST',
+      _albumsPath,
+      headers: {
+        'content-type': 'application/json',
+        'idempotency-key': '"$idempotencyKey"',
+      },
+      body: Stream.value(bytes),
+      contentLength: bytes.length,
+    );
+    final body = _ok(response);
+    final id = body is Map ? body['id'] : null;
+    if (id is! String || !_albumId.hasMatch(id)) {
+      throw const PhotosAlbumsMalformed();
+    }
+    return id;
   }
 
   /// `POST /api/photos/v1/albums/{id}/assets` with the global [assetIds] (1 to 500, no

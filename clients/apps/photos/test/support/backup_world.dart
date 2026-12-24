@@ -209,6 +209,9 @@ final class BackupWorld {
           headers: {'content-type': 'application/json'},
         );
       }
+      if (path.startsWith('/api/photos/v1/')) {
+        return _photos(request, await body.toBytes());
+      }
       final target =
           path.startsWith('/api/files/') ||
               path == '/api/v1/shares' ||
@@ -242,6 +245,53 @@ final class BackupWorld {
         }
       };
     }
+  }
+
+  /// The albums the person has in Stube: title → the asset ids in it.
+  final albums = <String, Set<String>>{};
+
+  /// Every Photos request answers 500.
+  var albumsFail = false;
+
+  /// The id the library gives the content [blake3].
+  static String assetOf(String blake3) =>
+      'stube:photos:asset:01a26f42-61de-7532-a567-${blake3.substring(0, 12)}';
+
+  static String _albumId(int n) =>
+      'stube:photos:album:01a26f42-61de-7532-a567-${'$n'.padLeft(12, '0')}';
+
+  http.StreamedResponse _photos(http.BaseRequest request, List<int> body) {
+    final path = request.url.path;
+    final sent = body.isEmpty
+        ? const <String, Object?>{}
+        : jsonDecode(utf8.decode(body)) as Map<String, Object?>;
+    if (albumsFail) {
+      return http.StreamedResponse(Stream.value(const []), 500);
+    }
+    final Object answer;
+    if (path == '/api/photos/v1/assets/lookup') {
+      answer = {
+        'found': {
+          for (final hash in sent['blake3']! as List<Object?>)
+            hash! as String: assetOf(hash as String),
+        },
+      };
+    } else if (path == '/api/photos/v1/albums' && request.method == 'GET') {
+      answer = {'items': <Object?>[], 'next_cursor': null};
+    } else if (path == '/api/photos/v1/albums') {
+      albums[sent['title']! as String] = {};
+      answer = {'id': _albumId(albums.length)};
+    } else {
+      final n = int.parse(path.split('/')[5].split('-').last);
+      final assets = [for (final a in sent['assets']! as List<Object?>) '$a'];
+      albums.values.elementAt(n - 1).addAll(assets);
+      answer = {'added': assets, 'skipped': <Object?>[]};
+    }
+    return http.StreamedResponse(
+      Stream.value(utf8.encode(jsonEncode(answer))),
+      200,
+      headers: {'content-type': 'application/json'},
+    );
   }
 
   /// A world that is ready to use.

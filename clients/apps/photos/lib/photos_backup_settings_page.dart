@@ -17,6 +17,7 @@ final class PhotosBackupChoices {
     this.cellular = CellularUse.never,
     this.onlyWhileCharging = false,
     this.off = false,
+    this.phoneAlbums,
   });
 
   /// The picked albums' ids, or null for all photos.
@@ -31,17 +32,26 @@ final class PhotosBackupChoices {
   /// Whether backup is turned off.
   final bool off;
 
+  /// What the person chose about phone albums in Stube, or null while they have not.
+  final bool? phoneAlbums;
+
+  /// Whether phone albums are to appear in Stube: without a choice of the person, they do with
+  /// picked albums and do not with all photos.
+  bool get phoneAlbumsOn => phoneAlbums ?? albums != null;
+
   /// These choices with what is given changed; [albums] is a function so that null can be said.
   PhotosBackupChoices copyWith({
     Set<String>? Function()? albums,
     CellularUse? cellular,
     bool? onlyWhileCharging,
     bool? off,
+    bool? phoneAlbums,
   }) => PhotosBackupChoices(
     albums: albums == null ? this.albums : albums(),
     cellular: cellular ?? this.cellular,
     onlyWhileCharging: onlyWhileCharging ?? this.onlyWhileCharging,
     off: off ?? this.off,
+    phoneAlbums: phoneAlbums ?? this.phoneAlbums,
   );
 
   @override
@@ -51,11 +61,17 @@ final class PhotosBackupChoices {
       setEquals(albums, other.albums) &&
       cellular == other.cellular &&
       onlyWhileCharging == other.onlyWhileCharging &&
-      off == other.off;
+      off == other.off &&
+      phoneAlbumsOn == other.phoneAlbumsOn;
 
   @override
-  int get hashCode =>
-      Object.hash(albums?.length, cellular, onlyWhileCharging, off);
+  int get hashCode => Object.hash(
+    albums?.length,
+    cellular,
+    onlyWhileCharging,
+    off,
+    phoneAlbumsOn,
+  );
 }
 
 /// What the settings of a set-up backup read and change.
@@ -210,12 +226,16 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
         body: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            const StubeMessageBlock.info(
-              message:
-                  'Backup is off. What is on your server and on this phone '
-                  'stays.',
+            Semantics(
+              liveRegion: true,
+              child: const StubeMessageBlock.info(
+                message:
+                    'Backup is off. What is on your server and on this phone '
+                    'stays.',
+              ),
             ),
-            said,
+            // That it was saved and nothing deleted is what the sentence above says.
+            if (_outcome != _Outcome.saved) said,
           ],
         ),
         actions: <Widget>[
@@ -242,6 +262,19 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
             onChanged: busy
                 ? null
                 : (picked) => _change(_choices.copyWith(albums: () => picked)),
+          ),
+          StubeSettingsGroup(
+            title: 'Albums in Stube',
+            children: <Widget>[
+              StubeSwitchTile(
+                title: 'Create my phone albums in Stube',
+                subtitle: 'Photos are only added. Nothing in Stube is deleted.',
+                value: _choices.phoneAlbumsOn,
+                onChanged: busy
+                    ? null
+                    : (on) => _change(_choices.copyWith(phoneAlbums: on)),
+              ),
+            ],
           ),
           PhotosBackupNetworkChoice(
             value: _choices.cellular,

@@ -164,6 +164,19 @@ void main() {
     return null;
   }
 
+  test('an album is created by one POST under the key given', () async {
+    answer = (_) => _json(_album(_albumId));
+
+    final id = await client().createAlbum('Holiday', idempotencyKey: _key);
+
+    expect(id, _albumId);
+    final request = seen.single;
+    expect(request.method, 'POST');
+    expect(request.url.path, '/api/photos/v1/albums');
+    expect(request.headers['idempotency-key'], '"$_key"');
+    expect(jsonDecode(request.body), {'title': 'Holiday'});
+  });
+
   group('the album list', () {
     test('is one GET of the owned filter with the session token', () async {
       final page = await client().listPage();
