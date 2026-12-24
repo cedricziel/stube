@@ -1,0 +1,264 @@
+import 'package:flutter/semantics.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:stube_core/stube_core.dart';
+import 'package:stube_photos/stube_photos.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+String _id(String month, int index) =>
+    'stube:photos:asset:$month-${index.toString().padLeft(4, '0')}';
+
+List<PhotosTimelineBucketItem> _items(
+  String month,
+  int count, {
+  int from = 0,
+}) => [
+  for (var i = from; i < from + count; i++)
+    PhotosTimelineBucketItem(
+      archived: false,
+      favourite: false,
+      hasMotion: false,
+      id: _id(month, i),
+      kind: 'photo',
+      takenLocal: '$month-05T12:00:00',
+      thumbV: 'v1',
+    ),
+];
+
+PhotosLibraryTimelineMonth _month(
+  String key,
+  int count, {
+  List<PhotosTimelineBucketItem>? items,
+}) => PhotosLibraryTimelineMonth(key, count: count, items: items);
+
+PhotosLibraryTimelineMonth _full(String key, int count) =>
+    _month(key, count, items: _items(key, count));
+
+Widget _app(Widget child) => MaterialApp(
+  theme: StubeTheme.light(),
+  home: Scaffold(body: child),
+);
+
+void _phone(WidgetTester tester, {double width = 390}) {
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = Size(width, 700);
+  addTearDown(tester.view.reset);
+}
+
+Finder _tile(String month, int index) =>
+    find.byKey(ValueKey('photos-library-item-${_id(month, index)}'));
+
+ScrollController _controller(WidgetTester tester) =>
+    tester.widget<CustomScrollView>(find.byType(CustomScrollView)).controller!;
+
+void main() {
+  testWidgets('scrolls_from_one_month_into_the_next', (tester) async {
+    _phone(tester);
+    await tester.pumpWidget(
+      _app(
+        PhotosLibraryTimelineGrid(
+          months: [_full('2019-07', 3), _full('2019-06', 3)],
+        ),
+      ),
+    );
+
+    expect(find.text('July 2019'), findsOneWidget);
+    expect(find.text('June 2019'), findsOneWidget);
+    expect(_tile('2019-07', 0), findsOneWidget);
+    expect(_tile('2019-06', 0), findsOneWidget);
+    expect(find.text('Newer'), findsNothing);
+    expect(find.text('Older'), findsNothing);
+  });
+
+  testWidgets('an_unloaded_month_holds_its_place', (tester) async {
+    _phone(tester);
+    await tester.pumpWidget(
+      _app(
+        PhotosLibraryTimelineGrid(
+          months: [_month('2019-07', 300), _full('2019-06', 3)],
+        ),
+      ),
+    );
+
+    expect(find.text('July 2019'), findsOneWidget);
+    expect(find.text('300 items'), findsOneWidget);
+    expect(find.byType(StubeMediaTile), findsNothing);
+    // A hundred rows of three lie between the two headings.
+    expect(find.text('June 2019'), findsNothing);
+    expect(_controller(tester).position.maxScrollExtent, greaterThan(10000));
+  });
+
+  testWidgets('a_body_arriving_above_does_not_move_the_view', (tester) async {
+    _phone(tester);
+    Widget grid(PhotosLibraryTimelineMonth july) =>
+        _app(PhotosLibraryTimelineGrid(months: [july, _full('2019-06', 60)]));
+    await tester.pumpWidget(grid(_month('2019-07', 90)));
+    final position = _controller(tester).position;
+    // Down into June, under the room July holds.
+    _controller(tester).jumpTo(position.maxScrollExtent - 800);
+    await tester.pumpAndSettle();
+    final shown = find.byType(StubeMediaTile).hitTestable();
+    final top = tester.getTopLeft(shown.first);
+    final first = tester.widget<StubeMediaTile>(shown.first).item.id;
+
+    // Two days make July a heading taller than its estimate.
+    final july = [
+      ..._items('2019-07', 45),
+      for (final item in _items('2019-07', 45, from: 45))
+        PhotosTimelineBucketItem(
+          archived: false,
+          favourite: false,
+          hasMotion: false,
+          id: item.id,
+          kind: 'photo',
+          takenLocal: '2019-07-01T12:00:00',
+          thumbV: 'v1',
+        ),
+    ];
+    await tester.pumpWidget(grid(_month('2019-07', 90, items: july)));
+    await tester.pump();
+
+    final after = find.byKey(ValueKey('photos-library-item-$first'));
+    expect(
+      tester.getTopLeft(
+        find.descendant(of: after, matching: find.byType(StubeMediaTile)),
+      ),
+      top,
+    );
+  });
+
+  testWidgets('new_photos_at_the_top_do_not_move_the_view', (tester) async {
+    _phone(tester);
+    Widget grid(int newest) => _app(
+      PhotosLibraryTimelineGrid(
+        months: [
+          if (newest > 0) _full('2019-07', newest),
+          _full('2019-06', 90),
+        ],
+      ),
+    );
+    await tester.pumpWidget(grid(0));
+    _controller(tester).jumpTo(600);
+    await tester.pumpAndSettle();
+    final photo = _tile('2019-06', 15);
+    final top = tester.getTopLeft(photo);
+
+    await tester.pumpWidget(grid(12));
+    await tester.pump();
+
+    expect(tester.getTopLeft(photo), top);
+  });
+
+  testWidgets('at_the_newest_end_new_photos_show', (tester) async {
+    _phone(tester);
+    Widget grid(int newest) => _app(
+      PhotosLibraryTimelineGrid(
+        months: [
+          if (newest > 0) _full('2019-07', newest),
+          _full('2019-06', 90),
+        ],
+      ),
+    );
+    await tester.pumpWidget(grid(0));
+    await tester.pumpWidget(grid(3));
+    await tester.pumpAndSettle();
+
+    expect(_controller(tester).offset, 0);
+    expect(find.text('July 2019'), findsOneWidget);
+  });
+
+  testWidgets('photos_per_row_keeps_the_top_photo', (tester) async {
+    _phone(tester);
+    await tester.pumpWidget(
+      _app(PhotosLibraryTimelineGrid(months: [_full('2019-06', 200)])),
+    );
+    // Rows of three are 118 high and 4 apart: row 10 starts the view.
+    _controller(tester).jumpTo(1300);
+    await tester.pumpAndSettle();
+    final shown = find.byType(StubeMediaTile).hitTestable();
+    final first = tester.widget<StubeMediaTile>(shown.first).item.id;
+
+    tester.semantics.performAction(
+      find.semantics.byLabel('Photos per row'),
+      SemanticsAction.increase,
+    );
+    await tester.pumpAndSettle();
+
+    final moved = find.byKey(ValueKey('photos-library-item-$first'));
+    expect(moved, findsOneWidget);
+    expect(tester.getRect(moved).top, lessThan(100));
+    expect(tester.getRect(moved).bottom, greaterThan(0));
+  });
+
+  testWidgets('names_the_months_in_view', (tester) async {
+    _phone(tester);
+    final seen = <(String, String)>[];
+    await tester.pumpWidget(
+      _app(
+        PhotosLibraryTimelineGrid(
+          months: [
+            _month('2019-07', 90),
+            _month('2019-06', 90),
+            _month('2019-05', 3),
+          ],
+          onMonthsInView: (newest, oldest) => seen.add((newest, oldest)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(seen, [('2019-07', '2019-07')]);
+
+    _controller(tester).jumpTo(_controller(tester).position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(seen.last, ('2019-06', '2019-05'));
+  });
+
+  testWidgets('the_bar_names_the_top_month_once_its_heading_is_gone', (
+    tester,
+  ) async {
+    _phone(tester);
+    final title = PhotosLibraryMonthName();
+    addTearDown(title.dispose);
+    await tester.pumpWidget(
+      _app(
+        PhotosLibraryMonthTitle(
+          title: title,
+          child: PhotosLibraryTimelineGrid(
+            months: [_full('2019-07', 30), _full('2019-06', 90)],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(title.value, isNull);
+
+    _controller(tester).jumpTo(600);
+    await tester.pumpAndSettle();
+    expect(title.value, 'July 2019');
+
+    _controller(tester).jumpTo(2000);
+    await tester.pumpAndSettle();
+    expect(title.value, 'June 2019');
+
+    _controller(tester).jumpTo(0);
+    await tester.pumpAndSettle();
+    expect(title.value, isNull);
+  });
+
+  testWidgets('asks_only_for_thumbnails_on_screen', (tester) async {
+    _phone(tester);
+    final asked = <String>{};
+    await tester.pumpWidget(
+      _app(
+        PhotosLibraryTimelineGrid(
+          months: [_full('2019-06', 300)],
+          onThumbnailDemand: (item) => asked.add(item.id),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(asked, contains(_id('2019-06', 0)));
+    expect(asked.length, lessThan(30));
+  });
+}
