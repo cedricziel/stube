@@ -45,7 +45,13 @@ final class SharedWithMe {
 }
 
 /// One share of an object, as its owner sees it.
-typedef ObjectShare = ({String id, String subject});
+typedef ObjectShare = ({
+  String id,
+  String subject,
+  String role,
+  String? expiresAt,
+  Audience? audience,
+});
 
 /// Reads the direct shares and public links of one object: the two questions that decide
 /// whether what is put below a folder stays private to its owner. Both calls need the `share`
@@ -132,22 +138,40 @@ final class SharingClient {
     await for (final share in CoreApi(
       _client,
     ).listSharesAll(object: object, limit: 100))
-      (id: share.id, subject: share.subject),
+      (
+        id: share.id,
+        subject: share.subject,
+        role: share.role,
+        expiresAt: share.expiresAt,
+        audience: share.audience,
+      ),
   ];
 
-  /// Lets [subject] look at [object]: the global id of an account, or of the household, which
-  /// means everyone in it except guests, whoever joins later included.
-  Future<void> shareToView(String object, {required String subject}) =>
-      CoreApi(_client).createShare(
-        body: ShareRequest(
-          object: object,
-          subject: subject,
-          role: 'viewer',
-          audience: subject.startsWith('stube:core:household:')
+  /// Shares [object] with [subject] as [role]: the global id of an account, or of the
+  /// household, which without an [audience] means everyone in it except guests, whoever joins
+  /// later included.
+  ///
+  /// The same call for a subject that has a share changes it and keeps its id, so a role change
+  /// passes that share's [expiresAt] and [audience] again.
+  Future<void> share(
+    String object, {
+    required String subject,
+    required String role,
+    String? expiresAt,
+    Audience? audience,
+  }) => CoreApi(_client).createShare(
+    body: ShareRequest(
+      object: object,
+      subject: subject,
+      role: role,
+      expiresAt: expiresAt,
+      audience:
+          audience ??
+          (subject.startsWith('stube:core:household:')
               ? Audience.members
-              : null,
-        ),
-      );
+              : null),
+    ),
+  );
 
   /// Ends the share [id]. One that is gone already counts as ended.
   Future<void> end(String id) async {

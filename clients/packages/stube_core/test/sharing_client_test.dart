@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:stube_api/stube_api.dart' show StubeClient;
+import 'package:stube_api/stube_api.dart' show Audience, StubeClient;
 import 'package:stube_core/stube_core.dart';
 import 'package:test/test.dart';
 
@@ -392,8 +392,20 @@ void main() {
     );
 
     expect(await client().shares(_folder), [
-      (id: 'share-of-stube:core:account:a', subject: 'stube:core:account:a'),
-      (id: 'share-of-stube:core:account:b', subject: 'stube:core:account:b'),
+      (
+        id: 'share-of-stube:core:account:a',
+        subject: 'stube:core:account:a',
+        role: 'viewer',
+        expiresAt: null,
+        audience: null,
+      ),
+      (
+        id: 'share-of-stube:core:account:b',
+        subject: 'stube:core:account:b',
+        role: 'viewer',
+        expiresAt: null,
+        audience: null,
+      ),
     ]);
     expect(seen.single.url.queryParameters['object'], _folder);
   });
@@ -406,7 +418,7 @@ void main() {
       seen.clear();
       answers['/api/v1/shares'] = (403, {'title': 'Forbidden', 'status': 403});
       await expectLater(
-        client().shareToView(_folder, subject: subject),
+        client().share(_folder, subject: subject, role: 'viewer'),
         throwsA(isA<Exception>()),
       );
       expect(seen.single.method, 'POST');
@@ -417,5 +429,26 @@ void main() {
         'audience': ?audience,
       });
     }
+  });
+
+  test('a_role_change_sends_the_role_with_the_expiry_and_audience', () async {
+    answers['/api/v1/shares'] = (403, {'title': 'Forbidden', 'status': 403});
+    await expectLater(
+      client().share(
+        _folder,
+        subject: 'stube:core:household:h',
+        role: 'contributor',
+        expiresAt: '2027-01-01T00:00:00Z',
+        audience: Audience.everyone,
+      ),
+      throwsA(isA<Exception>()),
+    );
+    expect(jsonDecode(seen.single.body), {
+      'object': _folder,
+      'subject': 'stube:core:household:h',
+      'role': 'contributor',
+      'expires_at': '2027-01-01T00:00:00Z',
+      'audience': 'everyone',
+    });
   });
 }

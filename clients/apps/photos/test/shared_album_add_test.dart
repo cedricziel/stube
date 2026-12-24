@@ -412,6 +412,18 @@ void main() {
     expect(home.sent('/assets'), hasLength(1));
   });
 
+  testWidgets('the_owner_is_told_who_sees_them_too', (tester) async {
+    await show(tester);
+    await tap(tester, find.text('Mine'));
+    await pick(tester);
+    expect(find.text('Alex and Cam can see this album.'), findsOneWidget);
+    expect(find.text(location), findsOneWidget);
+    expect(find.textContaining('with more people later'), findsNothing);
+    expect(home.sent('/assets'), isEmpty);
+    await tap(tester, find.text('Add 2 photos'));
+    expect(home.sent('/assets'), hasLength(1));
+  });
+
   testWidgets('a_viewer_is_offered_no_add', (tester) async {
     home.role = 'viewer';
     adding.names = null;
