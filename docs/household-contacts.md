@@ -13,7 +13,8 @@ Stube cannot distinguish a private card deliberately saved to Household.
    chooses **Contacts** only and creates a separate password for their phone.
 3. Add a CardDAV account to each phone with that member's username and app
    password. Use the server's HTTPS address for discovery or the explicit
-   path `/dav/contacts/` add the trailing slash to the URL shown in Settings. Select **Household**.
+   path `/dav/contacts/`. Add the trailing slash to the URL shown in Settings.
+   Select **Household**.
    Stop if the client asks to merge or upload all local contacts.
 
 ## Check the result
