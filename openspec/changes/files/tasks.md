@@ -272,6 +272,7 @@ Requires: api-gateway group 17 ("Client generation, stube_core switch, CI (scope
 
 ## 32. Integration and verification
 
+- [x] 32.1a Prove a private Home copy can be shared with one editor and revoked without exposing it to a third member or changing the source with `private_folder_editor_loses_access_on_revocation` (#1602)
 - [ ] 32.1 Add an end-to-end test: upload, share, link download, WebDAV read, trash, restore, export; prove with `files_end_to_end_family_flow`
 - [ ] 32.2 Run `make check` and fix every finding
 - [ ] 32.3 Run the project `verify` skill against a throwaway server with Files enabled and one external mount, and record the result in the PR
