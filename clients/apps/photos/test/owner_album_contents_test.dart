@@ -122,6 +122,21 @@ void main() {
         headers: {'content-type': 'application/json'},
       );
 
+  /// The album itself, read for its audience apart from its pages.
+  bool isAlbumRead(http.Request request) =>
+      RegExp(r'/albums/[^/]+$').hasMatch(request.url.path);
+
+  http.Response albumRead() => http.Response(
+    jsonEncode({
+      ...album('a1', 'Family'),
+      'revision': 1,
+      'sort': 'taken_desc',
+      'created_at': '2026-01-01T00:00:00Z',
+    }),
+    200,
+    headers: {'content-type': 'application/json'},
+  );
+
   Future<void> openAlbum(WidgetTester tester, String title) async {
     await settle(tester);
     await settle(tester);
@@ -569,6 +584,7 @@ void main() {
       if (request.url.path == '/api/photos/v1/albums') {
         return page([album('a1', 'Family')]);
       }
+      if (isAlbumRead(request)) return albumRead();
       if (request.url.path.endsWith('/assets')) {
         contentCalls++;
         final cursor = request.url.queryParameters['cursor'];
@@ -705,6 +721,7 @@ void main() {
       if (request.url.path == '/api/photos/v1/albums') {
         return page([album('a1', 'Family')]);
       }
+      if (isAlbumRead(request)) return albumRead();
       if (request.url.path.contains('thumbnail')) {
         return http.Response.bytes([1], 200);
       }
@@ -993,6 +1010,7 @@ void main() {
       if (request.url.path == '/api/photos/v1/albums') {
         return page([album('a1', 'Family')]);
       }
+      if (isAlbumRead(request)) return albumRead();
       if (request.url.path.contains('thumbnail')) {
         return http.Response.bytes([1], 200);
       }
