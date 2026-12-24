@@ -231,7 +231,7 @@ Future<bool> runScheduledBackupFor(
   final start = BackupRunStart(
     session: session,
     directories: AccountDirectories(base),
-    source: parts.source ?? deviceLibrarySource(),
+    source: parts.source ?? deviceLibrarySource(withoutScreen: true),
     conditions: parts.conditions ?? deviceConditionsFrom(),
     isCurrent: () => true,
     sessionEnded: never,
