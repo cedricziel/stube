@@ -12,7 +12,7 @@ use stube_sdk::events::{
     DeliveryTx, EventEnvelope, EventHandler, EventSubscriber, EventType, NewEvent,
 };
 use stube_sdk::jobs::ErrorCode;
-use stube_sdk::{BoxFuture, Contributions, GlobalId, HouseholdTx, ModuleCtx};
+use stube_sdk::{BoxFuture, Contributions, GlobalId, HouseholdTx, ModuleCtx, Problem};
 use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 
@@ -216,16 +216,21 @@ impl EventHandler for HomeSpaces {
             let Some(tx) = delivery.household_tx() else {
                 return Err(error_code("wrong-scope"));
             };
-            record_home(tx, event)
-                .await
-                .map_err(|error| storage_error(&error))
+            record_home(ctx, tx, event).await.map_err(|problem| {
+                tracing::warn!(?problem, "Photos could not record a home space");
+                error_code("photos-storage")
+            })
         })
     }
 }
 
 /// Records whose home the space of a Files event is, when it is one. A home stays its
 /// account's, so the first record stands.
-async fn record_home(tx: &mut HouseholdTx, event: &EventEnvelope) -> Result<(), sqlx::Error> {
+async fn record_home(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    event: &EventEnvelope,
+) -> Result<(), Problem> {
     let data = |name: &str| event.data.get(name).and_then(serde_json::Value::as_str);
     let Some(account) = data("account").and_then(|id| id.parse::<GlobalId>().ok()) else {
         return Ok(());
@@ -233,16 +238,7 @@ async fn record_home(tx: &mut HouseholdTx, event: &EventEnvelope) -> Result<(), 
     let Some(space) = data("space").and_then(|id| Uuid::parse_str(id).ok()) else {
         return Ok(());
     };
-    sqlx::query(
-        "INSERT INTO m_photos.home_spaces (household_id, space_id, account_id) \
-         VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
-    )
-    .bind(tx.household())
-    .bind(space)
-    .bind(account.uuid())
-    .execute(tx.conn())
-    .await?;
-    Ok(())
+    crate::members::remember_home(ctx, tx, account.uuid(), space).await
 }
 
 /// Live companion to `space_hydration_subscriber`: handles `file.restored` for assets
@@ -534,9 +530,10 @@ impl EventHandler for FilesEvents {
             let Some(tx) = delivery.household_tx() else {
                 return Err(error_code("wrong-scope"));
             };
-            record_home(tx, event)
-                .await
-                .map_err(|error| storage_error(&error))?;
+            record_home(ctx, tx, event).await.map_err(|problem| {
+                tracing::warn!(?problem, "Photos could not record a home space");
+                error_code("photos-storage")
+            })?;
             if event.type_ != "dev.stube.files.file.created"
                 && event.type_ != "dev.stube.files.file.snapshot"
             {
@@ -1751,7 +1748,9 @@ pub(crate) mod tests {
         let test_db = migrated().await;
         let db = test_db.db();
         let home = household(db, "Home").await;
-        let (space, account) = (Uuid::now_v7(), Uuid::now_v7());
+        let space = Uuid::now_v7();
+        let account = crate::test_support::member(db, home, "member").await;
+        let account = account.account_id().unwrap().uuid();
         let context = Arc::new(OnceLock::new());
         context
             .set(test_context(
