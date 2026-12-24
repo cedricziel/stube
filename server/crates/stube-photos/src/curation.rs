@@ -320,6 +320,11 @@ pub(crate) async fn check_album(
     album: Uuid,
     budget: usize,
 ) -> Result<usize, Problem> {
+    // Before the album row, the order of every pairing job (it takes this lock, then the albums
+    // of the clips it freed), so a pair is not cleared between reading it and writing its grant.
+    crate::sidecar::lock_pairing(tx)
+        .await
+        .map_err(|error| Problem::internal(&error))?;
     // Locked as adds and removals lock it, so neither slips in between reading and writing.
     let owner: Option<Uuid> =
         sqlx::query_scalar("SELECT owner_account FROM m_photos.albums WHERE id = $1 FOR UPDATE")
@@ -461,7 +466,7 @@ mod tests {
     use super::*;
     use crate::extract::tests::{JobControl, JobsRecorder};
     use crate::http::tests::{account, asset};
-    use crate::test_support::{begin, engine, household, member, migrated};
+    use crate::test_support::{begin, engine, household, member, migrated, wait_for_lock_waiter};
 
     /// Alice's album, shared with Bob; Carol owns files of her own.
     struct World {
@@ -1158,6 +1163,40 @@ mod tests {
             .await;
 
         assert_eq!(outcome, JobOutcome::Done);
+        assert_eq!(world.bob_sees([still, clip]).await, [true, false]);
+    }
+
+    /// A check must not judge a pair that a pairing job is about to clear: its grant would
+    /// be written after the job looked for it and stay until the next check.
+    #[tokio::test]
+    async fn a_check_waits_for_a_pairing_job_and_grants_no_clip_it_cleared() {
+        let world = World::new("member").await;
+        let (still, clip) = live_photo_in_album(&world).await;
+        set_pair(&world, clip, Some(still)).await;
+        let ctx = world.context.get().unwrap();
+        let scope = TxScope::for_job(world.home, "photos.pair");
+
+        // The job has the pairing lock and has cleared the pair; it commits when the check waits.
+        let mut pairing = begin(world.db.db(), world.home).await;
+        crate::sidecar::lock_pairing(&mut pairing).await.unwrap();
+        sqlx::query("UPDATE m_photos.assets SET motion_of = NULL WHERE id = $1")
+            .bind(clip)
+            .execute(pairing.conn())
+            .await
+            .unwrap();
+        let outcome = crate::pairing_apply::Outcome {
+            cleared: vec![clip],
+            ..Default::default()
+        };
+        let finished = async {
+            wait_for_lock_waiter(world.db.db(), "pg_advisory_xact_lock").await;
+            after_pairing(ctx, &mut pairing, &scope, &outcome)
+                .await
+                .unwrap();
+            pairing.commit().await.unwrap();
+        };
+        tokio::join!(world.check(), finished);
+
         assert_eq!(world.bob_sees([still, clip]).await, [true, false]);
     }
 

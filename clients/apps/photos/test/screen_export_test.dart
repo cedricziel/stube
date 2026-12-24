@@ -37,6 +37,9 @@ final _screens = {
   'albums-tab',
   'albums-tab-loading',
   'albums-tab-sign-in',
+  'albums-tab-left-behind',
+  'albums-tab-left-behind-page',
+  'albums-tab-left-behind-delete',
   for (final capture in LibraryCapture.values) capture.screen,
   for (final capture in SearchCapture.all) capture.screen,
 };
@@ -145,6 +148,22 @@ void main() {
               'display_name': 'Robin',
               'email': null,
               'role': 'member',
+            },
+        ]);
+      }
+      if (screen.startsWith('albums-tab-left-behind') &&
+          request.url.path == '/api/photos/v1/albums/left-behind') {
+        return _json([
+          for (final (id, title, people) in const [
+            ('55555555-5555-7555-8555-555555555555', 'Summer by the lake', 2),
+            ('66666666-6666-7666-8666-666666666666', 'Birthday', null),
+          ])
+            {
+              'id': 'stube:photos:album:$id',
+              'title': title,
+              'left_by': _sam,
+              'everyone_in_household': people == null,
+              'people': people,
             },
         ]);
       }
@@ -335,6 +354,9 @@ void main() {
       case 'albums-tab':
       case 'albums-tab-loading':
       case 'albums-tab-sign-in':
+      case 'albums-tab-left-behind':
+      case 'albums-tab-left-behind-page':
+      case 'albums-tab-left-behind-delete':
         tester
             .widget<NavigationBar>(find.byType(NavigationBar))
             .onDestinationSelected!
@@ -347,9 +369,33 @@ void main() {
           await settle(tester);
           await tester.pump(const Duration(seconds: 1));
           expect(
-            find.text(screen == 'albums-tab' ? 'Family' : 'Sign in again'),
+            find.text(
+              screen == 'albums-tab-sign-in' ? 'Sign in again' : 'Family',
+            ),
             findsOneWidget,
           );
+          final entry = find.widgetWithText(ListTile, 'Albums left behind (2)');
+          if (screen.startsWith('albums-tab-left-behind')) {
+            await settle(tester, done: () => entry.evaluate().isNotEmpty);
+            expect(entry, findsOneWidget);
+          }
+          if (screen.endsWith('-page') || screen.endsWith('-delete')) {
+            tester.widget<ListTile>(entry).onTap!.call();
+            await tester.pump();
+            await tester.pump(const Duration(seconds: 1));
+            expect(find.text('Summer by the lake'), findsOneWidget);
+          }
+          if (screen.endsWith('-delete')) {
+            tester
+                .widget<TextButton>(
+                  find.widgetWithText(TextButton, 'Delete').first,
+                )
+                .onPressed!
+                .call();
+            await tester.pump();
+            await tester.pump(const Duration(seconds: 1));
+            expect(find.text('Delete album'), findsOneWidget);
+          }
         }
         break;
       case 'albums':
