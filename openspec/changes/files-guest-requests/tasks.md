@@ -8,9 +8,13 @@
 
 - [x] 2a.1 Start with `submit_scope_is_route_specific` and restrict the gateway to the dedicated submission scope.
 
-## 2b. Accept a file
+## 2b. Preserve the browser-only upload contract
 
-- [ ] 2b.1 Start with `two_guests_submit_without_reading` and `revocation_during_submission`. Implement bounded, create-only Files uploads with replay, denial and expiry checks. Regenerate clients and update the module skill.
+- [x] 2b.1 Start with `browser_only_body_has_no_empty_client_method`. Permit an explicit generator exception to omit a browser-only operation whose required bytes the Dart client cannot send. Keep strict schema checks.
+
+## 2c. Accept a file
+
+- [ ] 2c.1 Start with `two_guests_submit_without_reading` and `revocation_during_submission`. Implement bounded, create-only Files uploads with replay, denial and expiry checks. Regenerate clients and update the module skill.
 
 ## 3. Manage requests
 
