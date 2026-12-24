@@ -381,7 +381,7 @@ Blob rows, references and objects are not touched: GC decides about them. The jo
 
 A client that uploaded content but attaches it only after its claim has gone gets `NotFound`, and check reports the hash as absent, so it sends the bytes again.
 
-**GC** (`core.blobs.gc`, hourly job on the server's upload queue). Unless `gc_delete` is set it only counts what the condition below matches, logs it and sets the gauges `stube_blobs_gc_reclaimable_objects` and `_bytes`. With it, one run takes at most 500 candidates and stops after two minutes or on cancellation:
+**GC** (`core.blobs.gc`, hourly job on the server's upload queue). Unless `gc_delete` is set it only counts what the condition below matches, logs it and sets the gauges `stube_blobs_gc_reclaimable_objects` and `_bytes`. With it, one run takes at most 500 candidates and stops after two minutes, on cancellation or at the first object it cannot delete:
 
 ```
 for hash in SELECT … WHERE collectable ORDER BY unreferenced_since LIMIT 500:
