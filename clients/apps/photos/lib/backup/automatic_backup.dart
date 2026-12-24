@@ -94,7 +94,10 @@ Future<bool> keepScheduled({
     if (saved == null) {
       await tasks.cancel();
     } else {
-      await tasks.schedule(requiresExternalPower: saved.onlyWhileCharging);
+      await tasks.schedule(
+        requiresExternalPower: saved.onlyWhileCharging,
+        wifiOnly: saved.cellular == CellularUse.never,
+      );
     }
     return true;
   } on Object {

@@ -243,7 +243,22 @@ void main() {
       expect(await keep(), isTrue);
 
       expect(asked.map((c) => c.method), ['schedule']);
-      expect(asked.single.arguments, {'requiresExternalPower': false});
+      expect(asked.single.arguments, {
+        'requiresExternalPower': false,
+        'wifiOnly': true,
+      });
+    });
+
+    test('mobile_data_allowed_asks_for_any_network', () async {
+      await file.write(on: true);
+      policy = const BackupPolicy(cellular: CellularUse.photos);
+
+      await keep();
+
+      expect(asked.single.arguments, {
+        'requiresExternalPower': false,
+        'wifiOnly': false,
+      });
     });
 
     test('only_while_charging_asks_for_a_task_that_needs_power', () async {
@@ -252,7 +267,10 @@ void main() {
 
       await keep();
 
-      expect(asked.single.arguments, {'requiresExternalPower': true});
+      expect(asked.single.arguments, {
+        'requiresExternalPower': true,
+        'wifiOnly': true,
+      });
     });
 
     test(

@@ -1,8 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart'
-    show TargetPlatform, ValueListenable, ValueNotifier, defaultTargetPlatform;
+import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier;
 import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
 import 'package:stube_core/stube_core.dart';
@@ -150,10 +149,7 @@ base class PhotosBackup {
        _conditions = device.conditions ?? deviceConditionsFrom(),
        _keeper = device.keeper ?? MethodChannelRunKeeper() {
     final native = _nativeUploads =
-        device.nativeUploads ??
-        (defaultTargetPlatform == TargetPlatform.iOS
-            ? MethodChannelNativeUploads()
-            : null);
+        device.nativeUploads ?? platformNativeUploads();
     final source = _source = device.source ?? deviceLibrarySource();
     _library = PhotosBackupOnboardingLibrary(
       access: BackupAccessFlow(
@@ -353,6 +349,7 @@ base class PhotosBackup {
       requestAccess: inner.requestAccess,
       showSettings: inner.showSettings,
       countItems: inner.countItems,
+      albums: inner.albums,
       suggestedDeviceName: inner.suggestedDeviceName,
       registerDevice: (submission) async {
         _setupEpoch = _epoch;

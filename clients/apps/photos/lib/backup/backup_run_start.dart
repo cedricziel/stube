@@ -447,6 +447,15 @@ final class BackupRunStart {
             savedPolicy: () => savedBackupPolicy(durable, scope),
             since: () => setup!.since,
             albums: () => setup!.albums,
+            savedChoiceHolds: (albums) async {
+              try {
+                final saved = await readBackupSetup(durable, scope);
+                return saved == null || setEquals(saved.albums, albums);
+              } on BackupSetupUnreadable {
+                // No new choice can be read: the run keeps the one it was prepared with.
+                return true;
+              }
+            },
             isCurrent: isCurrent,
             sessionEnded: sessionEnded,
             onAuthenticationFailure: onAuthenticationFailure,
