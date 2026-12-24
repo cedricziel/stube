@@ -173,6 +173,9 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   /// Whether the person asked for the photo after the last loaded one.
   bool _advance = false;
   Route<void>? _videoRoute;
+
+  /// The video open on its page.
+  String? _videoId;
   Route<String>? _addRoute;
   String? _removalNotice;
 
@@ -491,6 +494,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   }
 
   String _removalQuestion(PhotosTimelineBucketItem asset) {
+    final what = asset.kind == 'video' ? 'video' : 'photo';
     final clip = asset.hasMotion ? ' and its paired clip' : '';
     final adder = _addedBy[asset.id];
     final others = adder != null && !_mine(asset.id);
@@ -498,8 +502,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     final by = others && names != null
         ? ', added by ${albumPersonName(names, adder)},'
         : '';
-    return 'Remove this photo$clip$by from “${widget.album.title}”? '
-        '${others ? 'It stays in their library.' : 'The photo stays in your library.'}';
+    return 'Remove this $what$clip$by from “${widget.album.title}”? '
+        '${others ? 'It stays in their library.' : 'The $what stays in your library.'}';
   }
 
   /// Whether photos can be put into this album from here.
@@ -958,11 +962,19 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         onReauthenticationRequired: () =>
             unawaited(widget.onAuthenticationFailure(session)),
         onDenied: () => _quarantineAsset(asset),
+        attribution: _attribution(asset.id),
+        removal: _owned || _mine(asset.id)
+            ? (question: _removalQuestion(asset), run: () => _remove(asset))
+            : null,
       ),
     );
     _videoRoute = route;
+    _videoId = asset.id;
     unawaited(
-      Navigator.of(context).push(route).whenComplete(() => _videoRoute = null),
+      Navigator.of(context).push(route).whenComplete(() {
+        _videoRoute = null;
+        _videoId = null;
+      }),
     );
   }
 
@@ -987,7 +999,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     if (_remaining != null) return 'Try again later';
     bool current() =>
         mounted &&
-        _viewed?.id == asset.id &&
+        (_viewed?.id == asset.id || _videoId == asset.id) &&
         widget.isSessionActive(widget.session);
     try {
       final removed = await OwnerAlbumContentsClient(
@@ -998,6 +1010,9 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       ).removePhotoFromAlbum(widget.album.id, asset.id);
       if (!current()) return null;
       widget.onMembershipChanged?.call();
+      // The video's page goes with it, as the viewer does below.
+      final video = _videoRoute;
+      if (video != null && video.isActive) video.navigator?.removeRoute(video);
       // Without its photo the viewer closes.
       setState(() {
         _clearContents();
@@ -1289,6 +1304,9 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
                     ownPhotos: _addedBy.isNotEmpty
                         ? (
                             count: _assets.where((a) => _mine(a.id)).length,
+                            video: _assets.any(
+                              (a) => a.kind == 'video' && _mine(a.id),
+                            ),
                             complete: _nextCursor == null && _error == null,
                           )
                         : null,

@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'album_add.dart';
+
 /// Asks a person whether to end their access to an album someone else shared with them.
 ///
 /// Only a share that names the person can be ended by them, so the album's shares are read
@@ -58,7 +60,7 @@ class SharedAlbumLeave extends StatefulWidget {
 
   /// How many of the loaded photos this account added, and whether all are loaded. Null where the
   /// server does not say who added what.
-  final ({int count, bool complete})? ownPhotos;
+  final ({int count, bool video, bool complete})? ownPhotos;
 
   @override
   State<SharedAlbumLeave> createState() => _SharedAlbumLeaveState();
@@ -136,13 +138,16 @@ class _SharedAlbumLeaveState extends State<SharedAlbumLeave> {
 
   /// What others stop seeing when this account no longer sees the album.
   String get _lost {
-    final photos = switch (widget.ownPhotos) {
-      null || (count: 0, complete: true) => null,
-      (count: 0, complete: false) => 'any photos',
-      (count: 1, complete: false) => 'at least 1 photo',
-      (:final count, complete: false) => 'at least $count photos',
-      (count: 1, complete: true) => 'the photo',
-      (:final count, complete: true) => 'the $count photos',
+    final own = widget.ownPhotos;
+    final photos = switch (own) {
+      null || (count: 0, video: _, complete: true) => null,
+      (count: 0, video: _, complete: false) => 'any photos',
+      (:final count, :final video, complete: false) =>
+        'at least ${albumItemWords(count, video: video)}',
+      (count: 1, :final video, complete: true) =>
+        'the ${video ? 'video' : 'photo'}',
+      (:final count, :final video, complete: true) =>
+        'the ${albumItemWords(count, video: video)}',
     };
     return photos == null
         ? ''

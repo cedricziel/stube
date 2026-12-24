@@ -256,7 +256,7 @@ class PhotosLibraryScreen extends StatefulWidget {
   final VoidCallback? onOpenBackup;
 
   /// Makes the Library a chooser: photos are selected from the start and handed to this.
-  final ValueChanged<List<String>>? onPick;
+  final void Function(List<String> assets, {required bool video})? onPick;
 
   @override
   State<PhotosLibraryScreen> createState() => _PhotosLibraryScreenState();
@@ -267,7 +267,10 @@ class _Selection {
   /// As many as one request to add photos to an album takes.
   static const limit = 500;
 
-  static const limitReached = 'You can select up to $limit photos at once.';
+  String get limitReached =>
+      'You can select up to $limit ${hasVideo ? 'items' : 'photos'} at once.';
+
+  bool get hasVideo => photos.values.any((p) => p.item.kind == 'video');
 
   final photos =
       <
@@ -1397,7 +1400,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     unawaited(
       SemanticsService.sendAnnouncement(
         View.of(context),
-        _Selection.limitReached,
+        selection.limitReached,
         Directionality.of(context),
       ),
     );
@@ -1660,7 +1663,10 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
           TextButton(
             onPressed: count == 0
                 ? null
-                : () => onPick(selection.photos.keys.toList()),
+                : () => onPick(
+                    selection.photos.keys.toList(),
+                    video: selection.hasVideo,
+                  ),
             child: const Text('Next'),
           )
         else if (!selection.choosing)
@@ -1676,7 +1682,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
             padding: EdgeInsets.symmetric(
               horizontal: Theme.of(context).extension<StubeTokens>()!.space4,
             ),
-            child: const Text(_Selection.limitReached),
+            child: Text(selection.limitReached),
           ),
       ],
     );
@@ -1699,6 +1705,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     return OwnerAlbumsSection(
       session: session,
       addAssetIds: [for (final p in photos) p.item.id],
+      addsVideo: selection.hasVideo,
       httpClient: factory(session: session, isCurrent: current).httpClient,
       isSessionActive: (_) => current(),
       onAuthenticationFailure: (_) async {

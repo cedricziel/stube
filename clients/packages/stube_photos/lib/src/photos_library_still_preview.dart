@@ -20,6 +20,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'album_removal_question.dart';
+
 import 'owner_albums_section.dart';
 import 'photo_capture_time.dart';
 import 'photo_zoom_pivot.dart';
@@ -1264,41 +1266,14 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     }
   }
 
-  Widget _removalQuestion(StubeTokens tokens, AlbumPhotoRemoval removal) =>
-      SafeArea(
-        child: Padding(
-          padding: EdgeInsets.symmetric(
-            horizontal: tokens.space5,
-            vertical: tokens.space2,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(removal.question),
-              if (_removalError case final error?)
-                Semantics(liveRegion: true, child: Text(error)),
-              if (_removing)
-                const StubeLoading(label: 'Removing from album')
-              else
-                Wrap(
-                  alignment: WrapAlignment.end,
-                  children: [
-                    TextButton(
-                      focusNode: _keepFocus,
-                      onPressed: _keepInAlbum,
-                      child: const Text('Cancel'),
-                    ),
-                    TextButton(
-                      onPressed: () => _remove(removal),
-                      child: const Text('Remove'),
-                    ),
-                  ],
-                ),
-            ],
-          ),
-        ),
-      );
+  Widget _removalQuestion(AlbumPhotoRemoval removal) => AlbumRemovalQuestion(
+    question: removal.question,
+    error: _removalError,
+    removing: _removing,
+    cancelFocus: _keepFocus,
+    onCancel: _keepInAlbum,
+    onRemove: () => _remove(removal),
+  );
 
   void _playMotion() {
     final generation = _generation;
@@ -1528,7 +1503,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
             : PhotosLibraryPreviewPaintGate(
                 revocation: _paintRevocation,
                 child: removal != null
-                    ? _removalQuestion(tokens, removal)
+                    ? _removalQuestion(removal)
                     : order == null
                     ? _resetBar(tokens, showReset)
                     : _navigationBar(context, order, showReset),
