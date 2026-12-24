@@ -1697,6 +1697,17 @@ async fn member_cancel_is_403_without_core_admin_scope_and_job_unchanged() {
     assert_eq!(state, "pending");
 }
 
+fn files_validators() -> Validators {
+    let mut validators = Validators::new();
+    stube_gateway::register_validators(&mut validators);
+    stube_authz::AuthzTypeValidator::register(&mut validators).unwrap();
+    stube_web::WebBundleValidator::register(&mut validators).unwrap();
+    validators
+        .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
+        .unwrap();
+    validators
+}
+
 /// The Files module's `ClientSurface` reaches the household listing unchanged, so the
 /// shell can show a launcher app instead of the raw id.
 /// A core context and the household-module handle with only Files enabled.
@@ -1749,14 +1760,7 @@ async fn files_listing() -> (
     registry.register(Box::new(Files::default())).unwrap();
     let manifests = registry.manifests();
     let order = registry.resolve(&ModulesConfig::default()).unwrap();
-    let mut validators = Validators::new();
-    stube_gateway::register_validators(&mut validators);
-    validators
-        .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
-        .unwrap();
-    stube_authz::AuthzTypeValidator::register(&mut validators).unwrap();
-    stube_web::WebBundleValidator::register(&mut validators).unwrap();
-    let collected = collect(&order, &validators).unwrap();
+    let collected = collect(&order, &files_validators()).unwrap();
 
     let store = Arc::new(stube_db::household_modules::HouseholdModulesStore::new(
         db.clone(),

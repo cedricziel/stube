@@ -1072,11 +1072,11 @@ pub fn app_with_authenticators(
         .unwrap();
     let mut validators = stube_sdk::Validators::new();
     stube_gateway::register_validators(&mut validators);
+    stube_authz::validator::AuthzTypeValidator::register(&mut validators).unwrap();
+    stube_web::WebBundleValidator::register(&mut validators).unwrap();
     validators
         .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
         .unwrap();
-    stube_authz::validator::AuthzTypeValidator::register(&mut validators).unwrap();
-    stube_web::WebBundleValidator::register(&mut validators).unwrap();
     let collected = stube_sdk::contributions::collect(&order, &validators).unwrap();
     let table = stube_gateway::RouteTable::build(&collected.contributions).unwrap();
     let verifiers = stube_gateway::Verifiers::builder()
@@ -1169,11 +1169,11 @@ pub fn contributions() -> stube_sdk::AllContributions {
         .unwrap();
     let mut validators = stube_sdk::Validators::new();
     stube_gateway::register_validators(&mut validators);
+    stube_authz::validator::AuthzTypeValidator::register(&mut validators).unwrap();
+    stube_web::WebBundleValidator::register(&mut validators).unwrap();
     validators
         .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
         .unwrap();
-    stube_authz::validator::AuthzTypeValidator::register(&mut validators).unwrap();
-    stube_web::WebBundleValidator::register(&mut validators).unwrap();
     stube_sdk::contributions::collect(&order, &validators)
         .unwrap()
         .contributions

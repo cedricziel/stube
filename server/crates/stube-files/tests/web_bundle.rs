@@ -41,11 +41,11 @@ fn contributes_the_files_web_bundle() {
 
     let mut validators = Validators::new();
     stube_gateway::register_validators(&mut validators);
+    stube_authz::validator::AuthzTypeValidator::register(&mut validators).unwrap();
+    stube_web::WebBundleValidator::register(&mut validators).unwrap();
     validators
         .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
         .unwrap();
-    stube_authz::validator::AuthzTypeValidator::register(&mut validators).unwrap();
-    stube_web::WebBundleValidator::register(&mut validators).unwrap();
     let collected = collect(&order, &validators).unwrap();
 
     let bundles: Vec<_> = collected.contributions.get::<WebBundle>().collect();
@@ -87,11 +87,11 @@ fn contributes_the_purge_and_retention_jobs() {
     let order = registry.resolve(&ModulesConfig::default()).unwrap();
     let mut validators = Validators::new();
     stube_gateway::register_validators(&mut validators);
+    stube_authz::validator::AuthzTypeValidator::register(&mut validators).unwrap();
+    stube_web::WebBundleValidator::register(&mut validators).unwrap();
     validators
         .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
         .unwrap();
-    stube_authz::validator::AuthzTypeValidator::register(&mut validators).unwrap();
-    stube_web::WebBundleValidator::register(&mut validators).unwrap();
     let collected = collect(&order, &validators).unwrap();
 
     let kinds: Vec<(&str, &str)> = collected
