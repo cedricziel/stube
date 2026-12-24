@@ -38,6 +38,9 @@ const OCTET_STREAM: &str = "application/octet-stream";
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NewFile {
+    /// Require a fresh creation in the caller's private Home.
+    #[serde(default)]
+    pub private_home_only: bool,
     /// The parent folder's global ID.
     pub parent: String,
     /// The new file's name.
@@ -85,11 +88,19 @@ pub async fn create(
     let name = Name::parse(&request.name, "/name")?;
 
     let mut tx = ctx.begin(&scope).await?;
+    if request.private_home_only {
+        if request.on_conflict != OnConflict::Fail {
+            return Err(Problem::core(CoreProblem::Forbidden));
+        }
+        crate::nodes::require_private(ctx, &mut tx, principal, parent).await?;
+    }
     let chain = editable_parent(ctx, &mut tx, principal, parent).await?;
     // A create that committed its row and reference but failed before settling leaves a
     // file with no size or media type. The same request retried completes it instead of
     // reporting a name conflict, so a `500` here is recoverable (design D7's settle step).
-    if let Some(existing) = pending(&mut tx, parent, name.key(), &hash).await? {
+    if !request.private_home_only
+        && let Some(existing) = pending(&mut tx, parent, name.key(), &hash).await?
+    {
         let version = content_version(&mut tx, existing).await?;
         tx.rollback().await?;
         let item = settle(
@@ -1004,7 +1015,11 @@ pub fn routes() -> Vec<RouteSpec> {
             Method::POST,
             "/files",
             post(create_route),
-            op("createFile"),
+            OperationBuilder::new()
+                .operation_id(Some("createFile"))
+                .description(Some("Set private_home_only to true to require a fresh file under the caller’s private Home with on_conflict fail."))
+                .tag("files")
+                .build(),
         )
         .with_meta(create_meta),
         RouteSpec::new(
