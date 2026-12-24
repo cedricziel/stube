@@ -422,7 +422,8 @@ class _ModelGenerator {
     Map<String, Object?> schema,
     bool etag,
   ) {
-    final all = etag
+    // A body that carries its own `etag` field needs no second one from the header.
+    final all = etag && !fields.any((field) => field.dartName == 'etag')
         ? [
             ...fields,
             _Field(

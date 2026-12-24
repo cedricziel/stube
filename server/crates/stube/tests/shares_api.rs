@@ -412,6 +412,65 @@ mod shares {
             tx.commit().await.unwrap();
         }
 
+        /// Sends `PATCH /shares/{id}` making the share an `editor`.
+        async fn promote(
+            fixture: &Fixture,
+            id: &str,
+            key: &str,
+            etag: Option<&str>,
+        ) -> (StatusCode, serde_json::Value) {
+            let mut request = Request::builder()
+                .method(Method::PATCH)
+                .uri(format!("/api/v1/shares/{id}"))
+                .header(header::AUTHORIZATION, "Bearer alice")
+                .header("Idempotency-Key", format!("\"{key}\""))
+                .header(header::CONTENT_TYPE, "application/json");
+            if let Some(etag) = etag {
+                request = request.header(header::IF_MATCH, etag);
+            }
+            let request = request.body(Body::from(r#"{"role":"editor"}"#)).unwrap();
+            let response = fixture.api.clone().oneshot(request).await.unwrap();
+            let status = response.status();
+            let bytes = response.into_body().collect().await.unwrap().to_bytes();
+            (status, serde_json::from_slice(&bytes).unwrap())
+        }
+
+        #[tokio::test]
+        async fn a_share_is_changed_by_the_version_it_was_read_with() {
+            let fx = fixture().await;
+            let object = GlobalId::from_parts("files", "folder", fx.object).unwrap();
+            let share = serde_json::json!({
+                "object": object.to_string(),
+                "subject": format!("stube:core:account:{}", fx.bob.uuid()),
+                "role": "viewer",
+            });
+            let (_, made) = send(
+                &fx,
+                Method::POST,
+                "/api/v1/shares",
+                None,
+                Some(share.to_string()),
+            )
+            .await;
+            let made: serde_json::Value = serde_json::from_str(&made).unwrap();
+            let (id, etag) = (made["id"].as_str().unwrap(), made["etag"].as_str());
+
+            let (blind, problem) = promote(&fx, id, "blind", None).await;
+            assert_eq!(blind, StatusCode::PRECONDITION_FAILED, "{problem}");
+            let (first, changed) = promote(&fx, id, "promote", etag).await;
+            assert_eq!(first, StatusCode::OK, "{changed}");
+            assert_eq!(changed["role"], "editor");
+            // The retry of an answer that got lost replays it; a new request is too late.
+            assert_eq!(promote(&fx, id, "promote", etag).await, (first, changed));
+            let (stale, problem) = promote(&fx, id, "stale", etag).await;
+            assert_eq!(stale, StatusCode::PRECONDITION_FAILED, "{problem}");
+
+            let path = format!("/api/v1/shares/{id}");
+            send(&fx, Method::DELETE, &path, None, None).await;
+            let (gone, problem) = promote(&fx, id, "gone", etag).await;
+            assert_eq!(gone, StatusCode::NOT_FOUND, "{problem}");
+        }
+
         #[tokio::test]
         async fn retried_revoke_with_same_key_replays_204() {
             let fx = fixture().await;
