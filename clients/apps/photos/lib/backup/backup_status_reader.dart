@@ -169,6 +169,33 @@ extension BackupLedgerStatus on BackupLedger {
     return sizes;
   });
 
+  /// When a run of any kind last succeeded, and why the newest run that ended after it stopped. A
+  /// scheduled run that gave the system all it takes (`system-full`) did what it could and counts.
+  Future<({DateTime? success, String? stopReason})> lastOutcome() =>
+      _guard((type) => LedgerReadFailed(causeType: type), () async {
+        final db = database;
+        final ended = db.select(db.runs)
+          ..where((r) => r.endedAt.isNotNull())
+          ..orderBy([(r) => OrderingTerm.desc(r.id)])
+          ..limit(1);
+        final good = db.select(db.runs)
+          ..where(
+            (r) =>
+                r.endedAt.isNotNull() &
+                (r.stopReason.isNull() | r.stopReason.equals('system-full')),
+          )
+          ..orderBy([(r) => OrderingTerm.desc(r.id)])
+          ..limit(1);
+        final newest = await ended.getSingleOrNull();
+        final success = await good.getSingleOrNull();
+        return (
+          success: success == null
+              ? null
+              : DateTime.fromMillisecondsSinceEpoch(success.endedAt!),
+          stopReason: newest?.id == success?.id ? null : newest?.stopReason,
+        );
+      });
+
   /// Puts the failed rows of [deviceId] back to `pending` with a fresh attempt count and no
   /// problem, in one statement, and returns how many it moved.
   ///

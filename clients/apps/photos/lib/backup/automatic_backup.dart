@@ -62,6 +62,16 @@ final class AutomaticBackupSwitch {
     }
   }
 
+  /// When automatic backup was turned on, or null while it is off.
+  Future<DateTime?> onSince() async {
+    try {
+      // Only a choice of the person writes the file.
+      return await isOn() ? await _file.lastModified() : null;
+    } on FileSystemException {
+      return null;
+    }
+  }
+
   /// Saves the choice, atomically.
   Future<void> write({required bool on}) async {
     await durable.create(recursive: true);
@@ -101,7 +111,10 @@ Future<bool> keepScheduled({
     if (saved == null) {
       await tasks.cancel();
     } else {
-      await tasks.schedule(requiresExternalPower: saved.onlyWhileCharging);
+      await tasks.schedule(
+        requiresExternalPower: saved.onlyWhileCharging,
+        wifiOnly: saved.cellular == CellularUse.never,
+      );
     }
     return true;
   } on Object {
@@ -142,7 +155,8 @@ Future<void> reapplyOff(
     final scope = backupScopeFor(record.server, record.accountId);
     final durable = AccountDirectories(base)
         .durableFor(record.server, record.accountId);
-    if (await AutomaticBackupSwitch(durable, scope).isOn()) return;
+    final choice = AutomaticBackupSwitch(durable, scope);
+    if (await choice.isOn()) return;
     await NativeReconcile(
       uploads: uploads,
       accountKey: nativeAccountKey(scope),
@@ -150,6 +164,8 @@ Future<void> reapplyOff(
       automatic: false,
       policy: const BackupPolicy(),
       wanted: (_) async => true,
+      // A person may turn it on while the start is still looking: asked again before each stop.
+      stillWanted: () async => !await choice.isOn(),
     );
   } on Object {
     // Tried again at the next start.

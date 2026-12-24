@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/services.dart';
 
 import 'account_scope.dart';
@@ -340,6 +342,13 @@ abstract interface class NativeUploads {
   /// sign-out. Call it only with a list that was really read.
   Future<void> retain(Iterable<String> accountKeys);
 }
+
+/// The system's background uploads where there are any (iPhone). Everywhere else the run sends the
+/// bytes itself.
+NativeUploads? platformNativeUploads() =>
+    defaultTargetPlatform == TargetPlatform.iOS
+    ? MethodChannelNativeUploads()
+    : null;
 
 /// [NativeUploads] over `dev.stube.photos/background_upload`.
 final class MethodChannelNativeUploads implements NativeUploads {

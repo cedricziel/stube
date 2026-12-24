@@ -12,6 +12,8 @@ import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/backup/backup_registration.dart';
 import 'package:photos/backup/device_folder_name.dart';
 import 'package:photos/backup/device_name.dart';
+import 'package:photos/backup/library_source.dart' show LibraryAlbum;
+import 'package:photos/photos_backup_album_choice.dart';
 import 'package:photos/photos_backup_setup_form.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -66,6 +68,7 @@ void main() {
     BackupSetupChoice? initialChoice,
     List<String> takenNames = const [],
     String? automaticPhone,
+    BackupSetupAlbums? albums,
   }) => MaterialApp(
     theme: StubeTheme.light(),
     home: Scaffold(
@@ -82,6 +85,7 @@ void main() {
         initialChoice: initialChoice,
         takenNames: takenNames,
         automaticPhone: automaticPhone,
+        albums: albums,
       ),
     ),
   );
@@ -139,7 +143,7 @@ void main() {
     ) async {
       await show(tester);
 
-      final everything = find.text('All photos and videos');
+      final everything = find.text('All time');
       expect(
         tester.getTopLeft(everything).dy,
         lessThan(tester.getTopLeft(find.textContaining('From today')).dy),
@@ -148,16 +152,6 @@ void main() {
       caller.countReplies.single.complete(115);
       await tester.pump();
       expect(find.text('115 items, all time'), findsOneWidget);
-    });
-
-    testWidgets('promises no videos when they are left out', (tester) async {
-      await show(tester);
-
-      await tester.tap(find.text('Include videos'));
-      await tester.pump();
-
-      expect(find.text('All photos'), findsOneWidget);
-      expect(find.text('All photos and videos'), findsNothing);
     });
 
     testWidgets('every policy choice reaches the submit', (tester) async {
@@ -1039,6 +1033,129 @@ void main() {
         find.textContaining('could not be set up').hitTestable(),
         findsOneWidget,
       );
+    });
+  });
+
+  group('albums', () {
+    final allPhotos = find.byKey(const ValueKey('photos-backup-albums-all'));
+    final selected = find.byKey(
+      const ValueKey('photos-backup-albums-selected'),
+    );
+
+    BackupSetupAlbums phone(
+      List<LibraryAlbum> albums, {
+      List<String>? covers,
+      Future<List<LibraryAlbum>> Function()? list,
+    }) => BackupSetupAlbums(
+      list: list ?? () async => albums,
+      cover: (localId) async {
+        covers?.add(localId);
+        return null;
+      },
+    );
+
+    const camera = LibraryAlbum(
+      id: 'camera',
+      name: 'Camera',
+      count: 12,
+      coverId: 'c1',
+    );
+    const unnamed = LibraryAlbum(id: 'x', name: '', count: 1, coverId: 'x1');
+
+    Future<void> open(WidgetTester tester, BackupSetupAlbums albums) async {
+      tall(tester);
+      await tester.pumpWidget(form(albums: albums));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('all_photos_is_preselected', (tester) async {
+      await open(tester, phone([camera]));
+
+      expect(tester.widget<RadioListTile<bool>>(allPhotos).value, isFalse);
+      expect(
+        tester
+            .widget<RadioGroup<bool>>(find.byType(RadioGroup<bool>))
+            .groupValue,
+        isFalse,
+      );
+      expect(find.text('Camera'), findsNothing);
+      expect(caller.counts.single.albums, isNull);
+      await tester.tap(_submit);
+      await tester.pump();
+      expect(caller.submits.single.albums, isNull);
+    });
+
+    testWidgets('no_album_cannot_be_saved', (tester) async {
+      await open(tester, phone([camera]));
+      await tester.tap(selected);
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<FilledButton>(_submit).onPressed, isNull);
+      expect(find.text('Pick at least one album.'), findsOneWidget);
+
+      await tester.tap(find.text('Camera'));
+      await tester.pumpAndSettle();
+      expect(caller.counts.last.albums, {'camera'});
+      await tester.tap(_submit);
+      await tester.pump();
+      expect(caller.submits.single.albums, {'camera'});
+    });
+
+    testWidgets('picker_shows_name_cover_and_count', (tester) async {
+      final covers = <String>[];
+      await open(tester, phone([camera, unnamed], covers: covers));
+      await tester.tap(selected);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Camera'), findsOneWidget);
+      expect(find.text('12 items'), findsOneWidget);
+      expect(find.text('Other'), findsOneWidget);
+      expect(find.text('1 item'), findsOneWidget);
+      expect(covers, ['c1', 'x1']);
+    });
+
+    testWidgets('a list that cannot be read says so and can be read again', (
+      tester,
+    ) async {
+      var fail = true;
+      await open(
+        tester,
+        phone(
+          const [],
+          list: () async => fail ? throw StateError('no') : [camera],
+        ),
+      );
+      await tester.tap(selected);
+      await tester.pumpAndSettle();
+      expect(find.text('Your albums could not be listed.'), findsOneWidget);
+
+      fail = false;
+      await tester.tap(
+        find.byKey(const ValueKey('photos-backup-albums-again')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Camera'), findsOneWidget);
+    });
+
+    testWidgets('a kept selection is shown again', (tester) async {
+      tall(tester);
+      await tester.pumpWidget(
+        form(
+          albums: phone([camera]),
+          initialChoice: const BackupSetupChoice(
+            deviceName: 'x',
+            policy: BackupPolicy(),
+            since: null,
+            albums: {'camera'},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(caller.counts.single.albums, {'camera'});
+      await tester.tap(_submit);
+      await tester.pump();
+      expect(caller.submits.single.albums, {'camera'});
     });
   });
 }

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:http/http.dart' as http;
 import 'package:stube_core/stube_core.dart';
 
@@ -9,6 +10,7 @@ import 'backup_policy.dart';
 import 'backup_problem.dart';
 import 'backup_registration.dart';
 import 'continue_completion.dart';
+import 'covered_library.dart';
 import 'existing_device_folders.dart';
 import 'foreground_backup.dart';
 import 'foreground_run.dart';
@@ -90,6 +92,7 @@ final class ContinueBinding {
     required this.policy,
     required this.since,
     required this.household,
+    this.albums,
   });
 
   /// The account and server.
@@ -107,6 +110,9 @@ final class ContinueBinding {
   /// The household the choice was made in.
   final String household;
 
+  /// The confirmed albums, or `null` for all photos.
+  final Set<String>? albums;
+
   bool _matches(AccountScope actual, BackupSetup setup) {
     final chosen = setup.continueFolder;
     final other = setup.since;
@@ -115,6 +121,7 @@ final class ContinueBinding {
         chosen != null &&
         chosen.id == folder.id &&
         chosen.name == folder.name &&
+        setEquals(albums, setup.albums) &&
         policy.cellular == setup.policy.cellular &&
         policy.pauseOnBatterySaver == setup.policy.pauseOnBatterySaver &&
         policy.onlyWhileCharging == setup.policy.onlyWhileCharging &&
@@ -439,6 +446,16 @@ final class BackupRunStart {
             policy: () => setup!.policy,
             savedPolicy: () => savedBackupPolicy(durable, scope),
             since: () => setup!.since,
+            albums: () => setup!.albums,
+            savedChoiceHolds: (albums) async {
+              try {
+                final saved = await readBackupSetup(durable, scope);
+                return saved == null || setEquals(saved.albums, albums);
+              } on BackupSetupUnreadable {
+                // No new choice can be read: the run keeps the one it was prepared with.
+                return true;
+              }
+            },
             isCurrent: isCurrent,
             sessionEnded: sessionEnded,
             onAuthenticationFailure: onAuthenticationFailure,
@@ -463,6 +480,7 @@ final class BackupRunStart {
                     active: active,
                     recorder: recorder,
                     temporaryToken: temporaryToken,
+                    assetsOfAlbums: (albums) => assetsOfAlbums(source, albums),
                     before: () async {
                       if (!active()) {
                         throw const BackupRunRefused(

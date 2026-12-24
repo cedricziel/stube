@@ -35,6 +35,7 @@ class PhotosBackupStatusController {
     String Function(AssetRow row)? describe,
     this._now = DateTime.now,
     this._sentConfirming,
+    this.readEvery = const Duration(seconds: 2),
   }) : _describe = describe ?? photosBackupItemName;
 
   final BackupLedger _ledger;
@@ -42,6 +43,9 @@ class PhotosBackupStatusController {
   final String Function(AssetRow row) _describe;
   final DateTime Function() _now;
   final Future<int?> Function()? _sentConfirming;
+
+  /// How soon after an item of a run moved the ledger is read again.
+  final Duration readEvery;
 
   /// How many rows each list holds at most.
   final int listLimit;
@@ -55,6 +59,12 @@ class PhotosBackupStatusController {
   PhotosBackupStatus? _ledgerStatus;
   RunProgress? _run;
   PhotosBackupStartWait? _startWait;
+
+  // The next read of the ledger while a run goes, what had moved when it was asked for, and how
+  // long the last one took.
+  Timer? _liveRead;
+  (int, int, int, int, int)? _moved;
+  var _lastRead = Duration.zero;
 
   // Reads are numbered when they start. One that ends after a newer one was applied is older
   // than what is shown, and one that started before the last run ended saw the ledger with the
@@ -73,9 +83,10 @@ class PhotosBackupStatusController {
   /// same ledger and device (`observer:`) and the status shows the run as it goes: items and
   /// bytes done, unknown totals while the library is read, a wait, and how the run ended.
   ///
-  /// A report only recomposes what is already held; it never reads the ledger, except once as
-  /// a run begins to wait, so the lists and counts are what is left, and once for the last
-  /// report of a run, so they are those after the run. A
+  /// A report recomposes what is already held at once. The lists and counts of what is not backed
+  /// up are the ledger's, so while items move it is read again, at most every [readEvery] however
+  /// many reports come; it is read once as a run begins to wait, and once more for the last
+  /// report of a run. A
   /// report from an older run than the newest one seen, one after the last report of its run,
   /// and anything after [dispose] is dropped.
   RunObserver get runObserver => _onReport;
@@ -98,13 +109,56 @@ class PhotosBackupStatusController {
     final beginsToWait =
         _waits(report) && (current == null || !_waits(current));
     _run = report;
-    if (report.isFinal) {
+    if (!report.isFinal) {
+      final moved = _movedBy(report);
+      if (moved != _moved) {
+        _moved = moved;
+        _liveRead ??= Timer(_readPause, _readLive);
+      }
+    } else {
+      _liveRead?.cancel();
+      _liveRead = null;
+      _moved = null;
       // Whatever the ledger said before the end, or is being read for now, predates it.
       _awaitingRead = true;
       _firstReadAfterRun = _reads + 1;
     }
     _publish();
-    if (report.isFinal || beginsToWait) unawaited(refresh());
+    if (report.isFinal) {
+      unawaited(refresh());
+    } else if (beginsToWait) {
+      unawaited(_read(keepOnFailure: true));
+    }
+  }
+
+  static (int, int, int, int, int) _movedBy(RunProgress report) => (
+    report.runId,
+    report.itemsFound,
+    report.itemsDone,
+    report.itemsSkipped,
+    report.itemsFailed,
+  );
+
+  static const _longestPause = Duration(seconds: 30);
+
+  // The ledger is read where the screen is drawn, and a large one takes a while: the reads of a
+  // run may take a fiftieth of the time at most.
+  Duration get _readPause {
+    final rest = _lastRead * 50;
+    if (rest <= readEvery) return readEvery;
+    // A read the phone slept through says nothing about the ledger.
+    return rest < _longestPause ? rest : _longestPause;
+  }
+
+  Future<void> _readLive() async {
+    final read = Stopwatch()..start();
+    final before = _moved;
+    await _read(keepOnFailure: true);
+    _lastRead = read.elapsed;
+    // Over meanwhile, or the next run has asked for its own read.
+    if (_disposed || _moved == null || (_liveRead?.isActive ?? false)) return;
+    // Something moved during the read: once more.
+    _liveRead = _moved == before ? null : Timer(_readPause, _readLive);
   }
 
   // Every item that is left waits for the server and the library is read: nothing is being
@@ -121,7 +175,10 @@ class PhotosBackupStatusController {
 
   /// Reads the ledger again. A read that ends after [dispose], after a newer read was shown, or
   /// that began before the last run ended, is dropped.
-  Future<void> refresh() async {
+  Future<void> refresh() => _read();
+
+  // With [keepOnFailure] a read that fails leaves what is shown.
+  Future<void> _read({bool keepOnFailure = false}) async {
     if (_disposed) return;
     final ticket = ++_reads;
     PhotosBackupStatus next;
@@ -132,6 +189,7 @@ class PhotosBackupStatusController {
       );
       next = _statusOf(snapshot, await _sent());
     } on Object {
+      if (keepOnFailure) return;
       next = PhotosBackupStatus(phase: PhotosBackupPhase.unreadable);
     }
     if (_disposed || ticket < _appliedRead || ticket < _firstReadAfterRun) {
@@ -139,7 +197,7 @@ class PhotosBackupStatusController {
     }
     _appliedRead = ticket;
     _awaitingRead = false;
-    _retryError = false;
+    if (!keepOnFailure) _retryError = false;
     _ledgerStatus = next;
     _publish();
   }
@@ -171,6 +229,7 @@ class PhotosBackupStatusController {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _liveRead?.cancel();
     _status.dispose();
   }
 
