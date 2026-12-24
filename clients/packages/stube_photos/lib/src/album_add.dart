@@ -32,8 +32,8 @@ String albumAddFailure(StubeProblem? problem, int count) =>
     problem?.title ??
     (count > 1 ? 'Could not add these photos.' : 'Could not add this photo.');
 
-/// Asks before photos go into a shared album. Someone who contributes to it is first told who
-/// will see them, and cannot add while that cannot be said.
+/// Asks before photos go into a shared album. It first says who will see them, and nothing can
+/// be added while that cannot be said.
 class AlbumAddConfirm extends StatefulWidget {
   /// Creates the question for [count] photos.
   const AlbumAddConfirm({
@@ -100,7 +100,7 @@ class _AlbumAddConfirmState extends State<AlbumAddConfirm> {
   @override
   void initState() {
     super.initState();
-    if (_contributes) unawaited(_read());
+    unawaited(_read());
   }
 
   Future<void> _read() async {
@@ -138,7 +138,7 @@ class _AlbumAddConfirmState extends State<AlbumAddConfirm> {
       setState(
         () => _audience = [
           _whoSees(audience, names),
-          '$owner can share it with more people later.',
+          if (_contributes) '$owner can share it with more people later.',
           'People who see the album can download the originals, which include '
               'where each photo was taken.',
         ],
@@ -171,7 +171,7 @@ class _AlbumAddConfirmState extends State<AlbumAddConfirm> {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final audience = _audience;
     final photos = widget.count == 1 ? '1 photo' : '${widget.count} photos';
-    final ready = !_contributes || audience != null;
+    final ready = audience != null;
     return Padding(
       padding: EdgeInsets.symmetric(
         horizontal: tokens.space5,
