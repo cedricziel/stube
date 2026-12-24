@@ -183,6 +183,7 @@ final class ForegroundRun {
     required this.policy,
     this.since,
     this.albums,
+    this.stillChosen = _yes,
     required this.conditions,
     required this.lockFile,
     required this.freeBytes,
@@ -245,6 +246,11 @@ final class ForegroundRun {
 
   /// The ids of the albums this backup covers, or `null` for all photos.
   final Set<String>? albums;
+
+  /// Whether what is saved still asks for [albums]; asked before anything new starts.
+  final Future<bool> Function() stillChosen;
+
+  static Future<bool> _yes() async => true;
 
   /// The network and battery now, read before every item.
   final Future<DeviceConditions> Function() conditions;
@@ -971,6 +977,8 @@ final class _Session {
     while (!_halted) {
       final next = _wake.next;
       final conditions = await run.conditions();
+      if (_halted) return;
+      if (!await run.stillChosen()) return _stopWith('cancelled');
       if (_halted) return;
       final all = run.policy.decide('photo', conditions, origin: origin);
       // With nothing left to send, a network that goes now costs nobody a wait.

@@ -244,6 +244,7 @@ void main() {
     Future<DeviceFolderResult> Function()? verifyWith,
     DateTime? since,
     Set<String>? albums,
+    Future<bool> Function()? stillChosen,
     Future<DeviceFolderHashes> Function()? continuedFolder,
     Duration networkWait = Duration.zero,
   }) => ForegroundRun(
@@ -258,6 +259,7 @@ void main() {
     policy: policy,
     since: since,
     albums: albums,
+    stillChosen: stillChosen ?? () async => true,
     conditions: () async {
       whenConditionsRead?.call();
       return now;
@@ -670,6 +672,20 @@ void main() {
         expect(ended.uploaded, 1);
         expect(linkedNames(), ['IMG_4.jpg']);
         expect(await status('p1'), 'uploading', reason: 'row untouched');
+      });
+
+      test('new_choice_applies_before_the_next_item', () async {
+        library.assetList = [photo(3), photo(2), photo(1)];
+
+        final ended = await runOnce(
+          with_: runner(
+            stagedAhead: 1,
+            stillChosen: () async => linker.requests.isEmpty,
+          ),
+        );
+
+        expect(ended.stopReason, 'cancelled');
+        expect(ended.uploaded, lessThan(3));
       });
 
       test('albums_that_cannot_be_read_send_nothing', () async {
