@@ -15,7 +15,7 @@ This developer pilot runs in a Linux terminal with glibc, GLib 2, procfs, xdg-op
 2. Sign in through the browser. Enter the number of the folder you want. The terminal prints the new local folder under `~/.stube-linux`. Press Ctrl+H in your file manager to show hidden folders.
 3. Wait for **Verified** beside the document. Open the local copy in your usual editor. You can close the command and work offline. On return, run it again and sign in to the same account and household. While running it checks every 30 seconds. Verify the saved document from Files on another device.
 
-Only existing regular documents up to 16 MiB in that folder participate. Subfolders, new files, hidden entries, ambiguous names, links and external storage are excluded. Keep the originals. Moving, renaming or deleting a document never removes the other copy. Restore the original name and location before resuming.
+By default, only existing regular documents up to 16 MiB in that folder participate. Subfolders, new files, hidden entries, ambiguous names, links and external storage are excluded. Keep the originals. Moving, renaming or deleting a document never removes the other copy. Restore the original name and location before resuming.
 
 ## Keep both drafts
 
@@ -44,3 +44,11 @@ If the server was rebuilt and the browser no longer recognizes the command, run 
 ## Include new documents from Files
 
 After pairing, stop the command and run `dart run bin/stube.dart https://home.example tree`. Type `include` to receive new documents and managed subfolders and sync edits inside them. This choice persists. Resolve a nested conflict with its relative path, such as `compare 'Plans/Trip.txt'`. Restore a missing or renamed item to resume discovery. A link or unsupported item can also block a path. Names that collide after Unicode normalization or case folding, or contain characters unknown to the installed GLib, pause the check.
+
+## Send new documents from the laptop
+
+Review everything already in your paired folder. Move anything private outside it before enabling this option. On each laptop, stop the command, run `dart run bin/stube.dart https://home.example both` and type `include`. This includes the tree option and **uploads existing local-only documents** as well as future additions. Disconnect to stop this pairing.
+
+Try it with two synthetic documents. Offline on one laptop, create `Plans/Route.txt`. On the other, create `Plans/Stops.txt`. Reconnect and run the command on both laptops. Wait for both files to show **Verified** on each. If two people choose the same name for different documents, compare the drafts before publishing. A rejected upload may also leave an `Unsent-` copy outside the pairing.
+
+Renames and deletions still need manual attention. Restore missing names first. Links, hidden names, local names outside Unicode NFC, special files and documents above 16 MiB stay excluded. Keep those originals separately.

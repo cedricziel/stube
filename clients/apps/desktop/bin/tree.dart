@@ -5,6 +5,11 @@ extension Tree on Pair {
   /// Include new and nested documents on this and future checks.
   void includeTree() {
     if (folder == null) throw StateError('Pair a folder first');
+    if (_data['create'] == true) {
+      throw StateError(
+        'Two-way creation is already enabled. Disconnect to stop it.',
+      );
+    }
     _data['folders'] ??= <_Json>[];
     _save();
   }
@@ -33,6 +38,22 @@ extension Tree on Pair {
           'Ambiguous sibling names. Check ${jsonEncode(prefix)}',
         );
       }
+      if (_data['create'] == true) {
+        final remoteNames = items.map((item) => item.name).toSet();
+        final pending = [
+          for (final name in localNames)
+            if (!remoteNames.contains(name)) '$prefix$name',
+        ];
+        while (pending.isNotEmpty) {
+          final path = pending.removeLast();
+          final name = path.split('/').last;
+          if (!safeName(name) || name != _unicode(name)) continue;
+          if (_kind(path) == FileSystemEntityType.directory) {
+            final dir = Directory('${local.path}/$path');
+            pending.addAll(_names(dir).map((child) => '$path/$child'));
+          }
+        }
+      }
       final names = <String>{};
       for (final node in items) {
         final path = '$prefix${node.name}';
@@ -58,20 +79,28 @@ extension Tree on Pair {
     return nodes;
   }
 
+  List<String> _names(Directory dir) {
+    final names = _pinned(
+      dir,
+      (fd, arena) =>
+          Directory('/proc/self/fd/$fd')
+              .listSync(followLinks: false)
+              .map((f) => f.path.split('/').last)
+              .toList(),
+    );
+    if (names.map(_nameKey).toSet().length != names.length) {
+      throw StateError('Ambiguous local names');
+    }
+    return names;
+  }
+
   Iterable<String> _localOnly(Map<String, FilesNode> remote) sync* {
     for (final prefix in [
       '',
       for (final e in remote.entries)
         if (e.value.kind == 'folder') '${e.key}/',
     ]) {
-      final names = _pinned(
-        Directory('${local.path}/$prefix'),
-        (fd, arena) =>
-            Directory('/proc/self/fd/$fd')
-                .listSync(followLinks: false)
-                .map((file) => file.path.split('/').last)
-                .toList(),
-      );
+      final names = _names(Directory('${local.path}/$prefix'));
       for (final name in names) {
         final path = '$prefix$name';
         if (!remote.containsKey(path)) yield path;
@@ -103,6 +132,19 @@ extension Tree on Pair {
         );
         return;
       }
+    }
+    final creating = _data['creating'] as _Json?;
+    if (creating != null) {
+      final path = creating['path'] as String;
+      final expected = creating['bytes'] == null
+          ? FileSystemEntityType.directory
+          : FileSystemEntityType.file;
+      if (_kind(path) != expected) {
+        report('Restore moved or deleted ${jsonEncode(path)}');
+        return;
+      }
+      await _create(creating);
+      return;
     }
     var complete = true;
     for (final item in remote.entries) {
@@ -137,7 +179,15 @@ extension Tree on Pair {
       stdout.writeln('${result ?? "Verified"} ${jsonEncode(path)}');
     }
     for (final path in _localOnly(remote)) {
-      report('Outside pairing locally ${jsonEncode(path)}');
+      if (_data['create'] == true) {
+        final split = path.lastIndexOf('/');
+        final parent = split < 0
+            ? folder!
+            : remote[path.substring(0, split)]!.id;
+        if (!await _add(path, parent, report)) return;
+      } else {
+        report('Outside pairing locally ${jsonEncode(path)}');
+      }
       complete = false;
     }
     if (complete) {

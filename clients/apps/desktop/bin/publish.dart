@@ -14,6 +14,31 @@ String _key() {
 }
 
 extension _Publication on Pair {
+  Future<String?> _upload(String key, String hash, List<int> bytes) async {
+    final result =
+        await ResumableUploader(
+          client: client,
+          store: InMemoryUploadStateStore(),
+        ).upload(
+          itemKey: key,
+          blake3: hash,
+          size: bytes.length,
+          source: _Snapshot(bytes),
+        );
+    if (result is UploadFailure) {
+      if (result.kind == UploadFailureKind.signInRequired ||
+          result.kind == UploadFailureKind.authRetry ||
+          result is UploadServerFailure &&
+              [401, 403, 404].contains(result.status)) {
+        throw SignedOut();
+      }
+      return result.retryable
+          ? 'Upload pending'
+          : 'Upload paused. Check file size and quota';
+    }
+    return null;
+  }
+
   Future<String?> _publish(
     _Json entry,
     FilesNode node,
@@ -37,27 +62,8 @@ extension _Publication on Pair {
     final hash = digest(bytes);
     if (body['blob'] != hash) throw StateError('Damaged pending draft');
     final key = pending['key'] as String;
-    final result =
-        await ResumableUploader(
-          client: client,
-          store: InMemoryUploadStateStore(),
-        ).upload(
-          itemKey: key,
-          blake3: hash,
-          size: bytes.length,
-          source: _Snapshot(bytes),
-        );
-    if (result is UploadFailure) {
-      if (result.kind == UploadFailureKind.signInRequired ||
-          result.kind == UploadFailureKind.authRetry ||
-          result is UploadServerFailure &&
-              [401, 403, 404].contains(result.status)) {
-        throw SignedOut();
-      }
-      return result.retryable
-          ? 'Upload pending'
-          : 'Upload paused. Check file size and quota';
-    }
+    final status = await _upload(key, hash, bytes);
+    if (status != null) return status;
     FilesNode confirmed;
     try {
       final response = await client.put<Object?>(
