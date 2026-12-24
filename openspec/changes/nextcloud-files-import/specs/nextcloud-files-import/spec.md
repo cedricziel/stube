@@ -68,3 +68,9 @@ The importer SHALL stop before continuing into a shared destination, even when t
 
 - **WHEN** the owner creates an item in a private Home folder through either surface and repeats the same request with its original Idempotency-Key
 - **THEN** both surfaces enforce the same condition and each retry returns its original result without another copy
+
+#### Scenario: A group gains a reader during creation
+
+- **WHEN** adding another reader to a group with inherited access races a guarded file or folder creation
+- **THEN** REST and MCP SHALL hold the same lock through privacy validation and creation, serializing both with the membership change
+- **AND** if membership commits first, creation fails with 403 `urn:stube:problem:forbidden` and no item appears

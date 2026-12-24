@@ -12,6 +12,6 @@
 
 ## 3. Publish offline edits and resolve conflicts
 
-- [ ] 3.1 Start with `restart_publishes_offline_edit_once_after_lost_reply` and `newer_local_edit_remains_pending`. Persist pending edits and conditionally replace only the reviewed version. Exercise the real Files service.
+- [ ] 3.1 Start with `restart_publishes_offline_edit_once_after_lost_reply`, `restart_replays_original_bytes_after_local_reedit` and `replacement_checks_content_version_after_metadata_change`. Persist immutable request bytes and later edits separately and conditionally replace only the reviewed version. Exercise the real Files service.
 - [ ] 3.2 Start with `concurrent_edits_keep_both_drafts`, `edit_during_download_survives` and `late_remote_edit_reopens_conflict`. Let the member compare drafts and confirm the chosen result. Document setup, limits and recovery in the user guide.
 - [ ] 3.3 Verify `concurrent_edits_keep_both_drafts` on a Linux laptop with a second editor in Files. Run focused Flutter tests, analysis, `make check-dart-visuals`, `make spec-check` and the verify skill. Require all applicable PR checks to pass.

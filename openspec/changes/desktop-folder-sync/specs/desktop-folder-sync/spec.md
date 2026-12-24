@@ -31,8 +31,8 @@ The client SHALL reconcile edits automatically while running, preserve pending w
 
 #### Scenario: Lost response
 
-- **WHEN** a successful replacement is retried with the same Idempotency-Key after a lost response
-- **THEN** only one replacement is recorded and any subsequent local edit remains pending
+- **WHEN** the response is lost, the member edits again and the client restarts
+- **THEN** the retry uses the exact original bytes, precondition and Idempotency-Key, only one replacement is recorded and any subsequent local edit remains pending
 
 #### Scenario: Edit in Files
 
