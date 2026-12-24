@@ -806,6 +806,65 @@ mod tests {
         assert_eq!(world.bob_sees([still, clip]).await, [false, false]);
     }
 
+    /// A Live Photo of Alice's in the shared album: the still, and the clip as a video that is
+    /// no item of its own, with the pair set up as the pairing job leaves it.
+    async fn live_photo_in_album(world: &World) -> (Uuid, Uuid) {
+        let still = world.mine(1).await;
+        let clip = world.mine(2).await;
+        let space = Uuid::now_v7();
+        let mut tx = begin(world.db.db(), world.home).await;
+        sqlx::query("UPDATE m_photos.assets SET space_id = $1 WHERE id IN ($2, $3)")
+            .bind(space)
+            .bind(still)
+            .bind(clip)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE m_photos.assets SET kind = 'video', media_type = 'video/quicktime', \
+             motion_of = $1, file_etag = '\"clip\"', duration_ms = 2800 WHERE id = $2",
+        )
+        .bind(still)
+        .bind(clip)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        sqlx::query("DELETE FROM m_photos.album_items WHERE asset_id = $1")
+            .bind(clip)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        (still, clip)
+    }
+
+    #[tokio::test]
+    async fn a_member_of_a_shared_album_plays_the_motion_of_its_live_photos() {
+        let world = World::new("member").await;
+        let (still, clip) = live_photo_in_album(&world).await;
+        world.check().await;
+        let bob = crate::http::tests::gateway_app(world.db.db(), world.bob.clone());
+        let carol = crate::http::tests::gateway_app(world.db.db(), world.carol.clone());
+
+        let (status, _, body) = crate::http::tests::motion(&bob, still, "", None).await;
+        assert_eq!(
+            status,
+            http::StatusCode::OK,
+            "{}",
+            String::from_utf8_lossy(&body)
+        );
+        assert_eq!(world.bob_sees([still, clip]).await, [true, true]);
+        assert_eq!(body.as_ref(), crate::http::tests::CLIP_BYTES);
+        let (status, ..) = crate::http::tests::motion(&bob, still, "", Some("bytes=0-3")).await;
+        assert_eq!(status, http::StatusCode::PARTIAL_CONTENT);
+        // Someone the album is not shared with gets nothing, and the clip is still no asset
+        // of its own for the member: it answers as the still's motion only.
+        let (status, ..) = crate::http::tests::motion(&carol, still, "", None).await;
+        assert_eq!(status, http::StatusCode::NOT_FOUND);
+        let (status, ..) = crate::http::tests::motion(&bob, clip, "", None).await;
+        assert_eq!(status, http::StatusCode::NOT_FOUND, "a clip has no clip");
+    }
+
     #[tokio::test]
     async fn adding_to_a_shared_album_queues_one_debounced_check() {
         let world = World::new("member").await;
