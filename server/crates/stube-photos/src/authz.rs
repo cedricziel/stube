@@ -43,7 +43,7 @@ pub fn types() -> [AuthzTypeDef; 2] {
             .members_only_relation("contributor")
             .permission("edit", ["owner", "editor"])
             .permission("add", ["owner", "contributor"])
-            .permission("view", ["viewer", "contributor", "edit"])
+            .permission("view", ["viewer", "add", "edit"])
             .permission("delete", ["owner"])
             .permission("share", ["owner"])
             .visibility("view")

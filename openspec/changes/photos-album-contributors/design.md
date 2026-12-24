@@ -15,11 +15,11 @@ Missing: every write is gated on the owner, the check judges every photo by the 
 ```
 relation contributor: [core/account, core/household#edit]   # members only
 permission add:  owner | contributor
-permission view: viewer | contributor | edit
+permission view: viewer | add | edit
 share_role contributor -> add
 ```
 
-The `editor` relation is not used: `edit` renames the album and removes anyone's photos. `contributor` gives `view` and `add` and nothing else.
+The `editor` relation is not used: `edit` renames the album and removes anyone's photos. `contributor` gives `view` and `add` and nothing else. `view` is written as `add` rather than `contributor` (the same people) because the engine starts only when every permission a share role reaches implies the role's own, here `add`.
 
 The engine already keeps one share role for each subject of an object, so posting a share for the same subject with the other role changes it and keeps its id. `viewer` stays the default. Links are refused as today, because neither relation accepts a link.
 

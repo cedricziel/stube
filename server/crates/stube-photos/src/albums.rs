@@ -382,9 +382,7 @@ async fn cover_among(
             .await
             .map_err(|error| Problem::internal(&error))?;
     if let Some(chosen) = chosen {
-        if others.contains(&chosen) {
-            return Ok(Some(chosen));
-        }
+        // The caller's copy first: the album lists it in place of the one someone else added.
         if let Some(own) = own {
             let content = crate::curation::content_of(tx, &[own, chosen]).await?;
             let copy = content
@@ -393,6 +391,9 @@ async fn cover_among(
             if own == chosen || copy {
                 return Ok(Some(own));
             }
+        }
+        if others.contains(&chosen) {
+            return Ok(Some(chosen));
         }
     }
     let candidates: Vec<Uuid> = own.into_iter().chain(others.iter().copied()).collect();
@@ -856,29 +857,59 @@ async fn held_items(
         members.cover = cover;
         members.items.push((id, failed));
     }
-    Ok(albums
-        .into_iter()
-        .map(|(album, members)| {
-            let shown: HashSet<Uuid> = listed
-                .among(members.items.iter().copied())
-                .ids
-                .into_iter()
-                .collect();
-            let explicit = members.cover.and_then(|explicit| {
-                let wanted = listed.shown_of(explicit);
-                shown.iter().find(|id| listed.shown_of(**id) == wanted)
-            });
-            let cover = explicit.copied().or_else(|| {
-                members
-                    .items
-                    .iter()
-                    .map(|(id, _)| *id)
-                    .find(|id| shown.contains(id))
-            });
-            let count = i64::try_from(shown.len()).unwrap_or(i64::MAX);
-            (album, Held { count, cover })
-        })
-        .collect())
+    let mut held = HashMap::new();
+    for (album, members) in albums {
+        let shown: HashSet<Uuid> = listed
+            .among(members.items.iter().copied())
+            .ids
+            .into_iter()
+            .collect();
+        let mut explicit = members.cover.and_then(|explicit| {
+            let wanted = listed.shown_of(explicit);
+            shown
+                .iter()
+                .find(|id| listed.shown_of(**id) == wanted)
+                .copied()
+        });
+        if explicit.is_none()
+            && let Some(chosen) = members.cover
+        {
+            explicit = own_copy(tx, chosen, &members.items, &shown).await?;
+        }
+        let cover = explicit.or_else(|| {
+            members
+                .items
+                .iter()
+                .map(|(id, _)| *id)
+                .find(|id| shown.contains(id))
+        });
+        let count = i64::try_from(shown.len()).unwrap_or(i64::MAX);
+        held.insert(album, Held { count, cover });
+    }
+    Ok(held)
+}
+
+/// The caller's photo that stands for a chosen cover someone else added: the same content,
+/// picked as [`cover_for`] picks.
+async fn own_copy(
+    tx: &mut HouseholdTx,
+    chosen: Uuid,
+    items: &[(Uuid, bool)],
+    shown: &HashSet<Uuid>,
+) -> Result<Option<Uuid>, Problem> {
+    if items.iter().any(|(id, _)| *id == chosen) {
+        return Ok(None);
+    }
+    let ids: Vec<Uuid> = shown.iter().copied().chain([chosen]).collect();
+    let content = crate::curation::content_of(tx, &ids).await?;
+    let Some(wanted) = content.get(&chosen) else {
+        return Ok(None);
+    };
+    Ok(items
+        .iter()
+        .filter(|(id, _)| shown.contains(id) && content.get(id) == Some(wanted))
+        .min_by_key(|(id, failed)| (*failed, *id))
+        .map(|(id, _)| *id))
 }
 
 /// The caller's own copy of the chosen cover, when the chosen one is someone else's.

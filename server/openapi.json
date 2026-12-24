@@ -2231,8 +2231,19 @@
         "type": "object"
       },
       "PhotosAlbum": {
-        "description": "An album as its owner sees it.",
+        "description": "An album as the caller sees it.",
         "properties": {
+          "audience": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PhotosAlbumAudience",
+                "description": "Who can view the album, told to whoever may add to it, so that they know whom they\nadd for. Absent for everyone else."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "cover": {
             "description": "The global id of the cover asset, a photo the caller may see.",
             "type": [
@@ -2319,6 +2330,27 @@
         },
         "required": [
           "items"
+        ],
+        "type": "object"
+      },
+      "PhotosAlbumAudience": {
+        "description": "Who can view an album.",
+        "properties": {
+          "accounts": {
+            "description": "The accounts that can, without the caller, `stube:core:account:<uuid>`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "everyone": {
+            "description": "Whether everyone in the household, guests aside, can.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "everyone",
+          "accounts"
         ],
         "type": "object"
       },

@@ -1246,8 +1246,8 @@ async fn contributor_adds_and_takes_back() {
         seen.text
     );
 
-    let removed =
-        f.rest_with_idempotency(&contributor, "DELETE", &assets, Some(body.clone()), "two");
+    let remove = format!("{assets}/remove");
+    let removed = f.rest_with_idempotency(&contributor, "POST", &remove, Some(body.clone()), "two");
     assert_eq!(removed.status, 200, "{}", removed.text);
     assert_eq!(removed.body["removed"], body["assets"], "{}", removed.text);
     sees_at_once(&f, &owner, &album, 0);
