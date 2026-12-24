@@ -136,6 +136,9 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
 
   /// Whether the person is asked to leave the shared album.
   bool _leaving = false;
+
+  /// Whether the shares are being ended now; nothing closes the question meanwhile.
+  bool _leaveRunning = false;
   String? _nextCursor;
   String? _failedCursor;
   bool _failedFirstPage = false;
@@ -1418,7 +1421,10 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             menuOnly: true,
             onPressed: _leaving || _remaining != null
                 ? null
-                : () => setState(() => _leaving = true),
+                : () => setState(() {
+                    _leaving = true;
+                    _leaveRunning = false;
+                  }),
           ),
       ],
     );
@@ -1443,6 +1449,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
                     onRetryAfter: _retryAfter,
                     onLeft: onLeft,
                     onCancel: _stay,
+                    onLeaving: (running) => _leaveRunning = running,
                     enabled: _remaining == null,
                   ),
                 ),
@@ -1592,6 +1599,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   }
 
   void _stay() {
+    if (_leaveRunning) return;
     setState(() => _leaving = false);
     _albumsBack.requestFocus();
   }
