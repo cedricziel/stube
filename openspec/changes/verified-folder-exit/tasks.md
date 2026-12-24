@@ -2,7 +2,7 @@
 
 ## 1. Copy and check the visible tree
 
-- [ ] 1.1 Start with failing `copies current documents and phone originals into separate runs` and `reports denied and unverified paths`. Stream Files reads into a fresh directory and verify saved bytes to unblock the member action.
+- [x] 1.1 Start with failing `copies current documents and phone originals into separate runs` and `reports denied and unverified paths`. Stream Files reads into a fresh directory and verify saved bytes to unblock the member action.
 
 ## 2. Export from Files
 
