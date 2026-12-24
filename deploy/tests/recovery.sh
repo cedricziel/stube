@@ -109,6 +109,7 @@ test -z "$(ls -A offsite)"
 rmdir offsite
 mv disconnected offsite
 export STUBE_OPS__SECRETS_DIR="$work/keys/db"
+psql -v ON_ERROR_STOP=1 -c "ALTER ROLE stube_admin SET idle_session_timeout = '2s'"
 ln -s "$(command -v pg_restore)" real-restore
 mkdir check-client
 cat >check-client/pg_restore <<'CHECK'
@@ -116,6 +117,7 @@ cat >check-client/pg_restore <<'CHECK'
 if [ "$1" = --no-owner ]; then
     case "$PGUSER" in stube_drill_*) ;; *) exit 1 ;; esac
     test "$PGUSER" = "$PGDATABASE" || exit 1
+    sleep 3
 fi
 exec ./real-restore "$@"
 CHECK
@@ -137,6 +139,7 @@ reject 3 "$bin" backup verify "$set_path" --deep
 test "$(psql -Atc "SELECT count(*) FROM pg_database WHERE datname LIKE 'stube_drill_%'")" = 0
 test "$(psql -Atc "SELECT count(*) FROM pg_roles WHERE rolname LIKE 'stube_drill_%'")" = 0
 export PATH=$original_path
+psql -v ON_ERROR_STOP=1 -c "ALTER ROLE stube_admin RESET idle_session_timeout"
 mv good.json "$set_path/manifest.json"
 export STUBE_SERVER__MASTER_KEY_FILE="$work/keys/master.key"
 restore() { "$bin" restore --from "$set_path" "$@"; }
