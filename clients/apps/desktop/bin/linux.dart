@@ -33,13 +33,20 @@ const _directoryFlag = 0x10000;
 const _nonBlock = 0x800;
 
 T _pinned<T>(Directory dir, T Function(int, Arena) action) => using((arena) {
-  final fd = _open(
-    _cwd,
-    dir.path.toNativeUtf8(allocator: arena),
-    _directoryFlag | _noFollow,
-  );
-  if (fd < 0) throw StateError('Folder missing or linked');
+  var fd = _open(_cwd, '/'.toNativeUtf8(allocator: arena), _directoryFlag);
   try {
+    for (final part
+        in dir.absolute.path.split('/').where((part) => part.isNotEmpty)) {
+      if (part == '..') throw StateError('Unsafe directory');
+      final next = _open(
+        fd,
+        part.toNativeUtf8(allocator: arena),
+        _directoryFlag | _noFollow,
+      );
+      if (next < 0) throw StateError('Folder missing or linked');
+      _close(fd);
+      fd = next;
+    }
     return action(fd, arena);
   } finally {
     _close(fd);
@@ -84,10 +91,12 @@ Directory install(
   String name,
   List<int> bytes, {
   Directory? recovery,
+  Directory? staging,
 }) {
   if (!safeName(name)) throw StateError('Invalid name');
   final exchange = recovery != null;
-  final work = recovery ?? directory.parent.createTempSync('.incoming-');
+  final work =
+      recovery ?? (staging ?? directory.parent).createTempSync('.incoming-');
   final temp = File('${work.path}/$name')..writeAsBytesSync(bytes, flush: true);
   _pinned(directory, (parent, arena) {
     if (_rename(
@@ -110,3 +119,38 @@ Directory install(
   }
   return work;
 }
+
+// Files compares sibling names by NFC, full case folding, then NFC again.
+final _glib = DynamicLibrary.open('libglib-2.0.so.0');
+final _normalize = _glib
+    .lookupFunction<
+      Pointer<Utf8> Function(Pointer<Utf8>, IntPtr, Int32),
+      Pointer<Utf8> Function(Pointer<Utf8>, int, int)
+    >('g_utf8_normalize');
+final _fold = _glib
+    .lookupFunction<
+      Pointer<Utf8> Function(Pointer<Utf8>, IntPtr),
+      Pointer<Utf8> Function(Pointer<Utf8>, int)
+    >('g_utf8_casefold');
+final _free = _glib
+    .lookupFunction<Void Function(Pointer<Utf8>), void Function(Pointer<Utf8>)>(
+      'g_free',
+    );
+final _defined = _glib
+    .lookupFunction<Int32 Function(Uint32), int Function(int)>(
+      'g_unichar_isdefined',
+    );
+String _unicode(String name, {bool fold = false}) => using((arena) {
+  if (name.runes.any((rune) => _defined(rune) == 0)) {
+    throw StateError(
+      'Name uses characters unsupported by this Linux Unicode version. Review names before syncing.',
+    );
+  }
+  final nfc = _normalize(name.toNativeUtf8(allocator: arena), -1, 1);
+  arena.onReleaseAll(() => _free(nfc));
+  if (!fold) return nfc.toDartString();
+  final folded = _fold(nfc, -1);
+  arena.onReleaseAll(() => _free(folded));
+  return _unicode(folded.toDartString());
+});
+String _nameKey(String name) => _unicode(name, fold: true);
