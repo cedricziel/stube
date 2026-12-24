@@ -532,3 +532,10 @@ Group 44 is an approved capability-level sequencing exception and intentionally 
 - [x] 44.5 Backup settings: network and charger rules, and "Turn off backup"; failing tests `changed_network_rule_applies_to_the_next_request`, `turn_off_stops_the_run_and_schedules`, `turn_on_continues_the_same_folder`, `turn_off_cancels_held_chunks`.
 - [x] 44.6 Phone albums appear in the Stube library, with the setting "Create my phone albums in Stube"; failing tests `setting_is_on_for_selected_and_off_for_all`, `all_photos_creates_every_album_that_is_not_shared`, `turning_it_off_deletes_nothing`, `album_is_created_once_and_only_added_to`, `taken_name_gets_the_device_in_brackets`, `renamed_album_keeps_its_name`, `deleted_album_is_not_created_again`, `removed_photo_is_not_added_again`.
 
+## 45. Album pages look like the Library (scope `app-photos`)
+
+Requires: mobile-apps group 37.
+
+- [x] 45.1 One bar and full-height photos on an open album and its share page; failing tests `open_album_has_one_bar_with_its_name_and_count`, `album_photos_fill_the_page_with_the_library_margins`, `library_tab_keeps_its_bar_while_an_album_is_open`, `page_bar_moves_the_last_actions_into_the_menu`.
+- [ ] 45.2 The same bar and margins on the album list, albums left behind, and the new and edit album pages; Leave album moves behind More actions; failing test `album_pages_share_one_bar`.
+- [ ] 45.3 A photo opened from an album uses the Library's full-screen viewer, titled with its date; failing test `album_photo_opens_in_the_library_viewer`.

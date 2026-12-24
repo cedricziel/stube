@@ -26,7 +26,9 @@ All months are one scrolling list, so finding an old photo is one drag, not one 
 
 `PhotosTimelineLayout` says where each month lies: a loaded month is measured from its day groups, an unloaded one is estimated as a month heading, one day heading and `ceil(count / columns)` rows. Day breaks are unknown until a body arrives, so heights are corrected then. The list grows both ways from an anchor at the photo the person looks at, so a correction above it does not move the view.
 
-The handle's position maps to a month through the same layout, and its label comes from the bucket key, so a fast drag never names a date that is not there. While it moves, nothing is requested. **Go to month** is the same jump by name, and is the way for a screen reader. Pull to refresh works at the newest end of the list. The Library tab goes to the newest photo. The bar names the month of the photos at the top through `PhotosLibraryMonthTitle`.
+While a refresh reads the index again, the list keeps the month names and counts, with no bodies, so the person keeps their place. Account change, access loss and errors drop those too.
+
+The handle's position maps to a month through the same layout, and its label comes from the bucket key, so a fast drag never names a date that is not there. It shows while the list scrolls and for two seconds after, so that at rest it takes no tap from a tile, and only for a list of more than two screens. It has no semantics node. While it moves, nothing is requested: the list reports no new months in view, and requests not sent yet wait in both loaders, where a tile that leaves the screen drops its own. **Go to month** is the same jump by name, and is the way for a screen reader. Pull to refresh works at the newest end of the list. The Library tab goes to the newest photo. The bar names the month of the photos at the top through `PhotosLibraryMonthTitle`.
 
 In Hub, keep bucket items, thumbnail bytes, and decoded images in memory only; do not write them to disk. The Photos app also keeps the months and thumbnails it has shown in the account's session cache, as mobile-apps A31 and `mobile-sync` describe; decoded images stay in memory there too. When the active account changes or access is denied, clear the affected in-memory Library data and rendered images immediately. Ignore late responses and response-body completions after account change, refresh generation change, access loss, bucket eviction, or disposal.
 
@@ -38,7 +40,8 @@ At 390dp width, use three square columns with 20dp content insets and 4dp gutter
 
 ## State and problem handling
 
-- A successful empty bucket list or empty month shows the empty Library state.
+- A successful empty bucket list shows the empty Library state, as do months that were all read and hold nothing. One empty month among others keeps its heading.
+- A month that cannot be read says why in its place. A retryable one offers Retry there, disabled until `Retry-After` has passed; no month is read before then.
 - A disabled Photos module follows the existing `404 urn:stube:problem:not-found` contract and shows a disabled state.
 - `403 urn:stube:problem:forbidden` on the bucket list or bucket contents clears this active session's Library and shows a denied state. A thumbnail `403 urn:stube:problem:forbidden` or `404 urn:stube:problem:not-found` removes only that asset and its rendered bytes. Neither path retries an authorization failure or missing asset.
 - `404 urn:stube:problem:derivative-unavailable` keeps the authorized asset with a retryable thumbnail state; it never falls back to a preview or original.

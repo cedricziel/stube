@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../stube_icon.dart';
 import '../theme/tokens.dart';
+import 'stube_page_bar.dart';
 
 /// One place the app goes: its label, its icon from the shared set and the page it shows.
 @immutable
@@ -59,6 +60,7 @@ class StubeScaffold extends StatefulWidget {
     this.current = 0,
     this.actions = const <Widget>[],
     this.aboveNavigation,
+    this.showBar = true,
     super.key,
   });
 
@@ -78,6 +80,10 @@ class StubeScaffold extends StatefulWidget {
   /// the foot of the window beside the rail on a wide screen, such as a [StubeProgressTray]. It
   /// stays across destinations, scrolls within a third of the body and takes no space when empty.
   final Widget? aboveNavigation;
+
+  /// Whether the top bar is shown. A page that draws its own [StubePageBar] turns it off; the
+  /// page then reaches the top of the window and keeps clear of the status bar itself.
+  final bool showBar;
 
   /// How many destinations the bottom bar shows before "More".
   static const barSlots = 4;
@@ -246,7 +252,14 @@ class _StubeScaffoldState extends State<StubeScaffold> {
     final bar = AppBar(
       title: title == null
           ? null
-          : _BarTitle(title: title, subtitle: selected?.subtitle),
+          : switch (selected?.subtitle) {
+              null => StubeBarTitle(title: title),
+              final subtitle => ValueListenableBuilder(
+                valueListenable: subtitle,
+                builder: (context, value, _) =>
+                    StubeBarTitle(title: title, subtitle: value),
+              ),
+            },
       titleSpacing: title == null ? null : tokens?.space5,
       actions: widget.actions,
     );
@@ -254,7 +267,7 @@ class _StubeScaffoldState extends State<StubeScaffold> {
     // One tree for both layouts: only the rail and the bar come and go, so the page is never
     // remounted when the window changes width.
     return Scaffold(
-      appBar: bar,
+      appBar: widget.showBar ? bar : null,
       body: LayoutBuilder(
         builder: (context, bounds) => Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -382,38 +395,6 @@ class _Slot extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => child;
-}
-
-/// A page title with the [subtitle] under it while there is one, in the bar's fixed height.
-class _BarTitle extends StatelessWidget {
-  const _BarTitle({required this.title, required this.subtitle});
-
-  final String title;
-  final ValueListenable<String?>? subtitle;
-
-  @override
-  Widget build(BuildContext context) {
-    final subtitle = this.subtitle;
-    if (subtitle == null) return Text(title);
-    final text = Theme.of(context).textTheme;
-    return ValueListenableBuilder(
-      valueListenable: subtitle,
-      builder: (context, value, _) => value == null
-          ? Text(title)
-          : FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: AlignmentDirectional.centerStart,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Text(title, style: text.titleMedium),
-                  Text(value, style: text.bodySmall),
-                ],
-              ),
-            ),
-    );
-  }
 }
 
 /// The sheet a phone uses instead of a dialog or a menu: a title and a column of content.

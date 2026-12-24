@@ -6,7 +6,7 @@ import 'package:stube_ui/stube_ui.dart';
 /// Ids of the built tiles whose rectangles overlap the grid's own viewport.
 Set<String> visibleTileIds(WidgetTester tester) {
   final scrollable = find.descendant(
-    of: find.byType(PhotosLibraryMonthGrid),
+    of: find.byType(PhotosLibraryTimelineGrid),
     matching: find.byType(Scrollable),
   );
   final viewport = tester.getRect(scrollable.first);

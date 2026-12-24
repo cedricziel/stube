@@ -88,6 +88,24 @@ void main() {
     expect(_controller(tester).position.maxScrollExtent, greaterThan(10000));
   });
 
+  testWidgets('an_unloaded_month_shows_empty_tiles', (tester) async {
+    _phone(tester);
+    await tester.pumpWidget(
+      _app(PhotosLibraryTimelineGrid(months: [_month('2019-07', 3)])),
+    );
+
+    final tiles = find.descendant(
+      of: find.byType(CustomScrollView),
+      matching: find.byType(ColoredBox),
+    );
+    expect(tiles, findsNWidgets(3));
+    for (var i = 0; i < 3; i++) {
+      final size = tester.getSize(tiles.at(i));
+      expect(size.width, greaterThan(100));
+      expect(size.height, size.width);
+    }
+  });
+
   testWidgets('a_body_arriving_above_does_not_move_the_view', (tester) async {
     _phone(tester);
     Widget grid(PhotosLibraryTimelineMonth july) =>

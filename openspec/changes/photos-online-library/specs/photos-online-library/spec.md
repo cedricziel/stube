@@ -89,7 +89,7 @@ The Library SHALL show every month in one list, newest first, each with its mont
 
 ### Requirement: Library finds a month quickly
 
-The Library SHALL offer a handle at the edge of the list that can be dragged to any month, and a **Go to month** choice that reaches the same months without dragging. Both SHALL take month names and order from the bucket list, never from loaded photos.
+The Library SHALL offer a handle at the edge of the list that can be dragged to any month, shown while a list of more than two screens scrolls and shortly after, and a **Go to month** choice that reaches the same months without dragging. Both SHALL take month names and order from the bucket list, never from loaded photos.
 
 #### Scenario: Drag the handle
 
@@ -166,8 +166,13 @@ The Library SHALL distinguish a disabled Photos module, denied access, an empty 
 
 #### Scenario: Library is empty
 
-- **WHEN** the bucket list succeeds with no months, or a month contains no visible items
+- **WHEN** the bucket list succeeds with no months, or every listed month is read and contains no items
 - **THEN** the Library shows its empty state without offering an inactive backup or import action
+
+#### Scenario: One month is empty
+
+- **WHEN** a month contains no items and another month does, or is not read yet
+- **THEN** the empty month keeps its heading with a count of no items and the list shows the other months
 
 #### Scenario: Retry a transient failure
 
