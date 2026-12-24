@@ -210,11 +210,11 @@ describe("Albums screen", () => {
   describe("coming back from Albums to another view", () => {
     const BUCKETS = "/api/photos/v1/timeline/buckets";
     const view = (url: URL) => `${url.searchParams.get("view") ?? ""}/${url.searchParams.get("kind") ?? ""}`;
-    /** The second a view's one photo was taken at, so the tiles of two views tell apart. */
-    const SECONDS: Record<string, string> = { "timeline/": "01", "favourites/": "02", "timeline/video": "03" };
+    /** The minute a view's one photo was taken at, so the tiles of two views tell apart. */
+    const MINUTES: Record<string, string> = { "timeline/": "01", "favourites/": "02", "timeline/video": "03" };
     const tileFor = (url: URL) => ({
-      id: asset(Number(SECONDS[view(url)])),
-      taken_local: `2026-07-12T10:00:${SECONDS[view(url)] ?? "00"}`,
+      id: asset(Number(MINUTES[view(url)])),
+      taken_local: `2026-07-12T10:${MINUTES[view(url)] ?? "00"}:00`,
       w: 1200,
       h: 800,
       kind: url.searchParams.get("kind") ?? "photo",
@@ -226,7 +226,7 @@ describe("Albums screen", () => {
       url.pathname === BUCKETS
         ? json({ buckets: [{ key: "2026-07", count: 1, etag: '"b"' }] }, { headers: { "content-type": "application/json", etag: '"l"' } })
         : json({ items: [tileFor(url)] }, { headers: { "content-type": "application/json", etag: `"c-${view(url)}"` } });
-    const photoAt = (second: string) => screen.findByRole("option", { name: new RegExp(`10:00:${second}`) });
+    const photoAt = (minute: string) => screen.findByRole("option", { name: new RegExp(`10:${minute}`) });
 
     it("albums_to_changed_view_loads_new_timeline", async () => {
       const app = open("/", { timeline: viewsOf, albums: () => pageOf([album(1)]) });
@@ -238,7 +238,7 @@ describe("Albums screen", () => {
 
       await photoAt("02");
       expect(screen.queryByRole("progressbar", { name: "Loading Photos timeline" })).toBeNull();
-      expect(screen.queryByRole("option", { name: /10:00:01/ })).toBeNull();
+      expect(screen.queryByRole("option", { name: /10:01/ })).toBeNull();
       expect(app.requests).toContain(`${BUCKETS}?view=favourites`);
     });
 
@@ -288,8 +288,8 @@ describe("Albums screen", () => {
       release(viewsOf(new URL(`http://stube.test${BUCKETS}/2026-07?view=timeline`)));
       await new Promise((resolve) => setTimeout(resolve, 50));
 
-      expect(screen.queryByRole("option", { name: /10:00:01/ })).toBeNull();
-      expect(screen.getByRole("option", { name: /10:00:02/ })).not.toBeNull();
+      expect(screen.queryByRole("option", { name: /10:01/ })).toBeNull();
+      expect(screen.getByRole("option", { name: /10:02/ })).not.toBeNull();
     });
   });
 });

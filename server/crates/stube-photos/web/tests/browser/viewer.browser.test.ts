@@ -59,7 +59,10 @@ describe("Photos viewer browser behavior", () => {
     const close = screen.getByRole("button", { name: "Close" }).getBoundingClientRect();
     const stage = present(dialog.querySelector(".stage")).getBoundingClientRect();
     expect(close.bottom).toBeLessThanOrEqual(innerHeight);
-    expect(stage.bottom).toBeLessThanOrEqual(close.top);
+    expect(stage.top).toBeGreaterThanOrEqual(close.bottom);
+    const next = screen.getByRole("button", { name: "Next photo" }).getBoundingClientRect();
+    expect(next.bottom).toBeLessThanOrEqual(innerHeight);
+    expect(stage.bottom).toBeLessThanOrEqual(next.top);
     await userEvent.keyboard("{ArrowRight}{ArrowRight}");
     expect(dialog.textContent).toContain("3 of 4 loaded");
     await userEvent.keyboard("{Escape}");

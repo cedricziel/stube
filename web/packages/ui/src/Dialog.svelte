@@ -8,8 +8,10 @@
     description,
     children,
     actions,
+    corner,
     onclose,
     fullscreen = false,
+    fill = false,
     placement = "center",
   }: {
     open?: boolean;
@@ -18,16 +20,24 @@
     children?: Snippet;
     /** The buttons at the bottom; the primary one last. */
     actions?: Snippet;
+    /**
+     * A control at the end of the title's row, such as Close: in view however long the content is.
+     * The first in the tab order, but not what the dialog focuses when it opens.
+     */
+    corner?: Snippet;
     /** Called after the dialog closes, however it closed. */
     onclose?: (() => void) | undefined;
     /** Fills the viewport, as a page on a phone. */
     fullscreen?: boolean;
+    /** With `fullscreen`: the content takes the height the title and the buttons leave, and no more. */
+    fill?: boolean;
     /** Centred, or along the bottom edge the way a phone's action sheet sits. */
     placement?: "center" | "bottom";
   } = $props();
 
   const id = $props.id();
   let dialog: HTMLDialogElement | undefined = $state();
+  let cornerBox: HTMLElement | undefined = $state();
   let opener: Element | null = null;
 
   $effect(() => {
@@ -35,7 +45,10 @@
     if (open && !dialog.open) {
       opener = document.activeElement;
       dialog.showModal();
-      (tabbable(dialog)[0] ?? dialog).focus();
+      const all = tabbable(dialog);
+      // Not a corner control: Enter pressed once too often would close what was just opened.
+      const first = all.find((el) => !cornerBox?.contains(el)) ?? all[0];
+      (first ?? dialog).focus();
     } else if (!open && dialog.open) {
       dialog.close();
     }
@@ -58,6 +71,7 @@
   bind:this={dialog}
   class="dialog"
   class:fullscreen
+  class:fill={fullscreen && fill}
   class:bottom={placement === "bottom"}
   aria-labelledby="{id}-title"
   aria-describedby={description === undefined ? undefined : `${id}-description`}
@@ -68,7 +82,12 @@
   }}
 >
   {#if open}
-    <h2 id="{id}-title" class="title">{title}</h2>
+    <div class="head">
+      <h2 id="{id}-title" class="title">{title}</h2>
+      {#if corner}<div bind:this={cornerBox} class="corner">
+          {@render corner()}
+        </div>{/if}
+    </div>
     {#if description !== undefined}
       <p id="{id}-description" class="description">{description}</p>
     {/if}
@@ -104,6 +123,18 @@
     border: 0;
     border-radius: 0;
   }
+  .dialog.fill[open] {
+    display: flex;
+    flex-direction: column;
+  }
+  /* On a screen too low for even this much, the dialog scrolls. */
+  .dialog.fill > .body {
+    display: grid;
+    flex: 1;
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+    min-block-size: calc(var(--space-16) * 2);
+  }
   /* Along the bottom edge, square where it meets the edge and at most 44rem wide. */
   .dialog.bottom {
     width: min(44rem, 100vw);
@@ -118,7 +149,18 @@
   .dialog:focus-visible {
     outline: none;
   }
+  .head {
+    display: flex;
+    gap: var(--space-2);
+    align-items: flex-start;
+    justify-content: space-between;
+  }
+  .corner {
+    flex: none;
+  }
   .title {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
     margin: 0 0 var(--space-2);
     font: var(--type-heading);
     letter-spacing: var(--type-heading-tracking);

@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
 import { albumPath } from "../src/albums.ts";
 import { polyfillDialog } from "./dialog-polyfill.ts";
-import { album, detailOf, json, open, photo, problem } from "./albums-helpers.ts";
+import { album, detailOf, json, open, photo, photoLabel, problem } from "./albums-helpers.ts";
 
 beforeAll(polyfillDialog);
 
@@ -11,7 +11,7 @@ const found = () => json(detailOf(1));
 /** Photo `n`, taken on day `n`, so the viewer's title tells them apart. */
 const day = (n: number, extra: Record<string, unknown> = {}) =>
   photo(n, { taken_local: `2026-07-${String(10 + n)} 10:00:00.0`, ...extra });
-const label = (n: number) => `photo from 2026-07-${String(10 + n)} 10:00:00.0`;
+const label = (n: number) => photoLabel(`2026-07-${String(10 + n)} 10:00:00.0`);
 const page = (items: unknown[], next: string | null = null) => json({ items, next_cursor: next });
 const optionAt = (index: number): HTMLElement => {
   const found = screen.getAllByRole("option")[index];
