@@ -16,7 +16,7 @@
 
 ## 3. Publish offline edits
 
-- [ ] 3.1 Start with `rejection_retains_inflight_draft`, `busy_replay_waits`, `rate_limit_keeps_session`, `restart_publishes_offline_edit_once_after_lost_reply`, `restart_replays_original_bytes_after_local_reedit` and `replacement_checks_content_version_after_metadata_change`. Persist immutable request bytes and later edits separately and conditionally replace only the reviewed version. Exercise the real Files service.
+- [ ] 3.1 Start with `watcher_retries_limited_listing`, `rejection_retains_inflight_draft`, `busy_replay_waits`, `rate_limit_keeps_session`, `restart_publishes_offline_edit_once_after_lost_reply`, `restart_replays_original_bytes_after_local_reedit` and `replacement_checks_content_version_after_metadata_change`. Persist immutable request bytes and later edits separately and conditionally replace only the reviewed version. Exercise the real Files service.
 
 ## 4. Resolve conflicts
 

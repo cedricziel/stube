@@ -18,6 +18,7 @@ void main() {
   final requests = <http.Request>[];
   final versions = <String, String>{};
   var lost = false;
+  var limited = false;
   var busy = false;
   var rateLimited = false;
   var race = false;
@@ -51,6 +52,7 @@ void main() {
     client = StubeClient(
       baseUrl: Uri.https('home.example'),
       httpClient: MockClient((request) async {
+        if (limited) return http.Response('{}', 429);
         if (request.url.path.endsWith('/check')) {
           if (rateLimited) return http.Response('{}', 429);
           return json({
@@ -170,6 +172,15 @@ void main() {
     await pair.check();
     rateLimited = false;
     await pair.check();
+    expect(body, 'bus');
+  });
+
+  test('watcher_retries_limited_listing', () async {
+    limited = true;
+    await watchOnce(pair);
+    expect(requests, isEmpty);
+    limited = false;
+    await watchOnce(pair);
     expect(body, 'bus');
   });
 }

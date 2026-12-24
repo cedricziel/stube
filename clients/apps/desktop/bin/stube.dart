@@ -188,22 +188,25 @@ Future<void> _watch(Pair pair) async {
     'Checking every 30 seconds. Ctrl+C stops. Run again with disconnect to forget this folder.',
   );
   while (true) {
-    try {
-      await pair.check();
-    } on http.ClientException {
-      stdout.writeln('Offline. Edits pending. Will retry.');
-    } on SocketException {
-      stdout.writeln('Offline. Edits pending. Will retry.');
-    } on StubeProblem catch (e) {
-      if (e.status < 500) {
-        stdout.writeln(
-          'Access or folder changed. Stopped. Local drafts remain.',
-        );
-        rethrow;
-      }
-      stdout.writeln('Server unavailable. Will retry.');
-    }
+    await watchOnce(pair);
     await Future<void>.delayed(const Duration(seconds: 30));
+  }
+}
+
+/// One watcher pass. Retry temporary failures while retaining the pairing.
+Future<void> watchOnce(Pair pair) async {
+  try {
+    await pair.check();
+  } on http.ClientException {
+    stdout.writeln('Offline. Edits pending. Will retry.');
+  } on SocketException {
+    stdout.writeln('Offline. Edits pending. Will retry.');
+  } on StubeProblem catch (e) {
+    if (e.status < 500 && e.status != 408 && e.status != 429) {
+      stdout.writeln('Access or folder changed. Stopped. Local drafts remain.');
+      rethrow;
+    }
+    stdout.writeln('Server unavailable. Will retry.');
   }
 }
 
