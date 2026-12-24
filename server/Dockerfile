@@ -23,7 +23,7 @@ RUN npm install --global "pnpm@$(node -p 'require("./package.json").packageManag
 FROM rust:1.100.1-trixie@sha256:81a87d0b3d296888fc77f27fa8cd09a17b211a77f029254cbd6e67d148ec4539 AS build
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ARG CARGO_AUDITABLE_VERSION=0.7.8
-# The image's toolchain, not the `stable` that rust-toolchain.toml would download;
+# The image's own toolchain, never one that rust-toolchain.toml would download;
 # the web flag makes a missing bundle a compile error here too.
 ENV RUSTUP_TOOLCHAIN=1.100.1 \
     STUBE_WEB_REQUIRED=1
