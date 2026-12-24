@@ -1199,6 +1199,7 @@
   {/if}
   {#if albumRoute}
     <Albums
+      {ctx}
       api={ctx.api}
       signal={ctx.signal}
       route={albumRoute}

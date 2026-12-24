@@ -1,3 +1,10 @@
+<script lang="ts" module>
+  const ROLES: Readonly<Record<string, string>> = {
+    viewer: "Can view",
+    editor: "Can edit",
+  };
+</script>
+
 <script lang="ts">
   import { type ModuleContext, ProblemError } from "@stube/sdk";
   import { untrack } from "svelte";
@@ -23,23 +30,29 @@
     ctx,
     object,
     formats,
+    roles = ROLES,
+    links: withLinks = true,
+    everyone = false,
   }: {
     ctx: ModuleContext;
     object: string;
     /** How the window writes a date. */
     formats: { date(iso: string): string };
+    /** The roles an object can be shared as, by id and the words for it; the first is offered first. */
+    roles?: Readonly<Record<string, string>>;
+    /** Whether the object can have view links; an album cannot. */
+    links?: boolean;
+    /** Offers "Everyone in the household", and says that people who join later see it too. */
+    everyone?: boolean;
   } = $props();
 
-  const ROLES: Readonly<Record<string, string>> = {
-    viewer: "Can view",
-    editor: "Can edit",
-  };
   const EXPIRY_OPTIONS = [
     { value: "1", label: "1 day" },
     { value: "7", label: "7 days" },
     { value: "30", label: "30 days" },
   ];
   const DAY = 86_400_000;
+  const EVERYONE = "Everyone in the household";
 
   interface Access {
     readonly canShare: boolean;
@@ -68,10 +81,24 @@
     return members.filter((m) => !have.has(m.id));
   });
   let picked = $state<string | undefined>();
-  const person = $derived(
-    candidates.some((m) => m.id === picked) ? picked : candidates[0]?.id,
+  /** The household as a subject: it is shared with as one audience, and the core says which of its members. */
+  const householdId = untrack(() => ctx.session.householdId);
+  const hasHousehold = $derived(
+    typeof access === "object" &&
+      access !== null &&
+      access.shares.some((s) => s.subject === householdId),
   );
-  let role = $state("viewer");
+  /** Who can be picked: the household as a whole, when offered and not shared with yet, then each member. */
+  const choices = $derived([
+    ...(everyone && !hasHousehold
+      ? [{ value: householdId, label: EVERYONE }]
+      : []),
+    ...candidates.map((m) => ({ value: m.id, label: m.display_name })),
+  ]);
+  const person = $derived(
+    choices.some((c) => c.value === picked) ? picked : choices[0]?.value,
+  );
+  let role = $state(untrack(() => Object.keys(roles)[0] ?? "viewer"));
   let sharing = $state(false);
   let busy = $state(false);
   /** Ids being removed, so a second click doesn't send a second delete. */
@@ -115,7 +142,7 @@
       );
       const [shares, links] = await Promise.all([
         objectShares(ctx.api, object, signal).then(visible),
-        objectLinks(ctx.api, object, signal),
+        withLinks ? objectLinks(ctx.api, object, signal) : [],
       ]);
       return { canShare, shares, links, names: await names(shares) };
     })().then(
@@ -188,7 +215,14 @@
   async function shareWith(subject: string): Promise<void> {
     sharing = true;
     try {
-      await grant(ctx.api, object, subject, role, signal);
+      await grant(
+        ctx.api,
+        object,
+        subject,
+        role,
+        signal,
+        subject === householdId ? "members" : undefined,
+      );
       // Busy until the list knows: meanwhile the person still looks shareable.
       await reload("shares");
     } catch (error) {
@@ -225,7 +259,8 @@
     const name = share.subject ? names.get(share.subject) : undefined;
     if (share.audience === "everyone")
       return `${name ?? "Household"}, everyone`;
-    if (share.audience === "members") return `${name ?? "Household"}, members`;
+    if (share.audience === "members")
+      return everyone ? EVERYONE : `${name ?? "Household"}, members`;
     return name ?? "Someone";
   }
 
@@ -264,7 +299,7 @@
                 <span class="who">
                   {subjectOf(share, access.names)}
                 </span>
-                <span class="meta">{ROLES[share.role] ?? share.role}</span>
+                <span class="meta">{roles[share.role] ?? share.role}</span>
                 <IconButton
                   label="Remove access"
                   icon="close"
@@ -276,7 +311,7 @@
             {/each}
           </ul>
         {/if}
-        {#if access.links.length > 0}
+        {#if withLinks && access.links.length > 0}
           <ul>
             {#each access.links as link (link.id)}
               <li>
@@ -297,7 +332,7 @@
             {/each}
           </ul>
         {/if}
-        {#if created}
+        {#if withLinks && created}
           {@const url = created.url}
           <div class="created">
             <TextField label="New link" value={url} readonly />
@@ -307,27 +342,26 @@
         {/if}
         {#if members === "failed"}
           <p class="note">Household members could not be loaded.</p>
-        {:else if candidates.length > 0}
+        {:else if choices.length > 0}
           <div class="create">
             <Select
               label="Person"
-              options={candidates.map((m) => ({
-                value: m.id,
-                label: m.display_name,
-              }))}
+              options={choices}
               value={person}
               onchange={(id: string) => {
                 picked = id;
               }}
             />
-            <Select
-              label="Access"
-              options={Object.entries(ROLES).map(([value, label]) => ({
-                value,
-                label,
-              }))}
-              bind:value={role}
-            />
+            {#if Object.keys(roles).length > 1}
+              <Select
+                label="Access"
+                options={Object.entries(roles).map(([value, label]) => ({
+                  value,
+                  label,
+                }))}
+                bind:value={role}
+              />
+            {/if}
             <Button
               loading={sharing}
               disabled={person === undefined}
@@ -339,16 +373,23 @@
             </Button>
           </div>
         {/if}
-        <div class="create">
-          <Select
-            label="Expires after"
-            options={EXPIRY_OPTIONS}
-            bind:value={days}
-          />
-          <Button loading={busy} onclick={() => void create()}>
-            Create link
-          </Button>
-        </div>
+        {#if everyone}
+          <p class="note">
+            “{EVERYONE}” includes people who join the household later.
+          </p>
+        {/if}
+        {#if withLinks}
+          <div class="create">
+            <Select
+              label="Expires after"
+              options={EXPIRY_OPTIONS}
+              bind:value={days}
+            />
+            <Button loading={busy} onclick={() => void create()}>
+              Create link
+            </Button>
+          </div>
+        {/if}
       {/if}
     </div>
   {/if}

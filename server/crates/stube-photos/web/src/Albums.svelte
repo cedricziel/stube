@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
-  import type { ApiAccess } from "@stube/sdk";
+  import type { ApiAccess, ModuleContext } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
   import { Button, EmptyState, ProblemView, Spinner } from "@stube/ui";
   import {
@@ -22,6 +22,7 @@
   import SharedAlbums from "./SharedAlbums.svelte";
 
   let {
+    ctx,
     api,
     signal,
     route,
@@ -29,6 +30,8 @@
     openFile,
     onannounce,
   }: {
+    /** The window's context, for what the shared components need of it. */
+    ctx: ModuleContext;
     api: ApiAccess;
     signal: AbortSignal;
     /** What the route asks of the section: the list, one album, or an album that is not there. */
@@ -389,6 +392,7 @@
 
 {#if route.kind !== "list"}
   <AlbumDetailScreen
+    {ctx}
     {api}
     signal={controller.signal}
     id={route.kind === "detail" ? route.id : null}

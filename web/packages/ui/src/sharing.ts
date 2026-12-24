@@ -189,13 +189,21 @@ export const listMembers = (
 ): Promise<Member[]> =>
   listAll<Member>(api, "/api/v1/household/members", signal);
 
-/** Grants `role` on `object` to `subject`. */
+/** Grants `role` on `object` to `subject`; a household subject names which of its people. */
 export async function share(
   api: ApiAccess,
   object: string,
   subject: string,
   role: string,
   signal: AbortSignal,
+  audience?: "members" | "everyone",
 ): Promise<void> {
-  await post(api, "/api/v1/shares", { object, subject, role }, signal);
+  await post(
+    api,
+    "/api/v1/shares",
+    audience === undefined
+      ? { object, subject, role }
+      : { object, subject, role, audience },
+    signal,
+  );
 }
