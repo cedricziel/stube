@@ -65,6 +65,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "home-spaces",
         sql: include_str!("../migrations/0012_home_spaces.sql"),
     },
+    Migration {
+        version: 13,
+        name: "left-albums",
+        sql: include_str!("../migrations/0013_left_albums.sql"),
+    },
 ];
 
 #[cfg(test)]
@@ -75,7 +80,7 @@ mod tests {
     use crate::test_support::{begin, household, migrated};
 
     /// Every table the migrations create; the RLS test writes one row into each.
-    const TABLES: [&str; 12] = [
+    const TABLES: [&str; 14] = [
         "m_photos.assets",
         "m_photos.asset_overrides",
         "m_photos.asset_account_state",
@@ -88,6 +93,8 @@ mod tests {
         "m_photos.album_items",
         "m_photos.album_grants",
         "m_photos.home_spaces",
+        "m_photos.left_albums",
+        "m_photos.left_album_photos",
     ];
 
     /// Inserts an asset for `file_id`; returns its id or the database error.
@@ -133,6 +140,10 @@ mod tests {
             "INSERT INTO m_photos.album_grants (household_id, album_id, asset_id) \
              VALUES (core.current_household(), $1, $1)",
             "INSERT INTO m_photos.home_spaces (household_id, space_id, account_id) \
+             VALUES (core.current_household(), $1, $1)",
+            "INSERT INTO m_photos.left_albums (household_id, album_id) \
+             VALUES (core.current_household(), $1)",
+            "INSERT INTO m_photos.left_album_photos (household_id, album_id, asset_id) \
              VALUES (core.current_household(), $1, $1)",
         ] {
             sqlx::query(statement)
