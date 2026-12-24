@@ -59,6 +59,11 @@ final class AudienceWarning {
     'everyone who can see it.',
   );
 
+  /// The words when the album is known to be shared with [names].
+  static String sharedWith(String names) =>
+      'This album is shared with $names. Photos you add join it, with their '
+      'location, for everyone who can see it.';
+
   /// The warning for [album]: the stronger one whenever the list says anything
   /// but "owner, not shared", never the softer one for an album that may be
   /// shared.
@@ -117,13 +122,16 @@ enum AlbumListState {
 /// The destinations on offer for one share: the library only, and the own
 /// albums the person may add to.
 final class DestinationOffer {
-  DestinationOffer._(this.albums, this.listState);
+  DestinationOffer._(this.albums, this.listState, [this._audiences]);
 
   /// The offer made from [listed], the caller's own albums.
   ///
   /// Only an album with a role that may add is offered. An id listed twice is
   /// offered once, as its strongest listing.
-  factory DestinationOffer.of(List<AlbumListing> listed) {
+  factory DestinationOffer.of(
+    List<AlbumListing> listed, {
+    AlbumAudiences? audiences,
+  }) {
     final byId = <String, AlbumListing>{};
     for (final album in listed) {
       if (!album.writable) continue;
@@ -136,6 +144,7 @@ final class DestinationOffer {
     return DestinationOffer._(
       List.unmodifiable(byId.values),
       AlbumListState.listed,
+      audiences,
     );
   }
 
@@ -143,7 +152,13 @@ final class DestinationOffer {
   /// cannot be read offers no album, and the library-only import stays open.
   static Future<DestinationOffer> read(AlbumList source) async {
     try {
-      return DestinationOffer.of(await source.list());
+      return DestinationOffer.of(
+        await source.list(),
+        audiences: switch (source) {
+          final AlbumAudiences audiences => audiences,
+          _ => null,
+        },
+      );
     } on RemoteAccessDenied {
       return DestinationOffer._(const [], AlbumListState.denied);
     } on RemoteFailure {
@@ -156,6 +171,16 @@ final class DestinationOffer {
 
   /// Whether the list was read.
   final AlbumListState listState;
+
+  final AlbumAudiences? _audiences;
+
+  /// The warning of [chosen] with the names of who sees it, or null when the plain
+  /// [AudienceWarning] has to do. Only an own album the list reports as shared is asked about.
+  Future<String?> namedWarning(AlbumDestination chosen) async {
+    if (!chosen.shared || chosen.albumRole != 'owner') return null;
+    final names = await _audiences?.audience(chosen.albumId);
+    return names == null ? null : AudienceWarning.sharedWith(names);
+  }
 
   /// The default: private.
   Destination get initial => const PrivateDestination();
