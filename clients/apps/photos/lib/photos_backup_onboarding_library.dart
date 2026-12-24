@@ -1,8 +1,12 @@
+import 'dart:typed_data';
+
 import 'backup/account_scope.dart';
+import 'backup/album_cover.dart';
 import 'backup/backup_access.dart';
 import 'backup/backup_access_request.dart';
 import 'backup/covered_library.dart';
 import 'backup/library_source.dart';
+import 'photos_backup_album_choice.dart';
 import 'photos_backup_onboarding.dart';
 import 'photos_backup_setup_form.dart';
 
@@ -67,12 +71,14 @@ final class PhotosBackupOnboardingLibrary {
     required this._source,
     required this._settings,
     required this._currentScope,
+    this._albumCover = deviceAlbumCover,
   });
 
   final BackupAccessFlow _access;
   final LibrarySource _source;
   final AppSettingsOpener _settings;
   final AccountScope? Function() _currentScope;
+  final Future<Uint8List?> Function(String localId) _albumCover;
 
   Future<void>? _opening;
   _Pass? _pass;
@@ -92,6 +98,12 @@ final class PhotosBackupOnboardingLibrary {
     requestAccess: requestAccess,
     showSettings: showSettings,
     countItems: countItems,
+    albums: _source is LibraryAlbumSource
+        ? (scope) => BackupSetupAlbums(
+            list: () => listAlbums(scope),
+            cover: _albumCover,
+          )
+        : null,
     suggestedDeviceName: suggestedDeviceName,
     registerDevice: registerDevice,
     startFirstRun: startFirstRun,
@@ -125,6 +137,16 @@ final class PhotosBackupOnboardingLibrary {
             throw LibraryPlatformFailed(cause.runtimeType.toString());
           })
           .whenComplete(() => _opening = null);
+
+  /// The phone's albums, for [scope]. Never prompts.
+  Future<List<LibraryAlbum>> listAlbums(AccountScope scope) async {
+    _requireCurrent(scope);
+    final source = _source;
+    if (source is! LibraryAlbumSource) throw const LibraryAlbumsUnsupported();
+    final albums = await source.albums();
+    _requireCurrent(scope);
+    return albums;
+  }
 
   /// How many items a backup of [request]'s range would cover: photos, and videos when asked,
   /// taken at or after the day (by the taken date, else the modified date).
