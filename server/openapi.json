@@ -4155,7 +4155,7 @@
         "operationId": "createFile",
         "parameters": [
           {
-            "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 without the stored response.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
@@ -4384,7 +4384,7 @@
         "operationId": "createFolder",
         "parameters": [
           {
-            "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 without the stored response.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,

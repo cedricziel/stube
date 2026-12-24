@@ -177,7 +177,17 @@ async fn create_with_ticket(
         };
     let version = content_version(&mut tx, id).await?;
     if request.private_home_only {
-        let marker = PrivateFile { id, version };
+        // Ordinary retries identify an unfinished file by its NULL media type.
+        // Guarded files can only be settled through their exact creation record.
+        let final_version:i64=sqlx::query_scalar(
+            "UPDATE m_files.nodes SET media_type=$2 WHERE household_id=core.current_household() AND id=$1 RETURNING version + 1"
+        ).bind(id).bind(media_type(request.media_type.as_deref(),&request.name))
+        .fetch_one(tx.conn()).await.map_err(|e|Problem::internal(&e))?;
+        let marker = PrivateFile {
+            id: global_id(Kind::File, id),
+            content_version: version,
+            version: final_version,
+        };
         if let Some(ticket) = ticket {
             crate::nodes::save_creation(&mut tx, ticket, &marker).await?;
         }
@@ -204,7 +214,8 @@ async fn create_with_ticket(
 /// unfinished upload from a matching sibling or identical bytes.
 #[derive(serde::Serialize, Deserialize)]
 struct PrivateFile {
-    id: Uuid,
+    id: String,
+    content_version: i64,
     version: i64,
 }
 
@@ -216,41 +227,43 @@ impl PrivateFile {
         request: &NewFile,
     ) -> Result<NodeItem, Problem> {
         let scope = TxScope::from_principal(principal)?;
+        let id = crate::nodes::node_id(&self.id)?;
         let hash = blob_hash(&request.blob)?;
         let mut metadata = None;
         loop {
             let mut tx = ctx.begin(&scope).await?;
-            crate::nodes::require_private(ctx, &mut tx, principal, self.id).await?;
-            let item = crate::nodes::item_in(ctx, &mut tx, principal, self.id).await?;
+            crate::nodes::require_private(ctx, &mut tx, principal, id).await?;
+            let item = crate::nodes::item_in(ctx, &mut tx, principal, id).await?;
             if item.parent.as_ref() != Some(&request.parent)
                 || item.name != Name::parse(&request.name, "/name")?.as_str()
-                || item.content_version != self.version
+                || item.content_version != self.content_version
+                || !(self.version - 1..=self.version).contains(&item.version)
                 || item.blake3.as_ref() != Some(&request.blob)
             {
                 return Err(Problem::core(CoreProblem::Conflict));
             }
-            if item.media_type.is_some() {
+            if item.version == self.version {
                 tx.commit().await?;
                 return Ok(item);
             }
             if let Some(meta) = metadata {
-                crate::dav::locks::check_rest_lock(&mut tx, principal, self.id).await?;
+                crate::dav::locks::check_rest_lock(&mut tx, principal, id).await?;
                 store_meta(
                     &mut tx,
-                    self.id,
+                    id,
                     &meta,
-                    self.version,
+                    self.content_version,
                     request.media_type.as_deref(),
                 )
                 .await?;
-                published(ctx, &mut tx, principal, self.id, Verb::Created).await?;
-                let item = crate::nodes::item_in(ctx, &mut tx, principal, self.id).await?;
+                published(ctx, &mut tx, principal, id, Verb::Created).await?;
+                let item = crate::nodes::item_in(ctx, &mut tx, principal, id).await?;
                 tx.commit().await?;
                 return Ok(item);
             }
             // Read outside the path lock and recheck before publication.
             tx.rollback().await?;
-            metadata = Some(blob_meta(ctx, &scope, self.id, &hash).await?);
+            metadata = Some(blob_meta(ctx, &scope, id, &hash).await?);
         }
     }
 }

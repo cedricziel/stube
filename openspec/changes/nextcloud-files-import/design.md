@@ -61,3 +61,10 @@ sibling name. Files needs a committed reference to read blob metadata. Recheck
 privacy and the original version before filling in missing metadata and emitting
 the creation event. An already settled file needs no second publication.
 Ordinary requests keep their existing replay representation.
+
+Give a guarded reference a provisional non-null MIME type from the request,
+file name or octet-stream. This keeps it out of ordinary pending-file recovery,
+which requires null MIME. Save the global ID, content version and expected
+settled row version, also present in earlier full JSON replies. Refuse a changed
+file, even after a replacement with identical bytes. Settlement still uses the
+upload's actual metadata.
