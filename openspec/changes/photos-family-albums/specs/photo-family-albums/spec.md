@@ -193,6 +193,7 @@ A household owner SHALL list left-behind albums with the title, who left and how
 
 - **WHEN** a household owner opens the Albums tab and at least one album was left behind
 - **THEN** My albums ends with one entry that says how many, and it opens the list, where each delete is confirmed first
+- **AND** each album names the person who left, or says "Someone who left" for an account the household's list of former members does not have or when that list cannot be read; that list is asked for only when an album was left behind
 - **AND** nothing about it is shown to anyone else, to a household owner without such an album, or when the list cannot be read, and nothing is requested before the tab was opened
 
 #### Scenario: Delete

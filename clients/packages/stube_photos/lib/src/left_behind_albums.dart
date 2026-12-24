@@ -22,6 +22,7 @@ class LeftBehindAlbums extends StatefulWidget {
     required this.onRetryAfter,
     required this.onDeleted,
     required this.onBack,
+    this.names = const {},
     this.enabled = true,
     this.fillsPage = false,
     super.key,
@@ -29,6 +30,9 @@ class LeftBehindAlbums extends StatefulWidget {
 
   /// The albums to list.
   final List<PhotosLeftBehindAlbum> albums;
+
+  /// The names of people who left, by account id. An account without one is "Someone who left".
+  final Map<String, String> names;
 
   /// The household owner's account.
   final AccountSession session;
@@ -143,8 +147,8 @@ class _LeftBehindAlbumsState extends State<LeftBehindAlbums> {
     }
   }
 
-  /// Who left. The household's member list no longer has them, and the server names nobody else.
-  static String _leaver(PhotosLeftBehindAlbum album) => 'Someone who left';
+  String _leaver(PhotosLeftBehindAlbum album) =>
+      widget.names[album.leftBy] ?? 'Someone who left';
 
   static String _audience(PhotosLeftBehindAlbum album) =>
       switch (album.people) {

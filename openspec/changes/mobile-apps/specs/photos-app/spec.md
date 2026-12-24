@@ -414,6 +414,7 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 
 - **WHEN** an album list shows how much an album holds
 - **THEN** it says "1 item" or "N items", as the bar of the open album does, because an album can hold photos and videos
+- **AND** in My albums an album the person shares with someone says Shared after the number
 
 #### Scenario: Coming back refreshes the albums quietly
 
@@ -645,7 +646,7 @@ The signed-in Photos app SHALL load album pages and thumbnails through the accou
 
 - **WHEN** a person uses the system Back on the visible Albums tab
 - **THEN** it closes one step at a time like the arrow or Cancel of what is open: a photo or the share page to its album, an album or albums left behind to the album list, and the new or edit page to where it was opened
-- **AND** a running removal holds Back as it holds the arrow, and Back in a question to delete or leave an album only closes the question
+- **AND** a running removal, or leaving an album while it runs, holds Back as it holds the arrow, and Back in a question to delete or leave an album only closes the question
 - **AND** from the album list Back shows the Library tab in Photos and leaves the Albums page in Hub, and an album left open behind the Library tab never takes Back
 
 #### Scenario: Read a full album description

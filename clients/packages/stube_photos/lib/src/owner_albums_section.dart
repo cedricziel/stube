@@ -106,6 +106,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
   /// Display names by account id; empty until a shared album needs one.
   Map<String, String> _names = const {};
 
+  /// The names of people who left the household, for the albums left behind.
+  Map<String, String> _formerNames = const {};
+
   /// Shared albums of people who left, which only a household owner may read.
   List<PhotosLeftBehindAlbum> _leftBehind = const [];
   int _leftBehindRead = 0;
@@ -423,7 +426,29 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     } on Object {
       // Left out.
     }
-    if (current()) setState(() => _leftBehind = albums);
+    if (!current()) return;
+    setState(() => _leftBehind = albums);
+    if (albums.isEmpty) return;
+    bool sameAccount() =>
+        mounted &&
+        identical(session, widget.session) &&
+        widget.isSessionActive(session);
+    try {
+      final former = await HouseholdMembersClient(
+        session: session,
+        httpClient: widget.httpClient,
+        isCurrent: sameAccount,
+        onAuthenticationFailure: (_) async {},
+      ).listFormerMembers();
+      if (!sameAccount()) return;
+      setState(
+        () => _formerNames = {
+          for (final person in former) person.id: person.displayName,
+        },
+      );
+    } on Object {
+      // The page says "Someone who left" instead.
+    }
   }
 
   void _openLeftBehind() {
@@ -1287,7 +1312,10 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     final details = [
       if (_names[album.owner] case final name? when album.role != 'owner')
         'Shared by $name',
-      if (widget.addAssetIds == null) AlbumPage.count(album.count),
+      if (widget.addAssetIds == null) ...[
+        AlbumPage.count(album.count),
+        if (album.shared && album.role == 'owner') 'Shared',
+      ],
       if (description.isNotEmpty) description,
     ];
     if (details.isEmpty) return null;
@@ -1342,6 +1370,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     if (_leftBehindOpen) {
       return LeftBehindAlbums(
         albums: _leftBehind,
+        names: _formerNames,
         session: widget.session,
         httpClient: widget.httpClient,
         isSessionActive: widget.isSessionActive,

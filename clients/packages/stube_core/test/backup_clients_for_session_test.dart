@@ -176,6 +176,16 @@ void main() {
     expect(requests.single.url.path, '/api/v1/household/members');
     expect(requests.single.headers['authorization'], 'Bearer active-token');
 
+    body = {
+      'items': [
+        {'id': 'stube:core:account:b', 'display_name': 'Sam'},
+      ],
+      'next_cursor': null,
+    };
+    final former = (await members.listFormerMembers()).single;
+    expect((former.id, former.displayName), ('stube:core:account:b', 'Sam'));
+    expect(requests.last.url.path, '/api/v1/household/former-members');
+
     body = {'items': 'none'};
     expect(members.listMembers(), throwsFormatException);
   });

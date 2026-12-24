@@ -20,6 +20,7 @@ class SharedAlbumLeave extends StatefulWidget {
     required this.onRetryAfter,
     required this.onLeft,
     required this.onCancel,
+    required this.onLeaving,
     this.enabled = true,
     super.key,
   });
@@ -47,6 +48,9 @@ class SharedAlbumLeave extends StatefulWidget {
 
   /// Called when the person keeps the album.
   final VoidCallback onCancel;
+
+  /// Called when ending the shares starts and when it is over; the question must stay meanwhile.
+  final ValueChanged<bool> onLeaving;
 
   /// Whether requests may be sent now.
   final bool enabled;
@@ -114,8 +118,13 @@ class _SharedAlbumLeaveState extends State<SharedAlbumLeave> {
 
   Future<void> _confirm(SharedWithMe asked) => _run(() async {
     final sharing = _sharing;
-    for (final share in asked.own) {
-      await sharing.end(share);
+    widget.onLeaving(true);
+    try {
+      for (final share in asked.own) {
+        await sharing.end(share);
+      }
+    } finally {
+      if (mounted) widget.onLeaving(false);
     }
     if (_current) widget.onLeft();
   });

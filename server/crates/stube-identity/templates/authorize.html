@@ -39,5 +39,6 @@
 {% endif %}
 <button type="submit" name="decision" value="allow" class="primary">{% if first_party %}Continue{% else %}Allow{% endif %}</button>
 <button type="submit" name="decision" value="deny">{% if first_party %}Cancel{% else %}Deny{% endif %}</button>
+<button type="submit" name="decision" value="switch" formnovalidate>Use another account</button>
 </form>
 {% endblock %}

@@ -4,7 +4,7 @@ import 'package:stube_api/stube_api.dart';
 import 'account_session_auth_handler.dart';
 import 'account_sessions.dart';
 
-/// Reads who is in the household (`GET /api/v1/household/members`).
+/// Reads who is in the household (`GET /api/v1/household/members`), and who was.
 ///
 /// Modules name people by account id only, so this is where a client takes their names from.
 final class HouseholdMembersClient {
@@ -32,7 +32,20 @@ final class HouseholdMembersClient {
   ///
   /// An answer that is not a list of members is a [FormatException].
   Future<List<HouseholdMember>> listMembers() async {
-    final client = StubeClient(
+    try {
+      return (await _api.listHouseholdMembers()).items;
+    } on TypeError {
+      throw const FormatException('Unexpected member list');
+    }
+  }
+
+  /// Everyone who left the household or was removed from it. Anyone but a household owner gets a
+  /// [StubeProblem] with status 403.
+  Future<List<FormerHouseholdMember>> listFormerMembers() =>
+      _api.listFormerHouseholdMembersAll().toList();
+
+  CoreApi get _api => CoreApi(
+    StubeClient(
       baseUrl: session.server.origin,
       httpClient: httpClient,
       auth: AccountSessionAuthHandler(
@@ -40,11 +53,6 @@ final class HouseholdMembersClient {
         isCurrent: isCurrent,
         onAuthenticationFailure: onAuthenticationFailure,
       ),
-    );
-    try {
-      return (await CoreApi(client).listHouseholdMembers()).items;
-    } on TypeError {
-      throw const FormatException('Unexpected member list');
-    }
-  }
+    ),
+  );
 }
