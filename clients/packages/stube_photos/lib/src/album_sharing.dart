@@ -51,8 +51,7 @@ abstract interface class AlbumSharing {
   Future<void> end(String id);
 }
 
-/// [AlbumSharing] over the generated client, which does not know `audience` yet and so never
-/// offers adding.
+/// [AlbumSharing] over the generated client.
 final class CoreAlbumSharing implements AlbumSharing {
   /// Sharing through [client], reading the album through [contents].
   const CoreAlbumSharing(this.client, this.contents);
@@ -64,10 +63,13 @@ final class CoreAlbumSharing implements AlbumSharing {
   final OwnerAlbumContentsClient contents;
 
   @override
-  Future<SharedAlbumFacts> album(String album) async => (
-    notShown: (await contents.album(album)).notShownToOthers,
-    offersAdding: false,
-  );
+  Future<SharedAlbumFacts> album(String album) async {
+    final read = await contents.album(album);
+    return (
+      notShown: read.notShownToOthers,
+      offersAdding: read.audience != null,
+    );
+  }
 
   @override
   Future<List<AlbumShare>> shares(String album) async => [

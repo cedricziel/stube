@@ -308,20 +308,21 @@ class _AlbumShareViewState extends State<AlbumShareView> {
             onBack: widget.onBack,
           ),
           children: [
-            Padding(
-              padding: inset,
-              child: Text(
-                _adding
-                    ? 'People you share with can look at the photos and videos. '
-                          'With “Can view and add” they can also add their own '
-                          'and take those out again.'
-                    : 'People you share with can look at the photos and videos. '
-                          'They cannot add, change or remove any.',
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+            if (_sharing != null)
+              Padding(
+                padding: inset,
+                child: Text(
+                  _adding
+                      ? 'People you share with can look at the photos and videos. '
+                            'With “Can view and add” they can also add their own '
+                            'and take those out again.'
+                      : 'People you share with can look at the photos and videos. '
+                            'They cannot add, change or remove any.',
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
                 ),
               ),
-            ),
             if (_notice case final notice?
                 when _failedRow == null || sharing == null)
               _message(notice, error: _failed),

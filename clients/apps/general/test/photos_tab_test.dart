@@ -1431,7 +1431,7 @@ void main() {
     await newDestination(tester);
     expect(server.creates.single.body, {'title': 'Summer'});
     expect(server.additions.single.body, {'assets': server.libraryIds});
-    expect(find.text('12 photos in Summer'), findsOneWidget);
+    expect(find.text('Added 12 photos to Summer'), findsOneWidget);
     await tester.tap(find.text('Done'));
     await idle(tester);
     expect(find.text('Summer'), findsOneWidget);
@@ -1441,14 +1441,18 @@ void main() {
     await selectPhotos(tester);
     server.unavailableAsset = server.libraryIds.last;
     await newDestination(tester);
-    expect(find.text('1 of 2 in Summer. 1 unavailable.'), findsOneWidget);
+    expect(
+      find.text('Added 1 of 2 photos to Summer. 1 unavailable.'),
+      findsOneWidget,
+    );
     server.existingAsset = server.libraryIds.first;
     server.unavailableAsset = null;
     await tester.tap(find.text('Retry'));
     await idle(tester);
     expect(server.creates, hasLength(1));
     expect(server.additions, hasLength(2));
-    expect(find.text('2 photos in Summer'), findsOneWidget);
+    // One of them was already there.
+    expect(find.text('2 photos are now in Summer'), findsOneWidget);
   });
 
   testWidgets('selection_denied', (tester) async {
@@ -1458,7 +1462,7 @@ void main() {
     await tester.tap(find.text('Add'));
     await idle(tester);
     expect(find.text('problem'), findsOneWidget);
-    expect(find.text('2 photos in Hillside'), findsNothing);
+    expect(find.text('Added 2 photos to Hillside'), findsNothing);
   });
 
   testWidgets('selection_back_preserves_checked_photos', (tester) async {
@@ -1508,7 +1512,8 @@ void main() {
     );
     await tester.tap(find.byTooltip('Add to album'));
     await idle(tester);
-    expect(server.albumFilter, 'owned');
+    // The picker lists own albums and the shared ones it may add to.
+    expect(server.albumFilter, 'shared');
     expect(
       find.text(server.emptyAlbums ? 'No albums yet' : 'Hillside'),
       findsNWidgets(expectedRows),
@@ -1834,7 +1839,8 @@ void main() {
       await idle(tester);
       await tester.tap(find.text('Done'));
       await idle(tester);
-      expect(server.count('/api/photos/v1/albums'), 2);
+      // Own albums, then the shared ones the picker may add to.
+      expect(server.count('/api/photos/v1/albums'), 3);
       final pending = FocusManager.instance.primaryFocus;
       if (leave) {
         await tester.sendKeyEvent(LogicalKeyboardKey.tab);
@@ -1851,7 +1857,7 @@ void main() {
           isTrue,
         );
       }
-      expect(server.count('/api/photos/v1/albums'), 3);
+      expect(server.count('/api/photos/v1/albums'), 5);
       expect(find.text('Summer'), findsOneWidget);
       expect(server.creates, hasLength(1));
       expect(server.additions, hasLength(1));
@@ -2560,7 +2566,8 @@ void main() {
     for (var i = 1; i <= 2; i++) {
       await pasteLink(tester, albumLink());
       expect(inAlbum, findsOneWidget);
-      expect(server.count('/api/photos/v1/albums/$albumUuid'), i);
+      // The page reads the album for itself and for who sees it.
+      expect(server.count('/api/photos/v1/albums/$albumUuid'), 2 * i);
       await tester.tap(inAlbum);
       await idle(tester);
       expect(inAlbum, findsNothing);

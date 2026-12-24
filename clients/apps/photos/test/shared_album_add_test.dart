@@ -34,9 +34,6 @@ class _Adding implements AlbumContributions {
   final adders = <String, String>{};
 
   @override
-  bool get supported => true;
-
-  @override
   Future<AlbumAudience?> audience(
     OwnerAlbumContentsClient client,
     String album,
@@ -71,6 +68,12 @@ class _Home {
 
   /// Whether the album has a page after the first one.
   bool morePages = false;
+
+  /// The `audience` the album read names, which a server that lets others add sends.
+  Map<String, Object>? audience;
+
+  /// The account the server names as having added each photo, by id.
+  final addedBy = <String, String>{};
 
   /// Who the album is shared with.
   List<String> subjects = [_bea];
@@ -188,6 +191,7 @@ class _Home {
       'revision': 1,
       'sort': 'taken_desc',
       'created_at': '2026-01-01T00:00:00Z',
+      'audience': ?audience,
     });
   });
 
@@ -217,6 +221,7 @@ class _Home {
     'kind': videos.contains(id) ? 'video' : 'photo',
     'taken_local': '2026-07-0${id[id.length - 1]}T12:00:00',
     'thumb_v': 'v1',
+    'added_by': ?addedBy[id],
   };
 
   static http.Response _json(Object body) => http.Response(
@@ -345,7 +350,10 @@ void main() {
     expect(home.sent('/assets'), [
       for (var attempt = 0; attempt < 3; attempt++) [_id(7), _id(8)],
     ]);
-    expect(find.text('1 of 2 in Hillside. 1 unavailable.'), findsOneWidget);
+    expect(
+      find.text('Added 1 of 2 photos to Hillside. 1 unavailable.'),
+      findsOneWidget,
+    );
     expect(find.byTooltip('Add photos'), findsOneWidget);
   });
 
@@ -516,17 +524,30 @@ void main() {
     expect(find.text('Hillside'), findsNothing);
   });
 
+  testWidgets('reads_who_sees_and_who_added_from_the_server', (tester) async {
+    home.audience = {
+      'everyone': false,
+      'accounts': [_alex, _cam],
+    };
+    home.addedBy[_id(1)] = _alex;
+    await openShared(tester, contributions: const CoreAlbumContributions());
+    expect(
+      tester.widget<StubeMediaTile>(tile(_id(1))).item.caption,
+      contains('Added by Alex'),
+    );
+    await pick(tester);
+    expect(find.text('Alex and Cam can see this album.'), findsOneWidget);
+  });
+
   testWidgets('unchanged_without_audience', (tester) async {
+    // An older server knows no role that lets Bea add.
+    home.role = 'viewer';
     await show(
       tester,
       add: [_id(7)],
       contributions: const CoreAlbumContributions(),
     );
     expect(find.text('Hillside'), findsNothing);
-    expect(
-      home.requests.where((r) => r.url.queryParameters['filter'] == 'shared'),
-      isEmpty,
-    );
 
     await tester.pumpWidget(const SizedBox());
     await openShared(tester, contributions: const CoreAlbumContributions());
@@ -621,7 +642,7 @@ void main() {
     expect(home.sent('/assets'), [
       [_id(7), _id(8)],
     ]);
-    expect(find.text('2 items in Hillside'), findsOneWidget);
+    expect(find.text('Added 2 items to Hillside'), findsOneWidget);
 
     await tap(tester, find.byTooltip('Add photos'));
     await tap(tester, tile(_id(8)));

@@ -32,23 +32,25 @@ An open album has one bar: a back arrow to **Albums**, the album’s name with i
 
 **Current main, unreleased:** sharing albums is not part of Photos 0.1.0, Build 3, and your Stube server must be a version that can share albums. An older server refuses, and the app shows its message.
 
-You can let people in your household look at an album you own.
+You can let people in your household look at an album you own, and add to it.
 
 1. Open the album and choose **Share** (the person with a plus).
 2. Under **Share with**, choose **Share** beside a person, or beside **Everyone in the household**. Everyone also includes people who join later. Guests cannot see shared albums.
 3. Go back with the arrow. In **My albums**, the album now says **Shared**.
 
-People you share with can look at the photos and videos and save them. They cannot add, change or remove any, and they cannot share the album with others.
+People you share with can look at the photos and videos and save them. They cannot rename or delete the album, and they cannot share it with others.
+
+If your server lets others add, each person has a choice: **Can view** (the default) or **Can view and add**. Choose it before you choose **Share**, or change it later on the person's row. If **Everyone in the household** can add, a person with **Can view** can add too, and their row says so.
 
 They see only photos that you can edit and have not hidden. The page says how many photos of the album are not shown to others.
 
-To stop sharing, open the same page and choose **Remove** beside the person or beside **Everyone in the household**. They lose the album. Copies they saved before stay with them.
+To stop sharing, open the same page and choose **Remove** beside the person or beside **Everyone in the household**. They lose the album, and the others no longer see what they added. Copies they saved before stay with them.
 
 ![Synthetic share page of an album, with the people who can see it and the people to share with](images/photos-getting-started/album-share.png)
 
 ### Albums shared with you
 
-Choose **Shared with me** above the list to see the albums other people in your household share with you, with the name of the person who shared each one. You can look at the photos and videos. You cannot change the album. **My albums** goes back to your own. If you have no albums of your own and someone shares one with you, the app starts on **Shared with me**.
+Choose **Shared with me** above the list to see the albums other people in your household share with you, with the name of the person who shared each one. You can look at the photos and videos. **My albums** goes back to your own. If you have no albums of your own and someone shares one with you, the app starts on **Shared with me**.
 
 To keep a photo from a shared album or one of your own, open it and choose **Save to device**. The app says what the file can contain, then adds the original to this phone's photo library when you confirm.
 
@@ -57,6 +59,14 @@ To stop seeing an album, open it, choose **More actions** (⋮), then **Leave al
 ![Synthetic albums shared by another person](images/photos-getting-started/shared-albums.png)
 
 ![Synthetic open album shared by another person, with their name below the title](images/photos-getting-started/shared-album.png)
+
+### Add to a shared album
+
+If you **Can view and add**, the album has an **Add photos** button. You can also choose **Add to album** from your Library and pick the shared album there. Before anything is added, the app names who can see the album now, says that its owner can share it with more people later, and says that the originals include where each photo was taken. An owner sees **Add photos** in every album of their own.
+
+Each added photo and video says who added it. You can remove what you added: open it, then **More actions** (⋮) and **Remove from album**. The owner can remove anything. The photo stays in the library of the person who added it. If you change to **Can view**, what you added stays and you can still remove it.
+
+When you leave an album you added to, the others no longer see what you added, until the album is shared with you again.
 
 ### Albums left behind
 
@@ -74,7 +84,7 @@ Tap a photo in an album to open it in the same viewer as in the Library, with th
 
 Swipe, or use **Previous photo** and **Next photo**, to move through the album. The position between them, such as **Photo 1 of 2**, leaves out videos and unavailable photos. In a long album, more photos load by themselves as you reach the last one, and the total appears once everything has loaded. If loading fails, choose **Next photo** to try again.
 
-In your own album you can also open **Photo info**, send a copy, save the photo to your device, and choose **More actions** (⋮) to add it to another album or remove it from this one. In an album someone shares with you, you can look, zoom, play a motion photo and save.
+In your own album you can also open **Photo info**, send a copy, save the photo to your device, and choose **More actions** (⋮) to add it to another album or remove it from this one. In an album someone shares with you, you can look, zoom, play a motion photo and save, and remove what you added.
 
 With a keyboard, press **Tab** to reach a photo and **Enter** or **Space** to open it. The left and right arrow keys work at once, and **Home** and **End** go to the first and last loaded photo. Press **Escape** or activate the back arrow to return to the album.
 

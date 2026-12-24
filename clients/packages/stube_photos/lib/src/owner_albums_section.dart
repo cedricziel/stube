@@ -688,9 +688,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       _loadingMore = false;
     });
     if (_shared && replace && _albums.isNotEmpty) unawaited(_loadNames());
-    if (replace &&
-        widget.addAssetIds != null &&
-        widget.contributions.supported) {
+    if (replace && widget.addAssetIds != null) {
       unawaited(_loadTargets());
     }
     if (!_shared && replace && widget.addAssetIds == null) {

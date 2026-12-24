@@ -224,6 +224,8 @@ void main() {
             'sort': 'taken_desc',
             'created_at': '2026-01-01T00:00:00Z',
             'not_shown_to_others': 1,
+            if (screen == 'album-share')
+              'audience': {'everyone': false, 'accounts': <String>[]},
           }),
           200,
           headers: {'content-type': 'application/json'},
@@ -518,6 +520,7 @@ void main() {
           expect(find.text('Who can see it'), findsOneWidget);
           expect(find.text('Sam'), findsOneWidget);
           expect(find.text('Robin'), findsOneWidget);
+          expect(find.textContaining('Can view'), findsWidgets);
         }
         if (screen == 'album-still-preview' || screen == 'album-save') {
           await _openFirstPhoto(tester);

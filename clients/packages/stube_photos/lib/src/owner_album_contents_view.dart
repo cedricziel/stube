@@ -299,7 +299,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       return;
     }
     if (_loading && (_assets.isNotEmpty || _hasLoadedContents)) return;
-    if (cursor == null && widget.contributions.supported) {
+    if (cursor == null) {
       unawaited(_readAudience());
     }
     final generation = _generation;
