@@ -27,7 +27,8 @@ use stube_sdk::openapi::ToSchema;
 use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::problem::FieldError;
 use stube_sdk::{
-    AccountId, BlobHash, CoreProblem, Problem, RouteMeta, RouteSpec, ScopeLevel, TxScope,
+    AccountId, BlobHash, CoreProblem, HouseholdId, Problem, RouteMeta, RouteSpec, ScopeLevel,
+    TxScope,
 };
 use uuid::Uuid;
 
@@ -441,7 +442,7 @@ pub(crate) struct Creation {
 }
 
 /// Creates an upload, or completes a single-request one.
-async fn create(
+pub(crate) async fn create(
     Extension(handle): Extension<BlobsApiHandle>,
     principal: HouseholdPrincipal,
     headers: HeaderMap,
@@ -1021,6 +1022,11 @@ async fn complete_single(
     media_type: Option<String>,
 ) -> Result<Response, Problem> {
     let household = scope.household();
+    // The body arrives while the upload is `committing`; the lock tells the expiry job
+    // that somebody is still at it.
+    let Some(_held) = crate::append::Held::try_take(household, upload.id) else {
+        return Err(Problem::core(CoreProblem::Conflict));
+    };
     // Claim the row before any bytes are published: a cancel that wins keeps it, and
     // this completion answers 404 instead.
     if !store
@@ -1031,7 +1037,8 @@ async fn complete_single(
         return Err(not_found());
     }
     let path = staging_path(store.backend().staging_dir(), household, upload.id);
-    let mut reservation = Reservation::new(store.clone(), household, Some(account), path.clone());
+    let mut reservation =
+        Reservation::for_upload(store.clone(), household, account, upload.id, path.clone());
     let staged = crate::handle::stage_body(
         &path,
         body_stream(body),
@@ -1077,25 +1084,8 @@ async fn complete_single(
             .map_err(Problem::from)?;
         return Err(problem.with_header(UPLOAD_COMPLETE, HeaderValue::from_static("?0")));
     }
-    let meta = reservation
-        .commit_upload(&staged, media_type.as_deref(), Some(upload.id))
-        .await
-        .map_err(Problem::from)?;
-    let completion = BlobUploadCompletion {
-        upload_id: upload.id.to_string(),
-        blake3: meta.hash.to_string(),
-        sha256: base64::engine::general_purpose::STANDARD.encode(meta.sha256),
-        size,
-        media_type: media_type.clone(),
-        claim_expires_at: store
-            .claim_expiry(scope, account, &meta.hash)
-            .await
-            .map_err(Problem::from)?
-            .unwrap_or_else(time::OffsetDateTime::now_utc),
-    };
-    let body = serde_json::to_value(&completion).map_err(|error| Problem::internal(&error))?;
-    store
-        .mark_complete(scope, account, upload.id, &meta.hash, size, &body, None)
+    let completion = reservation
+        .complete(&staged, account, media_type.as_deref(), upload.id)
         .await
         .map_err(Problem::from)?;
     Ok((
@@ -1395,97 +1385,91 @@ pub(crate) fn legacy_claim_normalized(mut completion: serde_json::Value) -> serd
 }
 
 impl BlobStore {
-    /// `account`'s claim expiry for `hash`, if it holds one.
+    /// Reserves `bytes` more for the unfinished upload `id`, on its row and at both quota
+    /// levels in one transaction, so whoever ends the upload releases all it holds, also
+    /// after a crash.
     ///
     /// # Errors
     ///
+    /// [`stube_sdk::BlobError::InsufficientStorage`] when a quota has no room;
+    /// [`stube_sdk::BlobError::NotFound`] when the upload ended meanwhile;
     /// [`stube_sdk::BlobError::Backend`] when the database fails.
-    pub async fn claim_expiry(
+    pub(crate) async fn reserve_for_upload(
         &self,
-        scope: &TxScope,
-        account: AccountId,
-        hash: &BlobHash,
-    ) -> Result<Option<time::OffsetDateTime>, stube_sdk::BlobError> {
-        let mut tx = self.begin(scope).await?;
-        let expiry: Option<time::OffsetDateTime> = sqlx::query_scalar(
-            "SELECT expires_at FROM core.blob_claims \
-             WHERE household_id = $1 AND hash = $2 AND account_id = $3",
-        )
-        .bind(scope.household().uuid())
-        .bind(hash.as_bytes().as_slice())
-        .bind(account.uuid())
-        .fetch_optional(tx.conn())
-        .await
-        .map_err(crate::usage::backend)?;
-        tx.commit().await.map_err(crate::store::problem)?;
-        Ok(expiry)
-    }
-
-    /// Marks `upload` complete, with its result and the stored answer.
-    ///
-    /// # Errors
-    ///
-    /// [`stube_sdk::BlobError::Backend`] when the database fails.
-    #[expect(clippy::too_many_arguments, reason = "the pieces of one completion")]
-    pub(crate) async fn mark_complete(
-        &self,
-        scope: &TxScope,
+        household: HouseholdId,
         account: AccountId,
         id: Uuid,
-        hash: &BlobHash,
-        size: u64,
-        response: &serde_json::Value,
-        replay: Option<&crate::append::Idem>,
+        bytes: u64,
     ) -> Result<(), stube_sdk::BlobError> {
-        let mut tx = self.begin(scope).await?;
-        // Whatever a creation reserved for this row is given back with it, so the
-        // counters never outlive the row's own record of what it holds.
-        let reserved: Option<i64> = sqlx::query_scalar(
-            "SELECT reserved FROM core.uploads \
-             WHERE household_id = $1 AND id = $2 AND account_id = $3 FOR UPDATE",
+        let scope = TxScope::for_job(household, "core.blobs.reserve");
+        let mut tx = self.begin(&scope).await?;
+        let held = sqlx::query(
+            "UPDATE core.uploads SET reserved = reserved + $3 \
+             WHERE household_id = $1 AND id = $2 AND state IN ('open', 'committing')",
         )
-        .bind(scope.household().uuid())
+        .bind(household.uuid())
         .bind(id)
-        .bind(account.uuid())
-        .fetch_optional(tx.conn())
-        .await
-        .map_err(crate::usage::backend)?;
-        if let Some(reserved) = reserved.filter(|reserved| *reserved > 0) {
-            crate::usage::unreserve(
-                tx.conn(),
-                scope.household(),
-                Some(account),
-                u64::try_from(reserved).unwrap_or(0),
-            )
-            .await?;
-        }
-        let marked = sqlx::query(
-            "UPDATE core.uploads \
-             SET state = 'complete', \"offset\" = $4, reserved = 0, result_hash = $5, \
-                 last_response = $6, last_activity_at = now(), \
-                 last_idem_key = coalesce($7, last_idem_key), \
-                 last_fp = coalesce($8, last_fp) \
-             WHERE household_id = $1 AND id = $2 AND account_id = $3 \
-               AND state = 'committing'",
-        )
-        .bind(scope.household().uuid())
-        .bind(id)
-        .bind(account.uuid())
-        .bind(i64::try_from(size).unwrap_or(i64::MAX))
-        .bind(hash.as_bytes().as_slice())
-        .bind(response)
-        .bind(replay.map(|idem| idem.key.as_str()))
-        .bind(replay.map(|idem| idem.fingerprint.as_slice()))
+        .bind(i64::try_from(bytes).unwrap_or(i64::MAX))
         .execute(tx.conn())
         .await
         .map_err(crate::usage::backend)?;
-        if marked.rows_affected() != 1 {
-            return Err(stube_sdk::BlobError::Backend(
-                "upload left its committing state".into(),
-            ));
+        if held.rows_affected() != 1 {
+            return Err(stube_sdk::BlobError::NotFound);
+        }
+        let quotas = self.settings().quotas;
+        crate::usage::reserve(tx.conn(), household, Some(account), bytes, quotas).await?;
+        tx.commit().await.map_err(crate::store::problem)
+    }
+
+    /// Gives back `bytes` that [`BlobStore::reserve_for_upload`] reserved. An upload that
+    /// ended meanwhile already gave them back, so nothing changes then.
+    ///
+    /// # Errors
+    ///
+    /// [`stube_sdk::BlobError::Backend`] when the database fails.
+    pub(crate) async fn release_for_upload(
+        &self,
+        household: HouseholdId,
+        account: AccountId,
+        id: Uuid,
+        bytes: u64,
+    ) -> Result<(), stube_sdk::BlobError> {
+        let scope = TxScope::for_job(household, "core.blobs.reserve");
+        let mut tx = self.begin(&scope).await?;
+        let held = sqlx::query(
+            "UPDATE core.uploads SET reserved = reserved - $3 \
+             WHERE household_id = $1 AND id = $2 AND state IN ('open', 'committing') \
+               AND reserved >= $3",
+        )
+        .bind(household.uuid())
+        .bind(id)
+        .bind(i64::try_from(bytes).unwrap_or(i64::MAX))
+        .execute(tx.conn())
+        .await
+        .map_err(crate::usage::backend)?;
+        if held.rows_affected() == 1 {
+            crate::usage::unreserve(tx.conn(), household, Some(account), bytes).await?;
         }
         tx.commit().await.map_err(crate::store::problem)
     }
+}
+
+/// The completion of upload `id`, which both ways of completing answer with.
+pub(crate) fn completion(
+    id: Uuid,
+    staged: &crate::staging::Staged,
+    media_type: Option<&str>,
+    claim_expires_at: time::OffsetDateTime,
+) -> Result<serde_json::Value, stube_sdk::BlobError> {
+    serde_json::to_value(BlobUploadCompletion {
+        upload_id: id.to_string(),
+        blake3: staged.digests.blake3.to_string(),
+        sha256: base64::engine::general_purpose::STANDARD.encode(staged.digests.sha256),
+        size: staged.len,
+        media_type: media_type.map(ToOwned::to_owned),
+        claim_expires_at,
+    })
+    .map_err(|error| stube_sdk::BlobError::Backend(error.to_string()))
 }
 
 /// The request body as bytes, with its errors as I/O ones.
