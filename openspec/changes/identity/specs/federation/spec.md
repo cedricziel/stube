@@ -35,6 +35,15 @@ Instance admins SHALL manage upstream OpenID Providers through `/api/v1/admin/id
 - **WHEN** the creation is retried with the same `Idempotency-Key`
 - **THEN** one provider exists and the stored response is returned
 
+### Requirement: Providers in use keep their identity
+
+The slug and issuer of a provider SHALL NOT change after creation, because the redirect registered at the provider names the one and linked identities the other. A provider that accounts are linked to SHALL NOT be deleted; disabling it stops sign-in and keeps the links.
+
+#### Scenario: Delete a provider in use
+
+- **WHEN** an instance admin deletes a provider that an account is linked to
+- **THEN** the response is 409 with problem type `urn:stube:problem:conflict` and the provider and its links remain
+
 ### Requirement: Upstream login flow
 
 `/login/federated/{slug}` SHALL start an authorization code flow with PKCE S256, `state` and `nonce` against the provider. `state` is bound to a short-lived cookie set on the browser that started the flow; the callback SHALL reject a `state` that is not bound to the calling browser. The callback validates the ID token's signature, `iss`, `aud`, `exp` and `nonce`. A disabled provider SHALL not be usable.
