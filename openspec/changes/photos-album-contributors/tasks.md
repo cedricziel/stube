@@ -24,9 +24,9 @@ One group, one PR, about 500 changed lines, in order. Nobody can be given the ro
 
 ## 4. The role can be given
 
-- [ ] 4.0 Give who may add the album read's `audience`; prove with `albums::tests::only_those_who_may_add_learn_the_audience`.
-- [ ] 4.1 Add the `contributor` share role; prove with `tests/photos_albums.rs::contributor_adds_and_takes_back`, `role_changes_without_a_new_share` and `contributor_cannot_rename_delete_or_share`.
-- [ ] 4.2 Regenerate the OpenAPI document and the Dart client (`make api-client`).
+- [x] 4.0 Give who may add the album read's `audience`; prove with `albums::tests::only_those_who_may_add_learn_the_audience`; the cover stays the same in the list and the opened album (`chosen_cover_is_the_same_in_the_list_and_the_opened_album`).
+- [x] 4.1 Add the `contributor` share role; prove with `tests/photos_albums.rs::contributor_adds_and_takes_back`, `role_changes_without_a_new_share` and `contributor_cannot_rename_delete_or_share`.
+- [x] 4.2 Regenerate the OpenAPI document and the Dart client (`make api-client`).
 
 ## 5. Web: the owner chooses
 

@@ -15,11 +15,11 @@ Missing: every write is gated on the owner, the check judges every photo by the 
 ```
 relation contributor: [core/account, core/household#edit]   # members only
 permission add:  owner | contributor
-permission view: viewer | contributor | edit
+permission view: viewer | add | edit
 share_role contributor -> add
 ```
 
-The `editor` relation is not used: `edit` renames the album and removes anyone's photos. `contributor` gives `view` and `add` and nothing else.
+The `editor` relation is not used: `edit` renames the album and removes anyone's photos. `contributor` gives `view` and `add` and nothing else. `view` is written as `add` rather than `contributor` (the same people) because the engine starts only when every permission a share role reaches implies the role's own, here `add`.
 
 The engine already keeps one share role for each subject of an object, so posting a share for the same subject with the other role changes it and keeps its id. `viewer` stays the default. Links are refused as today, because neither relation accepts a link.
 
@@ -99,7 +99,17 @@ An older build treats any role but `owner` as a shared, read-only album, so a co
 
 ### 10. Naming the audience
 
-A contributor cannot list an album's shares, yet must be told who will see their photos. The album read gains `audience` for a caller who holds `add`: `everyone` (the household, guests aside) and the account ids that hold `view`, told apart with `Authz::has_subject` and `list_subjects` as the left-behind list does. A viewer's read has no `audience`. It adds no access: a contributor learns who else sees an album they publish into.
+A contributor cannot list an album's shares, yet must be told who will see their photos. The album read gains `audience` for a caller who holds `add`:
+
+```json
+"audience": { "everyone": false, "accounts": ["stube:core:account:<uuid>"] }
+```
+
+`everyone` is the household, guests aside. `accounts` are the people who can view, without the caller; it is empty when nobody else can. A viewer's read has no `audience`. It adds no access: a contributor learns who else sees an album they publish into.
+
+Clients read the presence of `audience` as "this server lets others add". So the owner's read has it too, also for an album that is not shared yet, and it appears with the `contributor` role and not before.
+
+The owner also gets "Add photos" inside their own albums, shared or not. Their add screen names who can see the album and says that originals carry their location, without saying that the owner can share it later; when nobody else can view the album it says only that originals carry their location.
 
 ## Schema, events and portability
 
