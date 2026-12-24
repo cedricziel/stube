@@ -1231,7 +1231,6 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       back,
       OwnerAlbumsSection(
         addAssetIds: [widget.item.id],
-        loadOnOpen: true,
         session: widget.session,
         httpClient: client.httpClient,
         isSessionActive: (session) =>
@@ -1350,6 +1349,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
                             widget.session,
                             widget.item.id,
                           ),
+                          hasMotion: widget.item.hasMotion,
                         ),
                   icon: StubeIcon('download', size: tokens.targetMin),
                 ),

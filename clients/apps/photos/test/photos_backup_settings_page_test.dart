@@ -98,6 +98,31 @@ void main() {
     expect(switchedOn(tester), isFalse);
   });
 
+  testWidgets('automatic groups come after the own albums, under a heading', (
+    tester,
+  ) async {
+    await show(
+      tester,
+      saved: {'camera'},
+      albums: const [
+        LibraryAlbum(id: 'videos', name: 'Videos', count: 3, automatic: true),
+        _camera,
+      ],
+    );
+
+    double top(String words) => tester.getTopLeft(find.text(words)).dy;
+    expect(top('Camera'), lessThan(top('Automatic groups')));
+    expect(top('Automatic groups'), lessThan(top('Videos')));
+  });
+
+  testWidgets('without automatic groups there is no heading for them', (
+    tester,
+  ) async {
+    await show(tester, saved: {'camera'});
+
+    expect(find.text('Automatic groups'), findsNothing);
+  });
+
   testWidgets('settings_change_the_selection', (tester) async {
     await show(tester);
     expect(saveAction(tester), isNull, reason: 'nothing changed');

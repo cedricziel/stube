@@ -20,9 +20,9 @@ When more than one saved account is available, choose **Switch account** on the 
 
 ## Open your albums
 
-In the **Albums** section, choose **Load albums** to load albums owned by the signed-in account. After the list appears, use **Refresh albums** to reload it. If more album pages remain, **Load more albums** appears below the list. Choose an album to open its contents; use **Back to Albums** to return, or **Refresh album contents** to reload that album. If more contents pages remain, **Load more album contents** appears below the grid.
+Open the **Albums** tab. It loads the albums the signed-in account owns, and refreshes them when you come back to the tab or to the app; the list stays visible meanwhile. **Refresh albums** reloads it at once. If the list cannot load, the app says why and offers **Retry**, or **Sign in again** when the server has ended your session. If more album pages remain, **Load more albums** appears below the list. Choose an album to open its contents; use **Back to Albums** to return, or **Refresh album contents** to reload that album. If more contents pages remain, **Load more album contents** appears below the grid.
 
-![Signed-in screen with synthetic owned albums](images/photos-getting-started/albums.png)
+![Albums tab with synthetic owned albums](images/photos-getting-started/albums-tab.png)
 
 ![Synthetic album contents with back and refresh controls](images/photos-getting-started/album-contents.png)
 
@@ -39,6 +39,16 @@ To stop seeing an album, open it, choose **Leave album** below the photos and co
 ![Synthetic albums shared by another person](images/photos-getting-started/shared-albums.png)
 
 ![Synthetic open album shared by another person, with Leave album below the photos](images/photos-getting-started/shared-album.png)
+
+### Albums left behind
+
+**Current main, unreleased:** albums can only be left behind once sharing is available.
+
+When someone leaves the household, the albums they shared stay with the people who see them. If you are an owner of the household and there are such albums, **My albums** ends with **Albums left behind**. The page lists each album and how many people see it. It does not show the photos, because the album was not yours.
+
+To end an album for everyone who sees it, choose **Delete** and confirm with **Delete album**. No photo is deleted.
+
+![Synthetic albums left behind, each with Delete](images/photos-getting-started/albums-left-behind.png)
 
 ### Preview a still from an owned album
 
@@ -58,13 +68,13 @@ If the list says **No albums yet**, the account has no albums that it owns. This
 
 ![Signed-in screen with no owned albums](images/photos-getting-started/albums-empty.png)
 
-On an iPhone or an Android phone, choose **Account**, then **Backup**, to reach the Backup screen. Backup never starts by itself: on a phone with no backup the screen offers **Set up backup**, which explains and asks for photo access, lets you choose the device name, what to back up, the network and power rules and the start day, and only then starts the first backup. **All photos** is selected. Choose **Selected albums** to back up only the albums you pick: your own and the system albums on an iPhone, the folders of your photos on Android. The start is **All time** unless you choose **From today**. Afterwards **Back up now** starts a run whenever you press it.
+On an iPhone or an Android phone, choose **Account**, then **Backup**, to reach the Backup screen. Backup never starts by itself: on a phone with no backup the screen offers **Set up backup**, which explains and asks for photo access, lets you choose the device name, what to back up, the network and power rules and the start day, and only then starts the first backup. **All photos** is selected. Choose **Selected albums** to back up only the albums you pick: on an iPhone your own albums and, below them under **Automatic groups**, those the phone puts together (such as Videos or Favourites); on Android the folders of your photos. The start is **All time** unless you choose **From today**. Afterwards **Back up now** starts a run whenever you press it.
 
 To change what is backed up later, open the Backup screen and choose **Backup settings**, pick **All photos** or your albums, and press **Save**. Taking an album out stops new uploads from it and deletes nothing on your server or phone.
 
 On the same screen you choose whether photos and videos may go over mobile data and whether backup waits for the charger. **Turn off backup** stops a running backup and automatic backup; nothing is deleted. **Turn backup on** continues the same backup. Automatic backup comes back with it if it was on before.
 
-**Create my phone albums in Stube** makes your phone's albums appear among your albums in Stube, with the photos that are backed up. It is on when you back up selected albums and off with all photos, until you choose. With all photos it takes every album of the phone that is not cloud-shared. Albums appear once a backup run has finished. A photo the server is still processing then follows a few seconds later while the app is open (on Android also after an automatic backup); otherwise the next run adds it. The app only adds to the albums it created: removing a photo from a phone album, or switching the setting off, changes nothing in Stube. A photo you take out of such an album in Stube stays out. If you have an album of the same name already, the new one has the device name in brackets. If you reinstall the app, it makes new albums beside the old ones.
+**Create my phone albums in Stube** makes your own phone albums appear among your albums in Stube, with the photos that are backed up. It is on when you back up selected albums and off with all photos, until you choose. With all photos it takes every album of your own that is not cloud-shared; on Android, every folder. An iPhone's automatic groups never become albums in Stube, also when you back them up. Albums appear once a backup run has finished. A photo the server is still processing then follows a few seconds later while the app is open (on Android also after an automatic backup); otherwise the next run adds it. The app only adds to the albums it created: removing a photo from a phone album, or switching the setting off, changes nothing in Stube. A photo you take out of such an album in Stube stays out. If you have an album of the same name already, the new one has the device name in brackets. If you reinstall the app, it makes new albums beside the old ones.
 
 If you start the backup from a day, older photos and videos on the phone are not backed up, and the Backup screen says from which day it is up to date. When you open the screen, it also counts what on the phone no backup has looked at yet, such as new photos or photos you have since allowed it to read, and says how many are not backed up.
 
@@ -86,7 +96,7 @@ If automatic backup is on and no backup has finished for 24 hours, the Library a
 
 The sample images are host captures at 393 × 852 logical pixels, 3× pixel ratio, light theme and 1× text scale. They use macOS system Arial mapped to Stube's text family and the active Flutter SDK's cached Material Icons font. Run on macOS with Arial installed; run `flutter precache --material` if the Material Icons font is missing. `flutter` sets `FLUTTER_ROOT`; set `FLUTTER_BIN` if the SDK's `bin/flutter` is not on `PATH`.
 
-From `clients/`, choose a screen and an explicit output directory. This command regenerates the empty owned-albums sample; replace `albums-empty` with `find-your-stube`, `connected-sign-in`, `albums`, `album-contents`, `album-still-preview`, `shared-albums`, `shared-album`, `album-share`, or `album-save` for another screen. Add `--dart-define=PHOTOS_SCREEN_DARK=true` to render an album screen in the dark theme:
+From `clients/`, choose a screen and an explicit output directory. This command regenerates the empty owned-albums sample; replace `albums-empty` with `find-your-stube`, `connected-sign-in`, `albums`, `album-contents`, `album-still-preview`, `shared-albums`, `shared-album`, `album-share`, `album-save`, `albums-tab`, `albums-tab-loading`, `albums-tab-sign-in`, `albums-tab-left-behind`, `albums-tab-left-behind-page`, or `albums-tab-left-behind-delete` for another screen. Add `--dart-define=PHOTOS_SCREEN_DARK=true` to render an album screen in the dark theme:
 
 ```sh
 PHOTOS_SCREEN_EXPORT_DIR=/tmp/photos-screen-exports "${FLUTTER_BIN:-flutter}" test apps/photos/test/screen_export_test.dart --dart-define=PHOTOS_SCREEN=albums-empty

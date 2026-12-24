@@ -38,6 +38,10 @@ class PhotosApi {
   Future<void> deleteAlbum({required String id}) =>
       _client.delete<void>('/api/photos/v1/albums/${id}');
 
+  /// deleteLeftBehindAlbum
+  Future<void> deleteLeftBehindAlbum({required String id}) =>
+      _client.delete<void>('/api/photos/v1/albums/left-behind/${id}');
+
   /// getAlbum
   Future<PhotosAlbum> getAlbum({required String id}) =>
       _client.get<PhotosAlbum>(
@@ -146,6 +150,28 @@ class PhotosApi {
       'limit': limit?.toString(),
     },
     item: (json) => PhotosAlbumSummary.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// listLeftBehindAlbums
+  Future<PhotosLeftBehindPage> listLeftBehindAlbums({
+    String? cursor,
+    int? limit,
+  }) => _client.get<PhotosLeftBehindPage>(
+    '/api/photos/v1/albums/left-behind',
+    query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+    decode: (json) =>
+        PhotosLeftBehindPage.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// listLeftBehindAlbums, all pages.
+  Stream<PhotosLeftBehindAlbum> listLeftBehindAlbumsAll({
+    String? cursor,
+    int? limit,
+  }) => _client.pages(
+    '/api/photos/v1/albums/left-behind',
+    query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+    item: (json) =>
+        PhotosLeftBehindAlbum.fromJson(json as Map<String, dynamic>),
   );
 
   /// listTimelineBuckets

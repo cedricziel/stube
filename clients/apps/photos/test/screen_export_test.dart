@@ -1,4 +1,5 @@
 // Opt-in host captures of the production Photos app. See test/README.md.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -33,6 +34,12 @@ final _screens = {
   'shared-album',
   'album-share',
   'album-save',
+  'albums-tab',
+  'albums-tab-loading',
+  'albums-tab-sign-in',
+  'albums-tab-left-behind',
+  'albums-tab-left-behind-page',
+  'albums-tab-left-behind-delete',
   for (final capture in LibraryCapture.values) capture.screen,
   for (final capture in SearchCapture.all) capture.screen,
 };
@@ -121,12 +128,43 @@ void main() {
     addTearDown(tester.view.reset);
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
 
+    final held = Completer<void>();
     final client = MockClient((request) async {
+      if (screen == 'albums-tab-loading') await held.future;
+      if (screen == 'albums-tab-sign-in') return http.Response('{}', 401);
       if (request.url.path == '/api/v1/household/members') {
         return _json([
-          {'id': _sam, 'display_name': 'Sam', 'role': 'member'},
+          {
+            'id': _sam,
+            'username': 'sam',
+            'display_name': 'Sam',
+            'email': null,
+            'role': 'member',
+          },
           if (screen == 'album-share')
-            {'id': _robin, 'display_name': 'Robin', 'role': 'member'},
+            {
+              'id': _robin,
+              'username': 'robin',
+              'display_name': 'Robin',
+              'email': null,
+              'role': 'member',
+            },
+        ]);
+      }
+      if (screen.startsWith('albums-tab-left-behind') &&
+          request.url.path == '/api/photos/v1/albums/left-behind') {
+        return _json([
+          for (final (id, title, people) in const [
+            ('55555555-5555-7555-8555-555555555555', 'Summer by the lake', 2),
+            ('66666666-6666-7666-8666-666666666666', 'Birthday', null),
+          ])
+            {
+              'id': 'stube:photos:album:$id',
+              'title': title,
+              'left_by': _sam,
+              'everyone_in_household': people == null,
+              'people': people,
+            },
         ]);
       }
       if (request.url.path == '/api/v1/shares') {
@@ -196,7 +234,15 @@ void main() {
       });
     } else if (library != null) {
       await real(tester, phone.seed);
+    } else if (screen == 'albums-tab-sign-in') {
+      activeSession = await albumSession(
+        tester,
+        accountId: subject,
+        locks: locks,
+        revoked: true,
+      );
     } else if (screen == 'albums' ||
+        screen.startsWith('albums-tab') ||
         screen == 'album-contents' ||
         screen == 'album-still-preview' ||
         screen == 'album-save' ||
@@ -267,6 +313,10 @@ void main() {
                             : null,
                         isSessionActive: (_) => true,
                         onAuthenticationFailure: (_) async {},
+                        onReauthenticate: (_) {},
+                        libraryContentBuilder: screen.startsWith('albums-tab')
+                            ? (_) => const SizedBox.shrink()
+                            : null,
                         onSignOut: (_) async {},
                       ),
               ),
@@ -301,12 +351,55 @@ void main() {
         expect(find.text('Sign in to $home'), findsOneWidget);
         expect(find.widgetWithText(FilledButton, 'Sign in'), findsOneWidget);
         break;
+      case 'albums-tab':
+      case 'albums-tab-loading':
+      case 'albums-tab-sign-in':
+      case 'albums-tab-left-behind':
+      case 'albums-tab-left-behind-page':
+      case 'albums-tab-left-behind-delete':
+        tester
+            .widget<NavigationBar>(find.byType(NavigationBar))
+            .onDestinationSelected!
+            .call(1);
+        await tester.pump();
+        if (screen == 'albums-tab-loading') {
+          await tester.pump(const Duration(seconds: 1));
+          expect(find.text('Loading albums'), findsOneWidget);
+        } else {
+          await settle(tester);
+          await tester.pump(const Duration(seconds: 1));
+          expect(
+            find.text(
+              screen == 'albums-tab-sign-in' ? 'Sign in again' : 'Family',
+            ),
+            findsOneWidget,
+          );
+          final entry = find.widgetWithText(ListTile, 'Albums left behind (2)');
+          if (screen.startsWith('albums-tab-left-behind')) {
+            await settle(tester, done: () => entry.evaluate().isNotEmpty);
+            expect(entry, findsOneWidget);
+          }
+          if (screen.endsWith('-page') || screen.endsWith('-delete')) {
+            tester.widget<ListTile>(entry).onTap!.call();
+            await tester.pump();
+            await tester.pump(const Duration(seconds: 1));
+            expect(find.text('Summer by the lake'), findsOneWidget);
+          }
+          if (screen.endsWith('-delete')) {
+            tester
+                .widget<TextButton>(
+                  find.widgetWithText(TextButton, 'Delete').first,
+                )
+                .onPressed!
+                .call();
+            await tester.pump();
+            await tester.pump(const Duration(seconds: 1));
+            expect(find.text('Delete album'), findsOneWidget);
+          }
+        }
+        break;
       case 'albums':
       case 'albums-empty':
-        tester
-            .widget<TextButton>(find.widgetWithText(TextButton, 'Load albums'))
-            .onPressed!
-            .call();
         await tester.pump();
         await settle(tester);
         if (screen == 'albums-empty') {
@@ -321,10 +414,6 @@ void main() {
         break;
       case 'shared-albums':
       case 'shared-album':
-        tester
-            .widget<TextButton>(find.widgetWithText(TextButton, 'Load albums'))
-            .onPressed!
-            .call();
         await tester.pump();
         await settle(tester);
         tester
@@ -355,10 +444,6 @@ void main() {
       case 'album-contents':
       case 'album-still-preview':
       case 'album-save':
-        tester
-            .widget<TextButton>(find.widgetWithText(TextButton, 'Load albums'))
-            .onPressed!
-            .call();
         await tester.pump();
         await settle(tester);
         tester
@@ -442,7 +527,13 @@ void main() {
         break;
     }
 
-    await _export(tester, screen, size, output!);
+    await _export(
+      tester,
+      screen,
+      size,
+      output!,
+      loading: screen == 'albums-tab-loading',
+    );
   }, skip: output == null);
 }
 

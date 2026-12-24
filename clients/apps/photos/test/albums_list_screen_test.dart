@@ -12,6 +12,7 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'support/album_session.dart';
 import 'support/app_fixture.dart';
 
 void main() {
@@ -98,7 +99,7 @@ void main() {
       theme: StubeTheme.light(),
       home: SignedInScreen(
         session: session,
-        httpClient: client,
+        httpClient: NoHouseholdOwner(client),
         isSessionActive: isSessionActive ?? (_) => true,
         onAuthenticationFailure: onAuthenticationFailure ?? (_) async {},
         now: now,
@@ -138,8 +139,7 @@ void main() {
     matching: find.byType(IconButton),
   );
 
-  Future<void> loadAlbums(WidgetTester tester) =>
-      tapAndSettle(tester, find.text('Load albums'));
+  Future<void> loadAlbums(WidgetTester tester) => settle(tester);
 
   testWidgets('rename_refuses_a_mismatched_album_before_editing', (
     tester,
@@ -235,7 +235,7 @@ void main() {
         theme: StubeTheme.light(),
         home: SignedInScreen(
           session: await session(tester),
-          httpClient: client,
+          httpClient: NoHouseholdOwner(client),
           isSessionActive: (_) => true,
           onAuthenticationFailure: (_) async {},
           libraryContentBuilder: (_) => const Text('Timeline'),
@@ -1506,8 +1506,6 @@ void main() {
     expect(find.text('Old account'), findsNothing);
     expect(find.text('Load more albums'), findsNothing);
     if (holdNewFirstPage) {
-      expect(find.text('Load albums'), findsOneWidget);
-      await tester.tap(find.text('Load albums'));
       await tester.pump();
       expect(find.byType(StubeLoading), findsOneWidget);
     } else {
@@ -1567,7 +1565,7 @@ void main() {
           body: OwnerAlbumsSection(
             openAlbumId: id,
             session: account,
-            httpClient: client,
+            httpClient: NoHouseholdOwner(client),
             isSessionActive: (_) => true,
             onAuthenticationFailure: (_) async {},
             retryDeadline: (_) => until,

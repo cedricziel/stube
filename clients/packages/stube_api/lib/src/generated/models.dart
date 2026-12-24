@@ -2517,6 +2517,64 @@ class PhotosAssetSources {
   };
 }
 
+/// A shared album whose owner left, as a household owner sees it.
+class PhotosLeftBehindAlbum {
+  const PhotosLeftBehindAlbum({
+    required this.everyoneInHousehold,
+    required this.id,
+    required this.leftBy,
+    this.people,
+    required this.title,
+  });
+
+  factory PhotosLeftBehindAlbum.fromJson(Map<String, dynamic> json) =>
+      PhotosLeftBehindAlbum(
+        everyoneInHousehold: json['everyone_in_household'] as bool,
+        id: json['id'] as String,
+        leftBy: json['left_by'] as String,
+        people: json['people'] == null ? null : json['people'] as int,
+        title: json['title'] as String,
+      );
+
+  final bool everyoneInHousehold;
+  final String id;
+  final String leftBy;
+  final int? people;
+  final String title;
+  Map<String, dynamic> toJson() => {
+    'everyone_in_household': everyoneInHousehold,
+    'id': id,
+    'left_by': leftBy,
+    if (people != null) 'people': people!,
+    'title': title,
+  };
+}
+
+/// One page of the shared albums whose owner left.
+class PhotosLeftBehindPage {
+  const PhotosLeftBehindPage({required this.items, this.nextCursor});
+
+  factory PhotosLeftBehindPage.fromJson(Map<String, dynamic> json) =>
+      PhotosLeftBehindPage(
+        items: (json['items'] as List<dynamic>)
+            .map(
+              (item) =>
+                  PhotosLeftBehindAlbum.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+        nextCursor: json['next_cursor'] == null
+            ? null
+            : json['next_cursor'] as String,
+      );
+
+  final List<PhotosLeftBehindAlbum> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    if (nextCursor != null) 'next_cursor': nextCursor!,
+  };
+}
+
 /// The hashes a device asks about.
 class PhotosLookupRequest {
   const PhotosLookupRequest({required this.blake3});

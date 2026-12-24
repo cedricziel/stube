@@ -2734,7 +2734,6 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         return OwnerAlbumsSection(
           session: session,
           addAssetIds: [for (final item in selection) item.id],
-          loadOnOpen: true,
           httpClient: factory(session: session, isCurrent: current).httpClient,
           isSessionActive: (_) => current(),
           onAuthenticationFailure: (_) async {

@@ -22,10 +22,18 @@ final class _Library implements LibraryAlbumSource {
     'empty': {},
   };
 
+  /// The groups the phone puts together by itself.
+  var automatic = <String>{};
+
   @override
   Future<List<LibraryAlbum>> albums() async => [
     for (final MapEntry(:key, :value) in contents.entries)
-      LibraryAlbum(id: key, name: key, count: value.length),
+      LibraryAlbum(
+        id: key,
+        name: key,
+        count: value.length,
+        automatic: automatic.contains(key),
+      ),
   ];
 
   @override
@@ -145,6 +153,19 @@ void main() {
     await appear();
 
     expect(stube.albums.keys, ['camera', 'trips']);
+  });
+
+  test('an automatic group never becomes an album', () async {
+    library.automatic = {'trips'};
+    chosen(null);
+    await choose(on: true);
+    await appear();
+    expect(stube.albums.keys, ['camera']);
+
+    // Not when it is picked either.
+    chosen(['trips']);
+    await appear();
+    expect(stube.albums.keys, ['camera']);
   });
 
   test('turning_it_off_deletes_nothing', () async {

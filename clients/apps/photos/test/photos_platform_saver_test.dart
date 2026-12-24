@@ -33,7 +33,8 @@ void main() {
   test('platform_saver_passes_the_file_and_nothing_else', () async {
     answer((_) async => null);
 
-    await const PlatformCopySaver().save(_file);
+    final landed = await const PlatformCopySaver().save(_file);
+    expect(landed, PhotosCopySaved.photo);
 
     expect(calls.single.method, 'save');
     expect(calls.single.arguments, {
@@ -102,6 +103,109 @@ void main() {
           PhotosCopySaveFailure.other,
         ),
       ),
+    );
+  });
+
+  group('with a motion clip', () {
+    const clip = PhotosCopyFile(
+      path: '/synthetic/tmp/Motion.mov',
+      name: 'Photo.mov',
+      mimeType: 'video/quicktime',
+    );
+
+    test('an_iphone_gets_one_call_that_carries_both_files', () async {
+      answer((_) async => null);
+
+      final landed = await const PlatformCopySaver(pairsLivePhotos: true)
+          .save(_file, motion: clip);
+
+      expect(landed, PhotosCopySaved.livePhoto);
+      expect(calls.single.arguments, {
+        'path': '/synthetic/tmp/Photo.heic',
+        'name': 'Photo.heic',
+        'mimeType': 'image/heic',
+        'motionPath': '/synthetic/tmp/Motion.mov',
+        'motionName': 'Photo.mov',
+        'motionMimeType': 'video/quicktime',
+      });
+    });
+
+    test('an_iphone_that_refuses_the_pair_gets_two_files', () async {
+      answer((call) async {
+        if (call.arguments case {'motionPath': _}) {
+          throw PlatformException(code: 'unsupported');
+        }
+        return null;
+      });
+
+      final landed = await const PlatformCopySaver(pairsLivePhotos: true)
+          .save(_file, motion: clip);
+
+      expect(landed, PhotosCopySaved.photoAndVideo);
+      expect(calls.map((c) => (c.arguments as Map)['name']), [
+        'Photo.heic',
+        'Photo.heic',
+        'Photo.mov',
+      ]);
+    });
+
+    test(
+      'a_device_without_live_photos_saves_the_photo_then_the_video',
+      () async {
+        answer((_) async => null);
+
+        final landed = await const PlatformCopySaver(pairsLivePhotos: false)
+            .save(_file, motion: clip);
+
+        expect(landed, PhotosCopySaved.photoAndVideo);
+        expect(calls.map((c) => (c.arguments as Map)['mimeType']), [
+          'image/heic',
+          'video/quicktime',
+        ]);
+        expect(
+          calls.every((c) => !(c.arguments as Map).containsKey('motionPath')),
+          isTrue,
+        );
+      },
+    );
+
+    test('a_video_that_fails_leaves_the_photo_saved_and_says_so', () async {
+      answer((call) async {
+        if ((call.arguments as Map)['mimeType'] == 'video/quicktime') {
+          throw PlatformException(code: 'no_space');
+        }
+        return null;
+      });
+
+      final landed = await const PlatformCopySaver(pairsLivePhotos: false)
+          .save(_file, motion: clip);
+
+      expect(landed, PhotosCopySaved.photoOnly);
+    });
+
+    test('a_photo_that_fails_is_a_refusal_and_no_video_is_tried', () async {
+      answer((_) async => throw PlatformException(code: 'no_space'));
+
+      await expectLater(
+        const PlatformCopySaver(pairsLivePhotos: false)
+            .save(_file, motion: clip),
+        throwsA(isA<PhotosCopySaveException>()),
+      );
+      expect(calls, hasLength(1));
+    });
+
+    test(
+      'a_refusal_other_than_unsupported_is_not_retried_as_two_files',
+      () async {
+        answer((_) async => throw PlatformException(code: 'permission_denied'));
+
+        await expectLater(
+          const PlatformCopySaver(pairsLivePhotos: true)
+              .save(_file, motion: clip),
+          throwsA(isA<PhotosCopySaveException>()),
+        );
+        expect(calls, hasLength(1));
+      },
     );
   });
 }

@@ -1,6 +1,7 @@
 //! Metadata parsers and the capture-time precedence of design D4.
 
 pub mod exif;
+pub mod heif;
 pub mod precedence;
 pub mod time;
 pub mod video;

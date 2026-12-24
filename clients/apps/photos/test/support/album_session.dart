@@ -7,19 +7,25 @@ import 'package:stube_core/stube_core.dart';
 
 import 'app_fixture.dart';
 
-/// The session of the account [accountId], bound to [household] when one is given.
+/// The session of the account [accountId], bound to [household] when one is given. With [revoked]
+/// the server refuses to refresh it.
 Future<AccountSession> albumSession(
   WidgetTester tester, {
   required String accountId,
   required Directory locks,
   String? household,
+  bool revoked = false,
 }) async {
   final server = serverAt('https://home.example.org');
   final tokens = TokenManager.forAccount(
     server: server.origin,
     accountId: accountId,
     secrets: FakeSecrets(),
-    httpClient: MockClient((_) async => http.Response('{}', 500)),
+    httpClient: MockClient(
+      (_) async => revoked
+          ? http.Response('{"error":"invalid_grant"}', 400)
+          : http.Response('{}', 500),
+    ),
     tokenEndpoint: server.metadata!.tokenEndpoint,
     clientId: 'stube-app',
     lockDirectory: locks,
@@ -49,4 +55,25 @@ Future<AccountSession> albumSession(
     server: server,
     tokens: tokens,
   );
+}
+
+/// [inner] on a server where the account is no household owner: the Albums tab's question for
+/// albums left behind is refused without reaching [inner], so a test counts its own requests.
+final class NoHouseholdOwner extends http.BaseClient {
+  NoHouseholdOwner(this.inner);
+
+  final http.Client inner;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async =>
+      request.url.path == '/api/photos/v1/albums/left-behind'
+      ? http.StreamedResponse(
+          http.ByteStream.fromBytes(
+            '{"type":"urn:stube:problem:forbidden","title":"Forbidden","status":403}'
+                .codeUnits,
+          ),
+          403,
+          headers: {'content-type': 'application/problem+json'},
+        )
+      : inner.send(request);
 }
