@@ -1,9 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+import 'package:stube_core/stube_core.dart';
+
 import 'account_scope.dart';
 import 'background_tasks.dart';
+import 'backup_enrollment.dart' show backupScopeFor;
 import 'backup_policy.dart';
+import 'backup_registration.dart' show savedBackupPolicy;
 import 'native_reconcile.dart';
 import 'native_uploads.dart';
 
@@ -81,6 +86,23 @@ Future<bool> keepScheduled({
   }
 }
 
+/// Keeps the system's schedule as the account's saved choice and policy say (see [keepScheduled]).
+Future<bool> keepScheduledFor(
+  AccountSession session,
+  Directory base,
+  BackgroundTasks tasks,
+) {
+  final record = session.record;
+  final scope = backupScopeFor(record.server, record.accountId);
+  final durable = AccountDirectories(base)
+      .durableFor(record.server, record.accountId);
+  return keepScheduled(
+    switchFile: AutomaticBackupSwitch(durable, scope),
+    policy: () => savedBackupPolicy(durable, scope),
+    tasks: tasks,
+  );
+}
+
 /// What applying a changed setting did to the system's background uploads.
 final class SettingApplied {
   /// An outcome.
@@ -130,9 +152,25 @@ final class AutomaticBackupControl {
   /// The system's schedule, or null where there is none; kept in step with the choice by [apply].
   final BackgroundTasks? tasks;
 
+  final _on = ValueNotifier<bool?>(null);
+  var _saves = 0;
+
+  /// The choice as last read or saved here; null until [read] or [setAutomatic] ran.
+  ValueListenable<bool?> get on => _on;
+
+  /// Reads the saved choice into [on].
+  Future<void> read() async {
+    final saves = _saves;
+    final saved = await switchFile.isOn();
+    // A choice saved meanwhile is newer than what was read.
+    if (saves == _saves) _on.value = saved;
+  }
+
   /// Turns automatic backup [on] or off and applies it.
   Future<SettingApplied> setAutomatic({required bool on}) async {
     await switchFile.write(on: on);
+    _saves++;
+    _on.value = on;
     return apply();
   }
 

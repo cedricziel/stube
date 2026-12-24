@@ -310,7 +310,7 @@ final class BackupWorld {
   final _made = <PhotosBackup>[];
 
   /// A backup of the account, closed by [close].
-  PhotosBackup makeBackup({RunKeeper? keeper}) {
+  PhotosBackup makeBackup({RunKeeper? keeper, bool offerAutomatic = false}) {
     final made = PhotosBackup(
       session: session,
       directories: directories,
@@ -328,6 +328,7 @@ final class BackupWorld {
         stagingSpace: space,
         keeper: keeper,
       ),
+      offerAutomatic: offerAutomatic,
       clock: () => now,
       sleep: (wait) async {
         await sleepGate?.future;

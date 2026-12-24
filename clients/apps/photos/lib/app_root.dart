@@ -13,6 +13,8 @@ import 'account_labels.dart';
 import 'account_selection.dart';
 import 'app_storage.dart';
 import 'backup/account_scope.dart' show AccountScope;
+import 'backup/automatic_backup.dart' show keepScheduledFor;
+import 'backup/background_tasks.dart';
 import 'backup/backup_enrollment.dart';
 import 'backup/device_conditions.dart' show deviceConditionsFrom;
 import 'backup/ledger_file.dart' show openExistingBackupLedger;
@@ -59,6 +61,9 @@ const photosOAuthApp = OAuthApp(
 /// What the connect page says under its heading in Photos.
 const photosConnectIntro =
     'Enter the address of your Stube server. Your photos stay on it.';
+
+/// Whether this build offers the switch for automatic backup; see [AppRoot.offerAutomaticBackup].
+const _automaticBackupOffered = bool.fromEnvironment('STUBE_AUTOMATIC_BACKUP');
 
 /// What the app has once account storage is granted.
 class _Services {
@@ -316,8 +321,20 @@ class AppRoot extends StatefulWidget {
     this.shareSnapshot,
     this.backupOnboarding,
     this.nativeUploads,
+    this.backgroundTasks,
+    this.offerAutomaticBackup = _automaticBackupOffered,
     super.key,
   });
+
+  /// The platform's one-shot schedule of the backup tasks, kept in step with the person's choice
+  /// to back up automatically when an account signs in or the account list changes. None means the
+  /// platform's own where it has one (iPhone) and nothing elsewhere; a test passes a fake.
+  final BackgroundTasks? backgroundTasks;
+
+  /// Whether the Backup screen offers the switch "Keep backing up automatically". Off unless the
+  /// build says so (`--dart-define=STUBE_AUTOMATIC_BACKUP=true`): the choice has to be tried on a
+  /// phone first. A choice already saved is kept scheduled either way.
+  final bool offerAutomaticBackup;
 
   /// The system's background uploads, whose sessions end with the account that owns them. None
   /// means the platform's own where it has them (iPhone) and nothing elsewhere; a test passes a
@@ -1410,6 +1427,32 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
             restoreLockTimeout: timeout,
             storageLockTimeout: timeout,
           );
+  }
+
+  BackgroundTasks? get _tasks =>
+      widget.backgroundTasks ??
+      (defaultTargetPlatform == TargetPlatform.iOS ? BackgroundTasks() : null);
+
+  // The account the system's schedule was last kept for: set again when another session shows.
+  AccountSession? _scheduledFor;
+
+  /// Keeps the system's requests as the signed-in account's choice says, once per session; a screen
+  /// with nobody signed in takes them back, but only after an account was signed in here, so a start
+  /// that has not read the accounts yet never cancels what is asked for. A run of the headless
+  /// engine does the same for a phone that never shows the app.
+  void _keepSchedule(_Page page) {
+    final tasks = _tasks;
+    if (tasks == null) return;
+    if (page is _SignedIn) {
+      final session = page.session;
+      final base = _services?.directories.base;
+      if (identical(_scheduledFor, session) || base == null) return;
+      _scheduledFor = session;
+      unawaited(keepScheduledFor(session, base, tasks));
+    } else if ((page is _SignIn || page is _Connect) && _scheduledFor != null) {
+      _scheduledFor = null;
+      unawaited(tasks.cancel().then<void>((_) {}, onError: (Object _) {}));
+    }
   }
 
   NativeAccountCleanup? get _nativeCleanup {
@@ -3128,6 +3171,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           onAuthenticationFailure: _authenticationFailure,
           openLedger: widget.openBackupLedger ?? openExistingBackupLedger,
           clock: widget.now,
+          tasks: _tasks,
+          offerAutomatic: widget.offerAutomaticBackup,
         );
     _backup = made;
     _backupSession = session;
@@ -3914,6 +3959,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     _closeSearchRouteIfSessionEnded();
     _closeBackupRouteIfSessionEnded();
     _retireBackupIfStale();
+    _keepSchedule(page);
     return switch (page) {
       _Opening() => const Scaffold(body: StubeLoading(label: 'Opening Photos')),
       _NotPrivate() => _Message(

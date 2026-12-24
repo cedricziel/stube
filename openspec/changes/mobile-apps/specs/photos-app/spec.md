@@ -81,6 +81,8 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 - **WHEN** the person returns to the Backup screen, or opens it later while the app is still open
 - **THEN** it says that the backup stopped when they left Photos and to press "Back up now", until the next press
 - **AND** on an iPhone the screen says beforehand that leaving Photos or a locked screen stops a backup
+- **AND** while "Keep backing up automatically" is on, an iPhone says instead that new photos are backed up by themselves and that "Back up now" sends them right away until Photos is left, and after a stop that the rest is backed up by itself; the words follow the switch as soon as it is flipped
+- **AND** Android's words do not depend on that switch
 
 #### Scenario: A run that was swiped away does not block the next one
 
