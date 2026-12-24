@@ -179,3 +179,7 @@ Requires: api-gateway group 13 ("OpenAPI document (scope `server`)"); api-gatewa
 
 - [x] 29.1 Extend `deploy/tests/recovery.sh` to run a due tick, retry after destination loss, skip a recent set and restore the scheduled copy. Prove capped retry, retention and stale health in `schedule::tests`.
 - [x] 29.2 Prove with `test_backup_overlay` that the operator can select a pre-existing off-host mount with host path creation disabled and no server write access.
+
+## 30. Household proof on a new cluster (group 19.3)
+
+- [x] 30.1 Run `deploy/tests/recovery.sh` with `household.py` against disposable local clusters. Sign up, invite another member, upload originals, share one file, make an album, restore the scheduled set after source removal and repeat authorized and denied reads.
