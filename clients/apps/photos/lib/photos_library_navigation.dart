@@ -23,6 +23,7 @@ class PhotosLibraryNavigation extends StatefulWidget {
     this.searchOffered,
     this.onSearch,
     this.onFindAlbum,
+    this.libraryRequests,
     super.key,
   });
 
@@ -63,6 +64,9 @@ class PhotosLibraryNavigation extends StatefulWidget {
   /// Focuses the album filter when the person presses Find on Albums.
   final VoidCallback? onFindAlbum;
 
+  /// Shows the Library each time it changes, as when the person goes back from the album list.
+  final Listenable? libraryRequests;
+
   @override
   State<PhotosLibraryNavigation> createState() =>
       _PhotosLibraryNavigationState();
@@ -85,6 +89,11 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
   void initState() {
     super.initState();
     widget.searchOffered?.addListener(_offerChanged);
+    widget.libraryRequests?.addListener(_showLibrary);
+  }
+
+  void _showLibrary() {
+    if (_current != 0) _selectDestination(0);
   }
 
   @override
@@ -93,6 +102,10 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
     if (oldWidget.searchOffered != widget.searchOffered) {
       oldWidget.searchOffered?.removeListener(_offerChanged);
       widget.searchOffered?.addListener(_offerChanged);
+    }
+    if (oldWidget.libraryRequests != widget.libraryRequests) {
+      oldWidget.libraryRequests?.removeListener(_showLibrary);
+      widget.libraryRequests?.addListener(_showLibrary);
     }
   }
 
@@ -126,6 +139,7 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
   @override
   void dispose() {
     widget.searchOffered?.removeListener(_offerChanged);
+    widget.libraryRequests?.removeListener(_showLibrary);
     _libraryVisibility.dispose();
     _libraryReselected.dispose();
     _monthTitle.dispose();

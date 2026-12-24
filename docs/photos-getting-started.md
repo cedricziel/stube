@@ -24,7 +24,7 @@ Open the **Albums** tab. It loads the albums the signed-in account owns, and ref
 
 ![Albums tab with synthetic owned albums](images/photos-getting-started/albums-tab.png)
 
-An open album has one bar: a back arrow to **Albums**, the album’s name with its number of items, and its actions. On a narrow screen the last actions are behind **More actions** (⋮).
+An open album has one bar: a back arrow to **Albums**, the album’s name with its number of items, and its actions. On a narrow screen the last actions are behind **More actions** (⋮). Your system Back does the same as the arrow: from a photo to its album, then to the album list, then to the Library.
 
 ![Synthetic open album with its name, item count and actions in one bar](images/photos-getting-started/album-contents.png)
 

@@ -35,6 +35,7 @@ class OwnerAlbumsSection extends StatefulWidget {
     this.canShare = false,
     this.copies,
     this.fillsPage = false,
+    this.onBack,
     this.now,
     super.key,
   });
@@ -80,6 +81,9 @@ class OwnerAlbumsSection extends StatefulWidget {
   /// Whether the host gives the section the height of a page. It then scrolls on its own, and an
   /// open album draws its own bar, which it tells the host with a [StubePageBarNotification].
   final bool fillsPage;
+
+  /// What a system Back does from the album list; none leaves it to the page around it.
+  final VoidCallback? onBack;
 
   /// Clock used by retry countdowns; apps use wall time.
   final DateTime Function()? now;
@@ -153,14 +157,40 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
   Timer? _deadlineTimer;
 
   bool _coversBar = false;
+  final _innerBack = AlbumInnerBack();
+
+  /// Whether a page is open over the album list.
+  bool get _pageOpen =>
+      _openAlbum != null || _editing != null || _creating || _leftBehindOpen;
+
+  /// Whether a system Back is for this section. The album picker sits on a page of its own.
+  bool get _takesBack =>
+      _shown &&
+      widget.addAssetIds == null &&
+      (_pageOpen || widget.onBack != null);
+
+  /// A system Back: one step at a time, as the arrow or Cancel of what is open.
+  void _back() {
+    if (_creating || _editing != null) return _leaveEditor();
+    if (_openAlbum != null) {
+      if (!_innerBack.close()) _returnToAlbums();
+      return;
+    }
+    if (_leftBehindOpen) return _closeLeftBehind();
+    widget.onBack?.call();
+  }
+
+  void _leaveEditor() {
+    if (_confirmDelete) return _keepAlbum();
+    if (_canCloseEditor) _closeEditor();
+  }
 
   // The host has to drop or bring back its bar in the frame that shows the change, so it is told
   // here and not from build.
   @override
   void setState(VoidCallback fn) {
     super.setState(fn);
-    final covers =
-        _openAlbum != null || _editing != null || _creating || _leftBehindOpen;
+    final covers = _pageOpen;
     if (!widget.fillsPage || covers == _coversBar) return;
     _coversBar = covers;
     StubePageBarNotification(covers: covers).dispatch(context);
@@ -1099,7 +1129,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
         backLabel: _openAlbum == null || _needsRefresh
             ? 'Back to Albums'
             : 'Back to album',
-        onBack: _canCloseEditor ? _closeEditor : null,
+        onBack: _canCloseEditor ? _leaveEditor : null,
       ),
       children: [form],
     );
@@ -1197,17 +1227,21 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
   Widget build(BuildContext context) => CallbackShortcuts(
     bindings: {
       if (_creating || _editing != null)
-        const SingleActivator(LogicalKeyboardKey.escape): () {
-          if (_confirmDelete) return _keepAlbum();
-          if (_canCloseEditor) _closeEditor();
-        },
+        const SingleActivator(LogicalKeyboardKey.escape): _leaveEditor,
     },
     child: photoFindShortcuts(
       onFind: _canFind ? _findAlbum : null,
       child: Focus(
         focusNode: _sectionFocus,
         skipTraversal: true,
-        child: _page(),
+        child: PopScope<void>(
+          canPop: !_takesBack,
+          onPopInvokedWithResult: (didPop, _) {
+            // Every handler of the page hears of a Back that another one held.
+            if (!didPop && _takesBack) _back();
+          },
+          child: _page(),
+        ),
       ),
     ),
   );
@@ -1259,6 +1293,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
         canShare: widget.canShare,
         copies: widget.copies,
         fillsPage: widget.fillsPage,
+        innerBack: _innerBack,
         focusBackOnOpen:
             _sectionFocus.hasFocus &&
             FocusManager.instance.highlightMode ==

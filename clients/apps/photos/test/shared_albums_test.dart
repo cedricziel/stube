@@ -360,6 +360,17 @@ void main() {
     await tap(tester, find.text('Leave album'));
   }
 
+  testWidgets('back_keeps_the_album_when_asked_to_leave', (tester) async {
+    await openShared(tester);
+    await askToLeave(tester);
+    expect(find.text('Leave'), findsOneWidget);
+
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(find.text('Leave'), findsNothing);
+    expect(find.byTooltip('Back to Albums'), findsOneWidget);
+  });
+
   testWidgets('leaving_ends_the_share_that_names_the_person', (tester) async {
     await openShared(tester);
     await askToLeave(tester);
