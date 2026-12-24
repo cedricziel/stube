@@ -129,11 +129,14 @@ async fn enqueue_now(ctx: &ModuleCtx, tx: &mut HouseholdTx, album: Uuid) -> Resu
     }
 }
 
-/// The album a new or changed share is on, if it is on one.
+/// The album a new, changed or removed share is on, if it is on one. An expiring share
+/// publishes nothing and waits for the recurring check.
 fn shared_album(event: &EventEnvelope) -> Option<Uuid> {
     if !matches!(
         event.type_.as_str(),
-        "dev.stube.core.share.created" | "dev.stube.core.share.updated"
+        "dev.stube.core.share.created"
+            | "dev.stube.core.share.updated"
+            | "dev.stube.core.share.deleted"
     ) {
         return None;
     }

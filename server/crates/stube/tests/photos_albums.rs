@@ -1186,6 +1186,22 @@ async fn a_shared_album_shows_its_photos_at_once() {
 
     add(passable_photo(&f).await);
     sees_at_once(&f, &viewer, &album, 2);
+
+    // Removing a contributor's share takes what they added from the others as soon.
+    let friend = member(&f, "member").await;
+    let shared = share_as(&f, &album, &account_gid(friend), "contributor", "add");
+    let (photo, _) = seed_photo_of(&f, friend).await;
+    let body = json!({ "assets": [format!("stube:photos:asset:{photo}")] });
+    let added = f.rest_with_idempotency(&token(&f, friend), "POST", &items, Some(body), "theirs");
+    assert_eq!(added.status, 200, "{}", added.text);
+    sees_at_once(&f, &viewer, &album, 3);
+    let share = format!(
+        "/api/v1/shares/{}",
+        shared["id"].as_str().expect("a share id")
+    );
+    let ended = f.rest_with_idempotency(&owner, "DELETE", &share, None, "unshare");
+    assert_eq!(ended.status, 204, "{}", ended.text);
+    sees_at_once(&f, &viewer, &album, 2);
     f.stop().await;
 }
 
