@@ -17,6 +17,7 @@ import 'backup/backup_policy.dart';
 import 'backup/backup_registration.dart';
 import 'backup/backup_run_start.dart';
 import 'backup/backup_start.dart';
+import 'backup/covered_library.dart';
 import 'backup/current_household.dart';
 import 'backup/device_conditions.dart';
 import 'backup/first_run_launcher.dart';
@@ -28,7 +29,6 @@ import 'backup/native_uploads.dart';
 import 'backup/pending_continue.dart';
 import 'backup/run_keeper.dart';
 import 'backup/run_progress.dart';
-import 'backup/since_library_source.dart';
 import 'backup/staging_space.dart';
 import 'photos_backup_onboarding.dart';
 import 'photos_backup_onboarding_host.dart';
@@ -486,6 +486,7 @@ base class PhotosBackup {
           scope: scope,
           since: setup.since,
           includeVideos: setup.policy.includeVideos,
+          albums: setup.albums,
         ),
       );
       return _selected = count > 0 ? count : null;
@@ -514,7 +515,7 @@ base class PhotosBackup {
         return null;
       }
       return await countNotRecorded(
-        SinceLibrarySource(_source, setup.since),
+        coveredLibrary(_source, since: setup.since, albums: setup.albums),
         ledger,
         deviceId,
         includeVideos: setup.policy.includeVideos,
@@ -653,6 +654,7 @@ base class PhotosBackup {
               deviceName: setup.deviceName,
               policy: setup.policy,
               since: setup.since,
+              albums: setup.albums,
             ),
             access: confirmed,
           ),

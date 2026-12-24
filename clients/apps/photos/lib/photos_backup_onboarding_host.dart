@@ -130,6 +130,7 @@ final class PhotosBackupOnboardingHost {
             folder: submission.folder,
             policy: submission.choice.policy,
             since: submission.choice.since,
+            albums: submission.choice.albums,
             household: household,
           ),
         );

@@ -1627,6 +1627,11 @@ void main() {
 
         await switchToBea(tester);
         release.complete();
+        await until(
+          tester,
+          () => bridge.log.contains('finish'),
+          'the retired share to end',
+        );
         await elapse(tester);
 
         expect(confirm, findsNothing);

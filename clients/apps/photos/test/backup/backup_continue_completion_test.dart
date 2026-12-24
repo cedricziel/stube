@@ -941,6 +941,7 @@ void main() {
       bool withVideos = true,
       bool stopped = false,
       DeviceFolderConfirmation? confirmation,
+      Future<Set<String>> Function(Set<String>)? albums,
     }) async {
       final captured = (await readBackupSetup(durable, scope))!;
       final ledger = await openExistingBackupLedger(
@@ -960,6 +961,7 @@ void main() {
         active: () => current,
         recorder: recorder,
         before: () async {},
+        assetsOfAlbums: albums,
       ).after!(ended, withVideos: withVideos, stopped: () => stopped);
       return recorder.outcome;
     }
@@ -998,6 +1000,40 @@ void main() {
         retryNotBefore: retryNotBefore,
       );
     }
+
+    Future<void> pickAlbums() async {
+      await pendingAnna();
+      await seedUnfinished('elsewhere');
+      setupFile().writeAsStringSync(
+        jsonEncode(
+          setupJson()
+            ..['version'] = 3
+            ..['albums'] = ['camera'],
+        ),
+      );
+    }
+
+    test('what_is_left_outside_the_picked_albums_is_not_this_backup', () async {
+      await pickAlbums();
+
+      final done = await judged(
+        await closedRun(),
+        albums: (_) async => {'another'},
+      );
+
+      expect(done, isA<ContinueCompleted>());
+    });
+
+    test('albums_that_cannot_be_read_keep_what_is_left', () async {
+      await pickAlbums();
+
+      final done = await judged(
+        await closedRun(),
+        albums: (_) async => throw const LibraryPlatformFailed('X'),
+      );
+
+      expect((done as ContinueKept).reason, ContinueKeptReason.workLeft);
+    });
 
     test(
       'a_closed_clean_run_that_the_result_reports_finishes_the_record',

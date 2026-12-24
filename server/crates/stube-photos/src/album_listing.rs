@@ -8,7 +8,8 @@ use stube_sdk::{
 };
 use uuid::Uuid;
 
-use crate::album_items::own_album;
+use crate::album_items::readable_album;
+use crate::album_viewer;
 use crate::http::{
     PhotosTimelineBucketItem, PhotosTimelineBucketItemRow, item_of, playable_stills,
 };
@@ -45,13 +46,12 @@ pub(crate) async fn list_album_assets(
     Ok(items)
 }
 
-/// The photos of the caller's own album that they hold, that are not in the trash and that they
-/// have not hidden (design D8), in the album's `sort` (`taken_desc`, `taken_asc` or
+/// The photos of an album: of the caller's own, those they hold, that are not in the trash and
+/// that they have not hidden (design D8); of one shared with them, those passed on. In the album's `sort` (`taken_desc`, `taken_asc` or
 /// `added_desc`, the greater id first on a tie in the descending orders), with sealed keyset
 /// cursors bound to the caller and the album.
 ///
-/// The gate is that of `get`: a non-guest household role, album `view` and the owner row, else
-/// `404`; a link principal gets `403`. The caller's library is listed once and bounds the
+/// The gate is that of [`readable_album`]. The owner's library is listed once and bounds the
 /// page, so `max_set` caps it and the answer past it is `503 library-too-large`. Clips that
 /// belong to a listed still are not entries of their own, as in the timeline.
 pub(crate) async fn list_assets(
@@ -62,7 +62,8 @@ pub(crate) async fn list_assets(
     page: &PageRequest,
     max_set: u32,
 ) -> Result<Page<PhotosTimelineBucketItem>, Problem> {
-    let (_, sort) = own_album(ctx, tx, principal, album, false).await?;
+    let readable = readable_album(ctx, tx, principal, album, false).await?;
+    let sort = readable.sort.clone();
     let fingerprint = query_fingerprint(&serde_json::json!({ "album": album, "sort": sort }))?;
     let after: Option<ItemCursor> = page
         .cursor
@@ -74,18 +75,28 @@ pub(crate) async fn list_assets(
             })
         })
         .transpose()?;
-    let library = library_ids(tx, ctx.authz()?, principal, max_set).await?;
-    let listed = crate::copies::listed(tx, ctx.authz()?, principal, &library).await?;
-    let members: Vec<(Uuid, bool)> = sqlx::query_as(
-        "SELECT a.id, a.state = 'failed' FROM album_items i JOIN m_photos.assets a \
-           ON a.household_id = i.household_id AND a.id = i.asset_id \
-         WHERE i.album_id = $1 AND a.trashed_at IS NULL",
-    )
-    .bind(album)
-    .fetch_all(tx.conn())
-    .await
-    .map_err(|error| Problem::internal(&error))?;
-    let shown = listed.among(members);
+    // A viewer's own library never adds to a shared album, so it is not read.
+    let (shown, playable_among) = if readable.mine() {
+        let library = library_ids(tx, ctx.authz()?, principal, max_set).await?;
+        let listed = crate::copies::listed(tx, ctx.authz()?, principal, &library).await?;
+        let members: Vec<(Uuid, bool)> = sqlx::query_as(
+            "SELECT a.id, a.state = 'failed' FROM album_items i JOIN m_photos.assets a \
+               ON a.household_id = i.household_id AND a.id = i.asset_id \
+             WHERE i.album_id = $1 AND a.trashed_at IS NULL",
+        )
+        .bind(album)
+        .fetch_all(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+        let shown = listed.among(members);
+        ((shown.ids, shown.favourite, shown.archived), library)
+    } else {
+        let granted = album_viewer::granted(tx, album).await?;
+        let ids = album_viewer::visible(tx, album, &granted).await?.ids;
+        let flags = vec![false; ids.len()];
+        ((ids, flags.clone(), flags), granted)
+    };
+    let (ids, favourite, archived) = shown;
     let limit = i64::from(page.limit());
     let (column, cast, direction, comparison) = match sort.as_str() {
         "taken_asc" => ("a.taken_local", "timestamp", "ASC", ">"),
@@ -108,13 +119,13 @@ pub(crate) async fn list_assets(
          ORDER BY {column} {direction}, a.id {direction} LIMIT $6"
     );
     let mut rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(statement))
-        .bind(&shown.ids)
-        .bind(&shown.favourite)
+        .bind(&ids)
+        .bind(&favourite)
         .bind(album)
         .bind(after.as_ref().map(|after| after.key.clone()))
         .bind(after.as_ref().map(|after| after.id))
         .bind(limit + 1)
-        .bind(&shown.archived)
+        .bind(&archived)
         .fetch_all(tx.conn())
         .await
         .map_err(|error| Problem::internal(&error))?;
@@ -134,7 +145,7 @@ pub(crate) async fn list_assets(
         _ => None,
     };
     let items: Vec<PhotosTimelineBucketItemRow> = rows.into_iter().map(|row| row.item).collect();
-    let playable = playable_stills(tx, principal, &library, &items).await?;
+    let playable = playable_stills(tx, principal, &playable_among, &items).await?;
     let items = items
         .into_iter()
         .map(|row| item_of(row, &playable))

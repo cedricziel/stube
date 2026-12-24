@@ -9,8 +9,11 @@ import 'package:photos/backup/library_source.dart';
 
 /// A library the test holds: access can be gated, the enumeration can wait before an asset,
 /// and every call is counted. Nothing here reads content.
-final class HeldLibrary implements LibrarySource {
+final class HeldLibrary implements LibraryAlbumSource {
   HeldLibrary(this.items);
+
+  /// Album id → the ids of its assets.
+  Map<String, Set<String>> members = {};
 
   List<LibraryAsset> items;
   LibraryAccess level = LibraryAccess.full;
@@ -57,6 +60,21 @@ final class HeldLibrary implements LibrarySource {
     opens++;
     return const Stream.empty();
   }
+
+  @override
+  Stream<LibraryListing> listing() => assets().map(LibraryListing.of);
+
+  @override
+  Future<LibraryAsset?> named(String localId) async =>
+      items.where((a) => a.localId == localId).firstOrNull;
+
+  @override
+  Future<List<LibraryAlbum>> albums() async => const [];
+
+  @override
+  Future<Set<String>> assetsInAlbums(Set<String> albumIds) async => {
+    for (final id in albumIds) ...?members[id],
+  };
 }
 
 final class HeldRequester implements BackupAccessRequester {
