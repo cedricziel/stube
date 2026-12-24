@@ -978,7 +978,7 @@ final class _Session {
       final next = _wake.next;
       final conditions = await run.conditions();
       if (_halted) return;
-      if (!await run.stillChosen()) return _stopWith('cancelled');
+      if (!await run.stillChosen()) return _stopWith('choice-changed');
       if (_halted) return;
       final all = run.policy.decide('photo', conditions, origin: origin);
       // With nothing left to send, a network that goes now costs nobody a wait.

@@ -725,6 +725,59 @@ void main() {
     });
   });
 
+  group('what to back up changes during a run', () {
+    Future<void> change(WidgetTester tester, {required bool automatic}) async {
+      final backup = w.makeBackup(offerAutomatic: automatic);
+      await tester.runAsync(() async {
+        await w.register(backup);
+        if (automatic) await backup.automatic!.switchFile.write(on: true);
+      });
+      await show(tester, backup);
+      await untilShown(tester, _backUpNow, 'the status');
+      final read = w.source.hold = Completer<void>();
+      w.source.reached = Completer<void>();
+      await tester.tap(_backUpNow);
+      await until(tester, () => w.source.reached!.isCompleted, 'the run');
+      await tester.runAsync(
+        () => writeAlbumChoice(
+          w.directories.durableFor(backupWorldOrigin, backupWorldAccount),
+          w.scope,
+          {'other'},
+        ),
+      );
+      read.complete();
+      await until(tester, () => !backup.busy, 'the run to end');
+
+      final changed = find.textContaining('what to back up changed');
+      await untilShown(tester, changed, 'the words');
+      expect(find.textContaining('left Photos'), findsNothing);
+      expect(
+        find.textContaining(
+          automatic
+              ? 'changed. The rest is backed up by itself'
+              : 'changed. Press “Back up now” to carry on',
+        ),
+        findsOneWidget,
+      );
+
+      w.source.hold = null;
+      await tester.tap(_backUpNow);
+      await untilShown(tester, _backUpNow, 'the next run');
+      await until(tester, () => !backup.busy, 'that run to end');
+      expect(changed, findsNothing);
+    }
+
+    pageTest(
+      'says so, and not that Photos was left',
+      (tester) => change(tester, automatic: false),
+    );
+
+    pageTest(
+      'says that the rest goes by itself, with the switch on',
+      (tester) => change(tester, automatic: true),
+    );
+  });
+
   group('the screen stays on', () {
     pageTest('only while a run goes, on Android, and says so', (tester) async {
       final screen = _Screen();

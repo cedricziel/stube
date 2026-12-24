@@ -186,8 +186,8 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 #### Scenario: With automatic backup on, what is left goes by itself
 
 - **GIVEN** "Keep backing up automatically" is on and no run is going
-- **WHEN** items are not backed up, or a run ended while it waited for Wi-Fi, the charger, a network or the home server
-- **THEN** the headline, the items' rows and the words about the wait say that the next automatic backup goes on with them, not to press "Back up now"
+- **WHEN** items are not backed up, or a run ended while it waited for Wi-Fi, the charger, a network or the home server, or because the person left Photos or changed what to back up
+- **THEN** the headline, the items' rows and the words about how the run ended say that the next automatic backup goes on with them, not to press "Back up now"
 - **AND** what only the person can end (signing in, photo access, a full store, a problem with the backup folder, an item too large) promises nothing by itself
 - **AND** the words follow the switch as soon as it is flipped; no time is given for the next automatic backup
 

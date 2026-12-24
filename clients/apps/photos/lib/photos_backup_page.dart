@@ -102,6 +102,9 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
       unawaited(automatic.read());
     }
     if (_endedByLeaving(widget.backup?.launcher.state)) _notice = _leftNotice;
+    if (_endedByNewChoice(widget.backup?.launcher.state)) {
+      _notice = _choiceNotice;
+    }
     WidgetsBinding.instance.addObserver(this);
     unawaited(_look());
   }
@@ -126,7 +129,13 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
           'Press “Back up now” once it has finished.',
         );
       }
+      // A run that goes again answers the notice about the one that ended.
+      if (state.phase == FirstRunPhase.running &&
+          (_notice == _choiceNotice || _notice == _leftNotice)) {
+        _notice = null;
+      }
       if (_endedByLeaving(state)) _notice ??= _leftNotice;
+      if (_endedByNewChoice(state)) _notice ??= _choiceNotice;
       if (state.phase == FirstRunPhase.failed &&
           !_isUnreachable(state.error) &&
           _notice == null) {
@@ -140,6 +149,12 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
   }
 
   bool get _automaticOn => widget.backup?.automatic?.on.value ?? false;
+
+  _Notice? get _shownNotice => switch (_notice) {
+    _leftNotice when _automaticOn => _leftNoticeAutomatic,
+    _choiceNotice when _automaticOn => _choiceNoticeAutomatic,
+    final notice => notice,
+  };
 
   void _leavingChanged() {
     if (mounted) setState(() {});
@@ -431,9 +446,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
                 // Enrolled and confirmed, a saved Continue needs only a run.
                 pending: _pending != null && !_pending!.isConfirmed,
                 busy: backup.busy || _starting,
-                notice: identical(_notice, _leftNotice) && _automaticOn
-                    ? _leftNoticeAutomatic
-                    : _notice,
+                notice: _shownNotice,
                 onBackUpNow: _backUpNow,
                 onFinishSetup: _openSetup,
                 onOpenSettings: _goToSettings,
@@ -598,6 +611,22 @@ const _leftNotice = _Notice(
 const _leftNoticeAutomatic = _Notice(
   'The backup stopped when you left Photos. The rest is backed up by itself; '
   '“Back up now” carries on right away.',
+);
+
+bool _endedByNewChoice(FirstRunState? state) => switch (state?.result) {
+  RunEnded(stopReason: 'choice-changed') => true,
+  _ => false,
+};
+
+const _choiceNotice = _Notice(
+  'The backup stopped because what to back up changed. Press “Back up now” '
+  'to carry on.',
+);
+
+/// [_choiceNotice] while the phone also backs up by itself.
+const _choiceNoticeAutomatic = _Notice(
+  'The backup stopped because what to back up changed. The rest is backed up '
+  'by itself; “Back up now” carries on right away.',
 );
 
 bool _isUnreachable(Object? error) =>
