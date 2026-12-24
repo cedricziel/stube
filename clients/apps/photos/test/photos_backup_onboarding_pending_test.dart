@@ -55,6 +55,7 @@ void main() {
   Completer<void>? householdGate;
   late PhotosBackupPendingPorts pendingPorts;
   var readAsks = 0;
+  bool? savedAutomatic;
 
   Widget flow() => MaterialApp(
     theme: StubeTheme.light(),
@@ -183,8 +184,96 @@ void main() {
         return household;
       },
       isCurrent: () => current,
+      automaticChoice: () async => savedAutomatic,
     );
+    savedAutomatic = null;
     fake.pending = pendingPorts;
+  });
+
+  group('the automatic backup choice of a saved pending Continue', () {
+    final automatic = find.byKey(
+      const ValueKey('photos-pending-consent-automatic'),
+    );
+
+    for (final saved in <bool>[false, true]) {
+      testWidgets('a choice saved as ${saved ? 'on' : 'off'} is left alone, '
+          'with nothing asked', (tester) async {
+        t = tester;
+        fake.automaticPhone = 'iPhone';
+        savedAutomatic = saved;
+        await prep(keepConfirmed: true);
+        await open(tester);
+
+        await confirmSaved(LibraryAccess.full);
+
+        expect(automatic, findsNothing);
+        expect(fake.prepares.single.choice.automatic, isNull);
+      });
+
+      testWidgets('a choice saved as ${saved ? 'on' : 'off'} is left alone '
+          'when the person consents', (tester) async {
+        t = tester;
+        fake.automaticPhone = 'iPhone';
+        savedAutomatic = saved;
+        await prep();
+        await open(tester);
+        await confirmSaved(LibraryAccess.full);
+
+        expect(automatic, findsNothing);
+        await tester.tap(_start);
+        await settle();
+
+        expect(fake.prepares.single.choice.automatic, isNull);
+      });
+    }
+
+    testWidgets('a choice never made is asked, on to begin with, and nothing '
+        'starts by itself', (tester) async {
+      t = tester;
+      fake.automaticPhone = 'iPhone';
+      await prep(keepConfirmed: true);
+      await open(tester);
+
+      await confirmSaved(LibraryAccess.full);
+
+      expect(automatic, findsOneWidget);
+      expect(tester.widget<StubeSwitchTile>(automatic).value, isTrue);
+      expect(fake.prepares, isEmpty, reason: 'a person must be able to answer');
+
+      await tester.tap(_start);
+      await settle();
+
+      expect(fake.prepares.single.choice.automatic, isTrue);
+    });
+
+    testWidgets('a choice never made, turned off, is saved as off', (
+      tester,
+    ) async {
+      t = tester;
+      fake.automaticPhone = 'iPhone';
+      await prep();
+      await open(tester);
+      await confirmSaved(LibraryAccess.full);
+
+      await tester.tap(automatic);
+      await settle();
+      await tester.tap(_start);
+      await settle();
+
+      expect(fake.prepares.single.choice.automatic, isFalse);
+    });
+
+    testWidgets('where the choice is not offered, it is neither asked nor '
+        'made', (tester) async {
+      t = tester;
+      await prep(keepConfirmed: true);
+      await open(tester);
+
+      await confirmSaved(LibraryAccess.full);
+
+      expect(automatic, findsNothing);
+      expect(fake.prepares.single.choice.automatic, isNull);
+    });
   });
 
   group('after a restart with a saved pending Continue', () {

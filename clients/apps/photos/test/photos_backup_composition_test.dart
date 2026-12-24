@@ -94,6 +94,42 @@ void main() {
       expect(asked, isNot(contains('schedule')));
     });
 
+    for (final saved in <bool>[false, true]) {
+      test('a setup that asked nothing leaves a choice saved as '
+          '${saved ? 'on' : 'off'} as it is', () async {
+        final backup = offering();
+        await backup.automatic!.switchFile.write(on: saved);
+
+        await w.register(backup, automatic: null);
+
+        expect(await isOn(backup), saved);
+        expect(await backup.automatic!.switchFile.saved(), saved);
+        expect(asked, isNot(contains('schedule')));
+      });
+    }
+
+    test(
+      'the saved setup is asked what the person chose, not the default',
+      () async {
+        final backup = offering();
+        final pending = backup.ports.continuing!.pending!;
+        expect(await pending.automaticChoice!(), isNull);
+
+        await backup.automatic!.switchFile.write(on: false);
+
+        expect(await pending.automaticChoice!(), isFalse);
+      },
+    );
+
+    test('what was saved is told apart from nothing saved', () async {
+      final backup = offering();
+      expect(await backup.automatic!.switchFile.saved(), isNull);
+
+      await backup.automatic!.switchFile.write(on: false);
+
+      expect(await backup.automatic!.switchFile.saved(), isFalse);
+    });
+
     test('a system that cannot be reached does not undo the setup', () async {
       failure = PlatformException(code: 'unavailable');
       final backup = offering();

@@ -700,7 +700,7 @@ void main() {
       expect(row, findsNothing);
       await tester.tap(_submit);
       await tester.pump();
-      expect(caller.submits.single.automatic, isFalse);
+      expect(caller.submits.single.automatic, isNull);
     });
 
     testWidgets('a form shown again keeps what the person chose', (

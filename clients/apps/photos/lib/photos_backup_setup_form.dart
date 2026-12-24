@@ -35,7 +35,7 @@ final class BackupSetupChoice {
     required this.deviceName,
     required this.policy,
     required this.since,
-    this.automatic = true,
+    this.automatic,
   });
 
   /// The device folder name, trimmed: the backup goes to `Photos/<deviceName>`.
@@ -47,10 +47,10 @@ final class BackupSetupChoice {
   /// Back up from this local day on, or null for all time.
   final DateTime? since;
 
-  /// Whether the person keeps "Keep backing up automatically" on (mobile-apps 16.4, A34). Only
-  /// asked when the form is given an `automaticPhone`; a choice made elsewhere (a saved setup)
-  /// never reads it.
-  final bool automatic;
+  /// Whether the person keeps "Keep backing up automatically" on (mobile-apps 16.4, A34), or null
+  /// when nobody was asked here: the choice already saved stays as it is, on or off, and none
+  /// is made for the person. The form asks only when it is given an `automaticPhone`.
+  final bool? automatic;
 }
 
 /// How many items a backup would cover, asked of the caller; a failure is "could not be counted".
@@ -311,7 +311,7 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
       includeVideos: _includeVideos,
     ),
     since: _since,
-    automatic: widget.automaticPhone != null && _automatic,
+    automatic: widget.automaticPhone != null ? _automatic : null,
   );
 
   Future<void> _submit() async {

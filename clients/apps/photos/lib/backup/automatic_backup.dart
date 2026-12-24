@@ -30,6 +30,24 @@ final class AutomaticBackupSwitch {
 
   File get _file => File('${durable.path}/$automaticBackupFileName');
 
+  /// The choice as saved, or null when none was made (no file, or one that cannot be read or is
+  /// another account's).
+  Future<bool?> saved() async {
+    try {
+      final json = jsonDecode(await _file.readAsString());
+      if (json is Map &&
+          json['version'] == 1 &&
+          json['server'] == scope.server &&
+          json['account'] == scope.account &&
+          json['automatic'] is bool) {
+        return json['automatic'] as bool;
+      }
+      return null;
+    } on Object {
+      return null;
+    }
+  }
+
   /// Whether automatic backup is on.
   Future<bool> isOn() async {
     try {

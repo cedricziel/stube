@@ -224,6 +224,13 @@ On iOS the app SHALL transfer uploads through a background `URLSession` it owns,
 - **AND** the person can turn it off before pressing that button, and then nothing is asked of the system
 - **AND** the words say "Your iPhone decides when; it can take hours" and promise nothing more
 
+#### Scenario: Confirming a saved setup never decides the choice for the person
+
+- **WHEN** the person confirms a saved, pending setup after a restart
+- **THEN** a choice already saved, on or off, is left as it is and not asked again
+- **AND** when none was ever made, the confirmation shows "Keep backing up automatically" preselected, nothing starts by itself, and the button that follows saves what the switch says
+- **AND** where the choice is not offered, nothing is asked and nothing is saved
+
 #### Scenario: A backup that was set up before stays off until the person turns it on
 
 - **WHEN** the app opens with a backup that was set up before the choice existed

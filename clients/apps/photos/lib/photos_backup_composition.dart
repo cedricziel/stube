@@ -316,9 +316,10 @@ base class PhotosBackup {
   // set up and the choice as it was: the switch on the Backup screen is where to try again.
   Future<void> _keepAutomatic(BackupSetupChoice choice) async {
     final control = automatic;
-    if (control == null) return;
+    final on = choice.automatic;
+    if (control == null || on == null) return;
     try {
-      await control.setAutomatic(on: choice.automatic);
+      await control.setAutomatic(on: on);
     } on Object {
       // See above.
     }
@@ -385,7 +386,16 @@ base class PhotosBackup {
                         rethrow;
                       }
                     },
-              pending: continuing.pending,
+              pending: continuing.pending == null
+                  ? null
+                  : PhotosBackupPendingPorts(
+                      read: continuing.pending!.read,
+                      currentHousehold: continuing.pending!.currentHousehold,
+                      isCurrent: continuing.pending!.isCurrent,
+                      automaticChoice:
+                          continuing.pending!.automaticChoice ??
+                          automatic?.switchFile.saved,
+                    ),
             ),
     );
   }

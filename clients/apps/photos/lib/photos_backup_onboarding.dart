@@ -92,6 +92,7 @@ final class PhotosBackupPendingPorts {
     required this.read,
     required this.currentHousehold,
     required this.isCurrent,
+    this.automaticChoice,
   });
 
   /// Reads the saved setup of the account; it only reads (see `readPendingContinue`).
@@ -102,6 +103,10 @@ final class PhotosBackupPendingPorts {
 
   /// Whether the session is still the active one.
   final bool Function() isCurrent;
+
+  /// The "Keep backing up automatically" choice already saved for the account (on or off), or
+  /// null when none was made. Without this port the confirmation cannot tell, and asks.
+  final Future<bool?> Function()? automaticChoice;
 }
 
 /// What the flow needs to continue an earlier backup (mobile-apps 17.2), injected like the rest.
@@ -386,6 +391,12 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
   /// confirmation time: that rewrite is ours and is not a change.
   var _prepared = false;
 
+  /// The saved setup was made without anyone being asked about "Keep backing up automatically"
+  /// (nothing saved, or it cannot be told): the consent asks, with [_automaticOn] preselected as in
+  /// a new setup. When a choice is saved, on or off, the consent never touches it.
+  var _askAutomatic = false;
+  var _automaticOn = true;
+
   @override
   void initState() {
     super.initState();
@@ -398,6 +409,8 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
     _asked = false;
     _resuming = null;
     _prepared = false;
+    _askAutomatic = false;
+    _automaticOn = true;
     if (widget.ports.continuing?.pending != null) {
       _epoch++;
       _step = const _Pending();
@@ -723,12 +736,30 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
 
   /// The person confirmed the saved setup after the restart: the library access is read fresh
   /// and asked for if need be, then the consent follows. Nothing is bound.
-  void _pendingConfirmed(PendingContinueConfirmation confirmed) {
+  Future<void> _pendingConfirmed(PendingContinueConfirmation confirmed) async {
     if (_finished || _step is! _Pending) return;
+    final epoch = _epoch;
+    final ask = await _automaticUnasked();
+    if (!mounted || epoch != _epoch || _finished || _step is! _Pending) return;
     setState(() {
       _resuming = confirmed;
+      _askAutomatic = ask;
+      _automaticOn = true;
       _read();
     });
+  }
+
+  /// Whether the person was never asked about "Keep backing up automatically" for this account:
+  /// only where it is offered at all, and also when the saved choice cannot be read.
+  Future<bool> _automaticUnasked() async {
+    if (widget.ports.automaticPhone == null) return false;
+    final read = widget.ports.continuing?.pending?.automaticChoice;
+    if (read == null) return true;
+    try {
+      return await read() == null;
+    } on Object {
+      return true;
+    }
   }
 
   /// The resumed setup is no longer what the person confirmed: nothing was bound, and the saved
@@ -737,6 +768,7 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
     setState(() {
       _resuming = null;
       _prepared = false;
+      _askAutomatic = false;
       _formGeneration++;
       _step = const _Pending(
         afterRefusal: true,
@@ -805,7 +837,16 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
       );
       _resuming = consent;
     }
-    await _submitContinue(consent.folder, consent.choice, access);
+    await _submitContinue(
+      consent.folder,
+      BackupSetupChoice(
+        deviceName: consent.choice.deviceName,
+        policy: consent.choice.policy,
+        since: consent.choice.since,
+        automatic: _askAutomatic ? _automaticOn : null,
+      ),
+      access,
+    );
   }
 
   void _startContinueAgain() {
@@ -1056,7 +1097,12 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
                   ? PhotosPendingConsent(
                       key: ValueKey(('consent', _formGeneration)),
                       confirmation: _resuming!,
-                      autoStart: _stillCovers(_resuming!, access),
+                      autoStart:
+                          !_askAutomatic && _stillCovers(_resuming!, access),
+                      automaticPhone: _askAutomatic
+                          ? widget.ports.automaticPhone
+                          : null,
+                      onAutomaticChanged: (on) => _automaticOn = on,
                       onStart: () => _launchResumed(access),
                       onLeave: _skip,
                     )

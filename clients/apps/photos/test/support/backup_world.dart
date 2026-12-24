@@ -356,7 +356,7 @@ final class BackupWorld {
     PhotosBackup backup, {
     String name = 'Synthetic phone',
     DateTime? since,
-    bool automatic = true,
+    bool? automatic = true,
   }) async {
     final access = await backup.ports.readAccess(scope);
     await backup.ports.registerDevice(
