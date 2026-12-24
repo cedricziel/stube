@@ -1,0 +1,84 @@
+# Spec Delta
+
+## Purpose
+
+Let a household collect private files from guests and stop accepting them centrally.
+
+## ADDED Requirements
+
+### Requirement: Upload-only requests
+
+Files SHALL support an expiring folder link whose only permission is submission
+to that exact folder. The uploader relation SHALL accept only link subjects.
+It SHALL confer no visibility, inherited access, edit, deletion or sharing.
+
+#### Scenario: Issue a request
+
+- **WHEN** a caller with share and edit creates an uploader link and retries with the same Idempotency-Key
+- **THEN** both replies contain the same fragment secret and expiry, and redemption and subsequent lookup grant only files:submit
+
+#### Scenario: Refuse escalation
+
+- **WHEN** a viewer requests an uploader link on a visible folder
+- **THEN** return 403 urn:stube:problem:forbidden
+
+#### Scenario: Refuse member role
+
+- **WHEN** a sharer assigns uploader to an account through member sharing
+- **THEN** return 400 urn:stube:problem:validation and preserve any existing share
+
+### Requirement: Blind submission
+
+A guest SHALL be able to submit a file from a cookie-free public page. Files
+SHALL preserve both submissions under distinct names and return no node metadata.
+
+#### Scenario: Two guests
+
+- **WHEN** two guests send different bytes named form.pdf and one retries with the same Idempotency-Key and body
+- **THEN** both see acknowledgement, and the owner finds exactly two readable files
+
+#### Scenario: No reads
+
+- **WHEN** either guest lists children, downloads either known file or requests a folder archive
+- **THEN** each request returns 403 urn:stube:problem:forbidden
+
+#### Scenario: Wrong destination
+
+- **WHEN** a guest submits to a different folder or household
+- **THEN** return 404 urn:stube:problem:not-found without creating a file
+
+### Requirement: Stop collection
+
+The owner SHALL be able to review live requests across folders and revoke one
+without disclosing secrets, deleting files or needing household administration.
+
+#### Scenario: Review and revoke
+
+- **WHEN** the creator lists active requests, revokes one and retries with the same Idempotency-Key
+- **THEN** the request disappears, both revocations return 204 and accepted files remain
+
+#### Scenario: Isolated list
+
+- **WHEN** another member lists their own requests
+- **THEN** no request from the creator appears and a link caller receives 403 urn:stube:problem:forbidden
+
+#### Scenario: Closed request
+
+- **WHEN** a revoked or expired request is used again
+- **THEN** redemption returns 404 urn:stube:problem:not-found and a previously issued bearer receives 401 urn:stube:problem:unauthenticated
+
+#### Scenario: Creator list parity
+
+- **WHEN** a caller with matching module access uses GET /api/v1/share-links?mine=true and core_list_my_links
+- **THEN** both return the same live links without secrets and the tool excludes modules outside its approved scopes
+
+#### Scenario: Manager cannot grant missing edit access
+
+- **WHEN** a caller with share and view but no edit requests an upload link
+- **THEN** return 403 urn:stube:problem:forbidden
+
+#### Scenario: Creator loses sharing rights
+
+- **WHEN** the creator loses share permission and revokes their request by id
+- **THEN** return 204 without disclosing the folder or its contents
+- **AND** a different viewer without share receives 403 urn:stube:problem:forbidden
