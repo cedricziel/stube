@@ -41,3 +41,48 @@ Requires: photos-online-library group 2
 - [x] 5.2 Let a tap on the shown Library tab go to the top of the month, then to the newest month. Prove with the `photos_library_screen_newer` tests `the_library_tab_goes_to_the_top_then_to_the_newest_month` and `the_library_tab_keeps_the_month_while_selecting` in `clients/apps/photos/test/photos_library_screen_test.dart`.
 - [x] 5.3 Change month only after a pull of 60 px past either end. Prove with the `photos_library_screen_newer` tests `only_a_deliberate_pull_changes_the_month_*` in `clients/apps/photos/test/photos_library_screen_test.dart`.
 - [x] 5.4 Show the month in the bar while its heading is out of view and announce a change of month (scopes `ui`, `app-photos`). Prove with `the_bar_names_the_month_while_its_heading_is_out_of_view` and `a_change_of_month_is_announced_once` in `clients/apps/photos/test/photos_library_screen_test.dart`, `hub_names_the_month_while_its_heading_is_out_of_view` in `clients/apps/general/test/photos_tab_test.dart`, and `scaffold_shows_the_subtitle_while_it_has_a_value_at_*` in `clients/packages/stube_ui/test/layout/scaffold_test.dart`.
+
+## 6. One list: layout model (scope `app-photos`)
+
+Requires: photos-online-library group 2
+
+Groups 6–12 replace the month-at-a-time behavior of group 5.
+
+- [x] 6.1 Say where each month lies in one list, from the bucket counts, the columns and the day groups of loaded months, and find the month at a position. Prove with the `photos_timeline_layout_test.dart` tests `an_unloaded_month_is_estimated_from_its_count`, `a_loaded_month_is_measured_by_its_days`, `months_follow_each_other`, `a_position_names_its_month_and_the_way_into_it`, `positions_outside_the_list_stay_in_it`, `more_columns_make_the_list_shorter`, and `an_empty_library_has_no_height` in `clients/apps/photos/test/`.
+
+## 7. One list: what is kept (scope `app-photos`)
+
+Requires: photos-online-library group 6
+
+- [ ] 7.1 Keep the month bodies of a window in view and the nearest month on each side, with at most three month requests in flight and thumbnail bytes for at most 600 tiles. Prove with `keeps_the_months_in_view_and_one_each_side`, `a_jump_drops_months_and_their_requests_left_behind` (`photos_library_month_loader_test.dart`) and `keeps_bytes_for_at_most_600_tiles` (`photos_library_thumbnail_loader_test.dart`).
+
+## 8. One list: the screen (scope `app-photos`)
+
+Requires: photos-online-library group 7
+
+- [ ] 8.1 Show all months in one list in Photos and Hub, with estimated places for unloaded months, the top photo held still on load, density and size changes, return from a photo, offline saved months and pull to refresh at the newest end; remove **Newer**, **Older** and the pull between months. Selection stays within one month and a tap on a tile of another month says so. Previous and Next stay within the month. Prove with the `photos_library_continuous_test.dart` tests `scrolls_from_one_month_into_the_next`, `a_body_arriving_above_does_not_move_the_view`, `photos_per_row_keeps_the_top_photo`, `an_unsaved_month_says_it_needs_the_server`, `the_library_tab_goes_to_the_newest_photo`, and `selecting_in_another_month_is_explained`.
+
+## 9. One list: the handle (scope `app-photos`)
+
+Requires: photos-online-library group 8
+
+- [ ] 9.1 Add the drag handle with its month and year label. Prove with the `photos_library_handle_test.dart` tests `dragging_names_months_from_the_bucket_list`, `nothing_is_requested_while_it_moves`, and `release_loads_what_is_in_view`.
+
+## 10. One list: Go to month and guide (scope `app-photos`)
+
+Requires: photos-online-library group 9
+
+- [ ] 10.1 Add **Go to month** and the list's keys. Prove with the `photos_library_go_to_month_test.dart` tests `offers_only_months_with_photos`, `shows_the_month_and_announces_it_once`, and `home_and_end_reach_both_ends`.
+- [ ] 10.2 Update `docs/photos-online-library.md` and its synthetic captures. Prove with `photos_library_guide_names_the_handle_and_go_to_month` in `photos_library_docs_test.dart`.
+
+## 11. Selection across months (scope `app-photos`)
+
+Requires: photos-online-library group 8
+
+- [ ] 11.1 Select loaded photos of several months, up to the 500 one request takes, and say so at the limit; a selected month stays loaded. Amend the month-bound selection text in `mobile-apps`. Prove with `selects_across_months` and `says_when_500_are_selected` in `photos_library_continuous_test.dart`.
+
+## 12. Previous and Next across months (scope `app-photos`)
+
+Requires: photos-online-library group 8
+
+- [ ] 12.1 Let Previous, Next and swipe go on into the neighboring month, loading it when needed. Amend `photos-library-still-navigation` ("Previous and Next follow the displayed grouping within the opened month"). Prove with `next_on_the_last_photo_opens_the_older_month` and `previous_on_the_first_photo_opens_the_newer_month` in `photos_library_still_navigation_test.dart`.
