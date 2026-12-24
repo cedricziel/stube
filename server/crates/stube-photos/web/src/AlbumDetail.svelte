@@ -3,13 +3,14 @@
   import { ProblemError } from "@stube/sdk";
   import type { ApiAccess, ModuleContext } from "@stube/sdk";
   import { Button, ProblemView, Spinner } from "@stube/ui";
+  import AddPhotos from "./AddPhotos.svelte";
   import AlbumPhotos from "./AlbumPhotos.svelte";
   import EditAlbumDialog from "./EditAlbumDialog.svelte";
   import { features } from "./features.ts";
   import LeaveAlbum from "./LeaveAlbum.svelte";
   import { memberNames } from "./members.ts";
   import ShareAlbum from "./ShareAlbum.svelte";
-  import { getAlbum, stamp, type AlbumDetail as AlbumDetailData } from "./albums.ts";
+  import { getAlbum, mayContribute, stamp, type AlbumDetail as AlbumDetailData } from "./albums.ts";
 
   /**
    * One album: a way back, its title and description. `id` is `null` for a route that names no
@@ -56,6 +57,9 @@
   let status: "loading" | "ready" | "error" | "unavailable" = $state("loading");
   let album: AlbumDetailData | null = $state(null);
   let editing = $state(false);
+  let adding = $state(false);
+  /** Counts the adds that worked: the photos are listed again, from the start. */
+  let adds = $state(0);
   let problem: ProblemError | null = $state(null);
   /** Who shared the album, once the household's names are read; empty for an album of the member's own. */
   let ownerName: string | null = $state(null);
@@ -79,6 +83,7 @@
     current += 1;
     const mine = current;
     editing = false;
+    adding = false;
     album = null;
     ownerName = null;
     problem = null;
@@ -247,6 +252,13 @@
         />
       {/if}
     {:else if status === "ready" && album}
+      {#if mayContribute(album)}
+        <Button
+          onclick={() => {
+            adding = true;
+          }}>Add photos</Button
+        >
+      {/if}
       <LeaveAlbum
         {api}
         {signal}
@@ -273,7 +285,22 @@
       onsaved={saved}
       onrefresh={reread}
     />
-    {#key `${album.id}:${album.sort}`}
+    {#if mayContribute(album)}
+      {@const target = album.id}
+      <AddPhotos
+        bind:open={adding}
+        {api}
+        {signal}
+        id={target}
+        title={album.title}
+        onadded={(message: string) => {
+          if (album?.id !== target) return;
+          adds += 1;
+          onannounce(message);
+        }}
+      />
+    {/if}
+    {#key `${album.id}:${album.sort}:${String(adds)}`}
       <AlbumPhotos
         {api}
         {signal}
