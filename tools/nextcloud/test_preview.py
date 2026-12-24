@@ -16,7 +16,7 @@ def listing(*rows):
     return (xml + '</multistatus>').encode()
 
 
-ROOT = '/dav/Holiday/'
+ROOT = '/remote.php/dav/files/member/Holiday/'
 
 
 class Preview(unittest.TestCase):
@@ -67,3 +67,31 @@ class Preview(unittest.TestCase):
             run(self.source, 'https://new.test', 'token', 'Trial')
             self.assertEqual(get.call_count, 2)
             connect.assert_not_called()
+
+    def test_refuses_non_file_collections(self):
+        for path in ('trashbin/member/trash', 'versions/member/versions', 'files/member/'):
+            with self.assertRaises(Stop):
+                Source('https://old.test/remote.php/dav/' + path, 'member', 'secret')
+
+    def test_nested_dav_denial_and_incomplete_response(self):
+        data = listing((ROOT, 'folder'), (ROOT + 'Closed/', 'folder'))
+        denied = (f'<multistatus xmlns="DAV:"><response><href>{ROOT}Closed/</href>'
+                  '<status>HTTP/1.1 403 Forbidden</status></response></multistatus>').encode()
+        with patch.object(self.source, 'properties', side_effect=[data, denied]):
+            self.assertIn('unreadable', self.source.scan()[1].gap)
+        for invalid in [data.replace(b'multistatus', b'other'),
+                        denied.replace(b'<status>', b'<href>extra</href><status>')]:
+            with patch.object(self.source, 'properties', side_effect=[data, invalid]):
+                with self.assertRaises(Stop):
+                    self.source.scan()
+
+    def test_stube_denial_and_capacity(self):
+        from trial import Stube
+        with patch('trial.HTTPSConnection') as connect:
+            connect.return_value.getresponse.return_value.status = 403
+            with self.assertRaisesRegex(Stop, 'Stube 403'):
+                Stube('https://new.test', 'secret').get('me/session')
+        with patch('builtins.print') as output:
+            preview([], 'Trial', {'account': {'limit_bytes': 150, 'used_bytes': 20,
+                    'reserved_bytes': 7}, 'household': None})
+            output.assert_any_call('account', 'available bytes', 123)

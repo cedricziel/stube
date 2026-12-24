@@ -101,7 +101,9 @@ def entry(response, path):
 class Source:
     def __init__(self, url, user, password):
         self.host, self.root = location(url)
-        if not self.root or not user or ':' in user:
+        if (not user or ':' in user or 'remote.php' not in self.root
+                or self.root[self.root.index('remote.php'):][:4] != ('remote.php', 'dav', 'files', user)
+                or len(self.root) <= self.root.index('remote.php') + 4):
             raise Stop('Choose one Nextcloud folder and enter your account name.')
         self.user = user
         self.auth = 'Basic ' + base64.b64encode(f'{user}:{password}'.encode()).decode()
@@ -139,7 +141,12 @@ class Source:
             children = []
             seen = set()
             prefix = self.root + parent.path
-            for response in fromstring(data, forbid_dtd=True).findall('{DAV:}response'):
+            doc = fromstring(data, forbid_dtd=True)
+            if doc.tag != '{DAV:}multistatus':
+                raise Stop('Incomplete Nextcloud listing.')
+            for response in doc.findall('{DAV:}response'):
+                if len(response.findall('{DAV:}href')) != 1:
+                    raise Stop('Ambiguous Nextcloud response.')
                 href = response.findtext('{DAV:}href') or ''
                 host, parts = location('https://' + self.host + href if href.startswith('/') else href)
                 if (host != self.host or parts[:len(prefix)] != prefix
@@ -148,12 +155,16 @@ class Source:
                 seen.add(parts)
                 row = entry(response, parts[len(self.root):])
                 if parts == prefix:
-                    if not row.folder:
+                    if not row.folder and parent.path:
+                        parent.gap = 'unreadable subtree'
+                    elif not row.folder:
                         raise Stop('Nextcloud refused folder access. Sign in again.')
                 else:
                     children.append(row)
             if prefix not in seen:
                 raise Stop('Incomplete Nextcloud listing. Preview again.')
+            if parent.gap:
+                continue
             counts = Counter(key(row.path[-1]) for row in children)
             for row in sorted(children, key=lambda r: r.path):
                 if not supported(row.path[-1]) or len(row.path) >= 32:
