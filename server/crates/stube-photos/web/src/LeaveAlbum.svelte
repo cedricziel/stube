@@ -25,8 +25,8 @@
   let checking = $state(false);
   let leaving = $state(false);
   /** How the album reaches the member, once read; null while nothing was asked. */
-  let asked: Reach | null = $state(null);
-  let notice: string | null = $state(null);
+  let asked = $state<Reach | null>(null);
+  let notice = $state<string | null>(null);
 
   const failed = (error: unknown): string =>
     error instanceof ProblemError ? error.title : "Could not leave the album. Try again.";
