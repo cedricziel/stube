@@ -1,9 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:stube_core/stube_core.dart';
+
 import 'account_scope.dart';
 import 'background_tasks.dart';
+import 'backup_enrollment.dart' show backupScopeFor;
 import 'backup_policy.dart';
+import 'backup_registration.dart' show savedBackupPolicy;
 import 'native_reconcile.dart';
 import 'native_uploads.dart';
 
@@ -73,13 +77,19 @@ final class AutomaticBackupSwitch {
 /// do without it. The system's requests are one-shot, so the headless run calls this at the start of
 /// every run to ask for the next one. True when the schedule is as the choice says; the system's
 /// channel failing is false, never an error (the next call, at the next start or run, tries again).
+///
+/// [isCurrent] is asked after the choice and policy were read, just before the system is told: a
+/// reconciliation for an account that is no longer the one shown has nothing to say about the
+/// schedule, which belongs to the account that is shown now (it returns true, having left it).
 Future<bool> keepScheduled({
   required AutomaticBackupSwitch switchFile,
   required Future<BackupPolicy?> Function() policy,
   required BackgroundTasks tasks,
+  bool Function()? isCurrent,
 }) async {
   try {
     final saved = await switchFile.isOn() ? await policy() : null;
+    if (isCurrent != null && !isCurrent()) return true;
     if (saved == null) {
       await tasks.cancel();
     } else {
@@ -91,6 +101,53 @@ Future<bool> keepScheduled({
     return true;
   } on Object {
     return false;
+  }
+}
+
+/// Keeps the system's schedule as the account's saved choice and policy say (see [keepScheduled]).
+Future<bool> keepScheduledFor(
+  AccountSession session,
+  Directory base,
+  BackgroundTasks tasks, {
+  bool Function()? isCurrent,
+}) {
+  final record = session.record;
+  final scope = backupScopeFor(record.server, record.accountId);
+  final durable = AccountDirectories(base)
+      .durableFor(record.server, record.accountId);
+  return keepScheduled(
+    switchFile: AutomaticBackupSwitch(durable, scope),
+    policy: () => savedBackupPolicy(durable, scope),
+    tasks: tasks,
+    isCurrent: isCurrent,
+  );
+}
+
+/// At the start of the app, for an account that is signed in and has the choice off (or never made
+/// it): stops what the system still holds for it and drops it. A switch that was turned off while
+/// the system could not be reached, or while a task would not stop, saved the choice and said the
+/// start would apply it; this is that start. Never throws; the next start tries again.
+Future<void> reapplyOff(
+  AccountSession session,
+  Directory base,
+  NativeUploads uploads,
+) async {
+  try {
+    final record = session.record;
+    final scope = backupScopeFor(record.server, record.accountId);
+    final durable = AccountDirectories(base)
+        .durableFor(record.server, record.accountId);
+    if (await AutomaticBackupSwitch(durable, scope).isOn()) return;
+    await NativeReconcile(
+      uploads: uploads,
+      accountKey: nativeAccountKey(scope),
+    ).run(
+      automatic: false,
+      policy: const BackupPolicy(),
+      wanted: (_) async => true,
+    );
+  } on Object {
+    // Tried again at the next start.
   }
 }
 

@@ -340,7 +340,11 @@ final class BackupWorld {
   final _made = <PhotosBackup>[];
 
   /// A backup of the account, closed by [close].
-  PhotosBackup makeBackup({RunKeeper? keeper, NativeUploads? nativeUploads}) {
+  PhotosBackup makeBackup({
+    RunKeeper? keeper,
+    NativeUploads? nativeUploads,
+    bool offerAutomatic = false,
+  }) {
     const channel = MethodChannel('test/background_tasks');
     TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
@@ -366,8 +370,9 @@ final class BackupWorld {
         stagingSpace: space,
         keeper: keeper,
         nativeUploads: nativeUploads,
-        tasks: BackgroundTasks(channel: channel),
       ),
+      tasks: BackgroundTasks(channel: channel),
+      offerAutomatic: offerAutomatic,
       clock: () => now,
       sleep: (wait) async {
         await sleepGate?.future;

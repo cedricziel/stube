@@ -21,6 +21,7 @@ import 'package:photos/backup/foreground_backup.dart';
 import 'package:photos/backup/ledger_file.dart';
 import 'package:photos/backup/library_source.dart';
 import 'package:photos/backup/screen_awake.dart';
+import 'package:photos/photos_backup_automatic_tile.dart';
 import 'package:photos/photos_backup_composition.dart';
 import 'package:photos/photos_backup_page.dart';
 import 'package:photos/photos_backup_status_screen.dart';
@@ -372,6 +373,33 @@ void main() {
         ),
       );
       expect(setup!.albums, {'camera'});
+    });
+  });
+
+  group('backup turned off', () {
+    pageTest('offers no run and no automatic switch', (tester) async {
+      final backup = w.makeBackup(offerAutomatic: true);
+      await tester.runAsync(() => w.register(backup));
+      await show(tester, backup);
+      await untilShown(tester, _backUpNow, 'the status');
+      expect(find.byType(AutomaticBackupSwitchTile), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      await tester.runAsync(
+        () => writeBackupOff(
+          w.directories.durableFor(backupWorldOrigin, backupWorldAccount),
+          w.scope,
+          off: true,
+        ),
+      );
+
+      await show(tester, backup);
+      await untilShown(
+        tester,
+        find.textContaining('Backup is off'),
+        'the words',
+      );
+      expect(_backUpNow, findsNothing);
+      expect(find.byType(AutomaticBackupSwitchTile), findsNothing);
     });
   });
 

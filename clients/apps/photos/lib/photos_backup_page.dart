@@ -14,6 +14,7 @@ import 'backup/first_run_launcher.dart';
 import 'backup/foreground_run.dart';
 import 'backup/pending_continue.dart';
 import 'backup/screen_awake.dart';
+import 'photos_backup_automatic_tile.dart';
 import 'photos_backup_composition.dart';
 import 'photos_backup_onboarding.dart';
 import 'photos_backup_settings_page.dart';
@@ -124,6 +125,10 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
           'Press “Back up now” once it has finished.',
         );
       }
+      // A run that goes again answers the notice about the one that ended.
+      if (state.phase == FirstRunPhase.running && _notice == _leftNotice) {
+        _notice = null;
+      }
       if (_endedByLeaving(state)) _notice ??= _leftNotice;
       if (state.phase == FirstRunPhase.failed &&
           !_isUnreachable(state.error) &&
@@ -164,6 +169,8 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
       _start = start;
       _selection = selection;
       _off = off;
+      // Turning it off stopped the run; the screen already says it is off.
+      if (off) _notice = null;
     });
     unawaited(_count());
   }
@@ -239,6 +246,8 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
       _start = start;
       _selection = selection;
       _off = off;
+      // Turning it off stopped the run; the screen already says it is off.
+      if (off) _notice = null;
     });
     unawaited(_count());
     await _close(old);
@@ -464,6 +473,15 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
                 onFinishSetup: _openSetup,
                 onOpenSettings: _goToSettings,
                 screenStaysOn: staysOn,
+                // Off means nothing runs by itself; the switch is back once backup is on.
+                automatic: _off || backup.automatic == null
+                    ? null
+                    : AutomaticBackupSwitchTile(
+                        control: backup.automatic!,
+                        phone: defaultTargetPlatform == TargetPlatform.iOS
+                            ? 'iPhone'
+                            : 'phone',
+                      ),
                 endsWhenLeft: backup.endsWhenLeft.value,
                 overdueNotice: widget.overdueNotice,
               ),
@@ -653,9 +671,13 @@ class _BackupBar extends StatelessWidget {
     required this.onFinishSetup,
     required this.onOpenSettings,
     required this.screenStaysOn,
+    this.automatic,
     required this.endsWhenLeft,
     required this.overdueNotice,
   });
+
+  /// The switch for automatic backup, when it is offered.
+  final Widget? automatic;
 
   final bool pending;
   final bool busy;
@@ -689,6 +711,10 @@ class _BackupBar extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
                   ?overdueNotice,
+                  if (automatic != null) ...<Widget>[
+                    automatic!,
+                    SizedBox(height: tokens.space3),
+                  ],
                   Text(
                     _leavingNote(
                       defaultTargetPlatform,

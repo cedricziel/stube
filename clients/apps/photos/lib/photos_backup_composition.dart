@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart'
     show ValueListenable, ValueNotifier, setEquals;
@@ -54,11 +55,7 @@ final class PhotosBackupDevice {
     this.stagingSpace,
     this.keeper,
     this.nativeUploads,
-    this.tasks,
   });
-
-  /// The system's schedule of automatic runs; the platform's own by default.
-  final BackgroundTasks? tasks;
 
   /// What keeps a run going after the app is left; the phone's by default.
   final RunKeeper? keeper;
@@ -148,13 +145,16 @@ base class PhotosBackup {
     Future<String?> Function()? currentHousehold,
     DateTime Function()? clock,
     Future<void> Function(Duration)? sleep,
+    this._tasks,
+    this._offerAutomatic = false,
   }) : scope = backupScopeFor(session.record.server, session.record.accountId),
        _isCurrent = isCurrent,
        _clock = clock ?? DateTime.now,
        _sleep = sleep ?? Future<void>.delayed,
        _conditions = device.conditions ?? deviceConditionsFrom(),
-       _keeper = device.keeper ?? MethodChannelRunKeeper(),
-       _tasks = device.tasks ?? BackgroundTasks() {
+       _keeper = device.keeper ?? MethodChannelRunKeeper() {
+    final native = _nativeUploads =
+        device.nativeUploads ?? platformNativeUploads();
     final source = _source = device.source ?? deviceLibrarySource();
     _library = PhotosBackupOnboardingLibrary(
       access: BackupAccessFlow(
@@ -193,7 +193,7 @@ base class PhotosBackup {
       openLedger: openLedger,
       stagingSpace:
           device.stagingSpace ?? const MethodChannelStagingSpaceBridge(),
-      nativeUploads: _native = device.nativeUploads ?? platformNativeUploads(),
+      nativeUploads: native,
       clock: clock,
       sleep: sleep,
     );
@@ -216,9 +216,15 @@ base class PhotosBackup {
 
   late final PhotosBackupOnboardingLibrary _library;
   late final LibrarySource _source;
-  late final NativeUploads? _native;
+  late final NativeUploads? _nativeUploads;
+  final BackgroundTasks? _tasks;
+  final bool _offerAutomatic;
+
+  // The choice is offered only where the system can be asked to run the backup: with no schedule
+  // it would save a choice and change nothing.
+  bool get _offered => _offerAutomatic && _tasks != null;
+  AutomaticBackupControl? _automatic;
   final RunKeeper _keeper;
-  final BackgroundTasks _tasks;
   StreamSubscription<FirstRunState>? _runs;
   var _holding = false;
   var _kept = false;
@@ -302,6 +308,28 @@ base class PhotosBackup {
   var _setupEpoch = 0;
   PhotosBackupOnboardingPorts? _ports;
   RunObserver? _attached;
+
+  /// The choice to keep backing up automatically and what the system does about it, or null while
+  /// the choice is not offered (it is off by default: nothing in the app turns it on until the
+  /// iPhone's whole run has been tried). Saving it, or a changed policy, counts at once.
+  ///
+  /// The control keeps every chunk the system holds that the ledger might still want: it does not
+  /// open the ledger, and the next scheduled run drops what is no longer wanted.
+  AutomaticBackupControl? get automatic {
+    if (!_offered) return null;
+    return _automatic ??= AutomaticBackupControl(
+      switchFile: AutomaticBackupSwitch(_durable, scope),
+      uploads: _nativeUploads,
+      accountKey: nativeAccountKey(scope),
+      policy: () async =>
+          await savedBackupPolicy(_durable, scope) ?? const BackupPolicy(),
+      wanted: (_) async => true,
+      tasks: _tasks,
+    );
+  }
+
+  Directory get _durable =>
+      directories.durableFor(session.record.server, session.record.accountId);
 
   /// The ports of the setup flow (opt-in, from the Backup screen).
   PhotosBackupOnboardingPorts get ports => _ports ??= _guarded(host.ports);
@@ -402,7 +430,7 @@ base class PhotosBackup {
     final switchFile = AutomaticBackupSwitch(durable, scope);
     final control = AutomaticBackupControl(
       switchFile: switchFile,
-      uploads: _native,
+      uploads: _nativeUploads,
       accountKey: nativeAccountKey(scope),
       policy: () async =>
           (await savedBackupPolicy(durable, scope)) ?? const BackupPolicy(),

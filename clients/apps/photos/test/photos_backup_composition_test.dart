@@ -161,7 +161,10 @@ void main() {
       ),
     );
     expect(w.scheduled.last.method, 'schedule');
-    expect(w.scheduled.last.arguments, {'requiresExternalPower': true});
+    expect(w.scheduled.last.arguments, {
+      'requiresExternalPower': true,
+      'wifiOnly': false,
+    });
     w.charging = true;
     await backup.backUpNow();
     await ends(backup);

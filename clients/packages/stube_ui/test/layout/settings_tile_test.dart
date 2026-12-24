@@ -44,6 +44,55 @@ void main() {
     semantics.dispose();
   });
 
+  testWidgets('settings_switch_tile_subtitle_is_secondary_and_flush_lines_up', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      app(
+        const Scaffold(
+          body: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text('Above', key: ValueKey('above')),
+              StubeSwitchTile(
+                key: ValueKey('flush'),
+                title: 'Keep going',
+                subtitle: 'The phone decides when.',
+                value: false,
+                onChanged: null,
+                flush: true,
+              ),
+              StubeSwitchTile(
+                key: ValueKey('padded'),
+                title: 'Keep going',
+                subtitle: 'The phone decides when.',
+                value: false,
+                onChanged: null,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    final title = tester.widget<Text>(find.text('Keep going').first);
+    final subtitle = tester.widget<Text>(
+      find.text('The phone decides when.').first,
+    );
+    expect(subtitle.style?.fontSize, lessThan(title.style?.fontSize ?? 100));
+    expect(subtitle.style?.fontWeight, isNot(FontWeight.w700));
+    final inset = tester.getTopLeft(find.byKey(const ValueKey('above'))).dx;
+    expect(
+      tester.getTopLeft(find.text('Keep going').first).dx,
+      inset,
+      reason: 'a flush row starts where the text around it starts',
+    );
+    expect(
+      tester.getTopLeft(find.text('Keep going').last).dx,
+      greaterThan(inset),
+    );
+  });
+
   testWidgets('settings_value_tile_opens_its_screen', (tester) async {
     var opened = 0;
     await tester.pumpWidget(
