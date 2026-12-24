@@ -8,7 +8,7 @@ Nothing is removed until you turn removal on. The job logs how many stored objec
 
 ## Turn on removal
 
-Check the report first. Then set `gc_delete = true` under `[blobs]`, or `STUBE_BLOBS__GC_DELETE=true`, and restart the server. Each run removes up to 500 blobs and gives the space back to the household's quota. Removal cannot be undone.
+Check the report first. Then set `gc_delete = true` under `[blobs]`, or `STUBE_BLOBS__GC_DELETE=true`, and restart the server. Each run removes up to 500 blobs and gives the space back to the household's quota. Removal cannot be undone. If the store refuses a deletion, that run stops.
 
 ## Leftover files
 

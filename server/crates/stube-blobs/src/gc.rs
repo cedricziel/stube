@@ -125,7 +125,8 @@ impl BlobStore {
     }
 
     /// Counts the blobs nothing has referred to for `blobs.gc_grace` and, with
-    /// `blobs.gc_delete`, removes up to [`PER_RUN`] of them until `stop` says so.
+    /// `blobs.gc_delete`, removes up to [`PER_RUN`] of them until `stop` says so, or until
+    /// an object cannot be deleted.
     ///
     /// # Errors
     ///
@@ -177,9 +178,13 @@ impl BlobStore {
                 continue;
             };
             match self.collect(household, &hash, grace).await {
-                Ok(Some(size)) => {
+                Ok(Some((size, object_deleted))) => {
                     collected.removed += 1;
                     collected.removed_bytes += size;
+                    // Every further blob would become an orphan too.
+                    if !object_deleted {
+                        break;
+                    }
                 }
                 Ok(None) => {}
                 Err(error) => {
@@ -201,13 +206,14 @@ impl BlobStore {
         failed.map_or(Ok(collected), Err)
     }
 
-    /// Removes one blob if nothing keeps it now; its size.
+    /// Removes one blob if nothing keeps it now; its size, and whether its object went
+    /// with its rows.
     async fn collect(
         &self,
         household: HouseholdId,
         hash: &BlobHash,
         grace: time::Duration,
-    ) -> Result<Option<i64>, BlobError> {
+    ) -> Result<Option<(i64, bool)>, BlobError> {
         // Holds the advisory lock a commit of this content takes, over the deletion of the
         // rows and then of the object. Dropping it, also by a crash, releases the lock.
         let mut guard = self.instance_tx().await?;
@@ -222,20 +228,21 @@ impl BlobStore {
         let Some(size) = self.delete_rows(household, hash, grace).await? else {
             return Ok(None);
         };
-        match self
+        let deleted = match self
             .backend()
             .store()
             .delete(&object_key(household, hash))
             .await
         {
-            Ok(()) | Err(object_store::Error::NotFound { .. }) => {}
+            Ok(()) | Err(object_store::Error::NotFound { .. }) => true,
             // The rows are gone, so this is now an object without a row.
             Err(error) => {
                 tracing::warn!(%household, %hash, %error, "could not delete a collected object");
+                false
             }
-        }
+        };
         drop(guard);
-        Ok(Some(size))
+        Ok(Some((size, deleted)))
     }
 
     async fn delete_rows(
@@ -596,5 +603,22 @@ mod tests {
         assert_eq!(collect(&store).await, Collected::default());
 
         assert_eq!(held(&fx).await, (true, 0, vec![0, 0]));
+    }
+
+    /// Each failed object deletion leaves an orphan, so one is enough for a run.
+    #[tokio::test]
+    async fn an_unreachable_store_leaves_at_most_one_orphan_per_run() {
+        let fx = Fixture::over(Arc::new(Undeletable(InMemory::new()))).await;
+        for content in ["photo!", "video!"] {
+            let id = fx.open(fx.household, 6, b"").await;
+            fx.finish_upload(id, Body::from(content)).await;
+        }
+        fx.sql(UNUSED).await;
+        let store = deleting(&fx);
+
+        assert_eq!(collect(&store).await.removed, 1);
+        assert_eq!(held(&fx).await.1, 1);
+        assert_eq!(collect(&store).await.removed, 1);
+        assert_eq!(held(&fx).await.1, 0);
     }
 }
