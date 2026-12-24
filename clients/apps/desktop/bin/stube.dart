@@ -26,19 +26,27 @@ final class BoundClient extends http.BaseClient {
   }
 }
 
-class _Browser extends OAuthApp implements BrowserAuthenticator {
-  _Browser(this.listener, String id)
-    : super(callbackPath: '/cb', modules: const ['files'], clientId: id);
-  final HttpServer listener;
+/// RFC 8252 callback bound only on the local interface.
+class LoopbackBrowser extends OAuthApp implements BrowserAuthenticator {
+  /// Capture the port before consuming the single callback.
+  LoopbackBrowser(this._listener, String id)
+    : redirectUri = Uri.http('127.0.0.1:${_listener.port}', '/cb'),
+      super(callbackPath: '/cb', modules: const ['files'], clientId: id);
+  final HttpServer _listener;
 
   @override
-  Uri get redirectUri => Uri.http('127.0.0.1:${listener.port}', callbackPath);
+  final Uri redirectUri;
 
   @override
   Future<Uri?> authenticate(Uri authorizationUrl) async {
     final result = await Process.run('xdg-open', [authorizationUrl.toString()]);
     if (result.exitCode != 0) return null;
-    await for (final request in listener) {
+    return callback();
+  }
+
+  /// Receives the browser redirect.
+  Future<Uri?> callback() async {
+    await for (final request in _listener) {
       final uri = request.requestedUri;
       final valid =
           request.method == 'GET' &&
@@ -79,24 +87,35 @@ Future<void> _login(
   final server = added.server;
   final listener = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
   final SignInResult result;
-  final _Browser browser;
+  final LoopbackBrowser browser;
   try {
-    final request =
-        http.Request('POST', server.origin.resolve('/oauth/register'))
-          ..followRedirects = false
-          ..headers['Content-Type'] = 'application/json'
-          ..body = jsonEncode({
-            'client_name': 'Stube Linux',
-            'redirect_uris': ['http://127.0.0.1:${listener.port}/cb'],
-            'token_endpoint_auth_method': 'none',
-            'grant_types': ['authorization_code', 'refresh_token'],
-          });
-    final response = await http.Response.fromStream(
-      await transport.send(request),
-    );
-    if (response.statusCode != 201) throw SignedOut();
-    final body = jsonDecode(response.body) as Map<String, dynamic>;
-    browser = _Browser(listener, body['client_id'] as String);
+    final cache = File('${locks.path}/clients.json');
+    final registrations = cache.existsSync()
+        ? jsonDecode(cache.readAsStringSync()) as Map<String, dynamic>
+        : <String, dynamic>{};
+    final origin = server.origin.toString();
+    if (!registrations.containsKey(origin)) {
+      final request =
+          http.Request('POST', server.origin.resolve('/oauth/register'))
+            ..followRedirects = false
+            ..headers['Content-Type'] = 'application/json'
+            ..body = jsonEncode({
+              'client_name': 'Stube Linux',
+              'redirect_uris': ['http://127.0.0.1:${listener.port}/cb'],
+              'token_endpoint_auth_method': 'none',
+              'grant_types': ['authorization_code', 'refresh_token'],
+            });
+      final response = await http.Response.fromStream(
+        await transport.send(request),
+      );
+      if (response.statusCode != 201) throw SignedOut();
+      final body = jsonDecode(response.body) as Map<String, dynamic>;
+      registrations[origin] = body['client_id'] as String;
+      final temp = File('${cache.path}.tmp')
+        ..writeAsStringSync(jsonEncode(registrations), flush: true);
+      temp.renameSync(cache.path);
+    }
+    browser = LoopbackBrowser(listener, registrations[origin] as String);
     result = await OAuthClient(
       server: server,
       app: browser,
@@ -118,6 +137,7 @@ Future<void> _login(
     lockDirectory: locks,
     httpClient: transport,
   );
+  await manager.recoverLock();
   await manager.adopt(result.tokens, result.account, server: server.origin);
   final bound = BoundClient(
     transport,
@@ -168,7 +188,17 @@ Future<void> main(List<String> args) async {
     exitCode = 64;
     return;
   }
-  final locks = await Directory.systemTemp.createTemp('stube-login-');
+  final locks = Directory('${Platform.environment['HOME']!}/.stube-linux');
+  if (!locks.existsSync()) {
+    Process.runSync('/usr/bin/mkdir', ['-m', '700', '--', locks.path]);
+  }
+  _directory(locks);
+  if (locks.statSync().mode & 63 != 0) {
+    throw StateError('Private folder required');
+  }
+  final file = File('${locks.path}/lock');
+  await LockFile.recover(file);
+  final lock = await LockFile.acquire(file, timeout: Duration.zero);
   final transport = http.Client();
   try {
     await _login(args.single, transport, locks);
@@ -179,6 +209,13 @@ Future<void> main(List<String> args) async {
     exitCode = 1;
   } finally {
     transport.close();
-    await locks.delete(recursive: true);
+    await lock.release();
+  }
+}
+
+void _directory(Directory dir) {
+  if (FileSystemEntity.typeSync(dir.path, followLinks: false) !=
+      FileSystemEntityType.directory) {
+    throw StateError('Folder missing or linked');
   }
 }

@@ -2,7 +2,7 @@
 
 ## 0. Choose a Home folder on Linux
 
-- [x] 0.1 Fail `only_direct_home_folders_are_offered` and `wrong_household_stops_before_request` first. Sign in through the browser and list pairable folders to unblock setup.
+- [x] 0.1 Fail `loopback_redirect_survives_callback`, `only_direct_home_folders_are_offered` and `wrong_household_stops_before_request` first. Sign in through the browser and list pairable folders to unblock setup.
 
 ## 1. Take a document offline
 

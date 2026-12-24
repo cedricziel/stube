@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -11,6 +12,15 @@ const root = 'stube:files:folder:00000000-0000-4000-8000-000000000001';
 const folder = 'stube:files:folder:00000000-0000-4000-8000-000000000002';
 
 void main() {
+  test('loopback_redirect_survives_callback', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final browser = LoopbackBrowser(server, 'id');
+    final uri = browser.redirectUri;
+    final callback = browser.callback();
+    await http.get(uri);
+    expect(await callback, uri);
+    expect(browser.redirectUri, uri);
+  });
   test('only_direct_home_folders_are_offered', () async {
     final client = StubeClient(
       baseUrl: Uri.https('example.org'),
