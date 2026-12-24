@@ -1,0 +1,32 @@
+<script lang="ts">
+  import type { ModuleContext } from "@stube/sdk";
+  import { Button } from "@stube/ui";
+  import { type FileNode, folderArchive } from "./api.ts";
+  import { saveBlob } from "./save.ts";
+
+  let {
+    ctx,
+    folder,
+    label,
+  }: { ctx: ModuleContext; folder: FileNode; label: string } = $props();
+  let downloading = $state(false);
+
+  async function download(): Promise<void> {
+    const name = label;
+    downloading = true;
+    try {
+      const response = await folderArchive(ctx.api, folder.id, ctx.signal);
+      const blob = await response.blob();
+      if (!ctx.signal.aborted) saveBlob(blob, `${name}.zip`);
+    } catch {
+      if (ctx.signal.aborted) return;
+      ctx.toast(`${name} could not be downloaded.`, { kind: "error" });
+    } finally {
+      downloading = false;
+    }
+  }
+</script>
+
+<Button loading={downloading} onclick={() => void download()}>
+  Download folder
+</Button>

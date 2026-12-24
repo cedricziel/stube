@@ -7,7 +7,7 @@ bring edits home without overwriting another person's work.
 
 ### Requirement: Take directions offline
 
-Signed-in Files SHALL offer a folder ZIP from Details for an available managed
+Signed-in Files in a web browser SHALL offer a folder ZIP from Details for an available managed
 folder. Extraction SHALL preserve readable Markdown bytes and the relative
 names and bytes of authorized attachments.
 
@@ -25,6 +25,6 @@ preserve a same-named server file and identify the returned copy by its saved na
 #### Scenario: Two people edit the directions
 
 - **WHEN** another editor changes directions.md while the first member edits the extracted copy and uploads it to the same folder on reconnect
-- **THEN** the upload panel shows the server-assigned sibling name and a fresh export contains both texts and the original attachment
+- **THEN** Files confirms the upload with the server-assigned sibling name and a fresh export contains both texts and the original attachment
 - **AND** replaying the create with the same Idempotency-Key creates no further sibling
 - **AND** a member without visibility receives HTTP 404 `urn:stube:problem:not-found` on create, no success indication and no new file

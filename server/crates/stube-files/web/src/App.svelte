@@ -42,6 +42,7 @@
     toProblem,
   } from "./api.ts";
   import ActionSheet from "./ActionSheet.svelte";
+  import FolderDownload from "./FolderDownload.svelte";
   import Details from "./Details.svelte";
   import {
     Formats,
@@ -1326,6 +1327,9 @@
     >
       {#snippet link(item: FileNode)}
         {#key item.id}
+          {#if item.kind === "folder" && item.available && item.origin === "managed" && !ctx.objects.save}
+            <FolderDownload {ctx} folder={item} label={labelOf(item)} />
+          {/if}
           <CopyLink {ctx} node={item} label={labelOf(item)} />
         {/key}
       {/snippet}

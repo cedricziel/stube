@@ -103,7 +103,7 @@
     display: grid;
     grid-template-columns: auto 1fr;
     gap: var(--space-2) var(--space-3);
-    margin: 0;
+    margin: 0 0 var(--space-3);
   }
 
   dt {

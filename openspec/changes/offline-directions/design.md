@@ -16,7 +16,7 @@ type, desktop dependency, link crawling, background transfer or change cursor.
 1. Share the existing link-view archive button with folder Details in Files.
    Use the authenticated folder UUID archive route and the existing browser
    download helper. Leave byte selection and authorization to Files.
-2. Keep the original upload name during progress and errors. After successful
+2. Keep the original upload name during progress and errors. Completed rows disappear when the queue drains. After successful
    creation report a changed name from the response, including the extension.
    The existing queue retains its idempotency key across ambiguous retries.
    A deliberate new upload creates a sibling even when nobody edited online.
