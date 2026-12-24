@@ -289,6 +289,20 @@ async fn guarded_upload_replays_with_expected_hash_and_time() {
             Some(&body),
         )
     };
+    let invalid = body.replace("files:folder:", "files:file:");
+    assert_eq!(
+        call(
+            router.clone(),
+            Method::POST,
+            "/api/files/v1/files",
+            "token",
+            None,
+            Some(&invalid)
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
     let first = create().await;
     assert_eq!(first.0, StatusCode::CREATED, "{first:?}");
     assert_eq!(first.1["blake3"], hash.to_string());
@@ -318,20 +332,6 @@ async fn interrupted_private_settlement() {
             Some(&body),
         )
     };
-    let invalid = body.replace("files:folder:", "files:file:");
-    assert_eq!(
-        call(
-            router.clone(),
-            Method::POST,
-            "/api/files/v1/files",
-            "token",
-            None,
-            Some(&invalid)
-        )
-        .await
-        .0,
-        StatusCode::BAD_REQUEST
-    );
     let admin = sqlx::PgPool::connect(db.admin_url()).await.unwrap();
     sqlx::query("ALTER TABLE m_files.nodes ADD CONSTRAINT pause_settlement CHECK (size = 0)")
         .execute(&admin)
