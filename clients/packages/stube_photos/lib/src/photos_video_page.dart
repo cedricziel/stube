@@ -4,8 +4,10 @@ import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
+
 import 'package:video_player/video_player.dart';
 
+import 'album_removal_question.dart';
 import 'photos_library_still_preview.dart';
 import 'photos_link_problem.dart';
 
@@ -26,6 +28,8 @@ class PhotosVideoPage extends StatefulWidget {
     this.ownershipChanges,
     this.onDenied,
     this.motion = false,
+    this.attribution,
+    this.removal,
     super.key,
   });
 
@@ -34,6 +38,12 @@ class PhotosVideoPage extends StatefulWidget {
 
   /// Plays the clip paired with a motion photo.
   final bool motion;
+
+  /// Who added the video to the shared album it was opened from.
+  final String? attribution;
+
+  /// Offers "Remove from album" when set; its owner closes the page after a removal.
+  final AlbumPhotoRemoval? removal;
 
   /// The account that opened it.
   final AccountSession session;
@@ -67,6 +77,35 @@ class _PhotosVideoPageState extends State<PhotosVideoPage> {
   double? _dragging;
   ModalRoute<dynamic>? _route;
   var _run = 0;
+  bool _askingRemoval = false;
+  bool _removing = false;
+  String? _removalError;
+
+  void _askRemoval() {
+    unawaited(_player?.pause());
+    setState(() {
+      _askingRemoval = true;
+      _removalError = null;
+    });
+  }
+
+  void _keepInAlbum() {
+    if (!_removing) setState(() => _askingRemoval = false);
+  }
+
+  Future<void> _remove(AlbumPhotoRemoval removal) async {
+    if (_removing || !widget.isCurrent()) return;
+    setState(() {
+      _removing = true;
+      _removalError = null;
+    });
+    final failure = await removal.run();
+    if (!mounted) return;
+    setState(() {
+      _removing = false;
+      _removalError = failure;
+    });
+  }
 
   bool _live(int run) => mounted && run == _run && widget.isCurrent();
 
@@ -225,9 +264,52 @@ class _PhotosVideoPageState extends State<PhotosVideoPage> {
     },
     child: Focus(
       autofocus: true,
-      child: Scaffold(
-        appBar: AppBar(title: Text(widget.motion ? 'Motion photo' : 'Video')),
-        body: SafeArea(child: _body(context)),
+      child: PopScope<void>(
+        canPop: !_askingRemoval,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _keepInAlbum();
+        },
+        child: Scaffold(
+          appBar: AppBar(
+            title: Text(widget.motion ? 'Motion photo' : 'Video'),
+            actions: [
+              if (widget.removal != null && !_askingRemoval)
+                PopupMenuButton<void>(
+                  tooltip: 'More actions',
+                  itemBuilder: (_) => [
+                    PopupMenuItem<void>(
+                      onTap: _askRemoval,
+                      child: const Text('Remove from album'),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+          body: SafeArea(
+            child: Column(
+              children: [
+                Expanded(child: _body(context)),
+                if (widget.attribution case final line?)
+                  Padding(
+                    padding: EdgeInsets.symmetric(
+                      vertical: Theme.of(context)
+                          .extension<StubeTokens>()!
+                          .space2,
+                    ),
+                    child: Text(line),
+                  ),
+                if (widget.removal case final removal? when _askingRemoval)
+                  AlbumRemovalQuestion(
+                    question: removal.question,
+                    error: _removalError,
+                    removing: _removing,
+                    onCancel: _keepInAlbum,
+                    onRemove: () => _remove(removal),
+                  ),
+              ],
+            ),
+          ),
+        ),
       ),
     ),
   );

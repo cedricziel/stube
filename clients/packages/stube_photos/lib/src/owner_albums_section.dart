@@ -32,6 +32,7 @@ class OwnerAlbumsSection extends StatefulWidget {
     required this.onRetryAfter,
     this.onReauthenticate,
     this.addAssetIds,
+    this.addsVideo = false,
     this.openAlbumId,
     this.findRequests,
     this.copies,
@@ -66,6 +67,9 @@ class OwnerAlbumsSection extends StatefulWidget {
 
   /// When present, offer destinations for these photos instead of opening albums.
   final List<String>? addAssetIds;
+
+  /// Whether a video is among [addAssetIds].
+  final bool addsVideo;
 
   /// The album a link names. It opens first, with the list behind its Back button.
   final String? openAlbumId;
@@ -782,7 +786,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       );
       if (!current()) return;
       _added = _creating && !result.contains(AlbumAddResult.unavailable);
-      _notice = albumAddNotice(result, title);
+      _notice = albumAddNotice(result, title, video: widget.addsVideo);
     } on Object catch (error) {
       if (!current()) return;
       final problem = error is StubeProblem ? error : null;
@@ -803,7 +807,11 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
             problem?.title ??
             'Could not confirm album creation. Retry with the same details.';
       } else {
-        _notice = albumAddFailure(problem, assets?.length ?? 0);
+        _notice = albumAddFailure(
+          problem,
+          assets?.length ?? 0,
+          video: widget.addsVideo,
+        );
       }
     } finally {
       if (current()) setState(() => _busy = false);
@@ -825,6 +833,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
           child: AlbumAddConfirm(
             album: album,
             count: widget.addAssetIds!.length,
+            video: widget.addsVideo,
             session: session,
             httpClient: widget.httpClient,
             isCurrent: current,

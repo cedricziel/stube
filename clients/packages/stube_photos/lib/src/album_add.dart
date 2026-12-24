@@ -10,27 +10,43 @@ import 'photos_library_month_loader.dart';
 import 'photos_library_screen.dart';
 import 'photos_library_thumbnail_loader.dart';
 
-/// What adding photos to the album [title] answered, in words.
-String albumAddNotice(List<AlbumAddResult> result, String title) {
+/// [count] things in words: items once a video is among them.
+String albumItemWords(int count, {required bool video}) => count == 1
+    ? '1 ${video ? 'video' : 'photo'}'
+    : '$count ${video ? 'items' : 'photos'}';
+
+/// What adding to the album [title] answered, in words.
+String albumAddNotice(
+  List<AlbumAddResult> result,
+  String title, {
+  bool video = false,
+}) {
   final unavailable = result
       .where((r) => r == AlbumAddResult.unavailable)
       .length;
   if (result.length > 1) {
     return unavailable == 0
-        ? '${result.length} photos in $title'
+        ? '${albumItemWords(result.length, video: video)} in $title'
         : '${result.length - unavailable} of ${result.length} in $title. $unavailable unavailable.';
   }
   return switch (result.single) {
     AlbumAddResult.added => 'Added to $title',
     AlbumAddResult.alreadyPresent => 'Already in $title',
-    AlbumAddResult.unavailable => 'Could not add this photo.',
+    AlbumAddResult.unavailable =>
+      'Could not add this ${video ? 'video' : 'photo'}.',
   };
 }
 
-/// Why adding [count] photos failed, in words.
-String albumAddFailure(StubeProblem? problem, int count) =>
+/// Why adding [count] things failed, in words.
+String albumAddFailure(
+  StubeProblem? problem,
+  int count, {
+  bool video = false,
+}) =>
     problem?.title ??
-    (count > 1 ? 'Could not add these photos.' : 'Could not add this photo.');
+    (count > 1
+        ? 'Could not add these ${video ? 'items' : 'photos'}.'
+        : 'Could not add this ${video ? 'video' : 'photo'}.');
 
 /// Asks before photos go into a shared album. It first says who will see them, and nothing can
 /// be added while that cannot be said.
@@ -46,6 +62,7 @@ class AlbumAddConfirm extends StatefulWidget {
     required this.contributions,
     required this.onAdd,
     required this.onCancel,
+    this.video = false,
     this.busy = false,
     this.notice,
     super.key,
@@ -54,8 +71,11 @@ class AlbumAddConfirm extends StatefulWidget {
   /// The album to add to.
   final PhotosAlbumSummary album;
 
-  /// How many photos were chosen.
+  /// How many were chosen.
   final int count;
+
+  /// Whether a video is among them.
+  final bool video;
 
   /// The account that adds.
   final AccountSession session;
@@ -142,7 +162,7 @@ class _AlbumAddConfirmState extends State<AlbumAddConfirm> {
           if (_contributes) '$owner can share it with more people later.',
           if (!alone)
             'People who see the album can download the originals, which '
-                'include where each photo was taken.',
+                'include where each ${widget.video ? '' : 'photo '}was taken.',
         ],
       );
     } on Object {
@@ -172,7 +192,7 @@ class _AlbumAddConfirmState extends State<AlbumAddConfirm> {
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final audience = _audience;
-    final photos = widget.count == 1 ? '1 photo' : '${widget.count} photos';
+    final photos = albumItemWords(widget.count, video: widget.video);
     final ready = audience != null;
     return Padding(
       padding: EdgeInsets.symmetric(
@@ -276,8 +296,9 @@ class AlbumAddPage extends StatefulWidget {
 }
 
 class _AlbumAddPageState extends State<AlbumAddPage> {
-  /// The photos chosen, while the person is asked about them.
+  /// What was chosen, while the person is asked about it.
   List<String>? _chosen;
+  bool _video = false;
   String? _notice;
   bool _busy = false;
 
@@ -312,7 +333,10 @@ class _AlbumAddPageState extends State<AlbumAddPage> {
       widget.onSent();
       final result = await _client.addPhotosToAlbum(widget.album.id, assets);
       if (!_current) return;
-      Navigator.pop(context, albumAddNotice(result, widget.album.title));
+      Navigator.pop(
+        context,
+        albumAddNotice(result, widget.album.title, video: _video),
+      );
     } on Object catch (error) {
       if (!_current) return;
       final problem = error is StubeProblem ? error : null;
@@ -321,7 +345,7 @@ class _AlbumAddPageState extends State<AlbumAddPage> {
       }
       setState(() {
         _busy = false;
-        _notice = albumAddFailure(problem, assets.length);
+        _notice = albumAddFailure(problem, assets.length, video: _video);
       });
     }
   }
@@ -353,7 +377,10 @@ class _AlbumAddPageState extends State<AlbumAddPage> {
     ),
     onReauthenticate: () =>
         unawaited(widget.onAuthenticationFailure(widget.session)),
-    onPick: (assets) => setState(() => _chosen = assets),
+    onPick: (assets, {required video}) => setState(() {
+      _chosen = assets;
+      _video = video;
+    }),
   );
 
   @override
@@ -385,6 +412,7 @@ class _AlbumAddPageState extends State<AlbumAddPage> {
                   child: AlbumAddConfirm(
                     album: widget.album,
                     count: chosen.length,
+                    video: _video,
                     session: widget.session,
                     httpClient: widget.httpClient,
                     isCurrent: () => _current,

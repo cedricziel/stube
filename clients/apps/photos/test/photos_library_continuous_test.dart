@@ -171,6 +171,29 @@ void main() {
     );
   });
 
+  testWidgets('selects_videos_too', (tester) async {
+    final rig = await open(tester, months: {'2026-07': 3});
+    rig.videos.add(rig._id('2026-07', 1));
+    rig.refreshRequest++;
+    await rig.pump();
+    await tester.tap(find.text('Select').first);
+    await rig.settle();
+    await tester.tap(find.byKey(rig.tile('2026-07', 0)));
+    await rig.settle();
+    expect(find.bySemanticsLabel(RegExp('^Select video, ')), findsOneWidget);
+    await tester.tap(find.byKey(rig.tile('2026-07', 1)));
+    await rig.settle();
+
+    expect(find.text('2 selected'), findsOneWidget);
+    await tester.tap(find.text('Add to album'));
+    await rig.settle();
+    final picker = tester.widget<OwnerAlbumsSection>(
+      find.byType(OwnerAlbumsSection),
+    );
+    expect(picker.addAssetIds, [rig._id('2026-07', 0), rig._id('2026-07', 1)]);
+    expect(picker.addsVideo, isTrue);
+  });
+
   testWidgets('selected_months_stay_loaded', (tester) async {
     final rig = await open(
       tester,
@@ -572,6 +595,9 @@ class _Rig {
   Map<String, int> months;
   final unreachable = <String>{};
 
+  /// The ids the server says are videos.
+  final videos = <String>{};
+
   /// The status a month, or the index under '', is refused with.
   final problems = <String, int>{};
 
@@ -656,7 +682,7 @@ class _Rig {
               'favourite': false,
               'has_motion': false,
               'id': _id(month, i),
-              'kind': 'photo',
+              'kind': videos.contains(_id(month, i)) ? 'video' : 'photo',
               'taken_local': '$month-05T12:00:00',
               'thumb_v': 'v1',
             },

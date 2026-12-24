@@ -296,7 +296,10 @@ class _PhotosLibraryTileState extends State<_PhotosLibraryTile> {
           : null,
     );
     final caption = mediaItem.label;
-    final onOpen = video ? widget.onOpenVideo : widget.onOpen;
+    // While selecting, a tap chooses a video like any photo.
+    final onOpen = video && widget.selected == null
+        ? widget.onOpenVideo
+        : widget.onOpen;
     final open = onOpen == null ? null : () => onOpen(item);
     final tile = KeyedSubtree(
       key: ValueKey(widget.semanticsEpoch),
@@ -309,8 +312,8 @@ class _PhotosLibraryTileState extends State<_PhotosLibraryTile> {
               ? caption
               : switch (widget.selected) {
                   null => video ? 'Open $caption' : 'Open photo, $caption',
-                  false => 'Select photo, $caption',
-                  true => 'Deselect photo, $caption',
+                  false => 'Select ${video ? 'video' : 'photo'}, $caption',
+                  true => 'Deselect ${video ? 'video' : 'photo'}, $caption',
                 },
           selected: open == null ? null : widget.selected,
           image: item.kind == 'photo',

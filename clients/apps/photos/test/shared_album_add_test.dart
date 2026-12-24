@@ -58,6 +58,9 @@ class _Home {
   /// The photos in the album.
   final assets = [_id(1), _id(2)];
 
+  /// The ids that are videos.
+  final videos = <String>{};
+
   /// The reason an add skips a photo, by id.
   final skips = <String, String>{};
 
@@ -206,12 +209,12 @@ class _Home {
         _assets(request),
   ];
 
-  static Map<String, Object> _item(String id) => {
+  Map<String, Object> _item(String id) => {
     'archived': false,
     'favourite': false,
     'has_motion': false,
     'id': id,
-    'kind': 'photo',
+    'kind': videos.contains(id) ? 'video' : 'photo',
     'taken_local': '2026-07-0${id[id.length - 1]}T12:00:00',
     'thumb_v': 'v1',
   };
@@ -608,6 +611,61 @@ void main() {
     expect(find.text('Added by Alex'), findsOneWidget);
   });
 
+  testWidgets('videos_are_added_as_items', (tester) async {
+    home.videos.add(_id(8));
+    await openShared(tester);
+    await pick(tester);
+    expect(find.text('Add 2 items to “Hillside”?'), findsOneWidget);
+    expect(find.textContaining('where each was taken'), findsOneWidget);
+    await tap(tester, find.text('Add 2 items'));
+    expect(home.sent('/assets'), [
+      [_id(7), _id(8)],
+    ]);
+    expect(find.text('2 items in Hillside'), findsOneWidget);
+
+    await tap(tester, find.byTooltip('Add photos'));
+    await tap(tester, tile(_id(8)));
+    await tap(tester, find.text('Next'));
+    expect(find.text('Add 1 video to “Hillside”?'), findsOneWidget);
+    expect(find.text('Add 1 video'), findsOneWidget);
+  });
+
+  testWidgets('a_video_says_who_added_it_and_only_its_adder_removes_it', (
+    tester,
+  ) async {
+    home.videos.addAll([_id(1), _id(2)]);
+    adding.adders.addAll({_id(1): _alex, _id(2): _bea});
+    await openShared(tester);
+    await tap(tester, tile(_id(1)));
+    expect(find.text('Added by Alex'), findsOneWidget);
+    expect(find.byTooltip('More actions'), findsNothing);
+    await tap(tester, find.byType(BackButton));
+
+    await tap(tester, tile(_id(2)));
+    expect(find.text('Added by you'), findsOneWidget);
+    await tap(tester, find.byTooltip('More actions'));
+    await tap(tester, find.text('Remove from album'));
+    expect(
+      find.text(
+        'Remove this video from “Hillside”? The video stays in your library.',
+      ),
+      findsOneWidget,
+    );
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Remove this video'), findsNothing);
+    expect(home.sent('/assets/remove'), isEmpty);
+
+    await tap(tester, find.byTooltip('More actions'));
+    await tap(tester, find.text('Remove from album'));
+    await tap(tester, find.text('Remove'));
+    expect(home.sent('/assets/remove'), [
+      [_id(2)],
+    ]);
+    expect(find.byType(PhotosVideoPage), findsNothing);
+    expect(find.text('Removed from Hillside'), findsOneWidget);
+  });
+
   testWidgets('removes_only_own_photos', (tester) async {
     // Bea may no longer add, and still takes her own photo back.
     home.role = 'viewer';
@@ -748,5 +806,19 @@ void main() {
     await back(tester);
     await leave(tester);
     expect(find.text(gone), findsOneWidget);
+  });
+
+  testWidgets('leaving_counts_a_video_as_an_item', (tester) async {
+    home.videos.add(_id(2));
+    adding.adders.addAll({_id(1): _bea, _id(2): _bea});
+    await openShared(tester);
+    await leave(tester);
+    expect(
+      find.text(
+        '$gone Others will no longer see the 2 items you added, until the '
+        'album is shared with you again.',
+      ),
+      findsOneWidget,
+    );
   });
 }
