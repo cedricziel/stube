@@ -13,6 +13,10 @@ final class _Stube implements PhoneAlbumRemote {
   final _byKey = <String, String>{};
   var loseNextAnswer = false;
 
+  /// Run inside the next creation, as a press in the settings during a sync.
+  Future<void> Function()? whileCreating;
+  var adds = 0;
+
   @override
   Future<Set<String>> ownedTitles() async => {
     for (final album in albums.values) album.title,
@@ -30,6 +34,7 @@ final class _Stube implements PhoneAlbumRemote {
       loseNextAnswer = false;
       throw const SocketException('lost');
     }
+    await whileCreating?.call();
     return id;
   }
 
@@ -40,6 +45,7 @@ final class _Stube implements PhoneAlbumRemote {
 
   @override
   Future<Set<String>?> add(String albumId, List<String> assetIds) async {
+    adds++;
     final album = albums[albumId];
     if (album == null) return null;
     album.assets.addAll(assetIds);
@@ -70,6 +76,7 @@ void main() {
     record: record(),
     remote: stube,
     deviceName: 'Test phone',
+    wanted: () => record().enabled(selected: true),
   ).sync(albums, uploaded);
 
   test('setting_is_on_for_selected_and_off_for_all', () async {
@@ -81,6 +88,29 @@ void main() {
     await record().setEnabled(on: true);
     expect(await record().enabled(selected: false), isTrue);
   });
+
+  test(
+    'switched off during a sync it stays off and nothing more is sent',
+    () async {
+      stube.whileCreating = () => record().setEnabled(on: false);
+
+      await sync([
+        _camera({'l1'}),
+      ]);
+
+      expect(await record().enabled(selected: true), isFalse);
+      expect(stube.adds, 0);
+
+      // On again, it goes on with the album it made.
+      stube.whileCreating = null;
+      await record().setEnabled(on: true);
+      await sync([
+        _camera({'l1'}),
+      ]);
+      expect(stube.created, ['Camera']);
+      expect(stube.albums['album-1']!.assets, {'a1'});
+    },
+  );
 
   test('album_is_created_once_and_only_added_to', () async {
     await sync([

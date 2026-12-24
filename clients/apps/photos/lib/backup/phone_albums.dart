@@ -46,8 +46,9 @@ final class PhoneAlbumsUnreadable implements Exception {
 
 const _version = 1;
 
-/// What this phone has done with albums of one account, in a file beside the backup setup:
-/// the person's choice, which album it made for which phone album, and what it added.
+/// What this phone has done with albums of one account, in files beside the backup setup: which
+/// album it made for which phone album and what it added, and, apart from that so that a run
+/// never writes over it, the person's choice.
 final class PhoneAlbumRecord {
   /// The record in [file].
   const PhoneAlbumRecord(this.file);
@@ -57,29 +58,39 @@ final class PhoneAlbumRecord {
 
   /// Whether phone albums are to appear in Stube. Without a choice of the person, they do with
   /// [selected] albums and do not with all photos.
-  Future<bool> enabled({required bool selected}) async =>
-      (await _read()).enabled ?? selected;
-
-  /// Keeps the person's choice.
-  Future<void> setEnabled({required bool on}) async {
-    final state = await _read()
-      ..enabled = on;
-    await _write(state);
+  Future<bool> enabled({required bool selected}) async {
+    if (!_choice.existsSync()) return selected;
+    return switch (await _choice.readAsString()) {
+      'on' => true,
+      'off' => false,
+      _ => throw const PhoneAlbumsUnreadable(),
+    };
   }
 
-  Future<_State> _read() async {
-    if (!file.existsSync()) return _State(null, {});
+  /// Keeps the person's choice.
+  Future<void> setEnabled({required bool on}) =>
+      _replace(_choice, on ? 'on' : 'off');
+
+  File get _choice => File('${file.path}.choice');
+
+  static Future<void> _replace(File target, String contents) async {
+    final temporary = File('${target.path}.tmp');
+    await temporary.writeAsString(contents, flush: true);
+    await temporary.rename(target.path);
+  }
+
+  Future<Map<String, _Entry>> _read() async {
+    if (!file.existsSync()) return {};
     try {
       final json = jsonDecode(await file.readAsString());
       if (json case {
         'version': _version,
-        'enabled': final bool? enabled,
         'albums': final Map<String, Object?> albums,
       }) {
-        return _State(enabled, {
+        return {
           for (final MapEntry(:key, :value) in albums.entries)
             key: _Entry.parse(value),
-        });
+        };
       }
       throw const PhoneAlbumsUnreadable();
     } on FormatException {
@@ -87,28 +98,16 @@ final class PhoneAlbumRecord {
     }
   }
 
-  Future<void> _write(_State state) async {
-    final temporary = File('${file.path}.tmp');
-    await temporary.writeAsString(
-      jsonEncode({
-        'version': _version,
-        'enabled': state.enabled,
-        'albums': {
-          for (final MapEntry(:key, :value) in state.albums.entries)
-            key: value.toJson(),
-        },
-      }),
-      flush: true,
-    );
-    await temporary.rename(file.path);
-  }
-}
-
-final class _State {
-  _State(this.enabled, this.albums);
-
-  bool? enabled;
-  final Map<String, _Entry> albums;
+  Future<void> _write(Map<String, _Entry> albums) => _replace(
+    file,
+    jsonEncode({
+      'version': _version,
+      'albums': {
+        for (final MapEntry(:key, :value) in albums.entries)
+          key: value.toJson(),
+      },
+    }),
+  );
 }
 
 final class _Entry {
@@ -168,7 +167,11 @@ final class PhoneAlbumSync {
     required this.record,
     required this.remote,
     required this.deviceName,
+    required this.wanted,
   });
+
+  /// Whether phone albums are still to appear; asked before every request.
+  final Future<bool> Function() wanted;
 
   /// What was done before.
   final PhoneAlbumRecord record;
@@ -185,10 +188,10 @@ final class PhoneAlbumSync {
     List<PhoneAlbumContents> albums,
     Map<String, String> uploaded,
   ) async {
-    final state = await record._read();
+    final entries = await record._read();
     Set<String>? taken;
     for (final album in albums) {
-      var entry = state.albums[album.id];
+      var entry = entries[album.id];
       if (entry != null && entry.gone) continue;
       final due = [
         for (final id in album.assetIds)
@@ -197,41 +200,45 @@ final class PhoneAlbumSync {
       ];
       for (var at = 0; at < due.length; at += _batch) {
         final part = due.sublist(at, min(at + _batch, due.length));
+        if (!await wanted()) return;
         final found = await remote.lookup([
           for (final id in part) uploaded[id]!,
         ]);
         final assets = {for (final id in part) id: ?found[uploaded[id]]};
         if (assets.isEmpty) continue;
         if (entry == null) {
+          if (!await wanted()) return;
           taken ??= await remote.ownedTitles();
           final name = album.name.isEmpty ? 'Other' : album.name;
           entry = _Entry(
             key: _newKey(),
             title: taken.contains(name) ? '$name ($deviceName)' : name,
           );
-          state.albums[album.id] = entry;
+          entries[album.id] = entry;
           // Kept before the request: if its answer is lost, the same key finds the album.
-          await record._write(state);
+          await record._write(entries);
         }
         if (entry.albumId == null) {
+          if (!await wanted()) return;
           entry.albumId = await remote.create(entry.title, key: entry.key);
           taken?.add(entry.title);
-          await record._write(state);
+          await record._write(entries);
         }
+        if (!await wanted()) return;
         final inAlbum = await remote.add(
           entry.albumId!,
           assets.values.toSet().toList(),
         );
         if (inAlbum == null) {
           entry.gone = true;
-          await record._write(state);
+          await record._write(entries);
           break;
         }
         entry.added.addAll([
           for (final MapEntry(:key, :value) in assets.entries)
             if (inAlbum.contains(value)) key,
         ]);
-        await record._write(state);
+        await record._write(entries);
       }
     }
   }
