@@ -74,32 +74,7 @@ impl StagedWriter {
         Ok(Self::new(path, file))
     }
 
-    /// Module puts have no upload row. Keep the returned descriptor alive through
-    /// publication, even after the writer has finished and closed its copy.
-    pub(crate) async fn create_for_put(path: PathBuf) -> Result<(Self, std::fs::File), StageError> {
-        use std::os::unix::fs::MetadataExt as _;
-
-        tokio::task::spawn_blocking(move || {
-            if let Some(dir) = path.parent() {
-                std::fs::create_dir_all(dir)?;
-            }
-            loop {
-                let file = std::fs::File::create_new(&path)?;
-                file.lock()?;
-                // With zero grace a sweep can win between creation and locking.
-                // Retry before polling the stream if it already unlinked the file.
-                if file.metadata()?.nlink() != 0 {
-                    let writer = Self::new(path, tokio::fs::File::from_std(file.try_clone()?));
-                    return Ok((writer, file));
-                }
-            }
-        })
-        .await
-        .map_err(|e| StageError::Disk(std::io::Error::other(e)))?
-        .map_err(StageError::Disk)
-    }
-
-    fn new(path: PathBuf, file: tokio::fs::File) -> Self {
+    pub(crate) fn new(path: PathBuf, file: tokio::fs::File) -> Self {
         Self {
             path,
             file,

@@ -5,8 +5,8 @@ use std::sync::Arc;
 use stube_sdk::authz::Authz;
 use stube_sdk::scope::{Actor, HouseholdTx, TxScope};
 use stube_sdk::{
-    BlobError, BlobHash, BlobMeta, BlobRead, Blobs, BoxFuture, ByteRange, ByteStream, GlobalId,
-    Grant, Principal, PutReceipt,
+    AccountId, BlobError, BlobHash, BlobMeta, BlobRead, Blobs, BoxFuture, ByteRange, ByteStream,
+    GlobalId, Grant, HouseholdId, Principal, PutReceipt,
 };
 use uuid::Uuid;
 
@@ -85,15 +85,12 @@ impl ModuleBlobs {
             _ => None,
         };
         let settings = self.store.settings();
-        let path = staging_path(
-            self.store.backend().staging_dir(),
-            household,
-            Uuid::now_v7(),
-        );
-        let (writer, _lease) = StagedWriter::create_for_put(path.clone())
-            .await
-            .map_err(stage)?;
-        let mut reservation = Reservation::new(self.store.clone(), household, account, path);
+        let store = self.store.clone();
+        let (writer, _lease, mut reservation) =
+            tokio::task::spawn_blocking(move || begin_put(store, household, account))
+                .await
+                .map_err(|e| BlobError::Backend(e.to_string()))?
+                .map_err(|e| stage(StageError::Disk(e)))?;
         let staged = stage_writer(writer, body, settings.max_size, expect, &mut reservation).await;
         let meta = match staged {
             Ok(staged) => reservation.commit(&staged, media_type).await?,
@@ -104,6 +101,32 @@ impl ModuleBlobs {
         };
         let receipt = PutReceipt::mint(meta.hash, household, self.module);
         Ok((meta, receipt))
+    }
+}
+
+/// Module puts have no upload row. Keep the locked descriptor alive through
+/// publication, even after the writer has finished and closed its copy.
+fn begin_put(
+    store: BlobStore,
+    household: HouseholdId,
+    account: Option<AccountId>,
+) -> std::io::Result<(StagedWriter, std::fs::File, Reservation)> {
+    use std::os::unix::fs::MetadataExt as _;
+
+    let dir = store.backend().staging_dir();
+    std::fs::create_dir_all(dir.join(household.uuid().to_string()))?;
+    loop {
+        let path = staging_path(dir, household, Uuid::now_v7());
+        let file = std::fs::File::create_new(&path)?;
+        // Arm cleanup here so cancellation during creation also removes the file.
+        let reservation = Reservation::new(store.clone(), household, account, path.clone());
+        file.lock()?;
+        // A zero-grace sweep can win between creation and locking. Start with a
+        // fresh name before polling the stream if the file was already unlinked.
+        if file.metadata()?.nlink() != 0 {
+            let writer = StagedWriter::new(path, tokio::fs::File::from_std(file.try_clone()?));
+            return Ok((writer, file, reservation));
+        }
     }
 }
 
