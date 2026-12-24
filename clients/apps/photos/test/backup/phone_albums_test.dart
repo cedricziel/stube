@@ -19,6 +19,7 @@ final class _Stube implements PhoneAlbumRemote {
   /// Run inside the next creation, as a press in the settings during a sync.
   Future<void> Function()? whileCreating;
   var adds = 0;
+  final keys = <String>[];
 
   @override
   Future<Set<String>> ownedTitles() async => {
@@ -27,6 +28,7 @@ final class _Stube implements PhoneAlbumRemote {
 
   @override
   Future<String> create(String title, {required String key}) async {
+    keys.add(key);
     if (failNextCreation) {
       failNextCreation = false;
       throw const SocketException('unreachable');
@@ -156,6 +158,20 @@ void main() {
     expect(stube.albums['album-1']!.assets, {'a1'});
   });
 
+  test('a record still waiting for its album goes on with its key', () async {
+    File('${dir.path}/phone-albums.json').writeAsStringSync(
+      '{"version":1,"albums":{"p-camera":{"key":"kept-key","title":"Camera",'
+      '"album":null,"gone":false,"added":[],"assets":[]}}}',
+    );
+
+    await sync([
+      _camera({'l1'}),
+    ]);
+
+    expect(stube.keys, ['kept-key']);
+    expect(stube.albums['album-1']!.assets, {'a1'});
+  });
+
   test('taken_name_gets_the_device_in_brackets', () async {
     stube.albums['theirs'] = (title: 'Camera', assets: <String>{});
 
@@ -194,6 +210,17 @@ void main() {
     await sync([holiday('p2', 'l2'), holiday('p1', 'l1')]);
 
     expect(stube.created, ['Holiday (2)', 'Holiday']);
+  });
+
+  test('a name too long for Stube is cut, the device kept', () async {
+    final long = 'x' * 300;
+    stube.albums['theirs'] = (title: 'x' * 200, assets: <String>{});
+
+    await sync([
+      _camera({'l1'}, name: long),
+    ]);
+
+    expect(stube.created.single, '${'x' * 187} (Test phone)');
   });
 
   test('a copy of a removed photo does not bring it back', () async {

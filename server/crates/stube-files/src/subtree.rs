@@ -126,6 +126,8 @@ pub async fn step(
     .await
     .map_err(|error| Problem::internal(&error))?;
     let versions: HashMap<Uuid, i64> = bumped.into_iter().collect();
+    // Every node below a folder is in the folder's space.
+    let account = events::home_account(&mut tx, rows[0].space).await?;
     for row in &rows {
         let version = versions.get(&row.id).copied().unwrap_or(row.version);
         if row.kind == Kind::Folder {
@@ -133,7 +135,8 @@ pub async fn step(
             continue;
         }
         let live = folder_live && !row.trashed;
-        let data = row.data(root, &folder_path, live, version);
+        let mut data = row.data(root, &folder_path, live, version);
+        data.account = account;
         let verb = if live { Verb::Restored } else { Verb::Trashed };
         events::publish(
             ctx,
@@ -214,6 +217,7 @@ impl SubtreeRow {
             kind: Kind::File,
             root,
             space: self.space,
+            account: None,
             parent: self.parent,
             name: self.name.clone(),
             path,

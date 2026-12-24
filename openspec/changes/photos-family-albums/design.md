@@ -81,7 +81,7 @@ Today, leaving deletes nothing and purges every tuple that names the account, so
 
 ## Schema, events and portability
 
-- `m_photos`: a forward-only migration adds what decision 2 needs: who a left-behind album belonged to, and the account of a file's home. `album_grants` mirrors the grants, which are authorization tuples. Rollback: the column is ignored by the previous version.
+- `m_photos`: forward-only migrations add what decision 2 needs: who a left-behind album belonged to, and the account of a file's home. The account is recorded once per home space (`home_spaces`), not on each asset: assets already record their space, so no existing row is rewritten. A replay of the Files snapshot fills it for files already there; until then a file's home is unknown, and leaving keeps nothing it cannot place. `album_grants` mirrors the grants, which are authorization tuples. Rollback: the column is ignored by the previous version.
 - Files events gain the account a home space belongs to (additive).
 - Events consumed: `dev.stube.core.share.created|updated|deleted`, `dev.stube.core.membership.updated|removed`, `dev.stube.files.file.*`.
 - Portability: unchanged. Sharing writes no file.
