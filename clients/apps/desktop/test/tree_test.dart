@@ -134,4 +134,11 @@ void main() {
     expect(downloads, 0);
     expect(File('${pair.local.path}/Plans/Trip.txt').existsSync(), isFalse);
   });
+
+  test('unsupported_unicode_stops_before_transfer', () async {
+    name = '\u0378.txt';
+    pair.includeTree();
+    await expectLater(pair.check(), throwsStateError);
+    expect(downloads, 0);
+  });
 }

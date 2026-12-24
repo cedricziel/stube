@@ -136,7 +136,16 @@ final _free = _glib
     .lookupFunction<Void Function(Pointer<Utf8>), void Function(Pointer<Utf8>)>(
       'g_free',
     );
+final _defined = _glib
+    .lookupFunction<Int32 Function(Uint32), int Function(int)>(
+      'g_unichar_isdefined',
+    );
 String _unicode(String name, {bool fold = false}) => using((arena) {
+  if (name.runes.any((rune) => _defined(rune) == 0)) {
+    throw StateError(
+      'Name uses characters unsupported by this Linux Unicode version. Review names before syncing.',
+    );
+  }
   final nfc = _normalize(name.toNativeUtf8(allocator: arena), -1, 1);
   arena.onReleaseAll(() => _free(nfc));
   if (!fold) return nfc.toDartString();
