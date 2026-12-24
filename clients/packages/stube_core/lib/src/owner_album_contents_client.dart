@@ -341,7 +341,8 @@ class OwnerAlbumContentsClient {
   /// Reads the name, description, photo order and revision together before the owner edits an album.
   Future<({String title, String description, String sort, int revision})>
   albumDetails(String albumId) async {
-    final album = await ownedAlbum(albumId);
+    final album = await this.album(albumId);
+    if (album.role != 'owner') throw StateError('Expected an owned album');
     return (
       title: album.title,
       description: album.description,
@@ -350,15 +351,15 @@ class OwnerAlbumContentsClient {
     );
   }
 
-  /// Reads one album the account owns.
-  Future<PhotosAlbum> ownedAlbum(String albumId) async {
+  /// Reads one album the account owns or that is shared with it.
+  Future<PhotosAlbum> album(String albumId) async {
     final id = _localId(albumId, 'album');
     await _prepareRequest();
     final api = PhotosApi(_client(transport: _guardedTransport(isCurrent)));
     final album = await api.getAlbum(id: id);
     _checkCurrent();
-    if (album.id != 'stube:photos:album:$id' || album.role != 'owner') {
-      throw StateError('Expected the requested owned album');
+    if (album.id != 'stube:photos:album:$id') {
+      throw StateError('Expected the requested album');
     }
     return album;
   }

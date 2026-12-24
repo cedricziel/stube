@@ -26,12 +26,15 @@ final _screens = {
   'album-contents',
   'album-still-preview',
   'albums-empty',
+  'shared-albums',
+  'shared-album',
   for (final capture in LibraryCapture.values) capture.screen,
   for (final capture in SearchCapture.all) capture.screen,
 };
 const _forcePreviewUnavailable = bool.fromEnvironment(
   'PHOTOS_PREVIEW_EXPORT_FAIL',
 );
+const _dark = bool.fromEnvironment('PHOTOS_SCREEN_DARK');
 const _size = Size(393, 852);
 const _pixelRatio = 3.0;
 const _fontFamily = 'Atkinson Hyperlegible Next';
@@ -114,6 +117,26 @@ void main() {
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
 
     final client = MockClient((request) async {
+      if (request.url.path == '/api/v1/household/members') {
+        return _json([
+          {'id': _sam, 'display_name': 'Sam', 'role': 'member'},
+        ]);
+      }
+      if (request.url.queryParameters['filter'] == 'shared') {
+        return _json([
+          for (final (id, title) in const [
+            ('33333333-3333-7333-8333-333333333333', 'Summer by the lake'),
+            ('44444444-4444-7444-8444-444444444444', 'Birthday'),
+          ])
+            {
+              ..._album(id, title),
+              'description': '',
+              'role': 'viewer',
+              'shared': true,
+              'owner': _sam,
+            },
+        ]);
+      }
       if (request.url.path == '/api/photos/v1/albums') {
         return _json(
           screen == 'albums-empty'
@@ -152,7 +175,8 @@ void main() {
     } else if (screen == 'albums' ||
         screen == 'album-contents' ||
         screen == 'album-still-preview' ||
-        screen == 'albums-empty') {
+        screen == 'albums-empty' ||
+        screen.startsWith('shared-album')) {
       activeSession = await _session(tester, locks);
     }
 
@@ -178,7 +202,7 @@ void main() {
               )
             : MaterialApp(
                 debugShowCheckedModeBanner: false,
-                theme: StubeTheme.light(),
+                theme: _dark ? StubeTheme.dark() : StubeTheme.light(),
                 home: SignedInScreen(
                   session: activeSession,
                   httpClient: client,
@@ -234,6 +258,22 @@ void main() {
           expect(find.text('Signed in as Alex'), findsOneWidget);
           expect(find.text('Family'), findsOneWidget);
           expect(find.text('Garden'), findsOneWidget);
+        }
+        break;
+      case 'shared-albums':
+      case 'shared-album':
+        await tester.tap(find.text('Load albums'));
+        await settle(tester);
+        await tester.tap(find.text('Shared with me'));
+        await settle(tester);
+        expect(find.text('Shared by Sam · 3 photos'), findsNWidgets(2));
+        if (screen == 'shared-album') {
+          await tester.tap(find.text('Summer by the lake'));
+          await settle(
+            tester,
+            done: () => find.byType(RawImage).evaluate().length >= 3,
+          );
+          expect(find.text('Shared by Sam'), findsOneWidget);
         }
         break;
       case 'album-contents':
@@ -398,6 +438,8 @@ Future<AccountSession> _session(WidgetTester tester, Directory locks) async {
     tokens: tokens,
   );
 }
+
+const _sam = 'stube:core:account:00000000-0000-7000-8000-00000000005a';
 
 Map<String, Object?> _album(String id, String title) => {
   'count': 3,
