@@ -21,6 +21,8 @@ export interface TimelineAsset {
   readonly archived?: boolean;
   readonly thumbhash: string | null;
   readonly thumb_v: string;
+  /** In an album's list, the account that added it; absent from a server that does not say. */
+  readonly added_by?: string | null;
 }
 
 export interface TimelineResponse<T> {
