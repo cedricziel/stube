@@ -4151,6 +4151,7 @@
     },
     "/api/files/v1/files": {
       "post": {
+        "description": "Set private_home_only to true to require a fresh file under the caller’s private Home with on_conflict fail.",
         "operationId": "createFile",
         "parameters": [
           {
@@ -4379,6 +4380,7 @@
     },
     "/api/files/v1/folders": {
       "post": {
+        "description": "Set private_home_only to true to require a fresh folder under the caller’s private Home. Incompatible with ensure.",
         "operationId": "createFolder",
         "parameters": [
           {
@@ -5089,6 +5091,7 @@
         ]
       },
       "get": {
+        "description": "With private_home_only=true, require the caller’s private Home and confirm support for guarded creation with Stube-Private-Home: true.",
         "operationId": "statNode",
         "responses": {
           "401": {
