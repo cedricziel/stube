@@ -33,6 +33,7 @@
 	<array>
 		<string>dev.stube.photos.refresh</string>
 		<string>dev.stube.photos.backup</string>
+		<string>dev.stube.photos.continued.*</string>
 	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>

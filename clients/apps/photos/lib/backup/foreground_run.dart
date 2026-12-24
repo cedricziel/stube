@@ -189,6 +189,7 @@ final class ForegroundRun {
     required this.lockFile,
     required this.freeBytes,
     this.stagedAhead = 4,
+    this.progressStep = 512 * 1024,
     this.maxWaits = 3,
     this.maxInRunWait = const Duration(minutes: 2),
     this.maxServerWait = const Duration(minutes: 10),
@@ -268,6 +269,10 @@ final class ForegroundRun {
 
   /// How many staged items may wait for the uploader.
   final int stagedAhead;
+
+  /// How many more bytes of the items under way the server must confirm before the observer is
+  /// told again; a report at every chunk would be a flood.
+  final int progressStep;
 
   /// How many times one item may fail to go and be tried again in one run. Waits the server
   /// asks for (`Retry-After`) do not count: [maxServerWait] bounds those.
@@ -492,6 +497,11 @@ final class _Session {
   var _failed = 0;
   var _already = 0;
   var _bytes = 0;
+
+  // Bytes the server confirmed of each item under way, and what the last report said of them: a
+  // report is made when they moved by a step, not at every chunk.
+  final _underWay = <AssetKey, int>{};
+  var _underWayReported = 0;
 
   bool get _halted => _halt.isCompleted;
 
@@ -1312,6 +1322,18 @@ final class _Session {
     }
   }
 
+  // The server confirmed [bytes] of [item]. The item may be over already (a late report of a
+  // cancelled request), and then nothing is kept.
+  void _movedOn(_Item item, int bytes) {
+    final known = _underWay.containsKey(item.key);
+    if (_observer == null || _halted || !known) return;
+    _underWay[item.key] = bytes;
+    if ((_underWayTotal - _underWayReported).abs() >= run.progressStep) _emit();
+  }
+
+  int get _underWayTotal =>
+      _underWay.values.fold(0, (sum, bytes) => sum + bytes);
+
   void _setParked(_Item item) {
     if (_observer != null) _parked[item.key] = item;
   }
@@ -1342,6 +1364,7 @@ final class _Session {
       alreadyBackedUp: _discovered ? _already : null,
       holding: last ? null : _holding,
       bytesDone: _bytes,
+      bytesActive: last ? 0 : _underWayTotal,
       bytesTotal: _discovered && _plannedUnknownSizes == 0
           ? _plannedBytes
           : null,
@@ -1349,6 +1372,7 @@ final class _Session {
     );
     if (progress == _last) return;
     _last = progress;
+    _underWayReported = progress.bytesActive;
     if (last) _observer = null;
     try {
       final Object? result = Function.apply(observer, [progress]);
@@ -1364,8 +1388,10 @@ final class _Session {
     _queue.remove(item);
     _unpark(item);
     late final Future<void> turn;
+    _underWay[item.key] = 0;
     turn = _upload(item).whenComplete(() {
       _active.remove(turn);
+      _underWay.remove(item.key);
       _emit();
       _wake.wake();
     });
@@ -1386,6 +1412,7 @@ final class _Session {
         cancel: _halt.future,
         ifGeneration: item.row.generation,
         presence: given,
+        onProgress: (bytes) => _movedOn(item, bytes),
       );
       switch (outcome) {
         case ItemBackedUp():
