@@ -234,9 +234,7 @@ pub fn failure(problem: &Problem) -> CallToolResult {
 /// Whether the client can act on a problem, so the call ends as a tool error that carries
 /// it (design D7). `not-ready` is a server status, but it says to try again.
 pub(crate) fn is_tool_problem(problem: &Problem) -> bool {
-    !problem.status().is_server_error()
-        || problem.type_uri() == CoreProblem::NotReady.type_uri()
-        || problem.type_uri() == CoreProblem::InsufficientStorage.type_uri()
+    !problem.status().is_server_error() || problem.type_uri() == CoreProblem::NotReady.type_uri()
 }
 
 /// The JSON-RPC error a pipeline failure becomes, if it is the server's and not the

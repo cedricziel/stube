@@ -491,8 +491,8 @@ pub enum ToolReplay {
     Stored(serde_json::Value),
 }
 
-impl std::fmt::Debug for ToolReplay {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for ToolReplay {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ToolReplay").finish_non_exhaustive()
     }
 }
@@ -504,11 +504,11 @@ impl ToolReplay {
     /// Roll back on a lost ticket, invalid state or storage failure.
     pub async fn complete(
         &self,
-        tx: &mut crate::HouseholdTx,
+        tx: &mut HouseholdTx,
         value: &serde_json::Value,
-    ) -> Result<(), crate::Problem> {
+    ) -> Result<(), Problem> {
         let Self::Execute(completion) = self else {
-            return Err(crate::Problem::core(crate::CoreProblem::Internal));
+            return Err(Problem::core(crate::CoreProblem::Internal));
         };
         completion
             .complete(
@@ -517,7 +517,7 @@ impl ToolReplay {
                     status: 200,
                     headers: vec![],
                     body: serde_json::to_vec(value)
-                        .map_err(|e| crate::Problem::internal(&e))?
+                        .map_err(|e| Problem::internal(&e))?
                         .into(),
                 },
             )

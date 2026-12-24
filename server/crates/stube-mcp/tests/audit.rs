@@ -95,6 +95,11 @@ impl Dispatch for Answer {
                 .execute(tx.conn())
                 .await
                 .unwrap();
+                if let Some(replay) = ctx.replay() {
+                    replay.complete(&mut tx, &self.reply.clone()?).await?;
+                    tx.rollback().await?;
+                    return Err(Problem::core(CoreProblem::Conflict));
+                }
                 tx.rollback().await?;
             }
             let value = self.reply.clone()?;
@@ -521,41 +526,51 @@ async fn keyed_tool_replays_once() {
 
 #[tokio::test]
 async fn non_replayable_refusal_releases_the_key() {
-    let harness = Harness::new(
-        Err(Problem::core(CoreProblem::Conflict).not_replayable()),
-        false,
-    )
-    .await;
-    let principal = Principal::mint(
-        PrincipalKind::Agent,
-        Jti::new("t"),
-        Scopes::from_iter(["demo:write"]),
-    )
-    .with_household_id(harness.household)
-    .with_account_id(harness.account)
-    .with_client_id(ClientId::new("agent"));
-    for _ in 0..2 {
-        let reply = harness
-            .tool_as(
-                "demo_create",
-                r#"{"name":"Box"}"#,
-                principal.clone(),
-                Some("same"),
-            )
-            .await
-            .1;
-        assert_eq!(
-            reply["result"]["_meta"]["dev.stube/problem"]["status"], 409,
-            "{reply}"
+    for harness in [
+        Harness::new(
+            Err(Problem::core(CoreProblem::Conflict).not_replayable()),
+            false,
+        )
+        .await,
+        Harness::new(Ok(json!({"id":"rolled back"})), true).await,
+    ] {
+        let principal = Principal::mint(
+            PrincipalKind::Agent,
+            Jti::new("t"),
+            Scopes::from_iter(["demo:write"]),
+        )
+        .with_household_id(harness.household)
+        .with_account_id(harness.account)
+        .with_client_id(ClientId::new("agent"));
+        for _ in 0..2 {
+            let reply = harness
+                .tool_as(
+                    "demo_create",
+                    r#"{"name":"Box"}"#,
+                    principal.clone(),
+                    Some("same"),
+                )
+                .await
+                .1;
+            assert_eq!(
+                reply["result"]["_meta"]["dev.stube/problem"]["status"], 409,
+                "{reply}"
+            );
+        }
+        assert_eq!(harness.dispatched.load(Ordering::SeqCst), 2);
+        assert!(
+            harness
+                .rows("SELECT sealed FROM core.idempotency_keys")
+                .await
+                .is_empty()
+        );
+        assert!(
+            harness
+                .rows("SELECT nonce FROM core.mcp_confirmations")
+                .await
+                .is_empty()
         );
     }
-    assert_eq!(harness.dispatched.load(Ordering::SeqCst), 2);
-    assert!(
-        harness
-            .rows("SELECT sealed FROM core.idempotency_keys")
-            .await
-            .is_empty()
-    );
 }
 
 #[tokio::test]

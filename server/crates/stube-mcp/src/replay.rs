@@ -31,21 +31,9 @@ impl Call<'_> {
             .catalog
             .resolve(self.name, self.view)
             .and_then(crate::catalog::Entry::tool);
-        let Some(tool) = tool.filter(|t| !t.annotations.read_only) else {
+        let Some(tool) = tool.filter(|t| t.transactional_replay && !t.annotations.read_only) else {
             return settle(self.pipeline.call(self.name, self.view, self.ctx, args)).await;
         };
-        if !tool.transactional_replay {
-            if self.request.meta.get("dev.stube/idempotencyKey").is_some()
-                || args.get("idempotency_key").is_some()
-            {
-                return failure(Problem::validation([FieldError::new(
-                    "/idempotency_key",
-                    "this tool does not support replay",
-                )]))
-                .await;
-            }
-            return settle(self.pipeline.call(self.name, self.view, self.ctx, args)).await;
-        }
         let argument = args
             .as_object_mut()
             .and_then(|obj| obj.remove("idempotency_key"));
@@ -101,11 +89,12 @@ impl Call<'_> {
             _ => return internal().await,
         });
         let answer = settle(self.pipeline.call(self.name, self.view, &ctx, args)).await;
+        let success = answer.0.as_ref().is_ok_and(|r| r.is_error != Some(true));
         if let Some(ToolReplay::Execute(completion)) = ctx.replay()
-            && !completion.is_completed()
+            && (!success || !completion.is_completed())
         {
             completion.abandon().await;
-            if answer.0.as_ref().is_ok_and(|r| r.is_error != Some(true)) {
+            if success {
                 return internal().await;
             }
         }
