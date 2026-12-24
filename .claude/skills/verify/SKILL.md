@@ -243,6 +243,11 @@ grep -qi '^content-type: application/problem+json' "$work/h"
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' \
   "http://127.0.0.1:$port/api/v1/search/reindex/0190aa00-0000-7000-8000-000000000001" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"
+# Changing a share by its id needs a signed-in person, whatever version is named.
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X PATCH \
+  -H 'content-type: application/json' -H 'If-Match: "verify"' -d '{"role":"viewer"}' \
+  "http://127.0.0.1:$port/api/v1/shares/stube:core:share:0190aa00-0000-7000-8000-000000000001" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
 # The blob read route answers only a signed-in caller, whether the blob exists or not.
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/blobs/$(printf 'ab%.0s' $(seq 32))?via=stube:files:file:0190aa00-0000-7000-8000-000000000001" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"

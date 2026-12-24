@@ -1,0 +1,444 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:stube_core/stube_core.dart';
+import 'package:stube_photos/stube_photos.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+import 'support/album_session.dart';
+import 'support/app_fixture.dart';
+
+const _album = 'stube:photos:album:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
+const _alex = 'stube:core:account:00000000-0000-7000-8000-00000000000a';
+const _bea = 'stube:core:account:00000000-0000-7000-8000-00000000000b';
+const _household = 'stube:core:household:00000000-0000-7000-8000-0000000000ff';
+const _everyone = 'Everyone in the household';
+
+/// A server whose album read names an audience, unless [offersAdding] is false.
+class _Roles implements AlbumSharing {
+  final list = <AlbumShare>[];
+  Object? failure;
+  Completer<void>? hold;
+  final sent = <String>[];
+  bool offersAdding = true;
+
+  @override
+  Future<SharedAlbumFacts> album(String album) async =>
+      (notShown: null, offersAdding: offersAdding);
+
+  @override
+  Future<List<AlbumShare>> shares(String album) async => [...list];
+
+  @override
+  Future<void> share(
+    String album, {
+    required String subject,
+    required AlbumRole role,
+  }) async {
+    sent.add('share $subject ${role.api}');
+    list.add((id: 'share-${list.length}', subject: subject, role: role));
+  }
+
+  @override
+  Future<bool> setRole(String album, AlbumShare share, AlbumRole role) async {
+    sent.add('role ${share.id} ${role.api}');
+    await hold?.future;
+    if (failure case final error?) throw error;
+    final at = list.indexWhere((other) => other.id == share.id);
+    if (at < 0) return false;
+    list[at] = (id: share.id, subject: share.subject, role: role);
+    return true;
+  }
+
+  @override
+  Future<void> end(String id) async => list.removeWhere((s) => s.id == id);
+}
+
+http.Response _json(Object body) => http.Response(
+  jsonEncode(body),
+  200,
+  headers: {'content-type': 'application/json'},
+);
+
+/// The members and the album; [shares] answers the share list of the real client.
+http.Client _server({
+  List<Map<String, Object?>> shares = const [],
+  String beaRole = 'member',
+}) => MockClient((request) async {
+  final path = request.url.path;
+  if (request.method == 'DELETE') return http.Response('', 204);
+  if (path == '/api/v1/shares') {
+    return _json({'items': shares, 'next_cursor': null});
+  }
+  if (path == '/api/v1/household/members') {
+    return _json({
+      'items': [
+        for (final (id, name, role) in [
+          (_alex, 'Alex', 'owner'),
+          (_bea, 'Bea', beaRole),
+        ])
+          {
+            'id': id,
+            'username': name.toLowerCase(),
+            'display_name': name,
+            'email': null,
+            'role': role,
+          },
+      ],
+      'next_cursor': null,
+    });
+  }
+  return _json({
+    'description': '',
+    'id': _album,
+    'owner': _alex,
+    'role': 'owner',
+    'title': 'Hillside',
+    'revision': 1,
+    'sort': 'taken_desc',
+    'created_at': '2026-01-01T00:00:00Z',
+    'updated_at': '2026-01-01T00:00:00Z',
+  });
+});
+
+void main() {
+  late Directory locks;
+  late _Roles roles;
+
+  setUp(() async {
+    locks = await Directory.systemTemp.createTemp('album-share-view');
+    roles = _Roles();
+  });
+
+  tearDown(() => locks.delete(recursive: true));
+
+  Future<void> open(
+    WidgetTester tester, {
+    AlbumSharing? sharing,
+    http.Client? client,
+  }) async {
+    final session = await albumSession(
+      tester,
+      accountId: _alex,
+      locks: locks,
+      household: _household,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: Scaffold(
+          body: AlbumShareView(
+            album: PhotosAlbumSummary.fromJson(const {
+              'count': 3,
+              'description': '',
+              'id': _album,
+              'owner': _alex,
+              'role': 'owner',
+              'shared': true,
+              'title': 'Hillside',
+              'updated_at': '2026-01-01T00:00:00Z',
+            }),
+            session: session,
+            httpClient: client ?? _server(),
+            isSessionActive: (_) => true,
+            onAuthenticationFailure: (_) async {},
+            onRetryAfter: (_) {},
+            onChanged: () {},
+            onBack: () {},
+            fillsPage: true,
+            sharing: sharing,
+          ),
+        ),
+      ),
+    );
+    await settle(tester);
+  }
+
+  Future<void> tap(WidgetTester tester, Finder target) async {
+    await tester.ensureVisible(target);
+    await tester.pumpAndSettle();
+    await tester.tap(target);
+    await tester.pump();
+    await settle(tester);
+  }
+
+  Finder role(String name, AlbumRole current) =>
+      find.bySemanticsLabel('Access for $name: ${current.label}');
+
+  Future<void> choose(
+    WidgetTester tester,
+    String name,
+    AlbumRole from,
+    AlbumRole to,
+  ) async {
+    await tap(tester, role(name, from));
+    await tap(tester, find.widgetWithText(ListTile, to.label).last);
+  }
+
+  testWidgets('changes_who_may_add', (tester) async {
+    await open(tester, sharing: roles);
+    expect(role('Bea', AlbumRole.view), findsOneWidget);
+    expect(role(_everyone, AlbumRole.view), findsOneWidget);
+    await choose(tester, 'Bea', AlbumRole.view, AlbumRole.add);
+    expect(roles.sent, isEmpty);
+    await tap(tester, find.bySemanticsLabel('Share: Bea'));
+    expect(roles.sent, ['share $_bea contributor']);
+    expect(role('Bea', AlbumRole.add), findsOneWidget);
+
+    await choose(tester, 'Bea', AlbumRole.add, AlbumRole.view);
+    expect(roles.sent.last, 'role share-0 viewer');
+    expect(role('Bea', AlbumRole.view), findsOneWidget);
+    expect(find.text('Bea is set to “Can view”.'), findsOneWidget);
+
+    roles.hold = Completer<void>();
+    await choose(tester, 'Bea', AlbumRole.view, AlbumRole.add);
+    expect(find.text('Changing access for Bea'), findsOneWidget);
+    expect(role('Bea', AlbumRole.view), findsOneWidget);
+    expect(
+      tester
+          .widget<TextButton>(find.widgetWithText(TextButton, 'Remove'))
+          .onPressed,
+      isNull,
+    );
+    roles.failure = const SocketException('offline');
+    roles.hold!.complete();
+    await settle(tester);
+    expect(
+      find.text('The access for Bea could not be changed. Try again.'),
+      findsOneWidget,
+    );
+    expect(find.text('Changing access for Bea'), findsNothing);
+    expect(role('Bea', AlbumRole.view), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.textContaining('could not be changed')).dy,
+      greaterThan(tester.getTopLeft(find.text('Who can see it')).dy),
+    );
+
+    final before = roles.sent.length;
+    await choose(tester, 'Bea', AlbumRole.view, AlbumRole.view);
+    expect(roles.sent, hasLength(before));
+  });
+
+  testWidgets('says_when_the_household_gives_more', (tester) async {
+    const note = 'Can view and add through “Everyone in the household”';
+    roles.list.addAll([
+      (id: 'h', subject: _household, role: AlbumRole.add),
+      (id: 'b', subject: _bea, role: AlbumRole.view),
+    ]);
+    await open(tester, sharing: roles);
+    // In Bea's row: below her name, above the next one.
+    final top = tester.getTopLeft(find.text(note)).dy;
+    expect(top, greaterThan(tester.getTopLeft(find.text('Bea')).dy));
+    expect(top, lessThan(tester.getTopLeft(find.text(_everyone)).dy));
+    expect(
+      tester.getTopLeft(find.text('Bea')).dy,
+      lessThan(tester.getTopLeft(find.text(_everyone)).dy),
+    );
+    expect(find.text('Share with'), findsNothing);
+
+    await choose(tester, _everyone, AlbumRole.add, AlbumRole.view);
+    expect(find.text(note), findsNothing);
+  });
+
+  for (final (beaRole, notice) in [
+    ('member', 'Bea can still see this album through “$_everyone”.'),
+    ('guest', 'The album is no longer shared with Bea.'),
+  ]) {
+    testWidgets('removing_a_share_of_a_${beaRole}_says_what_is_left', (
+      tester,
+    ) async {
+      roles
+        ..offersAdding = false
+        ..list.addAll([
+          (id: 'h', subject: _household, role: AlbumRole.view),
+          (id: 'b', subject: _bea, role: AlbumRole.view),
+        ]);
+      await open(
+        tester,
+        sharing: roles,
+        client: _server(beaRole: beaRole),
+      );
+      await tap(tester, find.bySemanticsLabel('Remove: Bea'));
+      expect(find.text(notice), findsOneWidget);
+    });
+  }
+
+  for (final (covered, notice) in [
+    (false, 'The album is no longer shared with Bea.'),
+    (true, 'Bea can still see this album through “$_everyone”.'),
+  ]) {
+    testWidgets('a_role_change_for_an_ended_share_covered_$covered', (
+      tester,
+    ) async {
+      roles.list.addAll([
+        if (covered) (id: 'h', subject: _household, role: AlbumRole.view),
+        (id: 'b', subject: _bea, role: AlbumRole.view),
+      ]);
+      await open(tester, sharing: roles);
+      roles.list.removeWhere((share) => share.id == 'b');
+      await choose(tester, 'Bea', AlbumRole.view, AlbumRole.add);
+      expect(find.text(notice), findsOneWidget);
+      expect(find.textContaining('Try again'), findsNothing);
+      expect(find.bySemanticsLabel('Remove: Bea'), findsNothing);
+    });
+  }
+
+  testWidgets('a_person_can_add_while_everyone_only_views', (tester) async {
+    roles.list.add((id: 'h', subject: _household, role: AlbumRole.view));
+    await open(tester, sharing: roles);
+    await choose(tester, 'Bea', AlbumRole.view, AlbumRole.add);
+    await tap(tester, find.bySemanticsLabel('Share: Bea'));
+    expect(roles.sent, ['share $_bea contributor']);
+  });
+
+  testWidgets('no_audience_in_the_album_read_offers_no_roles', (tester) async {
+    roles
+      ..offersAdding = false
+      ..list.addAll([
+        (id: 'h', subject: _household, role: AlbumRole.add),
+        (id: 'b', subject: _bea, role: AlbumRole.view),
+      ]);
+    await open(tester, sharing: roles);
+    expect(find.textContaining('Can view'), findsNothing);
+    expect(find.textContaining('cannot add, change'), findsOneWidget);
+    expect(find.text('Share with'), findsNothing);
+  });
+
+  testWidgets('without_roles_the_screen_is_as_today', (tester) async {
+    Map<String, Object?> share(String id, String subject, String role) => {
+      'id': id,
+      'object': {
+        'id': _album,
+        'type': 'photos/album',
+        'title': 'Hillside',
+        'icon': 'album',
+        'updated_at': '2026-01-01T00:00:00Z',
+        'deep_link': '/photos/albums/x',
+      },
+      'subject': subject,
+      'role': role,
+      'created_at': '2026-01-01T00:00:00Z',
+    };
+    await open(
+      tester,
+      client: _server(
+        shares: [
+          share('b', _bea, 'contributor'),
+          share('h', _household, 'viewer'),
+        ],
+      ),
+    );
+    expect(find.textContaining('Can view'), findsNothing);
+    expect(find.textContaining('cannot add, change'), findsOneWidget);
+    expect(find.text('Share with'), findsNothing);
+    expect(find.bySemanticsLabel('Remove: Bea'), findsOneWidget);
+  });
+
+  testWidgets('roles_fit_a_small_phone_with_large_text', (tester) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    roles.list.addAll([
+      (id: 'h', subject: _household, role: AlbumRole.add),
+      (id: 'b', subject: _bea, role: AlbumRole.view),
+    ]);
+    await open(tester, sharing: roles);
+    for (final (name, current) in [
+      ('Bea', AlbumRole.view),
+      (_everyone, AlbumRole.add),
+    ]) {
+      final button = find.ancestor(
+        of: role(name, current),
+        matching: find.byType(OutlinedButton),
+      );
+      await tester.ensureVisible(button);
+      expect(tester.getSize(button).height, greaterThanOrEqualTo(48));
+    }
+    await tap(tester, role('Bea', AlbumRole.view));
+    expect(tester.takeException(), isNull);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('Access for Bea'), findsNothing);
+  });
+
+  testWidgets('a_role_change_keeps_expiry_and_audience_and_revives_nothing', (
+    tester,
+  ) async {
+    final session = await albumSession(
+      tester,
+      accountId: _alex,
+      locks: locks,
+      household: _household,
+    );
+    final posted = <Object?>[];
+    final live = <Map<String, Object?>>[
+      {
+        'id': 'h',
+        'object': {
+          'id': _album,
+          'type': 'photos/album',
+          'title': 'Hillside',
+          'icon': 'album',
+          'updated_at': '2026-01-01T00:00:00Z',
+          'deep_link': '/photos/albums/x',
+        },
+        'subject': _household,
+        'role': 'viewer',
+        'audience': 'everyone',
+        'expires_at': '2027-01-01T00:00:00Z',
+        'created_at': '2026-01-01T00:00:00Z',
+      },
+    ];
+    final httpClient = MockClient((request) async {
+      if (request.method == 'GET') {
+        return _json({'items': live, 'next_cursor': null});
+      }
+      posted.add(jsonDecode(request.body));
+      return http.Response('', 403);
+    });
+    final sharing = CoreAlbumSharing(
+      SharingClient.forSession(
+        session,
+        httpClient: httpClient,
+        isCurrent: () => true,
+        onAuthenticationFailure: (_) async {},
+      ),
+      OwnerAlbumContentsClient(
+        session: session,
+        httpClient: httpClient,
+        isCurrent: () => true,
+        onAuthenticationFailure: (_) async {},
+      ),
+    );
+    const share = (id: 'h', subject: _household, role: AlbumRole.view);
+
+    Future<Object?> change() => tester.runAsync<Object?>(() async {
+      try {
+        return await sharing.setRole(_album, share, AlbumRole.add);
+      } catch (error) {
+        return error;
+      }
+    });
+
+    expect(await change(), isNotNull);
+    expect(posted.single, {
+      'object': _album,
+      'subject': _household,
+      'role': 'contributor',
+      'audience': 'everyone',
+      'expires_at': '2027-01-01T00:00:00Z',
+    });
+
+    live.clear();
+    expect(await change(), isFalse);
+    expect(posted, hasLength(1));
+  });
+}

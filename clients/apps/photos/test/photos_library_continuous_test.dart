@@ -171,6 +171,75 @@ void main() {
     );
   });
 
+  testWidgets('selects_videos_too', (tester) async {
+    final rig = await open(tester, months: {'2026-07': 3});
+    rig.videos.add(rig._id('2026-07', 1));
+    rig.refreshRequest++;
+    await rig.pump();
+    await tester.tap(find.text('Select').first);
+    await rig.settle();
+    await tester.tap(find.byKey(rig.tile('2026-07', 0)));
+    await rig.settle();
+    expect(find.bySemanticsLabel(RegExp('^Select video, ')), findsOneWidget);
+    await tester.tap(find.byKey(rig.tile('2026-07', 1)));
+    await rig.settle();
+
+    expect(find.text('2 selected'), findsOneWidget);
+    await tester.tap(find.text('Add to album'));
+    await rig.settle();
+    final picker = tester.widget<OwnerAlbumsSection>(
+      find.byType(OwnerAlbumsSection),
+    );
+    expect(picker.addAssetIds, [rig._id('2026-07', 0), rig._id('2026-07', 1)]);
+    expect(picker.addsVideo, isTrue);
+  });
+
+  for (final from in ['selection', 'photo']) {
+    testWidgets('back_leaves_only_the_new_album_editor_from_a_$from', (
+      tester,
+    ) async {
+      final rig = await open(tester, months: {'2026-07': 3});
+      if (from == 'selection') {
+        await tester.tap(find.text('Select').first);
+        await rig.settle();
+        await tester.tap(find.byKey(rig.tile('2026-07', 0)));
+        await rig.settle();
+        await tester.tap(find.text('Add to album'));
+      } else {
+        await tester.tap(find.byKey(rig.tile('2026-07', 0)));
+        await rig.settle();
+        await tester.tap(find.byTooltip('Add to album'));
+      }
+      await rig.settle();
+      final picker = find.byType(OwnerAlbumsSection);
+      Future<void> back() async {
+        await tester.binding.handlePopRoute();
+        await rig.settle();
+      }
+
+      for (final leave in ['system', 'button']) {
+        await tester.tap(find.text('New album'));
+        await rig.settle();
+        await tester.enterText(find.byType(TextField).first, 'Hillside');
+        if (leave == 'system') {
+          await back();
+        } else {
+          await tester.tap(
+            from == 'selection'
+                ? find.widgetWithText(TextButton, 'Back').first
+                : find.byTooltip('Back').first,
+          );
+          await rig.settle();
+        }
+        expect(picker, findsOneWidget, reason: leave);
+        expect(find.text('No albums yet'), findsOneWidget, reason: leave);
+      }
+
+      await back();
+      expect(picker, findsNothing);
+    });
+  }
+
   testWidgets('selected_months_stay_loaded', (tester) async {
     final rig = await open(
       tester,
@@ -572,6 +641,9 @@ class _Rig {
   Map<String, int> months;
   final unreachable = <String>{};
 
+  /// The ids the server says are videos.
+  final videos = <String>{};
+
   /// The status a month, or the index under '', is refused with.
   final problems = <String, int>{};
 
@@ -641,6 +713,9 @@ class _Rig {
         ],
       });
     }
+    if (path.endsWith('/albums')) {
+      return _json({'items': <Object>[], 'next_cursor': null});
+    }
     final month = path.split('/').last;
     await monthHeld[month]?.future;
     if (problems[month] case final status?) return _problem(status);
@@ -656,7 +731,7 @@ class _Rig {
               'favourite': false,
               'has_motion': false,
               'id': _id(month, i),
-              'kind': 'photo',
+              'kind': videos.contains(_id(month, i)) ? 'video' : 'photo',
               'taken_local': '$month-05T12:00:00',
               'thumb_v': 'v1',
             },

@@ -20,6 +20,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'album_removal_question.dart';
+
+import 'owner_album_contents_view.dart' show AlbumInnerBack;
 import 'owner_albums_section.dart';
 import 'photo_capture_time.dart';
 import 'photo_zoom_pivot.dart';
@@ -260,6 +263,7 @@ class PhotosLibraryStillPreview extends StatefulWidget {
     this.viewOnly = false,
     this.removal,
     this.notice,
+    this.attribution,
     this.onMove,
     this.onClose,
     this.beside = false,
@@ -339,6 +343,9 @@ class PhotosLibraryStillPreview extends StatefulWidget {
 
   /// A short word from the viewer's owner over the photo, such as that more photos are loading.
   final String? notice;
+
+  /// Who added the photo to the shared album it was opened from.
+  final String? attribution;
 
   /// Moves to the adjacent still, the one path Previous, Next and a swipe call.
   final bool Function(PhotosLibraryStillDirection direction)? onMove;
@@ -1274,41 +1281,14 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     }
   }
 
-  Widget _removalQuestion(StubeTokens tokens, AlbumPhotoRemoval removal) =>
-      SafeArea(
-        child: Padding(
-          padding: EdgeInsets.symmetric(
-            horizontal: tokens.space5,
-            vertical: tokens.space2,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(removal.question),
-              if (_removalError case final error?)
-                Semantics(liveRegion: true, child: Text(error)),
-              if (_removing)
-                const StubeLoading(label: 'Removing from album')
-              else
-                Wrap(
-                  alignment: WrapAlignment.end,
-                  children: [
-                    TextButton(
-                      focusNode: _keepFocus,
-                      onPressed: _keepInAlbum,
-                      child: const Text('Cancel'),
-                    ),
-                    TextButton(
-                      onPressed: () => _remove(removal),
-                      child: const Text('Remove'),
-                    ),
-                  ],
-                ),
-            ],
-          ),
-        ),
-      );
+  Widget _removalQuestion(AlbumPhotoRemoval removal) => AlbumRemovalQuestion(
+    question: removal.question,
+    error: _removalError,
+    removing: _removing,
+    cancelFocus: _keepFocus,
+    onCancel: _keepInAlbum,
+    onRemove: () => _remove(removal),
+  );
 
   void _playMotion() {
     final generation = _generation;
@@ -1364,10 +1344,11 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     MenuAnchor(
       childFocusNode: _moreFocus,
       menuChildren: [
-        MenuItemButton(
-          onPressed: _chooseAlbum,
-          child: const Text('Add to album'),
-        ),
+        if (!widget.viewOnly)
+          MenuItemButton(
+            onPressed: _chooseAlbum,
+            child: const Text('Add to album'),
+          ),
         MenuItemButton(
           onPressed: _askRemoval,
           child: const Text('Remove from album'),
@@ -1388,10 +1369,15 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     ),
   );
 
+  final _pickerBack = AlbumInnerBack();
+
   Widget _albumPicker() {
     final generation = _generation;
     bool current() => _choosingAlbum && _isCurrent(generation);
-    void back() => setState(() => _choosingAlbum = false);
+    void back() {
+      if (!_pickerBack.close()) setState(() => _choosingAlbum = false);
+    }
+
     final client = widget.createClient(
       session: widget.session,
       isCurrent: current,
@@ -1401,6 +1387,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       back,
       OwnerAlbumsSection(
         addAssetIds: [widget.item.id],
+        pickerBack: _pickerBack,
         session: widget.session,
         httpClient: client.httpClient,
         isSessionActive: (session) =>
@@ -1537,7 +1524,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
             : PhotosLibraryPreviewPaintGate(
                 revocation: _paintRevocation,
                 child: removal != null
-                    ? _removalQuestion(tokens, removal)
+                    ? _removalQuestion(removal)
                     : order == null
                     ? _resetBar(tokens, showReset)
                     : _navigationBar(context, order, showReset),
@@ -1615,12 +1602,22 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
                 alignment: Alignment.topCenter,
                 child: _noticeOf(tokens, widget.notice ?? _originalNotice!),
               ),
-            if (canRender && _sendCopy != null)
+            if (canRender)
               Align(
                 alignment: Alignment.bottomCenter,
-                child: PhotosSendCopyPanel(
-                  controller: _sendCopy!,
-                  onConfirm: _confirmSendCopy,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (widget.attribution case final line?)
+                      _noticeOf(tokens, line),
+                    if (_sendCopy case final copy?)
+                      Flexible(
+                        child: PhotosSendCopyPanel(
+                          controller: copy,
+                          onConfirm: _confirmSendCopy,
+                        ),
+                      ),
+                  ],
                 ),
               ),
           ],

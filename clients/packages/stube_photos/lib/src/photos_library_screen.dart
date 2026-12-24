@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'owner_album_contents_view.dart' show AlbumInnerBack;
 import 'owner_albums_section.dart';
 import 'photos_library_failure.dart';
 import 'photos_library_go_to_month.dart';
@@ -204,6 +205,7 @@ class PhotosLibraryScreen extends StatefulWidget {
     this.readSucceeded,
     this.offline,
     this.onOpenBackup,
+    this.onPick,
     super.key,
   });
 
@@ -264,6 +266,9 @@ class PhotosLibraryScreen extends StatefulWidget {
   /// Leads an empty Library to the phone's backup; null where none can start.
   final VoidCallback? onOpenBackup;
 
+  /// Makes the Library a chooser: photos are selected from the start and handed to this.
+  final void Function(List<String> assets, {required bool video})? onPick;
+
   @override
   State<PhotosLibraryScreen> createState() => _PhotosLibraryScreenState();
 }
@@ -273,7 +278,10 @@ class _Selection {
   /// As many as one request to add photos to an album takes.
   static const limit = 500;
 
-  static const limitReached = 'You can select up to $limit photos at once.';
+  String get limitReached =>
+      'You can select up to $limit ${hasVideo ? 'items' : 'photos'} at once.';
+
+  bool get hasVideo => photos.values.any((p) => p.item.kind == 'video');
 
   final photos =
       <
@@ -1446,7 +1454,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     unawaited(
       SemanticsService.sendAnnouncement(
         View.of(context),
-        _Selection.limitReached,
+        selection.limitReached,
         Directionality.of(context),
       ),
     );
@@ -1456,6 +1464,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   void _closeSelection() {
     final selection = _selection;
     if (selection == null) return;
+    if (selection.choosing && _pickerBack.close()) return;
     setState(() {
       if (selection.choosing) {
         selection.choosing = false;
@@ -1605,6 +1614,8 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     final owner = _loader;
     final session = widget.session;
     final generation = _loadGeneration;
+    // A reload ends a selection; choosing starts over with an empty one.
+    if (widget.onPick != null) _selection ??= _Selection();
     final selection = _selection;
     final canOpen = widget.createPreviewClient != null;
     final grid = PhotosLibraryTimelineThumbnails(
@@ -1617,10 +1628,10 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       onHandleMoving: _holdReads,
       selectedIds: selection?.photos.keys.toSet(),
       onSelect: !canOpen || selection != null ? null : _startSelection,
-      onOpen: !canOpen
-          ? null
-          : selection != null
+      onOpen: selection != null
           ? _toggleSelected
+          : !canOpen
+          ? null
           : (item) => _openStillPreview(
               owner: owner,
               accepted: _monthOf[item],
@@ -1646,7 +1657,11 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     );
     final choosing = selection != null && selection.choosing;
     // A system Back closes a photo beside the grid first.
-    final ownsBack = _onScreen && _stillBeside == null && selection != null;
+    final ownsBack =
+        _onScreen &&
+        _stillBeside == null &&
+        selection != null &&
+        widget.onPick == null;
     return PopScope(
       canPop: !ownsBack,
       onPopInvokedWithResult: (didPop, _) {
@@ -1682,13 +1697,15 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
 
   Widget _selectionBar(_Selection selection) {
     final count = selection.photos.length;
+    final onPick = widget.onPick;
     return Wrap(
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        TextButton(
-          onPressed: _closeSelection,
-          child: Text(selection.choosing ? 'Back' : 'Cancel'),
-        ),
+        if (onPick == null)
+          TextButton(
+            onPressed: _closeSelection,
+            child: Text(selection.choosing ? 'Back' : 'Cancel'),
+          ),
         Semantics(
           liveRegion: true,
           child: Text(
@@ -1697,7 +1714,22 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
                 : '$count selected',
           ),
         ),
-        if (!selection.choosing) ...[
+        if (onPick != null) ...[
+          TextButton(
+            onPressed: !_canAdd(selection)
+                ? null
+                : () {
+                    if (_canAdd(selection)) {
+                      onPick(
+                        selection.photos.keys.toList(),
+                        video: selection.hasVideo,
+                      );
+                    }
+                  },
+            child: const Text('Next'),
+          ),
+          ..._unreadSelection(selection),
+        ] else if (!selection.choosing) ...[
           TextButton(
             onPressed: !_canAdd(selection)
                 ? null
@@ -1713,7 +1745,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
             padding: EdgeInsets.symmetric(
               horizontal: Theme.of(context).extension<StubeTokens>()!.space4,
             ),
-            child: const Text(_Selection.limitReached),
+            child: Text(selection.limitReached),
           ),
       ],
     );
@@ -1754,6 +1786,8 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     ];
   }
 
+  final _pickerBack = AlbumInnerBack();
+
   Widget _albumPicker(
     _Selection selection,
     PhotosLibraryMonthLoader owner,
@@ -1771,6 +1805,8 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     return OwnerAlbumsSection(
       session: session,
       addAssetIds: [for (final p in photos) p.item.id],
+      addsVideo: selection.hasVideo,
+      pickerBack: _pickerBack,
       httpClient: factory(session: session, isCurrent: current).httpClient,
       isSessionActive: (_) => current(),
       onAuthenticationFailure: (_) async {

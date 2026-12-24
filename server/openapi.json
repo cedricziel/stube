@@ -3679,6 +3679,10 @@
               "null"
             ]
           },
+          "etag": {
+            "description": "The version of the share, to send as `If-Match` with a change. A server without it\nhas no `PATCH /shares/{id}`.",
+            "type": "string"
+          },
           "expires_at": {
             "description": "When the share ends, RFC 3339.",
             "type": [
@@ -3752,6 +3756,38 @@
           "subject",
           "role"
         ],
+        "type": "object"
+      },
+      "ShareUpdate": {
+        "additionalProperties": false,
+        "description": "The body of `PATCH /shares/{id}`. What is left out stays as it is.",
+        "properties": {
+          "audience": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Audience",
+                "description": "For a share with the household: the new audience."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expires_at": {
+            "description": "When the share ends; `null` makes it permanent.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role": {
+            "description": "The new share role.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "SharesPage": {
@@ -14830,6 +14866,118 @@
         "responses": {
           "204": {
             "description": "The share is gone"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "core:write"
+            ]
+          }
+        ],
+        "tags": [
+          "core"
+        ]
+      },
+      "patch": {
+        "operationId": "updateShare",
+        "parameters": [
+          {
+            "description": "The share's full ID, `stube:core:share:<uuid>`; the UUID alone is not found",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `etag` the share was read with",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShareUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShareItem"
+                }
+              }
+            },
+            "description": "The changed share",
+            "headers": {
+              "ETag": {
+                "description": "The share's new version, as its `etag`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "401": {
             "content": {

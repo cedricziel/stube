@@ -7,6 +7,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'album_add.dart';
+import 'album_contributions.dart';
 import 'album_page.dart';
 import 'album_share_view.dart';
 import 'photo_capture_time.dart';
@@ -15,13 +17,14 @@ import 'photos_send_copy.dart';
 import 'photos_video_page.dart';
 import 'shared_album_leave.dart';
 
-/// Closes the photo or the share page open inside an album, for a system Back.
+/// Lets a host's Back close what is open inside an album or the album picker first.
 class AlbumInnerBack {
-  bool Function()? _step;
+  /// Set by the view inside.
+  bool Function()? step;
 
-  /// Goes back one step inside the album, or holds a Back that has to wait. False when the album
-  /// itself is what is open.
-  bool close() => _step?.call() ?? false;
+  /// Goes back one step inside, or holds a Back that has to wait. False when nothing is open
+  /// inside, so the host takes the Back itself.
+  bool close() => step?.call() ?? false;
 }
 
 /// A session-scoped view of one album's contents. Only its owner gets the actions that change it.
@@ -42,6 +45,7 @@ class OwnerAlbumContentsView extends StatefulWidget {
     this.ownerName,
     this.onLeft,
     this.copies,
+    this.contributions = const CoreAlbumContributions(),
     this.fillsPage = false,
     this.innerBack,
     this.now,
@@ -90,6 +94,9 @@ class OwnerAlbumContentsView extends StatefulWidget {
 
   /// Saves an opened photo to the device. Without it, or without its saver, saving is not offered.
   final PhotosSendCopyService? copies;
+
+  /// Who may add to this album and who added what.
+  final AlbumContributions contributions;
 
   /// Whether the view has the height of a page to itself and scrolls on its own. Otherwise it
   /// lies in a page that scrolls.
@@ -167,7 +174,21 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   /// Whether the person asked for the photo after the last loaded one.
   bool _advance = false;
   Route<void>? _videoRoute;
+
+  /// The video open on its page.
+  String? _videoId;
+  Route<String>? _addRoute;
   String? _removalNotice;
+
+  /// Who can see the album, when the account may add to it.
+  AlbumAudience? _audience;
+
+  /// The account that added each loaded photo; empty where the server does not say.
+  final _addedBy = <String, String>{};
+
+  /// The household's names by account id, once they were read.
+  Map<String, String>? _names;
+  bool _readingNames = false;
 
   DateTime get _now => widget.now?.call() ?? DateTime.now();
   DateTime? get _activeDeadline => widget.retryDeadline(widget.session);
@@ -181,7 +202,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   @override
   void initState() {
     super.initState();
-    widget.innerBack?._step = _closeInner;
+    widget.innerBack?.step = _closeInner;
     if (widget.focusBackOnOpen) _albumsBack.requestFocus();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -199,11 +220,10 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
 
   @override
   void dispose() {
-    final video = _videoRoute;
-    if (video != null) {
+    for (final page in <Route<Object?>>[?_videoRoute, ?_addRoute]) {
       // The tree is being torn down, so the route leaves after this frame.
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (video.isActive) video.navigator?.removeRoute(video);
+        if (page.isActive) page.navigator?.removeRoute(page);
       });
     }
     _gridFocus.dispose();
@@ -279,6 +299,9 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       return;
     }
     if (_loading && (_assets.isNotEmpty || _hasLoadedContents)) return;
+    if (cursor == null && widget.contributions.supported) {
+      unawaited(_readAudience());
+    }
     final generation = _generation;
     final pageRequestId = ++_pageRequestId;
     setState(() {
@@ -331,6 +354,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           _assets
             ..clear()
             ..addAll(newItems);
+          _addedBy.clear();
           _thumbnails.clear();
           _requestedThumbnails.clear();
           _deferredThumbnails.clear();
@@ -341,6 +365,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           _assets.addAll(newItems);
           _awaitingThumbnailAuthorization.addAll(awaitingThumbnails);
         }
+        _addedBy.addAll(widget.contributions.addedBy(page));
         _hasLoadedContents = true;
         _error = null;
         _accessLost = false;
@@ -359,6 +384,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           ),
         );
       }
+      if (_addedBy.isNotEmpty) unawaited(_loadNames());
       _pageArrived(repeated: page.nextCursor == cursor);
     } on Object catch (error) {
       if (!_current(generation)) return;
@@ -403,6 +429,125 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         }
       });
     }
+  }
+
+  Future<void> _readAudience() async {
+    final session = widget.session;
+    bool current() =>
+        mounted &&
+        identical(session, widget.session) &&
+        widget.isSessionActive(session);
+    AlbumAudience? audience;
+    try {
+      audience = await widget.contributions.audience(
+        OwnerAlbumContentsClient(
+          session: session,
+          httpClient: widget.httpClient,
+          isCurrent: current,
+          onAuthenticationFailure: widget.onAuthenticationFailure,
+        ),
+        widget.album.id,
+      );
+    } on Object {
+      // Adding is not offered; the album's own read says what is wrong with it.
+    }
+    if (current()) setState(() => _audience = audience);
+  }
+
+  Future<void> _loadNames() async {
+    if (_names != null || _readingNames) return;
+    _readingNames = true;
+    final session = widget.session;
+    bool current() =>
+        mounted &&
+        identical(session, widget.session) &&
+        widget.isSessionActive(session);
+    try {
+      final members = await HouseholdMembersClient(
+        session: session,
+        httpClient: widget.httpClient,
+        isCurrent: current,
+        onAuthenticationFailure: widget.onAuthenticationFailure,
+      ).listMembers();
+      if (!current()) return;
+      setState(
+        () => _names = {
+          for (final member in members) member.id: member.displayName,
+        },
+      );
+    } on Object {
+      // Without the list nobody is named; the next read of the album asks again.
+    } finally {
+      _readingNames = false;
+    }
+  }
+
+  bool _mine(String assetId) =>
+      _addedBy[assetId] == widget.session.record.accountId;
+
+  /// Who added the photo, in words. An owner's own photos carry none.
+  String? _attribution(String assetId) {
+    final adder = _addedBy[assetId];
+    if (adder == null) return null;
+    if (_mine(assetId)) return _owned ? null : 'Added by you';
+    final names = _names;
+    return names == null ? null : 'Added by ${albumPersonName(names, adder)}';
+  }
+
+  String _removalQuestion(PhotosTimelineBucketItem asset) {
+    final what = asset.kind == 'video' ? 'video' : 'photo';
+    final clip = asset.hasMotion ? ' and its paired clip' : '';
+    final adder = _addedBy[asset.id];
+    final others = adder != null && !_mine(asset.id);
+    final names = _names;
+    final by = others && names != null
+        ? ', added by ${albumPersonName(names, adder)},'
+        : '';
+    return 'Remove this $what$clip$by from “${widget.album.title}”? '
+        '${others ? 'It stays in their library.' : 'The $what stays in your library.'}';
+  }
+
+  /// Whether photos can be put into this album from here.
+  bool get _mayAdd => switch (_audience) {
+    null => false,
+    _ => widget.album.role == 'contributor' || _owned,
+  };
+
+  Future<void> _openAdd() async {
+    if (_addRoute != null || !widget.isSessionActive(widget.session)) return;
+    final session = widget.session;
+    bool current() =>
+        mounted &&
+        identical(session, widget.session) &&
+        widget.isSessionActive(session);
+    var sent = false;
+    final route = MaterialPageRoute<String>(
+      builder: (_) => AlbumAddPage(
+        album: widget.album,
+        session: session,
+        httpClient: widget.httpClient,
+        isCurrent: current,
+        onAuthenticationFailure: widget.onAuthenticationFailure,
+        retryDeadline: () => widget.retryDeadline(session),
+        onRetryAfter: (deadline) {
+          widget.onRetryAfter(session, deadline);
+          _watchDeadline();
+        },
+        contributions: widget.contributions,
+        onSent: () => sent = true,
+        now: () => _now,
+      ),
+    );
+    _addRoute = route;
+    final notice = await Navigator.of(context).push(route);
+    _addRoute = null;
+    if (!sent || !current()) return;
+    widget.onMembershipChanged?.call();
+    setState(() {
+      _clearContents();
+      _removalNotice = notice;
+    });
+    unawaited(_loadPage());
   }
 
   Future<void> _loadThumbnail(
@@ -767,14 +912,12 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       monthLabel: widget.album.title,
       place: 'this album',
       backLabel: 'Back to album contents',
-      viewOnly: !_owned,
-      removal: !_owned
-          ? null
-          : (
-              question:
-                  'Remove this photo${asset.hasMotion ? ' and its paired clip' : ''} from “${widget.album.title}”? The photo stays in your library.',
-              run: () => _remove(asset),
-            ),
+      // Someone else's photo is not in this library, so it is only looked at.
+      viewOnly: _addedBy.containsKey(asset.id) ? !_mine(asset.id) : !_owned,
+      removal: _owned || _mine(asset.id)
+          ? (question: _removalQuestion(asset), run: () => _remove(asset))
+          : null,
+      attribution: _attribution(asset.id),
       // Loading ahead stays quiet: nobody asked for those photos yet.
       notice: !_advance
           ? null
@@ -821,11 +964,19 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         onReauthenticationRequired: () =>
             unawaited(widget.onAuthenticationFailure(session)),
         onDenied: () => _quarantineAsset(asset),
+        attribution: _attribution(asset.id),
+        removal: _owned || _mine(asset.id)
+            ? (question: _removalQuestion(asset), run: () => _remove(asset))
+            : null,
       ),
     );
     _videoRoute = route;
+    _videoId = asset.id;
     unawaited(
-      Navigator.of(context).push(route).whenComplete(() => _videoRoute = null),
+      Navigator.of(context).push(route).whenComplete(() {
+        _videoRoute = null;
+        _videoId = null;
+      }),
     );
   }
 
@@ -833,6 +984,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     ++_generation;
     _favouritesOnly = false;
     _assets.clear();
+    _addedBy.clear();
     _thumbnails.clear();
     _requestedThumbnails.clear();
     _deferredThumbnails.clear();
@@ -849,7 +1001,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     if (_remaining != null) return 'Try again later';
     bool current() =>
         mounted &&
-        _viewed?.id == asset.id &&
+        (_viewed?.id == asset.id || _videoId == asset.id) &&
         widget.isSessionActive(widget.session);
     try {
       final removed = await OwnerAlbumContentsClient(
@@ -860,6 +1012,9 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       ).removePhotoFromAlbum(widget.album.id, asset.id);
       if (!current()) return null;
       widget.onMembershipChanged?.call();
+      // The video's page goes with it, as the viewer does below.
+      final video = _videoRoute;
+      if (video != null && video.isActive) video.navigator?.removeRoute(video);
       // Without its photo the viewer closes.
       setState(() {
         _clearContents();
@@ -1066,6 +1221,14 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       backFocus: _albumsBack,
       onBack: widget.onBack,
       actions: [
+        if (_mayAdd && !_accessLost)
+          StubeBarAction(
+            label: 'Add photos',
+            icon: const Icon(Icons.add_photo_alternate_outlined),
+            onPressed: _hasLoadedContents && _remaining == null
+                ? () => unawaited(_openAdd())
+                : null,
+          ),
         if (_owned && !_accessLost)
           StubeBarAction(
             focusNode: _shareButton,
@@ -1139,6 +1302,16 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
                     onCancel: _stay,
                     onLeaving: (running) => _leaveRunning = running,
                     enabled: _remaining == null,
+                    // Nobody is named by a server that does not record who added what.
+                    ownPhotos: _addedBy.isNotEmpty
+                        ? (
+                            count: _assets.where((a) => _mine(a.id)).length,
+                            video: _assets.any(
+                              (a) => a.kind == 'video' && _mine(a.id),
+                            ),
+                            complete: _nextCursor == null && _error == null,
+                          )
+                        : null,
                   ),
                 ),
               ],
@@ -1204,7 +1377,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
               )
             : StubeEmptyState(
                 title: 'No photos in this album',
-                description: _owned
+                description: _owned || _mayAdd
                     ? 'Photos added to this album will appear here.'
                     : 'Photos its owner shares will appear here.',
               ),
@@ -1247,6 +1420,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
                             ? 'Photo ${index + 1}'
                             : 'Item ${index + 1}',
                         ?photoCaptureTime(asset.takenLocal),
+                        ?_attribution(asset.id),
                       ].join(', '),
                       favourite: asset.favourite,
                       hasMotion: asset.hasMotion,

@@ -7,6 +7,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'album_add.dart';
+import 'album_contributions.dart';
 import 'album_page.dart';
 import 'left_behind_albums.dart';
 import 'owner_album_contents_view.dart';
@@ -30,9 +32,12 @@ class OwnerAlbumsSection extends StatefulWidget {
     required this.onRetryAfter,
     this.onReauthenticate,
     this.addAssetIds,
+    this.addsVideo = false,
+    this.pickerBack,
     this.openAlbumId,
     this.findRequests,
     this.copies,
+    this.contributions = const CoreAlbumContributions(),
     this.fillsPage = false,
     this.onBack,
     this.now,
@@ -64,6 +69,12 @@ class OwnerAlbumsSection extends StatefulWidget {
   /// When present, offer destinations for these photos instead of opening albums.
   final List<String>? addAssetIds;
 
+  /// Whether a video is among [addAssetIds].
+  final bool addsVideo;
+
+  /// Lets the host of the picker close the name editor before the picker.
+  final AlbumInnerBack? pickerBack;
+
   /// The album a link names. It opens first, with the list behind its Back button.
   final String? openAlbumId;
 
@@ -72,6 +83,9 @@ class OwnerAlbumsSection extends StatefulWidget {
 
   /// Saves an opened photo to the device. Without it, or without its saver, saving is not offered.
   final PhotosSendCopyService? copies;
+
+  /// Who may add to a shared album and who added what.
+  final AlbumContributions contributions;
 
   /// Whether the host gives the section the height of a page. It then scrolls on its own, and an
   /// open album draws its own bar, which it tells the host with a [StubePageBarNotification].
@@ -181,6 +195,13 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     widget.onBack?.call();
   }
 
+  /// The picker's step back: out of the name editor, which waits while it saves.
+  bool _closePickerEditor() {
+    if (!mounted || widget.addAssetIds == null || !_creating) return false;
+    _leaveEditor();
+    return true;
+  }
+
   void _leaveEditor() {
     if (_confirmDelete) return _keepAlbum();
     if (_canCloseEditor) _closeEditor();
@@ -231,6 +252,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
   @override
   void initState() {
     super.initState();
+    widget.pickerBack?.step = _closePickerEditor;
     widget.findRequests?.addListener(_findAlbum);
     WidgetsBinding.instance.addObserver(this);
   }
@@ -294,6 +316,12 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     _keepButton.dispose();
     _name.dispose();
     _description.dispose();
+    if (_question case final question?) {
+      // The tree is being torn down, so the route leaves after this frame.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (question.isActive) question.navigator?.removeRoute(question);
+      });
+    }
     super.dispose();
   }
 
@@ -660,6 +688,11 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       _loadingMore = false;
     });
     if (_shared && replace && _albums.isNotEmpty) unawaited(_loadNames());
+    if (replace &&
+        widget.addAssetIds != null &&
+        widget.contributions.supported) {
+      unawaited(_loadTargets());
+    }
     if (!_shared && replace && widget.addAssetIds == null) {
       unawaited(_loadLeftBehind());
     }
@@ -705,6 +738,15 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
 
   String? _addingTo;
 
+  /// Shared albums the picker may add to, after the account's own.
+  List<PhotosAlbumSummary> _targets = const [];
+  int _targetsRead = 0;
+  bool _targetsFailed = false;
+
+  /// The question asked before anything is added to a shared album. It is a page of its own, so
+  /// Back leaves only the question.
+  Route<bool>? _question;
+
   bool _creating = false;
   AlbumCreation? _creation;
   String? _createdId;
@@ -712,7 +754,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
 
   Future<void> _add([PhotosAlbumSummary? album]) async {
     if (_busy || _remaining != null || _added) return;
-    if (album == null ? !_creating : album.role != 'owner') return;
+    if (album == null ? !_creating : !_mayAddTo(album)) return;
     if (_creating && _sectionFocus.hasFocus) _sectionFocus.requestFocus();
     final title = album?.title ?? _name.text.trim();
     final session = widget.session;
@@ -755,21 +797,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
         assets,
       );
       if (!current()) return;
-      final unavailable = result
-          .where((r) => r == AlbumAddResult.unavailable)
-          .length;
-      _added = _creating && unavailable == 0;
-      if (assets.length > 1) {
-        _notice = unavailable == 0
-            ? '${assets.length} photos in $title'
-            : '${assets.length - unavailable} of ${assets.length} in $title. $unavailable unavailable.';
-        return;
-      }
-      _notice = switch (result.single) {
-        AlbumAddResult.added => 'Added to $title',
-        AlbumAddResult.alreadyPresent => 'Already in $title',
-        AlbumAddResult.unavailable => 'Could not add this photo.',
-      };
+      _added = _creating && !result.contains(AlbumAddResult.unavailable);
+      _notice = albumAddNotice(result, title, video: widget.addsVideo);
     } on Object catch (error) {
       if (!current()) return;
       final problem = error is StubeProblem ? error : null;
@@ -790,14 +819,86 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
             problem?.title ??
             'Could not confirm album creation. Retry with the same details.';
       } else {
-        _notice =
-            problem?.title ??
-            ((assets?.length ?? 0) > 1
-                ? 'Could not add these photos.'
-                : 'Could not add this photo.');
+        _notice = albumAddFailure(
+          problem,
+          assets?.length ?? 0,
+          video: widget.addsVideo,
+        );
       }
     } finally {
       if (current()) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _ask(PhotosAlbumSummary album) async {
+    if (_question != null) return;
+    setState(() => _addingTo = null);
+    final session = widget.session;
+    bool current() =>
+        mounted &&
+        identical(session, widget.session) &&
+        widget.isSessionActive(session);
+    final question = DialogRoute<bool>(
+      context: context,
+      builder: (dialog) => Dialog(
+        child: SingleChildScrollView(
+          child: AlbumAddConfirm(
+            album: album,
+            count: widget.addAssetIds!.length,
+            video: widget.addsVideo,
+            session: session,
+            httpClient: widget.httpClient,
+            isCurrent: current,
+            onAuthenticationFailure: widget.onAuthenticationFailure,
+            contributions: widget.contributions,
+            onAdd: () => Navigator.pop(dialog, true),
+            onCancel: () => Navigator.pop(dialog, false),
+          ),
+        ),
+      ),
+    );
+    _question = question;
+    final add = await Navigator.of(context, rootNavigator: true).push(question);
+    _question = null;
+    if ((add ?? false) && current()) await _add(album);
+  }
+
+  static bool _mayAddTo(PhotosAlbumSummary album) =>
+      album.role == 'owner' || album.role == 'contributor';
+
+  /// Reads every shared album the account may add to, for the picker.
+  Future<void> _loadTargets() async {
+    final session = widget.session;
+    final read = ++_targetsRead;
+    bool current() =>
+        mounted &&
+        read == _targetsRead &&
+        identical(session, widget.session) &&
+        widget.isSessionActive(session);
+    final client = OwnerAlbumListClient(
+      session: session,
+      httpClient: widget.httpClient,
+      isCurrent: current,
+      onAuthenticationFailure: widget.onAuthenticationFailure,
+    );
+    if (_targetsFailed) setState(() => _targetsFailed = false);
+    try {
+      final targets = <PhotosAlbumSummary>[];
+      String? cursor;
+      do {
+        final page = await client.listAlbums(
+          cursor: cursor,
+          limit: _pageSize,
+          shared: true,
+        );
+        if (!current()) return;
+        targets.addAll(page.items.where((a) => a.role == 'contributor'));
+        cursor = page.nextCursor;
+      } while (cursor != null);
+      setState(() => _targets = targets);
+      if (targets.isNotEmpty) unawaited(_loadNames());
+    } on Object {
+      if (current()) setState(() => _targetsFailed = true);
     }
   }
 
@@ -1191,7 +1292,10 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     );
   }
 
-  List<PhotosAlbumSummary> _matches(String query) => _albums
+  List<PhotosAlbumSummary> get _listed =>
+      widget.addAssetIds == null ? _albums : [..._albums, ..._targets];
+
+  List<PhotosAlbumSummary> _matches(String query) => _listed
       .where(
         (album) =>
             query.isEmpty ||
@@ -1211,7 +1315,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       _remaining == null;
 
   bool get _showFilter =>
-      _albums.length > 1 || _nextCursor != null || _filter.text.isNotEmpty;
+      _listed.length > 1 || _nextCursor != null || _filter.text.isNotEmpty;
 
   bool get _canFind =>
       _showFilter &&
@@ -1221,7 +1325,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       _editing == null &&
       _openAlbum == null &&
       !_leftBehindOpen &&
-      (_albums.isNotEmpty || (!_loading && _error == null));
+      (_listed.isNotEmpty || (!_loading && _error == null));
 
   void _findAlbum() {
     if (!_canFind) return;
@@ -1356,6 +1460,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
             FocusManager.instance.highlightMode ==
                 FocusHighlightMode.traditional,
         onBack: _returnToAlbums,
+        contributions: widget.contributions,
         onEdit: _loading || _loadingMore ? null : () => _edit(openAlbum.id),
       );
     }
@@ -1518,7 +1623,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
                       child: _albumFilter(query, matches),
                     ),
                   ),
-                if (_albums.length > 1 || _sortByName)
+                if (_listed.length > 1 || _sortByName)
                   IconButton(
                     tooltip: _sortByName
                         ? 'Restore server order'
@@ -1532,7 +1637,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
               ],
             ),
           ),
-          if (_albums.isEmpty)
+          if (_listed.isEmpty)
             _shared
                 ? const StubeEmptyState(
                     title: 'Nothing shared with you yet',
@@ -1544,7 +1649,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
                     title: 'No albums yet',
                     description: 'Albums you own will appear here.',
                   ),
-          if (_albums.isNotEmpty && matches.isEmpty)
+          if (_listed.isNotEmpty && matches.isEmpty)
             Padding(
               padding: AlbumPage.inset(context),
               child: Semantics(
@@ -1554,7 +1659,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
             ),
           for (final album in matches)
             if (widget.addAssetIds != null) ...[
-              if (album.role == 'owner')
+              if (_mayAddTo(album))
                 ListTile(
                   key: ObjectKey(album),
                   title: Text(album.title),
@@ -1567,7 +1672,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
                     onPressed:
                         _busy || _loading || _loadingMore || remaining != null
                         ? null
-                        : () => _add(album),
+                        : album.role == 'owner'
+                        ? () => _add(album)
+                        : () => _ask(album),
                     child: Text(
                       'Add',
                       semanticsLabel: album.description.trim().isEmpty
@@ -1596,6 +1703,10 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
                     : null,
                 onTap: () => _openOwnerAlbum(album),
               ),
+          if (_targetsFailed && widget.addAssetIds != null) ...[
+            const Text('Could not load albums shared with you.'),
+            TextButton(onPressed: _loadTargets, child: const Text('Try again')),
+          ],
           if (error != null)
             StubeProblemView(
               problem: error,

@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'album_add.dart';
+
 /// Asks a person whether to end their access to an album someone else shared with them.
 ///
 /// Only a share that names the person can be ended by them, so the album's shares are read
@@ -22,6 +24,7 @@ class SharedAlbumLeave extends StatefulWidget {
     required this.onCancel,
     required this.onLeaving,
     this.enabled = true,
+    this.ownPhotos,
     super.key,
   });
 
@@ -54,6 +57,10 @@ class SharedAlbumLeave extends StatefulWidget {
 
   /// Whether requests may be sent now.
   final bool enabled;
+
+  /// How many of the loaded photos this account added, and whether all are loaded. Null where the
+  /// server does not say who added what.
+  final ({int count, bool video, bool complete})? ownPhotos;
 
   @override
   State<SharedAlbumLeave> createState() => _SharedAlbumLeaveState();
@@ -129,6 +136,25 @@ class _SharedAlbumLeaveState extends State<SharedAlbumLeave> {
     if (_current) widget.onLeft();
   });
 
+  /// What others stop seeing when this account no longer sees the album.
+  String get _lost {
+    final own = widget.ownPhotos;
+    final photos = switch (own) {
+      null || (count: 0, video: _, complete: true) => null,
+      (count: 0, video: _, complete: false) => 'any photos',
+      (:final count, :final video, complete: false) =>
+        'at least ${albumItemWords(count, video: video)}',
+      (count: 1, :final video, complete: true) =>
+        'the ${video ? 'video' : 'photo'}',
+      (:final count, :final video, complete: true) =>
+        'the ${albumItemWords(count, video: video)}',
+    };
+    return photos == null
+        ? ''
+        : ' Others will no longer see $photos you added, until the album is '
+              'shared with you again.';
+  }
+
   @override
   Widget build(BuildContext context) {
     final asked = _asked;
@@ -139,7 +165,7 @@ class _SharedAlbumLeaveState extends State<SharedAlbumLeave> {
         if (asked != null)
           Text(
             'Leave “${widget.album.title}”? '
-            '${asked.others ? 'It is also shared with everyone in the household, so you will still see it.' : 'You will no longer see it.'}',
+            '${asked.others ? 'It is also shared with everyone in the household, so you will still see it.' : 'You will no longer see it.$_lost'}',
           ),
         if (_notice case final notice?)
           Semantics(liveRegion: true, child: Text(notice)),
