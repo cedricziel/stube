@@ -204,6 +204,15 @@ void main() {
     expect(find.text('Open in browser'), findsNothing);
   });
 
+  testWidgets('hub_offers_go_to_month', (tester) async {
+    await open(tester);
+    await openPhotos(tester);
+    await tester.tap(find.byTooltip('Go to month'));
+    await idle(tester);
+    expect(find.byType(StubeSheet), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('hub_names_the_month_while_its_heading_is_out_of_view', (
     tester,
   ) async {

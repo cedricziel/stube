@@ -158,6 +158,10 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
   /// The top photo while its month is being read again, until someone scrolls.
   PhotosTimelineAnchor? _held;
 
+  /// What stays in place while rows change height, until someone scrolls: the
+  /// month gone to, or the oldest end.
+  double? Function(PhotosTimelineRows rows)? _pin;
+
   @override
   void initState() {
     super.initState();
@@ -179,11 +183,13 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
       _scrollTo;
   late final VoidCallback _backToTopCallback = _backToTop;
   late final ValueChanged<String> _showMonthCallback = _showMonth;
+  late final ValueChanged<double> _scrollByViewsCallback = _scrollByViews;
 
   void _register(PhotosLibraryTileReturn? tileReturn) {
     tileReturn?.scrollTo = _scrollToCallback;
     tileReturn?.backToTop = _backToTopCallback;
     tileReturn?.showMonth = _showMonthCallback;
+    tileReturn?.scrollByViews = _scrollByViewsCallback;
   }
 
   void _unregister(PhotosLibraryTileReturn? tileReturn) {
@@ -196,6 +202,9 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
     }
     if (identical(tileReturn.showMonth, _showMonthCallback)) {
       tileReturn.showMonth = null;
+    }
+    if (identical(tileReturn.scrollByViews, _scrollByViewsCallback)) {
+      tileReturn.scrollByViews = null;
     }
   }
 
@@ -219,11 +228,27 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
     return false;
   }
 
-  void _showMonth(String key) {
-    final offset = _cutRows?.rows.monthOffset(key);
-    if (offset == null || !_controller.hasClients) return;
+  void _showMonth(String key) => _jumpAndHold((rows) => rows.monthOffset(key));
+
+  void _scrollByViews(double views) {
+    if (views == double.infinity) return _jumpAndHold((rows) => rows.extent);
+    if (!_controller.hasClients) return;
     final position = _controller.position;
-    _controller.jumpTo(math.min(offset, position.maxScrollExtent));
+    _controller.jumpTo(
+      (position.pixels + views * position.viewportDimension).clamp(
+        position.minScrollExtent,
+        position.maxScrollExtent,
+      ),
+    );
+  }
+
+  void _jumpAndHold(double? Function(PhotosTimelineRows rows) target) {
+    final rows = _cutRows?.rows;
+    final offset = rows == null ? null : target(rows);
+    if (offset == null || !_controller.hasClients) return;
+    _controller.jumpTo(math.min(offset, _controller.position.maxScrollExtent));
+    // After the jump, whose scroll start lets go of an earlier one.
+    _pin = target;
   }
 
   void _backToTop() {
@@ -290,7 +315,7 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
   }
 
   /// Cuts the rows for these sizes, keeping the top photo where it was.
-  _PhotosLibraryCut _cut(PhotosTimelineMetrics metrics) {
+  _PhotosLibraryCut _cut(PhotosTimelineMetrics metrics, double trailing) {
     final input = (
       widget.months,
       metrics.columns,
@@ -330,7 +355,13 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
     // At the very top, new photos are what the person wants to see.
     if (old != null && _controller.hasClients) {
       final position = _controller.position;
-      if (position.pixels > 0) {
+      final pinned = _pin?.call(rows);
+      if (pinned != null) {
+        final end = rows.extent + trailing - position.viewportDimension;
+        position.correctBy(
+          math.max(0.0, math.min(pinned, end)) - position.pixels,
+        );
+      } else if (position.pixels > 0) {
         final anchor =
             _held ?? old.rows.anchorAt(position.pixels, keep: _anchorId);
         final offset = anchor == null ? null : rows.offsetFor(anchor);
@@ -472,6 +503,7 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
                     padding +
                     _textSize('0', theme.textTheme.titleSmall, inner).height,
               ),
+              tokens.space5,
             );
             return _scrollView(cut, tokens, compact);
           },
@@ -526,6 +558,7 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
   bool _onScroll(ScrollNotification notification) {
     if (notification is ScrollStartNotification) {
       _held = null;
+      _pin = null;
       if (notification.dragDetails != null) _anchorId = null;
     }
     return _scheduleRefresh();

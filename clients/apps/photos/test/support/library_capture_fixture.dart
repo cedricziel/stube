@@ -267,7 +267,14 @@ class LibraryCaptureFixture {
             LibraryCapture.error => find.text('Retry').evaluate().isNotEmpty,
           },
     );
-    if (decodes) await phase('decoded', () => _decodedPictures() >= 3);
+    if (decodes) {
+      // Every built tile has its picture, so no export shows a blank one.
+      await phase(
+        'decoded',
+        () =>
+            _decodedPictures() >= find.byType(StubeMediaTile).evaluate().length,
+      );
+    }
     switch (capture) {
       case LibraryCapture.library ||
           LibraryCapture.compact ||

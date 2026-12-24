@@ -812,6 +812,8 @@ void main() {
 
         var node = await press(_c, LogicalKeyboardKey.tab);
         expect(inGrid(node), isFalse, reason: '$label: Tab from the last tile');
+        // Go to month is the bar's first action, Account the next.
+        await key(tester, LogicalKeyboardKey.tab);
         expect(
           account.hasPrimaryFocus,
           isTrue,
@@ -836,9 +838,9 @@ void main() {
         expect(node, select, reason: '$label: Up reaches Select');
         await key(tester, LogicalKeyboardKey.arrowUp);
         expect(
-          account.hasPrimaryFocus,
-          isTrue,
-          reason: '$label: Up reaches Account',
+          FocusManager.instance.primaryFocus,
+          Focus.of(tester.element(find.byIcon(Icons.calendar_month_outlined))),
+          reason: '$label: Up reaches the bar, at Go to month above Select',
         );
         node = await press(first, LogicalKeyboardKey.arrowLeft);
         expect(

@@ -74,8 +74,8 @@ Requires: photos-online-library group 8
 
 Requires: photos-online-library group 9
 
-- [ ] 10.1 Add **Go to month** and the list's keys. Prove with the `photos_library_go_to_month_test.dart` tests `offers_only_months_with_photos`, `shows_the_month_and_announces_it_once`, and `home_and_end_reach_both_ends`.
-- [ ] 10.2 Update `docs/photos-online-library.md` and its synthetic captures. Prove with `photos_library_guide_names_the_handle_and_go_to_month` in `photos_library_docs_test.dart`.
+- [x] 10.1 Add **Go to month** and the list's keys. Prove with the `photos_library_go_to_month_test.dart` tests `offers_only_months_with_photos`, `shows_the_month_and_announces_it_once`, and `home_and_end_reach_both_ends`.
+- [x] 10.2 Update `docs/photos-online-library.md` and its synthetic captures. Prove with `photos_library_guide_names_the_handle_and_go_to_month` in `photos_library_docs_test.dart`.
 
 ## 11. Selection across months (scope `app-photos`)
 

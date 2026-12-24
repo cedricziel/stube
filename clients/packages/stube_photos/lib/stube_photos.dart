@@ -7,6 +7,7 @@ export 'src/owner_album_contents_view.dart';
 export 'src/owner_albums_section.dart';
 export 'src/photos_jpeg_strip.dart';
 export 'src/photos_library_failure.dart';
+export 'src/photos_library_go_to_month.dart' show PhotosLibraryGoToMonthAction;
 export 'src/photos_library_month_loader.dart';
 export 'src/photos_library_read_signal.dart';
 export 'src/photos_library_screen.dart';

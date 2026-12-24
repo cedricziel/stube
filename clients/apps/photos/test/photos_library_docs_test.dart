@@ -110,6 +110,24 @@ void main() {
     );
   });
 
+  test('photos_library_guide_names_the_handle_and_go_to_month', () {
+    final text = File('../../../docs/photos-online-library.md')
+        .readAsStringSync();
+    final start = text.indexOf('## Find a month');
+    expect(start, isNonNegative);
+    final section = text.substring(start, text.indexOf('\n## ', start + 1));
+
+    expect(section, contains('handle'));
+    expect(section, contains('**Go to month**'));
+    expect(section, contains('a year and then a month'));
+    for (final key in ['Page Up', 'Page Down', 'Home', 'End']) {
+      expect(section, contains('**$key**'));
+    }
+    expect(text, isNot(contains('Older action')));
+    expect(text, isNot(contains('**Older**')));
+    expect(text, isNot(contains('**Newer**')));
+  });
+
   String openOnePhoto() {
     final text = File('../../../docs/photos-online-library.md')
         .readAsStringSync();
