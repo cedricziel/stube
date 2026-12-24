@@ -68,6 +68,7 @@ Each `##` group is one PR (< ~500 changed lines). This is change 4; groups 1–1
 - [x] 10.2 `GET /api/v1/shares?object=` and `?subject=me` (sealed cursors, disabled modules omitted) and `DELETE /api/v1/shares/{id}` (share-role, non-link tuples only); test first: `shares::tests::owner_lists_two_shares`, `viewer_listing_shares_403`, `shared_via_group_appears_for_me`, `others_direct_shares_hidden`, `recipient_leaves_share_204`, `unrelated_revoke_404`, `structural_tuple_delete_404`, `retried_revoke_with_same_key_replays_204`.
 - [x] 10.3 Regenerate `server/openapi.json` and the Dart client `stube_api` (`make api-client`); no apps exist yet to update; verify `make api-check` passes.
 - [x] 10.4 `PATCH /api/v1/shares/{id}` changes a share that exists, never creates one, and needs `If-Match` with the share's `etag`; `DELETE` reads the share under the tuple lock (issue #1588); test first: `shares::update::tests::read_remove_then_change_leaves_no_share`, `a_change_that_waits_for_a_removal_leaves_no_share`, `a_removal_that_waits_for_a_role_change_removes_the_share`, `a_share_changed_since_it_was_read_is_left_alone`, `a_change_needs_what_sharing_needs`, `another_households_share_is_not_found`.
+- [x] 10.5 The web share panel changes roles through `PATCH /shares/{id}`, shares again on a server that lists no `etag`, and says when the share was removed or changed meanwhile; test first: `web/packages/ui/test/share-panel.test.ts`.
 
 ## 11. Share links: create, list, revoke
 

@@ -20,6 +20,8 @@ export interface SharedObject {
 /** A share naming the caller, a group of theirs or their household (spec `sharing`). */
 export interface Share {
   readonly id: string;
+  /** The version of the share; a server that lists none cannot change a share in place. */
+  readonly etag?: string;
   /** The shared object; `object.id` is its global id. */
   readonly object: SharedObject;
   /** An account, group or household audience (authorization spec `sharing`). */
@@ -232,4 +234,24 @@ export async function share(
     },
     signal,
   );
+}
+
+/**
+ * Gives an existing share another role and returns it as it is then. It fails when the share is
+ * gone (404) or was changed since `etag` was read (412), and never makes one.
+ */
+export async function changeShare(
+  api: ApiAccess,
+  id: string,
+  etag: string,
+  role: string,
+  signal: AbortSignal,
+): Promise<Share> {
+  const response = await send(api, `/api/v1/shares/${id}`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json", "if-match": etag },
+    body: JSON.stringify({ role }),
+    signal,
+  });
+  return (await response.json()) as Share;
 }
