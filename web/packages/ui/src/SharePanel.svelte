@@ -1,27 +1,34 @@
 <script lang="ts">
-  import type { ModuleContext } from "@stube/sdk";
-  import { Button, IconButton, Select, Spinner, TextField } from "@stube/ui";
+  import { type ModuleContext, ProblemError } from "@stube/sdk";
+  import { untrack } from "svelte";
+  import Button from "./Button.svelte";
+  import IconButton from "./IconButton.svelte";
+  import Select from "./Select.svelte";
+  import Spinner from "./Spinner.svelte";
+  import TextField from "./TextField.svelte";
   import {
+    type Member,
     type Share,
     type ShareLink,
-    type Member,
     allowed,
     createLink,
     listMembers,
-    share as grant,
     objectLinks,
     objectShares,
+    share as grant,
     unshare,
-  } from "./api.ts";
-  import { ProblemError } from "@stube/sdk";
-  import type { Formats } from "./format.ts";
-  import { untrack } from "svelte";
+  } from "./sharing.ts";
 
   let {
     ctx,
     object,
     formats,
-  }: { ctx: ModuleContext; object: string; formats: Formats } = $props();
+  }: {
+    ctx: ModuleContext;
+    object: string;
+    /** How the window writes a date. */
+    formats: { date(iso: string): string };
+  } = $props();
 
   const ROLES: Readonly<Record<string, string>> = {
     viewer: "Can view",
