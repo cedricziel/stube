@@ -17,26 +17,34 @@ import 'support/app_fixture.dart';
 const _summer = '11111111-1111-7111-8111-111111111111';
 const _birthday = '22222222-2222-7222-8222-222222222222';
 const _leftBehind = '/api/photos/v1/albums/left-behind';
+const _formerMembers = '/api/v1/household/former-members';
 
 /// The routes the Albums tab asks. [status] is the answer to the left-behind list.
 class _Server {
   int status = 200;
   int deleteStatus = 204;
+
+  /// The answer to who left; it names Sam only.
+  int namesStatus = 200;
   Completer<void>? deleting;
   final requests = <http.Request>[];
   final albums = <Map<String, Object?>>[
-    _album(_summer, 'Summer', people: 2),
+    _album(_summer, 'Summer', people: 2, by: 'stube:core:account:sam'),
     _album(_birthday, 'Birthday'),
   ];
 
-  static Map<String, Object?> _album(String id, String title, {int? people}) =>
-      {
-        'id': 'stube:photos:album:$id',
-        'title': title,
-        'left_by': 'stube:core:account:left',
-        'everyone_in_household': people == null,
-        'people': people,
-      };
+  static Map<String, Object?> _album(
+    String id,
+    String title, {
+    int? people,
+    String by = 'stube:core:account:left',
+  }) => {
+    'id': 'stube:photos:album:$id',
+    'title': title,
+    'left_by': by,
+    'everyone_in_household': people == null,
+    'people': people,
+  };
 
   List<http.Request> get lists => [
     for (final request in requests)
@@ -66,6 +74,15 @@ class _Server {
       return _json({
         'items': [if (index < albums.length) albums[index]],
         'next_cursor': index + 1 < albums.length ? '${index + 1}' : null,
+      });
+    }
+    if (path == _formerMembers) {
+      if (namesStatus != 200) return _problem(namesStatus);
+      return _json({
+        'items': [
+          {'id': 'stube:core:account:sam', 'display_name': 'Sam'},
+        ],
+        'next_cursor': null,
       });
     }
     return _json({
@@ -175,7 +192,7 @@ void main() {
 
     await tap(tester, entry);
     expect(find.text('Summer'), findsOneWidget);
-    expect(find.text('Someone who left · 2 people see it'), findsOneWidget);
+    expect(find.text('Sam · 2 people see it'), findsOneWidget);
     expect(find.text('Birthday'), findsOneWidget);
     expect(
       find.text('Someone who left · Everyone in the household sees it'),
@@ -186,6 +203,15 @@ void main() {
     await tap(tester, find.byTooltip('Back to Albums'));
     expect(find.text('Family'), findsOneWidget);
     expect(entry, findsOneWidget);
+  });
+
+  testWidgets('a_name_that_cannot_be_read_leaves_the_list_as_it_was', (
+    tester,
+  ) async {
+    server.namesStatus = 503;
+    await openPage(tester);
+    expect(find.text('Someone who left · 2 people see it'), findsOneWidget);
+    expect(find.text('Not now'), findsNothing);
   });
 
   testWidgets('nobody_else_sees_an_entry', (tester) async {
@@ -201,6 +227,10 @@ void main() {
       await open(tester, 'Library');
       await open(tester, 'Albums');
       expect(server.lists, isNotEmpty);
+      expect(
+        server.requests.where((r) => r.url.path == _formerMembers),
+        isEmpty,
+      );
       server.requests.clear();
       expect(find.text('Family'), findsOneWidget);
       expect(entry, findsNothing, reason: '$status');

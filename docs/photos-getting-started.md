@@ -20,7 +20,7 @@ When more than one saved account is available, choose **Switch account** on the 
 
 ## Open your albums
 
-Open the **Albums** tab. It loads the albums the signed-in account owns, and refreshes them when you come back to the tab or to the app; the list stays visible meanwhile. **Refresh albums** reloads it at once. If the list cannot load, the app says why and offers **Retry**, or **Sign in again** when the server has ended your session. If more album pages remain, **Load more albums** appears below the list. Choose an album to open its contents; use **Back to Albums** to return, or **Refresh album contents** to reload that album. If more contents pages remain, **Load more album contents** appears below the grid.
+Open the **Albums** tab. It loads the albums the signed-in account owns, and refreshes them when you come back to the tab or to the app; the list stays visible meanwhile. **Refresh albums** reloads it at once. If the list cannot load, the app says why and offers **Retry**, or **Sign in again** when the server has ended your session. If more album pages remain, **Load more albums** appears below the list. An album you share with someone says **Shared** next to its number of items. Choose an album to open its contents; use **Back to Albums** to return, or **Refresh album contents** to reload that album. If more contents pages remain, **Load more album contents** appears below the grid.
 
 ![Albums tab with synthetic owned albums](images/photos-getting-started/albums-tab.png)
 
@@ -46,7 +46,7 @@ To stop seeing an album, open it, choose **More actions** (⋮), then **Leave al
 
 **Current main, unreleased:** albums can only be left behind once sharing is available.
 
-When someone leaves the household, the albums they shared stay with the people who see them. If you are an owner of the household and there are such albums, **My albums** ends with **Albums left behind**. The page lists each album and how many people see it. It does not show the photos, because the album was not yours.
+When someone leaves the household, the albums they shared stay with the people who see them. If you are an owner of the household and there are such albums, **My albums** ends with **Albums left behind**. The page lists each album, who left and how many people see it. If the name is not known, it says **Someone who left**. It does not show the photos, because the album was not yours.
 
 To end an album for everyone who sees it, choose **Delete** and confirm with **Delete album**. No photo is deleted.
 
