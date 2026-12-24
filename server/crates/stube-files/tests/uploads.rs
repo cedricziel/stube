@@ -1313,6 +1313,18 @@ async fn restore_rest_mcp_swaps_once() {
     )
     .await;
     tx.commit().await.unwrap();
+    let home = stube_files::spaces::list(&world.context(), &world.alice)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|space| space.kind == stube_files::spaces::SpaceKind::Home)
+        .unwrap();
+    let since =
+        percent_encoding::utf8_percent_encode(&home.state, percent_encoding::NON_ALPHANUMERIC);
+    let delta = format!(
+        "/api/files/v1/spaces/{}/changes?since={since}&max_changes=10",
+        home.id
+    );
     let (ctx, events, _) = common::context_with_recorders(
         world.db.db(),
         world.storage.handle(),
@@ -1340,6 +1352,20 @@ async fn restore_rest_mcp_swaps_once() {
     assert_eq!(headers["idempotency-replayed"], "true");
     assert_eq!(replay, first);
     assert_eq!(events.of_type("dev.stube.files.file.updated").len(), 1);
+    let (status, changes) = common::call(
+        world.app(&world.alice),
+        Method::GET,
+        &delta,
+        TOKEN,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{changes}");
+    assert_eq!(
+        changes["updated"],
+        serde_json::json!([format!("stube:files:file:{id}")])
+    );
     let content = format!("{FILES}/{id}/content");
     assert_eq!(
         request(router.clone(), Method::GET, &content, TOKEN, &[])

@@ -265,8 +265,8 @@ async fn swap(
     // inside this transaction, after live authorization, never on a share.
     let key = TupleKey::new(
         ObjectRef::from(&source),
-        "owner",
-        SubjectRef::new("core/account", account),
+        "source",
+        SubjectRef::new("files/file", id),
     );
     let authz = ctx.authz()?;
     authz

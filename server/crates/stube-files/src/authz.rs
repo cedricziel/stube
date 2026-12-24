@@ -37,10 +37,12 @@ pub fn types() -> [AuthzTypeDef; 4] {
             .visibility("view")
             .share_role("viewer", "view")
             .share_role("editor", "edit"),
-        // Only a restore transaction binds this object to the authorized account.
+        // A restore temporarily links the saved contents to the original file.
+        // No share or account grant changes when the contents change.
         AuthzTypeDef::new("history")
-            .relation("owner", [S::ACCOUNT])
-            .permission("view", ["owner"])
+            .relation("source", [S::type_("files/file")])
+            .structural_relation("source")
+            .permission("view", ["source->own"])
             .visibility("view"),
         AuthzTypeDef::new("mount")
             .relation("folder", [S::type_("files/folder")])
