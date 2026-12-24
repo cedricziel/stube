@@ -12,6 +12,7 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'support/album_session.dart';
 import 'support/app_fixture.dart';
 
 void main() {
@@ -98,7 +99,7 @@ void main() {
       theme: StubeTheme.light(),
       home: SignedInScreen(
         session: session,
-        httpClient: client,
+        httpClient: NoHouseholdOwner(client),
         isSessionActive: isSessionActive ?? (_) => true,
         onAuthenticationFailure: onAuthenticationFailure ?? (_) async {},
         now: now,
@@ -234,7 +235,7 @@ void main() {
         theme: StubeTheme.light(),
         home: SignedInScreen(
           session: await session(tester),
-          httpClient: client,
+          httpClient: NoHouseholdOwner(client),
           isSessionActive: (_) => true,
           onAuthenticationFailure: (_) async {},
           libraryContentBuilder: (_) => const Text('Timeline'),
@@ -1564,7 +1565,7 @@ void main() {
           body: OwnerAlbumsSection(
             openAlbumId: id,
             session: account,
-            httpClient: client,
+            httpClient: NoHouseholdOwner(client),
             isSessionActive: (_) => true,
             onAuthenticationFailure: (_) async {},
             retryDeadline: (_) => until,

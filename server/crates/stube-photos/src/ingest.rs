@@ -798,6 +798,11 @@ async fn handle_lifecycle(
                 .and_then(serde_json::Value::as_str)
                 .ok_or_else(|| error_code("invalid-event"))?;
             let space = event_space(event)?;
+            // Before the albums `hand_over` locks, as every file of the folder takes it, and as
+            // an album check does: an album is never locked while this lock is still to come.
+            sidecar::lock_pairing(tx)
+                .await
+                .map_err(|error| storage_error(&error))?;
             let files: Vec<Uuid> = sqlx::query_scalar(
                 "SELECT file_id FROM m_photos.assets WHERE household_id = $1 AND space_id = $3 \
                  AND (folder_path = $2 OR left(folder_path, length($2) + 1) = $2 || '/') ORDER BY id",
@@ -1605,7 +1610,7 @@ pub(crate) mod tests {
     }
 
     #[derive(Debug, Clone, Copy)]
-    struct TestModules(bool);
+    pub(crate) struct TestModules(pub(crate) bool);
 
     impl HouseholdModules for TestModules {
         fn is_enabled<'a>(

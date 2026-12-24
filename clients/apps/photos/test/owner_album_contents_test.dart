@@ -12,6 +12,7 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'support/album_session.dart';
 import 'support/app_fixture.dart';
 
 void main() {
@@ -79,7 +80,7 @@ void main() {
       theme: StubeTheme.light(),
       home: SignedInScreen(
         session: active,
-        httpClient: client,
+        httpClient: NoHouseholdOwner(client),
         isSessionActive: isActive ?? (_) => true,
         onAuthenticationFailure: onAuthenticationFailure ?? (_) async {},
         retryDeadline: retryDeadline,
@@ -2583,7 +2584,7 @@ void main() {
             body: OwnerAlbumContentsView(
               album: PhotosAlbumSummary.fromJson(album('a1', 'Family')),
               session: active,
-              httpClient: client,
+              httpClient: NoHouseholdOwner(client),
               isSessionActive: (_) => true,
               onAuthenticationFailure: (_) async {},
               retryDeadline: (_) => null,
