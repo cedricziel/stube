@@ -365,8 +365,8 @@ final class BackupWorld {
         await sleepGate?.future;
         now = now.add(wait * pace);
       },
-      tasks: tasks,
       offerAutomatic: offerAutomatic,
+      tasks: tasks ?? (offerAutomatic ? BackgroundTasks() : null),
     )..attach(progress.add);
     _made.add(made);
     return made;

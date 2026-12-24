@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:stube_core/stube_core.dart';
 
 import 'account_scope.dart';
@@ -221,9 +222,25 @@ final class AutomaticBackupControl {
   /// The system's schedule, or null where there is none; kept in step with the choice by [apply].
   final BackgroundTasks? tasks;
 
+  final _on = ValueNotifier<bool?>(null);
+  var _saves = 0;
+
+  /// The choice as last read or saved here; null until [read] or [setAutomatic] ran.
+  ValueListenable<bool?> get on => _on;
+
+  /// Reads the saved choice into [on].
+  Future<void> read() async {
+    final saves = _saves;
+    final saved = await switchFile.isOn();
+    // A choice saved meanwhile is newer than what was read.
+    if (saves == _saves) _on.value = saved;
+  }
+
   /// Turns automatic backup [on] or off and applies it.
   Future<SettingApplied> setAutomatic({required bool on}) async {
     await switchFile.write(on: on);
+    _saves++;
+    _on.value = on;
     return apply();
   }
 

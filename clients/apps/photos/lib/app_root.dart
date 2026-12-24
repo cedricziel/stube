@@ -3404,6 +3404,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           changes: backup?.launcher.states.where(
             (state) => state.phase == FirstRunPhase.ended,
           ),
+          choice: backup?.automatic?.on,
         ),
       ),
     );

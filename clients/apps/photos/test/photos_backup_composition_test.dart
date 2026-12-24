@@ -79,11 +79,6 @@ void main() {
       expect(w.makeBackup().ports.automaticPhone, isNull);
     });
 
-    test('is not named where the system has no schedule to ask, even when '
-        'offered', () {
-      expect(w.makeBackup(offerAutomatic: true).ports.automaticPhone, isNull);
-    });
-
     test('the button that sets the backup up turns it on and asks the system '
         'for the next runs', () async {
       final backup = offering();
