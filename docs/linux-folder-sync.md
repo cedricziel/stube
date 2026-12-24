@@ -40,3 +40,7 @@ Press Ctrl+C to pause. Run `dart run bin/stube.dart disconnect` to forget the pa
 After a remote update, check the printed `Previous-` folder for late saves from an editor that was already open. An interrupted exchange pauses that document. Copy both drafts somewhere safe, disconnect and pair again. Keep enough free space for snapshots and previous copies. Remove old comparison and previous copies manually only after closing editors and checking the contents.
 
 If the server was rebuilt and the browser no longer recognizes the command, run `dart run bin/stube.dart reset-login` and sign in again.
+
+## Include new documents from Files
+
+After pairing, stop the command and run `dart run bin/stube.dart https://home.example tree`. Type `include` to receive new documents and managed subfolders and sync edits inside them. This choice persists. Resolve a nested conflict with its relative path, such as `compare 'Plans/Trip.txt'`. Restore a missing or renamed item to resume discovery. A link or unsupported item can also block a path.

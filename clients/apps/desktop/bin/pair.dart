@@ -108,6 +108,7 @@ final class Pair {
 
   /// Reauthorize before examining any local edit.
   Future<void> check() async {
+    if (_data['folders'] != null) return _treeCheck();
     final items = await children(FilesBackupClient(client), folder!);
     await _receive(items);
   }
@@ -122,7 +123,7 @@ final class Pair {
           .singleOrNull;
       final result = node == null || !node.managed || node.blake3 == null
           ? 'Missing or moved in Files'
-          : await _sync(entry, node);
+          : await _sync(entry, node, local);
       if (result != null) complete = false;
       stdout.writeln('${result ?? "Verified"} ${jsonEncode(name)}');
     }
@@ -141,43 +142,40 @@ final class Pair {
     }
   }
 
-  Future<String?> _sync(_Json entry, FilesNode node) async {
+  Future<String?> _sync(_Json entry, FilesNode node, Directory dir) async {
     final name = node.name;
     if ((node.size ?? 0) > 16 * 1024 * 1024) return 'Over 16 MiB in Files';
     final baseline = entry['hash'] as String?;
-    final bytes = _read(local, name);
+    final bytes = _read(dir, name);
     if (entry['recovery'] != null) {
       return 'Review displaced draft in ${entry["recovery"]}';
     }
     if (entry['conflict'] == true) return _conflict(entry);
     if (entry['pending'] != null && bytes != null) {
-      return _publish(entry, node, bytes);
+      return _publish(entry, node, bytes, dir);
     }
     if (bytes == null) {
       if (baseline != null ||
-          FileSystemEntity.typeSync(
-                '${local.path}/$name',
-                followLinks: false,
-              ) !=
+          FileSystemEntity.typeSync('${dir.path}/$name', followLinks: false) !=
               FileSystemEntityType.notFound) {
         return 'Missing, moved, linked or too large locally';
       }
-      install(local, name, await _download(node));
+      install(dir, name, await _download(node), staging: home);
     } else if (digest(bytes) != node.blake3) {
       if (digest(bytes) != baseline) {
         return node.blake3 == baseline
-            ? await _publish(entry, node, bytes)
+            ? await _publish(entry, node, bytes, dir)
             : _conflict(entry);
       }
       final updated = await _download(node);
-      final latest = _read(local, name);
+      final latest = _read(dir, name);
       if (latest == null || digest(latest) != baseline) {
         return 'Edited during download, both drafts kept';
       }
       final displaced = home.createTempSync('Previous-');
       entry['recovery'] = displaced.path;
       _save();
-      install(local, name, updated, recovery: displaced);
+      install(dir, name, updated, recovery: displaced);
       final old = _read(displaced, name);
       if (old == null || digest(old) != baseline) {
         return 'Review displaced draft in ${displaced.path}';

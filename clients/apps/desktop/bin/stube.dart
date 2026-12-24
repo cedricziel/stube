@@ -14,6 +14,7 @@ part 'conflict.dart';
 part 'linux.dart';
 part 'pair.dart';
 part 'publish.dart';
+part 'tree.dart';
 
 /// The original household no longer has a usable session.
 final class SignedOut implements Exception {}
@@ -165,6 +166,13 @@ Future<void> _login(
     result.account.subject,
     household,
   ]);
+  if (args.length == 2) {
+    stdout.writeln(
+      'Receive new documents and subfolders, and send edits to those documents? Copies remain after disconnect. Type include to confirm.',
+    );
+    if (stdin.readLineSync() != 'include') return;
+    pair.includeTree();
+  }
   if (args.length == 3) {
     final name = args.last;
     if (args[1] == 'compare') {
@@ -258,6 +266,7 @@ Future<List<FilesNode>> children(FilesBackupClient files, String parent) async {
 Future<void> main(List<String> args) async {
   if (!Platform.isLinux ||
       !(args.length == 1 ||
+          args.length == 2 && args[1] == 'tree' ||
           args.length == 3 && ['compare', 'publish'].contains(args[1]))) {
     stderr.writeln('On Linux run dart run bin/stube.dart https://your-server');
     exitCode = 64;

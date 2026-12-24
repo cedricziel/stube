@@ -33,13 +33,20 @@ const _directoryFlag = 0x10000;
 const _nonBlock = 0x800;
 
 T _pinned<T>(Directory dir, T Function(int, Arena) action) => using((arena) {
-  final fd = _open(
-    _cwd,
-    dir.path.toNativeUtf8(allocator: arena),
-    _directoryFlag | _noFollow,
-  );
-  if (fd < 0) throw StateError('Folder missing or linked');
+  var fd = _open(_cwd, '/'.toNativeUtf8(allocator: arena), _directoryFlag);
   try {
+    for (final part
+        in dir.absolute.path.split('/').where((part) => part.isNotEmpty)) {
+      if (part == '..') throw StateError('Unsafe directory');
+      final next = _open(
+        fd,
+        part.toNativeUtf8(allocator: arena),
+        _directoryFlag | _noFollow,
+      );
+      if (next < 0) throw StateError('Folder missing or linked');
+      _close(fd);
+      fd = next;
+    }
     return action(fd, arena);
   } finally {
     _close(fd);
@@ -84,10 +91,12 @@ Directory install(
   String name,
   List<int> bytes, {
   Directory? recovery,
+  Directory? staging,
 }) {
   if (!safeName(name)) throw StateError('Invalid name');
   final exchange = recovery != null;
-  final work = recovery ?? directory.parent.createTempSync('.incoming-');
+  final work =
+      recovery ?? (staging ?? directory.parent).createTempSync('.incoming-');
   final temp = File('${work.path}/$name')..writeAsBytesSync(bytes, flush: true);
   _pinned(directory, (parent, arena) {
     if (_rename(

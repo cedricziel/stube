@@ -9,9 +9,11 @@ extension Resolution on Pair {
         entry['pending'] != null) {
       throw StateError('Check pending transfers first');
     }
-    final nodes = await children(FilesBackupClient(client), folder!);
+    final nodes = _data['folders'] == null
+        ? await children(FilesBackupClient(client), folder!)
+        : [?(await _remoteTree())[name]];
     final node = nodes
-        .where((n) => n.id == entry['id'] && n.name == name)
+        .where((n) => n.id == entry['id'] && n.name == name.split('/').last)
         .singleOrNull;
     if (node == null ||
         !node.managed ||
@@ -38,12 +40,12 @@ extension Resolution on Pair {
     final (entry, node) = await _review(name);
     final bytes = await _download(node);
     final copy = home.createTempSync('Files-draft-');
-    install(copy, name, bytes);
+    install(copy, node.name, bytes);
     entry['conflict'] = true;
     entry['reviewed'] = node.contentVersion;
     entry['reviewedHash'] = node.blake3;
     _save();
-    return File('${copy.path}/$name');
+    return File('${copy.path}/${node.name}');
   }
 
   /// Publish only if the remote draft has not changed since comparison.
@@ -53,7 +55,7 @@ extension Resolution on Pair {
         entry['reviewedHash'] != node.blake3) {
       throw StateError('Compare the current Files draft before publishing');
     }
-    final chosen = _read(local, name);
+    final chosen = _read(_parent(name), node.name);
     if (chosen == null) throw StateError('Local draft unavailable');
     entry.remove('reviewed');
     entry.remove('reviewedHash');
@@ -63,6 +65,6 @@ extension Resolution on Pair {
       _save();
       return null;
     }
-    return _publish(entry, node, chosen);
+    return _publish(entry, node, chosen, _parent(name));
   }
 }

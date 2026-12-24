@@ -18,6 +18,7 @@ extension _Publication on Pair {
     _Json entry,
     FilesNode node,
     List<int> current,
+    Directory dir,
   ) async {
     final version = node.contentVersion;
     if (version == null || version < 1) return 'Missing content version';
@@ -96,7 +97,7 @@ extension _Publication on Pair {
         latest.blake3 != hash) {
       return 'Files changed again';
     }
-    final live = _read(local, node.name);
+    final live = _read(dir, node.name);
     return live != null && digest(live) == hash ? null : 'Later edit pending';
   }
 }
