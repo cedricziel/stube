@@ -1059,6 +1059,22 @@ fn request(
     headers: &[(String, String)],
     body: Option<&str>,
 ) -> Reply {
+    request_bytes(
+        addr,
+        method,
+        path,
+        headers,
+        body.unwrap_or_default().as_bytes(),
+    )
+}
+
+pub fn request_bytes(
+    addr: &str,
+    method: &str,
+    path: &str,
+    headers: &[(String, String)],
+    body: &[u8],
+) -> Reply {
     let mut stream = std::net::TcpStream::connect(addr).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(10)))
@@ -1072,9 +1088,7 @@ fn request(
     }
     head.push_str("\r\n");
     stream.write_all(head.as_bytes()).unwrap();
-    if let Some(body) = body {
-        stream.write_all(body.as_bytes()).unwrap();
-    }
+    stream.write_all(body).unwrap();
     let mut raw = Vec::new();
     stream.read_to_end(&mut raw).unwrap();
     split_response(&raw)
