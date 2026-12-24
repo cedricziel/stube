@@ -31,6 +31,24 @@ final class AutomaticBackupSwitch {
 
   File get _file => File('${durable.path}/$automaticBackupFileName');
 
+  /// The choice as saved, or null when none was made (no file, or one that cannot be read or is
+  /// another account's).
+  Future<bool?> saved() async {
+    try {
+      final json = jsonDecode(await _file.readAsString());
+      if (json is Map &&
+          json['version'] == 1 &&
+          json['server'] == scope.server &&
+          json['account'] == scope.account &&
+          json['automatic'] is bool) {
+        return json['automatic'] as bool;
+      }
+      return null;
+    } on Object {
+      return null;
+    }
+  }
+
   /// Whether automatic backup is on.
   Future<bool> isOn() async {
     try {
@@ -138,7 +156,8 @@ Future<void> reapplyOff(
     final scope = backupScopeFor(record.server, record.accountId);
     final durable = AccountDirectories(base)
         .durableFor(record.server, record.accountId);
-    if (await AutomaticBackupSwitch(durable, scope).isOn()) return;
+    final choice = AutomaticBackupSwitch(durable, scope);
+    if (await choice.isOn()) return;
     await NativeReconcile(
       uploads: uploads,
       accountKey: nativeAccountKey(scope),
@@ -146,6 +165,8 @@ Future<void> reapplyOff(
       automatic: false,
       policy: const BackupPolicy(),
       wanted: (_) async => true,
+      // A person may turn it on while the start is still looking: asked again before each stop.
+      stillWanted: () async => !await choice.isOn(),
     );
   } on Object {
     // Tried again at the next start.
