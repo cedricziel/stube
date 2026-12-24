@@ -557,10 +557,12 @@ async fn thumbnail_route(
         .map_err(|error| Problem::internal(&error))?;
     let opaque = selected.hash.to_string();
     let tag = ETag::new(opaque.clone()).ok_or_else(|| Problem::core(CoreProblem::Internal))?;
-    let immutable = query
-        .v
-        .as_deref()
-        .is_some_and(|version| version.len() == 12 && opaque.starts_with(version));
+    // Access through an album ends at the next request, so such a copy is checked each time.
+    let immutable = selected.library
+        && query
+            .v
+            .as_deref()
+            .is_some_and(|version| version.len() == 12 && opaque.starts_with(version));
     if let Err(failure) = if_none_match.check(&tag) {
         let mut response = match failure {
             IfNoneMatchFailed::NotModified(response) => response.into_response(),
@@ -1003,6 +1005,8 @@ fn parse_range(value: &str) -> ByteRange {
 }
 
 struct SelectedDerivative {
+    /// Whether the caller holds the photo, so a copy may stay in their cache.
+    library: bool,
     format: String,
     hash: stube_sdk::blobs::BlobHash,
 }
@@ -1057,6 +1061,7 @@ async fn select_authorized_derivative(
         return Err(derivative_unavailable());
     };
     let selected = SelectedDerivative {
+        library: authz.check(&mut tx, principal, "library", &object).await?,
         format: row.0.clone(),
         hash: row.1.parse().map_err(|error| Problem::internal(&error))?,
     };
@@ -4281,5 +4286,97 @@ pub(crate) mod tests {
 
         assert_eq!((ids, count), ([pair.still.to_string()].to_vec(), 1));
         assert_eq!(status, http::StatusCode::NOT_FOUND);
+    }
+
+    /// Puts `asset` of `owner` into a new album shared with `friend`.
+    async fn share_through_album(
+        db: &Db,
+        home: stube_sdk::HouseholdId,
+        owner: &Principal,
+        friend: &Principal,
+        asset: Uuid,
+    ) {
+        let mut tx = begin(db, home).await;
+        let album = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO m_photos.albums (household_id, id, owner_account, title) \
+             VALUES (core.current_household(), $1, $2, 'Trip')",
+        )
+        .bind(album)
+        .bind(owner.account_id().unwrap().uuid())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        crate::albums::tests::item(&mut tx, album, asset, owner).await;
+        crate::albums::tests::share_album(&mut tx, owner, album, friend, &[asset]).await;
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn album_only_download_carries_no_file_name() {
+        let db = migrated().await;
+        let home = household(db.db(), "Original album").await;
+        let owner = member(db.db(), home, "member").await;
+        let bob = member(db.db(), home, "member").await;
+        let (id, _) = original_photo(db.db(), home, &owner).await;
+        share_through_album(db.db(), home, &owner, &bob, id).await;
+        let app = gateway_app(db.db(), bob);
+
+        let (status, headers, body) = original(&app, id, "", None).await;
+
+        assert_eq!(status, http::StatusCode::OK);
+        assert_eq!(&body[..], CLIP_BYTES);
+        assert_eq!(
+            headers[http::header::CONTENT_DISPOSITION],
+            "inline; filename=\"2026-07-12_100000.jpg\"; filename*=UTF-8''2026-07-12_100000.jpg"
+        );
+        assert!(
+            headers
+                .values()
+                .all(|value| !value.to_str().unwrap_or_default().contains("100%"))
+        );
+        let (status, _, body) =
+            fetch(&app, &format!("/api/photos/v1/assets/{id}"), None, None).await;
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(status, http::StatusCode::OK, "{body}");
+        assert_eq!(body["file_name"], "2026-07-12_100000.jpg");
+        assert_eq!(body["file_path"], serde_json::Value::Null);
+    }
+
+    #[tokio::test]
+    async fn album_only_thumbnail_is_not_immutable() {
+        let db = migrated().await;
+        let home = household(db.db(), "Album thumbnail").await;
+        let owner = member(db.db(), home, "member").await;
+        let bob = member(db.db(), home, "member").await;
+        let mut tx = begin(db.db(), home).await;
+        let id = asset(&mut tx, &owner, Uuid::now_v7(), "2026-07-12 10:00:00").await;
+        let hash = blake3::hash(b"usable preview bytes").to_hex().to_string();
+        sqlx::query(
+            "INSERT INTO m_photos.derivatives (household_id, asset_id, variant, format, \
+             blob_hash, width, height, bytes) VALUES (core.current_household(), $1, \
+             'thumb', 'webp', $2, 256, 192, 20)",
+        )
+        .bind(id)
+        .bind(&hash)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        share_through_album(db.db(), home, &owner, &bob, id).await;
+        let app = gateway_app(db.db(), bob);
+        let path = format!(
+            "/api/photos/v1/assets/{id}/thumbnail/thumb?v={}",
+            &hash[..12]
+        );
+
+        for if_none_match in [None, Some(format!("\"{hash}\""))] {
+            let (status, headers, _) =
+                get_raw_with_auth(&app, &path, if_none_match.as_deref(), Some("timeline-test"))
+                    .await;
+
+            assert!(status.is_success() || status == http::StatusCode::NOT_MODIFIED);
+            assert_eq!(headers[http::header::CACHE_CONTROL], "private, no-cache");
+        }
     }
 }

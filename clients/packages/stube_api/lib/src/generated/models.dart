@@ -2031,6 +2031,8 @@ class PhotosAlbum {
     required this.createdAt,
     required this.description,
     required this.id,
+    this.notShownToOthers,
+    this.owner,
     required this.revision,
     required this.role,
     required this.sort,
@@ -2044,6 +2046,10 @@ class PhotosAlbum {
     createdAt: DateTime.parse(json['created_at'] as String),
     description: json['description'] as String,
     id: json['id'] as String,
+    notShownToOthers: json['not_shown_to_others'] == null
+        ? null
+        : json['not_shown_to_others'] as int,
+    owner: json['owner'] == null ? null : json['owner'] as String,
     revision: json['revision'] as int,
     role: json['role'] as String,
     sort: json['sort'] as String,
@@ -2056,6 +2062,8 @@ class PhotosAlbum {
   final DateTime createdAt;
   final String description;
   final String id;
+  final int? notShownToOthers;
+  final String? owner;
   final int revision;
   final String role;
   final String sort;
@@ -2067,6 +2075,8 @@ class PhotosAlbum {
     'created_at': createdAt.toUtc().toIso8601String(),
     'description': description,
     'id': id,
+    if (notShownToOthers != null) 'not_shown_to_others': notShownToOthers!,
+    if (owner != null) 'owner': owner!,
     'revision': revision,
     'role': role,
     'sort': sort,
@@ -2133,6 +2143,7 @@ class PhotosAlbumSummary {
     this.cover,
     required this.description,
     required this.id,
+    this.owner,
     required this.role,
     required this.shared,
     required this.title,
@@ -2145,6 +2156,7 @@ class PhotosAlbumSummary {
         cover: json['cover'] == null ? null : json['cover'] as String,
         description: json['description'] as String,
         id: json['id'] as String,
+        owner: json['owner'] == null ? null : json['owner'] as String,
         role: json['role'] as String,
         shared: json['shared'] as bool,
         title: json['title'] as String,
@@ -2155,6 +2167,7 @@ class PhotosAlbumSummary {
   final String? cover;
   final String description;
   final String id;
+  final String? owner;
   final String role;
   final bool shared;
   final String title;
@@ -2164,6 +2177,7 @@ class PhotosAlbumSummary {
     if (cover != null) 'cover': cover!,
     'description': description,
     'id': id,
+    if (owner != null) 'owner': owner!,
     'role': role,
     'shared': shared,
     'title': title,

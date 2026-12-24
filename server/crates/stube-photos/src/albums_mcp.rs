@@ -51,9 +51,8 @@ pub(crate) fn tools() -> Result<[ToolSpec; 7], IncompleteTool> {
     let get = ToolSpec::builder(
         "get_album",
         "Get album",
-        "Reads one of the caller's albums. An album that is unknown or not the caller's is \
-         `not-found`, whatever the reason. The cover is shown only while the caller holds that \
-         photo in their library.",
+        "Reads an album of the caller's own or shared with them. An album that is unknown or \
+         neither is `not-found`, whatever the reason. The cover is a photo the caller may see.",
     )
     .input_schema(serde_json::json!({
         "type": "object",
@@ -71,11 +70,12 @@ pub(crate) fn tools() -> Result<[ToolSpec; 7], IncompleteTool> {
     let list = ToolSpec::builder(
         "list_albums",
         "List albums",
-        "Lists the caller's own albums, newest change first, a page at a time. `filter` is \
-         `owned` (the default), `shared` or `all`; while albums are owner-only `shared` is empty \
-         and `all` is the same as `owned`. `count` is the photos in the album that the caller \
-         holds and that are not in the trash; `cover` is the chosen cover while it is one of \
-         them, otherwise the newest of them. Pass `next_cursor` as `cursor` for the next page.",
+        "Lists albums, newest change first, a page at a time. `filter` is `owned` (the default, \
+         the caller's own), `shared` (albums others share with the caller) or `all`. In the \
+         caller's own album `count` is the photos the caller holds that are not in the trash; \
+         in a shared one it is the photos the caller may see. `cover` is the chosen cover while \
+         it is one of those, otherwise the newest of them. Pass `next_cursor` as `cursor` for \
+         the next page.",
     )
     .input_schema(serde_json::json!({
         "type": "object",
@@ -148,10 +148,11 @@ fn list_assets_tool() -> Result<ToolSpec, IncompleteTool> {
     ToolSpec::builder(
         "list_album_assets",
         "List the photos of an album",
-        "Lists the photos of one of the caller's albums in the album's sort, a page at a time. \
-         It lists only photos the caller holds that are not in the trash and that they have not \
-         hidden; a clip that belongs to a listed still is not an entry of its own. An album that \
-         is unknown or not the caller's is `not-found`, whatever the reason. Pass `next_cursor` \
+        "Lists an album's photos in the album's sort, a page at a time. In the caller's own \
+         album these are the photos they hold that are not in the trash and that they have not \
+         hidden; in one shared with them, the photos they may see. A clip that belongs to a \
+         listed still is not an entry of its own. An album that is unknown, or neither the \
+         caller's nor shared with them, is `not-found`, whatever the reason. Pass `next_cursor` \
          as `cursor` for the next page.",
     )
     .input_schema(serde_json::json!({

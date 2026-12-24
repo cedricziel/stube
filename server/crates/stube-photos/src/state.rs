@@ -12,6 +12,7 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 use stube_sdk::ModuleCtx;
+use stube_sdk::authz::Authz;
 use stube_sdk::authz::{MAX_BATCH, ObjectRef};
 use stube_sdk::mcp::{IncompleteTool, OutputTrust, ToolAnnotations, ToolCallCtx, ToolSpec};
 use stube_sdk::openapi::PartialSchema as _;
@@ -303,6 +304,8 @@ pub(crate) async fn set_state(
                 .map(|(id, _)| *id),
         );
     }
+    let through_album = seen_through_album(&mut tx, authz, principal, &viewable).await?;
+    viewable.retain(|id| !through_album.contains(id));
     let candidates: Vec<Uuid> = live.iter().map(|(id, _)| *id).collect();
     let changeable: Vec<Uuid> = sqlx::query_scalar(concat!(
         "SELECT a.id FROM m_photos.assets a \
@@ -343,6 +346,41 @@ pub(crate) async fn set_state(
         })
         .collect::<Result<Vec<_>, Problem>>()?;
     Ok(PhotosSetStateResult { results })
+}
+
+/// Of the photos the caller views, those an album grant may be all that shows them. A shared
+/// album is for looking, so its viewer sets no flags.
+async fn seen_through_album(
+    tx: &mut stube_sdk::scope::HouseholdTx,
+    authz: &dyn Authz,
+    principal: &Principal,
+    viewable: &[Uuid],
+) -> Result<BTreeSet<Uuid>, Problem> {
+    let granted: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT DISTINCT asset_id FROM m_photos.album_grants WHERE asset_id = ANY($1)",
+    )
+    .bind(viewable)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let mut through = BTreeSet::new();
+    for chunk in granted.chunks(MAX_BATCH) {
+        let objects: Vec<ObjectRef> = chunk
+            .iter()
+            .map(|id| ObjectRef::new("photos/asset", *id))
+            .collect();
+        let library = authz
+            .check_batch(tx, principal, "library", &objects)
+            .await?;
+        through.extend(
+            chunk
+                .iter()
+                .zip(library)
+                .filter(|(_, library)| !library)
+                .map(|(id, _)| *id),
+        );
+    }
+    Ok(through)
 }
 
 /// Writes the flags on the caller's rows in one atomic upsert per asset; the version moves, and

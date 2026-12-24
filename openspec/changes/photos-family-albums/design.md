@@ -36,7 +36,7 @@ A viewer sees exactly the photos with a tuple for that album, never more through
 
 Identical copies are shown once, as in `photos-identical-once`. The tuple is written for the listed copy only, the oldest copy the owner may pass on. A viewer who has their own copy sees the album's photo, and their own copy stays in their timeline; the album says nothing about it.
 
-A viewer cannot favourite, archive, hide, add or remove in a shared album, and sees no file name or path.
+A viewer cannot favourite, archive, hide, add or remove in a shared album, and sees no file name or path. A photo seen only through an album grant, in no library of the caller, takes no flags. The album carries the owner as an account id; clients take the name from the household's member list, since modules have no name lookup.
 
 A download by a caller without `library` is named from the time taken and the file's extension, `YYYY-MM-DD_HHMMSS.ext`. `Content-Disposition` and every other header carry that name only, never the file's own. The extension is lowercased and kept only when it is 1 to 8 ASCII letters or digits.
 
