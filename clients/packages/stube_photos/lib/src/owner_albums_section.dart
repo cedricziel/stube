@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'left_behind_albums.dart';
 import 'owner_album_contents_view.dart';
 import 'photos_link_problem.dart';
 import 'photos_search_screen.dart' show photoFindShortcuts;
@@ -91,6 +92,12 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
 
   /// Display names by account id; empty until a shared album needs one.
   Map<String, String> _names = const {};
+
+  /// Shared albums of people who left, which only a household owner may read.
+  List<PhotosLeftBehindAlbum> _leftBehind = const [];
+  int _leftBehindRead = 0;
+  bool _leftBehindOpen = false;
+  final _leftBehindEntry = FocusNode();
   String? _nextCursor;
   String? _failedCursor;
   bool _failedFirstPage = false;
@@ -228,6 +235,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     _newAlbum.dispose();
     _albumRow.dispose();
     _rename.dispose();
+    _leftBehindEntry.dispose();
     _filterFocus.dispose();
     _filter.dispose();
     _nameFocus.dispose();
@@ -269,7 +277,10 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
   /// Reads the pages on screen again and swaps them in once all are there, so the list neither
   /// empties nor gets shorter. While something covers the list, it waits for the way back.
   Future<void> _refreshQuietly() async {
-    if (_openAlbum != null || _editing != null || _creating) {
+    if (_openAlbum != null ||
+        _editing != null ||
+        _creating ||
+        _leftBehindOpen) {
       _stale = true;
       return;
     }
@@ -331,6 +342,49 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     } on Object {
       // The album is useful without the name.
     }
+  }
+
+  /// Reads the albums left behind. Nobody asked for them, so a refusal, which everyone but a
+  /// household owner gets, and any other failure only leave their entry out.
+  Future<void> _loadLeftBehind() async {
+    if (_leftBehindOpen) {
+      _stale = true;
+      return;
+    }
+    final session = widget.session;
+    final read = ++_leftBehindRead;
+    bool current() =>
+        mounted &&
+        read == _leftBehindRead &&
+        identical(session, widget.session) &&
+        widget.isSessionActive(session);
+    var albums = const <PhotosLeftBehindAlbum>[];
+    try {
+      albums = await LeftBehindAlbumsClient(
+        session: session,
+        httpClient: widget.httpClient,
+        isCurrent: current,
+        onAuthenticationFailure: (_) async {},
+      ).list();
+    } on Object {
+      // Left out.
+    }
+    if (current()) setState(() => _leftBehind = albums);
+  }
+
+  void _openLeftBehind() {
+    // An answer still under way would bring back what is deleted there.
+    _leftBehindRead++;
+    setState(() => _leftBehindOpen = true);
+  }
+
+  void _closeLeftBehind() {
+    final opener = _sectionFocus.hasFocus
+        ? (_leftBehind.isEmpty ? _newAlbum : _leftBehindEntry)
+        : null;
+    if (opener != null) _sectionFocus.requestFocus();
+    setState(() => _leftBehindOpen = false);
+    _returnToList(opener);
   }
 
   Future<void> _openLinkedAlbum() async {
@@ -500,6 +554,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       _loadingMore = false;
     });
     if (_shared && replace && _albums.isNotEmpty) unawaited(_loadNames());
+    if (!_shared && replace && widget.addAssetIds == null) {
+      unawaited(_loadLeftBehind());
+    }
   }
 
   void _pageFailed(Object error, String? cursor) {
@@ -1044,6 +1101,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       !_creating &&
       _editing == null &&
       _openAlbum == null &&
+      !_leftBehindOpen &&
       (_albums.isNotEmpty || (!_loading && _error == null));
 
   void _findAlbum() {
@@ -1168,6 +1226,27 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     }
     if (_linkedId != null) return _linkedAlbum();
     final remaining = _remaining;
+    if (_leftBehindOpen) {
+      return LeftBehindAlbums(
+        albums: _leftBehind,
+        session: widget.session,
+        httpClient: widget.httpClient,
+        isSessionActive: widget.isSessionActive,
+        onAuthenticationFailure: widget.onAuthenticationFailure,
+        onRetryAfter: (delay) {
+          widget.onRetryAfter(widget.session, _now.add(delay));
+          _watchDeadline();
+        },
+        onDeleted: (id) => setState(
+          () => _leftBehind = [
+            for (final album in _leftBehind)
+              if (album.id != id) album,
+          ],
+        ),
+        onBack: _closeLeftBehind,
+        enabled: remaining == null,
+      );
+    }
     if (!_started) {
       if (remaining == null) return const StubeLoading(label: 'Loading albums');
       return const Align(
@@ -1376,6 +1455,17 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
           TextButton(
             onPressed: _loadNextPage,
             child: const Text('Load more albums'),
+          ),
+        if (_leftBehind.isNotEmpty &&
+            !_shared &&
+            query.isEmpty &&
+            widget.addAssetIds == null)
+          ListTile(
+            focusNode: _leftBehindEntry,
+            title: Text('Albums left behind (${_leftBehind.length})'),
+            textColor: Theme.of(context).colorScheme.onSurfaceVariant,
+            trailing: const Icon(Icons.chevron_right),
+            onTap: _openLeftBehind,
           ),
       ],
     );

@@ -56,3 +56,24 @@ Future<AccountSession> albumSession(
     tokens: tokens,
   );
 }
+
+/// [inner] on a server where the account is no household owner: the Albums tab's question for
+/// albums left behind is refused without reaching [inner], so a test counts its own requests.
+final class NoHouseholdOwner extends http.BaseClient {
+  NoHouseholdOwner(this.inner);
+
+  final http.Client inner;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async =>
+      request.url.path == '/api/photos/v1/albums/left-behind'
+      ? http.StreamedResponse(
+          http.ByteStream.fromBytes(
+            '{"type":"urn:stube:problem:forbidden","title":"Forbidden","status":403}'
+                .codeUnits,
+          ),
+          403,
+          headers: {'content-type': 'application/problem+json'},
+        )
+      : inner.send(request);
+}
