@@ -262,6 +262,17 @@ async fn conditional_card_transfer() {
     let phone = app(&ctx, user(h, Role::Member));
     let created = send(&phone, "PUT", SHOP, Some((IF_NONE_MATCH, "*")), CARD).await;
     assert_eq!(created.status(), 201);
+    let duplicate = send(
+        &phone,
+        "PUT",
+        "/dav/contacts/household/other.vcf",
+        Some((IF_NONE_MATCH, "*")),
+        CARD,
+    )
+    .await;
+    assert_eq!(duplicate.status(), 403);
+    let xml = to_bytes(duplicate.into_body(), 65536).await.unwrap();
+    assert!(std::str::from_utf8(&xml).unwrap().contains(SHOP));
     let tag = created.headers()[ETAG].to_str().unwrap();
     let get = send(&phone, "GET", SHOP, None, "").await;
     assert_eq!(get.headers()[ETAG], tag);

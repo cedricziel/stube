@@ -32,17 +32,19 @@ fn resource(path: &str) -> Option<&str> {
     .then_some(name)
 }
 
-fn error(name: &str) -> Response {
+fn error(element: &str) -> Response {
     (Status::FORBIDDEN,[(CONTENT_TYPE,"application/xml; charset=utf-8")],
-        format!(r#"<D:error xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:carddav"><C:{name}/></D:error>"#)).into_response()
+        format!(r#"<D:error xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:carddav">{element}</D:error>"#)).into_response()
 }
 
 fn problem(p: Problem) -> Response {
-    if p.status() == Status::CONFLICT {
-        error("no-uid-conflict")
-    } else {
-        p.status().into_response()
-    }
+    p.status().into_response()
+}
+
+fn conflict(href: &str) -> Response {
+    error(&format!(
+        "<C:no-uid-conflict><D:href>{BOOK}{href}</D:href></C:no-uid-conflict>"
+    ))
 }
 
 fn tag(id: Uuid) -> ETag {
@@ -130,23 +132,31 @@ async fn transfer(book: &mut Book, req: &Request, body: &[u8]) -> Result<Respons
         req.matching.check(&tag(id)).map_err(problem)?;
         Some(id)
     };
-    if let (Method::DELETE, Some(id)) = (&req.method, expected) {
+    if req.method == Method::DELETE
+        && let Some(id) = expected
+    {
         book.delete(href, id).await.map_err(problem)?;
         return Ok(Status::NO_CONTENT.into_response());
     }
     let card = std::str::from_utf8(body)
         .ok()
         .and_then(Card::parse)
-        .ok_or_else(|| error("valid-address-data"))?;
-    let (status, id) = match expected {
-        Some(id) => (
-            Status::NO_CONTENT,
-            book.replace(href, id, &card).await.map_err(problem)?,
-        ),
-        None => (
-            Status::CREATED,
-            book.create(href, &card).await.map_err(problem)?,
-        ),
+        .ok_or_else(|| error("<C:valid-address-data/>"))?;
+    let (status, result) = match expected {
+        Some(id) => (Status::NO_CONTENT, book.replace(href, id, &card).await),
+        None => (Status::CREATED, book.create(href, &card).await),
+    };
+    let id = match result {
+        Ok(id) => id,
+        Err(p) if p.status() == Status::CONFLICT => {
+            let existing = book.href_for_uid(card.uid()).await.map_err(problem)?;
+            let target = existing
+                .as_deref()
+                .filter(|name| resource(&format!("{BOOK}{name}")).is_some())
+                .unwrap_or(href);
+            return Err(conflict(target));
+        }
+        Err(p) => return Err(problem(p)),
     };
     Ok((status, tag(id), ()).into_response())
 }
