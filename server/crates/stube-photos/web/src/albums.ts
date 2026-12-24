@@ -222,6 +222,8 @@ export interface AlbumDetail {
   readonly role: string;
   /** The owner's account id; the album of someone who left has none. */
   readonly owner?: string | null;
+  /** For the owner of a shared album: how many of its photos others do not see. */
+  readonly not_shown_to_others?: number | null;
   readonly updated_at: string;
 }
 
@@ -696,3 +698,22 @@ export const sharedCaption = (album: AlbumSummary, names: ReadonlyMap<string, st
   const name = album.owner ? names.get(album.owner) : undefined;
   return name ? `Shared by ${name} · ${countLabel(album.count)}` : countLabel(album.count);
 };
+
+/** Why others may not see every photo of an album. */
+const NOT_SHOWN_WHY = "They only see photos you can edit and have not hidden.";
+
+/**
+ * What the share screen says of the photos others do not see, in the words of the Photos app.
+ * Nothing while the server sends no count: that is so before the first share, and the album read
+ * cannot tell it from a library too large to count.
+ */
+export function notShownLabel(count: number | null | undefined): string | null {
+  if (count === null || count === undefined) return null;
+  if (count < 1) return "Others see every photo in this album.";
+  if (count === 1) return `1 photo is not shown to others. ${NOT_SHOWN_WHY}`;
+  const n = new Intl.NumberFormat("en").format(count);
+  return `${n} photos are not shown to others. ${NOT_SHOWN_WHY}`;
+}
+
+/** The roles an album is shared as: looking only. */
+export const ALBUM_ROLES_SHARED: Readonly<Record<string, string>> = { viewer: "Can view" };

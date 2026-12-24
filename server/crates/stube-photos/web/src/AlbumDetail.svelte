@@ -1,12 +1,14 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import { ProblemError } from "@stube/sdk";
-  import type { ApiAccess } from "@stube/sdk";
+  import type { ApiAccess, ModuleContext } from "@stube/sdk";
   import { Button, ProblemView, Spinner } from "@stube/ui";
   import AlbumPhotos from "./AlbumPhotos.svelte";
   import EditAlbumDialog from "./EditAlbumDialog.svelte";
+  import { features } from "./features.ts";
   import LeaveAlbum from "./LeaveAlbum.svelte";
   import { memberNames } from "./members.ts";
+  import ShareAlbum from "./ShareAlbum.svelte";
   import { getAlbum, stamp, type AlbumDetail as AlbumDetailData } from "./albums.ts";
 
   /**
@@ -15,6 +17,7 @@
    * are worded alike, so the screen never tells more than an answer does.
    */
   let {
+    ctx,
     api,
     signal,
     id,
@@ -25,6 +28,7 @@
     onremovalstart,
     onremovalsettled,
   }: {
+    ctx: ModuleContext;
     api: ApiAccess;
     signal: AbortSignal;
     id: string | null;
@@ -223,6 +227,20 @@
       >
         Edit album
       </Button>
+      {#if features.sharing}
+        <ShareAlbum
+          {ctx}
+          id={album.id}
+          title={album.title}
+          notShown={album.not_shown_to_others}
+          onopen={() => {
+            void reread();
+          }}
+          onchange={() => {
+            void reread();
+          }}
+        />
+      {/if}
     {:else if status === "ready" && album}
       <LeaveAlbum
         {api}
