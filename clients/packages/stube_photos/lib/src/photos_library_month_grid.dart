@@ -9,6 +9,10 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'photos_library_tile_return.dart';
 import 'photos_library_visibility.dart';
+import 'photos_timeline_layout.dart';
+import 'photos_timeline_rows.dart';
+
+part 'photos_library_timeline_grid.dart';
 
 /// A thumbnail that failed for a reason that may pass.
 ///
@@ -941,6 +945,7 @@ class _PhotosLibraryTile extends StatefulWidget {
     this.onOpenVideo,
     this.semanticsEpoch = 0,
     this.tileReturn,
+    super.key,
   });
 
   final PhotosLibraryTileReturn? tileReturn;
