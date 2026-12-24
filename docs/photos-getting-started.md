@@ -120,6 +120,8 @@ If the network drops during a run, or Wi-Fi where your settings need it, the run
 
 On an iPhone or an Android phone, the Backup screen has a switch, **Keep backing up automatically**. It is off until you turn it on. Photos then backs up new photos by itself, without being open, under your backup settings. The phone decides when a run happens: on Android usually within a minute of a new photo, on an iPhone it can take hours. On Android, a run that takes a while shows a notification.
 
+If Backup says your phone could not schedule automatic backup, your choice is still saved. Use **Back up now** to send your photos. Photos asks the phone to schedule backup again the next time the app starts.
+
 If automatic backup is on and no backup has finished for 24 hours, the Library and the Backup screen say since when, and why the last try stopped. Press **Open Backup** on the Library to see what to do. If the backup only waits for the phone, such as for Wi-Fi, the charger or a network connection, just the Backup screen says so. The notice goes after the next backup that finishes. This phone shows no system notification for it.
 
 ## Regenerate the sample renders

@@ -237,6 +237,14 @@ On iOS the app SHALL transfer uploads through a background `URLSession` it owns,
 - **THEN** no background run is asked for, and nothing asks the person
 - **AND** "Keep backing up automatically" on the Backup screen turns it on, and off again
 
+#### Scenario: The phone refuses automatic backup scheduling
+
+- **WHEN** a person enables automatic backup during setup or on the Backup screen and the phone rejects the scheduling request
+- **THEN** Backup keeps the choice on and says automatic backup could not be scheduled, with a way to back up manually
+- **AND** on iPhone either accepted request suffices because both can start a backup
+- **AND** a later successful schedule or turning the choice off clears the scheduling warning
+- **AND** refusing a cancellation does not prevent the app from stopping uploads or saving the off choice
+
 #### Scenario: A stale token in a background upload
 
 - **WHEN** a background upload reaches the server after its access token expired and the server answers `401`

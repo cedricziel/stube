@@ -98,8 +98,13 @@ class _AutomaticBackupSwitchTileState extends State<AutomaticBackupSwitchTile> {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final on = _on;
     final applied = _applied;
+    final refused =
+        !_saving && on == true && widget.control.scheduleFailed.value;
     final note = _notSaved
         ? "Couldn't save this. Try again."
+        : refused
+        ? 'Saved, but your ${widget.phone} could not schedule automatic backup. '
+              'Use “Back up now”. Photos will try scheduling again next time it starts.'
         : applied == null || applied.inEffect
         ? null
         : applied.failed
@@ -118,9 +123,10 @@ class _AutomaticBackupSwitchTileState extends State<AutomaticBackupSwitchTile> {
           key: const ValueKey('photos-backup-automatic'),
           flush: true,
           title: 'Keep backing up automatically',
-          subtitle:
-              'Your ${widget.phone} decides when; it can take hours. '
-              'Photos need not be open.',
+          subtitle: refused
+              ? null
+              : 'Your ${widget.phone} decides when; it can take hours. '
+                    'Photos need not be open.',
           value: on ?? false,
           onChanged: on == null || _saving ? null : _change,
         ),

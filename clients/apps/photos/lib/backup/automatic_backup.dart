@@ -222,6 +222,11 @@ final class AutomaticBackupControl {
   /// The system's schedule, or null where there is none; kept in step with the choice by [apply].
   final BackgroundTasks? tasks;
 
+  final _scheduleFailed = ValueNotifier(false);
+
+  /// Whether the phone refused the last schedule change in this session.
+  ValueListenable<bool> get scheduleFailed => _scheduleFailed;
+
   final _on = ValueNotifier<bool?>(null);
   var _saves = 0;
 
@@ -257,7 +262,7 @@ final class AutomaticBackupControl {
   }) async {
     final schedule = tasks;
     if (schedule != null) {
-      await keepScheduled(
+      _scheduleFailed.value = !await keepScheduled(
         switchFile: switchFile,
         policy: () async {
           try {
@@ -270,7 +275,7 @@ final class AutomaticBackupControl {
       );
     }
     final native = uploads;
-    if (native == null) return const SettingApplied();
+    if (native == null) return SettingApplied(failed: _scheduleFailed.value);
     final automatic = await switchFile.isOn();
     // Off stops everything and drops it, whatever the policy is: it is not even read, so a policy
     // that cannot be read cannot keep the system's tasks going.
@@ -280,6 +285,9 @@ final class AutomaticBackupControl {
           policy: automatic ? await policy() : const BackupPolicy(),
           wanted: wanted ?? this.wanted,
         );
-    return SettingApplied(stillRunning: done.stillRunning, failed: done.failed);
+    return SettingApplied(
+      stillRunning: done.stillRunning,
+      failed: done.failed || _scheduleFailed.value,
+    );
   }
 }
