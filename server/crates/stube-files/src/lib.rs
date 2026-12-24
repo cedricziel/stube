@@ -152,11 +152,7 @@ impl Module for Files {
         for route in purge::routes() {
             contributions.add(route);
         }
-        contributions.add(versions::route());
-        contributions.add(versions::restore_route_spec());
-        contributions
-            .add(versions::restore_tool().map_err(|error| ModuleError(error.to_string()))?);
-        contributions.add(versions::tool().map_err(|error| ModuleError(error.to_string()))?);
+        add_history(contributions)?;
         for route in uploads::routes() {
             contributions.add(route);
         }
@@ -262,6 +258,14 @@ impl Module for Files {
         self.install_job_context(&ctx);
         Ok(())
     }
+}
+
+fn add_history(contributions: &mut Contributions) -> Result<(), ModuleError> {
+    contributions.add(versions::route());
+    contributions.add(versions::restore_route_spec());
+    contributions.add(versions::restore_tool().map_err(|error| ModuleError(error.to_string()))?);
+    contributions.add(versions::tool().map_err(|error| ModuleError(error.to_string()))?);
+    Ok(())
 }
 
 fn add_mount_jobs(contributions: &mut Contributions) {
