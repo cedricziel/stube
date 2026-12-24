@@ -30,8 +30,15 @@ impl<'a> Series<'a> {
         (source.len() <= MAX_BYTES).then_some(())?;
         let text = std::str::from_utf8(source).ok()?;
         let mut physical = text.strip_suffix("\r\n")?.split("\r\n");
-        let mut unfolded = physical.next()?.to_owned();
+        let first = physical.next()?;
+        if first.contains(['\r', '\n']) {
+            return None;
+        }
+        let mut unfolded = first.to_owned();
         for line in physical {
+            if line.contains(['\r', '\n']) {
+                return None;
+            }
             if let Some(rest) = line.strip_prefix([' ', '\t']) {
                 unfolded.push_str(rest);
             } else {

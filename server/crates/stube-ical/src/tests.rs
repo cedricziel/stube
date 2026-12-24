@@ -68,6 +68,7 @@ fn rejects_excessive_count_and_malformed_folds() {
         ORIGINAL.replace("COUNT=3", "COUNT=4294967295"),
         ORIGINAL.replace("Practice", "Prac\r\n\r\n \ttice"),
         ORIGINAL.replace("Practice", "Prac\ntice"),
+        ORIGINAL.replace("Practice pickup", "Practice pickup\r\r\n \nSEQUENCE:1"),
         ORIGINAL.replace("COUNT=3", "COUNT=+3"),
     ] {
         assert!(Series::parse(invalid.as_bytes()).is_none());
