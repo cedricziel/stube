@@ -17,13 +17,14 @@ import 'photos_send_copy.dart';
 import 'photos_video_page.dart';
 import 'shared_album_leave.dart';
 
-/// Closes the photo or the share page open inside an album, for a system Back.
+/// Lets a host's Back close what is open inside an album or the album picker first.
 class AlbumInnerBack {
-  bool Function()? _step;
+  /// Set by the view inside.
+  bool Function()? step;
 
-  /// Goes back one step inside the album, or holds a Back that has to wait. False when the album
-  /// itself is what is open.
-  bool close() => _step?.call() ?? false;
+  /// Goes back one step inside, or holds a Back that has to wait. False when nothing is open
+  /// inside, so the host takes the Back itself.
+  bool close() => step?.call() ?? false;
 }
 
 /// A session-scoped view of one album's contents. Only its owner gets the actions that change it.
@@ -201,7 +202,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   @override
   void initState() {
     super.initState();
-    widget.innerBack?._step = _closeInner;
+    widget.innerBack?.step = _closeInner;
     if (widget.focusBackOnOpen) _albumsBack.requestFocus();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;

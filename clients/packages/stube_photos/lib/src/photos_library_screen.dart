@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'owner_album_contents_view.dart' show AlbumInnerBack;
 import 'owner_albums_section.dart';
 import 'photos_library_failure.dart';
 import 'photos_library_go_to_month.dart';
@@ -1463,6 +1464,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   void _closeSelection() {
     final selection = _selection;
     if (selection == null) return;
+    if (selection.choosing && _pickerBack.close()) return;
     setState(() {
       if (selection.choosing) {
         selection.choosing = false;
@@ -1784,6 +1786,8 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     ];
   }
 
+  final _pickerBack = AlbumInnerBack();
+
   Widget _albumPicker(
     _Selection selection,
     PhotosLibraryMonthLoader owner,
@@ -1802,6 +1806,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       session: session,
       addAssetIds: [for (final p in photos) p.item.id],
       addsVideo: selection.hasVideo,
+      pickerBack: _pickerBack,
       httpClient: factory(session: session, isCurrent: current).httpClient,
       isSessionActive: (_) => current(),
       onAuthenticationFailure: (_) async {
