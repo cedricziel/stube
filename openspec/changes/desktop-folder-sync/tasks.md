@@ -1,0 +1,17 @@
+# Tasks
+
+## 1. Take a document offline
+
+- [ ] 1.1 Start with `pair_home_folder_opens_itinerary_offline` and `hidden_folder_creates_no_pairing`. Add a Linux desktop target with sign-in, folder selection, retention notice, exclusions and verified local copies. Update the client skill for running the new target.
+- [ ] 1.2 Start with `disconnect_keeps_drafts_and_stops_transfers` and `unsafe_names_and_links_stay_outside_pairing`. Show the local folder, last verified check and how to disconnect safely.
+
+## 2. Receive edits from Files
+
+- [ ] 2.1 Fail `remote_edit_reaches_unchanged_laptop` and `interrupted_download_preserves_original` first. Refresh ordinary documents safely while running and show pending or failed transfers.
+- [ ] 2.2 Fail `removed_document_never_deletes_other_copy` and `revoked_access_stops_reconciliation` first. Explain missing files, account changes and lost access without revealing hidden metadata.
+
+## 3. Publish offline edits and resolve conflicts
+
+- [ ] 3.1 Start with `restart_publishes_offline_edit_once_after_lost_reply`, `restart_replays_original_bytes_after_local_reedit` and `replacement_checks_content_version_after_metadata_change`. Persist immutable request bytes and later edits separately and conditionally replace only the reviewed version. Exercise the real Files service.
+- [ ] 3.2 Start with `concurrent_edits_keep_both_drafts`, `edit_during_download_survives` and `late_remote_edit_reopens_conflict`. Let the member compare drafts and confirm the chosen result. Document setup, limits and recovery in the user guide.
+- [ ] 3.3 Verify `concurrent_edits_keep_both_drafts` on a Linux laptop with a second editor in Files. Run focused Flutter tests, analysis, `make check-dart-visuals`, `make spec-check` and the verify skill. Require all applicable PR checks to pass.

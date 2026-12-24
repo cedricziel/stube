@@ -114,6 +114,20 @@ Every returned share SHALL carry an `etag` that differs whenever its role, audie
 - **WHEN** X changes a share with an `etag` read before another change to it, or without `If-Match`
 - **THEN** the response is 412 with problem type `urn:stube:problem:precondition-failed` and the share stays as the other change left it
 
+### Requirement: Share panel changes a share in place
+
+The web share panel SHALL change the role of a share listed with an `etag` through `PATCH /api/v1/shares/{id}`. For a share listed without one, which an older server returns, it SHALL share again with the same subject, audience and expiry.
+
+#### Scenario: The person was removed while the panel was open
+
+- **WHEN** X's panel lists Y, another device of X removes Y, and X picks another role for Y in the panel
+- **THEN** the panel says that Y's access was removed, reads the list again without Y, and Y has no access
+
+#### Scenario: Somebody else changed the share first
+
+- **WHEN** X picks a role for Y after another manager changed Y's share
+- **THEN** the panel says so and shows the role the other manager set
+
 ### Requirement: Shares may expire
 
 A share request MAY include `expires_at` in the future; the grant SHALL stop at that time. A request without `expires_at` SHALL make the share permanent.

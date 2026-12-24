@@ -1,0 +1,76 @@
+# Nextcloud folder import
+
+## Purpose
+
+Let a household member judge whether Stube can hold a folder they rely on while continuing to use Nextcloud.
+
+## ADDED Requirements
+
+### Requirement: Preview a single folder safely
+
+The client SHALL keep Nextcloud read-only throughout the trial and require explicit confirmation of the source, Stube account, household and new home folder before creating anything in Files. It SHALL show counts, known bytes, space available when known, unreadable entries, unsupported names and exclusions. Unknown sizes or inaccessible subtrees SHALL be visible as gaps.
+
+#### Scenario: Decide against the move
+
+- **WHEN** a member previews Holiday with two pictures, an empty folder and one inaccessible subfolder and cancels
+- **THEN** the preview names the gap, excludes sharing and prior versions and leaves both libraries unchanged
+
+#### Scenario: Access denied
+
+- **WHEN** Nextcloud refuses the selected root or Stube refuses the required scope
+- **THEN** the client stops without copying, distinguishes the source refusal from a Stube 403 `urn:stube:problem:forbidden` and offers sign-in for the affected account
+
+### Requirement: Make a verified copy that can be resumed
+
+The client SHALL copy only confirmed items, preserve relative paths, empty folders and available file modification times, and never replace existing content. It SHALL allow the same member to resume on the same computer. A receipt SHALL distinguish verified, skipped, failed and remaining entries with reasons and next actions. Only matching source and stored content hashes for the expected path may count as verified. Any unresolved entry or gap SHALL prevent an all-clear result.
+
+#### Scenario: Finish after losing the connection
+
+- **WHEN** the connection drops after one verified photo and a member resumes the trial
+- **THEN** the first photo stays in place without reupload, the second is copied and the receipt opens the destination in Files with the original dates and empty folder intact
+
+#### Scenario: A creation response was lost
+
+- **WHEN** a folder or file creation is retried with the same Idempotency-Key
+- **THEN** the original result identifies the same item and the receipt counts it once
+
+#### Scenario: A file cannot be verified
+
+- **WHEN** the source changes during copying or the stored bytes disagree
+- **THEN** the receipt identifies the affected path as unverified, preserves both libraries and offers a fresh preview
+
+#### Scenario: A name is taken or space runs out
+
+- **WHEN** Stube returns 409 `urn:stube:problem:files:name-conflict` or 507 `urn:stube:problem:insufficient-storage`
+- **THEN** the member sees which path needs another destination or more space and can keep earlier verified copies
+
+#### Scenario: Access changes during a trial
+
+- **WHEN** the source denies a read, Stube denies a write or verification with 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found`, or a different household or account opens the client
+- **THEN** no further transfer occurs, the denied item gains no verified status and a different principal cannot see or resume the trial
+
+#### Scenario: Find the result from either client
+
+- **WHEN** the same member lists the destination with GET /api/files/v1/folders/{id}/children and files_list
+- **THEN** both show the same names, sizes and hashes and neither exposes the private folder to an uninvited household member
+
+### Requirement: Keep the destination private while copying
+
+The importer SHALL stop before continuing into a shared destination, even when the member still owns it. Files SHALL honor the optional `private_home_only` condition on file and folder creation identically for REST and MCP. With the condition set, Files SHALL require the caller's own Home and no other reader through direct, inherited, group or link access at creation. Uncertain privacy SHALL block creation.
+
+#### Scenario: Another person gains access during a pause
+
+- **WHEN** a parent folder is shared before resume or a link is created during transfer
+- **THEN** the client stops, identifies the affected destination, warns that earlier copies may now be visible and offers a fresh private destination without changing anyone's shares
+- **AND** if sharing precedes the guarded write, both REST and MCP refuse with 403 `urn:stube:problem:forbidden` and no new item appears
+
+#### Scenario: A private creation is retried
+
+- **WHEN** the owner creates an item in a private Home folder through either surface and repeats the same request with its original Idempotency-Key
+- **THEN** both surfaces enforce the same condition and each retry returns its original result without another copy
+
+#### Scenario: A group gains a reader during creation
+
+- **WHEN** adding another reader to a group with inherited access races a guarded file or folder creation
+- **THEN** REST and MCP SHALL hold the same lock through privacy validation and creation, serializing both with the membership change
+- **AND** if membership commits first, creation fails with 403 `urn:stube:problem:forbidden` and no item appears
