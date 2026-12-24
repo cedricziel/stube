@@ -352,7 +352,7 @@ Saving a new choice, or turning backup off, SHALL apply to work under way: a run
 
 ### Requirement: Backup settings can be changed and backup turned off
 
-The backup settings SHALL let the person change the album choice, the network rule and the charger rule of a set-up phone, and turn backup off. Turning it off SHALL stop a run that is going, turn automatic backup off and cancel its scheduled work, and SHALL let no run start until the person turns backup on again. Neither SHALL delete anything on the server or on the phone.
+The backup settings SHALL let the person change the album choice, the network rule and the charger rule of a set-up phone, and turn backup off. Turning it off SHALL stop a run that is going, turn automatic backup off and cancel its scheduled work, and SHALL let no run start until the person turns backup on again, which SHALL bring automatic backup back if it was on before. Neither SHALL delete anything on the server or on the phone.
 
 #### Scenario: A changed rule applies to what is next
 

@@ -22,6 +22,7 @@ import 'package:photos/backup/foreground_backup.dart';
 import 'package:photos/backup/ledger_file.dart';
 import 'package:photos/backup/library_source.dart';
 import 'package:photos/backup/screen_awake.dart';
+import 'package:photos/photos_backup_automatic_tile.dart';
 import 'package:photos/photos_backup_composition.dart';
 import 'package:photos/photos_backup_page.dart';
 import 'package:photos/photos_backup_status_screen.dart';
@@ -373,6 +374,33 @@ void main() {
         ),
       );
       expect(setup!.albums, {'camera'});
+    });
+  });
+
+  group('backup turned off', () {
+    pageTest('offers no run and no automatic switch', (tester) async {
+      final backup = w.makeBackup(offerAutomatic: true);
+      await tester.runAsync(() => w.register(backup));
+      await show(tester, backup);
+      await untilShown(tester, _backUpNow, 'the status');
+      expect(find.byType(AutomaticBackupSwitchTile), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      await tester.runAsync(
+        () => writeBackupOff(
+          w.directories.durableFor(backupWorldOrigin, backupWorldAccount),
+          w.scope,
+          off: true,
+        ),
+      );
+
+      await show(tester, backup);
+      await untilShown(
+        tester,
+        find.textContaining('Backup is off'),
+        'the words',
+      );
+      expect(_backUpNow, findsNothing);
+      expect(find.byType(AutomaticBackupSwitchTile), findsNothing);
     });
   });
 
@@ -849,6 +877,92 @@ void main() {
       'says that the rest goes by itself, with the switch on',
       (tester) => change(tester, automatic: true),
     );
+  });
+
+  group('a rule changed in the settings during a run', () {
+    pageTest('that cannot start again does not say Photos was left', (
+      tester,
+    ) async {
+      final backup = w.makeBackup();
+      await tester.runAsync(() => w.register(backup));
+      await show(tester, backup);
+      await untilShown(tester, _backUpNow, 'the status');
+      final read = w.source.hold = Completer<void>();
+      w.source.reached = Completer<void>();
+      await tester.tap(_backUpNow);
+      await until(tester, () => w.source.reached!.isCompleted, 'the run');
+
+      await tester.tap(find.byKey(const ValueKey('photos-backup-settings')));
+      await untilShown(
+        tester,
+        find.text('Only while charging'),
+        'the settings',
+      );
+      await tester.tap(find.text('Only while charging'));
+      await tester.pump();
+      // Nothing can start once the run has ended.
+      w.household = 'stube:core:household:01a26f42-0000-7000-8000-000000000000';
+      await tester.tap(
+        find.byKey(const ValueKey('photos-backup-settings-save')),
+      );
+      read.complete();
+      await until(tester, () => !backup.busy, 'the run to end');
+      await tester.pageBack();
+
+      await untilShown(
+        tester,
+        find.textContaining('what to back up changed'),
+        'the words',
+      );
+      expect(find.textContaining('left Photos'), findsNothing);
+    });
+  });
+
+  group('backup turned off during a run', () {
+    // Both ways the run can end: by the stop, or by reading "off" before the stop arrives.
+    for (final readsFirst in [false, true]) {
+      pageTest('says nothing about how it ended ($readsFirst)', (tester) async {
+        final backup = w.makeBackup();
+        await tester.runAsync(() => w.register(backup));
+        await show(tester, backup);
+        await untilShown(tester, _backUpNow, 'the status');
+        final read = w.source.hold = Completer<void>();
+        w.source.reached = Completer<void>();
+        await tester.tap(_backUpNow);
+        await until(tester, () => w.source.reached!.isCompleted, 'the run');
+        final durable = w.directories.durableFor(
+          backupWorldOrigin,
+          backupWorldAccount,
+        );
+        if (readsFirst) {
+          await tester.runAsync(
+            () => writeBackupOff(durable, w.scope, off: true),
+          );
+          read.complete();
+          await until(tester, () => !backup.busy, 'the run to end');
+        }
+        await tester.tap(find.byKey(const ValueKey('photos-backup-settings')));
+        if (readsFirst) {
+          await untilShown(tester, find.text('Turn backup on'), 'the settings');
+          await tester.tap(find.text('Turn backup on'));
+          await untilShown(tester, find.text('Turn off backup'), 'on again');
+        }
+        await untilShown(tester, find.text('Turn off backup'), 'the settings');
+        await tester.tap(find.text('Turn off backup'));
+        if (!readsFirst) read.complete();
+        await untilShown(tester, find.text('Turn backup on'), 'off');
+        await until(tester, () => !backup.busy, 'the run to end');
+        await tester.pageBack();
+
+        await untilShown(
+          tester,
+          find.textContaining('Backup is off'),
+          'the words',
+        );
+        expect(find.textContaining('left Photos'), findsNothing);
+        expect(find.textContaining('what to back up changed'), findsNothing);
+      });
+    }
   });
 
   group('the screen stays on', () {

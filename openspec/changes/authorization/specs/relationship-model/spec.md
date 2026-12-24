@@ -178,6 +178,15 @@ When an account's membership is deleted, the system SHALL, in the same transacti
 - **WHEN** account X created a share link and is removed from household H
 - **THEN** redeeming that link returns 404 with problem type `urn:stube:problem:not-found`
 
+### Requirement: A returning member owns what they owned
+
+The system SHALL keep a removed account's `owner` tuples aside, where they grant nothing, and write them again in the transaction that makes the account a member of that household again. It SHALL drop one when its object or ownership is removed, or its account or household is deleted. No other relation SHALL be restored.
+
+#### Scenario: Re-joined account
+
+- **WHEN** account X, who is `owner` of folder F, is removed from household H and later added again
+- **THEN** a check of `edit` on F for X returns true, and between the two it returns false
+
 ### Requirement: Groups have nested members
 
 The type `core/group` SHALL have relation `member` accepting `core/account` and `core/group#member`, relation `manager` accepting `core/account`, and permissions `view` (member, manager, `household:manage`) and `manage` (manager, `household:manage`).

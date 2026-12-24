@@ -48,6 +48,8 @@ On an iPhone or an Android phone, choose **Account**, then **Backup**, to reach 
 
 To change what is backed up later, open the Backup screen and choose **Backup settings**, pick **All photos** or your albums, and press **Save**. Taking an album out stops new uploads from it and deletes nothing on your server or phone.
 
+On the same screen you choose whether photos and videos may go over mobile data and whether backup waits for the charger. **Turn off backup** stops a running backup and automatic backup; nothing is deleted. **Turn backup on** continues the same backup. Automatic backup comes back with it if it was on before.
+
 If you start the backup from a day, older photos and videos on the phone are not backed up, and the Backup screen says from which day it is up to date. When you open the screen, it also counts what on the phone no backup has looked at yet, such as new photos or photos you have since allowed it to read, and says how many are not backed up.
 
 Each phone needs its own folder name; if a name is taken, the form suggests the next free one.

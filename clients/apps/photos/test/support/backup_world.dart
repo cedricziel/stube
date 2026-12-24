@@ -6,8 +6,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:photos/backup/account_scope.dart';
@@ -311,15 +312,21 @@ final class BackupWorld {
   /// Whether the session is still the signed-in one.
   var current = true;
 
+  /// The network the phone is on.
+  NetworkLink link = NetworkLink.wifi;
+
+  /// Whether the phone charges.
+  bool charging = false;
+
+  /// The system's schedule, as calls on its channel.
+  final scheduled = <MethodCall>[];
+
   /// The household the server names.
   var household = backupWorldHousehold;
 
   /// Answers the question for the household instead of [household], as a server that is away
   /// does by throwing or never completing.
   Future<String?> Function()? askHousehold;
-
-  /// The kind of network the phone is on.
-  var link = NetworkLink.wifi;
 
   /// The time as the backup sees it: a wait of the backup moves it on.
   DateTime now = DateTime.now();
@@ -339,6 +346,12 @@ final class BackupWorld {
     NativeUploads? nativeUploads,
     bool offerAutomatic = false,
   }) {
+    const channel = MethodChannel('test/background_tasks');
+    TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          scheduled.add(call);
+          return null;
+        });
     final made = PhotosBackup(
       session: session,
       directories: directories,
@@ -351,14 +364,16 @@ final class BackupWorld {
         requester: requester,
         settings: settings,
         location: location,
-        conditions: () async =>
-            DeviceConditions(network: NetworkState(link: link)),
+        conditions: () async => DeviceConditions(
+          network: NetworkState(link: link),
+          charging: charging,
+        ),
         stagingSpace: space,
         keeper: keeper,
         nativeUploads: nativeUploads,
       ),
+      tasks: tasks ?? BackgroundTasks(channel: channel),
       offerAutomatic: offerAutomatic,
-      tasks: tasks ?? (offerAutomatic ? BackgroundTasks() : null),
       clock: () => now,
       sleep: (wait) async {
         await sleepGate?.future;

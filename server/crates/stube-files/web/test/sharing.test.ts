@@ -8,8 +8,11 @@ import {
   filesContext,
   folder,
   folderId,
+  linkItem,
   node,
+  objectDto,
   problem,
+  shareItem,
 } from "./fixtures.ts";
 
 const DOCS = node(folderId(3), "Docs");
@@ -18,6 +21,7 @@ const LINK = "stube:core:link:0190aa00-0000-7000-8000-000000000061";
 const GRACE = "stube:core:account:0190aa00-0000-7000-8000-000000000009";
 const SHARE = "stube:core:share:0190aa00-0000-7000-8000-000000000071";
 const object = encodeURIComponent(REPORT.id);
+const REPORT_OBJECT = objectDto(REPORT.id, "files/file", "report.pdf");
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -72,25 +76,24 @@ const button = (
 describe("Sharing", () => {
   it("create_link_shows_url_once", async () => {
     let created = null as { expires_at?: string } | null;
-    const link = {
+    const link = linkItem({
       id: LINK,
+      object: REPORT_OBJECT,
       role: "viewer",
       expires_at: "2026-12-13T12:00:00Z",
-      has_password: false,
       created_by: GRACE,
-    };
+    });
     const { el } = open({
       "POST /api/v1/authz/check": { allowed: true },
       [`GET /api/v1/shares?object=${object}&limit=200`]: {
         items: [
-          {
+          shareItem({
             id: SHARE,
-            object: REPORT.id,
+            object: REPORT_OBJECT,
             subject: GRACE,
             role: "editor",
-            expires_at: null,
             created_by: GRACE,
-          },
+          }),
         ],
         next_cursor: null,
       },
@@ -141,14 +144,13 @@ describe("Sharing", () => {
         Response.json({
           items: shared
             ? [
-                {
+                shareItem({
                   id: SHARE,
-                  object: REPORT.id,
+                  object: REPORT_OBJECT,
                   subject: GRACE,
                   role: "viewer",
-                  expires_at: null,
                   created_by: GRACE,
-                },
+                }),
               ]
             : [],
           next_cursor: null,
@@ -163,7 +165,16 @@ describe("Sharing", () => {
       },
       "POST /api/v1/shares": async (request: Request) => {
         shared = await request.json();
-        return Response.json({ id: SHARE }, { status: 201 });
+        return Response.json(
+          shareItem({
+            id: SHARE,
+            object: REPORT_OBJECT,
+            subject: GRACE,
+            role: "viewer",
+            created_by: GRACE,
+          }),
+          { status: 201 },
+        );
       },
     });
     const sharing = await sharingOf(el);
@@ -240,14 +251,13 @@ describe("Sharing", () => {
         return Response.json({
           items: granted
             ? [
-                {
+                shareItem({
                   id: SHARE,
-                  object: REPORT.id,
+                  object: REPORT_OBJECT,
                   subject: GRACE,
                   role: "viewer",
-                  expires_at: null,
                   created_by: GRACE,
-                },
+                }),
               ]
             : [],
           next_cursor: null,
@@ -263,7 +273,16 @@ describe("Sharing", () => {
       },
       "POST /api/v1/shares": () => {
         granted = true;
-        return Response.json({ id: SHARE }, { status: 201 });
+        return Response.json(
+          shareItem({
+            id: SHARE,
+            object: REPORT_OBJECT,
+            subject: GRACE,
+            role: "viewer",
+            created_by: GRACE,
+          }),
+          { status: 201 },
+        );
       },
     });
     const sharing = await sharingOf(el);

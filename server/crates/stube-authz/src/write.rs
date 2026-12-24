@@ -314,6 +314,7 @@ async fn write_validated(
         .fetch_optional(tx.conn())
         .await
         .map_err(internal)?;
+        forget_held(tx.conn(), household, key).await?;
         if let Some(expires_at) = removed {
             let entry = AuditEntry {
                 action: "tuple.removed",
@@ -451,6 +452,16 @@ async fn remove_object_as(
     .execute(tx.conn())
     .await
     .map_err(internal)?;
+    sqlx::query(
+        "DELETE FROM core.authz_held_tuples \
+          WHERE household_id = $1 AND object_type = $2 AND object_id = $3",
+    )
+    .bind(household)
+    .bind(&object.type_name)
+    .bind(object.id)
+    .execute(tx.conn())
+    .await
+    .map_err(internal)?;
     let removed: Vec<TupleRow> = sqlx::query_as(
         "WITH removed AS ( \
            DELETE FROM core.authz_tuples \
@@ -544,6 +555,21 @@ pub(crate) async fn purge_module(
     .await
     .map_err(internal)?
     .rows_affected();
+    let held = sqlx::query(
+        "DELETE FROM core.authz_held_tuples WHERE id IN ( \
+           SELECT id FROM core.authz_held_tuples \
+            WHERE household_id = $1 AND created_at <= $3 \
+              AND starts_with(object_type, $2 || '/') \
+            LIMIT $4)",
+    )
+    .bind(household)
+    .bind(module)
+    .bind(before)
+    .bind(limit)
+    .execute(tx.conn())
+    .await
+    .map_err(internal)?
+    .rows_affected();
     let removed: Vec<TupleRow> = sqlx::query_as(
         "DELETE FROM core.authz_tuples WHERE id IN ( \
            SELECT id FROM core.authz_tuples \
@@ -561,7 +587,7 @@ pub(crate) async fn purge_module(
     .await
     .map_err(internal)?;
     if removed.is_empty() {
-        return Ok(links + retained);
+        return Ok(links + retained + held);
     }
     let mut changed = Changed::default();
     let keys: Vec<(TupleKey, Option<OffsetDateTime>)> = removed
@@ -575,7 +601,30 @@ pub(crate) async fn purge_module(
     bump(tx.conn(), schema, household, &changed).await?;
     // The module's types may be undeclared here, so their visibility is unknown.
     bump_epoch(tx.conn(), household).await?;
-    Ok(links + retained + keys.len() as u64)
+    Ok(links + retained + held + keys.len() as u64)
+}
+
+/// Drops `key` from what is held aside for an account that left the household.
+async fn forget_held(
+    conn: &mut PgConnection,
+    household: HouseholdId,
+    key: &TupleKey,
+) -> Result<(), AuthzError> {
+    if key.relation != "owner" || key.subject.relation.is_some() {
+        return Ok(());
+    }
+    sqlx::query(
+        "DELETE FROM core.authz_held_tuples \
+          WHERE household_id = $1 AND object_type = $2 AND object_id = $3 AND subject_id = $4",
+    )
+    .bind(household)
+    .bind(&key.object.type_name)
+    .bind(key.object.id)
+    .bind(key.subject.id)
+    .execute(conn)
+    .await
+    .map_err(internal)?;
+    Ok(())
 }
 
 /// A stored tuple as `DELETE … RETURNING` yields it.

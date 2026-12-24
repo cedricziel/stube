@@ -7,6 +7,7 @@ use stube_sdk::{AccountId, HouseholdId, Role};
 
 use crate::accounts::{AccountError, AccountKind, Accounts, NewAccount};
 use crate::crypto::{OpaqueKind, OpaqueToken};
+use crate::events;
 
 /// A created service account and its one-time secret.
 #[derive(Debug)]
@@ -153,6 +154,7 @@ impl ServiceAccounts {
     /// [`AccountError::NotFound`] for an account of another household or none.
     pub async fn delete(&self, household: HouseholdId, id: AccountId) -> Result<(), AccountError> {
         let mut tx = self.db.instance_tx().await?;
+        let memberships = crate::accounts::memberships_of(&mut tx, id).await?;
         let deleted = sqlx::query(
             "DELETE FROM core.accounts a USING core.memberships m \
              WHERE a.id = $2 AND a.kind = 'service' AND m.account_id = a.id \
@@ -162,10 +164,13 @@ impl ServiceAccounts {
         .bind(id)
         .execute(tx.conn())
         .await?;
-        tx.commit().await?;
         if deleted.rows_affected() == 0 {
             return Err(AccountError::NotFound);
         }
+        for (household, role) in memberships {
+            events::publish(&mut tx, household, events::MEMBERSHIP_REMOVED, id, role).await?;
+        }
+        tx.commit().await?;
         Ok(())
     }
 }
