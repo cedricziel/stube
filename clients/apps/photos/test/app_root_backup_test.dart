@@ -12,6 +12,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:jose_plus/jose.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:photos/backup/automatic_backup.dart';
 import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/backup/backup_ledger.dart';
 import 'package:photos/backup/first_run_launcher.dart';
@@ -146,7 +147,11 @@ void main() {
   );
 
   /// Gives [s] an enrolled device with [failed] failed items, as the backup engine will.
-  Future<void> enrol(AccountSession s, {int failed = 0}) async {
+  Future<void> enrol(
+    AccountSession s, {
+    int failed = 0,
+    String? stopped,
+  }) async {
     final file = ledgerOf(s)..parent.createSync(recursive: true);
     final scope = backupScopeFor(s.record.server, s.record.accountId);
     final ledger = await BackupLedger.open(NativeDatabase(file), scope);
@@ -171,6 +176,19 @@ void main() {
         await ledger.markHashing(key);
         await ledger.recordFailure(key, problem: 'read-failed');
       }
+    }
+    if (stopped != null) {
+      final now = DateTime.now();
+      final id = await ledger.startRun(trigger: 'scheduled', at: now);
+      await ledger.endRun(
+        id,
+        at: now,
+        uploaded: 0,
+        skipped: 0,
+        failed: 0,
+        bytes: 0,
+        stopReason: stopped,
+      );
     }
     await ledger.close();
   }
@@ -317,6 +335,84 @@ void main() {
     alex = accounts[0];
     bea = accounts[1];
   }
+
+  /// Turns automatic backup on for [s], three days ago.
+  void automaticSinceDays(AccountSession s) {
+    final record = s.record;
+    ledgerOf(s).parent.createSync(recursive: true);
+    File('${ledgerOf(s).parent.path}/$automaticBackupFileName')
+      ..writeAsStringSync(
+        jsonEncode({
+          'version': 1,
+          'server': backupScopeFor(record.server, record.accountId).server,
+          'account': record.accountId,
+          'automatic': true,
+        }),
+      )
+      ..setLastModifiedSync(DateTime.now().subtract(const Duration(days: 3)));
+  }
+
+  final overdue = find.textContaining('Automatic backup has not finished');
+
+  testWidgets('overdue automatic backup shows on the Library and on Backup', (
+    tester,
+  ) async {
+    await arrange(tester);
+    await tester.runAsync(() => enrol(alex, stopped: 'server-unreachable'));
+    automaticSinceDays(alex);
+    await start(tester, silentNetwork());
+    await settleOrFail(
+      tester,
+      done: () => overdue.evaluate().isNotEmpty,
+      what: 'the notice on the Library',
+    );
+
+    await tester.tap(find.text('Open Backup'));
+    await settleOrFail(
+      tester,
+      done: () =>
+          find.byType(PhotosBackupPage).evaluate().isNotEmpty &&
+          overdue.evaluate().isNotEmpty,
+      what: 'the notice on the Backup screen',
+    );
+  });
+
+  for (final reason in ['waiting-for-wifi', 'offline']) {
+    testWidgets('overdue because of $reason shows only on Backup', (
+      tester,
+    ) async {
+      await arrange(tester);
+      await tester.runAsync(() => enrol(alex, stopped: reason));
+      automaticSinceDays(alex);
+      await start(tester, silentNetwork());
+      await settleOrFail(
+        tester,
+        done: () => opens.files.isNotEmpty,
+        what: 'the Library to ask',
+      );
+      await real_(tester, const Duration(milliseconds: 200));
+      expect(overdue, findsNothing);
+
+      await openBackup(tester);
+      await settleOrFail(
+        tester,
+        done: () => overdue.evaluate().isNotEmpty,
+        what: 'the notice on the Backup screen',
+      );
+    });
+  }
+
+  testWidgets('the Library opens no ledger while automatic backup is off', (
+    tester,
+  ) async {
+    await arrange(tester);
+    await tester.runAsync(() => enrol(alex));
+    await start(tester, silentNetwork());
+    await real_(tester, const Duration(milliseconds: 300));
+
+    expect(overdue, findsNothing);
+    expect(opens.files, isEmpty);
+  });
 
   testWidgets(
     'a phone with no enrollment says it is not set up and writes nothing',

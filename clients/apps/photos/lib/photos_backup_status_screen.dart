@@ -324,7 +324,8 @@ class _Headline extends StatelessWidget {
             ? _selectionHeadline(selection!, start)
             : switch (start) {
                 BackupStartsAllTime() => _idleHeadline(status),
-                BackupStartsOn(:final day) => 'Up to date from ${_day(day)}',
+                BackupStartsOn(:final day) =>
+                  'Up to date from ${photosBackupDay(day)}',
                 BackupStartUnknown() => 'Nothing waiting to back up',
               },
         style: style.titleMedium,
@@ -485,7 +486,7 @@ class _SectionHeader extends StatelessWidget {
 /// names the selection, never the phone: the rest of it is not backed up.
 String _selectionHeadline(PhotosBackupSelection selection, BackupStart start) {
   final from = switch (start) {
-    BackupStartsOn(:final day) => ' from ${_day(day)} on',
+    BackupStartsOn(:final day) => ' from ${photosBackupDay(day)} on',
     _ => '',
   };
   return switch (selection.count) {
@@ -537,7 +538,8 @@ String _at(BuildContext context, DateTime at, DateTime now) {
       : '${l10n.formatMediumDate(at)} at $time';
 }
 
-String _day(DateTime day) {
+/// A day as the backup screens write it.
+String photosBackupDay(DateTime day) {
   const months = [
     'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', //
     'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec', //
