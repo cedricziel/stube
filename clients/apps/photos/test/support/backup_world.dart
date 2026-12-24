@@ -335,6 +335,7 @@ final class BackupWorld {
   /// A backup of the account, closed by [close].
   PhotosBackup makeBackup({
     RunKeeper? keeper,
+    BackgroundTasks? tasks,
     NativeUploads? nativeUploads,
     bool offerAutomatic = false,
   }) {
@@ -357,7 +358,7 @@ final class BackupWorld {
         nativeUploads: nativeUploads,
       ),
       offerAutomatic: offerAutomatic,
-      tasks: offerAutomatic ? BackgroundTasks() : null,
+      tasks: tasks ?? (offerAutomatic ? BackgroundTasks() : null),
       clock: () => now,
       sleep: (wait) async {
         await sleepGate?.future;
