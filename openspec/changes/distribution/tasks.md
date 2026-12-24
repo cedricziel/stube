@@ -169,4 +169,4 @@ Requires: api-gateway group 13 ("OpenAPI document (scope `server`)"); api-gatewa
 
 ## 27. Verify portable recovery sets (group 5)
 
-- [x] 27.1 Extend `deploy/tests/recovery.sh` to catch a changed dump and a missing object offline and to verify forced RLS, row counts and scratch database and disposable login cleanup on success and mismatch. Assert the restore client uses only the disposable login.
+- [x] 27.1 Extend `deploy/tests/recovery.sh` to catch a changed dump and a missing object offline and to verify forced RLS, row counts and scratch database and disposable login cleanup on success and mismatch. Assert the restore client uses only the disposable login and cleanup survives an idle provisioning connection timeout.
