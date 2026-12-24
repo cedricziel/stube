@@ -5,7 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/account_scope.dart';
-import 'package:photos/backup/library_source.dart' show LibraryAccess;
+import 'package:photos/backup/library_source.dart'
+    show LibraryAccess, LibraryAlbum;
 import 'package:photos/photos_backup_onboarding.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -82,6 +83,20 @@ void main() {
     fake.startReplies.single.completeError(StateError('no'));
     await tester.pump();
   }
+
+  testWidgets('the picked albums reach the registration', (tester) async {
+    fake.albums = const [LibraryAlbum(id: 'camera', name: 'Camera', count: 2)];
+    await open(tester, LibraryAccess.full);
+
+    await tester.tap(find.text('Selected albums'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Camera'));
+    await tester.pump();
+    await tester.tap(_submit);
+    await tester.pump();
+
+    expect(fake.registrations.single.choice.albums, {'camera'});
+  });
 
   group('reading access', () {
     testWidgets('looks, never prompts, counts or registers on the way in', (

@@ -1,7 +1,12 @@
+import 'dart:typed_data';
+
 import 'backup/account_scope.dart';
+import 'backup/album_cover.dart';
 import 'backup/backup_access.dart';
 import 'backup/backup_access_request.dart';
+import 'backup/covered_library.dart';
 import 'backup/library_source.dart';
+import 'photos_backup_album_choice.dart';
 import 'photos_backup_onboarding.dart';
 import 'photos_backup_setup_form.dart';
 
@@ -66,12 +71,14 @@ final class PhotosBackupOnboardingLibrary {
     required this._source,
     required this._settings,
     required this._currentScope,
+    this._albumCover = deviceAlbumCover,
   });
 
   final BackupAccessFlow _access;
   final LibrarySource _source;
   final AppSettingsOpener _settings;
   final AccountScope? Function() _currentScope;
+  final Future<Uint8List?> Function(String localId) _albumCover;
 
   Future<void>? _opening;
   _Pass? _pass;
@@ -91,6 +98,12 @@ final class PhotosBackupOnboardingLibrary {
     requestAccess: requestAccess,
     showSettings: showSettings,
     countItems: countItems,
+    albums: _source is LibraryAlbumSource
+        ? (scope) => BackupSetupAlbums(
+            list: () => listAlbums(scope),
+            cover: _albumCover,
+          )
+        : null,
     suggestedDeviceName: suggestedDeviceName,
     registerDevice: registerDevice,
     startFirstRun: startFirstRun,
@@ -125,6 +138,16 @@ final class PhotosBackupOnboardingLibrary {
           })
           .whenComplete(() => _opening = null);
 
+  /// The phone's albums, for [scope]. Never prompts.
+  Future<List<LibraryAlbum>> listAlbums(AccountScope scope) async {
+    _requireCurrent(scope);
+    final source = _source;
+    if (source is! LibraryAlbumSource) throw const LibraryAlbumsUnsupported();
+    final albums = await source.albums();
+    _requireCurrent(scope);
+    return albums;
+  }
+
   /// How many items a backup of [request]'s range would cover: photos, and videos when asked,
   /// taken at or after the day (by the taken date, else the modified date).
   Future<int> countItems(BackupSetupCountRequest request) async {
@@ -132,7 +155,16 @@ final class PhotosBackupOnboardingLibrary {
     _requireCurrent(scope);
     final census = await _censusFor(scope);
     _requireCurrent(scope);
-    return census.count(since: request.since, videos: request.includeVideos);
+    final albums = request.albums;
+    final picked = albums == null
+        ? null
+        : await assetsOfAlbums(_source, albums);
+    _requireCurrent(scope);
+    return census.count(
+      since: request.since,
+      videos: request.includeVideos,
+      picked: picked,
+    );
   }
 
   Future<_Census> _censusFor(AccountScope scope) {
@@ -156,14 +188,17 @@ final class PhotosBackupOnboardingLibrary {
     _requireCurrent(scope);
     final before = await _readableAccess();
     _requireCurrent(scope);
-    final photos = <int>[];
-    final videos = <int>[];
+    final photos = <(String, int)>[];
+    final videos = <(String, int)>[];
     try {
       await for (final asset in _source.listing()) {
         // Leaving the loop cancels the stream: an account that left stops the read.
         _requireCurrent(scope);
         final when = asset.date.millisecondsSinceEpoch;
-        (asset.kind == LibraryKind.video ? videos : photos).add(when);
+        (asset.kind == LibraryKind.video ? videos : photos).add((
+          asset.localId,
+          when,
+        ));
       }
     } on OnboardingSessionChanged {
       rethrow;
@@ -207,17 +242,27 @@ final class _Pass {
   final Future<void> settled;
 }
 
-/// What one pass saw: when each photo and each video was taken, as milliseconds since the epoch.
+/// What one pass saw: the id of each photo and each video and when it was taken, as
+/// milliseconds since the epoch.
 final class _Census {
   const _Census(this._photos, this._videos);
 
-  final List<int> _photos;
-  final List<int> _videos;
+  final List<(String, int)> _photos;
+  final List<(String, int)> _videos;
 
-  int count({required DateTime? since, required bool videos}) {
+  int count({
+    required DateTime? since,
+    required bool videos,
+    required Set<String>? picked,
+  }) {
     final from = since?.millisecondsSinceEpoch;
-    int within(List<int> times) =>
-        from == null ? times.length : times.where((t) => t >= from).length;
+    int within(List<(String, int)> items) => items
+        .where(
+          (item) =>
+              (picked == null || picked.contains(item.$1)) &&
+              (from == null || item.$2 >= from),
+        )
+        .length;
     return within(_photos) + (videos ? within(_videos) : 0);
   }
 }

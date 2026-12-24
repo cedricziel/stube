@@ -44,6 +44,16 @@ final class AutomaticBackupSwitch {
     }
   }
 
+  /// When automatic backup was turned on, or null while it is off.
+  Future<DateTime?> onSince() async {
+    try {
+      // Only a choice of the person writes the file.
+      return await isOn() ? await _file.lastModified() : null;
+    } on FileSystemException {
+      return null;
+    }
+  }
+
   /// Saves the choice, atomically.
   Future<void> write({required bool on}) async {
     await durable.create(recursive: true);
@@ -83,7 +93,10 @@ Future<bool> keepScheduled({
     if (saved == null) {
       await tasks.cancel();
     } else {
-      await tasks.schedule(requiresExternalPower: saved.onlyWhileCharging);
+      await tasks.schedule(
+        requiresExternalPower: saved.onlyWhileCharging,
+        wifiOnly: saved.cellular == CellularUse.never,
+      );
     }
     return true;
   } on Object {

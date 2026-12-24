@@ -248,7 +248,7 @@ Future<bool> runScheduledBackupFor(
         ),
     openLedger: parts.openLedger,
     stagingSpace: parts.stagingSpace ?? const MethodChannelStagingSpaceBridge(),
-    nativeUploads: parts.nativeUploads ?? MethodChannelNativeUploads(),
+    nativeUploads: parts.nativeUploads ?? platformNativeUploads(),
     clock: parts.clock,
     sleep: parts.sleep,
   );

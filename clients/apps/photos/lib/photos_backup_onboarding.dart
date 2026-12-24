@@ -10,6 +10,7 @@ import 'backup/backup_access.dart';
 import 'backup/existing_device_folders.dart';
 import 'backup/library_source.dart' show LibraryAccess;
 import 'backup/pending_continue.dart';
+import 'photos_backup_album_choice.dart';
 import 'photos_backup_setup_form.dart';
 import 'photos_existing_folder_choice.dart';
 import 'photos_pending_consent.dart';
@@ -205,7 +206,12 @@ final class PhotosBackupOnboardingPorts {
     required this.registerDevice,
     required this.startFirstRun,
     this.continuing,
+    this.albums,
   });
+
+  /// The phone's albums for [BackupSetupAlbums], or null where the choice of albums is not
+  /// offered.
+  final BackupSetupAlbums Function(AccountScope scope)? albums;
 
   /// Continue an earlier backup, or null where there is none to offer: the flow then has no
   /// choice step and is the one of a new device.
@@ -581,6 +587,7 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
         deviceName: folder.name,
         policy: choice.policy,
         since: choice.since,
+        albums: choice.albums,
       ),
       access: access,
     );
@@ -1075,6 +1082,7 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
                           suggestedDeviceName: folder.name,
                           fixedDeviceName: folder.name,
                           countItems: widget.ports.countItems,
+                          albums: widget.ports.albums?.call(widget.scope),
                           onSubmit: (choice) =>
                               _submitContinue(folder, choice, access),
                           onSkip: _skip,
@@ -1092,6 +1100,7 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
                           widget.scope,
                         ),
                         countItems: widget.ports.countItems,
+                        albums: widget.ports.albums?.call(widget.scope),
                         onSubmit: (choice) => _submit(choice, access),
                         initialChoice: kept,
                         onSkip: _skip,
