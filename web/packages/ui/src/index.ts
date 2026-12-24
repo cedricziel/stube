@@ -31,7 +31,8 @@ export {
   type Field as SchemaField,
   type JsonSchema,
 } from "./schema-form.ts";
-export { allowed, type Share } from "./sharing.ts";
+export { allowed } from "./sharing-api.ts";
+export type { Share } from "./sharing.ts";
 export { presentProblem, type ProblemPresentation } from "./problem.ts";
 export type {
   BreadcrumbItem,
