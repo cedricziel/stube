@@ -39,10 +39,10 @@ One group, one PR, about 500 changed lines, in order. Nobody can be given the ro
 
 ## 7. Photos app: the owner chooses
 
-- [ ] 7.1 Choose and change the role in the share screen, and say when the household share gives a person more; prove with widget tests `album_share_view_test.dart::changes_who_may_add` and `says_when_the_household_gives_more`. Update the guide.
+- [x] 7.1 Choose and change the role in the share screen, and say when the household share gives a person more; prove with widget tests `album_share_view_test.dart::changes_who_may_add` and `says_when_the_household_gives_more`. Update the guide.
 
 ## 8. Photos app: adding
 
-- [ ] 8.1 Add from a shared album and from the picker, naming the audience and saying that more people can be added later; prove with `shared_album_add_test.dart::contributor_adds_photos`, `the_add_screen_names_who_sees_them` and `picker_lists_albums_one_may_add_to`.
-- [ ] 8.2 Who added each photo, removal and the warning on leaving; prove with `shared_album_add_test.dart::removes_only_own_photos` and `names_who_added_a_photo`.
-- [ ] 8.3 Run the focused checks for what changed and the `verify` skill; all required CI checks pass.
+- [x] 8.1 Add from a shared album and from the picker, naming the audience and saying that more people can be added later; prove with `shared_album_add_test.dart::contributor_adds_photos`, `the_add_screen_names_who_sees_them` and `picker_lists_albums_one_may_add_to`.
+- [x] 8.2 Who added each photo, removal and the warning on leaving; prove with `shared_album_add_test.dart::removes_only_own_photos` and `names_who_added_a_photo`.
+- [x] 8.3 Run the focused checks for what changed and the `verify` skill; all required CI checks pass.

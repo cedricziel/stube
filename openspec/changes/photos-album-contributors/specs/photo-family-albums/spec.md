@@ -89,6 +89,11 @@ A person with `add` SHALL add photos from their own library that they may pass o
 - **WHEN** B repeats an add or a removal with the same `Idempotency-Key`
 - **THEN** the response replays and the album changed once
 
+#### Scenario: A video
+
+- **WHEN** B adds a video
+- **THEN** it says who added it and is removed as a photo is
+
 #### Scenario: REST and MCP agree
 
 - **WHEN** B adds, lists and removes over MCP, and the same is done over REST
