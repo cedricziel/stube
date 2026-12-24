@@ -473,7 +473,7 @@ describe("SharePanel", () => {
       },
       {
         name: "a_removal",
-        call: `DELETE /api/v1/shares/${SHARE}`,
+        call: `DELETE /api/v1/shares/${share.id}`,
         start: async (user: ReturnType<typeof userEvent.setup>) => {
           await user.click(
             await screen.findByRole("button", { name: "Remove access" }),
