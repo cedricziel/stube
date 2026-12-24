@@ -1657,7 +1657,13 @@ pub(crate) mod tests {
         jobs: Arc<JobsRecorder>,
         blobs: Option<Arc<dyn Blobs>>,
     ) -> ModuleCtx {
-        context_with_config(serde_json::Value::Null, enabled, events, jobs, blobs)
+        context_with_config(
+            crate::test_support::pairing_off(),
+            enabled,
+            events,
+            jobs,
+            blobs,
+        )
     }
 
     pub(crate) fn handler_with_search(
@@ -1666,7 +1672,7 @@ pub(crate) mod tests {
     ) -> Arc<dyn super::EventHandler> {
         let (events, jobs) = (Arc::new(EventRecorder::default()), Arc::default());
         let ctx = context_with_search(
-            serde_json::Value::Null,
+            crate::test_support::pairing_off(),
             enabled,
             events,
             jobs,
@@ -1682,7 +1688,7 @@ pub(crate) mod tests {
     ) -> Arc<dyn super::EventHandler> {
         let (events, jobs) = (Arc::new(EventRecorder::default()), Arc::default());
         let blobs: Arc<dyn Blobs> = Arc::new(ReferenceSet::default());
-        let config = serde_json::Value::Null;
+        let config = crate::test_support::pairing_off();
         let ctx = context_with_search(config, true, events, jobs, Some(blobs), queue, None);
         handler_from_context(ctx)
     }
@@ -1696,7 +1702,7 @@ pub(crate) mod tests {
         let jobs = Arc::default();
         let blobs: Arc<dyn Blobs> = Arc::new(ReferenceSet::default());
         let ctx = context_with_search(
-            serde_json::Value::Null,
+            crate::test_support::pairing_off(),
             true,
             events,
             jobs,

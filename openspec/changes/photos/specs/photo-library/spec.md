@@ -748,3 +748,17 @@ An album's viewers SHALL receive the paired clip of a still in the album with th
 
 - **WHEN** a link principal, even with `view` on a still and on its clip, requests the still's motion
 - **THEN** the response is 404 `urn:stube:problem:not-found`, until the link model of task 13.3 defines the clip for links
+
+### Requirement: Live Photos pair unless the setting is off
+
+A Live Photo's still and clip SHALL be paired, one item in the timeline, counts and albums, unless `[modules.photos] live_photos_pairing` is `false`. A server whose configuration has no value for it SHALL pair, and one that sets it `false` SHALL keep every pair apart.
+
+#### Scenario: A server without the setting
+
+- **WHEN** a still and its clip are ready in one folder and the configuration has no `live_photos_pairing`
+- **THEN** the pairing job pairs them and the library shows one item
+
+#### Scenario: The setting is false
+
+- **WHEN** the configuration sets `live_photos_pairing` to `false`
+- **THEN** no pair is written and the hourly sweep lets every stored pair go, as the existing off scenarios say

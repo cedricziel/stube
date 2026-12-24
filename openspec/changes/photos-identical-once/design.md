@@ -12,7 +12,7 @@ The key of a photo or video is its `content_blake3`. A still with a paired clip 
 
 - An edited or re-encoded version has another hash and stays its own item.
 - A still with a clip and the same still without one are two items. While the second device's clip is uploading or not yet paired, the photo shows twice.
-- While `live_photos_pairing` is off (the default), stills and clips are separate items and each collapses by its own hash.
+- While `live_photos_pairing` is off (a setting; on is the default, see photos SA-9), stills and clips are separate items and each collapses by its own hash.
 - A clip that its still withholds stays withheld, whether that still is the shown copy or not.
 
 ### 2. Only the viewer's copies count

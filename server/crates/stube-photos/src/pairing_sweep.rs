@@ -276,6 +276,10 @@ mod tests {
         json!({"live_photos_pairing": true})
     }
 
+    fn off() -> serde_json::Value {
+        json!({"live_photos_pairing": false})
+    }
+
     #[test]
     fn pair_sweep_runs_every_hour_for_each_household() {
         let mut registry = stube_sdk::Registry::default();
@@ -327,7 +331,7 @@ mod tests {
             run(db, home, on(), PAGE, "{}".to_owned()).await,
             [("photos.pair".to_owned(), json!({ "seeds": expected }))]
         );
-        assert_eq!(run(db, home, json!({}), PAGE, "{}".to_owned()).await, []);
+        assert_eq!(run(db, home, off(), PAGE, "{}".to_owned()).await, []);
         assert_eq!(run(db, other, on(), PAGE, "{}".to_owned()).await, []);
     }
 
@@ -443,7 +447,7 @@ mod tests {
         let pairs = paired_library(db, home, &[("1.HEIC", "1.MOV"), ("2.HEIC", "2.MOV")]).await;
         let foreign = paired_library(db, other, &[("1.HEIC", "1.MOV")]).await;
 
-        assert_eq!(run(db, home, json!({}), PAGE, "{}".to_owned()).await, []);
+        assert_eq!(run(db, home, off(), PAGE, "{}".to_owned()).await, []);
 
         let mut tx = begin(db, home).await;
         for (still, video) in pairs {
@@ -486,15 +490,12 @@ mod tests {
         let mut clips: Vec<Uuid> = pairs.iter().map(|&(_, video)| video).collect();
         clips.sort();
 
-        let first = run(db, home, json!({}), 2, "{}".to_owned()).await;
+        let first = run(db, home, off(), 2, "{}".to_owned()).await;
         assert_eq!(
             first,
             [(SWEEP_KIND.to_owned(), json!({ "after": clips[1] }))]
         );
-        assert_eq!(
-            run(db, home, json!({}), 2, first[0].1.to_string()).await,
-            []
-        );
+        assert_eq!(run(db, home, off(), 2, first[0].1.to_string()).await, []);
 
         let mut tx = begin(db, home).await;
         for clip in clips {
@@ -570,7 +571,7 @@ mod tests {
         let before = kept(db, home).await;
         assert_eq!((before.0.len(), before.1.len()), (2, 2));
 
-        assert_eq!(run(db, home, json!({}), PAGE, "{}".to_owned()).await, []);
+        assert_eq!(run(db, home, off(), PAGE, "{}".to_owned()).await, []);
 
         let mut tx = begin(db, home).await;
         assert_eq!(motion_of(&mut tx, video).await, None);
