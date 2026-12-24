@@ -22,6 +22,10 @@ class Stop(Exception):
     """Safe message to display without exposing input or credentials."""
 
 
+class InvalidBody(Stop):
+    """Unusable response content after a successful status."""
+
+
 @dataclass(frozen=True)
 class Scan:
     image: bytes
@@ -111,9 +115,9 @@ class Home:
             expected_length = response.length
             data = response.read(limit + 1)
             if len(data) > limit:
-                raise Stop("Response too large.")
+                raise InvalidBody("Response too large.")
             if expected_length is not None and len(data) != expected_length:
-                raise Stop("Incomplete response from Stube.")
+                raise InvalidBody("Incomplete response from Stube.")
             return response.status, data
         except (OSError, HTTPException, UnicodeError) as error:
             raise Stop("Could not complete the secure connection to Stube.") from error
@@ -150,8 +154,12 @@ class Home:
             if not match:
                 continue
             folder = match[1]
-            status, data = self.request("GET", folder + "/bill.txt.age", {200, 404},
-                                        limit=MAX_TEXT + 4096)
+            try:
+                status, data = self.request("GET", folder + "/bill.txt.age", {200, 404},
+                                            limit=MAX_TEXT + 4096)
+            except InvalidBody:
+                print(f"Search incomplete. Invalid transcript size in {folder}.", file=sys.stderr)
+                continue
             if status == 404:
                 continue
             try:

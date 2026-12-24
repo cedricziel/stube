@@ -139,17 +139,31 @@ class HomeTest(unittest.TestCase):
                     bill.age(viewer, "-d", encrypted)
 
     def test_unreadable_transcript_preserves_matches(self):
+        def decrypt(key, mode, data):
+            if data == b"damaged":
+                raise bill.Stop("cannot decrypt")
+            return data
+
+        with patch("scripts.bill.age", side_effect=decrypt):
+            self.check_partial_search(b"damaged")
+
+    def test_oversized_transcript_preserves_matches(self):
+        self.check_partial_search(b"x" * (bill.MAX_TEXT + 4097))
+
+    def check_partial_search(self, invalid):
         folders = ["Bill-" + digit * 32 for digit in "01"]
         entries = "".join(f"<response><href>/dav/files/home/{f}/</href></response>"
                           for f in folders)
         listing = f'<multistatus xmlns="DAV:">{entries}</multistatus>'.encode()
         good = b"Supplier: Water\n\nMeter service"
         for index in (0, 1):
-            values = [bill.Stop("cannot decrypt")] * 2
+            values = [invalid, invalid]
             values[index] = good
-            with patch("scripts.bill.age", side_effect=values), \
-                 patch.object(self.home, "request", side_effect=[
-                     (207, listing), (200, b"one"), (200, b"two")
-                 ]), patch("sys.stderr", new_callable=io.StringIO) as errors:
+            self.http.getresponse.side_effect = [
+                Mock(length=len(listing), status=207, read=lambda _: listing),
+                *[Mock(length=len(data), status=200, read=Mock(return_value=data))
+                  for data in values],
+            ]
+            with patch("sys.stderr", new_callable=io.StringIO) as errors:
                 self.assertEqual(list(self.home.find("meter")), [(folders[index], "Water")])
                 self.assertIn("incomplete", errors.getvalue())
