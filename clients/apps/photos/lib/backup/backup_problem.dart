@@ -119,6 +119,18 @@ ProblemOutcome? classifyBackupProblem(
   jitter: jitter,
 );
 
+/// Whether an error answer comes from something in front of the server that could not reach
+/// it, such as a reverse proxy while the server restarts: a `502`, a `504`, or a `503` that
+/// names no problem of the server's and no time to come back.
+bool isServerAway({
+  required int status,
+  required String problemType,
+  required Duration? retryAfter,
+}) =>
+    status == 502 ||
+    status == 504 ||
+    (status == 503 && retryAfter == null && problemType == 'about:blank');
+
 /// What to do about an upload that [failure] ended, or `null` when it is not a pace or size
 /// matter (a forbidden, a digest mismatch, a signed-out account and the like are handled where
 /// the uploader's caller sees them). The failure carries only what is needed: the server's

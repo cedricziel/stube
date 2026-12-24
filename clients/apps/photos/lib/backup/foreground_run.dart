@@ -636,10 +636,15 @@ final class _Session {
       if (_halted) return;
       switch (folder) {
         case DeviceFolderDone():
+          _serverAnswered();
           return;
         case DeviceFolderBlocked(:final reason):
           return _stopWith(reason);
-        case DeviceFolderLater(:final wait):
+        case DeviceFolderLater(:final wait, :final unreachable):
+          if (unreachable && _waitsForServer) {
+            if (!await _sitOutServer()) return;
+            continue;
+          }
           if (wait == null) return _stopWith('files-unreachable');
           if (!await _sitOut(wait)) return;
       }
@@ -782,12 +787,58 @@ final class _Session {
         all == BackupDecision.waitingForWifi;
     if (!lost) {
       _networkWaited = Duration.zero;
-      if (_holding != null) {
+      if (_holding != null && _holding != _serverHold) {
         _holding = null;
         _emit();
       }
     }
+    // The network's own wait takes over; the server gets its full time again after it.
+    if (lost) _silentSince = null;
     return lost;
+  }
+
+  static const _serverHold = 'server-unreachable';
+
+  // Since when the server has not answered, while the run waits for it as a whole.
+  DateTime? _silentSince;
+  Future<bool>? _probe;
+
+  bool get _waitsForServer =>
+      origin == RunOrigin.explicit && run.networkWait > Duration.zero;
+
+  // Whether the server gives no answer about [hash] either: the failure of a transfer is then
+  // the server's and not the item's. One question at a time, shared by the transfers.
+  Future<bool> _serverSilent(String hash) =>
+      _probe ??= _ask(hash).whenComplete(() => _probe = null);
+
+  Future<bool> _ask(String hash) async {
+    final outcome = await run.pipeline.checkPresence([
+      hash,
+    ], cancel: _halt.future);
+    return outcome is PresenceUnknown && outcome.unreachable;
+  }
+
+  void _serverAnswered() {
+    if (_silentSince == null) return;
+    _silentSince = null;
+    _holding = null;
+    _emit();
+  }
+
+  // Sits out a moment of a server that does not answer. False when the run is over instead:
+  // it stayed away too long, or a signal came.
+  Future<bool> _sitOutServer() async {
+    final since = _silentSince ??= run.clock();
+    if (_holding != _serverHold) {
+      _holding = _serverHold;
+      _emit();
+    }
+    if (run.clock().difference(since) >= run.networkWait) {
+      _stopWith(_serverHold);
+      return false;
+    }
+    await Future.any([run.sleep(_networkPoll), _halt.future]);
+    return !_halted;
   }
 
   // True when a moment of the lost network [all] has been sat out, so the caller looks again.
@@ -928,6 +979,22 @@ final class _Session {
       if (_halted) return;
       final everything = _reasonOf(all);
       if (everything != null) return _stopWith(everything);
+      if (_silentSince != null) {
+        // Nothing new starts until the server answers about one of the items left.
+        final hash = [for (final item in _queue) ?item.row.generation?.blake3]
+            .firstOrNull;
+        if (hash == null) {
+          if (_active.isEmpty && _producerDone) {
+            _serverAnswered();
+          } else {
+            await next;
+          }
+          continue;
+        }
+        if (!await _sitOutServer()) return;
+        if (!await _serverSilent(hash)) _serverAnswered();
+        continue;
+      }
 
       final now = run.clock();
       final ready = <_Item>[];
@@ -1034,8 +1101,12 @@ final class _Session {
         for (final hash in hashes) {
           _known[hash] = (answer, at);
         }
-      case PresenceUnknown():
-        _batching = false;
+      case PresenceUnknown(:final unreachable):
+        if (unreachable && _waitsForServer) {
+          _silentSince ??= run.clock();
+        } else {
+          _batching = false;
+        }
       case PresenceBlocked(:final outcome):
         _batching = false;
         switch (outcome) {
@@ -1301,6 +1372,7 @@ final class _Session {
       );
       switch (outcome) {
         case ItemBackedUp():
+          _serverAnswered();
           _waited = Duration.zero;
           _waitedUntil = null;
           confirmed =
@@ -1317,8 +1389,17 @@ final class _Session {
               }
             });
           }
-        case ItemWaiting(:final wait, :final askedByServer):
-          await _park(item, wait, askedByServer: askedByServer);
+        case ItemWaiting(:final wait, :final askedByServer, :final unreachable):
+          if (unreachable &&
+              _waitsForServer &&
+              hash != null &&
+              await _serverSilent(hash)) {
+            // Nothing is counted or written: it goes again when the server answers.
+            _silentSince ??= run.clock();
+            _queue.add(item);
+          } else {
+            await _park(item, wait, askedByServer: askedByServer);
+          }
         case ItemStorageFull(:final scope, :final recheckAfter):
           _storage ??= StorageFullStop(scope, recheckAfter);
           final recheckAt = run.clock().add(recheckAfter);

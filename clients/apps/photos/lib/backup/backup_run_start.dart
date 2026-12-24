@@ -429,13 +429,7 @@ final class BackupRunStart {
             source: source,
             conditions: conditions,
             policy: () => setup!.policy,
-            savedPolicy: () async {
-              try {
-                return (await readBackupSetup(durable, scope))?.policy;
-              } on BackupSetupUnreadable {
-                return null;
-              }
-            },
+            savedPolicy: () => savedBackupPolicy(durable, scope),
             since: () => setup!.since,
             albums: () => setup!.albums,
             isCurrent: isCurrent,
