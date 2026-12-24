@@ -8,6 +8,7 @@ import 'backup/backup_policy.dart';
 import 'backup/backup_registration.dart';
 import 'backup/device_folder_name.dart';
 import 'photos_backup_album_choice.dart';
+import 'photos_backup_network_choice.dart';
 
 /// What the setup form asks its caller to count (mobile-apps 17.1): the items a backup of
 /// [scope] would cover, from [since] on.
@@ -478,29 +479,11 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
                     onAgain: locked ? null : _recount,
                   ),
           ),
-          RadioGroup<CellularUse>(
-            groupValue: _cellular,
-            onChanged: (value) {
-              if (!locked && value != null) setState(() => _cellular = value);
-            },
-            child: StubeSettingsGroup(
-              title: 'Network',
-              children: <Widget>[
-                for (final (value, label) in const [
-                  (CellularUse.never, 'Wi-Fi only'),
-                  (CellularUse.photos, 'Wi-Fi and mobile data for photos'),
-                  (
-                    CellularUse.photosAndVideos,
-                    'Wi-Fi and mobile data for photos and videos',
-                  ),
-                ])
-                  RadioListTile<CellularUse>(
-                    value: value,
-                    enabled: !locked,
-                    title: Text(label),
-                  ),
-              ],
-            ),
+          PhotosBackupNetworkChoice(
+            value: _cellular,
+            onChanged: locked
+                ? null
+                : (value) => setState(() => _cellular = value),
           ),
           StubeSettingsGroup(
             title: 'Power and videos',

@@ -2605,9 +2605,7 @@ void main() {
         const step = Duration(seconds: 1);
         for (var left = within; asked.length <= before; left -= step) {
           if (left <= Duration.zero) {
-            fail(
-              'not asked again within ${within.inSeconds} s: the waits did not start again',
-            );
+            fail('not asked again within ${within.inSeconds} s');
           }
           await passFakeTime(tester, step);
         }
@@ -2664,18 +2662,23 @@ void main() {
         // Let the third answer be handled, so the next wait (40 s) is armed.
         await elapse(tester);
 
+        final beforeReturn = asked.length;
         tester.binding.handleAppLifecycleStateChanged(
           AppLifecycleState.resumed,
         );
-        await elapse(tester);
-        final afterReturn = asked.length;
-        expect(afterReturn, greaterThan(3), reason: 'the return asks');
+        // Without the return the next request comes after 40 s.
+        await askedAgain(
+          tester,
+          asked,
+          beforeReturn,
+          within: const Duration(seconds: 30),
+        );
 
         // The first wait again is 10 s; the next one would have been 40 s.
         await askedAgain(
           tester,
           asked,
-          afterReturn,
+          asked.length,
           within: const Duration(seconds: 30),
         );
       });
@@ -2699,15 +2702,19 @@ void main() {
           expect(asked.length, greaterThanOrEqualTo(3));
           await elapse(tester);
 
+          final beforeSwitch = asked.length;
           await switchToBea(tester);
-          await elapse(tester);
-          final afterSwitch = asked.length;
-          expect(afterSwitch, greaterThan(3), reason: 'the other account asks');
+          await askedAgain(
+            tester,
+            asked,
+            beforeSwitch,
+            within: const Duration(seconds: 30),
+          );
 
           await askedAgain(
             tester,
             asked,
-            afterSwitch,
+            asked.length,
             within: const Duration(seconds: 30),
           );
         },

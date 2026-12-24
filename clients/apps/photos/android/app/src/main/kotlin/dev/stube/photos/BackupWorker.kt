@@ -39,8 +39,14 @@ class BackupWorker(context: Context, parameters: WorkerParameters) :
                 }
             }
         // A run that yielded to "Back up now" may have left items: it is asked for again, and finds
-        // nothing to do if the press took them all.
-        return if (done && !yielded) Result.success() else Result.retry()
+        // nothing to do if the press took them all. Given up on, it ends as a success, so that a
+        // run waiting behind it is not failed with it.
+        val unfinished = !done || yielded
+        return if (unfinished && BackgroundBackup.retries(runAttemptCount)) {
+            Result.retry()
+        } else {
+            Result.success()
+        }
     }
 
     // On the main thread, as an engine and its channels must be.

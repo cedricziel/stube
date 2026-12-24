@@ -34,6 +34,9 @@ enum BackupRunRefusal {
   /// The setup was started and not finished; it is continued by registering again.
   setupUnfinished,
 
+  /// The person turned backup off.
+  turnedOff,
+
   /// The setup record is not one this build wrote for this account and server.
   setupUnreadable,
 
@@ -353,6 +356,9 @@ final class BackupRunStart {
     if (setup == null) {
       throw const BackupRunRefused(BackupRunRefusal.setupMissing);
     }
+    if (setup.off) {
+      throw const BackupRunRefused(BackupRunRefusal.turnedOff);
+    }
     final target = setup.continueFolder;
     if (continuing) {
       if (setup.state != BackupSetupState.pending || target == null) {
@@ -450,7 +456,9 @@ final class BackupRunStart {
             savedChoiceHolds: (albums) async {
               try {
                 final saved = await readBackupSetup(durable, scope);
-                return saved == null || setEquals(saved.albums, albums);
+                // Turned off: nothing more is to be sent.
+                return saved == null ||
+                    (!saved.off && setEquals(saved.albums, albums));
               } on BackupSetupUnreadable {
                 // No new choice can be read: the run keeps the one it was prepared with.
                 return true;

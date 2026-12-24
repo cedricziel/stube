@@ -5434,6 +5434,7 @@ dependencies = [
  "stube-authz",
  "stube-db",
  "stube-identity",
+ "stube-jobs",
  "stube-mcp",
  "stube-sdk",
  "subtle",

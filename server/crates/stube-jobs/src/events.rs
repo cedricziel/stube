@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use sqlx::PgConnection;
+use stube_db::InstanceTx;
 use stube_sdk::contributions::AllContributions;
 use stube_sdk::events::{EventEnvelope, EventError, EventId, EventType, Events, NewEvent};
 use stube_sdk::jobs::JobId;
@@ -193,6 +194,42 @@ pub(crate) async fn write(
         .await
         .map_err(internal)?;
     Ok(id)
+}
+
+/// Publishes a core event in `household` from a core crate's instance transaction, which
+/// changes what may span households. The event commits with `tx`. The household is bound
+/// for the insert only: instance scope may not write the outbox.
+///
+/// # Errors
+///
+/// [`EventError::Invalid`] when `data` is not a JSON object, [`EventError::Internal`] when
+/// the database fails; `tx` must not be committed then.
+pub async fn publish_instance(
+    tx: &mut InstanceTx,
+    household: HouseholdId,
+    ev: NewEvent,
+) -> Result<EventId, EventError> {
+    bind_scope(tx.conn(), &household.uuid().to_string(), "").await?;
+    let id = write(tx.conn(), household, CORE_ID, ev).await?;
+    bind_scope(tx.conn(), "", "instance").await?;
+    Ok(id)
+}
+
+/// The transaction-local settings row-level security reads.
+async fn bind_scope(
+    conn: &mut PgConnection,
+    household: &str,
+    scope: &str,
+) -> Result<(), EventError> {
+    sqlx::query(
+        "SELECT set_config('stube.household_id', $1, true), set_config('stube.scope', $2, true)",
+    )
+    .bind(household)
+    .bind(scope)
+    .execute(conn)
+    .await
+    .map_err(internal)?;
+    Ok(())
 }
 
 /// Publishes [`DEAD_LETTERED`] for job `id`, which went `dead` in this transaction, with
