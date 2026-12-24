@@ -162,3 +162,7 @@ Requires: api-gateway group 13 ("OpenAPI document (scope `server`)"); api-gatewa
 ## 25. Compose backup credential isolation (D4, group 3 prerequisite for #1593)
 
 - [x] 25.1 Prove with `deploy/tests/backup_role.sh` (two forced-RLS rows, denied write, denied app access, repeat provisioning) and `test_backup_credential_is_isolated` that the interim Compose provisioner supplies only the read-only backup credential to the scheduler.
+
+## 26. Portable Compose snapshot (D7, first slice of group 4)
+
+- [x] 26.1 Exercise `deploy/tests/recovery.sh` against local PostgreSQL. Reject the application URL, capture all household rows and original bytes, reject a missing object, keep the key separate and publish only complete sets. Exercise child credential isolation with `pg::tests::passfile_is_private_and_ephemeral`.

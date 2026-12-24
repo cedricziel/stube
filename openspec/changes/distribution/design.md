@@ -668,3 +668,13 @@ volume mounted at /backups on upgrade and /keys on backup uses directories
 already owned by the image user. Sharing the server keys volume would give
 the scheduler the master key and a writable database login, and the server
 the BYPASSRLS credential. This volume contains only regenerable credentials.
+
+The Compose recovery slice uses the D3 command names and environment
+settings before the general configuration and upgrade commands land.
+On PostgreSQL 16 as well as newer clients select core and m_* schemas
+explicitly instead of --exclude-extension (vector lives in public).
+Use the exporting transaction itself for the object list. Record each
+household UUID, hash and size alongside row counts in the manifest for
+offline verification. The portable workflow requires --with-blobs and
+a separately saved key. Database-only exports and opt-in key inclusion
+remain separate group 4 work. Only local filesystem blobs are supported.
