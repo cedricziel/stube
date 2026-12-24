@@ -39,8 +39,9 @@ interface authz-types {
     permissions: list<permission-def>,
     visibility: string,
     share-roles: list<share-role>,
-    // Relations whose account and `core/household` subjects count for members only:
-    // a tuple naming a guest's account grants nothing on them.
+    // Relations that grant guests nothing through their account: a `core/account` tuple
+    // on one is ignored while the account is a guest of the household. They accept
+    // neither `core/household#view` nor a group, which guests can be part of.
     members-only-relations: list<string>,
   }
 }

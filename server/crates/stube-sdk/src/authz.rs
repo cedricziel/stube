@@ -251,7 +251,8 @@ pub struct AuthzTypeDef {
     pub structural_relations: Vec<String>,
     /// Relations that grant guests nothing through their account: a `core/account` tuple
     /// on one is ignored while the account is a guest of the household, also when it
-    /// became one after the tuple was written.
+    /// became one after the tuple was written. They accept neither `core/household#view`
+    /// nor a group, which guests can be part of.
     pub members_only_relations: Vec<String>,
     /// Terms the builder could not parse.
     pub errors: Vec<TermError>,
