@@ -1,0 +1,75 @@
+use super::*;
+
+const ORIGINAL: &str = include_str!("../../../../docs/calendar/pickup.ics");
+const EDITED: &str = include_str!("../../../../docs/calendar/pickup-moved.ics");
+
+#[test]
+fn preserves_pickup_bytes() {
+    for source in [
+        ORIGINAL,
+        EDITED,
+        &EDITED.replace("Practice", "Prac\r\n tice"),
+    ] {
+        let series = Series::parse(source.as_bytes()).unwrap();
+        assert_eq!(series.uid(), "pickup@example.invalid");
+        assert_eq!(series.bytes(), source.as_bytes());
+    }
+}
+
+#[test]
+fn rejects_mixed_calendar() {
+    let extra = EDITED.replacen("pickup@example.invalid", "private@example.invalid", 1);
+    for invalid in [
+        extra,
+        format!("{ORIGINAL}{EDITED}"),
+        EDITED.replace("END:VEVENT", "UID:other\r\nEND:VEVENT"),
+        EDITED.replace("END:VCALENDAR", "BEGIN:VTODO\r\nEND:VTODO\r\nEND:VCALENDAR"),
+        EDITED.replace("END:VEVENT", "BEGIN:VALARM\r\nEND:VALARM\r\nEND:VEVENT"),
+        EDITED.replace("END:VCALENDAR", "BEG\r\n IN:VEVENT\r\nEND:VCALENDAR"),
+        EDITED.replace("SUMMARY:", "CLASS:PRIVATE\r\nSUMMARY:"),
+    ] {
+        assert!(Series::parse(invalid.as_bytes()).is_none());
+    }
+}
+
+#[test]
+fn rejects_orphan_and_ambiguous_occurrences() {
+    for invalid in [
+        EDITED.replace("20270328T090000", "20270329T090000"),
+        EDITED.replace("20270328T090000", "20270328T100000"),
+        EDITED.replace("COUNT=3", "COUNT=1"),
+        EDITED.replace("WEEKLY", "DAILY"),
+        EDITED.replace("20270328T113000", "20270328T103000"),
+        EDITED.replace("TZID:Europe/Berlin", "TZID:Europe/London"),
+        EDITED.replace("RRULE:FREQ=WEEKLY;COUNT=3\r\n", ""),
+        EDITED.replace("20270321", "20270230"),
+        EDITED.replace("END:VCALENDAR", ""),
+    ] {
+        assert!(Series::parse(invalid.as_bytes()).is_none());
+    }
+}
+
+#[test]
+fn bounds_untrusted_input() {
+    assert!(Series::parse(&[0xff]).is_none());
+    assert!(
+        Series::parse(
+            ORIGINAL
+                .replace("Practice", &"x".repeat(MAX_BYTES))
+                .as_bytes()
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn rejects_excessive_count_and_malformed_folds() {
+    for invalid in [
+        ORIGINAL.replace("COUNT=3", "COUNT=4294967295"),
+        ORIGINAL.replace("Practice", "Prac\r\n\r\n \ttice"),
+        ORIGINAL.replace("Practice", "Prac\ntice"),
+        ORIGINAL.replace("COUNT=3", "COUNT=+3"),
+    ] {
+        assert!(Series::parse(invalid.as_bytes()).is_none());
+    }
+}
