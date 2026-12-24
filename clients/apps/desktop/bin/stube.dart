@@ -21,6 +21,20 @@ final class SignedOut implements Exception {}
 final class BoundClient extends http.BaseClient {
   /// Wraps the transport shared by the Files and blob clients.
   BoundClient(this._http, this._current, this._household);
+
+  /// Keep the watcher alive when the access token expires without a network.
+  factory BoundClient.forManager(
+    http.Client transport,
+    TokenManager manager,
+    String household,
+  ) => BoundClient(transport, () async {
+    final token = await manager.accessTokenFor();
+    if (token == null &&
+        manager.lastRefreshFailure == RefreshFailure.unreachable) {
+      throw http.ClientException('Offline');
+    }
+    return (token, manager.household);
+  }, household);
   final http.Client _http;
   final Future<(String?, String?)> Function() _current;
   final String _household;
@@ -152,11 +166,7 @@ Future<void> _login(
   );
   await manager.recoverLock();
   await manager.adopt(result.tokens, result.account, server: server.origin);
-  final bound = BoundClient(
-    transport,
-    () async => (await manager.accessTokenFor(), manager.household),
-    household,
-  );
+  final bound = BoundClient.forManager(transport, manager, household);
   final client = StubeClient(baseUrl: server.origin, httpClient: bound);
   final pair = Pair(locks, client, [
     server.origin.toString(),
