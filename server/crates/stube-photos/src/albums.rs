@@ -315,10 +315,7 @@ async fn not_shown(
         .await?
         .remove(&album)
         .map_or(0, |held| held.count);
-    let passed: Vec<Uuid> = crate::curation::passed_on(tx, authz, album, owner)
-        .await?
-        .into_iter()
-        .collect();
+    let passed = crate::curation::passed_on_by_owner(tx, authz, album, owner).await?;
     let seen = album_viewer::visible(tx, album, &passed).await?.count();
     Ok(Some((own - seen).max(0)))
 }

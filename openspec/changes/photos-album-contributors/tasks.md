@@ -4,10 +4,10 @@ One group, one PR, about 500 changed lines, in order. Nobody can be given the ro
 
 ## 1. Each photo follows the person who added it
 
-- [ ] 1.1 Migration: add `added_by` to the key of `album_items` and index it; prove with `migrations::tests::two_people_can_hold_the_same_photo_in_an_album`.
-- [ ] 1.2 Declare the members-only `contributor` relation and the `add` permission; judge each row by its adder in the curation check; prove with `curation::tests::contributed_photo_needs_the_contributors_right`, `photo_is_hidden_while_its_adder_cannot_view`, `viewer_again_keeps_their_photos` and `identical_photos_are_granted_once`.
-- [ ] 1.3 Recheck the albums a person added to on membership changes, and delete their rows with their account; prove with `members::tests::leaver_photos_are_hidden_and_return` and `deleted_contributor_leaves_no_row`.
-- [ ] 1.4 Keep other people's photos in a left-behind album; prove with `members::tests::left_behind_album_keeps_contributed_photos`.
+- [x] 1.1 Migration: add `added_by` to the key of `album_items` and index it; prove with `migrations::tests::two_people_can_hold_the_same_photo_in_an_album`.
+- [x] 1.2 Declare the members-only `contributor` relation and the `add` permission; judge each row by its adder in the curation check; prove with `curation::tests::contributed_photo_needs_the_contributors_right`, `photo_is_hidden_while_its_adder_cannot_view`, `viewer_again_keeps_their_photos` and `identical_photos_are_granted_once`.
+- [x] 1.3 Recheck the albums a person added to on membership changes, and delete their rows with their account; prove with `members::tests::leaver_photos_are_hidden_and_return` and `deleted_contributor_leaves_no_row`.
+- [x] 1.4 Keep other people's photos in a left-behind album; prove with `members::tests::left_behind_album_keeps_contributed_photos`.
 
 ## 2. Adding and removing
 

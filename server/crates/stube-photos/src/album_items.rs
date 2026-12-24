@@ -610,7 +610,7 @@ async fn insert_items(
     let inserted = sqlx::query_scalar(
         "INSERT INTO album_items (household_id, album_id, asset_id, added_by) \
          SELECT core.current_household(), $1, a, $3 FROM unnest($2::uuid[]) AS a \
-         ON CONFLICT (household_id, album_id, asset_id) DO NOTHING RETURNING asset_id",
+         ON CONFLICT (household_id, album_id, asset_id, added_by) DO NOTHING RETURNING asset_id",
     )
     .bind(album)
     .bind(candidates)

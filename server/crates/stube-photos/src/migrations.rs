@@ -70,6 +70,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "left-albums",
         sql: include_str!("../migrations/0013_left_albums.sql"),
     },
+    Migration {
+        version: 14,
+        name: "album-adders",
+        sql: include_str!("../migrations/0014_album_adders.sql"),
+    },
 ];
 
 #[cfg(test)]
@@ -178,6 +183,36 @@ mod tests {
                 assert_eq!(seen, [me.uuid()], "{table}");
             }
             tx.commit().await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn two_people_can_hold_the_same_photo_in_an_album() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let mut tx = begin(db, home).await;
+        let asset = insert_asset(&mut tx, Uuid::now_v7()).await.unwrap();
+        let album = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO m_photos.albums (household_id, id, owner_account, title) \
+             VALUES (core.current_household(), $1, $1, 'a')",
+        )
+        .bind(album)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        for adder in [album, Uuid::now_v7()] {
+            sqlx::query(
+                "INSERT INTO m_photos.album_items (household_id, album_id, asset_id, added_by) \
+                 VALUES (core.current_household(), $1, $2, $3)",
+            )
+            .bind(album)
+            .bind(asset)
+            .bind(adder)
+            .execute(tx.conn())
+            .await
+            .unwrap();
         }
     }
 
