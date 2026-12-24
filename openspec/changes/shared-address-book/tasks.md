@@ -2,7 +2,7 @@
 
 ## 1. Preserve a selected card
 
-- [ ] 1.1 Start with `selected_card_round_trip` and `reject_ambiguous_import`. Validate a bounded single card without losing fields or accepting an appended private card. Add the module crate and document its import boundary.
+- [x] 1.1 Start with `selected_card_round_trip` and `reject_ambiguous_import`. Validate a bounded single card without losing fields or accepting an appended private card. Add the module crate and document its import boundary.
 
 ## 2. Isolate household storage
 

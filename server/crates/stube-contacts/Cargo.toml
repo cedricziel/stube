@@ -1,0 +1,15 @@
+[package]
+name = "stube-contacts"
+description = "Shared household address book for CardDAV clients."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[package.metadata.stube]
+kind = "module"
+
+[lints]
+workspace = true
