@@ -8,7 +8,7 @@
 ## 2. Open a verified copy in Files
 
 - [ ] 2.1a Start with `move_locks_path_before_private_create_checks_readers`, `private_create_never_adopts_an_unsettled_file`, `private_create_rest_replay`, `shared_parent_blocks_resume` and `share_during_copy_refuses_publish`. Guard REST creation and stat in Files and regenerate the API.
-- [ ] 2.1b Start with `keyed_tool_replays_once`. Wire the existing idempotency store into MCP for the missing replay prerequisite.
+- [ ] 2.1b Start with `keyed_tool_replays_once`, `non_replayable_refusal_releases_the_key` and `replay_rechecks_access`. Wire the existing idempotency store into MCP for the missing replay prerequisite.
 - [ ] 2.1c Start with `shared_parent_blocks_resume`, `share_during_copy_refuses_publish`, `group_membership_race_blocks_private_create_rest_and_mcp` and `private_create_rest_mcp_replay`. Add the Files privacy condition and advertise support. Reject unsupported servers. Amend Files creation scenarios, update the owning skill, run `make api-client` and `make api-check`.
 
 - [ ] 2.2 Start with `holiday_copy_keeps_dates_and_empty_folders`, `conflict_never_overwrites` and `denied_write_stops_copy`. Copy the confirmed tree into a fresh private folder with existing Files operations.

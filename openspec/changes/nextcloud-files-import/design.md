@@ -21,7 +21,7 @@ Verification can cost an extra read. The receipt covers the observed files at tr
 
 ## Migration Plan
 
-No schema, tables, SDK changes or new CloudEvents. Existing Files creates publish `dev.stube.files.folder.created` and `dev.stube.files.file.created`. The client consumes none. Files keeps ordinary managed originals in their original formats, downloadable without the importer. Removing the client leaves both libraries usable.
+No schema, tables or new CloudEvents. Existing Files creates publish `dev.stube.files.folder.created` and `dev.stube.files.file.created`. The client consumes none. Files keeps ordinary managed originals in their original formats, downloadable without the importer. Removing the client leaves both libraries usable.
 
 ## Files integration
 
@@ -31,8 +31,23 @@ ignore unknown queries and cannot supply that proof. Recheck at creation even
 after a successful read. Only fresh creates qualify, never ensure or replace.
 Lock the destination path in move order first. An empty SDK Authz write serializes the transaction on the same household revision
 as tuple, link and group changes before resolving readers and checking the Home root.
-Require the owner as the sole expanded viewer. No new SDK surface.
+Require the owner as the sole expanded viewer. No new authorization API.
 
 The planned Files MCP tools and host replay are not yet shipped. Deliver the
 three tools needed here and reuse the gateway replay store for keyed tool calls.
 Keep the client's checkpoint, WebDAV credentials and remote traffic off the server.
+
+## Transactional MCP prerequisite
+
+MCP host group 10 is still open. For this trial only tools that explicitly opt
+into transactional replay accept keys. Existing tools keep their input and
+approval contracts. Checking approval alone cannot authorize an old object,
+and saving a reply after commit can duplicate a creation after a crash.
+
+Additive module contract 1.16 exposes a ToolSpec flag and optional ToolCallCtx
+replay state. In WIT this is a boolean, a stored JSON result and a completion
+operation on the current transaction. The tool reauthorizes stored results
+without writing. New mutations store the structured result sealed in the
+gateway's existing household/account/client record before committing. The
+host validates output and generates provenance and text on both paths.
+Errors release uncommitted tickets. No new schema or web contract.
