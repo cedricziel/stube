@@ -177,16 +177,7 @@ async fn create_with_ticket(
         };
     let version = content_version(&mut tx, id).await?;
     if request.private_home_only {
-        sqlx::query("UPDATE m_files.nodes SET guarded_version=0 WHERE household_id=core.current_household() AND id=$1")
-            .bind(id).execute(tx.conn()).await.map_err(|e|Problem::internal(&e))?;
-        let marker = PrivateFile {
-            id: global_id(Kind::File, id),
-            content_version: version,
-            version: None,
-        };
-        if let Some(ticket) = ticket {
-            crate::nodes::save_creation(&mut tx, ticket, &marker).await?;
-        }
+        let marker = PrivateFile::record(&mut tx, id, version, ticket).await?;
         tx.commit().await?;
         let item = marker.finish(ctx, principal, &request).await?;
         return Ok((status, item));
@@ -217,6 +208,31 @@ struct PrivateFile {
 }
 
 impl PrivateFile {
+    async fn record(
+        tx: &mut HouseholdTx,
+        id: Uuid,
+        version: i64,
+        ticket: Option<&stube_sdk::IdempotencyCompletion>,
+    ) -> Result<Self, Problem> {
+        sqlx::query(
+            "UPDATE m_files.nodes SET guarded_version=0 \
+             WHERE household_id=core.current_household() AND id=$1",
+        )
+        .bind(id)
+        .execute(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+        let marker = PrivateFile {
+            id: global_id(Kind::File, id),
+            content_version: version,
+            version: None,
+        };
+        if let Some(ticket) = ticket {
+            crate::nodes::save_creation(tx, ticket, &marker).await?;
+        }
+        Ok(marker)
+    }
+
     async fn finish(
         &self,
         ctx: &ModuleCtx,
@@ -238,9 +254,14 @@ impl PrivateFile {
             {
                 return Err(Problem::core(CoreProblem::Conflict));
             }
-            let publication:Option<i64>=sqlx::query_scalar(
-                "SELECT guarded_version FROM m_files.nodes WHERE household_id=core.current_household() AND id=$1",
-            ).bind(id).fetch_one(tx.conn()).await.map_err(|e|Problem::internal(&e))?;
+            let publication: Option<i64> = sqlx::query_scalar(
+                "SELECT guarded_version FROM m_files.nodes \
+                 WHERE household_id=core.current_household() AND id=$1",
+            )
+            .bind(id)
+            .fetch_one(tx.conn())
+            .await
+            .map_err(|e| Problem::internal(&e))?;
             if publication != Some(0) {
                 if publication.or(self.version) != Some(item.version) {
                     return Err(Problem::core(CoreProblem::Conflict));
@@ -436,26 +457,12 @@ async fn write_inner(
         .map_err(Problem::from)?;
 
     let mut tx = ctx.begin(&scope).await?;
-    if options.private_home_only {
-        if options.on_conflict != OnConflict::Fail {
-            return Err(Problem::core(CoreProblem::Forbidden));
-        }
-        crate::nodes::require_private(ctx, &mut tx, principal, options.parent).await?;
-    } else {
-        crate::dav::locks::lock_node(&mut tx, options.parent).await?;
-    }
+    lock_write_parent(ctx, &mut tx, principal, &options).await?;
     let chain = editable_parent(ctx, &mut tx, principal, options.parent).await?;
     let submitted = evaluate_dav_if(dav, ctx, &mut tx, principal).await?;
-    let (status, id, verb) = match resolve_name(
-        &mut tx,
-        options.parent,
-        name,
-        None,
-        options.on_conflict,
-        true,
-    )
-    .await?
-    {
+    let parent = options.parent;
+    let resolved = resolve_name(&mut tx, parent, name, None, options.on_conflict, true).await?;
+    let (status, id, verb) = match resolved {
         Resolved::Free(name) => {
             crate::dav::locks::check_write_access(
                 &mut tx,
@@ -548,6 +555,23 @@ async fn evaluate_dav_if(
     }
 }
 
+async fn lock_write_parent(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    options: &WriteOptions<'_>,
+) -> Result<(), Problem> {
+    if options.private_home_only {
+        if options.on_conflict != OnConflict::Fail {
+            return Err(Problem::core(CoreProblem::Forbidden));
+        }
+        crate::nodes::require_private(ctx, tx, principal, options.parent).await?;
+    } else {
+        crate::dav::locks::lock_node(tx, options.parent).await?;
+    }
+    Ok(())
+}
+
 async fn preflight_write(
     ctx: &ModuleCtx,
     principal: &Principal,
@@ -557,14 +581,7 @@ async fn preflight_write(
     dav: Option<&crate::dav::conditions::DavIf>,
 ) -> Result<(), Problem> {
     let mut tx = ctx.begin(scope).await?;
-    if options.private_home_only {
-        if options.on_conflict != OnConflict::Fail {
-            return Err(Problem::core(CoreProblem::Forbidden));
-        }
-        crate::nodes::require_private(ctx, &mut tx, principal, options.parent).await?;
-    } else {
-        crate::dav::locks::lock_node(&mut tx, options.parent).await?;
-    }
+    lock_write_parent(ctx, &mut tx, principal, &options).await?;
     editable_parent(ctx, &mut tx, principal, options.parent).await?;
     let submitted = evaluate_dav_if(dav, ctx, &mut tx, principal).await?;
     if options.on_conflict == OnConflict::Replace {
