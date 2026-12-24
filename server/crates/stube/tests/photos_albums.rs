@@ -1106,3 +1106,75 @@ async fn owner_made_a_guest_cannot_reach_or_share_the_album() {
     );
     f.stop().await;
 }
+
+/// A photo of the fixture account's own, which they may pass on; returns its asset.
+async fn passable_photo(f: &Fixture) -> Uuid {
+    let (asset, _) = seed_photo(f).await;
+    let owner = principal(f.account, f, Role::Owner);
+    let mut tx = tx(f).await;
+    let file: Uuid = sqlx::query_scalar("SELECT file_id FROM m_photos.assets WHERE id = $1")
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+    let editor = TupleKey::new(
+        ObjectRef::new("files/file", file),
+        "editor",
+        SubjectRef::new("core/account", f.account.uuid()),
+    );
+    engine()
+        .write(&mut tx, &owner, &[TupleWrite::permanent(editor)], &[])
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    asset
+}
+
+/// Waits a few seconds, far less than the delay of a check after a file change, until
+/// `viewer` sees `count` photos in the album.
+fn sees_at_once(f: &Fixture, viewer: &str, album: &Value, count: usize) {
+    let path = format!("{}/assets", album_path(album));
+    let start = std::time::Instant::now();
+    loop {
+        let listed = f.rest(viewer, "GET", &path, None);
+        let seen = listed.body["items"].as_array().map_or(0, Vec::len);
+        if seen == count {
+            return;
+        }
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(10),
+            "{seen} of {count}: {}",
+            listed.text
+        );
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+}
+
+/// Whoever an album is shared with finds its photos at once, and so does a photo added
+/// afterwards.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shared_album_shows_its_photos_at_once() {
+    let f = fixture().await;
+    let album = create_album(&f);
+    let owner = token(&f, f.account);
+    let named = member(&f, "member").await;
+    let viewer = token(&f, named);
+    let items = format!("{}/assets", album_path(&album));
+    let add = |asset: Uuid| {
+        let body = json!({"assets": [format!("stube:photos:asset:{asset}")]});
+        let added = f.rest(&owner, "POST", &items, Some(body));
+        assert!(added.status < 300, "{}", added.text);
+    };
+    add(passable_photo(&f).await);
+    let share = json!({
+        "object": global(&album), "subject": account_gid(named), "role": "viewer",
+    });
+    let made = f.rest(&owner, "POST", "/api/v1/shares", Some(share));
+    assert_eq!(made.status, 201, "{}", made.text);
+
+    sees_at_once(&f, &viewer, &album, 1);
+
+    add(passable_photo(&f).await);
+    sees_at_once(&f, &viewer, &album, 2);
+    f.stop().await;
+}

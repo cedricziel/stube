@@ -30,6 +30,8 @@ One group, one PR. Land them in the order 1, 3, 4, 2, 5, 7, 6: sharing from the 
 - [x] 5.1 Members-only relations in `AuthzTypeDef` and the engine; `photos/album#viewer` accepts accounts and household members only; no `editor` share role; prove with `engine::tests::guest_gets_nothing_from_members_only_tuple`.
 - [x] 5.2 `ObjectResolver` for `photos/album` and a documented MCP parity exemption for sharing; prove with `tests/photos_albums.rs::owner_shares_and_viewer_reads`, `album_link_creation_is_refused` and `asset_share_creation_stays_not_found`.
 
+- [x] 5.3 A share and an added photo show the album's photos at once; prove with `tests/photos_albums.rs::a_shared_album_shows_its_photos_at_once` and `curation::tests::a_share_passes_photos_on_while_a_debounced_check_waits`.
+
 ## 6. Web
 
 - [x] 6.1 Share panel (moved to `web/packages/ui` from Files) with the count of photos others will not see and the note on later members, "Shared with me", leave; prove with component tests `share_screen_says_how_many_photos_are_not_shown` and `viewer_has_no_edit_actions`. Built in three PRs: the move (`SharePanel`, `sharing.ts`), "Shared with me" with the viewer's album and leave (`SharedAlbums.svelte`, `LeaveAlbum.svelte`, tests `shared-albums.test.ts`, `viewer-album.test.ts`), and "Share" on an owned album (`ShareAlbum.svelte`, test `share-album.test.ts`; panel variants `roles`, `links`, `everyone`, tested in `share-panel.test.ts`). "Share" is hidden by `features.sharing` in `stube-photos/web/src/features.ts` until group 5 is on main; that change sets it to true. Not tried in a browser or against a server with sharing switched on.

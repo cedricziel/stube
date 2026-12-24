@@ -30,6 +30,8 @@ Photos writes one `in_album` tuple per passed-on photo, and one for the paired c
 
 The `photos.curation-check` job of photos design D7 removes a tuple when the owner no longer holds `curate`, and adds it when the owner gains it. It runs on share changes, file moves and membership changes, debounced by 30 seconds, and hourly, because an expiring share publishes no event.
 
+A share of an album and photos a person adds to a shared one do not wait: `photos.curation-now` checks that album alone about a second later, on the default queue with priority 1 so that a phone backup's jobs do not hold it up. Its dedup key names the album, so the household's waiting check does not swallow it, and photos added one after the other are checked together. A check that reaches its budget queues the rest without delay. Removal stays in the removing transaction.
+
 ### 4. What a viewer sees
 
 A viewer sees exactly the photos with a tuple for that album, never more through their own library. Counts, cover, order, ids, ETags and cursors are computed from that set alone, so nothing shows whether anyone else holds the same bytes.
