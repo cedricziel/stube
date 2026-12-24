@@ -7,8 +7,10 @@
 
 ## 2. Open a verified copy in Files
 
-- [ ] 2.1 Start with `holiday_copy_keeps_dates_and_empty_folders`, `conflict_never_overwrites` and `denied_write_stops_copy`. Copy the confirmed tree into a fresh private folder with existing Files operations.
-- [ ] 2.2 Start with `changed_source_or_wrong_hash_blocks_success` and `private_copy_listing_matches_rest_and_mcp`. Verify bytes, account for every entry and link to the folder. Test both authorized and uninvited accounts.
+- [ ] 2.1 Start with `shared_parent_blocks_resume`, `share_during_copy_refuses_publish` and `private_create_rest_mcp_replay`. Add the Files privacy condition and advertise support. Reject unsupported servers. Amend Files creation scenarios, update the owning skill, run `make api-client` and `make api-check`.
+
+- [ ] 2.2 Start with `holiday_copy_keeps_dates_and_empty_folders`, `conflict_never_overwrites` and `denied_write_stops_copy`. Copy the confirmed tree into a fresh private folder with existing Files operations.
+- [ ] 2.3 Start with `changed_source_or_wrong_hash_blocks_success` and `private_copy_listing_matches_rest_and_mcp`. Verify bytes, account for every entry and link to the folder. Test both authorized and uninvited accounts.
 
 ## 3. Finish after a disruption
 

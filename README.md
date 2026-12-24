@@ -8,6 +8,8 @@ In the web desktop, household administrators can enable modules from **Admin →
 
 ![Admin window showing the switches for Files, Music, and Photos](docs/screenshots/admin-apps.png)
 
+See the [household roadmap](docs/roadmap.md) for priorities, proposed changes and the Nextcloud switching trial.
+
 ## Run it
 
 ```bash

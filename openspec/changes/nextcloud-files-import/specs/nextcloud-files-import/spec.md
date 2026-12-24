@@ -53,3 +53,18 @@ The client SHALL copy only confirmed items, preserve relative paths, empty folde
 
 - **WHEN** the same member lists the destination with GET /api/files/v1/folders/{id}/children and files_list
 - **THEN** both show the same names, sizes and hashes and neither exposes the private folder to an uninvited household member
+
+### Requirement: Keep the destination private while copying
+
+The importer SHALL stop before continuing into a shared destination, even when the member still owns it. Files SHALL honor the optional `private_home_only` condition on file and folder creation identically for REST and MCP. With the condition set, Files SHALL require the caller's own Home and no other reader through direct, inherited, group or link access at creation. Uncertain privacy SHALL block creation.
+
+#### Scenario: Another person gains access during a pause
+
+- **WHEN** a parent folder is shared before resume or a link is created during transfer
+- **THEN** the client stops, identifies the affected destination, warns that earlier copies may now be visible and offers a fresh private destination without changing anyone's shares
+- **AND** if sharing precedes the guarded write, both REST and MCP refuse with 403 `urn:stube:problem:forbidden` and no new item appears
+
+#### Scenario: A private creation is retried
+
+- **WHEN** the owner creates an item in a private Home folder through either surface and repeats the same request with its original Idempotency-Key
+- **THEN** both surfaces enforce the same condition and each retry returns its original result without another copy
