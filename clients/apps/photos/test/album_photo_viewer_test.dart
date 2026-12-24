@@ -21,6 +21,9 @@ final _png = base64.decode(
   '60e6kgAAAABJRU5ErkJggg==',
 );
 
+/// The items that are videos; the viewer skips them.
+const _videos = {8, 9};
+
 String _id(int n) =>
     'stube:photos:asset:00000000-0000-7000-8000-${'$n'.padLeft(12, '0')}';
 
@@ -29,7 +32,7 @@ Map<String, Object> _photo(int n) => {
   'favourite': false,
   'has_motion': false,
   'id': _id(n),
-  'kind': 'photo',
+  'kind': _videos.contains(n) ? 'video' : 'photo',
   'taken_local': '2026-07-${'${(n - 1) % 28 + 1}'.padLeft(2, '0')}T09:30:00',
   'thumb_v': 'v1',
 };
@@ -62,6 +65,17 @@ class _Server {
 
   late final http.Client client = MockClient((request) async {
     final path = request.url.path;
+    if (request.method != 'GET' && path.contains('/albums/$_album/assets')) {
+      final gone = (jsonDecode(request.body) as Map)['assets'] as List;
+      pages = [
+        for (final page in pages)
+          [
+            for (final n in page)
+              if (!gone.contains(_id(n))) n,
+          ],
+      ];
+      return _json({'removed': gone, 'skipped': <Object>[]});
+    }
     if (path == '/api/photos/v1/albums') {
       final shared = request.url.queryParameters['filter'] == 'shared';
       return _json({
@@ -149,6 +163,14 @@ void main() {
     await tap(tester, find.byType(StubeMediaTile).first);
   }
 
+  void expectFocus(int n) => expect(
+    FocusManager.instance.primaryFocus?.context
+        ?.findAncestorWidgetOfExactType<StubeMediaTile>()
+        ?.item
+        .id,
+    _id(n),
+  );
+
   testWidgets('album_photo_opens_in_the_library_viewer', (tester) async {
     await openPhoto(tester);
     expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
@@ -231,9 +253,83 @@ void main() {
     expect(find.text('Couldn’t load more photos'), findsNothing);
   });
 
+  for (final (name, rest, total) in [
+    ('an_empty_last_page', <List<int>>[[]], 2),
+    (
+      'a_last_page_of_videos',
+      <List<int>>[
+        [9],
+      ],
+      2,
+    ),
+    (
+      'a_last_page_that_repeats_photos',
+      <List<int>>[
+        [1],
+      ],
+      2,
+    ),
+    (
+      'pages_without_photos_in_between',
+      <List<int>>[
+        [],
+        [8, 9],
+        [3],
+      ],
+      3,
+    ),
+  ]) {
+    testWidgets('next_at_the_last_photo_with_$name', (tester) async {
+      server
+        ..pages = [
+          [1, 2],
+          ...rest,
+        ]
+        ..pageGate = Completer<void>();
+      await openPhoto(tester);
+      await tap(tester, find.byTooltip('Next photo'));
+      expect(find.text('Photo 2'), findsOneWidget);
+      await tap(tester, find.byTooltip('Next photo'));
+      expect(find.text('Loading more photos…'), findsOneWidget);
+
+      server.pageGate!.complete();
+      await settle(tester);
+      expect(find.text('Photo $total of $total'), findsOneWidget);
+      expect(find.text('Loading more photos…'), findsNothing);
+      expect(find.text('Couldn’t load more photos'), findsNothing);
+    });
+  }
+
+  testWidgets('without_the_photo_the_nearest_one_has_focus', (tester) async {
+    server
+      ..pages = [
+        [1, 2, 3],
+      ]
+      ..denied.add(3);
+    await openPhoto(tester);
+    await tap(tester, find.byTooltip('Next photo'));
+    await tap(tester, find.byTooltip('Next photo'));
+    expect(find.byType(PhotosLibraryStillPreview), findsNothing);
+    expectFocus(2);
+  });
+
+  testWidgets('after_a_removal_the_nearest_photo_has_focus', (tester) async {
+    server.pages = [
+      [1, 2, 3],
+    ];
+    await openPhoto(tester);
+    await tap(tester, find.byTooltip('Next photo'));
+    await tap(tester, find.byTooltip('More actions'));
+    await tap(tester, find.text('Remove from album'));
+    await tap(tester, find.text('Remove'));
+    expect(find.text('Removed from Hillside'), findsOneWidget);
+    expect(find.byType(StubeMediaTile), findsNWidgets(2));
+    expectFocus(3);
+  });
+
   testWidgets('closing_returns_to_the_photo_last_looked_at', (tester) async {
     server.pages = [
-      [for (var n = 1; n <= 40; n++) n],
+      [for (var n = 11; n <= 50; n++) n],
     ];
     await openPhoto(tester);
     Finder tile(int n) => find.byWidgetPredicate(
@@ -250,13 +346,6 @@ void main() {
         )
         .position
         .pixels;
-    void expectFocus(int n) => expect(
-      FocusManager.instance.primaryFocus?.context
-          ?.findAncestorWidgetOfExactType<StubeMediaTile>()
-          ?.item
-          .id,
-      _id(n),
-    );
     Future<void> jump(LogicalKeyboardKey key) async {
       // Keys wait for the decoded picture.
       final picture = find
@@ -280,25 +369,25 @@ void main() {
     await tap(tester, find.byTooltip('Next photo'));
     await tap(tester, find.byTooltip('Back to album contents'));
     expect(offset(), 0);
-    expectFocus(2);
+    expectFocus(12);
 
-    await tap(tester, tile(2));
+    await tap(tester, tile(12));
     await jump(LogicalKeyboardKey.end);
     expect(find.text('Photo 40 of 40'), findsOneWidget);
     await tap(tester, find.byTooltip('Back to album contents'));
-    expect(tile(40), findsOneWidget);
+    expect(tile(50), findsOneWidget);
     final window = tester.getRect(find.byType(StubeMediaGrid));
-    final last = tester.getRect(tile(40));
+    final last = tester.getRect(tile(50));
     expect(last.top, greaterThanOrEqualTo(window.top));
     expect(last.bottom, lessThanOrEqualTo(window.bottom + 0.01));
-    expectFocus(40);
+    expectFocus(50);
 
-    await tap(tester, tile(40));
+    await tap(tester, tile(50));
     await jump(LogicalKeyboardKey.home);
     expect(find.text('Photo 1 of 40'), findsOneWidget);
     await tap(tester, find.byTooltip('Back to album contents'));
-    expect(tester.getRect(tile(1)).top, greaterThanOrEqualTo(window.top));
-    expectFocus(1);
+    expect(tester.getRect(tile(11)).top, greaterThanOrEqualTo(window.top));
+    expectFocus(11);
   });
 
   testWidgets('a_photo_that_is_gone_closes_the_viewer', (tester) async {

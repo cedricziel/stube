@@ -743,7 +743,7 @@ The app SHALL open one still selected from album contents in the Library's full-
 - **WHEN** a member swipes, uses Previous photo or Next photo, or presses an arrow key while the photo has keyboard focus, as it has when the viewer opens
 - **THEN** the app clears the old picture and requests only the chosen preview in loaded server order. It skips videos and unavailable photos without wrapping.
 - **AND** Home and End jump to the first and last eligible loaded photos matching the active filter
-- **AND** a denied selection, inactive session or removal question cannot advance. Back returns to the photo last looked at: its tile has keyboard focus, and the grid moves only as far as needed to show it. If that photo is gone, the opening tile has focus.
+- **AND** a denied selection, inactive session or removal question cannot advance. Back returns to the photo last looked at: its tile has keyboard focus, and the grid moves only as far as needed to show it. If that photo is gone, the nearest photo of the album takes its place, then Back to Albums.
 
 #### Scenario: Find favourites within an owned album
 
@@ -764,6 +764,7 @@ The app SHALL open one still selected from album contents in the Library's full-
 - **WHEN** the viewer shows the last eligible loaded photo and a next page is available
 - **THEN** the app loads the next page by itself with the grid cursor and keeps the current photo open
 - **AND** Next stays available meanwhile. It moves on once the photo has loaded, and after a failure the viewer says so and Next asks for the same cursor again.
+- **AND** a page without a further photo, such as one with only videos, is no failure: the app asks for the next page while there is one, and then shows the total
 - **AND** loss of album access closes the viewer and clears the grid
 
 #### Scenario: Open an authenticated still preview
@@ -847,7 +848,7 @@ The app SHALL open one still selected from album contents in the Library's full-
 #### Scenario: Leave an album preview without a source tile
 
 - **WHEN** a keyboard user removes a photo from an album or leaves a preview whose photo is no longer available
-- **THEN** the viewer closes and Back to Albums receives focus while the session is active
+- **THEN** the viewer closes and the nearest photo still loaded has focus, or Back to Albums without one, while the session is active
 - **AND** a forbidden removal (HTTP 403) clears the preview and leaves Back to Albums available without focusing a hidden tile
 
 #### Scenario: Album photo opens in the Library's viewer

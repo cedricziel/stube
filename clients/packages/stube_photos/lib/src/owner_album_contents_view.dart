@@ -161,6 +161,13 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   final _viewerChanges = ValueNotifier<int>(0);
   final _viewerOwnership = ValueNotifier<int>(0);
 
+  /// The photo in the viewer and the others by their distance from it, from when the album last
+  /// held it.
+  List<String> _around = const [];
+
+  /// Reads the album again after a removal.
+  Future<void>? _reload;
+
   /// Whether the person asked for the photo after the last loaded one.
   bool _advance = false;
   Route<void>? _videoRoute;
@@ -356,7 +363,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           ),
         );
       }
-      if (newItems.isNotEmpty) _pageArrived();
+      _pageArrived(repeated: page.nextCursor == cursor);
     } on Object catch (error) {
       if (!_current(generation)) return;
       final problem = error is StubeProblem
@@ -553,12 +560,31 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
 
   @override
   void setState(VoidCallback fn) {
+    if (_viewed case final viewed? when _holds(viewed)) {
+      _around = _nearestFirst(viewed.id);
+    }
     super.setState(fn);
     // At once: the next page can bring the same photo back before a frame is built.
     if (_viewed case final viewed? when !_holds(viewed)) {
       _viewerOwnership.value++;
     }
     _viewerChanges.value++;
+  }
+
+  List<String> _nearestFirst(String id) {
+    final ids = [
+      for (final item in _assets)
+        if (item.id == id || _eligible(item)) item.id,
+    ];
+    final at = ids.indexOf(id);
+    if (at < 0) return [id];
+    return [
+      id,
+      for (var step = 1; step < ids.length; step++) ...[
+        if (at + step < ids.length) ids[at + step],
+        if (at - step >= 0) ids[at - step],
+      ],
+    ];
   }
 
   /// Whether the album still shows this very picture.
@@ -611,14 +637,25 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   /// Loads the next page once the viewer shows the last photo of the ones loaded.
   void _loadAhead() {
     final viewed = _viewed;
-    if (viewed == null || _viewedOrder(viewed).next != null) return;
-    _loadMore();
+    if (viewed == null) return;
+    final order = _viewedOrder(viewed);
+    if (order.index >= 0 && order.next == null) _loadMore();
   }
 
-  void _pageArrived() {
-    if (_viewed == null) return;
-    if (_advance) _moveViewer(PhotosLibraryStillDirection.next);
-    _loadAhead();
+  /// Goes on after a page without an error: to the photo asked for, else to the next page, since
+  /// one can hold no further photo. [repeated] says that the server gave the same cursor again.
+  void _pageArrived({required bool repeated}) {
+    final viewed = _viewed;
+    if (viewed == null) return;
+    final order = _viewedOrder(viewed);
+    if (_advance && order.next != null) {
+      _moveViewer(PhotosLibraryStillDirection.next);
+      return;
+    }
+    if (_advance && (order.index < 0 || !order.more)) {
+      setState(() => _advance = false);
+    }
+    if (!repeated) _loadAhead();
   }
 
   void _openStill(String assetId) {
@@ -661,14 +698,13 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   ) {
     if (!mounted || !identical(route, _viewerRoute)) return;
     _viewerRoute = null;
-    final lastId = _viewed?.id;
     setState(() => _viewed = null);
-    unawaited(_returnTo(lastId, openerId, space));
+    unawaited(_returnTo(_around, openerId, space));
   }
 
-  /// Goes back to the photo last looked at, else to the one that was opened, else to the bar.
+  /// Goes back to the first of [ids] the album still holds, else to the bar.
   Future<void> _returnTo(
-    String? lastId,
+    List<String> ids,
     String openerId,
     BoxConstraints? space,
   ) async {
@@ -676,9 +712,17 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         mounted &&
         _viewerRoute == null &&
         widget.isSessionActive(widget.session);
-    String? target() => [lastId, openerId]
-        .where((id) => _assets.any((item) => item.id == id && _eligible(item)))
-        .firstOrNull;
+    String? target() {
+      final held = {for (final item in _assets.where(_eligible)) item.id};
+      return ids.where(held.contains).firstOrNull;
+    }
+
+    if (_reload case final reload? when _loading) {
+      _albumsBack.requestFocus();
+      await reload;
+      // The person went on meanwhile.
+      if (!valid() || !_albumsBack.hasFocus) return;
+    }
     // A tile out of view has no focus node until the grid was laid out at its new place.
     for (var pass = 0; pass < 3; pass++) {
       await WidgetsBinding.instance.endOfFrame;
@@ -815,7 +859,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             ? 'Removed from ${widget.album.title}'
             : _goneNotice;
       });
-      unawaited(_loadPage());
+      unawaited(_reload = _loadPage());
       return null;
     } on Object catch (error) {
       if (!current()) return null;

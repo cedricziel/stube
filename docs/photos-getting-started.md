@@ -64,7 +64,7 @@ In your own album you can also open **Photo info**, send a copy, save the photo 
 
 With a keyboard, press **Tab** to reach a photo and **Enter** or **Space** to open it. The left and right arrow keys work at once, and **Home** and **End** go to the first and last loaded photo. Press **Escape** or activate the back arrow to return to the album.
 
-If you choose **Remove from album**, focus starts on **Cancel**. Press **Escape** once to cancel and again to leave the photo. When the photo is removed or no longer available, the app returns to the album. If removing fails, the question stays open and says why.
+If you choose **Remove from album**, focus starts on **Cancel**. Press **Escape** once to cancel and again to leave the photo. When the photo is removed or no longer available, the app returns to the album at the photo next to it. If removing fails, the question stays open and says why.
 
 The back arrow returns to the album at the photo you looked at last. Choose the back arrow of the album to select a different one.
 

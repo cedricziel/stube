@@ -2393,11 +2393,7 @@ void main() {
       expect(find.byTooltip('Back to album contents'), findsNothing);
       if (denied) {
         expect(tileFor(id), findsNothing);
-        expect(focused(), isNot(id));
-        expect(
-          Focus.of(t.element(find.byTooltip('Back to Albums'))).hasFocus,
-          isTrue,
-        );
+        expect(focused(), _assetId('one'));
       } else {
         expect(focused(), confirm ? id : _assetId('one'));
       }
