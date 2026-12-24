@@ -55,7 +55,11 @@
     everyone?: boolean;
     /** Lets the role of a share be changed on its row, when there is more than one role. */
     changeRoles?: boolean;
-    /** Called after a share was added, changed or removed and the list was read again. */
+    /**
+     * Called after a share was added, changed or removed and the list was read again. When the panel
+     * was left meanwhile, it is called once the server answered, also with a failure: a lost answer
+     * says nothing of what the server did.
+     */
     onchange?: (() => void) | undefined;
     /** Shows the "Sharing" heading; a dialog that already has a title leaves it out. The section keeps its name. */
     heading?: boolean;
@@ -141,9 +145,11 @@
   /** The role last chosen for a share, by its id, until the server has it. */
   let wanted = $state.raw<ReadonlyMap<string, string>>(new Map());
 
-  // The panel is made per object (App keys it); leaving it cancels its requests.
+  // The panel is made per object (App keys it); leaving it cancels what it reads. A change of who
+  // has access is sent to the end: cancelled, nobody would know whether the server made it.
   const leave = new AbortController();
-  const signal = AbortSignal.any([untrack(() => ctx.signal), leave.signal]);
+  const untilClosed = untrack(() => ctx.signal);
+  const signal = AbortSignal.any([untilClosed, leave.signal]);
   $effect(() => () => {
     leave.abort();
   });
@@ -257,7 +263,7 @@
         object,
         subject,
         role,
-        signal,
+        untilClosed,
         subject === householdId ? "members" : undefined,
       );
       // Busy until the list knows: meanwhile the person still looks shareable.
@@ -267,6 +273,7 @@
       onchange?.();
     } catch (error) {
       failed(error, "The item could not be shared");
+      if (leave.signal.aborted) onchange?.();
     } finally {
       sharing = false;
     }
@@ -279,6 +286,8 @@
   async function changeRole(share: Share, next: string): Promise<void> {
     const { id, subject } = share;
     if (subject === undefined || removing.has(id)) return;
+    // Read before the first wait: once the panel is left, its props may be another object's.
+    const about = object;
     const sending = wanted.has(id);
     wanted = new Map([...wanted, [id, next]]);
     if (sending) return;
@@ -287,10 +296,10 @@
         sent = wanted.get(id) ?? next;
         await grant(
           ctx.api,
-          object,
+          about,
           subject,
           sent,
-          signal,
+          untilClosed,
           share.audience,
           share.expires_at,
         );
@@ -334,10 +343,11 @@
     if (removing.has(id)) return;
     removing = new Set([...removing, id]);
     try {
-      await unshare(ctx.api, kind, id, signal);
+      await unshare(ctx.api, kind, id, untilClosed);
       if (created?.id === id) created = null;
     } catch (error) {
       failed(error, "Access could not be removed");
+      if (kind === "shares" && leave.signal.aborted) onchange?.();
       return;
     } finally {
       removing = new Set([...removing].filter((r) => r !== id));

@@ -1,6 +1,6 @@
 import type { ObjectRef } from "@stube/sdk";
 import { createTestContext } from "@stube/sdk/testing";
-import { render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, render, screen, waitFor } from "@testing-library/svelte";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { SharePanel } from "../src/index.ts";
@@ -421,6 +421,76 @@ describe("SharePanel", () => {
     );
     await user.click(screen.getByRole("option", { name: role }));
   }
+
+  describe("closed while a change is on its way", () => {
+    const changes = [
+      {
+        name: "a_share",
+        call: "POST /api/v1/shares",
+        start: async (user: ReturnType<typeof userEvent.setup>) => {
+          await user.click(
+            await screen.findByRole("button", { name: "Share" }),
+          );
+        },
+      },
+      {
+        name: "a_role_change",
+        call: "POST /api/v1/shares",
+        start: (user: ReturnType<typeof userEvent.setup>) =>
+          choose(user, "Grace", "Can view and add"),
+      },
+      {
+        name: "a_removal",
+        call: `DELETE /api/v1/shares/${SHARE}`,
+        start: async (user: ReturnType<typeof userEvent.setup>) => {
+          await user.click(
+            await screen.findByRole("button", { name: "Remove access" }),
+          );
+        },
+      },
+    ];
+    for (const { name, call, start } of changes)
+      for (const outcome of ["done", "failed"] as const)
+        it(`${name}_that_is_${outcome}_is_still_told_to_its_owner`, async () => {
+          const user = userEvent.setup();
+          const onchange = vi.fn();
+          let answer: (response: Response) => void = () => undefined;
+          const server = shares({ ...share, role: "viewer" });
+          const ctx = panel(
+            {
+              ...server.api,
+              // As a browser does it: a request that is cancelled has no answer.
+              [call]: (request: Request) =>
+                new Promise<Response>((resolve, reject) => {
+                  answer = resolve;
+                  request.signal.addEventListener("abort", () => {
+                    reject(new DOMException("Aborted", "AbortError"));
+                  });
+                }),
+            },
+            { ...ALBUM, onchange },
+          );
+          await start(user);
+          await waitFor(() => {
+            expect(ctx.calls.api).toContain(call);
+          });
+
+          cleanup();
+          // Told now, its owner would read what the server may not have changed yet.
+          await new Promise((resolve) => setTimeout(resolve));
+          expect(onchange).not.toHaveBeenCalled();
+          answer(
+            outcome === "done"
+              ? Response.json(share)
+              : new Response(null, { status: 503 }),
+          );
+
+          await waitFor(() => {
+            expect(onchange).toHaveBeenCalledTimes(1);
+          });
+          expect(ctx.calls.toast).toEqual([]);
+        });
+  });
 
   it("changes_a_role_without_removing_the_share", async () => {
     const user = userEvent.setup();

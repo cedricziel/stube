@@ -209,9 +209,11 @@ describe("The share screen of an album", () => {
       list?: (n: number) => Promise<Response> | undefined;
       detail?: (n: number) => Promise<Response> | undefined;
       shares?: (n: number) => Promise<Response> | undefined;
+      /** Waited for before the server shares the album; a cancelled request does not share it. */
+      grant?: Promise<Response>;
     } = {},
   ) => {
-    const state = { shared: false, lists: 0, details: [] as string[], shares: 0 };
+    const state = { shared: false, lists: 0, details: [] as string[], shares: 0, grants: 0 };
     const app = open("/albums", {
       albums: (_url, n) => {
         state.lists = n;
@@ -225,8 +227,20 @@ describe("The share screen of an album", () => {
       other: (url, init) => {
         if (url.pathname === "/api/v1/authz/check") return json({ allowed: true });
         if (url.pathname === "/api/v1/shares" && init?.method === "POST") {
-          state.shared = true;
-          return json({}, { status: 201 });
+          state.grants += 1;
+          const done = (): Response => {
+            state.shared = true;
+            return json({}, { status: 201 });
+          };
+          if (!answers.grant) return done();
+          return new Promise((resolve, reject) => {
+            void answers.grant?.then(() => {
+              resolve(done());
+            });
+            init.signal?.addEventListener("abort", () => {
+              reject(new DOMException("Aborted", "AbortError"));
+            });
+          });
         }
         if (url.pathname === "/api/v1/shares") {
           state.shares += 1;
@@ -276,6 +290,21 @@ describe("The share screen of an album", () => {
     // The album on screen has nothing to do with it.
     expect(state.details).toHaveLength(reads);
     await toList();
+    expect(await screen.findByText("1 item · Shared")).not.toBeNull();
+  });
+
+  it("a_share_still_on_its_way_when_the_album_is_left_shows_on_the_card", async () => {
+    const grant = held();
+    const { state } = await sharing({ grant: grant.promise });
+    await shareIt();
+    await waitFor(() => {
+      expect(state.grants).toBe(1);
+    });
+    await toList();
+    expect(screen.queryByText("1 item · Shared")).toBeNull();
+
+    grant.resolve(json({}));
+
     expect(await screen.findByText("1 item · Shared")).not.toBeNull();
   });
 
