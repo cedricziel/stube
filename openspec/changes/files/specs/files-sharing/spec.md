@@ -8,7 +8,7 @@ Declares how files and folders are authorized and shared, so members can share a
 
 ### Requirement: Files authorization types
 
-Files SHALL declare `files/folder` (relations `parent`, `owner`, `editor`, `viewer`), `files/file` (`parent`, `editor`, `viewer`) and `files/mount` (`folder`). `view` SHALL be granted by `viewer`, `edit` or the parent; `edit` and `delete` by `editor` or the parent; `share` by the home root's `owner`, the parent or `core/household#manage`. Member share roles SHALL be `viewer` (implies `view`) and `editor` (implies `edit`). A folder also accepts the link-only `uploader` relation granting `submit` on that folder alone.
+Files SHALL declare `files/folder` (`parent`, `owner`, `editor`, `viewer`, `uploader`), `files/file` (`parent`, `editor`, `viewer`) and `files/mount` (`folder`). `view` SHALL be granted by `viewer`, `edit` or the parent; `edit` and `delete` by `editor` or the parent; `share` by the home root's `owner`, the parent or `core/household#manage`. Member share roles SHALL be `viewer` (implies `view`) and `editor` (implies `edit`).
 
 #### Scenario: Inherited access
 
