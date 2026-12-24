@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/widgets.dart';
 
 import 'background_backup.dart';
@@ -15,7 +17,10 @@ Future<void> runBackgroundBackup() async {
     run: (kind, {required cancel}) => runScheduledBackup(
       kind,
       cancel: cancel,
-      parts: HeadlessBackupParts(tasks: tasks),
+      // Android's schedule is periodic and stays; iOS asks for the next run at each one.
+      parts: HeadlessBackupParts(
+        tasks: defaultTargetPlatform == TargetPlatform.android ? null : tasks,
+      ),
     ),
   );
 }

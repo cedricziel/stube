@@ -12,6 +12,8 @@ import 'dart:io';
 import 'package:drift/drift.dart'
     show ApplyInterceptor, QueryExecutor, QueryInterceptor, driftRuntimeOptions;
 import 'package:drift/native.dart';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -621,12 +623,39 @@ void main() {
         () async => null,
         () async => '',
         () async => '  ',
-        () async => throw http.ClientException('down'),
+        () async => throw const StubeProblem(
+          type: 'about:blank',
+          title: 'refused',
+          status: 403,
+        ),
+        () async => throw StubeProblem.fromResponse(
+          http.Response('', 503, headers: {'retry-after': '30'}),
+        ),
+        () async => throw StubeProblem.fromResponse(http.Response('', 500)),
       ]) {
         final refused = await refusalOf(
           () => starter(currentHousehold: read).run(),
         );
         expect(refused.refusal, BackupRunRefusal.householdUnknown);
+      }
+      await expectZeroWork();
+    });
+
+    test('a_server_that_gives_no_answer', () async {
+      await register();
+      for (final read in <Future<String?> Function()>[
+        () async => throw http.ClientException('down'),
+        () async => throw TimeoutException('silent'),
+        () async => throw sessionRefreshUnavailable,
+        for (final status in [502, 503, 504])
+          () async => throw StubeProblem.fromResponse(
+            http.Response('<html>Bad gateway</html>', status),
+          ),
+      ]) {
+        final refused = await refusalOf(
+          () => starter(currentHousehold: read).run(),
+        );
+        expect(refused.refusal, BackupRunRefusal.serverUnreachable);
       }
       await expectZeroWork();
     });
@@ -1274,6 +1303,34 @@ void main() {
       },
     );
 
+    test('on_android_the_headless_run_sends_the_photos_itself', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      await AutomaticBackupSwitch(durable, scope).write(on: true);
+      var sent = 0;
+      uploads.intercept = (r) {
+        sent++;
+        return null;
+      };
+
+      final done = await runScheduledBackupFor(
+        session,
+        Directory('${dir.path}/app'),
+        network,
+        Completer<void>().future,
+        HeadlessBackupParts(
+          source: library,
+          conditions: () async => conditions,
+          stagingSpace: _Space(),
+          currentHousehold: () async => household,
+          clock: () => DateTime.utc(2026, 4, 1),
+        ),
+      );
+
+      expect(done, isTrue);
+      expect(sent, isPositive);
+    });
+
     test('a_task_the_system_took_back_is_not_done', () async {
       await AutomaticBackupSwitch(durable, scope).write(on: true);
 
@@ -1334,7 +1391,10 @@ void main() {
       expect(await keep(), isTrue);
 
       expect(asked.map((c) => c.method), ['schedule']);
-      expect(asked.single.arguments, {'requiresExternalPower': true});
+      expect(asked.single.arguments, {
+        'requiresExternalPower': true,
+        'wifiOnly': true,
+      });
     });
 
     test('the_choice_off_takes_the_requests_back', () async {

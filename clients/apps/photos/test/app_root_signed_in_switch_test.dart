@@ -444,6 +444,8 @@ void main() {
     expect(find.bySemanticsLabel('Account, Bea'), findsOneWidget);
     expect(stored()['account'], bea.record.accountKey);
     await tester.pumpWidget(const SizedBox());
+    // The closed app runs on the test clock: without this its refresh keeps the account's lock.
+    await elapse(tester);
     await start(
       tester,
       [alex, bea],

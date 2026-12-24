@@ -12,6 +12,7 @@ import 'package:drift/drift.dart'
         ApplyInterceptor,
         QueryExecutor,
         QueryExecutorUser,
+        Variable,
         QueryInterceptor,
         TransactionExecutor,
         driftRuntimeOptions;
@@ -86,6 +87,9 @@ RunProgress _end(int run, {String? stop, int done = 0, int total = 0}) => _p(
 final class _Reads extends QueryInterceptor {
   int reads = 0;
   int selects = 0;
+
+  /// The reads of the status fail.
+  var fail = false;
   final _held = <int, Completer<void>>{};
   var _reading = false;
   var _index = 0;
@@ -122,6 +126,10 @@ final class _Reads extends QueryInterceptor {
     if (statement.contains('GROUP BY')) {
       _reading = true;
       _index = reads++;
+      if (fail) {
+        _reading = false;
+        throw StateError('no read');
+      }
     }
     return super.runSelect(executor, statement, args);
   }
@@ -160,8 +168,28 @@ void main() {
       return l;
     }
 
+    const readEvery = Duration(milliseconds: 20);
+
     PhotosBackupStatusController controllerOn(BackupLedger l) =>
-        PhotosBackupStatusController(ledger: l, deviceId: 'dev-1');
+        PhotosBackupStatusController(
+          ledger: l,
+          deviceId: 'dev-1',
+          readEvery: readEvery,
+        );
+
+    /// Waits until the ledger was read [count] times in all.
+    Future<void> untilRead(int count) async {
+      for (var i = 0; reads.reads < count && i < 500; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      await pumpEventQueue();
+    }
+
+    Future<void> done(String id) => ledger.database.customUpdate(
+      "UPDATE asset SET status = 'done' WHERE local_id = ?",
+      variables: [Variable.withString(id)],
+      updates: {ledger.database.assets},
+    );
 
     PhotosBackupStatus now() => controller.status.value!;
 
@@ -312,7 +340,56 @@ void main() {
       expect(now().waiting.single.retryAt, isNull);
     });
 
-    test('reports_read_no_ledger', () async {
+    test('not_backed_up_counts_down_while_a_run_goes', () async {
+      await scanned(['A', 'B', 'C']);
+      await controller.refresh();
+      expect(now().waitingCount, 3);
+
+      await done('A');
+      controller.runObserver(_p(found: 3, total: 3, done: 1));
+      await untilRead(2);
+
+      expect(now().phase, PhotosBackupPhase.backingUp);
+      expect(now().waitingCount, 2);
+      expect([
+        for (final w in now().waiting) w.id.split('|').first,
+      ], unorderedEquals(['B', 'C']));
+
+      await done('B');
+      controller.runObserver(_p(found: 3, total: 3, done: 2));
+      await untilRead(3);
+
+      expect(now().waitingCount, 1);
+    });
+
+    test('a_run_in_which_nothing_moves_reads_nothing_more', () async {
+      await scanned(['A']);
+      await controller.refresh();
+      controller.runObserver(_p(found: 1, total: 1));
+      await untilRead(2);
+
+      controller
+        ..runObserver(_p(found: 1, total: 1, holding: 'waiting-for-wifi'))
+        ..runObserver(_p(found: 1, total: 1, active: 1));
+      await Future<void>.delayed(readEvery * 10);
+
+      expect(reads.reads, 3, reason: 'only once, as the wait begins');
+    });
+
+    test('a_ledger_that_cannot_be_read_mid_run_keeps_what_was_shown', () async {
+      await scanned(['A', 'B']);
+      await controller.refresh();
+      reads.fail = true;
+
+      controller.runObserver(_p(found: 2, total: 2, done: 1));
+      await untilRead(2);
+
+      expect(now().phase, PhotosBackupPhase.backingUp);
+      expect(now().waitingCount, 2);
+      reads.fail = false;
+    });
+
+    test('many_reports_are_one_read', () async {
       await controller.refresh();
       final before = (reads.reads, reads.selects);
 
@@ -330,6 +407,8 @@ void main() {
       await pumpEventQueue();
       expect((reads.reads, reads.selects), before);
       expect(now().progress!.doneItems, 200);
+      await Future<void>.delayed(readEvery * 10);
+      expect(reads.reads, before.$1 + 1);
     });
 
     test('an_older_run_cannot_overwrite_the_current_one', () async {
@@ -619,6 +698,36 @@ void main() {
       expect(now().holdEnded, isFalse);
     });
 
+    test(
+      'a_press_that_waits_for_the_server_is_shown_over_the_last_run',
+      () async {
+        await scanned(['A']);
+        await completedRun(stopReason: 'cancelled');
+        await controller.refresh();
+        controller.runObserver(_end(1, stop: 'cancelled', total: 1));
+        await pumpEventQueue();
+
+        controller.showStart(
+          const PhotosBackupStartWait(PhotosBackupHold.serverUnreachable),
+        );
+        expect(now().phase, PhotosBackupPhase.waiting);
+        expect(now().holdEnded, isFalse);
+        expect(now().waiting.single.hold, PhotosBackupHold.queued);
+
+        controller.showStart(
+          const PhotosBackupStartWait(
+            PhotosBackupHold.serverUnreachable,
+            ended: true,
+          ),
+        );
+        expect(now().holdEnded, isTrue);
+        expect(now().waiting.single.hold, PhotosBackupHold.notStarted);
+
+        controller.showStart(null);
+        expect(now().hold, isNull);
+      },
+    );
+
     test('a_run_that_waits_counts_what_is_really_left', () async {
       await scanned(['A', 'B', 'C']);
       await controller.refresh();
@@ -861,6 +970,12 @@ void main() {
           .then((_) => tester.pump());
     }
 
+    /// Leaves the screen while its run goes on.
+    Future<void> leave(WidgetTester tester) async {
+      await tester.pumpWidget(const SizedBox());
+      controller.dispose();
+    }
+
     Future<void> until(
       WidgetTester tester,
       bool Function(PhotosBackupStatus status) done,
@@ -1052,6 +1167,7 @@ void main() {
       await tester.pump();
       expect(find.text('Backing up 1 of 3'), findsOneWidget);
       expect(find.text('10 B of 30 B'), findsOneWidget);
+      await leave(tester);
     });
 
     testWidgets(
@@ -1121,6 +1237,7 @@ void main() {
       controller.runObserver(_p(found: 2, total: 2, done: 1, active: 1));
       await until(tester, (s) => s.phase == PhotosBackupPhase.backingUp);
       expect(find.text('Backing up 1 of 2'), findsOneWidget);
+      await leave(tester);
     });
 
     testWidgets('a_run_that_fails_ends_as_an_error_and_not_up_to_date', (

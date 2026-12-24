@@ -325,15 +325,29 @@ pub(crate) async fn shown_items(
     Ok(shown)
 }
 
-/// The gate: a household role that may use albums, album `view` and the owner row, which it
-/// locks until commit when `lock` is set. Returns the caller's account and the album's sort.
-pub(crate) async fn own_album(
+/// An album the caller may read: their own, or one shared with them.
+pub(crate) struct Readable {
+    /// The caller.
+    pub(crate) account: Uuid,
+    pub(crate) owner: Uuid,
+    pub(crate) sort: String,
+}
+
+impl Readable {
+    pub(crate) fn mine(&self) -> bool {
+        self.account == self.owner
+    }
+}
+
+/// The gate of every read: a household role that may use albums and album `view`, else `404`;
+/// a link principal gets `403`. The row is locked until commit when `lock` is set.
+pub(crate) async fn readable_album(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     principal: &Principal,
     album: Uuid,
     lock: bool,
-) -> Result<(Uuid, String), Problem> {
+) -> Result<Readable, Problem> {
     let not_found = || Problem::core(CoreProblem::NotFound);
     crate::state::ensure_member(principal)?;
     if !holds_role(principal) {
@@ -354,10 +368,32 @@ pub(crate) async fn own_album(
         .fetch_optional(tx.conn())
         .await
         .map_err(|error| Problem::internal(&error))?;
-    match row {
-        Some((owner, sort)) if owner == account => Ok((account, sort)),
-        _ => Err(not_found()),
+    let (owner, sort) = row.ok_or_else(not_found)?;
+    // An owner tuple on an album whose row names someone else is a fault, not a share.
+    if owner != account && ctx.authz()?.check(tx, principal, "delete", &object).await? {
+        return Err(not_found());
     }
+    Ok(Readable {
+        account,
+        owner,
+        sort,
+    })
+}
+
+/// The gate of every change: [`readable_album`] and the owner row, else `404`. Returns the
+/// caller's account and the album's sort.
+pub(crate) async fn own_album(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    album: Uuid,
+    lock: bool,
+) -> Result<(Uuid, String), Problem> {
+    let readable = readable_album(ctx, tx, principal, album, lock).await?;
+    if !readable.mine() {
+        return Err(Problem::core(CoreProblem::NotFound));
+    }
+    Ok((readable.account, readable.sort))
 }
 
 /// The ids among the keys of `copies` of which `account` has hidden any copy.

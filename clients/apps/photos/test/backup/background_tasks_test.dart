@@ -39,16 +39,16 @@ void main() {
         .handlePlatformMessage(channel.name, message, (_) {});
   }
 
-  test(
-    'schedule_sends_the_policys_charger_choice_and_cancel_takes_it_back',
-    () async {
-      final tasks = BackgroundTasks();
-      await tasks.schedule(requiresExternalPower: true);
-      await tasks.cancel();
-      expect(calls.map((c) => c.method), ['schedule', 'cancel']);
-      expect(calls.first.arguments, {'requiresExternalPower': true});
-    },
-  );
+  test('schedule_sends_the_policys_choices_and_cancel_takes_it_back', () async {
+    final tasks = BackgroundTasks();
+    await tasks.schedule(requiresExternalPower: true, wifiOnly: false);
+    await tasks.cancel();
+    expect(calls.map((c) => c.method), ['schedule', 'cancel']);
+    expect(calls.first.arguments, {
+      'requiresExternalPower': true,
+      'wifiOnly': false,
+    });
+  });
 
   test(
     'a_launch_reaches_the_listener_and_finish_answers_the_platform_once',
