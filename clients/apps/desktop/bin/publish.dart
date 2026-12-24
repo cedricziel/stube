@@ -1,0 +1,96 @@
+part of 'stube.dart';
+
+class _Snapshot implements UploadSource {
+  _Snapshot(this.bytes);
+  final List<int> bytes;
+  @override
+  Stream<List<int>> open(int offset, int length) =>
+      Stream.value(bytes.sublist(offset, offset + length));
+}
+
+String _key() {
+  final random = Random.secure();
+  return base64Url.encode(List.generate(24, (_) => random.nextInt(256)));
+}
+
+extension _Publication on Pair {
+  Future<String?> _publish(
+    _Json entry,
+    FilesNode node,
+    List<int> current,
+  ) async {
+    final version = node.contentVersion;
+    if (version == null || version < 1) return 'Missing content version';
+    if (entry['pending'] == null) {
+      entry['pending'] = <String, dynamic>{
+        'bytes': base64Encode(current),
+        'key': _key(),
+        'body': jsonEncode({'blob': digest(current)}),
+        'match': '"$version"',
+      };
+      _save();
+    }
+    final pending = entry['pending'] as _Json;
+    final bytes = base64Decode(pending['bytes'] as String);
+    final body = jsonDecode(pending['body'] as String) as _Json;
+    final hash = digest(bytes);
+    if (body['blob'] != hash) throw StateError('Damaged pending draft');
+    final key = pending['key'] as String;
+    final result =
+        await ResumableUploader(
+          client: client,
+          store: InMemoryUploadStateStore(),
+        ).upload(
+          itemKey: key,
+          blake3: hash,
+          size: bytes.length,
+          source: _Snapshot(bytes),
+        );
+    if (result is UploadFailure) {
+      if (!result.retryable ||
+          result is UploadServerFailure && result.status < 500) {
+        throw SignedOut();
+      }
+      return 'Upload pending';
+    }
+    FilesNode confirmed;
+    try {
+      final response = await client.put<Object?>(
+        '/api/files/v1/files/${node.id.split(':').last}/content',
+        body: body,
+        ifMatch: pending['match'] as String,
+        idempotencyKey: key,
+      );
+      confirmed = FilesNode.parse(response, 'replace');
+    } on StubeProblem catch (e) {
+      if (e.status != 412) rethrow;
+      final latest = await FilesBackupClient(client).getNode(node.id);
+      if (latest.parent != node.parent || latest.name != node.name) {
+        return 'Moved in Files';
+      }
+      if (latest.blake3 != hash) {
+        if (digest(current) != hash) {
+          return 'Earlier draft retained after conflict';
+        }
+        entry.remove('pending');
+        _save();
+        return 'Files changed. Review before publishing';
+      }
+      confirmed = latest;
+    }
+    if (confirmed.id != node.id || confirmed.blake3 != hash) {
+      throw StateError('Unconfirmed edit');
+    }
+    entry['hash'] = hash;
+    entry.remove('pending');
+    _save();
+    final latest = await FilesBackupClient(client).getNode(node.id);
+    if (latest.name != node.name ||
+        latest.parent != node.parent ||
+        latest.blake3 != hash) {
+      return 'Files changed again';
+    }
+    final live = _read(local, node.name);
+    return live != null && digest(live) == hash ? null : 'Later edit pending';
+  }
+}

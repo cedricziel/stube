@@ -1,15 +1,18 @@
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:ffi/ffi.dart';
 import 'package:http/http.dart' as http;
 import 'package:stube_api/stube_api.dart' show StubeClient;
 import 'package:stube_core/hashing.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_core/upload.dart';
 
 part 'linux.dart';
 part 'pair.dart';
+part 'publish.dart';
 
 /// The original household no longer has a usable session.
 final class SignedOut implements Exception {}

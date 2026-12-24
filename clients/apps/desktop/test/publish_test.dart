@@ -1,0 +1,127 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:stube_api/stube_api.dart' show StubeClient;
+import 'package:test/test.dart';
+
+import '../bin/stube.dart';
+import 'login_test.dart' show folder;
+import 'pair_test.dart' show id, owner;
+
+void main() {
+  late Directory home;
+  late StubeClient client;
+  late Pair pair;
+  late File draft;
+  final requests = <http.Request>[];
+  final versions = <String, String>{};
+  var lost = false;
+  var version = 1;
+  var body = 'train';
+  String hash(String content) => digest(utf8.encode(content));
+  Map<String, Object> node() => {
+    'id': id,
+    'parent': folder,
+    'kind': 'file',
+    'name': 'Trip.txt',
+    'origin': 'managed',
+    'version': 78,
+    'content_version': version,
+    'blake3': hash(body),
+  };
+  http.Response json(Object value) => http.Response(
+    jsonEncode(value),
+    200,
+    headers: {'content-type': 'application/json'},
+  );
+  setUp(() async {
+    home = Directory.systemTemp.createTempSync();
+    addTearDown(() => home.deleteSync(recursive: true));
+    requests.clear();
+    versions.clear();
+    version = 1;
+    lost = false;
+    body = 'train';
+    client = StubeClient(
+      baseUrl: Uri.https('home.example'),
+      httpClient: MockClient((request) async {
+        if (request.url.path.endsWith('/check')) {
+          return json({
+            'present': [
+              for (final s in ['bus', 'plane'])
+                {'blake3': hash(s), 'expires_at': '2099-01-02T03:04:05Z'},
+            ].where((e) => request.body.contains(e['blake3']!)).toList(),
+            'absent': <String>[],
+          });
+        }
+        if (request.method == 'PUT') {
+          requests.add(request);
+          final key = request.headers['idempotency-key']!;
+          if (!versions.containsKey(key)) {
+            if (request.headers['if-match'] != '"$version"') {
+              return http.Response('{}', 412);
+            }
+            body = [
+              'bus',
+              'plane',
+            ].singleWhere((s) => request.body.contains(hash(s)));
+            version++;
+            versions[key] = body;
+          }
+          if (lost) throw http.ClientException('lost');
+          return json(node());
+        }
+        if (request.url.path.endsWith('/content')) {
+          return http.Response(body, 200);
+        }
+        if (request.url.path.contains('/nodes/')) return json(node());
+        return json({
+          'items': [node()],
+          'next_cursor': null,
+        });
+      }),
+    );
+    pair = Pair(home, client, owner);
+    await pair.start(folder);
+    draft = File('${pair.local.path}/Trip.txt')..writeAsStringSync('bus');
+  });
+  test('replacement_checks_content_version_after_metadata_change', () async {
+    await pair.check();
+    expect(requests.single.headers['if-match'], '"1"');
+    expect(body, 'bus');
+  });
+  for (final reedit in [false, true]) {
+    test(
+      reedit
+          ? 'restart_replays_original_bytes_after_local_reedit'
+          : 'restart_publishes_offline_edit_once_after_lost_reply',
+      () async {
+        lost = true;
+        await expectLater(pair.check(), throwsA(isA<http.ClientException>()));
+        if (reedit) draft.writeAsStringSync('plane');
+        lost = false;
+        final restart = Pair(home, client, owner);
+        await restart.check();
+        expect(requests.length, 3);
+        expect(
+          requests
+              .map(
+                (r) => (
+                  r.headers['idempotency-key'],
+                  r.headers['if-match'],
+                  r.body,
+                ),
+              )
+              .toSet(),
+          hasLength(1),
+        );
+        expect(version, 2);
+        await restart.check();
+        expect(body, reedit ? 'plane' : 'bus');
+        expect(version, reedit ? 3 : 2);
+      },
+    );
+  }
+}
