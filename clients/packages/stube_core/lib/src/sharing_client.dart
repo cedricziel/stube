@@ -32,6 +32,18 @@ final class ObjectSharing {
   bool get shared => grants || publicLinks;
 }
 
+/// How an object someone else shared reaches the account that asks.
+final class SharedWithMe {
+  /// What was found for one object.
+  const SharedWithMe({required this.own, required this.others});
+
+  /// The ids of the shares that name the account itself. It may end these.
+  final List<String> own;
+
+  /// Whether a share with a group or the household reaches the account too.
+  final bool others;
+}
+
 /// Reads the direct shares and public links of one object: the two questions that decide
 /// whether what is put below a folder stays private to its owner. Both calls need the `share`
 /// permission on the object, so an account that lacks it gets a [StubeProblem] with status 403
@@ -94,6 +106,32 @@ final class SharingClient {
       return 'link|${i['id']}|${i['role']}|${i['has_password']}|${i['expires_at']}';
     }),
   ];
+
+  /// The shares through which the account itself reaches [object], from the list of everything
+  /// shared with it. It needs no permission on the object beyond seeing it.
+  Future<SharedWithMe> withMe(String object) async {
+    final own = <String>[];
+    var others = false;
+    final shares = CoreApi(_client).listSharesAll(subject: 'me', limit: 100);
+    await for (final share in shares) {
+      if (share.object.id != object) continue;
+      if (share.subject.startsWith('stube:core:account:')) {
+        own.add(share.id);
+      } else {
+        others = true;
+      }
+    }
+    return SharedWithMe(own: own, others: others);
+  }
+
+  /// Ends the share [id]. One that is gone already counts as ended.
+  Future<void> end(String id) async {
+    try {
+      await CoreApi(_client).revokeShare(id: id);
+    } on StubeProblem catch (problem) {
+      if (problem.status != 404) rethrow;
+    }
+  }
 
   static const _maxPages = 50;
 

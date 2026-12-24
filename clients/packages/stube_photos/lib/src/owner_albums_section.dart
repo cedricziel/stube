@@ -349,6 +349,11 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     _returnToList(opener);
   }
 
+  void _leftAlbum() {
+    _needsRefresh = true;
+    _returnToAlbums();
+  }
+
   Future<void> _loadNextPage() async {
     if (_remaining != null || _loading || _loadingMore || _failedFirstPage) {
       return;
@@ -1043,6 +1048,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
         now: widget.now,
         onMembershipChanged: () => _needsRefresh = true,
         ownerName: _names[openAlbum.owner],
+        onLeft: _leftAlbum,
         focusBackOnOpen:
             _sectionFocus.hasFocus &&
             FocusManager.instance.highlightMode ==
