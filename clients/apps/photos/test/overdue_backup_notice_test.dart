@@ -30,6 +30,7 @@ void main() {
     WidgetTester tester, {
     VoidCallback? onOpen,
     Stream<Object?>? changes,
+    Listenable? choice,
   }) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -39,6 +40,7 @@ void main() {
             read: read,
             onOpen: onOpen,
             changes: changes,
+            choice: choice,
           ),
         ),
       ),
@@ -113,6 +115,18 @@ void main() {
 
     answer = null;
     changes.add(null);
+    await tester.pumpAndSettle();
+    expect(words, findsNothing);
+  });
+
+  testWidgets('turning automatic backup off takes it away', (tester) async {
+    final on = ValueNotifier(true);
+    addTearDown(on.dispose);
+    await show(tester, choice: on);
+    expect(words, findsOneWidget);
+
+    answer = null;
+    on.value = false;
     await tester.pumpAndSettle();
     expect(words, findsNothing);
   });

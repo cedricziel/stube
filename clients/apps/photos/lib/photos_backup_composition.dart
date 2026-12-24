@@ -11,18 +11,24 @@ import 'backup/automatic_backup.dart';
 import 'backup/background_tasks.dart';
 import 'backup/backup_access.dart';
 import 'backup/backup_access_request.dart';
+import 'backup/backup_choice.dart';
 import 'backup/backup_enrollment.dart';
 import 'backup/backup_ledger.dart';
 import 'backup/backup_policy.dart';
 import 'backup/backup_registration.dart';
-import 'backup/backup_run.dart' show BackupRun;
+import 'backup/backup_run.dart';
 import 'backup/backup_run_start.dart';
 import 'backup/backup_start.dart';
 import 'backup/covered_library.dart';
 import 'backup/current_household.dart';
 import 'backup/device_conditions.dart';
 import 'backup/first_run_launcher.dart';
-import 'backup/foreground_backup.dart' show backupLockFile, deviceLibrarySource;
+import 'backup/foreground_backup.dart'
+    show
+        ForegroundBackup,
+        backupLockFile,
+        backupStagingDirectory,
+        deviceLibrarySource;
 import 'backup/ledger_file.dart';
 import 'backup/library_scan.dart';
 import 'backup/library_source.dart';
@@ -30,10 +36,12 @@ import 'backup/native_uploads.dart';
 import 'backup/pending_continue.dart';
 import 'backup/run_keeper.dart';
 import 'backup/run_progress.dart';
+import 'backup/staged_copies.dart';
 import 'backup/staging_space.dart';
 import 'photos_backup_onboarding.dart';
 import 'photos_backup_onboarding_host.dart';
 import 'photos_backup_onboarding_library.dart';
+import 'photos_backup_settings_page.dart';
 import 'photos_backup_setup_form.dart'
     show BackupSetupChoice, BackupSetupCountRequest;
 import 'photos_backup_status.dart';
@@ -225,7 +233,7 @@ base class PhotosBackup {
   StreamSubscription<FirstRunState>? _runs;
   var _holding = false;
   var _kept = false;
-  (int, int?)? _shown;
+  (int, int?, int, int?)? _shown;
 
   /// Whether the run that goes is held by the phone, so leaving the app need not end it.
   bool get keptAlive => _kept;
@@ -411,12 +419,84 @@ base class PhotosBackup {
 
   void _relay(RunProgress progress) {
     _startWait.value = null;
-    final shown = (progress.itemsDone, progress.itemsTotal);
+    final shown = (
+      progress.itemsDone,
+      progress.itemsTotal,
+      progress.bytesDone + progress.bytesActive,
+      progress.bytesTotal,
+    );
     if (_kept && !progress.isFinal && shown != _shown) {
       _shown = shown;
-      unawaited(_keeper.show(done: shown.$1, total: shown.$2));
+      unawaited(
+        _keeper.show(
+          done: shown.$1,
+          total: shown.$2,
+          bytes: shown.$3,
+          bytesTotal: shown.$4,
+        ),
+      );
     }
     _attached?.call(progress);
+  }
+
+  /// The album choice of this phone's backup, for its settings, or null where there is none to
+  /// offer. [ledger] and [deviceId] are those of the enrolled device; the caller keeps the
+  /// ledger.
+  PhotosBackupAlbumSettings? albumSettings(
+    BackupLedger ledger,
+    String deviceId,
+  ) {
+    final albums = ports.albums?.call(scope);
+    if (albums == null) return null;
+    final durable = directories.durableFor(
+      session.record.server,
+      session.record.accountId,
+    );
+    return PhotosBackupAlbumSettings(
+      albums: albums,
+      read: () async {
+        final setup = await readBackupSetup(durable, scope);
+        if (setup == null) throw const BackupSetupChanged();
+        return setup.albums;
+      },
+      save: (picked) async {
+        if (_closed || !_isCurrent()) throw const OnboardingSessionChanged();
+        final copies = StagedCopies(
+          backupStagingDirectory(durable, deviceId),
+          deviceId: deviceId,
+        );
+        final tidied = await saveAlbumChoice(
+          durable: durable,
+          scope: scope,
+          albums: picked,
+          ledger: ledger,
+          assetsOfAlbums: (ids) => assetsOfAlbums(_source, ids),
+          discard: (row) async {
+            final blake3 = row.blake3;
+            if (blake3 == null) return;
+            await copies.discard(
+              AssetKey(
+                deviceId: deviceId,
+                localId: row.localId,
+                resource: row.resource,
+              ),
+              blake3,
+            );
+          },
+        );
+        // What the system holds of dropped items is stopped now, not at the next run.
+        final applied = await AutomaticBackupControl(
+          switchFile: AutomaticBackupSwitch(durable, scope),
+          uploads: _nativeUploads,
+          accountKey: nativeAccountKey(scope),
+          policy: () async =>
+              (await savedBackupPolicy(durable, scope)) ?? const BackupPolicy(),
+          wanted: (itemKey) =>
+              ForegroundBackup.stillUploading(ledger, deviceId, itemKey),
+        ).apply();
+        return tidied && applied.inEffect;
+      },
+    );
   }
 
   /// What a press on "Back up now" waits for before its run can start, or waited for in vain;
@@ -425,41 +505,6 @@ base class PhotosBackup {
 
   static const _startPatience = Duration(minutes: 10);
   static const _startPoll = Duration(seconds: 3);
-
-  // A scheduled run the system started stops at a file boundary, which can take as long as one
-  // file does; the person's run is not told "another backup is running" before that time is up.
-  static const _yieldPatience = Duration(seconds: 30);
-  static const _yieldPoll = Duration(milliseconds: 500);
-
-  // The person asked for a run now: every run the system started (a refresh, a backup task, an
-  // upload wake) is told to stop at a file boundary, and the run waits for the account's lock to be
-  // free. Nothing here can fail the press: a system that cannot be asked, or a lock that stays
-  // held, leaves the run to find the lock held and say so.
-  Future<void> _makeRoom(void Function() refuseIfStopped) async {
-    final tasks = _tasks;
-    if (tasks == null) return;
-    try {
-      if (!await tasks.yieldRuns()) return;
-    } on Object {
-      return;
-    }
-    final lock = backupLockFile(_durable);
-    final since = _clock();
-    while (true) {
-      refuseIfStopped();
-      try {
-        final free = await BackupRun.tryStart(lock);
-        if (free != null) {
-          await free.finish();
-          return;
-        }
-      } on Object {
-        return;
-      }
-      if (_clock().difference(since) >= _yieldPatience) return;
-      await Future.any([_sleep(_yieldPoll), _calledOff.future]);
-    }
-  }
 
   // Asks for the household; while a start waits for the answer, a silence is named before the
   // question times out, and a start that is called off does not wait for it.
@@ -677,10 +722,13 @@ base class PhotosBackup {
     if (_closed || !_isCurrent()) {
       throw const FirstRunRefused(FirstRunRefusal.sessionEnded);
     }
-    await _makeRoom(refuseIfStopped);
     final access = await _library.readAccess(scope);
     // A Continue that no run has finished yet runs as confirmed, from its saved record.
     final pending = await pendingContinue();
+    if (access.media == LibraryAccess.full ||
+        access.media == LibraryAccess.limited) {
+      await _takeOver();
+    }
     // Nothing awaits between here and the launch, so one check covers a stop during either wait.
     refuseIfStopped();
     if (access.media != LibraryAccess.full &&
@@ -720,6 +768,33 @@ base class PhotosBackup {
       ),
     );
     return PhotosBackUpNow.started;
+  }
+
+  // How long a press waits for an automatic run to reach its next file and let the lock go.
+  static const _takeOverPoll = Duration(milliseconds: 200);
+  static const _takeOverPolls = 150;
+
+  /// Asks an automatic run that is going to stop, and waits until it has let the account's backup
+  /// lock go, so that the press is not told another backup is running. A platform that cannot be
+  /// asked changes nothing.
+  Future<void> _takeOver() async {
+    final tasks = _tasks;
+    if (tasks == null) return;
+    try {
+      if (!await tasks.yieldRuns()) return;
+    } on Object {
+      return;
+    }
+    final lock = backupLockFile(
+      directories.durableFor(session.record.server, session.record.accountId),
+    );
+    final calledOff = _calledOff;
+    for (var i = 0; i < _takeOverPolls; i++) {
+      if (_closed || calledOff.isCompleted) return;
+      final free = await BackupRun.tryStart(lock);
+      if (free != null) return free.finish();
+      await Future.any([Future<void>.delayed(_takeOverPoll), calledOff.future]);
+    }
   }
 
   /// Ends a run that goes (or a launch that is being prepared). It resumes nothing by itself.

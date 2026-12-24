@@ -19,6 +19,7 @@ final class _Keeper implements RunKeeper {
   var holds = 0;
   var releases = 0;
   final shown = <(int, int?)>[];
+  final bytes = <(int, int?)>[];
   VoidCallback? lost;
 
   @override
@@ -28,8 +29,15 @@ final class _Keeper implements RunKeeper {
   }
 
   @override
-  Future<void> show({required int done, required int? total}) async =>
-      shown.add((done, total));
+  Future<void> show({
+    required int done,
+    required int? total,
+    int bytes = 0,
+    int? bytesTotal,
+  }) async {
+    shown.add((done, total));
+    this.bytes.add((bytes, bytesTotal));
+  }
 
   @override
   Future<void> release() async => releases++;
@@ -171,6 +179,38 @@ void main() {
     await finish(tester, read);
   });
 
+  testWidgets('an iPhone promises a run goes on only once the system has '
+      'started the task, not when it accepted the request', (tester) async {
+    platform(TargetPlatform.iOS);
+    keeper.later = Completer<bool>();
+    final (backup, read) = await running(tester);
+
+    expect(backup.keptAlive, isTrue);
+    expect(backup.endsWhenLeft.value, isTrue, reason: 'asked, not started');
+
+    keeper.later!.complete(true);
+    await tester.pump();
+    expect(backup.endsWhenLeft.value, isFalse);
+    await finish(tester, read);
+  });
+
+  testWidgets('a hold taken back in front of the person goes on and stops '
+      'promising', (tester) async {
+    platform(TargetPlatform.iOS);
+    final (backup, read) = await running(tester);
+    await tester.pump();
+    expect(backup.endsWhenLeft.value, isFalse);
+
+    keeper.lost!();
+    await tester.pump();
+
+    expect(backup.stopCount, 0, reason: 'the run is in front of the person');
+    expect(backup.endsWhenLeft.value, isTrue);
+    expect(backup.busy, isTrue);
+    expect(backup.keptAlive, isFalse);
+    await finish(tester, read);
+  });
+
   testWidgets('an iPhone whose system will not hold it keeps saying so', (
     tester,
   ) async {
@@ -225,10 +265,12 @@ void main() {
     tester,
   ) async {
     final calls = <String>[];
+    final shown = <Object?>[];
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('dev.stube.photos/run'),
       (call) async {
         calls.add(call.method);
+        if (call.method == 'show') shown.add(call.arguments);
         return true;
       },
     );
@@ -248,8 +290,9 @@ void main() {
     platform(TargetPlatform.iOS);
     final iPhone = MethodChannelRunKeeper();
     expect(await iPhone.hold(), isTrue);
-    await iPhone.show(done: 1, total: null);
+    await iPhone.show(done: 1, total: 4, bytes: 30, bytesTotal: 100);
     await iPhone.release();
     expect(calls, ['hold', 'show', 'release']);
+    expect(shown.last, {'done': 1, 'total': 4, 'bytes': 30, 'bytesTotal': 100});
   });
 }

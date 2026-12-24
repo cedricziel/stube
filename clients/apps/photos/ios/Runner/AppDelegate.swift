@@ -22,7 +22,6 @@ import UIKit
     }
     center.onIdle = { [weak self] in self?.backgroundEngine.stop() }
     center.registerHandlers()
-    ContinuedRun.shared.registerHandler()
     #if DEBUG
       BackgroundTaskDebug.startIfRequested(center)
     #endif

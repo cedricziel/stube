@@ -233,6 +233,7 @@ void main() {
   ForegroundRun runner({
     BackupLinker? linkWith,
     int stagedAhead = 4,
+    int progressStep = 512 * 1024,
     int maxWaits = 3,
     Duration maxServerWait = const Duration(minutes: 10),
     Duration presenceMaxAge = const Duration(minutes: 10),
@@ -267,6 +268,7 @@ void main() {
     lockFile: lockFile,
     freeBytes: free ?? () async => 100 << 30,
     stagedAhead: stagedAhead,
+    progressStep: progressStep,
     maxWaits: maxWaits,
     maxServerWait: maxServerWait,
     presenceMaxAge: presenceMaxAge,
@@ -3075,6 +3077,47 @@ void main() {
           (3, 30, 0, 0),
         );
         expect(events.where((e) => e.phase == RunPhase.ended), hasLength(1));
+      },
+    );
+
+    test(
+      'bytes_the_server_confirmed_of_an_item_under_way_are_reported_in_steps',
+      () async {
+        library.assetList = [photo(3), photo(2), photo(1)];
+
+        await runOnce(with_: runner(observer: events.add, progressStep: 1));
+
+        final moved = events.where((e) => e.bytesActive > 0);
+        expect(
+          moved,
+          isNotEmpty,
+          reason: 'a chunk of 4 bytes moves the report',
+        );
+        for (final e in events) {
+          expect(e.bytesActive, greaterThanOrEqualTo(0));
+        }
+        expect(events.last.phase, RunPhase.ended);
+        expect(
+          events.last.bytesActive,
+          0,
+          reason: 'nothing is under way at the end',
+        );
+        expect(events.last.bytesDone, 30);
+      },
+    );
+
+    test(
+      'bytes_under_way_below_one_step_do_not_make_a_report_of_their_own',
+      () async {
+        library.assetList = [photo(3), photo(2), photo(1)];
+
+        await runOnce(with_: watched());
+
+        expect(
+          events.where((e) => e.bytesActive > 0),
+          isEmpty,
+          reason: 'ten bytes are far below the default step',
+        );
       },
     );
 

@@ -191,7 +191,8 @@ final class LibraryAlbum {
 
 /// A source that knows the phone's albums.
 abstract interface class LibraryAlbumSource implements LibraryListingSource {
-  /// The albums that hold anything the app may see. It never prompts.
+  /// The albums that hold anything the app may see, and, where the phone knows of them, the
+  /// empty ones with a count of 0. It never prompts.
   Future<List<LibraryAlbum>> albums();
 
   /// The local ids of the assets in any of [albumIds]; an unknown id adds nothing.

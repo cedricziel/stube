@@ -1,5 +1,7 @@
 import 'package:flutter/services.dart';
 
+import 'photo_library_platform.dart' show PlatformPermission;
+
 /// One MediaStore volume as the device lists it now.
 final class MediaStoreVolume {
   /// A volume [name] (`external_primary`, an SD card's id) at [version].
@@ -159,6 +161,16 @@ final class MethodChannelMediaStoreBridge implements MediaStoreBridge {
   const MethodChannelMediaStoreBridge();
 
   static const _channel = MethodChannel('dev.stube.photos/media_store');
+
+  /// Which photos and videos the app may read. Never prompts and, unlike photo_manager, needs no
+  /// screen, so a scheduled run can ask.
+  Future<PlatformPermission> access() async =>
+      switch (await _channel.invokeMethod<String>('access')) {
+        'all' => PlatformPermission.authorized,
+        'some' => PlatformPermission.limited,
+        'none' => PlatformPermission.denied,
+        _ => throw const MediaStoreBridgeFailure(),
+      };
 
   @override
   Future<List<MediaStoreVolume>> volumes() async {

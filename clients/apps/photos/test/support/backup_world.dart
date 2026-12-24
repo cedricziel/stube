@@ -20,6 +20,7 @@ import 'package:photos/backup/existing_device_folders.dart'
     show ExistingDeviceFolder;
 import 'package:photos/backup/library_source.dart';
 import 'package:photos/backup/media_store_content.dart';
+import 'package:photos/backup/native_uploads.dart';
 import 'package:photos/backup/run_keeper.dart';
 import 'package:photos/backup/run_progress.dart';
 import 'package:photos/backup/staging_space.dart';
@@ -58,7 +59,7 @@ LibraryAsset backupWorldPhoto(String id) => LibraryAsset(
 
 /// A library with bytes. It counts the enumerations that are open at once, so a test can say that
 /// two runs never read side by side, and can hold the read of an item.
-final class WorldLibrary implements LibrarySource {
+final class WorldLibrary implements LibraryAlbumSource {
   WorldLibrary(this.items);
 
   List<LibraryAsset> items;
@@ -87,6 +88,27 @@ final class WorldLibrary implements LibrarySource {
 
   /// Holds every read of the access until it completes.
   Completer<void>? accessGate;
+
+  /// Album id → the ids of its assets.
+  Map<String, Set<String>> members = {};
+
+  @override
+  Future<List<LibraryAlbum>> albums() async => [
+    for (final MapEntry(key: id, value: ids) in members.entries)
+      LibraryAlbum(id: id, name: id, count: ids.length),
+  ];
+
+  @override
+  Future<Set<String>> assetsInAlbums(Set<String> albumIds) async => {
+    for (final id in albumIds) ...?members[id],
+  };
+
+  @override
+  Stream<LibraryListing> listing() => assets().map(LibraryListing.of);
+
+  @override
+  Future<LibraryAsset?> named(String localId) async =>
+      items.where((item) => item.localId == localId).firstOrNull;
 
   @override
   Future<LibraryAccess> access() async {
@@ -311,7 +333,12 @@ final class BackupWorld {
   final _made = <PhotosBackup>[];
 
   /// A backup of the account, closed by [close].
-  PhotosBackup makeBackup({RunKeeper? keeper, BackgroundTasks? tasks}) {
+  PhotosBackup makeBackup({
+    RunKeeper? keeper,
+    BackgroundTasks? tasks,
+    NativeUploads? nativeUploads,
+    bool offerAutomatic = false,
+  }) {
     final made = PhotosBackup(
       session: session,
       directories: directories,
@@ -328,13 +355,15 @@ final class BackupWorld {
             DeviceConditions(network: NetworkState(link: link)),
         stagingSpace: space,
         keeper: keeper,
+        nativeUploads: nativeUploads,
       ),
+      offerAutomatic: offerAutomatic,
+      tasks: tasks ?? (offerAutomatic ? BackgroundTasks() : null),
       clock: () => now,
       sleep: (wait) async {
         await sleepGate?.future;
         now = now.add(wait * pace);
       },
-      tasks: tasks,
     )..attach(progress.add);
     _made.add(made);
     return made;
