@@ -10,11 +10,13 @@ From `clients/`, choose a screen and an explicit destination. This command regen
 PHOTOS_SCREEN_EXPORT_DIR=/tmp/photos-screen-exports "${FLUTTER_BIN:-flutter}" test apps/photos/test/screen_export_test.dart --dart-define=PHOTOS_SCREEN=albums-empty
 ```
 
+The album screens also take a window and a text size: `--dart-define=PHOTOS_SCREEN_SIZE=320x568 --dart-define=PHOTOS_SCREEN_TEXT=2`.
+
 Use a Flutter SDK with its Material Icons font cached and `FLUTTER_ROOT` set (the `flutter` command does this). If `flutter` is not on `PATH`, set `FLUTTER_BIN` to that SDK's `bin/flutter` executable before running the command.
 
 ## Library captures
 
-The online Library has six more screens: `library` (390 × 844, two months of synthetic photos; July has two favourites and one video with a length of 1:23), `library-320-short` (320 × 480), `library-empty` and `library-error` (390 × 844), and the two still-viewer screens `still-viewer` (390 × 844) and `still-viewer-320-short` (320 × 480). Each still-viewer screen opens the third still of the newest month from the Library and shows the viewer with its back button, the "Still preview" title, the Previous photo and Next photo controls and the "Photo 3 of 7" label, with no Reset zoom control because the photo is not zoomed. They render the production `AppRoot` signed in to the synthetic account, through `support/library_capture_fixture.dart`. `photos_library_capture_test.dart` renders the same fixture in every normal test run and asserts the layout, the navigation, the empty and error states, that every id and string is synthetic, and that no permission or plugin channel is called.
+The online Library has six more screens: `library` (390 × 844, two months of synthetic photos; July has two favourites and one video with a length of 1:23), `library-320-short` (320 × 480), `library-empty` and `library-error` (390 × 844), and the two still-viewer screens `still-viewer` (390 × 844) and `still-viewer-320-short` (320 × 480). Each still-viewer screen opens the third still of the newest month from the Library and shows the viewer with its back button, the date and time the photo was taken as its title, the Previous photo and Next photo controls and the "Photo 3 of 7" label, with no Reset zoom control because the photo is not zoomed. They render the production `AppRoot` signed in to the synthetic account, through `support/library_capture_fixture.dart`. `photos_library_capture_test.dart` renders the same fixture in every normal test run and asserts the layout, the navigation, the empty and error states, that every id and string is synthetic, and that no permission or plugin channel is called.
 
 Set `PHOTOS_SCREEN_EXPORT_FONT` to any TrueType font file to replace the macOS Arial default, for example on a Linux host:
 

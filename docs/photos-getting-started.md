@@ -24,21 +24,23 @@ Open the **Albums** tab. It loads the albums the signed-in account owns, and ref
 
 ![Albums tab with synthetic owned albums](images/photos-getting-started/albums-tab.png)
 
-![Synthetic album contents with back and refresh controls](images/photos-getting-started/album-contents.png)
+An open album has one bar: a back arrow to **Albums**, the album’s name with its number of items, and its actions. On a narrow screen the last actions are behind **More actions** (⋮). Your system Back does the same as the arrow: from a photo to its album, then to the album list, then to the Library.
+
+![Synthetic open album with its name, item count and actions in one bar](images/photos-getting-started/album-contents.png)
 
 ### Albums shared with you
 
 **Current main, unreleased:** nobody can share an album from the apps or the web yet, so this list stays empty until that part is ready.
 
-Choose **Shared with me** above the list to see the albums other people in your household share with you, with the name of the person who shared each one. You can look at the photos and videos. You cannot change the album. **My albums** goes back to your own.
+Choose **Shared with me** above the list to see the albums other people in your household share with you, with the name of the person who shared each one. You can look at the photos and videos. You cannot change the album. **My albums** goes back to your own. If you have no albums of your own and someone shares one with you, the app starts on **Shared with me**.
 
 To keep a photo from a shared album or one of your own, open it and choose **Save to device**. The app says what the file can contain, then adds the original to this phone's photo library when you confirm.
 
-To stop seeing an album, open it, choose **Leave album** below the photos and confirm with **Leave**. An album shared with everyone in the household cannot be left; the app says so.
+To stop seeing an album, open it, choose **More actions** (⋮), then **Leave album**, and confirm with **Leave**. An album shared with everyone in the household cannot be left; the app says so.
 
 ![Synthetic albums shared by another person](images/photos-getting-started/shared-albums.png)
 
-![Synthetic open album shared by another person, with Leave album below the photos](images/photos-getting-started/shared-album.png)
+![Synthetic open album shared by another person, with their name below the title](images/photos-getting-started/shared-album.png)
 
 ### Albums left behind
 
@@ -56,11 +58,11 @@ To end an album for everyone who sees it, choose **Delete** and confirm with **D
 
 In the contents of an album you own, tap a photo tile to open **Still preview**. A video tile [plays the video](photos-online-library.md#play-a-video) instead. If the server has not generated the preview yet, its problem message appears with **Retry**. Tap **Retry** to request the preview again. If the server supplies a `Retry-After` delay, wait until it expires before retrying.
 
-With a keyboard, press **Tab** to reach a photo and **Enter** or **Space** to preview it. Press **Escape** or activate **Back to album contents** to return to the same photo.
+With a keyboard, press **Tab** to reach a photo and **Enter** or **Space** to preview it. Press **Escape** or activate the back arrow to return to the same photo.
 
-If you choose **Remove from album**, focus starts on **Cancel**. Press **Escape** once to cancel and again to leave the preview. If you stay in the preview while waiting, focus moves to **Back to Albums** when the photo is removed or no longer available. A temporary failure returns focus to **Cancel**.
+If you choose **Remove from album**, focus starts on **Cancel**. Press **Escape** once to cancel and again to leave the preview. If you stay in the preview while waiting, focus moves to the album’s back arrow when the photo is removed or no longer available. A temporary failure returns focus to **Cancel**.
 
-Choose **Back to album contents** to return to the grid. The app keeps the same grid and scroll position, loaded pages, and next-page cursor, so you can continue where you left off. Choose **Back to Albums** from the grid when you want to select a different owned album.
+Choose the back arrow to return to the grid. The app keeps the same grid and scroll position, loaded pages, and next-page cursor, so you can continue where you left off. Choose the back arrow of the grid when you want to select a different owned album.
 
 ![Synthetic current-main still preview from an owned album; not in the Build 3 release](images/photos-getting-started/album-still-preview.png)
 
@@ -96,7 +98,7 @@ If automatic backup is on and no backup has finished for 24 hours, the Library a
 
 The sample images are host captures at 393 × 852 logical pixels, 3× pixel ratio, light theme and 1× text scale. They use macOS system Arial mapped to Stube's text family and the active Flutter SDK's cached Material Icons font. Run on macOS with Arial installed; run `flutter precache --material` if the Material Icons font is missing. `flutter` sets `FLUTTER_ROOT`; set `FLUTTER_BIN` if the SDK's `bin/flutter` is not on `PATH`.
 
-From `clients/`, choose a screen and an explicit output directory. This command regenerates the empty owned-albums sample; replace `albums-empty` with `find-your-stube`, `connected-sign-in`, `albums`, `album-contents`, `album-still-preview`, `shared-albums`, `shared-album`, `album-share`, `album-save`, `albums-tab`, `albums-tab-loading`, `albums-tab-sign-in`, `albums-tab-left-behind`, `albums-tab-left-behind-page`, or `albums-tab-left-behind-delete` for another screen. Add `--dart-define=PHOTOS_SCREEN_DARK=true` to render an album screen in the dark theme:
+From `clients/`, choose a screen and an explicit output directory. This command regenerates the empty owned-albums sample; replace `albums-empty` with `find-your-stube`, `connected-sign-in`, `albums`, `album-contents`, `album-still-preview`, `shared-albums`, `shared-album`, `album-share`, `album-new`, `album-edit`, `album-save`, `albums-tab`, `albums-tab-loading`, `albums-tab-sign-in`, `albums-tab-left-behind`, `albums-tab-left-behind-page`, or `albums-tab-left-behind-delete` for another screen. Add `--dart-define=PHOTOS_SCREEN_DARK=true` to render an album screen in the dark theme:
 
 ```sh
 PHOTOS_SCREEN_EXPORT_DIR=/tmp/photos-screen-exports "${FLUTTER_BIN:-flutter}" test apps/photos/test/screen_export_test.dart --dart-define=PHOTOS_SCREEN=albums-empty

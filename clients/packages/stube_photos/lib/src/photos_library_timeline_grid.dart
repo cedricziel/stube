@@ -439,15 +439,8 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
         final width = constraints.maxWidth;
         final compact =
             constraints.maxHeight.isFinite && constraints.maxHeight < 420;
-        // Keep the compact grid's 360 dp budget for three columns.
-        final initialColumns = switch (width / 120) {
-          < 3 => 2,
-          < 5 => 3,
-          < 7 => 5,
-          _ => 7,
-        };
         return StubeMediaGridDensity(
-          initialColumns: initialColumns,
+          initialColumns: StubeMediaGridDensity.columnsFor(width),
           builder: (columns) {
             final inner = width - tokens.space5 * 2;
             final padding = tokens.space4 + tokens.space2;

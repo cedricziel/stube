@@ -281,7 +281,6 @@ void main() {
     await idle(tester);
 
     expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
-    expect(find.text('Still preview'), findsOneWidget);
   }
 
   testWidgets('a_tapped_photo_opens_the_same_preview', (tester) async {
@@ -320,7 +319,7 @@ void main() {
     expect(find.textContaining('private/path'), findsNothing);
     await tester.tap(find.byType(BackButton));
     await idle(tester);
-    expect(find.text('Still preview'), findsOneWidget);
+    expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
     expect(server.count('$assetPath/thumbnail/preview'), 1);
     expect(server.count('$assetPath/original'), 0);
   });
@@ -598,7 +597,7 @@ void main() {
       await tester.pump();
       hold.complete();
       await idle(tester);
-      expect(find.text('Still preview'), findsOneWidget);
+      expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
       expect(platform.page.scripts.join(), isNot(contains('/file/$id')));
     });
   });
@@ -636,7 +635,7 @@ void main() {
     server.holdInfo!.complete();
     await idle(tester);
     expect(find.text('Harbour.jpg'), findsNothing);
-    expect(find.text('Still preview'), findsOneWidget);
+    expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
   });
 
   Future<void> chooseCopy(
@@ -991,7 +990,8 @@ void main() {
     await tester.pump();
     await idle(tester);
     await tester.pump();
-    expect(server.albumFilter, 'owned');
+    // Without own albums it also looks for shared ones.
+    expect(server.albumFilter, server.emptyAlbums ? 'shared' : 'owned');
     expect(server.requests.where((r) => r.path.endsWith('/assets')), isEmpty);
   }
 
@@ -1010,9 +1010,9 @@ void main() {
     await tester.tap(find.byType(StubeMediaTile));
     await idle(tester);
     expect(find.text('Still preview'), findsOneWidget);
-    await tester.tap(find.text('Back to album contents'));
+    await tester.tap(find.byTooltip('Back to album contents'));
     await idle(tester);
-    await tester.tap(find.text('Back to Albums'));
+    await tester.tap(find.byTooltip('Back to Albums'));
     await idle(tester);
     expect(find.text('Hillside'), findsOneWidget);
     await tester.pageBack();
@@ -1070,7 +1070,7 @@ void main() {
   }
 
   Future<void> keyboardBackToAlbums(WidgetTester tester) async {
-    final back = Focus.of(tester.element(find.text('Back to Albums')));
+    final back = Focus.of(tester.element(find.byIcon(Icons.arrow_back)));
     back.requestFocus();
     await idle(tester);
     expect(back.hasPrimaryFocus, isTrue);
@@ -1088,14 +1088,37 @@ void main() {
     await idle(tester);
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await idle(tester);
-    expect(focus('Back to Albums').hasPrimaryFocus, isTrue);
+    expect(
+      Focus.of(tester.element(find.byIcon(Icons.arrow_back))).hasPrimaryFocus,
+      isTrue,
+    );
     final requests = server.requests.length;
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await idle(tester);
-    expect(find.text('Back to Albums'), findsNothing);
+    expect(find.byTooltip('Back to Albums'), findsNothing);
     expect(find.text('Winter'), findsNothing);
     expect(focus('Hillside').hasPrimaryFocus, isTrue);
     expect(server.requests, hasLength(requests));
+  });
+
+  testWidgets('system_back_closes_the_album_before_the_albums_page', (
+    tester,
+  ) async {
+    await openAlbums(tester);
+    await tester.tap(find.text('Hillside'));
+    await idle(tester);
+    expect(find.byTooltip('Back to Albums'), findsOneWidget);
+
+    await tester.binding.handlePopRoute();
+    await idle(tester);
+    expect(find.byTooltip('Back to Albums'), findsNothing);
+    expect(find.text('Hillside'), findsOneWidget);
+
+    await tester.binding.handlePopRoute();
+    await idle(tester);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(OwnerAlbumsSection), findsNothing);
+    expect(find.byType(PhotosLibraryScreen), findsOneWidget);
   });
 
   testWidgets('album_back_restores_filtered_row', (tester) async {
@@ -1128,7 +1151,7 @@ void main() {
           expect(find.text('Hillside'), findsNothing);
           expect(find.text('Retry'), findsOneWidget);
         } else {
-          expect(find.text('0 photos'), findsOneWidget);
+          expect(find.text('0 items'), findsOneWidget);
           expect(
             Focus.of(tester.element(find.text('Hillside'))).hasPrimaryFocus,
             isTrue,
@@ -1157,9 +1180,9 @@ void main() {
     expect(find.text('Removed from Hillside'), findsOneWidget);
     expect(find.text('No photos in this album'), findsOneWidget);
     expect(find.byType(StubeMediaTile), findsNothing);
-    await tester.tap(find.text('Back to Albums'));
+    await tester.tap(find.byTooltip('Back to Albums'));
     await idle(tester);
-    expect(find.text('0 photos'), findsOneWidget);
+    expect(find.text('0 items'), findsOneWidget);
   });
 
   for (final (name, denied, leave) in [
@@ -1195,12 +1218,12 @@ void main() {
         return;
       }
       expect(
-        Focus.of(tester.element(find.text('Back to Albums'))).hasFocus,
+        Focus.of(tester.element(find.byTooltip('Back to Albums'))).hasFocus,
         isTrue,
       );
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await idle(tester);
-      expect(find.text('Back to Albums'), findsNothing);
+      expect(find.byTooltip('Back to Albums'), findsNothing);
       expect(find.text('Hillside'), findsOneWidget);
       expect(server.removals, hasLength(1));
     });
@@ -1211,7 +1234,7 @@ void main() {
     await tester.tap(find.text('Cancel'));
     await idle(tester);
     expect(find.text('Remove from album'), findsOneWidget);
-    await tester.tap(find.text('Back to album contents'));
+    await tester.tap(find.byTooltip('Back to album contents'));
     await idle(tester);
     expect(find.byType(StubeMediaTile), findsOneWidget);
     expect(server.removals, isEmpty);
@@ -1910,7 +1933,7 @@ void main() {
       if (picker) {
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await idle(tester);
-        expect(find.text('Still preview'), findsOneWidget);
+        expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
       }
       expect(server.additions, isEmpty);
       expect(server.creates, isEmpty);
@@ -1949,7 +1972,7 @@ void main() {
       if (picker) {
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await idle(tester);
-        expect(find.text('Still preview'), findsOneWidget);
+        expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
       }
     });
   }
@@ -2165,7 +2188,7 @@ void main() {
       await tester.pump();
       await tester.testTextInput.receiveAction(TextInputAction.done);
       await idle(tester);
-      expect(find.text('Back to Albums'), findsNothing);
+      expect(find.byTooltip('Back to Albums'), findsNothing);
     }
     await tester.enterText(field, '  HiKe  ');
     await tester.pump();
@@ -2175,7 +2198,7 @@ void main() {
     await idle(tester);
     expect(server.count('/api/photos/v1/albums/$albumUuid/assets'), 1);
     expect(server.count('/api/photos/v1/albums/$winterAlbumUuid/assets'), 0);
-    await tester.tap(find.text('Back to Albums'));
+    await tester.tap(find.byTooltip('Back to Albums'));
     await idle(tester);
     expect(tester.widget<TextField>(field).controller!.text, '  HiKe  ');
     expect(find.text('Winter'), findsNothing);
@@ -2211,7 +2234,7 @@ void main() {
     expect(find.byType(TextField), findsNothing);
     submit('win');
     await idle(tester);
-    expect(find.text('Back to Albums'), findsNothing);
+    expect(find.byTooltip('Back to Albums'), findsNothing);
     expect(server.count('/api/photos/v1/albums/$winterAlbumUuid/assets'), 0);
     server.denyAlbums = false;
     await tester.tap(find.text('Retry'));
@@ -2237,14 +2260,14 @@ void main() {
     expect(find.text('Added to Hillside'), findsOneWidget);
     await tester.pageBack();
     await idle(tester);
-    expect(find.text('Still preview'), findsOneWidget);
+    expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
   });
 
   testWidgets('add_to_album_cancel', (tester) async {
     await pickAlbum(tester);
     await tester.binding.handlePopRoute();
     await idle(tester);
-    expect(find.text('Still preview'), findsOneWidget);
+    expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
     expect(server.additions, isEmpty);
   });
 
@@ -2395,7 +2418,7 @@ void main() {
     await openAlbums(tester);
     await tester.tap(find.text('Hillside'));
     await idle(tester);
-    expect(find.text('Back to Albums'), findsOneWidget);
+    expect(find.byTooltip('Back to Albums'), findsOneWidget);
   }
 
   testWidgets('edit_open_album_uses_fresh_revision', (tester) async {
@@ -2415,7 +2438,7 @@ void main() {
     expect(server.patches.single.body, {'title': 'Trail'});
     expect(server.patches.single.match, '"8"');
     expect(find.text('Trail'), findsOneWidget);
-    expect(find.text('Back to Albums'), findsNothing);
+    expect(find.byTooltip('Back to Albums'), findsNothing);
   });
 
   testWidgets('cancel_open_album_edit', (tester) async {
@@ -2424,7 +2447,7 @@ void main() {
     await idle(tester);
     await tester.tap(find.text('Cancel'));
     await idle(tester);
-    expect(find.text('Back to Albums'), findsOneWidget);
+    expect(find.byTooltip('Back to Albums'), findsOneWidget);
     expect(find.byType(StubeMediaTile), findsOneWidget);
     expect(server.patches, isEmpty);
   });
@@ -2509,7 +2532,7 @@ void main() {
     await idle(tester);
   }
 
-  final inAlbum = find.text('Back to Albums');
+  final inAlbum = find.byTooltip('Back to Albums');
 
   testWidgets('album_link_opens_the_album', (tester) async {
     await open(tester);
@@ -2536,10 +2559,12 @@ void main() {
       await pasteLink(tester, albumLink());
       expect(inAlbum, findsOneWidget);
       expect(server.count('/api/photos/v1/albums/$albumUuid'), i);
+      await tester.tap(inAlbum);
+      await idle(tester);
+      expect(inAlbum, findsNothing);
       await tester.pageBack();
       await idle(tester);
       await tester.pump(const Duration(seconds: 1));
-      expect(inAlbum, findsNothing);
       expect(find.byType(PhotosLibraryScreen), findsOneWidget);
     }
   });

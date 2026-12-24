@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'album_page.dart';
+
 /// Shared albums whose owner left the household, for a household owner to end.
 ///
 /// The household owner may not see what is in them, so the page names no photo, cover or count.
@@ -21,6 +23,7 @@ class LeftBehindAlbums extends StatefulWidget {
     required this.onDeleted,
     required this.onBack,
     this.enabled = true,
+    this.fillsPage = false,
     super.key,
   });
 
@@ -50,6 +53,9 @@ class LeftBehindAlbums extends StatefulWidget {
 
   /// Whether requests may be sent now.
   final bool enabled;
+
+  /// Whether the view has the height of a page to itself; see [AlbumPage.fills].
+  final bool fillsPage;
 
   @override
   State<LeftBehindAlbums> createState() => _LeftBehindAlbumsState();
@@ -151,79 +157,78 @@ class _LeftBehindAlbumsState extends State<LeftBehindAlbums> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final tokens = theme.extension<StubeTokens>()!;
-    final inset = EdgeInsets.symmetric(horizontal: tokens.space4);
+    final inset = AlbumPage.inset(context);
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.escape): _asking
             ? _keep
             : widget.onBack,
       },
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: tokens.space2,
+      child: AlbumPage(
+        fills: widget.fillsPage,
+        bar: StubePageBar(
+          primary: widget.fillsPage,
+          title: 'Albums left behind',
+          backLabel: 'Back to Albums',
+          backFocus: _back,
+          autofocusBack: true,
+          onBack: widget.onBack,
+        ),
         children: [
-          TextButton.icon(
-            focusNode: _back,
-            autofocus: true,
-            onPressed: widget.onBack,
-            icon: const Icon(Icons.arrow_back),
-            label: const Text('Back to Albums'),
-          ),
-          Padding(
-            padding: inset,
-            child: Semantics(
-              header: true,
-              child: Text(
-                'Albums left behind',
-                style: theme.textTheme.titleMedium,
-              ),
-            ),
-          ),
-          if (widget.albums.isNotEmpty)
-            Padding(
-              padding: inset,
-              child: Text(
-                'The people who shared these albums have left the household, '
-                'so only a household owner can delete them.',
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-          if (_notice case final notice?)
-            Padding(
-              padding: inset,
-              child: Semantics(
-                liveRegion: true,
-                child: _failed
-                    ? StubeMessageBlock.error(message: notice)
-                    : StubeMessageBlock.info(message: notice),
-              ),
-            ),
-          if (widget.albums.isEmpty)
-            const StubeEmptyState(title: 'No albums left behind'),
-          for (final album in widget.albums) ...[
-            ListTile(
-              key: ValueKey(album.id),
-              leading: const Icon(Icons.photo_album_outlined),
-              title: Text(album.title),
-              subtitle: Text('${_leaver(album)} · ${_audience(album)}'),
-              trailing: _asking && _chosen == album.id
-                  ? null
-                  : TextButton(
-                      focusNode: _chosen == album.id ? _delete : null,
-                      onPressed: _busy || !widget.enabled
-                          ? null
-                          : () => _ask(album),
-                      child: Text(
-                        'Delete',
-                        semanticsLabel: 'Delete: ${album.title}',
+          AlbumPage.rows(
+            context,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: tokens.space2,
+              children: [
+                if (widget.albums.isNotEmpty)
+                  Padding(
+                    padding: inset,
+                    child: Text(
+                      'The people who shared these albums have left the household, '
+                      'so only a household owner can delete them.',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
+                  ),
+                if (_notice case final notice?)
+                  Padding(
+                    padding: inset,
+                    child: Semantics(
+                      liveRegion: true,
+                      child: _failed
+                          ? StubeMessageBlock.error(message: notice)
+                          : StubeMessageBlock.info(message: notice),
+                    ),
+                  ),
+                if (widget.albums.isEmpty)
+                  const StubeEmptyState(title: 'No albums left behind'),
+                for (final album in widget.albums) ...[
+                  ListTile(
+                    key: ValueKey(album.id),
+                    leading: const Icon(Icons.photo_album_outlined),
+                    title: Text(album.title),
+                    subtitle: Text('${_leaver(album)} · ${_audience(album)}'),
+                    trailing: _asking && _chosen == album.id
+                        ? null
+                        : TextButton(
+                            focusNode: _chosen == album.id ? _delete : null,
+                            onPressed: _busy || !widget.enabled
+                                ? null
+                                : () => _ask(album),
+                            child: Text(
+                              'Delete',
+                              semanticsLabel: 'Delete: ${album.title}',
+                            ),
+                          ),
+                  ),
+                  if (_asking && _chosen == album.id)
+                    Padding(padding: inset, child: _question(album, tokens)),
+                ],
+              ],
             ),
-            if (_asking && _chosen == album.id)
-              Padding(padding: inset, child: _question(album, tokens)),
-          ],
+          ),
         ],
       ),
     );

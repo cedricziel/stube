@@ -24,7 +24,7 @@ const _secondServer = 'https://second.example.org';
 
 // The album filter also scrolls horizontally inside the list.
 Finder _albumListScroll() => find.descendant(
-  of: find.byKey(const ValueKey('owner-albums-scroll')),
+  of: find.byKey(const PageStorageKey<String>('owner-albums-scroll')),
   matching: find.byWidgetPredicate(
     (widget) =>
         widget is Scrollable && widget.axisDirection == AxisDirection.down,
@@ -2217,7 +2217,7 @@ void main() {
         requests.where((request) => request.url.path.endsWith('/assets')),
         hasLength(1),
       );
-      await tester.tap(find.text('Back to Albums'));
+      await tester.tap(find.byTooltip('Back to Albums'));
       await tester.pumpAndSettle();
       expect(find.text('Home album 20'), findsOneWidget);
       await tester.ensureVisible(find.text('Load more albums'));

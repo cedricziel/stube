@@ -183,7 +183,7 @@ void main() {
     );
     expect(find.text('Family'), findsNothing);
 
-    await tap(tester, find.text('Back to Albums'));
+    await tap(tester, find.byTooltip('Back to Albums'));
     expect(find.text('Family'), findsOneWidget);
     expect(entry, findsOneWidget);
   });
@@ -246,7 +246,7 @@ void main() {
     expect(find.text('“Summer” is deleted.'), findsOneWidget);
     expect(find.text('Birthday'), findsOneWidget);
 
-    await tap(tester, find.text('Back to Albums'));
+    await tap(tester, find.byTooltip('Back to Albums'));
     expect(find.text('Albums left behind (1)'), findsOneWidget);
   });
 
@@ -274,7 +274,7 @@ void main() {
     await tap(tester, find.text('Delete album'));
     expect(find.text('No albums left behind'), findsOneWidget);
 
-    await tap(tester, find.text('Back to Albums'));
+    await tap(tester, find.byTooltip('Back to Albums'));
     expect(find.text('Family'), findsOneWidget);
     expect(entry, findsNothing);
   });

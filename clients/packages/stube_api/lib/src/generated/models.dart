@@ -1412,6 +1412,44 @@ class FilesSearchResponse {
   };
 }
 
+class FormerHouseholdMember {
+  const FormerHouseholdMember({required this.displayName, required this.id});
+
+  factory FormerHouseholdMember.fromJson(Map<String, dynamic> json) =>
+      FormerHouseholdMember(
+        displayName: json['display_name'] as String,
+        id: json['id'] as String,
+      );
+
+  final String displayName;
+  final String id;
+  Map<String, dynamic> toJson() => {'display_name': displayName, 'id': id};
+}
+
+class FormerHouseholdMembers {
+  const FormerHouseholdMembers({required this.items, required this.nextCursor});
+
+  factory FormerHouseholdMembers.fromJson(Map<String, dynamic> json) =>
+      FormerHouseholdMembers(
+        items: (json['items'] as List<dynamic>)
+            .map(
+              (item) =>
+                  FormerHouseholdMember.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+        nextCursor: json['next_cursor'] == null
+            ? null
+            : json['next_cursor'] as String,
+      );
+
+  final List<FormerHouseholdMember> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    'next_cursor': nextCursor == null ? null : nextCursor,
+  };
+}
+
 /// A page of genres from this caller's visible tracks.
 class GenrePage {
   const GenrePage({required this.items, this.nextCursor});

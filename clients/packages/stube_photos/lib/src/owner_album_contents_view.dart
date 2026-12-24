@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'album_page.dart';
 import 'album_photo_save.dart';
 import 'album_share_view.dart';
 import 'photo_capture_time.dart';
@@ -14,6 +15,15 @@ import 'photos_send_copy.dart';
 import 'photos_video_page.dart';
 import 'shared_album_leave.dart';
 import 'zoomable_still.dart';
+
+/// Closes the photo or the share page open inside an album, for a system Back.
+class AlbumInnerBack {
+  bool Function()? _step;
+
+  /// Goes back one step inside the album, or holds a Back that has to wait. False when the album
+  /// itself is what is open.
+  bool close() => _step?.call() ?? false;
+}
 
 /// A session-scoped view of one album's contents. Only its owner gets the actions that change it.
 class OwnerAlbumContentsView extends StatefulWidget {
@@ -34,6 +44,8 @@ class OwnerAlbumContentsView extends StatefulWidget {
     this.onLeft,
     this.canShare = false,
     this.copies,
+    this.fillsPage = false,
+    this.innerBack,
     this.now,
     super.key,
   });
@@ -84,6 +96,13 @@ class OwnerAlbumContentsView extends StatefulWidget {
   /// Saves an opened photo to the device. Without it, or without its saver, saving is not offered.
   final PhotosSendCopyService? copies;
 
+  /// Whether the view has the height of a page to itself and scrolls on its own. Otherwise it
+  /// lies in a page that scrolls.
+  final bool fillsPage;
+
+  /// Lets the host close what is open inside the album before the album itself.
+  final AlbumInnerBack? innerBack;
+
   /// Clock used by retry countdowns; apps use wall time.
   final DateTime Function()? now;
 
@@ -114,6 +133,9 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   bool _showDescription = false;
   bool _accessLost = false;
   bool _sharing = false;
+
+  /// Whether the person is asked to leave the shared album.
+  bool _leaving = false;
   String? _nextCursor;
   String? _failedCursor;
   bool _failedFirstPage = false;
@@ -157,6 +179,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   @override
   void initState() {
     super.initState();
+    widget.innerBack?._step = _closeInner;
     if (widget.focusBackOnOpen) _albumsBack.requestFocus();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -901,6 +924,20 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
 
   void _backToContents() => _returnToContents(restoreTile: true);
 
+  /// Does what the arrow of an open photo or of the share page does; false with neither open.
+  bool _closeInner() {
+    if (_sharing) {
+      _closeSharing();
+    } else if (_previewAsset != null || _previewUnavailable) {
+      if (!_removing || _previewAsset == null) _backToContents();
+    } else if (_leaving) {
+      _stay();
+    } else {
+      return false;
+    }
+    return true;
+  }
+
   void _returnToContents({bool restoreTile = false}) {
     final restoreFocus = _previewFocus.hasFocus;
     final opener = restoreTile ? _opener : null;
@@ -1026,21 +1063,18 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     final previewAsset = _previewAsset;
     final previous = _stepAction(-1);
     final next = _stepAction(1);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Visibility(
-          visible: !_sharing && previewAsset == null && !_previewUnavailable,
-          maintainState: true,
-          child: CallbackShortcuts(
-            bindings: {
-              const SingleActivator(LogicalKeyboardKey.escape): widget.onBack,
-            },
-            child: _buildContents(context),
-          ),
-        ),
-        if (_sharing)
-          AlbumShareView(
+    final contents = Visibility(
+      visible: !_sharing && previewAsset == null && !_previewUnavailable,
+      maintainState: true,
+      child: CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.escape): widget.onBack,
+        },
+        child: _buildContents(context),
+      ),
+    );
+    final above = _sharing
+        ? AlbumShareView(
             album: widget.album,
             session: widget.session,
             httpClient: widget.httpClient,
@@ -1050,9 +1084,10 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             onChanged: () => widget.onMembershipChanged?.call(),
             onBack: _closeSharing,
             enabled: _remaining == null,
+            fillsPage: widget.fillsPage,
           )
-        else if (previewAsset != null || _previewUnavailable)
-          CallbackShortcuts(
+        : previewAsset != null || _previewUnavailable
+        ? CallbackShortcuts(
             bindings: {
               const SingleActivator(LogicalKeyboardKey.escape): _escapePreview,
               const SingleActivator(LogicalKeyboardKey.arrowLeft): ?previous,
@@ -1071,8 +1106,14 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
               skipTraversal: true,
               child: _buildStillPreview(context, previous, next),
             ),
-          ),
-      ],
+          )
+        : null;
+    if (widget.fillsPage) {
+      return Stack(fit: StackFit.expand, children: [contents, ?above]);
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [contents, ?above],
     );
   }
 
@@ -1101,24 +1142,16 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     final title = _previewAsset == null
         ? 'Preview unavailable'
         : 'Still preview';
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    return AlbumPage(
+      fills: widget.fillsPage,
+      bar: StubePageBar(
+        primary: widget.fillsPage,
+        title: title,
+        backLabel: 'Back to album contents',
+        backFocus: _previewBack,
+        onBack: _removing && asset != null ? null : _backToContents,
+      ),
       children: [
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            TextButton.icon(
-              focusNode: _previewBack,
-              onPressed: _removing && asset != null ? null : _backToContents,
-              icon: const Icon(Icons.arrow_back),
-              label: const Text('Back to album contents', softWrap: true),
-            ),
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: Semantics(header: true, child: Text(title)),
-            ),
-          ],
-        ),
         if (asset != null &&
             _previewImage != null &&
             widget.album.role == 'owner')
@@ -1329,113 +1362,131 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     final awaitingThumbnail = matching.any(
       (asset) => _awaitingThumbnailAuthorization.contains(asset.id),
     );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            TextButton.icon(
-              focusNode: _albumsBack,
-              onPressed: widget.onBack,
-              icon: const Icon(Icons.arrow_back),
-              label: const Text('Back to Albums', softWrap: true),
-            ),
-            Wrap(
-              alignment: WrapAlignment.end,
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final inset = AlbumPage.inset(context);
+    final onLeft = !_owned && _hasLoadedContents && !_accessLost
+        ? widget.onLeft
+        : null;
+    final pageBar = StubePageBar(
+      primary: widget.fillsPage,
+      title: widget.album.title,
+      subtitle: _subtitle,
+      backLabel: 'Back to Albums',
+      backFocus: _albumsBack,
+      onBack: widget.onBack,
+      actions: [
+        if (widget.canShare && _owned && !_accessLost)
+          StubeBarAction(
+            focusNode: _shareButton,
+            label: 'Share album ${widget.album.title}',
+            icon: const Icon(Icons.person_add_alt_outlined),
+            onPressed: _hasLoadedContents && _remaining == null
+                ? () => setState(() => _sharing = true)
+                : null,
+          ),
+        if (_canEdit && widget.onEdit != null)
+          StubeBarAction(
+            label: 'Edit album ${widget.album.title}',
+            icon: const Icon(Icons.edit_outlined),
+            onPressed: () {
+              if (_current(generation) && _canEdit) widget.onEdit?.call();
+            },
+          ),
+        if (_owned && (_assets.isNotEmpty || _favouritesOnly))
+          StubeBarAction(
+            label: _favouritesOnly ? 'Show all items' : 'Show favourites only',
+            selected: _favouritesOnly,
+            icon: const Icon(Icons.favorite_border),
+            selectedIcon: const Icon(Icons.favorite),
+            onPressed: () => setState(() => _favouritesOnly = !_favouritesOnly),
+          ),
+        StubeBarAction(
+          label: 'Refresh album contents',
+          icon: const Icon(Icons.refresh),
+          onPressed:
+              _loading ||
+                  _remaining != null ||
+                  _failedCursor != null ||
+                  _failedFirstPage
+              ? null
+              : () => unawaited(_loadPage()),
+        ),
+        if (onLeft != null)
+          StubeBarAction(
+            label: 'Leave album',
+            icon: const Icon(Icons.logout),
+            menuOnly: true,
+            onPressed: _leaving || _remaining != null
+                ? null
+                : () => setState(() => _leaving = true),
+          ),
+      ],
+    );
+    // The question stays with the bar it came from, wherever the photos are scrolled to.
+    final bar = onLeft == null || !_leaving
+        ? pageBar
+        : CallbackShortcuts(
+            bindings: {const SingleActivator(LogicalKeyboardKey.escape): _stay},
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (_canEdit && widget.onEdit != null)
-                  IconButton(
-                    tooltip: 'Edit album ${widget.album.title}',
-                    icon: const Icon(Icons.edit_outlined),
-                    onPressed: () {
-                      if (_current(generation) && _canEdit) {
-                        widget.onEdit?.call();
-                      }
-                    },
+                pageBar,
+                Padding(
+                  padding: inset,
+                  child: SharedAlbumLeave(
+                    album: widget.album,
+                    session: widget.session,
+                    httpClient: widget.httpClient,
+                    isSessionActive: widget.isSessionActive,
+                    onAuthenticationFailure: widget.onAuthenticationFailure,
+                    onRetryAfter: _retryAfter,
+                    onLeft: onLeft,
+                    onCancel: _stay,
+                    enabled: _remaining == null,
                   ),
-                if (widget.canShare && _owned && !_accessLost)
-                  IconButton(
-                    focusNode: _shareButton,
-                    tooltip: 'Share album ${widget.album.title}',
-                    icon: const Icon(Icons.person_add_alt_outlined),
-                    onPressed: _hasLoadedContents && _remaining == null
-                        ? () => setState(() => _sharing = true)
-                        : null,
-                  ),
-                IconButton(
-                  tooltip: 'Refresh album contents',
-                  onPressed:
-                      _loading ||
-                          _remaining != null ||
-                          _failedCursor != null ||
-                          _failedFirstPage
-                      ? null
-                      : () => unawaited(_loadPage()),
-                  icon: const Icon(Icons.refresh),
                 ),
-                if (_owned && (_assets.isNotEmpty || _favouritesOnly))
-                  IconButton(
-                    tooltip: _favouritesOnly
-                        ? 'Show all items'
-                        : 'Show favourites only',
-                    isSelected: _favouritesOnly,
-                    icon: const Icon(Icons.favorite_border),
-                    selectedIcon: const Icon(Icons.favorite),
-                    onPressed: () =>
-                        setState(() => _favouritesOnly = !_favouritesOnly),
-                  ),
               ],
             ),
-          ],
-        ),
-        Text(
-          widget.album.title,
-          style: Theme.of(context).textTheme.titleMedium,
-        ),
-        if (widget.ownerName case final name? when !_owned)
-          Padding(
-            padding: EdgeInsets.only(
-              bottom: Theme.of(context).extension<StubeTokens>()!.space2,
-            ),
-            child: Text(
-              'Shared by $name',
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
+          );
+    final above = <Widget>[
+      if (_hasLoadedContents && description.isNotEmpty) ...[
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: Semantics(
+            expanded: _showDescription,
+            child: TextButton.icon(
+              onPressed: () =>
+                  setState(() => _showDescription = !_showDescription),
+              icon: Icon(
+                _showDescription ? Icons.expand_less : Icons.expand_more,
+              ),
+              label: Text(
+                _showDescription ? 'Hide description' : 'Show description',
               ),
             ),
           ),
-        if (_hasLoadedContents && description.isNotEmpty) ...[
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: Semantics(
-              expanded: _showDescription,
-              child: TextButton.icon(
-                onPressed: () =>
-                    setState(() => _showDescription = !_showDescription),
-                icon: Icon(
-                  _showDescription ? Icons.expand_less : Icons.expand_more,
-                ),
-                label: Text(
-                  _showDescription ? 'Hide description' : 'Show description',
-                ),
-              ),
-            ),
-          ),
-          if (_showDescription) Text(description),
-        ],
-        if (_removalNotice != null)
-          Semantics(liveRegion: true, child: Text(_removalNotice!)),
-        if (_loading && _assets.isEmpty)
-          const StubeLoading(label: 'Loading album contents'),
-        if (_loading && _assets.isNotEmpty && !_loadingMore)
-          const StubeLoading(label: 'Refreshing album contents'),
-        ..._pageStatus(),
-        if (awaitingThumbnail && visibleAssets.isEmpty && !_loading)
-          const StubeLoading(label: 'Checking album access'),
-        if (_waitingForDeadline && _assets.isEmpty && error == null)
-          Column(
+        ),
+        if (_showDescription) Padding(padding: inset, child: Text(description)),
+      ],
+      if (_removalNotice != null)
+        Padding(
+          padding: inset,
+          child: Semantics(liveRegion: true, child: Text(_removalNotice!)),
+        ),
+      if (_loading && _assets.isEmpty)
+        const StubeLoading(label: 'Loading album contents'),
+      if (_loading && _assets.isNotEmpty && !_loadingMore)
+        const StubeLoading(label: 'Refreshing album contents'),
+      ..._pageStatus(),
+      if (awaitingThumbnail && visibleAssets.isEmpty && !_loading)
+        const StubeLoading(label: 'Checking album access'),
+      if (_waitingForDeadline && _assets.isEmpty && error == null)
+        Padding(
+          padding: inset,
+          child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text('Try again later'),
               TextButton(
@@ -1444,80 +1495,122 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
               ),
             ],
           ),
-        if (_hasLoadedContents &&
-            visibleAssets.isEmpty &&
-            !awaitingThumbnail &&
-            error == null &&
-            !_loading)
-          _favouritesOnly
-              ? const StubeEmptyState(
-                  title: 'No favourites in loaded items',
-                  description:
-                      'Choose Show all items to see the rest of the album.',
-                )
-              : StubeEmptyState(
-                  title: 'No photos in this album',
-                  description: _owned
-                      ? 'Photos added to this album will appear here.'
-                      : 'Photos its owner shares will appear here.',
-                ),
-        if (visibleAssets.isNotEmpty) ...[
-          SizedBox(
-            height: MediaQuery.sizeOf(context).height * 0.48,
-            child: Focus(
-              focusNode: _gridFocus,
-              child: StubeMediaGrid(
-                focusableTiles: true,
-                onOpen: (item) => item.video
-                    ? _openVideo(item.id)
-                    : _openStillPreview(item.id),
-                sections: [
-                  StubeMediaSection(
-                    title: '',
-                    items: [
-                      for (final (index, asset) in visibleAssets.indexed)
-                        StubeMediaItem(
-                          id: asset.id,
-                          caption: [
-                            asset.kind == 'photo'
-                                ? 'Photo ${index + 1}'
-                                : 'Item ${index + 1}',
-                            ?photoCaptureTime(asset.takenLocal),
-                          ].join(', '),
-                          favourite: asset.favourite,
-                          hasMotion: asset.hasMotion,
-                          duration:
-                              asset.kind == 'video' && asset.durationMs != null
-                              ? Duration(milliseconds: asset.durationMs!)
-                              : null,
-                          thumb: _thumbnails[asset.id],
-                          thumbhash:
-                              _awaitingThumbnailAuthorization.contains(asset.id)
-                              ? null
-                              : asset.thumbhash,
-                          video: asset.kind == 'video',
-                        ),
-                    ],
-                  ),
-                ],
+        ),
+      if (_hasLoadedContents &&
+          visibleAssets.isEmpty &&
+          !awaitingThumbnail &&
+          error == null &&
+          !_loading)
+        _favouritesOnly
+            ? const StubeEmptyState(
+                title: 'No favourites in loaded items',
+                description:
+                    'Choose Show all items to see the rest of the album.',
+              )
+            : StubeEmptyState(
+                title: 'No photos in this album',
+                description: _owned
+                    ? 'Photos added to this album will appear here.'
+                    : 'Photos its owner shares will appear here.',
               ),
+    ];
+    final below = <Widget>[..._moreButton()];
+    Widget column(List<Widget> children) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: children,
+    );
+    if (visibleAssets.isEmpty) {
+      return AlbumPage(
+        fills: widget.fillsPage,
+        bar: bar,
+        children: [...above, ...below],
+      );
+    }
+    Widget grid({Widget? header, Widget? footer}) => Focus(
+      focusNode: _gridFocus,
+      child: LayoutBuilder(
+        builder: (context, constraints) => StubeMediaGrid(
+          columns: StubeMediaGridDensity.columnsFor(constraints.maxWidth),
+          margin: tokens.space5,
+          header: header,
+          footer: footer,
+          focusableTiles: true,
+          onOpen: (item) =>
+              item.video ? _openVideo(item.id) : _openStillPreview(item.id),
+          sections: [
+            StubeMediaSection(
+              title: '',
+              items: [
+                for (final (index, asset) in visibleAssets.indexed)
+                  StubeMediaItem(
+                    id: asset.id,
+                    caption: [
+                      asset.kind == 'photo'
+                          ? 'Photo ${index + 1}'
+                          : 'Item ${index + 1}',
+                      ?photoCaptureTime(asset.takenLocal),
+                    ].join(', '),
+                    favourite: asset.favourite,
+                    hasMotion: asset.hasMotion,
+                    duration: asset.kind == 'video' && asset.durationMs != null
+                        ? Duration(milliseconds: asset.durationMs!)
+                        : null,
+                    thumb: _thumbnails[asset.id],
+                    thumbhash:
+                        _awaitingThumbnailAuthorization.contains(asset.id)
+                        ? null
+                        : asset.thumbhash,
+                    video: asset.kind == 'video',
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+    if (widget.fillsPage) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          bar,
+          Expanded(
+            child: SafeArea(
+              top: false,
+              bottom: false,
+              child: grid(header: column(above), footer: column(below)),
             ),
           ),
         ],
-        ..._moreButton(),
-        if (widget.onLeft case final onLeft?
-            when !_owned && _hasLoadedContents && !_accessLost)
-          SharedAlbumLeave(
-            album: widget.album,
-            session: widget.session,
-            httpClient: widget.httpClient,
-            isSessionActive: widget.isSessionActive,
-            onAuthenticationFailure: widget.onAuthenticationFailure,
-            onRetryAfter: _retryAfter,
-            onLeft: onLeft,
-            enabled: _remaining == null,
-          ),
-      ],
-    );
+      );
+    }
+    return column([
+      bar,
+      ...above,
+      SizedBox(height: MediaQuery.sizeOf(context).height * 0.48, child: grid()),
+      ...below,
+    ]);
+  }
+
+  void _stay() {
+    setState(() => _leaving = false);
+    _albumsBack.requestFocus();
+  }
+
+  /// Who shared the album, if someone else did, and how many items it holds.
+  String? get _subtitle {
+    final parts = [
+      if (widget.ownerName case final name? when !_owned) 'Shared by $name',
+      ?_countLabel,
+    ];
+    return parts.isEmpty ? null : parts.join(' · ');
+  }
+
+  /// How many items the album holds: counted once all of them are loaded, else as the list said.
+  String? get _countLabel {
+    if (_accessLost) return null;
+    final count = _hasLoadedContents && _nextCursor == null && _error == null
+        ? _assets.length
+        : widget.album.count;
+    return count == 0 && !_hasLoadedContents ? null : AlbumPage.count(count);
   }
 }

@@ -28,7 +28,8 @@ const _syntheticText = {
   'Photos is unavailable',
   'Try again in a moment.',
   'Retry',
-  'Still preview',
+  'Jul 5, 2026',
+  '12:00 PM',
   'Photo 3 of 7',
 };
 
@@ -365,9 +366,8 @@ void main() {
     await settleOrFail(
       tester,
       what: 'the selected Library preview',
-      done: () => find.text('Motion photo').evaluate().isNotEmpty,
+      done: () => find.text('Play motion').evaluate().isNotEmpty,
     );
-    expect(find.text('Motion photo'), findsOneWidget);
     expect(find.text('Play motion'), findsOneWidget);
     await tester.tap(find.byTooltip('Next photo'));
     await settleOrFail(
@@ -376,8 +376,7 @@ void main() {
       done: () => find.text('Photo 3 of 7').evaluate().isNotEmpty,
     );
     expect(find.text('Play motion'), findsNothing);
-    expect(find.text('Motion photo'), findsNothing);
-    expect(find.text('Still preview'), findsOneWidget);
+    expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
     expectSyntheticAndQuiet(tester, fixture);
   });
 

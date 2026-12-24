@@ -347,27 +347,23 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
         identical(_route, route) &&
         route.isActive;
     route = MaterialPageRoute<void>(
-      builder: (_) => Scaffold(
-        appBar: AppBar(title: const Text('Albums')),
-        body: SafeArea(
-          child: SingleChildScrollView(
-            child: OwnerAlbumsSection(
-              openAlbumId: albumId,
-              session: session,
-              httpClient: _module.httpClient,
-              isSessionActive: active,
-              onAuthenticationFailure: (account) async {
-                if (active(account)) _module.onSignInAgain?.call();
-              },
-              retryDeadline: (_) => _albumRetryAfter,
-              onRetryAfter: (account, deadline) {
-                if (active(account) &&
-                    (_albumRetryAfter?.isBefore(deadline) ?? true)) {
-                  _albumRetryAfter = deadline;
-                }
-              },
-            ),
-          ),
+      builder: (_) => _AlbumsRoute(
+        child: OwnerAlbumsSection(
+          fillsPage: true,
+          openAlbumId: albumId,
+          session: session,
+          httpClient: _module.httpClient,
+          isSessionActive: active,
+          onAuthenticationFailure: (account) async {
+            if (active(account)) _module.onSignInAgain?.call();
+          },
+          retryDeadline: (_) => _albumRetryAfter,
+          onRetryAfter: (account, deadline) {
+            if (active(account) &&
+                (_albumRetryAfter?.isBefore(deadline) ?? true)) {
+              _albumRetryAfter = deadline;
+            }
+          },
         ),
       ),
     );
@@ -439,4 +435,30 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
     unawaited(_confirmed.close());
     super.dispose();
   }
+}
+
+/// The Albums page of a host without tabs: its bar gives way to that of an open album.
+class _AlbumsRoute extends StatefulWidget {
+  const _AlbumsRoute({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_AlbumsRoute> createState() => _AlbumsRouteState();
+}
+
+class _AlbumsRouteState extends State<_AlbumsRoute> {
+  bool _covered = false;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: _covered ? null : AppBar(title: const Text('Albums')),
+    body: NotificationListener<StubePageBarNotification>(
+      onNotification: (notice) {
+        setState(() => _covered = notice.covers);
+        return true;
+      },
+      child: widget.child,
+    ),
+  );
 }

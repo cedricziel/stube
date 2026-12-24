@@ -268,7 +268,7 @@ void main() {
     expect(_cache.containsKey(denied), isTrue);
     host.ownership.value++;
     await tester.pumpAndSettle();
-    expect(find.text('Still preview'), findsNothing);
+    expect(find.byType(PhotosLibraryStillPreview), findsNothing);
     expect(_cache.containsKey(denied), isFalse);
     expect(_cache.currentSize, 0);
     expect(_cache.liveImageCount, 0);
