@@ -465,6 +465,7 @@ final class BackupWorld {
     PhotosBackup backup, {
     String name = 'Synthetic phone',
     DateTime? since,
+    bool? automatic = true,
   }) async {
     final access = await backup.ports.readAccess(scope);
     await backup.ports.registerDevice(
@@ -474,6 +475,7 @@ final class BackupWorld {
           deviceName: name,
           policy: const BackupPolicy(),
           since: since,
+          automatic: automatic,
         ),
         access: access,
       ),
