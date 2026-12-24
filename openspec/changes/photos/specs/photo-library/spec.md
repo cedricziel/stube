@@ -697,7 +697,7 @@ Photos SHALL publish `dev.stube.photos.asset.created`, `.updated` and `.deleted`
 
 ### Requirement: A shared album passes a Live Photo's clip to its viewers with the still
 
-An album's viewers SHALL receive the paired clip of a still in the album with the still, while the album's owner may `curate` the clip as well as the still. The clip SHALL be reachable only as the still's `/motion` and stay out of every list, count and search of the viewer. Pairing and unpairing SHALL change the grant without anyone adding the photo again. A still shared only through Files SHALL NOT carry its clip, and links wait for task 13.3.
+An album's viewers SHALL receive the paired clip of a still in the album with the still, while the album's owner may `curate` the clip as well as the still. The clip SHALL be reachable only as the still's `/motion` and stay out of every list, count and search of the viewer. A pair that goes SHALL end the grant at once, and a pair that is set SHALL bring it by a queued check, without the photo being added again. A Files-only share SHALL NOT carry the clip; links wait for task 13.3.
 
 #### Scenario: A member of a shared album plays the motion
 
@@ -714,10 +714,10 @@ An album's viewers SHALL receive the paired clip of a still in the album with th
 - **WHEN** a still is already in a shared album and its clip is paired later
 - **THEN** the pairing job queues the album check, and once it has run the viewers can play the motion without the photo being added again
 
-#### Scenario: Unpairing ends the motion
+#### Scenario: Unpairing ends the motion at once
 
 - **WHEN** the still and its clip stop being a valid pair
-- **THEN** the pairing job queues the album check, and once it has run the viewers get 404 from the still's `/motion` and hold no grant on the clip; a pair set again later brings it back by the same check, while the owner still may curate both
+- **THEN** in the pairing job's own transaction the viewers' grants on the clip end, so their motion request is 404 before any check has run; a pair set again later brings it back by the queued check, while the owner still may curate both
 
 #### Scenario: Removing the still ends the motion
 

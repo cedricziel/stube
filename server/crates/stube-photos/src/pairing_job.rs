@@ -140,9 +140,9 @@ async fn pair(
     crate::search::after_pairing(ctx, &mut tx, &outcome)
         .await
         .map_err(|_| retry(crate::search::INDEX_FAILED))?;
-    crate::curation::after_pairing(ctx, &mut tx, &outcome)
+    crate::curation::after_pairing(ctx, &mut tx, scope, &outcome)
         .await
-        .map_err(|_| retry("curation-enqueue"))?;
+        .map_err(|_| retry("curation"))?;
     if outcome.overflow && seeds.len() > 1 {
         // One crowded group, or many small ones together, must not keep the others unpaired.
         let (left, right) = seeds.split_at(seeds.len() / 2);
@@ -235,7 +235,10 @@ pub(crate) mod tests {
             Capability::Authz,
             Capability::Search,
         ]);
-        let authz: Arc<dyn Authz> = Arc::new(crate::test_support::engine());
+        let authz: Arc<dyn Authz> = Arc::new(stube_authz::ModuleAuthz::new(
+            Arc::new(crate::test_support::engine()),
+            "photos",
+        ));
         let metrics = ModuleMetrics::new("photos", Arc::new(SharedMetrics::default()));
         let ctx = ModuleCtxBuilder::new(&manifest, config, metrics)
             .tx_source(Arc::new(
