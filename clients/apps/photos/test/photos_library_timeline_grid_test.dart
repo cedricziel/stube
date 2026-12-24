@@ -348,6 +348,81 @@ void main() {
     expect(_tile('2019-01', 2).hitTestable(), findsOneWidget);
   });
 
+  testWidgets('an_unreadable_month_says_so_in_its_place', (tester) async {
+    _phone(tester);
+    var retries = 0;
+    await tester.pumpWidget(
+      _app(
+        PhotosLibraryTimelineGrid(
+          months: [
+            PhotosLibraryTimelineMonth(
+              '2019-07',
+              count: 6,
+              note: 'Could not load these photos',
+              onRetry: () => retries++,
+            ),
+            const PhotosLibraryTimelineMonth(
+              '2019-06',
+              count: 3,
+              note: 'These photos need the server',
+            ),
+          ],
+        ),
+      ),
+    );
+
+    expect(find.text('July 2019'), findsOneWidget);
+    expect(find.text('Could not load these photos'), findsOneWidget);
+    expect(find.text('These photos need the server'), findsOneWidget);
+    expect(find.text('6 items'), findsNothing);
+    expect(find.text('Retry'), findsOneWidget);
+    await tester.tap(find.text('Retry'));
+    expect(retries, 1);
+  });
+
+  testWidgets('a_long_note_stays_inside_its_heading', (tester) async {
+    for (final scale in [1.0, 2.0, 3.0]) {
+      for (final size in [const Size(320, 400), const Size(320, 700)]) {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = size;
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        const note =
+            'These photos were not saved on this device. '
+            'Connect to the server to load this month.';
+        for (final onRetry in [null, () {}]) {
+          await tester.pumpWidget(
+            _app(
+              PhotosLibraryTimelineGrid(
+                months: [
+                  PhotosLibraryTimelineMonth(
+                    '2019-09',
+                    count: 6,
+                    note: note,
+                    onRetry: onRetry,
+                  ),
+                ],
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final row = find.ancestor(
+            of: find.text(note),
+            matching: find.byType(Padding),
+          );
+          expect(
+            tester.getRect(find.text(note)).bottom,
+            lessThanOrEqualTo(tester.getRect(row.first).bottom),
+            reason: 'scale $scale, $size, retry ${onRetry != null}',
+          );
+          expect(tester.takeException(), isNull);
+        }
+      }
+    }
+  });
+
   testWidgets('asks_only_for_thumbnails_on_screen', (tester) async {
     _phone(tester);
     final asked = <String>{};
