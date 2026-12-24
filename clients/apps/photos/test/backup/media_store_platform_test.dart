@@ -41,6 +41,67 @@ void main() {
   MediaStorePlatform platformOver(FakeMediaStore store) =>
       MediaStorePlatform(store, permissionSource: permission);
 
+  group('albums', () {
+    FakeMediaStore folders() => FakeMediaStore(
+      [primary, card],
+      {
+        'external_primary': [
+          row(5, 'a.jpg', added: 500, bucket: '1', bucketName: 'Camera'),
+          row(3, 'b.jpg', added: 300, bucket: '2', bucketName: 'Screenshots'),
+          row(1, 'c.jpg', added: 100, bucket: '1', bucketName: 'Camera'),
+        ],
+        '0A1B-2C3D': [
+          row(9, 'd.jpg', added: 400, bucket: '3', bucketName: 'Camera'),
+          row(8, 'e.jpg', added: 200),
+        ],
+      },
+    );
+
+    test('albums_are_the_media_folders_with_their_newest_item', () async {
+      final albums = await platformOver(folders()).albums();
+
+      expect(
+        [for (final a in albums) (a.id, a.name, a.count, a.coverId)],
+        [
+          ('1', 'Camera', 2, idOf(primary, 5)),
+          ('3', 'Camera', 1, idOf(card, 9)),
+          ('2', 'Screenshots', 1, idOf(primary, 3)),
+        ],
+      );
+    });
+
+    test('assets_of_folders_come_from_every_volume', () async {
+      final ids = await platformOver(folders())
+          .assetsInAlbums({'1', '3', 'gone'}, size: 2);
+
+      expect(ids, {idOf(primary, 5), idOf(primary, 1), idOf(card, 9)});
+    });
+
+    test('reading_albums_does_not_move_a_listing_under_way', () async {
+      final platform = platformOver(folders());
+      final first = await platform.assetPage(page: 0, size: 2);
+
+      await platform.albums();
+      final second = await platform.assetPage(page: 1, size: 2);
+
+      expect([...first, ...second].map((a) => a.title), [
+        'a.jpg',
+        'd.jpg',
+        'b.jpg',
+        'e.jpg',
+      ]);
+    });
+
+    test('a_volume_that_changes_contributes_nothing_as_in_a_listing', () async {
+      final store = folders()..versionChangesAfter['external_primary'] = 0;
+
+      await expectLater(
+        PhotoManagerLibrarySource(platformOver(store)).assetsInAlbums({'1'}),
+        completion(isEmpty),
+      );
+    });
+  });
+
   test('volumes_are_merged_newest_first', () async {
     final store = FakeMediaStore(
       [primary, card],

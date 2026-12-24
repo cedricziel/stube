@@ -9,6 +9,8 @@ MediaStoreRow row(
   bool video = false,
   int modified = 1772409600,
   int? taken,
+  String? bucket,
+  String? bucketName,
 }) => MediaStoreRow(
   mediaId: id,
   isVideo: video,
@@ -16,6 +18,8 @@ MediaStoreRow row(
   dateAddedSeconds: added,
   dateModifiedSeconds: modified,
   dateTakenMillis: taken,
+  bucketId: bucket,
+  bucketName: bucketName,
 );
 
 /// What the Kotlin side promises: rows of one volume under the version it was

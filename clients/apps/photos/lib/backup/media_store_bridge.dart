@@ -23,6 +23,8 @@ final class MediaStoreRow {
     required this.dateAddedSeconds,
     required this.dateModifiedSeconds,
     this.dateTakenMillis,
+    this.bucketId,
+    this.bucketName,
   });
 
   /// `_ID`; only unique within one volume and one version of it.
@@ -42,6 +44,12 @@ final class MediaStoreRow {
 
   /// `DATE_TAKEN`, milliseconds since the epoch, when the store has one.
   final int? dateTakenMillis;
+
+  /// `BUCKET_ID`, the folder the item is in, when the store has one.
+  final String? bucketId;
+
+  /// `BUCKET_DISPLAY_NAME`, the folder's name.
+  final String? bucketName;
 }
 
 /// What one read of a volume answered.
@@ -246,12 +254,16 @@ MediaStoreRow _row(Map<Object?, Object?> raw) {
   final added = raw['added'];
   final modified = raw['modified'];
   final taken = raw['taken'];
+  final bucket = raw['bucket'];
+  final bucketName = raw['bucketName'];
   if (id is! int ||
       video is! bool ||
       name is! String ||
       added is! int ||
       modified is! int ||
-      (taken != null && taken is! int)) {
+      (taken != null && taken is! int) ||
+      (bucket != null && bucket is! String) ||
+      (bucketName != null && bucketName is! String)) {
     throw const MediaStoreBridgeFailure();
   }
   return MediaStoreRow(
@@ -261,5 +273,7 @@ MediaStoreRow _row(Map<Object?, Object?> raw) {
     dateAddedSeconds: added,
     dateModifiedSeconds: modified,
     dateTakenMillis: taken as int?,
+    bucketId: bucket as String?,
+    bucketName: bucketName as String?,
   );
 }
