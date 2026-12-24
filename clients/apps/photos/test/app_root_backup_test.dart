@@ -1388,9 +1388,18 @@ void main() {
         await tester.runAsync(
           () => AutomaticBackupSwitch(durableOf(alex), scope).write(on: false),
         );
-        // The person turns it on once the start has looked and begun to tidy up.
-        uploads.onSweep = () =>
-            AutomaticBackupSwitch(durableOf(alex), scope).write(on: true);
+        // Both accounts looked and found it off, so each reaches its sweep. Both are held there
+        // until both are there; then the person turns it on for Alex and both go on, so Alex's
+        // stop is decided by the question asked right before it.
+        var swept = 0;
+        final bothLooked = Completer<void>();
+        uploads.onSweep = () async {
+          if (++swept == 2) {
+            await AutomaticBackupSwitch(durableOf(alex), scope).write(on: true);
+            bothLooked.complete();
+          }
+          await bothLooked.future;
+        };
 
         await start(
           tester,
@@ -1407,6 +1416,12 @@ void main() {
         }
         await real_(tester, const Duration(milliseconds: 100));
 
+        expect(
+          swept,
+          2,
+          reason: 'both accounts looked before the choice changed',
+        );
+        expect(uploads.stopped.map((s) => s.$1), contains(keyOf(bea)));
         expect(uploads.stopped.map((s) => s.$1), isNot(contains(keyOf(alex))));
       });
 

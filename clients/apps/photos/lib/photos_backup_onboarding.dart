@@ -1110,7 +1110,9 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
                       automaticPhone: _askAutomatic
                           ? widget.ports.automaticPhone
                           : null,
-                      onAutomaticChanged: (on) => _automaticOn = on,
+                      automaticOn: _automaticOn,
+                      onAutomaticChanged: (on) =>
+                          setState(() => _automaticOn = on),
                       onStart: () => _launchResumed(access),
                       onLeave: _skip,
                     )

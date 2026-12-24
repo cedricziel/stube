@@ -21,6 +21,7 @@ class PhotosPendingConsent extends StatefulWidget {
     required this.onLeave,
     this.autoStart = false,
     this.automaticPhone,
+    this.automaticOn = true,
     this.onAutomaticChanged,
     super.key,
   });
@@ -29,7 +30,11 @@ class PhotosPendingConsent extends StatefulWidget {
   /// when the saved choice stays as it is and nothing is asked.
   final String? automaticPhone;
 
-  /// The switch changed; it starts on, as in a new setup.
+  /// What the switch shows. It is the parent's choice, so a consent built again keeps it; it is on
+  /// in a new setup.
+  final bool automaticOn;
+
+  /// The switch changed; the parent keeps the value and passes it back as [automaticOn].
   final ValueChanged<bool>? onAutomaticChanged;
 
   /// Starts at once: the person confirmed this setup and can read no more than then.
@@ -51,7 +56,6 @@ class PhotosPendingConsent extends StatefulWidget {
 class _PhotosPendingConsentState extends State<PhotosPendingConsent> {
   var _busy = false;
   var _failed = false;
-  var _automatic = true;
 
   @override
   void initState() {
@@ -109,13 +113,8 @@ class _PhotosPendingConsentState extends State<PhotosPendingConsent> {
               key: const ValueKey('photos-pending-consent-automatic'),
               title: 'Keep backing up automatically',
               subtitle: 'Your $phone decides when; it can take hours.',
-              value: _automatic,
-              onChanged: _busy
-                  ? null
-                  : (on) {
-                      setState(() => _automatic = on);
-                      widget.onAutomaticChanged?.call(on);
-                    },
+              value: widget.automaticOn,
+              onChanged: _busy ? null : widget.onAutomaticChanged,
             ),
           ],
           if (_failed) ...<Widget>[
