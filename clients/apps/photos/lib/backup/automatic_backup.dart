@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:stube_core/stube_core.dart';
 
 import 'account_scope.dart';
@@ -200,16 +201,39 @@ final class AutomaticBackupControl {
   /// The system's schedule, or null where there is none; kept in step with the choice by [apply].
   final BackgroundTasks? tasks;
 
+  final _on = ValueNotifier<bool?>(null);
+  var _saves = 0;
+
+  /// The choice as last read or saved here; null until [read] or [setAutomatic] ran.
+  ValueListenable<bool?> get on => _on;
+
+  /// Reads the saved choice into [on].
+  Future<void> read() async {
+    final saves = _saves;
+    final saved = await switchFile.isOn();
+    // A choice saved meanwhile is newer than what was read.
+    if (saves == _saves) _on.value = saved;
+  }
+
   /// Turns automatic backup [on] or off and applies it.
-  Future<SettingApplied> setAutomatic({required bool on}) async {
+  Future<SettingApplied> setAutomatic({
+    required bool on,
+    Future<bool> Function(String itemKey)? wanted,
+  }) async {
     await switchFile.write(on: on);
-    return apply();
+    _saves++;
+    _on.value = on;
+    return apply(wanted: wanted);
   }
 
   /// Applies what is saved now: the switch and the policy. The setting is saved before this lists
   /// the system's chunks, so a chunk handed over by a run that read the setting earlier is either in
   /// that list or is found by the handoff's own look after its submit (`NativeChunkHandoff`).
-  Future<SettingApplied> apply() async {
+  ///
+  /// [wanted] replaces [this.wanted] for a caller that has the ledger open and knows more.
+  Future<SettingApplied> apply({
+    Future<bool> Function(String itemKey)? wanted,
+  }) async {
     final schedule = tasks;
     if (schedule != null) {
       await keepScheduled(
@@ -233,7 +257,7 @@ final class AutomaticBackupControl {
         .run(
           automatic: automatic,
           policy: automatic ? await policy() : const BackupPolicy(),
-          wanted: wanted,
+          wanted: wanted ?? this.wanted,
         );
     return SettingApplied(stillRunning: done.stillRunning, failed: done.failed);
   }

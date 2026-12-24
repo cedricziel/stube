@@ -311,6 +311,11 @@ Backup setup and the backup settings SHALL offer "All photos", preselected, and 
 - **WHEN** a selected album no longer exists on the phone
 - **THEN** it contributes nothing, the settings say it is gone, and no other album takes its place
 
+#### Scenario: A picked album is empty
+
+- **WHEN** a selected album holds no photo now
+- **THEN** the settings do not call it gone where the phone can tell, and it contributes again when it gets photos; an Android folder without media cannot be told from a deleted one, and the settings say it has no photos now
+
 #### Scenario: The choice cannot be read
 
 - **WHEN** the saved choice is in a form this build does not know
@@ -332,7 +337,7 @@ Saving a new choice, or turning backup off, SHALL apply to work under way: a run
 
 ### Requirement: Backup settings can be changed and backup turned off
 
-The backup settings SHALL let the person change the album choice, the network rule and the charger rule of a set-up phone, and turn backup off. Turning it off SHALL stop a run that is going, turn automatic backup off and cancel its scheduled work, and SHALL let no run start until the person turns backup on again. Neither SHALL delete anything on the server or on the phone.
+The backup settings SHALL let the person change the album choice, the network rule and the charger rule of a set-up phone, and turn backup off. Turning it off SHALL stop a run that is going, turn automatic backup off and cancel its scheduled work, and SHALL let no run start until the person turns backup on again, which SHALL bring automatic backup back if it was on before. Neither SHALL delete anything on the server or on the phone.
 
 #### Scenario: A changed rule applies to what is next
 

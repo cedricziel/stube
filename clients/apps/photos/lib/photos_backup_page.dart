@@ -17,6 +17,7 @@ import 'backup/screen_awake.dart';
 import 'photos_backup_automatic_tile.dart';
 import 'photos_backup_composition.dart';
 import 'photos_backup_onboarding.dart';
+import 'photos_backup_settings_page.dart';
 import 'photos_backup_status.dart';
 import 'photos_backup_status_controller.dart';
 import 'photos_backup_status_screen.dart';
@@ -88,8 +89,22 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
   var _setupRead = 0;
   var _starting = false;
   _Notice? _notice;
+  PhotosBackupSettings? _settings;
+  var _off = false;
   Route<void>? _setupRoute;
   NavigatorState? _setupNavigator;
+
+  // Says why a run ended early, where the person did not press for it on this page.
+  void _noteEnd(FirstRunState? state) {
+    // The backup settings end a run with the same stop as leaving the app.
+    if (widget.backup?.endedByTurnOff ?? false) return;
+    final forChoice = widget.backup?.endedByChoice ?? false;
+    if (_endedByNewChoice(state) || (forChoice && _endedByLeaving(state))) {
+      _notice ??= _choiceNotice;
+    } else if (_endedByLeaving(state)) {
+      _notice ??= _leftNotice;
+    }
+  }
 
   @override
   void initState() {
@@ -97,10 +112,11 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     _runStates = widget.backup?.launcher.states.listen(_runChanged);
     widget.backup?.startWait.addListener(_startWaitChanged);
     widget.backup?.endsWhenLeft.addListener(_leavingChanged);
-    if (_endedByLeaving(widget.backup?.launcher.state)) _notice = _leftNotice;
-    if (_endedByNewChoice(widget.backup?.launcher.state)) {
-      _notice = _choiceNotice;
+    if (widget.backup?.automatic case final automatic?) {
+      automatic.on.addListener(_leavingChanged);
+      unawaited(automatic.read());
     }
+    _noteEnd(widget.backup?.launcher.state);
     WidgetsBinding.instance.addObserver(this);
     unawaited(_look());
   }
@@ -130,8 +146,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
           (_notice == _choiceNotice || _notice == _leftNotice)) {
         _notice = null;
       }
-      if (_endedByLeaving(state)) _notice ??= _leftNotice;
-      if (_endedByNewChoice(state)) _notice ??= _choiceNotice;
+      _noteEnd(state);
       if (state.phase == FirstRunPhase.failed &&
           !_isUnreachable(state.error) &&
           _notice == null) {
@@ -143,6 +158,14 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     // A run can complete a setup, a continued one only at its end, so read it again.
     unawaited(_readSetup());
   }
+
+  bool get _automaticOn => widget.backup?.automatic?.on.value ?? false;
+
+  _Notice? get _shownNotice => switch (_notice) {
+    _leftNotice when _automaticOn => _leftNoticeAutomatic,
+    _choiceNotice when _automaticOn => _choiceNoticeAutomatic,
+    final notice => notice,
+  };
 
   void _leavingChanged() {
     if (mounted) setState(() {});
@@ -164,11 +187,15 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     final pending = await _pendingSetup();
     final start = await widget.backup?.startDay() ?? const BackupStartUnknown();
     final selection = await widget.backup?.selection();
+    final off = await widget.backup?.turnedOff() ?? false;
     if (!mounted || read != _setupRead || generation != _generation) return;
     setState(() {
       _pending = pending;
       _start = start;
       _selection = selection;
+      _off = off;
+      // Turning it off stopped the run; the screen already says it is off.
+      if (off) _notice = null;
     });
     unawaited(_count());
   }
@@ -218,6 +245,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     }
     final start = await widget.backup?.startDay() ?? const BackupStartUnknown();
     final selection = await widget.backup?.selection();
+    final off = await widget.backup?.turnedOff() ?? false;
     if (!mounted || generation != _generation) {
       await _close(found is BackupEnrolled ? found.ledger : null);
       return;
@@ -233,6 +261,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
         now: widget.now,
       );
       widget.backup?.attach(controller.runObserver);
+      _settings = widget.backup?.settings(found.ledger, found.deviceId);
       controller.showStart(widget.backup?.startWait.value);
       unawaited(controller.refresh());
     }
@@ -241,6 +270,9 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
       _pending = pending;
       _start = start;
       _selection = selection;
+      _off = off;
+      // Turning it off stopped the run; the screen already says it is off.
+      if (off) _notice = null;
     });
     unawaited(_count());
     await _close(old);
@@ -270,6 +302,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     widget.backup?.attach(null);
     _controller?.dispose();
     _controller = null;
+    _settings = null;
     final ledger = _ledger;
     _ledger = null;
     return ledger;
@@ -347,22 +380,35 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
   /// page, and looks again at what is set up once it is left.
   Future<void> _openSetup() async {
     final backup = widget.backup;
+    if (backup == null) return;
+    await _openOver(
+      name: 'photos.backup.setup',
+      title: 'Set up backup',
+      body: (leave) => PhotosBackupOnboarding(
+        scope: backup.scope,
+        ports: backup.ports,
+        now: widget.now,
+        onFinished: (_) => leave(),
+      ),
+    );
+  }
+
+  Future<void> _openOver({
+    required String name,
+    required String title,
+    required Widget Function(VoidCallback leave) body,
+  }) async {
     final navigator = Navigator.of(context);
-    if (backup == null || _setupRoute != null) return;
+    if (_setupRoute != null) return;
     late final Route<void> route;
     route = MaterialPageRoute<void>(
-      settings: const RouteSettings(name: 'photos.backup.setup'),
+      settings: RouteSettings(name: name),
       builder: (context) => Scaffold(
-        appBar: AppBar(title: const Text('Set up backup')),
+        appBar: AppBar(title: Text(title)),
         body: SafeArea(
-          child: PhotosBackupOnboarding(
-            scope: backup.scope,
-            ports: backup.ports,
-            now: widget.now,
-            onFinished: (_) {
-              if (route.isActive) navigator.pop();
-            },
-          ),
+          child: body(() {
+            if (route.isActive) navigator.pop();
+          }),
         ),
       ),
     );
@@ -376,6 +422,17 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     if (mounted) _lookAgain();
   }
 
+  /// Opens the backup settings over this page, and looks again once they are left.
+  Future<void> _showBackupSettings() async {
+    final settings = _settings;
+    if (settings == null) return;
+    await _openOver(
+      name: 'photos.backup.settings',
+      title: 'Backup settings',
+      body: (_) => PhotosBackupSettingsPage(settings: settings),
+    );
+  }
+
   @override
   void dispose() {
     _generation++;
@@ -384,6 +441,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     unawaited(_runStates?.cancel());
     widget.backup?.startWait.removeListener(_startWaitChanged);
     widget.backup?.endsWhenLeft.removeListener(_leavingChanged);
+    widget.backup?.automatic?.on.removeListener(_leavingChanged);
     final route = _setupRoute;
     final navigator = _setupNavigator;
     _setupRoute = null;
@@ -426,18 +484,27 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
         selection: _selection,
         notRecorded: _notRecorded,
         counting: _counting,
+        automatic: _automaticOn && (_pending?.isConfirmed ?? true),
         bottom: backup == null
             ? null
             : _BackupBar(
                 // Enrolled and confirmed, a saved Continue needs only a run.
                 pending: _pending != null && !_pending!.isConfirmed,
                 busy: backup.busy || _starting,
-                notice: _notice,
+                off: _off,
+                notice: _shownNotice,
                 onBackUpNow: _backUpNow,
+                onSettings: _pending != null || _settings == null
+                    ? null
+                    : _showBackupSettings,
                 onFinishSetup: _openSetup,
                 onOpenSettings: _goToSettings,
                 screenStaysOn: staysOn,
-                automatic: backup.automatic == null
+                endsWhenLeft: backup.endsWhenLeft.value,
+                overdueNotice: widget.overdueNotice,
+                // Off means nothing runs by itself; the switch is back once backup is on.
+                automaticOn: !_off && _automaticOn,
+                automatic: _off || backup.automatic == null
                     ? null
                     : AutomaticBackupSwitchTile(
                         control: backup.automatic!,
@@ -445,8 +512,6 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
                             ? 'iPhone'
                             : 'phone',
                       ),
-                endsWhenLeft: backup.endsWhenLeft.value,
-                overdueNotice: widget.overdueNotice,
               ),
         now: widget.now,
       );
@@ -463,7 +528,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
             icon: 'photos',
             description:
                 'Nothing is backed up from this phone to this account yet. '
-                '${_leavingNote(defaultTargetPlatform, endsWhenLeft: backup.endsWhenLeft.value)}',
+                '${_leavingNote(defaultTargetPlatform, endsWhenLeft: backup.endsWhenLeft.value, automaticOn: _automaticOn)}',
             action: Column(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
@@ -541,23 +606,36 @@ class _Unresolved extends StatelessWidget {
 }
 
 /// What leaving the app does to a backup on this phone. With [endsWhenLeft] an Android phone has
-/// refused to keep one going.
-String _leavingNote(TargetPlatform platform, {required bool endsWhenLeft}) =>
-    switch (platform) {
-      TargetPlatform.android when endsWhenLeft =>
-        'This phone does not let a backup go on without Photos. Keep Photos '
-            'open until it is done. If it stops, “Back up now” carries on, and '
-            'nothing already sent is sent again.',
-      TargetPlatform.android =>
-        'A backup you start goes on when you leave Photos, and shows a '
-            'notification if you allow it. Closing Photos from the recent apps '
-            'ends it; “Back up now” carries on, and nothing already sent is '
-            'sent again.',
-      _ =>
-        'A backup you start stops when you leave Photos or the screen locks. '
-            'Open Backup and press “Back up now” to carry on. Nothing already '
-            'sent is sent again.',
-    };
+/// refused to keep one going; with [automaticOn] the phone also backs up by itself.
+String _leavingNote(
+  TargetPlatform platform, {
+  required bool endsWhenLeft,
+  required bool automaticOn,
+}) => switch (platform) {
+  TargetPlatform.android when automaticOn && endsWhenLeft =>
+    'New photos are backed up by themselves. “Back up now” sends them '
+        'right away, but this phone stops it when you leave Photos.',
+  TargetPlatform.android when automaticOn =>
+    'New photos are backed up by themselves. “Back up now” sends them '
+        'right away and goes on when you leave Photos. Closing Photos '
+        'from the recent apps ends it.',
+  TargetPlatform.android when endsWhenLeft =>
+    'This phone does not let a backup go on without Photos. Keep Photos '
+        'open until it is done. If it stops, “Back up now” carries on, and '
+        'nothing already sent is sent again.',
+  TargetPlatform.android =>
+    'A backup you start goes on when you leave Photos, and shows a '
+        'notification if you allow it. Closing Photos from the recent apps '
+        'ends it; “Back up now” carries on, and nothing already sent is '
+        'sent again.',
+  TargetPlatform.iOS when automaticOn =>
+    'New photos are backed up by themselves. “Back up now” sends them '
+        'right away, until you leave Photos or the screen locks.',
+  _ =>
+    'A backup you start stops when you leave Photos or the screen locks. '
+        'Open Backup and press “Back up now” to carry on. Nothing already '
+        'sent is sent again.',
+};
 
 /// Something the person should read about their last press, in words.
 final class _Notice {
@@ -579,6 +657,12 @@ const _leftNotice = _Notice(
   'The backup stopped when you left Photos. Press “Back up now” to carry on.',
 );
 
+/// [_leftNotice] while the phone also backs up by itself.
+const _leftNoticeAutomatic = _Notice(
+  'The backup stopped when you left Photos. The rest is backed up by itself; '
+  '“Back up now” carries on right away.',
+);
+
 bool _endedByNewChoice(FirstRunState? state) => switch (state?.result) {
   RunEnded(stopReason: 'choice-changed') => true,
   _ => false,
@@ -587,6 +671,12 @@ bool _endedByNewChoice(FirstRunState? state) => switch (state?.result) {
 const _choiceNotice = _Notice(
   'The backup stopped because what to back up changed. Press “Back up now” '
   'to carry on.',
+);
+
+/// [_choiceNotice] while the phone also backs up by itself.
+const _choiceNoticeAutomatic = _Notice(
+  'The backup stopped because what to back up changed. The rest is backed up '
+  'by itself; “Back up now” carries on right away.',
 );
 
 bool _isUnreachable(Object? error) =>
@@ -609,6 +699,9 @@ _Notice _launchNotice(Object error) => switch (error) {
       'The household of this account '
           'changed or cannot be checked, so nothing was backed up. Try again '
           'later.',
+    BackupRunRefusal.turnedOff =>
+      'Backup is off, so nothing was backed up. Turn it on in Backup '
+          'settings.',
     BackupRunRefusal.sessionEnded =>
       'Your sign-in changed, so nothing was backed up. Close this screen '
           'and open Backup again to carry on.',
@@ -634,14 +727,17 @@ class _BackupBar extends StatelessWidget {
   const _BackupBar({
     required this.pending,
     required this.busy,
+    required this.off,
     required this.notice,
     required this.onBackUpNow,
+    required this.onSettings,
     required this.onFinishSetup,
     required this.onOpenSettings,
     required this.screenStaysOn,
-    this.automatic,
     required this.endsWhenLeft,
     required this.overdueNotice,
+    required this.automaticOn,
+    this.automatic,
   });
 
   /// The switch for automatic backup, when it is offered.
@@ -649,13 +745,16 @@ class _BackupBar extends StatelessWidget {
 
   final bool pending;
   final bool busy;
+  final bool off;
   final _Notice? notice;
   final VoidCallback onBackUpNow;
+  final VoidCallback? onSettings;
   final VoidCallback onFinishSetup;
   final VoidCallback onOpenSettings;
   final bool screenStaysOn;
   final bool endsWhenLeft;
   final Widget? overdueNotice;
+  final bool automaticOn;
 
   @override
   Widget build(BuildContext context) {
@@ -685,6 +784,7 @@ class _BackupBar extends StatelessWidget {
                     _leavingNote(
                       defaultTargetPlatform,
                       endsWhenLeft: endsWhenLeft,
+                      automaticOn: automaticOn,
                     ),
                     key: const ValueKey('photos-backup-foreground-note'),
                     style: Theme.of(context).textTheme.bodyMedium
@@ -714,7 +814,13 @@ class _BackupBar extends StatelessWidget {
                       ),
                   ],
                   SizedBox(height: tokens.space3),
-                  if (pending)
+                  if (off)
+                    const StubeMessageBlock.info(
+                      message:
+                          'Backup is off. Nothing new is backed up from this '
+                          'phone.',
+                    )
+                  else if (pending)
                     FilledButton(
                       key: const ValueKey('photos-backup-finish-setup'),
                       onPressed: onFinishSetup,
@@ -725,6 +831,12 @@ class _BackupBar extends StatelessWidget {
                       key: const ValueKey('photos-backup-back-up-now'),
                       onPressed: busy ? null : onBackUpNow,
                       child: Text(busy ? 'Backing up…' : 'Back up now'),
+                    ),
+                  if (onSettings case final open?)
+                    TextButton(
+                      key: const ValueKey('photos-backup-settings'),
+                      onPressed: open,
+                      child: const Text('Backup settings'),
                     ),
                 ],
               ),

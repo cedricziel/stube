@@ -8,18 +8,26 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:photos/backup/automatic_backup.dart';
+import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/backup/backup_registration.dart';
 import 'package:photos/backup/backup_run_start.dart';
 import 'package:photos/backup/existing_device_folders.dart';
 import 'package:photos/backup/first_run_launcher.dart';
 import 'package:photos/backup/foreground_run.dart';
+import 'package:photos/backup/ledger_file.dart';
+import 'package:photos/backup/ledger_upload_state_store.dart';
 import 'package:photos/backup/library_source.dart';
+import 'package:photos/backup/native_uploads.dart';
+import 'package:photos/backup/overdue_backup.dart';
 import 'package:photos/backup/pending_continue.dart';
 import 'package:photos/photos_backup_composition.dart';
 import 'package:photos/photos_backup_onboarding.dart';
+import 'package:photos/photos_backup_settings_page.dart';
 import 'package:photos/photos_backup_setup_form.dart';
 
+import 'backup/support/fake_native_uploads.dart';
 import 'support/backup_world.dart';
 
 void main() {
@@ -66,6 +74,285 @@ void main() {
       expect(backup.busy, isFalse);
     },
   );
+
+  Directory durableOfAccount() => w.directories.durableFor(
+    w.session.record.server,
+    w.session.record.accountId,
+  );
+
+  Future<(PhotosBackup, PhotosBackupSettings)> setUpPhone({
+    FakeNativeUploads? native,
+  }) async {
+    final backup = w.makeBackup(nativeUploads: native);
+    await w.register(backup);
+    final setup = (await readBackupSetup(durableOfAccount(), w.scope))!;
+    final ledger = await openExistingBackupLedger(
+      File('${durableOfAccount().path}/$backupLedgerFileName'),
+      w.scope,
+    );
+    addTearDown(ledger.close);
+    return (backup, backup.settings(ledger, setup.deviceId)!);
+  }
+
+  Future<void> automaticOn() =>
+      AutomaticBackupSwitch(durableOfAccount(), w.scope).write(on: true);
+
+  /// A native fake that holds one chunk of the item [localId].
+  Future<FakeNativeUploads> holding(String localId) async {
+    final native = FakeNativeUploads(
+      Directory('${w.dir.path}/chunks')..createSync(),
+    );
+    File('${native.root.path}/chunk').writeAsBytesSync([1]);
+    await native.submit(
+      nativeAccountKey(w.scope),
+      NativeTransferPolicy.forResource(const BackupPolicy(), 'photo'),
+      id: 'chunk',
+      itemKey: ItemKeyCodec.encode(localId, 'photo'),
+      file: 'chunk',
+      url: 'https://home.example/upload',
+      offset: 0,
+      length: 1,
+      headers: const {},
+      authorization: 'Bearer test',
+    );
+    return native;
+  }
+
+  /// Holds the run in its first read until the returned function lets it go.
+  Future<void Function()> holdRun(PhotosBackup backup) async {
+    final hold = w.source.hold = Completer<void>();
+    w.source.reached = Completer<void>();
+    await backup.backUpNow();
+    await w.source.reached!.future;
+    return () {
+      w.source.hold = null;
+      hold.complete();
+    };
+  }
+
+  test('a new album choice stops held chunks of dropped items', () async {
+    final native = await holding('b');
+    final (_, settings) = await setUpPhone(native: native);
+    w.source.members = {
+      'camera': {'a'},
+    };
+    await automaticOn();
+
+    await settings.save(const PhotosBackupChoices(albums: {'camera'}));
+
+    expect((await settings.read()).albums, {'camera'});
+    expect(
+      (await native.list(nativeAccountKey(w.scope))).where((c) => c.running),
+      isEmpty,
+    );
+  });
+
+  test('a changed network rule applies to what the system holds', () async {
+    final native = await holding('a');
+    final (_, settings) = await setUpPhone(native: native);
+    await automaticOn();
+    final key = nativeAccountKey(w.scope);
+    expect(await native.list(key), isNotEmpty);
+
+    await settings.save(
+      const PhotosBackupChoices(cellular: CellularUse.photos),
+    );
+
+    // Handled at the save, not at the next scheduled run.
+    expect((await native.list(key)).where((c) => c.running), isEmpty);
+  });
+
+  test('changed_network_rule_applies_to_the_next_request', () async {
+    final (backup, settings) = await setUpPhone();
+    w.link = NetworkLink.cellular;
+    await automaticOn();
+    await backup.backUpNow();
+    expect((await ends(backup)).stopReason, 'waiting-for-wifi');
+    expect(w.filed(), isEmpty);
+
+    await settings.save(
+      const PhotosBackupChoices(
+        cellular: CellularUse.photos,
+        onlyWhileCharging: true,
+      ),
+    );
+    expect(w.scheduled.last.method, 'schedule');
+    expect(w.scheduled.last.arguments, {
+      'requiresExternalPower': true,
+      'wifiOnly': false,
+    });
+    w.charging = true;
+    await backup.backUpNow();
+    await ends(backup);
+
+    expect(w.filed(), ['a.jpg', 'b.jpg']);
+  });
+
+  test('a rule changed during a run ends it and a new one goes on', () async {
+    final (backup, settings) = await setUpPhone();
+    final release = await holdRun(backup);
+    final opened = w.source.opened.length;
+
+    final saved = settings.save(
+      const PhotosBackupChoices(cellular: CellularUse.photos),
+    );
+    release();
+    await saved;
+    await ends(backup);
+
+    expect(w.source.opened.length, greaterThan(opened));
+    expect(w.filed(), ['a.jpg', 'b.jpg']);
+  });
+
+  test('turn_off_stops_the_run_and_schedules', () async {
+    final (backup, settings) = await setUpPhone();
+    await automaticOn();
+    final release = await holdRun(backup);
+
+    final off = settings.turnOff();
+    release();
+    await off;
+
+    expect(backup.busy, isFalse);
+    // The stop, or the run reading "off" between two items: whichever comes first.
+    expect(
+      (await ends(backup)).stopReason,
+      anyOf('cancelled', 'choice-changed'),
+    );
+    expect(backup.endedByTurnOff, isTrue);
+    expect(w.filed(), isEmpty);
+    expect(w.scheduled.last.method, 'cancel');
+    expect(
+      await AutomaticBackupSwitch(durableOfAccount(), w.scope).isOn(),
+      isFalse,
+    );
+    await expectLater(
+      backup.backUpNow(),
+      throwsA(
+        isA<BackupRunRefused>().having(
+          (e) => e.refusal,
+          'refusal',
+          BackupRunRefusal.turnedOff,
+        ),
+      ),
+    );
+  });
+
+  test('turn_on_continues_the_same_folder', () async {
+    final (backup, settings) = await setUpPhone();
+    await backup.backUpNow();
+    await ends(backup);
+    final before = (await readBackupSetup(durableOfAccount(), w.scope))!;
+    final opened = w.source.opened.length;
+
+    await settings.turnOff();
+    await settings.turnOn();
+    await backup.backUpNow();
+    await ends(backup);
+
+    final after = (await readBackupSetup(durableOfAccount(), w.scope))!;
+    expect(after.matches(before), isTrue);
+    expect(w.filed(), ['a.jpg', 'b.jpg'], reason: 'nothing sent twice');
+    expect(w.source.opened.length, opened);
+  });
+
+  test('turning backup on brings automatic backup back', () async {
+    final (_, settings) = await setUpPhone();
+    await automaticOn();
+    final automatic = AutomaticBackupSwitch(durableOfAccount(), w.scope);
+
+    await settings.turnOff();
+    expect(await automatic.isOn(), isFalse);
+    // A second press while off keeps what was on before the first.
+    await settings.turnOff();
+    await settings.turnOn();
+
+    expect(await automatic.isOn(), isTrue);
+    expect(w.scheduled.last.method, 'schedule');
+  });
+
+  test('turning backup on leaves an automatic backup that was off', () async {
+    final (_, settings) = await setUpPhone();
+
+    await settings.turnOff();
+    await settings.turnOn();
+
+    expect(
+      await AutomaticBackupSwitch(durableOfAccount(), w.scope).isOn(),
+      isFalse,
+    );
+  });
+
+  test('a backup that is off is never called overdue', () async {
+    final (_, settings) = await setUpPhone();
+    await automaticOn();
+    Future<OverdueBackup?> overdue() => readOverdueBackup(
+      durable: durableOfAccount(),
+      scope: w.scope,
+      openLedger: openExistingBackupLedger,
+      now: DateTime.now().add(const Duration(hours: 48)),
+    );
+    expect(await overdue(), isNotNull);
+
+    await settings.turnOff();
+
+    expect(await overdue(), isNull);
+  });
+
+  test('rules changed during a run apply from its next item', () async {
+    final (backup, settings) = await setUpPhone();
+    await settings.save(
+      const PhotosBackupChoices(cellular: CellularUse.photos),
+    );
+    w.link = NetworkLink.cellular;
+    final release = await holdRun(backup);
+
+    // Saved from elsewhere: nothing stops the run, it reads the rules itself.
+    await writeBackupRules(
+      durableOfAccount(),
+      w.scope,
+      cellular: CellularUse.never,
+      onlyWhileCharging: false,
+    );
+    release();
+
+    expect((await ends(backup)).stopReason, 'waiting-for-wifi');
+    expect(w.filed(), isEmpty);
+  });
+
+  test('an album added in the settings sends its older photos', () async {
+    final (backup, settings) = await setUpPhone();
+    w.source.members = {
+      'camera': {'a'},
+      'trips': {'b'},
+    };
+    // A run of everything looks at b and does not get its bytes.
+    w.source.unreadable.add('b');
+    await backup.backUpNow();
+    await ends(backup);
+    expect(w.filed(), ['a.jpg']);
+    await settings.save(const PhotosBackupChoices(albums: {'camera'}));
+    w.source.unreadable.clear();
+    await backup.backUpNow();
+    await ends(backup);
+    expect(w.filed(), ['a.jpg'], reason: 'b is not chosen');
+
+    await settings.save(const PhotosBackupChoices(albums: {'camera', 'trips'}));
+    await backup.backUpNow();
+    await ends(backup);
+
+    expect(w.filed(), ['a.jpg', 'b.jpg']);
+  });
+
+  test('turn_off_cancels_held_chunks', () async {
+    final native = await holding('a');
+    final (_, settings) = await setUpPhone(native: native);
+    await automaticOn();
+
+    await settings.turnOff();
+
+    expect(await native.list(nativeAccountKey(w.scope)), isEmpty);
+  });
 
   test('items sent by an earlier run are not sent again', () async {
     final backup = w.makeBackup();

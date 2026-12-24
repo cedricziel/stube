@@ -328,11 +328,11 @@ class AppRoot extends StatefulWidget {
 
   /// The platform's one-shot schedule of the backup tasks, kept in step with the person's choice
   /// to back up automatically when an account signs in or the account list changes. None means the
-  /// platform's own where it has one (iPhone) and nothing elsewhere; a test passes a fake.
+  /// platform's own where it has one (iPhone and Android) and nothing elsewhere; a test passes a fake.
   final BackgroundTasks? backgroundTasks;
 
   /// Whether the Backup screen and the setup offer "Keep backing up automatically". Only where
-  /// there is a system schedule to ask ([backgroundTasks], the iPhone's own): without one the
+  /// there is a system schedule to ask ([backgroundTasks], the phone's own): without one the
   /// choice would change nothing, so nothing is offered. A choice already saved is kept scheduled
   /// either way.
   final bool offerAutomaticBackup;
@@ -1431,8 +1431,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   }
 
   BackgroundTasks? get _tasks =>
-      widget.backgroundTasks ??
-      (defaultTargetPlatform == TargetPlatform.iOS ? BackgroundTasks() : null);
+      widget.backgroundTasks ?? platformBackgroundTasks();
 
   // The account the system's schedule was last kept for: set again when another session shows.
   AccountSession? _scheduledFor;
@@ -3405,6 +3404,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           changes: backup?.launcher.states.where(
             (state) => state.phase == FirstRunPhase.ended,
           ),
+          choice: backup?.automatic?.on,
         ),
       ),
     );
