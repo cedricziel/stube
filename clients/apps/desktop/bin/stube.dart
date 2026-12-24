@@ -1,9 +1,15 @@
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
 
+import 'package:ffi/ffi.dart';
 import 'package:http/http.dart' as http;
 import 'package:stube_api/stube_api.dart' show StubeClient;
+import 'package:stube_core/hashing.dart';
 import 'package:stube_core/stube_core.dart';
+
+part 'linux.dart';
+part 'pair.dart';
 
 /// The original household no longer has a usable session.
 final class SignedOut implements Exception {}
@@ -149,11 +155,28 @@ Future<void> _login(
     household,
   );
   final client = StubeClient(baseUrl: server.origin, httpClient: bound);
+  final pair = Pair(locks, client, [
+    server.origin.toString(),
+    result.account.subject,
+    household,
+  ]);
+  if (pair.folder != null) {
+    pair.status();
+    await pair.resume();
+    return;
+  }
   final folders = await choices(client);
   stdout.writeln('Home folders available for offline use');
   for (final (index, folder) in folders.indexed) {
     stdout.writeln('${index + 1}. ${jsonEncode(folder.name)}');
   }
+  if (folders.isEmpty) return;
+  stdout.writeln(
+    'Local copies remain after disconnect or loss of access. Only existing documents up to 16 MiB. Subfolders, external storage, hidden and ambiguous names excluded. Enter a folder number to confirm.',
+  );
+  final selection = int.tryParse(stdin.readLineSync() ?? '');
+  if (selection == null || selection < 1 || selection > folders.length) return;
+  await pair.start(folders[selection - 1].id);
 }
 
 /// Direct children only. Read every page before displaying the choices.
@@ -205,6 +228,10 @@ Future<void> main(List<String> args) async {
   final lock = await LockFile.acquire(file, timeout: Duration.zero);
   final transport = http.Client();
   try {
+    if (args.single == 'disconnect') {
+      _disconnect(locks);
+      return;
+    }
     if (args.single == 'reset-login') {
       final cache = File('${locks.path}/clients.json');
       if (cache.existsSync()) cache.deleteSync();

@@ -89,6 +89,7 @@ final class FilesNode {
     required this.parent,
     required this.blake3,
     required this.managed,
+    required this.size,
   });
 
   /// Reads a node answered by [operation]; [FilesAnswerMalformed] when it is not one.
@@ -116,6 +117,7 @@ final class FilesNode {
       parent: parent as String?,
       blake3: blake3 as String?,
       managed: json['origin'] == 'managed',
+      size: json['size'] as int?,
     );
   }
 
@@ -139,6 +141,9 @@ final class FilesNode {
 
   /// Whether this node is explicitly in managed storage.
   final bool managed;
+
+  /// Content length for regular files, if known.
+  final int? size;
 }
 
 /// One page of a folder's children, as `GET /folders/{id}/children` lists them: folders first,
