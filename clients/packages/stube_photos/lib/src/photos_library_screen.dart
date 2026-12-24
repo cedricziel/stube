@@ -2145,9 +2145,9 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     return PhotosLibraryStillOrder(
       photosLibraryRenderedStills(items),
       still.current.value,
-      newerMonth:
+      moreBefore:
           _monthBeside(still, PhotosLibraryStillDirection.previous) != null,
-      olderMonth: _monthBeside(still, PhotosLibraryStillDirection.next) != null,
+      moreAfter: _monthBeside(still, PhotosLibraryStillDirection.next) != null,
     );
   }
 
@@ -2325,7 +2325,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       onAutomaticRetire: onRetire,
       order: order,
       monthLabel: monthLabel,
-      monthNotice: still.notice,
+      notice: still.notice,
       onMove: onMove,
       isSessionActive: widget.isSessionActive,
       ownershipChanges: _previewOwnership,
