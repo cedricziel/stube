@@ -71,7 +71,7 @@ Bills, receipts and memories are scattered across devices. A member finds a scan
 A club needs to edit documents without circulating copies. Two members can co-edit one document, discuss it and remove guest access.
 
 - **P2 · Edit a shared document together and recover earlier work** [#1618](https://github.com/cedricziel/stube/issues/1618). Open the same file with an integrated office editor, save both edits, restore an earlier version and verify revoked users lose access.
-- **P2 · Coordinate a group workspace with limited guest access** [#1619](https://github.com/cedricziel/stube/issues/1619). Invite a guest, mention them in a comment, verify notification preferences and remove access without exposing other groups.
+- **P2 · Coordinate a group workspace with limited guest access** [#1619](https://github.com/cedricziel/stube/issues/1619). Invite a guest, mention them in a comment, verify notification preferences and remove access without exposing other groups. See the [volunteer rota exercise](group-workspace-discovery.md).
 
 ## What comes next
 
