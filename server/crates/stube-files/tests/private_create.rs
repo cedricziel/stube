@@ -248,3 +248,36 @@ async fn private_create_never_adopts_an_unsettled_file() {
     assert_eq!(result.0, StatusCode::CONFLICT, "{result:?}");
     assert_eq!(result.1["type"], "urn:stube:problem:files:name-conflict");
 }
+
+#[tokio::test]
+async fn guarded_upload_replays_with_expected_hash_and_time() {
+    let db = migrated().await;
+    let h = household(db.db(), "Trial").await;
+    let owner = member(db.db(), h, "member").await;
+    let storage = common::Storage::unlimited(db.db());
+    let ctx = common::context_with(db.db(), storage.handle());
+    let (_, root) = home(&ctx, &owner).await;
+    let hash = storage.upload(&owner, b"synthetic picture", None).await;
+    let router = app(&db, ctx, owner, "token");
+    let body = json!({
+        "parent": format!("stube:files:folder:{root}"),
+        "name":"one.jpg", "blob":hash.to_string(),
+        "private_home_only":true, "on_conflict":"fail", "modified_at":"2025-01-02T03:04:05Z"
+    })
+    .to_string();
+    let create = || {
+        call(
+            router.clone(),
+            Method::POST,
+            "/api/files/v1/files",
+            "token",
+            Some("\"holiday-one\""),
+            Some(&body),
+        )
+    };
+    let first = create().await;
+    assert_eq!(first.0, StatusCode::CREATED, "{first:?}");
+    assert_eq!(first.1["blake3"], hash.to_string());
+    assert_eq!(first.1["modified_at"], "2025-01-02T03:04:05Z");
+    assert_eq!(create().await, first);
+}
