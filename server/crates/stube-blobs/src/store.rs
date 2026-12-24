@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use object_store::{ObjectStoreExt, PutPayload, WriteMultipart};
 use sqlx::PgConnection;
-use stube_db::{Db, ModuleTxSource};
+use stube_db::{Db, InstanceTx, ModuleTxSource};
 use stube_sdk::events::{Events, NewEvent};
 use stube_sdk::scope::{HouseholdTx, TxScope, TxSource};
 use stube_sdk::{AccountId, BlobError, BlobHash, BlobMeta, GlobalId, HouseholdId};
@@ -66,6 +66,7 @@ pub struct BlobStore {
 }
 
 struct Inner {
+    db: Db,
     tx: ModuleTxSource,
     backend: Backend,
     settings: StoreSettings,
@@ -131,7 +132,8 @@ impl BlobStore {
         settings.max_size = settings.max_size.min(settings.staging_available);
         Self {
             inner: Arc::new(Inner {
-                tx: ModuleTxSource::core(db),
+                tx: ModuleTxSource::core(db.clone()),
+                db,
                 backend,
                 settings,
                 events: OnceLock::new(),
@@ -163,6 +165,15 @@ impl BlobStore {
     /// [`BlobError::Backend`] when the database fails.
     pub async fn begin(&self, scope: &TxScope) -> Result<HouseholdTx, BlobError> {
         self.inner.tx.begin(scope).await.map_err(problem)
+    }
+
+    /// A transaction over the rows of every household, for the instance jobs.
+    pub(crate) async fn instance_tx(&self) -> Result<InstanceTx, BlobError> {
+        self.inner
+            .db
+            .instance_tx()
+            .await
+            .map_err(|error| BlobError::Backend(error.to_string()))
     }
 
     /// Whether `owner`, an object of any module, references `hash` in `tx`'s household.

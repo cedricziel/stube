@@ -607,7 +607,7 @@ fn existing(store: &BlobStore, upload: &Upload) -> Response {
 }
 
 /// `HEAD /uploads/{upload_id}`: the durable offset and what is still allowed.
-async fn head(
+pub(crate) async fn head(
     Extension(handle): Extension<BlobsApiHandle>,
     principal: HouseholdPrincipal,
     Path(upload_id): Path<String>,
