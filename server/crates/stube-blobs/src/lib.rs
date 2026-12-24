@@ -12,6 +12,7 @@ pub mod config;
 pub mod content;
 mod declare;
 pub mod expiry;
+pub mod gc;
 pub mod handle;
 pub mod layout;
 pub mod read;
@@ -74,6 +75,7 @@ pub fn contribute(
             contributions.add(route);
         }
         expiry::contribute(&handle, contributions);
+        gc::contribute(&handle, contributions);
         Ok(())
     }
 }

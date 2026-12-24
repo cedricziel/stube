@@ -15,6 +15,8 @@ cargo run -p stube
 curl http://127.0.0.1:8080/.well-known/stube
 ```
 
+To free disk space that nothing uses any more, see [Cleaning up unused files](docs/unused-file-cleanup.md).
+
 ## Develop
 
 Requires stable Rust, the Dart SDK (Flutter for the apps), Python 3.9 or later, and Node.js for the OpenSpec CLI that `make check` runs:

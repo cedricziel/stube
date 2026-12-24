@@ -30,6 +30,8 @@ pub struct BlobsConfig {
     /// How long an unreferenced blob is kept before collection.
     #[serde(deserialize_with = "deserialize_duration")]
     pub gc_grace: Duration,
+    /// Whether collection removes what it finds. Off, it only reports how much it would free.
+    pub gc_delete: bool,
     /// How often every blob is re-hashed; zero disables scrubbing.
     #[serde(deserialize_with = "deserialize_duration")]
     pub scrub_interval: Duration,
@@ -93,6 +95,7 @@ impl Default for BlobsConfig {
             upload_expiry: Duration::from_secs(DAY),
             claim_ttl: Duration::from_secs(DAY),
             gc_grace: Duration::from_secs(7 * DAY),
+            gc_delete: false,
             scrub_interval: Duration::from_secs(30 * DAY),
             scrub_rate: Rate {
                 bytes_per_second: 50 << 20,

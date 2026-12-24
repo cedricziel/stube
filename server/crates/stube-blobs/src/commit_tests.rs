@@ -147,7 +147,7 @@ impl Fixture {
     }
 
     /// Sends `body` as the last append of the empty upload `id`; the answer's status.
-    async fn finish_upload(&self, id: Uuid, body: Body) -> StatusCode {
+    pub(crate) async fn finish_upload(&self, id: Uuid, body: Body) -> StatusCode {
         crate::append::append(
             Extension(self.handle.clone()),
             self.principal().await,
@@ -176,7 +176,7 @@ impl Fixture {
         id
     }
 
-    async fn sql(&self, statement: &'static str) {
+    pub(crate) async fn sql(&self, statement: &'static str) {
         let mut tx = self.tx(self.household).await;
         sqlx::raw_sql(statement).execute(tx.conn()).await.unwrap();
         tx.commit().await.unwrap();
