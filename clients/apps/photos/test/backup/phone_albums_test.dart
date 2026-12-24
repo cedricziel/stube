@@ -1,0 +1,193 @@
+// Phone albums as albums in Stube (mobile-apps A36, 44.6): created once, only added to, never
+// renamed, and not made again after the person deletes one. No platform and no server.
+
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:photos/backup/phone_albums.dart';
+
+final class _Stube implements PhoneAlbumRemote {
+  final albums = <String, ({String title, Set<String> assets})>{};
+  final held = <String, String>{'h1': 'a1', 'h2': 'a2', 'h3': 'a3'};
+  final created = <String>[];
+  final _byKey = <String, String>{};
+  var loseNextAnswer = false;
+
+  @override
+  Future<Set<String>> ownedTitles() async => {
+    for (final album in albums.values) album.title,
+  };
+
+  @override
+  Future<String> create(String title, {required String key}) async {
+    final id = _byKey.putIfAbsent(key, () {
+      final id = 'album-${albums.length + 1}';
+      albums[id] = (title: title, assets: <String>{});
+      created.add(title);
+      return id;
+    });
+    if (loseNextAnswer) {
+      loseNextAnswer = false;
+      throw const SocketException('lost');
+    }
+    return id;
+  }
+
+  @override
+  Future<Map<String, String>> lookup(List<String> blake3) async => {
+    for (final hash in blake3) hash: ?held[hash],
+  };
+
+  @override
+  Future<Set<String>?> add(String albumId, List<String> assetIds) async {
+    final album = albums[albumId];
+    if (album == null) return null;
+    album.assets.addAll(assetIds);
+    return assetIds.toSet();
+  }
+}
+
+PhoneAlbumContents _camera(Set<String> assets, {String name = 'Camera'}) =>
+    PhoneAlbumContents(id: 'p-camera', name: name, assetIds: assets);
+
+void main() {
+  late Directory dir;
+  late _Stube stube;
+
+  setUp(() {
+    dir = Directory.systemTemp.createTempSync('phone-albums');
+    stube = _Stube();
+  });
+  tearDown(() => dir.deleteSync(recursive: true));
+
+  PhoneAlbumRecord record() =>
+      PhoneAlbumRecord(File('${dir.path}/phone-albums.json'));
+
+  Future<void> sync(
+    List<PhoneAlbumContents> albums, {
+    Map<String, String> uploaded = const {'l1': 'h1', 'l2': 'h2'},
+  }) => PhoneAlbumSync(
+    record: record(),
+    remote: stube,
+    deviceName: 'Test phone',
+  ).sync(albums, uploaded);
+
+  test('setting_is_on_for_selected_and_off_for_all', () async {
+    expect(await record().enabled(selected: true), isTrue);
+    expect(await record().enabled(selected: false), isFalse);
+
+    await record().setEnabled(on: false);
+    expect(await record().enabled(selected: true), isFalse);
+    await record().setEnabled(on: true);
+    expect(await record().enabled(selected: false), isTrue);
+  });
+
+  test('album_is_created_once_and_only_added_to', () async {
+    await sync([
+      _camera({'l1'}),
+    ]);
+    await sync([
+      _camera({'l2'}),
+    ]);
+
+    expect(stube.created, ['Camera']);
+    expect(stube.albums['album-1']!.assets, {'a1', 'a2'});
+  });
+
+  test('an album without a backed-up photo is not created', () async {
+    await sync([
+      _camera({'not-uploaded'}),
+    ]);
+
+    expect(stube.created, isEmpty);
+  });
+
+  test('a lost answer to the creation makes no second album', () async {
+    stube.loseNextAnswer = true;
+    await expectLater(
+      sync([
+        _camera({'l1'}),
+      ]),
+      throwsA(isA<SocketException>()),
+    );
+
+    await sync([
+      _camera({'l1'}),
+    ]);
+
+    expect(stube.created, ['Camera']);
+    expect(stube.albums['album-1']!.assets, {'a1'});
+  });
+
+  test('taken_name_gets_the_device_in_brackets', () async {
+    stube.albums['theirs'] = (title: 'Camera', assets: <String>{});
+
+    await sync([
+      _camera({'l1'}),
+    ]);
+
+    expect(stube.created, ['Camera (Test phone)']);
+    expect(stube.albums['theirs']!.assets, isEmpty);
+  });
+
+  test('renamed_album_keeps_its_name', () async {
+    await sync([
+      _camera({'l1'}),
+    ]);
+    stube.albums['album-1'] = (
+      title: 'Holiday',
+      assets: stube.albums['album-1']!.assets,
+    );
+
+    await sync([
+      _camera({'l1', 'l2'}, name: 'Renamed on the phone'),
+    ]);
+
+    expect(stube.created, ['Camera']);
+    expect(stube.albums['album-1']!.title, 'Holiday');
+    expect(stube.albums['album-1']!.assets, {'a1', 'a2'});
+  });
+
+  test('deleted_album_is_not_created_again', () async {
+    await sync([
+      _camera({'l1'}),
+    ]);
+    stube.albums.clear();
+
+    await sync([
+      _camera({'l1', 'l2'}),
+    ]);
+    await sync([
+      _camera({'l1', 'l2'}),
+    ]);
+
+    expect(stube.created, ['Camera']);
+    expect(stube.albums, isEmpty);
+  });
+
+  test('removed_photo_is_not_added_again', () async {
+    await sync([
+      _camera({'l1'}),
+    ]);
+    stube.albums['album-1']!.assets.clear();
+
+    await sync([
+      _camera({'l1', 'l2'}),
+    ]);
+
+    expect(stube.albums['album-1']!.assets, {'a2'});
+  });
+
+  test('a record that cannot be read creates nothing', () async {
+    File('${dir.path}/phone-albums.json').writeAsStringSync('not json');
+
+    await expectLater(
+      sync([
+        _camera({'l1'}),
+      ]),
+      throwsA(isA<PhoneAlbumsUnreadable>()),
+    );
+
+    expect(stube.created, isEmpty);
+  });
+}
