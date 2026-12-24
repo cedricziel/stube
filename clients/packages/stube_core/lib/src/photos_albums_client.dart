@@ -73,7 +73,7 @@ abstract final class RequestDeadline {
 }
 
 /// An answer of the Photos album routes that is not what `stube-photos` documents: a body
-/// that is not JSON or not the documented shape, a status other than `200`, a page whose
+/// that is not JSON or not the documented shape, a status other than the route's success status, a page whose
 /// `next_cursor` key is missing, or an add whose answer is not exactly a partition of the
 /// assets asked for. It holds no text of the answer.
 final class PhotosAlbumsMalformed implements Exception {
@@ -151,8 +151,8 @@ final class AlbumAssetsAdded {
 }
 
 /// The album routes of one signed-in account session: the caller's own albums, page by page,
-/// the creation of one and the add of photos, both under a key the caller chose, so a replay after a lost answer is the
-/// same request to the server.
+/// the creation of one and the add of photos. Creation and add go under a key the caller chose,
+/// so a replay after a lost answer is the same request to the server.
 ///
 /// Every call sends one request, with these exceptions that `StubeClient` makes on a `401`
 /// (and nothing else): the list `GET` refreshes the token and is repeated once with it; the
@@ -242,7 +242,7 @@ final class PhotosAlbumsClient {
       body: Stream.value(bytes),
       contentLength: bytes.length,
     );
-    final body = _ok(response);
+    final body = _ok(response, 201);
     final id = body is Map ? body['id'] : null;
     if (id is! String || !_albumId.hasMatch(id)) {
       throw const PhotosAlbumsMalformed();
@@ -344,10 +344,10 @@ final class PhotosAlbumsClient {
     return OwnedAlbumsPage(albums, next as String?);
   }
 
-  // The JSON of a `200`; any other 2xx is not what the route documents, any other status is
-  // the server's problem.
-  static Object? _ok(http.Response response) {
-    if (response.statusCode != 200) {
+  // The JSON of an [expected] answer; any other 2xx is not what the route documents, any other
+  // status is the server's problem.
+  static Object? _ok(http.Response response, [int expected = 200]) {
+    if (response.statusCode != expected) {
       if (response.statusCode >= 200 && response.statusCode < 300) {
         throw const PhotosAlbumsMalformed();
       }

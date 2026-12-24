@@ -269,6 +269,8 @@ final class BackupWorld {
       return http.StreamedResponse(Stream.value(const []), 500);
     }
     final Object answer;
+    var status = 200;
+    final headers = {'content-type': 'application/json'};
     if (path == '/api/photos/v1/assets/lookup') {
       answer = {
         'found': {
@@ -279,8 +281,23 @@ final class BackupWorld {
     } else if (path == '/api/photos/v1/albums' && request.method == 'GET') {
       answer = {'items': <Object?>[], 'next_cursor': null};
     } else if (path == '/api/photos/v1/albums') {
-      albums[sent['title']! as String] = {};
-      answer = {'id': _albumId(albums.length)};
+      final title = sent['title']! as String;
+      albums[title] = {};
+      // As `albums_rest.rs` answers: 201, the album and its Location.
+      final id = _albumId(albums.length);
+      status = 201;
+      headers['location'] = '/api/photos/v1/albums/${id.split(':').last}';
+      answer = {
+        'id': id,
+        'title': title,
+        'description': '',
+        'cover': null,
+        'sort': 'taken_desc',
+        'revision': 1,
+        'role': 'owner',
+        'created_at': '2026-04-01T12:00:00Z',
+        'updated_at': '2026-04-01T12:00:00Z',
+      };
     } else {
       final n = int.parse(path.split('/')[5].split('-').last);
       final assets = [for (final a in sent['assets']! as List<Object?>) '$a'];
@@ -289,8 +306,8 @@ final class BackupWorld {
     }
     return http.StreamedResponse(
       Stream.value(utf8.encode(jsonEncode(answer))),
-      200,
-      headers: {'content-type': 'application/json'},
+      status,
+      headers: headers,
     );
   }
 

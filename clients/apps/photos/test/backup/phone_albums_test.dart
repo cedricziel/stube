@@ -19,6 +19,7 @@ final class _Stube implements PhoneAlbumRemote {
   /// Run inside the next creation, as a press in the settings during a sync.
   Future<void> Function()? whileCreating;
   var adds = 0;
+  final keys = <String>[];
 
   @override
   Future<Set<String>> ownedTitles() async => {
@@ -27,6 +28,7 @@ final class _Stube implements PhoneAlbumRemote {
 
   @override
   Future<String> create(String title, {required String key}) async {
+    keys.add(key);
     if (failNextCreation) {
       failNextCreation = false;
       throw const SocketException('unreachable');
@@ -153,6 +155,20 @@ void main() {
     ]);
 
     expect(stube.created, ['Camera']);
+    expect(stube.albums['album-1']!.assets, {'a1'});
+  });
+
+  test('a record still waiting for its album goes on with its key', () async {
+    File('${dir.path}/phone-albums.json').writeAsStringSync(
+      '{"version":1,"albums":{"p-camera":{"key":"kept-key","title":"Camera",'
+      '"album":null,"gone":false,"added":[],"assets":[]}}}',
+    );
+
+    await sync([
+      _camera({'l1'}),
+    ]);
+
+    expect(stube.keys, ['kept-key']);
     expect(stube.albums['album-1']!.assets, {'a1'});
   });
 
