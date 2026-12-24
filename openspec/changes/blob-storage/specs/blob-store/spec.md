@@ -302,8 +302,36 @@ If a reference or upload of a blob commits while the GC job or orphan cleanup pr
 
 #### Scenario: Upload of an orphaned object
 
-- **WHEN** scrub has listed an orphan object for hash B with no row, and an upload producing B completes before scrub deletes it
+- **WHEN** orphan cleanup has listed an orphan object for hash B with no row, and an upload producing B completes before the cleanup deletes it
 - **THEN** after both finish, B's object and row exist
+
+### Requirement: Orphan cleanup
+
+The system SHALL find stored objects that have no blob row and staging files that have no open or committing upload, once they are older than `gc_grace`. It SHALL remove them only when `gc_delete` is set, and otherwise SHALL only report them. It SHALL look only inside the blob store and the staging directory, SHALL NOT follow links, and SHALL keep and count any file it cannot place in a known household.
+
+#### Scenario: Orphaned object
+
+- **WHEN** an object without a row is older than the grace, `gc_delete` is set and a whole pass has counted few orphans
+- **THEN** the next pass removes it
+
+#### Scenario: Unknown household
+
+- **WHEN** the store holds an object under a household the database does not know
+- **THEN** it is kept and counted as unrecognized
+
+#### Scenario: Link out of the store
+
+- **WHEN** a directory in the store or staging is a link to a directory elsewhere
+- **THEN** nothing behind the link is read or removed
+
+### Requirement: Orphan removal waits for a count
+
+Removing orphans SHALL require that a whole pass has finished since the server started, and that neither it nor the current pass saw more than 100 objects without a row, of any age.
+
+#### Scenario: Restored database
+
+- **WHEN** the database is restored to before 101 uploads and `gc_delete` is set
+- **THEN** none of their objects is removed, after several passes or a restart
 
 ### Requirement: Periodic integrity scrubbing
 

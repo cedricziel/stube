@@ -109,6 +109,7 @@ pub struct Collected {
 impl BlobStore {
     /// Registers what collection could free on `metrics`.
     pub fn register_metrics(&self, metrics: &SharedMetrics) {
+        self.orphan_state().register(metrics);
         metrics.register(
             stube_sdk::CORE_ID,
             "stube_blobs_gc_reclaimable_objects",
