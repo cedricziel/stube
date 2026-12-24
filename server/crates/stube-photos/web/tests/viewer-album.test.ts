@@ -12,7 +12,6 @@ const BEA = "stube:core:account:0190aa00-0000-7000-8000-0000000000b2";
 const EVERYONE = "stube:core:household:0190aa00-0000-7000-8000-0000000000ff";
 const OWN_SHARE = "stube:core:share:0190aa00-0000-7000-8000-000000000071";
 const HOUSEHOLD_SHARE = "stube:core:share:0190aa00-0000-7000-8000-000000000072";
-const OWN_UUID = OWN_SHARE.slice(OWN_SHARE.lastIndexOf(":") + 1);
 
 const share = (id: string, subject: string) => ({
   id,
@@ -106,7 +105,7 @@ describe("Leaving a shared album", () => {
     await fireEvent.click(within(dialog).getByRole("button", { name: "Leave" }));
 
     await waitFor(() => {
-      expect(deleted).toEqual([`/api/v1/shares/${OWN_UUID}`]);
+      expect(deleted).toEqual([`/api/v1/shares/${OWN_SHARE}`]);
     });
     await waitFor(() => {
       expect(app.ctx.calls.navigate).toEqual([{ path: ALBUMS_PATH, replace: false }]);
@@ -148,7 +147,7 @@ describe("Leaving a shared album", () => {
     await fireEvent.click(within(dialog).getByRole("button", { name: "Leave" }));
 
     await waitFor(() => {
-      expect(deleted).toEqual([`/api/v1/shares/${OWN_UUID}`]);
+      expect(deleted).toEqual([`/api/v1/shares/${OWN_SHARE}`]);
     });
   });
 

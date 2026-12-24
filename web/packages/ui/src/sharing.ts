@@ -194,9 +194,8 @@ export async function unshare(
   id: string,
   signal: AbortSignal,
 ): Promise<void> {
-  // Global ids carry colons; REST paths take the UUID at the end.
-  const uuid = id.slice(id.lastIndexOf(":") + 1);
-  await send(api, `/api/v1/${kind}/${uuid}`, {
+  // Unlike a module's own paths, these take the global id; a bare UUID is answered with a 404.
+  await send(api, `/api/v1/${kind}/${id}`, {
     method: "DELETE",
     signal,
   });
