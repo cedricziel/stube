@@ -18,6 +18,9 @@ void main() {
   final requests = <http.Request>[];
   final versions = <String, String>{};
   var lost = false;
+  var busy = false;
+  var rateLimited = false;
+  var race = false;
   var version = 1;
   var body = 'train';
   String hash(String content) => digest(utf8.encode(content));
@@ -43,11 +46,13 @@ void main() {
     versions.clear();
     version = 1;
     lost = false;
+    busy = rateLimited = race = false;
     body = 'train';
     client = StubeClient(
       baseUrl: Uri.https('home.example'),
       httpClient: MockClient((request) async {
         if (request.url.path.endsWith('/check')) {
+          if (rateLimited) return http.Response('{}', 429);
           return json({
             'present': [
               for (final s in ['bus', 'plane'])
@@ -58,6 +63,13 @@ void main() {
         }
         if (request.method == 'PUT') {
           requests.add(request);
+          if (busy) return http.Response('{}', 409);
+          if (race) {
+            draft.writeAsStringSync('plane');
+            body = 'bike';
+            version++;
+            return http.Response('{}', 412);
+          }
           final key = request.headers['idempotency-key']!;
           if (!versions.containsKey(key)) {
             if (request.headers['if-match'] != '"$version"') {
@@ -124,4 +136,40 @@ void main() {
       },
     );
   }
+
+  test('rejection_retains_inflight_draft', () async {
+    race = true;
+    await pair.check();
+    expect(draft.readAsStringSync(), 'plane');
+    expect(body, 'bike');
+    expect(
+      home
+          .listSync(recursive: true)
+          .whereType<File>()
+          .where((f) => f.path.endsWith('Trip.txt'))
+          .map((f) => f.readAsStringSync()),
+      contains('bus'),
+    );
+  });
+  test('busy_replay_waits', () async {
+    lost = true;
+    await expectLater(pair.check(), throwsA(isA<http.ClientException>()));
+    lost = false;
+    busy = true;
+    await pair.check();
+    busy = false;
+    await pair.check();
+    expect(
+      requests.map((r) => r.headers['idempotency-key']).toSet(),
+      hasLength(1),
+    );
+    expect(version, 2);
+  });
+  test('rate_limit_keeps_session', () async {
+    rateLimited = true;
+    await pair.check();
+    rateLimited = false;
+    await pair.check();
+    expect(body, 'bus');
+  });
 }

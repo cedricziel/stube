@@ -149,6 +149,9 @@ final class Pair {
     if (entry['recovery'] != null) {
       return 'Review displaced draft in ${entry["recovery"]}';
     }
+    if (entry['conflict'] == true) {
+      return 'Conflict. Unsent draft in ${entry["unsent"]}';
+    }
     if (entry['pending'] != null && bytes != null) {
       return _publish(entry, node, bytes);
     }
