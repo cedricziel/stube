@@ -18,6 +18,16 @@ final class OverdueBackup {
 
   /// Why the newest try since then stopped, or null when there was none.
   final String? stopReason;
+
+  /// Whether the newest try only waits for the phone: for a network or power as the person chose,
+  /// or for any connection at all. Nobody has to act, and the home server is not the reason.
+  bool get waitsForPhone => const {
+    'waiting-for-wifi',
+    'waiting-for-charger',
+    'battery-saver',
+    'offline',
+    'roaming',
+  }.contains(stopReason);
 }
 
 /// Whether the account's automatic backup is overdue, from its files in [durable]. Null when it is
