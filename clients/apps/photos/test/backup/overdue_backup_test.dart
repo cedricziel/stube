@@ -129,6 +129,33 @@ void main() {
     expect(await read(), isNull);
   });
 
+  test('only_a_wait_for_the_phone_itself_needs_nobody', () {
+    bool waits(String? reason) =>
+        OverdueBackup(since: _now, stopReason: reason).waitsForPhone;
+
+    for (final reason in [
+      'waiting-for-wifi',
+      'waiting-for-charger',
+      'battery-saver',
+      'offline',
+      'roaming',
+    ]) {
+      expect(waits(reason), isTrue, reason: reason);
+    }
+    for (final reason in [
+      'sign-in-required',
+      'no-library-access',
+      'storage-full',
+      'backup-folder-shared',
+      'server-unreachable',
+      'files-unreachable',
+      'error',
+      null,
+    ]) {
+      expect(waits(reason), isFalse, reason: '$reason');
+    }
+  });
+
   test('a_phone_that_is_not_set_up_is_not_overdue', () async {
     await choose(on: true, hours: 100);
 

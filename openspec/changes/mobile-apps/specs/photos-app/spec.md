@@ -173,7 +173,7 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 - **GIVEN** automatic backup is on
 - **WHEN** no backup has succeeded for 24 hours, counted from the last success or, when that is later, from when automatic backup was turned on
 - **THEN** the Library, with a way to the Backup screen, and the Backup screen say since which day automatic backup has not finished, and why the last try stopped when the app has words for it
-- **AND** when the last try only waits for what the person chose (Wi-Fi only, only while charging), the Backup screen says it and the Library does not
+- **AND** when the last try stopped only for the phone itself (waiting for Wi-Fi or the charger as the person chose, battery saver, no network or roaming), the Backup screen says it and the Library does not; a home server that is away, an unknown reason and no try at all show on both
 - **AND** the notice goes when automatic backup is turned off or once a backup succeeds; a scheduled run that handed the system all it takes counts as one
 - **AND** while automatic backup is off, or this phone is not set up, nothing is said and the Library opens no backup record
 

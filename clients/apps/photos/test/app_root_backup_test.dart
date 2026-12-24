@@ -381,8 +381,8 @@ void main() {
     );
   });
 
-  for (final reason in ['waiting-for-wifi', 'waiting-for-charger']) {
-    testWidgets('$reason, which was chosen, shows only on Backup', (
+  for (final reason in ['waiting-for-wifi', 'offline']) {
+    testWidgets('overdue because of $reason shows only on Backup', (
       tester,
     ) async {
       await arrange(tester);

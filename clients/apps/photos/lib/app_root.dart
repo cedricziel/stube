@@ -4073,10 +4073,10 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
             children: <Widget>[
               OverdueBackupNotice(
                 key: ObjectKey(session),
-                // A wait the person chose is said on the Backup screen only.
+                // A wait for the phone itself is said on the Backup screen only.
                 read: () async {
                   final overdue = await _readOverdueBackup(session);
-                  return overdue != null && overdue.waitsAsChosen
+                  return overdue != null && overdue.waitsForPhone
                       ? null
                       : overdue;
                 },
