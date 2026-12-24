@@ -6,11 +6,13 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:photos/backup/account_scope.dart';
+import 'package:photos/backup/background_tasks.dart';
 import 'package:photos/backup/backup_access.dart';
 import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/backup/backup_policy.dart';
@@ -310,6 +312,15 @@ final class BackupWorld {
   /// Whether the session is still the signed-in one.
   var current = true;
 
+  /// The network the phone is on.
+  NetworkLink link = NetworkLink.wifi;
+
+  /// Whether the phone charges.
+  bool charging = false;
+
+  /// The system's schedule, as calls on its channel.
+  final scheduled = <MethodCall>[];
+
   /// The household the server names.
   var household = backupWorldHousehold;
 
@@ -317,6 +328,12 @@ final class BackupWorld {
 
   /// A backup of the account, closed by [close].
   PhotosBackup makeBackup({RunKeeper? keeper, NativeUploads? nativeUploads}) {
+    const channel = MethodChannel('test/background_tasks');
+    TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          scheduled.add(call);
+          return null;
+        });
     final made = PhotosBackup(
       session: session,
       directories: directories,
@@ -329,12 +346,14 @@ final class BackupWorld {
         requester: requester,
         settings: settings,
         location: location,
-        conditions: () async => const DeviceConditions(
-          network: NetworkState(link: NetworkLink.wifi),
+        conditions: () async => DeviceConditions(
+          network: NetworkState(link: link),
+          charging: charging,
         ),
         stagingSpace: space,
         keeper: keeper,
         nativeUploads: nativeUploads,
+        tasks: BackgroundTasks(channel: channel),
       ),
       sleep: (_) async {},
     )..attach(progress.add);

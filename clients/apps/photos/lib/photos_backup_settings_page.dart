@@ -4,32 +4,93 @@ import 'package:flutter/foundation.dart' show setEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'backup/backup_policy.dart';
 import 'photos_backup_album_choice.dart';
+import 'photos_backup_network_choice.dart';
+
+/// What a set-up phone backs up, and when.
+@immutable
+final class PhotosBackupChoices {
+  /// The choices.
+  const PhotosBackupChoices({
+    this.albums,
+    this.cellular = CellularUse.never,
+    this.onlyWhileCharging = false,
+    this.off = false,
+  });
+
+  /// The picked albums' ids, or null for all photos.
+  final Set<String>? albums;
+
+  /// The mobile data a backup may use.
+  final CellularUse cellular;
+
+  /// Back up only while the phone charges.
+  final bool onlyWhileCharging;
+
+  /// Whether backup is turned off.
+  final bool off;
+
+  /// These choices with what is given changed; [albums] is a function so that null can be said.
+  PhotosBackupChoices copyWith({
+    Set<String>? Function()? albums,
+    CellularUse? cellular,
+    bool? onlyWhileCharging,
+    bool? off,
+  }) => PhotosBackupChoices(
+    albums: albums == null ? this.albums : albums(),
+    cellular: cellular ?? this.cellular,
+    onlyWhileCharging: onlyWhileCharging ?? this.onlyWhileCharging,
+    off: off ?? this.off,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is PhotosBackupChoices &&
+      (albums == null) == (other.albums == null) &&
+      setEquals(albums, other.albums) &&
+      cellular == other.cellular &&
+      onlyWhileCharging == other.onlyWhileCharging &&
+      off == other.off;
+
+  @override
+  int get hashCode =>
+      Object.hash(albums?.length, cellular, onlyWhileCharging, off);
+}
 
 /// What the settings of a set-up backup read and change.
-final class PhotosBackupAlbumSettings {
+final class PhotosBackupSettings {
   /// Settings over the phone's [albums].
-  const PhotosBackupAlbumSettings({
+  const PhotosBackupSettings({
     required this.albums,
     required this.read,
     required this.save,
+    required this.turnOff,
+    required this.turnOn,
   });
 
   /// The phone's albums to pick from.
   final BackupSetupAlbums albums;
 
-  /// The picked albums' ids as saved, or null for all photos.
-  final Future<Set<String>?> Function() read;
+  /// The choices as saved.
+  final Future<PhotosBackupChoices> Function() read;
 
-  /// Saves the choice. False when it is saved but something already under way may still finish;
-  /// a throw means it could not be saved.
-  final Future<bool> Function(Set<String>? albums) save;
+  /// Saves the albums and rules. False when they are saved but something already under way may
+  /// still finish; a throw means they could not be saved.
+  final Future<bool> Function(PhotosBackupChoices choices) save;
+
+  /// Turns backup off. False and a throw as for [save].
+  final Future<bool> Function() turnOff;
+
+  /// Turns backup on again.
+  final Future<void> Function() turnOn;
 }
 
-enum _Saving { no, yes, done, late, failed }
+enum _Outcome { none, busy, saved, late, failed }
 
-/// The settings of this phone's backup (mobile-apps A36): what is backed up. Nothing is saved
-/// until the person presses "Save".
+/// The settings of this phone's backup (mobile-apps A36): what is backed up, over which network,
+/// whether only while charging, and turning backup off. The rules are saved when the person
+/// presses "Save"; turning off and on applies at once. Nothing is deleted by any of it.
 ///
 /// It is a page body: put it under a `Scaffold`.
 class PhotosBackupSettingsPage extends StatefulWidget {
@@ -37,7 +98,7 @@ class PhotosBackupSettingsPage extends StatefulWidget {
   const PhotosBackupSettingsPage({required this.settings, super.key});
 
   /// What is read and saved.
-  final PhotosBackupAlbumSettings settings;
+  final PhotosBackupSettings settings;
 
   @override
   State<PhotosBackupSettingsPage> createState() =>
@@ -45,11 +106,10 @@ class PhotosBackupSettingsPage extends StatefulWidget {
 }
 
 class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
-  var _loaded = false;
+  PhotosBackupChoices? _saved;
+  var _choices = const PhotosBackupChoices();
   var _unreadable = false;
-  Set<String>? _saved;
-  Set<String>? _picked;
-  var _saving = _Saving.no;
+  var _outcome = _Outcome.none;
 
   @override
   void initState() {
@@ -59,45 +119,48 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
 
   Future<void> _read() async {
     setState(() {
-      _loaded = false;
+      _saved = null;
       _unreadable = false;
     });
-    Set<String>? saved;
-    var unreadable = false;
+    PhotosBackupChoices? saved;
     try {
       saved = await widget.settings.read();
     } on Object {
-      unreadable = true;
+      // Said below.
     }
     if (!mounted) return;
     setState(() {
-      _loaded = !unreadable;
-      _unreadable = unreadable;
-      _saved = _picked = saved;
+      _saved = saved;
+      _unreadable = saved == null;
+      if (saved != null) _choices = saved;
     });
   }
 
-  bool get _noAlbum => _picked?.isEmpty ?? false;
+  bool get _noAlbum => _choices.albums?.isEmpty ?? false;
 
-  bool get _changed => (_picked == null) != (_saved == null)
-      ? true
-      : !setEquals(_picked, _saved);
-
-  Future<void> _save() async {
-    final picked = _picked;
-    setState(() => _saving = _Saving.yes);
-    var outcome = _Saving.done;
+  /// Runs [change]; once it went through, [then] is what is saved.
+  Future<void> _apply(
+    Future<bool> Function() change,
+    PhotosBackupChoices then,
+  ) async {
+    setState(() => _outcome = _Outcome.busy);
+    var outcome = _Outcome.saved;
     try {
-      if (!await widget.settings.save(picked)) outcome = _Saving.late;
+      if (!await change()) outcome = _Outcome.late;
     } on Object {
-      outcome = _Saving.failed;
+      outcome = _Outcome.failed;
     }
     if (!mounted) return;
     setState(() {
-      _saving = outcome;
-      if (outcome != _Saving.failed) _saved = picked;
+      _outcome = outcome;
+      if (outcome != _Outcome.failed) _saved = _choices = then;
     });
   }
+
+  void _change(PhotosBackupChoices choices) => setState(() {
+    _choices = choices;
+    _outcome = _Outcome.none;
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -120,51 +183,112 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
         ),
       );
     }
-    if (!_loaded) {
+    final saved = _saved;
+    if (saved == null) {
       return const StubeLoading(label: 'Reading your backup settings');
     }
-    final saving = _saving == _Saving.yes;
+    final busy = _outcome == _Outcome.busy;
+    final said = Semantics(
+      liveRegion: true,
+      child: switch (_outcome) {
+        _Outcome.none || _Outcome.busy => const SizedBox.shrink(),
+        _Outcome.saved => const StubeMessageBlock.info(
+          message: 'Saved. Nothing was deleted.',
+        ),
+        _Outcome.late => const StubeMessageBlock.info(
+          message:
+              'Saved. An upload that was already under way may still '
+              'finish.',
+        ),
+        _Outcome.failed => const StubeMessageBlock.error(
+          message: 'That could not be saved. Try again.',
+        ),
+      },
+    );
+    if (saved.off) {
+      return StubeActionPage(
+        body: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            const StubeMessageBlock.info(
+              message:
+                  'Backup is off. What is on your server and on this phone '
+                  'stays.',
+            ),
+            said,
+          ],
+        ),
+        actions: <Widget>[
+          FilledButton(
+            key: const ValueKey('photos-backup-settings-turn-on'),
+            onPressed: busy
+                ? null
+                : () => _apply(() async {
+                    await widget.settings.turnOn();
+                    return true;
+                  }, saved.copyWith(off: false)),
+            child: const Text('Turn backup on'),
+          ),
+        ],
+      );
+    }
     return StubeActionPage(
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           PhotosBackupAlbumChoice(
             albums: widget.settings.albums,
-            picked: _picked,
-            onChanged: saving
+            picked: _choices.albums,
+            onChanged: busy
                 ? null
-                : (picked) => setState(() {
-                    _picked = picked;
-                    _saving = _Saving.no;
-                  }),
+                : (picked) => _change(_choices.copyWith(albums: () => picked)),
           ),
           if (_noAlbum)
             const StubeMessageBlock.info(message: 'Pick at least one album.'),
+          PhotosBackupNetworkChoice(
+            value: _choices.cellular,
+            onChanged: busy
+                ? null
+                : (value) => _change(_choices.copyWith(cellular: value)),
+          ),
+          StubeSettingsGroup(
+            title: 'Power',
+            children: <Widget>[
+              StubeSwitchTile(
+                title: 'Only while charging',
+                value: _choices.onlyWhileCharging,
+                onChanged: busy
+                    ? null
+                    : (on) => _change(_choices.copyWith(onlyWhileCharging: on)),
+              ),
+            ],
+          ),
           SizedBox(height: tokens.space4),
-          Semantics(
-            liveRegion: true,
-            child: switch (_saving) {
-              _Saving.no || _Saving.yes => const SizedBox.shrink(),
-              _Saving.done => const StubeMessageBlock.info(
-                message: 'Saved. Nothing was deleted.',
-              ),
-              _Saving.late => const StubeMessageBlock.info(
-                message:
-                    'Saved. An upload that was already under way may still '
-                    'finish.',
-              ),
-              _Saving.failed => const StubeMessageBlock.error(
-                message: 'Your choice could not be saved. Try again.',
-              ),
-            },
+          said,
+          TextButton(
+            key: const ValueKey('photos-backup-settings-turn-off'),
+            onPressed: busy
+                ? null
+                : () => _apply(
+                    widget.settings.turnOff,
+                    saved.copyWith(off: true),
+                  ),
+            child: const Text('Turn off backup'),
           ),
         ],
       ),
       actions: <Widget>[
         FilledButton(
           key: const ValueKey('photos-backup-settings-save'),
-          onPressed: saving || _noAlbum || !_changed ? null : _save,
-          child: Text(saving ? 'Saving…' : 'Save'),
+          onPressed: busy || _noAlbum || _choices == saved
+              ? null
+              : () {
+                  final choices = _choices;
+                  unawaited(
+                    _apply(() => widget.settings.save(choices), choices),
+                  );
+                },
+          child: Text(busy ? 'Saving…' : 'Save'),
         ),
       ],
     );

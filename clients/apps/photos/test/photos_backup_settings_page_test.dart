@@ -3,6 +3,7 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/backup/library_source.dart' show LibraryAlbum;
 import 'package:photos/photos_backup_album_choice.dart';
 import 'package:photos/photos_backup_settings_page.dart';
@@ -15,14 +16,20 @@ final _save = find.byKey(const ValueKey('photos-backup-settings-save'));
 
 void main() {
   final saves = <Set<String>?>[];
-  setUp(saves.clear);
+  final choices = <PhotosBackupChoices>[];
+  final turned = <String>[];
+  setUp(() {
+    saves.clear();
+    choices.clear();
+    turned.clear();
+  });
 
   Future<void> show(
     WidgetTester tester, {
     Set<String>? saved,
     List<LibraryAlbum> albums = const [_camera, _trips],
     bool knowsEmpty = true,
-    Future<bool> Function(Set<String>?)? save,
+    Future<bool> Function(PhotosBackupChoices)? save,
   }) async {
     tester.view.physicalSize = const Size(800, 2000);
     tester.view.devicePixelRatio = 1;
@@ -32,19 +39,25 @@ void main() {
         theme: StubeTheme.light(),
         home: Scaffold(
           body: PhotosBackupSettingsPage(
-            settings: PhotosBackupAlbumSettings(
+            settings: PhotosBackupSettings(
               albums: BackupSetupAlbums(
                 list: () async => albums,
                 cover: (_) async => null,
                 knowsEmpty: knowsEmpty,
               ),
-              read: () async => saved,
+              read: () async => PhotosBackupChoices(albums: saved),
               save:
                   save ??
                   (picked) async {
-                    saves.add(picked);
+                    choices.add(picked);
+                    saves.add(picked.albums);
                     return true;
                   },
+              turnOff: () async {
+                turned.add('off');
+                return true;
+              },
+              turnOn: () async => turned.add('on'),
             ),
           ),
         ),
@@ -126,5 +139,33 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('could not be saved'), findsOneWidget);
     expect(saveAction(tester), isNotNull);
+  });
+
+  testWidgets('network and charger rules are saved', (tester) async {
+    await show(tester);
+
+    await tester.tap(find.text('Wi-Fi and mobile data for photos'));
+    await tester.tap(find.text('Only while charging'));
+    await tester.pump();
+    await tester.tap(_save);
+    await tester.pumpAndSettle();
+
+    expect(choices.single.cellular, CellularUse.photos);
+    expect(choices.single.onlyWhileCharging, isTrue);
+    expect(choices.single.albums, isNull);
+  });
+
+  testWidgets('backup is turned off and on again', (tester) async {
+    await show(tester);
+
+    await tester.tap(find.text('Turn off backup'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Backup is off'), findsOneWidget);
+    expect(find.text('What to back up'), findsNothing);
+
+    await tester.tap(find.text('Turn backup on'));
+    await tester.pumpAndSettle();
+    expect(turned, ['off', 'on']);
+    expect(find.text('What to back up'), findsOneWidget);
   });
 }
