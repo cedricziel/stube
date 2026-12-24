@@ -62,7 +62,7 @@ Requires: photos-online-library group 7
 
 - [x] 8.1 Add the one-list grid: rows of known height for every month, empty tiles for unloaded ones, the months in view, the bar's month name, and the top photo held still while months load, photos arrive or the columns change. Prove with `photos_timeline_rows_test.dart` and the `photos_library_timeline_grid_test.dart` tests `scrolls_from_one_month_into_the_next`, `an_unloaded_month_holds_its_place`, `a_body_arriving_above_does_not_move_the_view`, `new_photos_at_the_top_do_not_move_the_view`, `at_the_newest_end_new_photos_show`, `photos_per_row_keeps_the_top_photo`, `names_the_months_in_view`, `the_bar_names_the_top_month_once_its_heading_is_gone`, and `asks_only_for_thumbnails_on_screen`.
 - [x] 8.2 Say in a month's place why its photos are not shown, with Retry where a read can be tried again. Prove with `an_unreadable_month_says_so_in_its_place` in `photos_library_timeline_grid_test.dart`.
-- [x] 8.3 Show that list in Photos and Hub in place of the month grid, with return from a photo, offline saved months and pull to refresh at the newest end; remove **Newer**, **Older** and the pull between months. Selection stays within one month and a tap on a tile of another month says so. Previous and Next stay within the month. Prove with the `photos_library_continuous_test.dart` tests `months_in_view_are_loaded`, `an_unsaved_month_says_it_needs_the_server`, `the_library_tab_goes_to_the_newest_photo`, `back_from_a_photo_returns_to_its_tile`, `selecting_in_another_month_is_explained`, `a_thumbnail_arriving_does_not_cut_the_rows_again`, `a_refresh_with_new_photos_keeps_the_place`, and `a_pull_refreshes_only_at_the_newest_end`.
+- [x] 8.3 Show that list in Photos and Hub in place of the month grid, with return from a photo, offline saved months and pull to refresh at the newest end; remove **Newer**, **Older** and the pull between months. Selection stayed within one month until task 11.1. Previous and Next stay within the month. Prove with the `photos_library_continuous_test.dart` tests `months_in_view_are_loaded`, `an_unsaved_month_says_it_needs_the_server`, `the_library_tab_goes_to_the_newest_photo`, `back_from_a_photo_returns_to_its_tile`, `a_thumbnail_arriving_does_not_cut_the_rows_again`, `a_refresh_with_new_photos_keeps_the_place`, and `a_pull_refreshes_only_at_the_newest_end`.
 
 ## 9. One list: the handle (scope `app-photos`)
 
@@ -81,7 +81,7 @@ Requires: photos-online-library group 9
 
 Requires: photos-online-library group 8
 
-- [ ] 11.1 Select loaded photos of several months, up to the 500 one request takes, and say so at the limit; a selected month stays loaded. Amend the month-bound selection text in `mobile-apps`. Prove with `selects_across_months` and `says_when_500_are_selected` in `photos_library_continuous_test.dart`.
+- [x] 11.1 Select loaded photos of several months, up to the 500 one request takes, and say so at the limit; a selected month stays loaded. Amend the month-bound selection text in `mobile-apps`. Prove with `selects_across_months`, `says_when_500_are_selected`, `selected_months_stay_loaded` and `a_removal_prunes_and_a_refresh_ends_a_selection_of_months` in `photos_library_continuous_test.dart`.
 
 ## 12. Previous and Next across months (scope `app-photos`)
 

@@ -548,7 +548,7 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 
 #### Scenario: A selection contains unavailable photos
 
-- **WHEN** a member adds selected stills from one month to a new or existing album and some are no longer available
+- **WHEN** a member adds selected stills from one or more months to a new or existing album and some are no longer available
 - **THEN** the picker reports how many belong to the album and how many are unavailable, including photos already present in the membership count
 - **AND** retry after creation targets the same album, and retiring the session discards the selection and late replies
 
