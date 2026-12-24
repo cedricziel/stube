@@ -5,6 +5,11 @@ extension Tree on Pair {
   /// Include new and nested documents on this and future checks.
   void includeTree() {
     if (folder == null) throw StateError('Pair a folder first');
+    if (_data['create'] == true) {
+      throw StateError(
+        'Two-way creation is already enabled. Disconnect to stop it.',
+      );
+    }
     _data['folders'] ??= <_Json>[];
     _save();
   }
@@ -67,7 +72,7 @@ extension Tree on Pair {
               .map((f) => f.path.split('/').last)
               .toList(),
     );
-    if (names.map((s) => s.toLowerCase()).toSet().length != names.length) {
+    if (names.map(_nameKey).toSet().length != names.length) {
       throw StateError('Ambiguous local names');
     }
     return names;

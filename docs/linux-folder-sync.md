@@ -51,4 +51,4 @@ Review everything already in your paired folder. Move anything private outside i
 
 Try it with two synthetic documents. Offline on one laptop, create `Plans/Route.txt`. On the other, create `Plans/Stops.txt`. Reconnect and run the command on both laptops. Wait for both files to show **Verified** on each. If two people choose the same name for different documents, compare the drafts before publishing. A rejected upload may also leave an `Unsent-` copy outside the pairing.
 
-Renames and deletions still need manual attention. Restore missing names first. Links, hidden names, special files and documents above 16 MiB stay excluded. Keep those originals separately.
+Renames and deletions still need manual attention. Restore missing names first. Links, hidden names, local names outside Unicode NFC, special files and documents above 16 MiB stay excluded. Keep those originals separately.

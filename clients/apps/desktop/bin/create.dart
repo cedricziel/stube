@@ -4,6 +4,7 @@ part of 'stube.dart';
 extension Additions on Pair {
   /// Remember this choice for the current pairing only.
   void includeAdditions() {
+    if (_data['create'] == true) return;
     includeTree();
     _data['create'] = true;
     _save();
@@ -81,7 +82,25 @@ extension Additions on Pair {
     void Function(String) report,
   ) async {
     final name = path.split('/').last;
-    if (!safeName(name)) {
+    // Downloads and earlier creates yielded to the editor since preflight.
+    for (final path in _entries.keys) {
+      final entry = _entries[path] as _Json;
+      if ((entry['hash'] != null ||
+              entry['conflict'] == true ||
+              entry['pending'] != null) &&
+          _kind(path) != FileSystemEntityType.file) {
+        report('Restore moved or deleted ${jsonEncode(path)}');
+        return false;
+      }
+    }
+    for (final folder in (_data['folders'] as List<dynamic>).cast<_Json>()) {
+      final path = folder['path'] as String;
+      if (_kind(path) != FileSystemEntityType.directory) {
+        report('Restore moved or deleted ${jsonEncode(path)}');
+        return false;
+      }
+    }
+    if (!safeName(name) || name != _unicode(name)) {
       report('Excluded ${jsonEncode(path)}');
       return true;
     }

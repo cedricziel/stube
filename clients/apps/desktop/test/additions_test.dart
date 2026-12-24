@@ -18,6 +18,8 @@ void main() {
   late StubeClient client;
   late Pair a, b;
   var lost = false;
+  void Function()? during;
+  var taken = false;
   var denied = false;
   String hash(String s) => digest(utf8.encode(s));
   http.Response json(Object data) => http.Response(
@@ -26,6 +28,8 @@ void main() {
     headers: {'content-type': 'application/json'},
   );
   setUp(() async {
+    during = null;
+    taken = false;
     nodes.clear();
     creates.clear();
     lost = false;
@@ -58,6 +62,7 @@ void main() {
           });
         }
         if (path.endsWith('/content')) {
+          during?.call();
           expect(request.method, 'GET');
           final node = nodes.values.singleWhere(
             (n) => path.contains((n['id'] as String).split(':').last),
@@ -69,6 +74,13 @@ void main() {
         }
         if (denied) return http.Response('{}', 403);
         creates.add(request);
+        if (taken) {
+          return http.Response(
+            '{"type":"urn:stube:problem:files:name-conflict"}',
+            409,
+            headers: {'content-type': 'application/problem+json'},
+          );
+        }
         final body = jsonDecode(request.body) as Map<String, dynamic>;
         final kind = path.endsWith('/folders') ? 'folder' : 'file';
         if (kind == 'file') expect(body['on_conflict'], 'fail');
@@ -143,6 +155,39 @@ void main() {
     expect(creates.length, 3);
     expect(
       creates.map((r) => (r.headers['idempotency-key'], r.body)).toSet(),
+      hasLength(1),
+    );
+  });
+
+  test('move_during_download_stops_creation', () async {
+    final known = save(a, 'known', 'a');
+    await a.check();
+    save(b, 'second', 'b');
+    await b.check();
+    during = () {
+      known.renameSync('${a.local.path}/moved');
+    };
+    await a.check();
+    expect(nodes.length, 2);
+  });
+  test('unsafe_unicode_names_are_not_created', () async {
+    save(a, 'Cafe\u0301', 'a');
+    await a.check();
+    expect(creates, isEmpty);
+    save(a, 'Straße', 'a');
+    save(a, 'STRASSE', 'b');
+    await expectLater(a.check(), throwsStateError);
+    expect(creates, isEmpty);
+  });
+  test('create_409_retains_draft', () async {
+    final file = save(a, 'late', 'a');
+    taken = true;
+    await a.check();
+    expect(file.readAsStringSync(), 'a');
+    expect(
+      a.home.listSync().whereType<Directory>().where(
+        (d) => d.path.contains('Unsent-'),
+      ),
       hasLength(1),
     );
   });
