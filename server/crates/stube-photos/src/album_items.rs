@@ -243,6 +243,63 @@ pub(crate) async fn add(
     Ok(outcome)
 }
 
+/// The gate of a removal, with the album row locked. A removal that leaves someone else's row
+/// behind judges the album again, which takes the pairing lock, and that lock comes before the
+/// album row. A long pairing run or curation check holds it, so it is taken only for an album
+/// that is shared or has more than one adder.
+async fn lock_for_removal(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    album: Uuid,
+) -> Result<Readable, Problem> {
+    let gate = readable_album(ctx, tx, principal, album, false).await?;
+    let mut paired = may_judge_again(ctx, tx, album, gate.owner).await?;
+    if paired {
+        lock_pairing(tx).await?;
+    }
+    savepoint(tx, "SAVEPOINT removal").await?;
+    let mut readable = readable_album(ctx, tx, principal, album, true).await?;
+    // Shared or added to in between: let go of the row and take both in order.
+    if !paired && may_judge_again(ctx, tx, album, readable.owner).await? {
+        savepoint(tx, "ROLLBACK TO SAVEPOINT removal").await?;
+        paired = true;
+        lock_pairing(tx).await?;
+        readable = readable_album(ctx, tx, principal, album, paired).await?;
+    }
+    Ok(readable)
+}
+
+async fn lock_pairing(tx: &mut HouseholdTx) -> Result<(), Problem> {
+    crate::sidecar::lock_pairing(tx)
+        .await
+        .map_err(|error| Problem::internal(&error))
+}
+
+async fn may_judge_again(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    album: Uuid,
+    owner: Uuid,
+) -> Result<bool, Problem> {
+    let several: bool = sqlx::query_scalar(
+        "SELECT count(DISTINCT added_by) > 1 FROM album_items WHERE album_id = $1",
+    )
+    .bind(album)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    Ok(several || crate::curation::shared(tx, ctx.authz()?, album, owner).await?)
+}
+
+async fn savepoint(tx: &mut HouseholdTx, statement: &'static str) -> Result<(), Problem> {
+    sqlx::query(statement)
+        .execute(tx.conn())
+        .await
+        .map(drop)
+        .map_err(|error| Problem::internal(&error))
+}
+
 /// Takes the photos `request` names out of `album`: no photo, file or permission is touched,
 /// only the grants the album itself made.
 ///
@@ -264,11 +321,7 @@ pub(crate) async fn remove(
     album: Uuid,
     request: PhotosRemoveAssets,
 ) -> Result<PhotosRemovedAssets, Problem> {
-    // Judging the album again takes the pairing lock, which comes before the album row.
-    crate::sidecar::lock_pairing(tx)
-        .await
-        .map_err(|error| Problem::internal(&error))?;
-    let readable = readable_album(ctx, tx, principal, album, true).await?;
+    let readable = lock_for_removal(ctx, tx, principal, album).await?;
     let (account, mine) = (readable.account, readable.mine());
     let ids = distinct_ids(&request.assets)?;
     // The owner takes out anyone's photo, everyone else only what they added.
@@ -1522,6 +1575,25 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(cover, Some(photo));
+    }
+
+    #[tokio::test]
+    async fn only_a_shared_album_removal_waits_for_pairing() {
+        let w = world().await;
+        let album = w.album().await;
+        let photo = w.photo().await;
+        w.add(album, &[photo]).await.unwrap();
+        let mut pairing = begin(w.db(), w.home).await;
+        crate::sidecar::lock_pairing(&mut pairing).await.unwrap();
+
+        let named = [photo];
+        let removal = remove_as(&w, &w.owner, album, &named);
+        let removed = tokio::time::timeout(Duration::from_secs(10), removal)
+            .await
+            .expect("an album nobody shares does not wait")
+            .unwrap();
+
+        assert_eq!(removed.removed, [global_asset(photo)]);
     }
 
     #[tokio::test]

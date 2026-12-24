@@ -625,25 +625,64 @@ pub(crate) async fn passed_on(
     Ok(wanted)
 }
 
-/// What the owner's own photos in `album` would show, whatever others added: what the
-/// owner's count of photos not shown to others is taken from.
-pub(crate) async fn passed_on_by_owner(
+/// Of the `ids` that more than one person holds in `album`, the rows whose adder cannot pass
+/// the asset on now, so that the list names one who can.
+pub(crate) async fn failing_rows(
     tx: &mut HouseholdTx,
     authz: &dyn Authz,
     album: Uuid,
     owner: Uuid,
+    ids: &[Uuid],
+) -> Result<Vec<(Uuid, Uuid)>, Problem> {
+    let rows: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT asset_id, added_by FROM m_photos.album_items i \
+         WHERE album_id = $1 AND asset_id = ANY($2) AND EXISTS ( \
+           SELECT 1 FROM m_photos.album_items o WHERE o.album_id = i.album_id \
+              AND o.asset_id = i.asset_id AND o.added_by <> i.added_by)",
+    )
+    .bind(album)
+    .bind(ids)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let mut by_adder: BTreeMap<Uuid, BTreeSet<Uuid>> = BTreeMap::new();
+    for (asset, adder) in rows {
+        by_adder.entry(adder).or_default().insert(asset);
+    }
+    let mut failing = Vec::new();
+    for (adder, items) in by_adder {
+        let (shown, _) = may_pass_on(tx, authz, album, owner, adder, &items).await?;
+        let shown: HashSet<Uuid> = shown.into_iter().collect();
+        failing.extend(
+            items
+                .into_iter()
+                .filter(|asset| !shown.contains(asset))
+                .map(|asset| (asset, adder)),
+        );
+    }
+    Ok(failing)
+}
+
+/// What `adder`'s own photos in `album` would show, whatever others added: what their count
+/// of photos not shown to others is taken from.
+pub(crate) async fn passed_on_by(
+    tx: &mut HouseholdTx,
+    authz: &dyn Authz,
+    album: Uuid,
+    owner: Uuid,
+    adder: Uuid,
 ) -> Result<Vec<Uuid>, Problem> {
     let items: BTreeSet<Uuid> = sqlx::query_scalar(
         "SELECT asset_id FROM m_photos.album_items WHERE album_id = $1 AND added_by = $2",
     )
     .bind(album)
-    .bind(owner)
+    .bind(adder)
     .fetch_all(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?
     .into_iter()
     .collect();
-    let (mut shown, allowed) = may_pass_on(tx, authz, album, owner, owner, &items).await?;
+    let (mut shown, allowed) = may_pass_on(tx, authz, album, owner, adder, &items).await?;
     let clips = clips_of(tx, &shown, &allowed).await?;
     shown.extend(clips.into_iter().map(|(_, clip)| clip));
     Ok(shown)
