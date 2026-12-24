@@ -8,6 +8,7 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'photos_library_tile_return.dart';
+import 'photos_library_timeline_handle.dart';
 import 'photos_library_visibility.dart';
 import 'photos_timeline_layout.dart';
 import 'photos_timeline_rows.dart';
@@ -60,6 +61,7 @@ class PhotosLibraryTimelineGrid extends StatefulWidget {
   const PhotosLibraryTimelineGrid({
     required this.months,
     this.onMonthsInView,
+    this.onHandleMoving,
     this.imageForAsset,
     this.onThumbnailDemand,
     this.onThumbnailRelease,
@@ -81,6 +83,11 @@ class PhotosLibraryTimelineGrid extends StatefulWidget {
 
   /// Told the newest and oldest month on screen, whenever either changes.
   final void Function(String newest, String oldest)? onMonthsInView;
+
+  /// Told when the drag handle starts moving, and when it rests or is released.
+  /// Meanwhile the list names no new months in view, and the caller sends no
+  /// read.
+  final ValueChanged<bool>? onHandleMoving;
 
   /// Returns an image already owned by the caller, if one is available.
   final ImageProvider? Function(PhotosTimelineBucketItem item)? imageForAsset;
@@ -252,8 +259,23 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
     _scheduleRefresh();
   }
 
+  bool _moving = false;
+
+  void _setMoving(bool moving) {
+    if (moving == _moving) return;
+    _moving = moving;
+    // The months now in view are named before reads go out again, so that those
+    // passed on the way are dropped unsent.
+    if (!moving) _report();
+    widget.onHandleMoving?.call(moving);
+  }
+
   @override
   void dispose() {
+    final release = widget.onHandleMoving;
+    if (_moving && release != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => release(false));
+    }
     _unregister(widget.tileReturn);
     final title = _title;
     final published = _published;
@@ -343,7 +365,7 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
       position.pixels,
       position.pixels + position.viewportDimension,
     );
-    if (seen != null && seen != _inView) {
+    if (!_moving && seen != null && seen != _inView) {
       _inView = seen;
       widget.onMonthsInView?.call(seen.$1, seen.$2);
     }
@@ -465,7 +487,29 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
     );
   }
 
+  /// The month of the row at [offset], from the bucket list.
+  String? _monthAt(double offset) {
+    final rows = _cutRows?.rows;
+    final at = rows?.rowAt(offset) ?? -1;
+    return at < 0 ? null : _monthName(rows!.months[rows.rows[at].month].key);
+  }
+
   Widget _scrollView(_PhotosLibraryCut cut, StubeTokens tokens, bool compact) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        _observed(cut, tokens, compact),
+        PhotosLibraryTimelineHandle(
+          controller: _controller,
+          changes: _visibilityChanges,
+          monthAt: _monthAt,
+          onMoving: _setMoving,
+        ),
+      ],
+    );
+  }
+
+  Widget _observed(_PhotosLibraryCut cut, StubeTokens tokens, bool compact) {
     return _PhotosLibraryVisibilitySignal(
       notifier: _visibilityChanges,
       child: NotificationListener<SizeChangedLayoutNotification>(

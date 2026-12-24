@@ -1048,6 +1048,13 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     }
   }
 
+  /// Sends no month or thumbnail request while the list is dragged past them.
+  void _holdReads(bool held) {
+    if (!mounted) return;
+    _loader.held = held;
+    _thumbnailLoader.held = held;
+  }
+
   /// Acts once on each month read that failed. A month that can be tried again
   /// says so in its place; see [_noteFor].
   void _handleMonthErrors(PhotosLibraryMonthLoader owner) {
@@ -1453,6 +1460,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       scopeOf: _thumbnailScope,
       ownerGeneration: generation,
       onMonthsInView: _monthsInView,
+      onHandleMoving: _holdReads,
       selectedIds: selection?.photos.keys.toSet(),
       onSelect: !canOpen || selection != null ? null : _startSelection,
       onOpen: !canOpen

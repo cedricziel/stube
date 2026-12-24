@@ -191,6 +191,14 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
     }
   }
 
+  /// While true, month requests wait in line instead of being sent.
+  set held(bool value) {
+    _held = value;
+    if (!value) _pumpRequests();
+  }
+
+  bool _held = false;
+
   /// Sends month requests again, starting with the months in view.
   void resumeMonthReads() {
     if (_disposed || !_paused) return;
@@ -584,6 +592,7 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
 
   void _pumpRequests() {
     while (!_disposed &&
+        !_held &&
         _activeRequests.length < maxConcurrentMonthRequests &&
         _waiting.isNotEmpty) {
       final request = _waiting.removeFirst();
