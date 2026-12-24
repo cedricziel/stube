@@ -1,8 +1,8 @@
 //! Search-only summaries of photo assets (online-search design, "Document and summary
 //! contract"): a hit renders from the asset's current row, so a stale document of a trashed,
 //! pending, failed or motion-part asset, or of an asset the caller hid, renders nothing.
-//! Photos contributes no object resolver, so no share link, activity entry or other surface
-//! can render an asset through this.
+//! Photos contributes no object resolver for assets, so no share link, activity entry or
+//! other surface can render one through this.
 
 use std::collections::HashSet;
 

@@ -52,14 +52,24 @@ class _OpenStill {
   _OpenStill(this.accepted, PhotosTimelineBucketItem item)
     : current = ValueNotifier(item);
 
-  final PhotosLibraryAcceptedMonth accepted;
+  /// The month of the photo shown.
+  PhotosLibraryAcceptedMonth accepted;
   final ValueNotifier<PhotosTimelineBucketItem> current;
+
+  /// The neighboring month being read to move into.
+  ({String key, PhotosLibraryStillDirection direction})? reading;
+
+  /// What the viewer says about [reading], or why it failed.
+  String? notice;
+
+  /// Months read for a move that held no still.
+  final barren = <String>{};
 
   /// Keeps the viewer's state while it moves between the page and the pane.
   final viewer = GlobalKey();
   final hold = ValueNotifier<DateTime?>(null);
 
-  /// Says that the accepted month changed. It carries no data: the viewer re-reads the order.
+  /// Says that the order or [notice] changed. It carries no data: the viewer re-reads them.
   final orderChanges = ValueNotifier<int>(0);
   late final WidgetBuilder builder;
 
@@ -275,7 +285,7 @@ class _Selection {
         ({PhotosTimelineBucketItem item, PhotosLibraryAcceptedMonth month})
       >{};
 
-  /// Whether the album picker is open.
+  /// Whether the album picker is open. A refresh closes it.
   var choosing = false;
 
   /// Whether one photo more than [limit] was just tapped.
@@ -964,7 +974,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       _indexAccepted = false;
       _reauthenticationRequired = false;
       _status = null;
-      _selection = null;
+      _selection?.choosing = false;
       _cancelWait();
     });
   }
@@ -985,7 +995,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       _indexAccepted = false;
       _reauthenticationRequired = false;
       _status = null;
-      _selection = null;
+      _selection?.choosing = false;
       _handledIndexError = null;
       _handledMonthErrors.clear();
     });
@@ -1060,7 +1070,6 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       owner.acceptedMonths,
       ownerGeneration: _loadGeneration,
     );
-    _dropStaleSelection();
     if (_status != null || _reauthenticationRequired) {
       setState(() {});
       return;
@@ -1074,7 +1083,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       _thumbnailLoader.clear();
       setState(() {
         _indexAccepted = false;
-        _selection = null;
+        _selection?.choosing = false;
       });
       if (_parentRefreshRequest != widget.refreshRequest) {
         // Navigation already owns the return refresh; didUpdateWidget will
@@ -1108,6 +1117,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     if (_loader.isLoadingIndex) return;
     if (!_indexAccepted) _acceptIndex();
     _handleMonthErrors(owner);
+    _reconcileSelection();
     // A loader notification from an older body request cannot clear a newer
     // terminal or retryable status. Explicit refresh/retry clears status.
     if (mounted) setState(() {});
@@ -1156,6 +1166,10 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         request: PhotosLibraryRequest.month,
       )) {
         case PhotosLibraryIgnore():
+          break;
+        // The viewer says so; reading the index again would close it. The
+        // list offers that in the month's place.
+        case PhotosLibraryRefreshIndex() when month == _still?.reading?.key:
           break;
         case PhotosLibraryRefreshIndex():
           if (_missingMonths.add(month)) {
@@ -1251,7 +1265,12 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         _clearBeforeStatus(() {
           _status = status;
           _reauthenticationRequired = false;
-          _selection = null;
+          // It comes back with the list once a retry reads it.
+          if (status is PhotosLibraryRetryable) {
+            _selection?.choosing = false;
+          } else {
+            _selection = null;
+          }
           _forgetMonths();
         }, clearLibrary: clearsLibrary);
         if (status is PhotosLibraryRetryable) {
@@ -1347,30 +1366,64 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     _loader.keptMonths = {
       if (selection != null)
         for (final photo in selection.photos.values) photo.month.key,
-      if (still != null && !still.closed && !still.retired) still.accepted.key,
+      if (still != null && !still.closed && !still.retired) ...[
+        still.accepted.key,
+        ?still.reading?.key,
+      ],
     };
   }
 
-  /// Ends a selection when a month it holds photos of was replaced, and drops
-  /// photos that left their month.
-  void _dropStaleSelection() {
+  /// Binds the selection to the month bodies accepted now, drops what they no
+  /// longer hold, and reads the selected months that are still to be read.
+  void _reconcileSelection() {
     final selection = _selection;
-    if (selection == null) return;
+    // Without an accepted index, an unlisted month says nothing.
+    if (selection == null || !_indexAccepted) return;
     final photos = selection.photos;
-    if (photos.values.any((p) => !_loader.isAcceptedMonth(p.month))) {
-      _selection = null;
-      _keepMonths();
-      return;
-    }
+    final loaded = _loader.loadedMonths;
+    final listed = _loader.monthKeys.toSet();
+    final unread = <String>{};
     final count = photos.length;
-    photos.removeWhere(
-      (_, p) => !_loader.containsAcceptedItem(p.month, p.item),
-    );
-    if (photos.length == count) return;
-    selection.choosing = false;
-    selection.overLimit = false;
+    for (final MapEntry(key: id, value: photo) in photos.entries.toList()) {
+      if (_loader.containsAcceptedItem(photo.month, photo.item)) continue;
+      final key = photo.month.key;
+      final month = _loader.captureAcceptedMonth(key);
+      // While the index is read, the loader still hands out the old body.
+      if (month != null && _loader.isAcceptedMonth(month)) {
+        final item = loaded[key]!
+            .where((i) => i.id == id && i.thumbV == photo.item.thumbV)
+            .firstOrNull;
+        if (item != null) {
+          photos[id] = (item: item, month: month);
+          continue;
+        }
+      } else if (listed.contains(key)) {
+        unread.add(key);
+        continue;
+      }
+      photos.remove(id);
+    }
+    if (photos.length != count) {
+      selection.choosing = false;
+      selection.overLimit = false;
+    }
     _keepMonths();
+    // A month out of view is read for the selection alone. A failed one waits
+    // for Retry.
+    for (final key in unread) {
+      if (!_loader.monthErrors.containsKey(key)) {
+        unawaited(_loader.loadMonth(key));
+      }
+    }
   }
+
+  /// Whether every selected photo is in a body accepted now.
+  bool _canAdd(_Selection selection) =>
+      _indexAccepted &&
+      selection.photos.isNotEmpty &&
+      selection.photos.values.every(
+        (p) => _loader.containsAcceptedItem(p.month, p.item),
+      );
 
   void _startSelection(String month) {
     if (_loader.captureAcceptedMonth(month) == null) return;
@@ -1656,20 +1709,28 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
                 : '$count selected',
           ),
         ),
-        if (onPick != null)
+        if (onPick != null) ...[
           TextButton(
-            onPressed: count == 0
+            onPressed: !_canAdd(selection)
                 ? null
-                : () => onPick(selection.photos.keys.toList()),
+                : () {
+                    if (_canAdd(selection)) {
+                      onPick(selection.photos.keys.toList());
+                    }
+                  },
             child: const Text('Next'),
-          )
-        else if (!selection.choosing)
+          ),
+          ..._unreadSelection(selection),
+        ] else if (!selection.choosing) ...[
           TextButton(
-            onPressed: count == 0
+            onPressed: !_canAdd(selection)
                 ? null
-                : () => setState(() => selection.choosing = true),
+                // Asked again: the app may have moved on since this build.
+                : () => setState(() => selection.choosing = _canAdd(selection)),
             child: const Text('Add to album'),
           ),
+          ..._unreadSelection(selection),
+        ],
         // Announced on each attempt, which a live region would not do.
         if (selection.overLimit)
           Padding(
@@ -1680,6 +1741,41 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
           ),
       ],
     );
+  }
+
+  /// Why selected photos can't be added, with Retry.
+  List<Widget> _unreadSelection(_Selection selection) {
+    final errors = _indexAccepted
+        ? _loader.monthErrors
+        : const <String, Object>{};
+    final failed = <String>{
+      for (final photo in selection.photos.values)
+        if (errors.containsKey(photo.month.key) &&
+            !_loader.containsAcceptedItem(photo.month, photo.item))
+          photo.month.key,
+    };
+    if (failed.isEmpty) return const [];
+    final note = _noteFor(errors[failed.first]!);
+    if (note == null) return const [];
+    final owner = _loader;
+    return [
+      Semantics(
+        liveRegion: true,
+        child: Text(
+          'Couldn\u2019t load ${_monthLabel(context, failed.first)}. $note.',
+        ),
+      ),
+      TextButton(
+        onPressed: _retryIsBlocked
+            ? null
+            : () {
+                for (final key in failed) {
+                  _retryMonth(owner, key);
+                }
+              },
+        child: const Text('Retry'),
+      ),
+    ];
   }
 
   Widget _albumPicker(
@@ -1962,28 +2058,26 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     final still = _OpenStill(accepted, item);
     _safeMonth = accepted.key;
     final openedAt = _tileReturn.viewportRevision;
-    var moves = 0;
+    var moved = false;
     PhotosLibraryStillOrder? readOrder() =>
         identical(_still, still) && !still.closed
-        ? _stillOrder(
-            current: still.current.value,
-            owner: owner,
-            accepted: accepted,
-            session: session,
-            generation: generation,
-          )
+        ? _stillOrder(still: still, session: session, generation: generation)
         : null;
-    bool move(PhotosLibraryStillDirection direction) {
-      final moved = _moveStill(still.current, readOrder, direction);
-      if (moved) moves++;
-      return moved;
-    }
+    bool move(PhotosLibraryStillDirection direction) => _moveStill(
+      still,
+      readOrder,
+      direction,
+      owner: owner,
+      session: session,
+      generation: generation,
+    );
 
     // A manual Back returns to the tile last shown. An automatic dismissal has
     // set [retired] first and keeps group 3's safe target.
     void returnToTile() {
       if (still.retired) return;
       final target = still.current.value;
+      final month = still.accepted;
       // Each pass asks again: a dialog or cover pushed since, or a screen
       // moved away, owns focus and the scroll now.
       bool valid() =>
@@ -1996,12 +2090,12 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
           identical(owner, _loader) &&
           identical(session, widget.session) &&
           generation == _loadGeneration &&
-          owner.containsAcceptedItem(accepted, target);
+          owner.containsAcceptedItem(month, target);
       unawaited(
         _tileReturn
             .show(
               target,
-              preserveOffsetAt: moves == 0 ? openedAt : null,
+              preserveOffsetAt: moved ? null : openedAt,
               valid: valid,
             )
             .then((shown) {
@@ -2026,7 +2120,16 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     }
 
     still
-      ..current.addListener(() => _revealBeside(still))
+      ..current.addListener(() {
+        moved = true;
+        still.notice = null;
+        // A month still being read is no longer wanted.
+        if (still.reading != null) {
+          still.reading = null;
+          _keepMonths();
+        }
+        _revealBeside(still);
+      })
       ..onPopped = returnToTile
       ..builder = (context) => ListenableBuilder(
         listenable: Listenable.merge([still.current, still.orderChanges]),
@@ -2037,7 +2140,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
           generation: generation,
           createClient: createClient,
           order: readOrder(),
-          monthLabel: _monthLabel(context, accepted),
+          monthLabel: _monthLabel(context, still.accepted.key),
           onMove: move,
           onClose: close,
           onRetire: () {
@@ -2121,59 +2224,177 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       ..ensureVisualUpdate();
   }
 
-  /// The stills of the accepted month in grid order around [current].
+  /// The stills of the shown photo's month in grid order.
   /// Null when the month, session or screen has moved on.
   PhotosLibraryStillOrder? _stillOrder({
-    required PhotosTimelineBucketItem current,
-    required PhotosLibraryMonthLoader owner,
-    required PhotosLibraryAcceptedMonth accepted,
+    required _OpenStill still,
     required AccountSession session,
     required int generation,
   }) {
-    final items = owner.acceptedMonths[accepted];
+    final owner = _loader;
+    final items = owner.acceptedMonths[still.accepted];
     if (items == null ||
         !mounted ||
         !_isCurrentSession() ||
-        !identical(owner, _loader) ||
         !identical(session, widget.session) ||
         generation != _loadGeneration) {
       return null;
     }
-    return PhotosLibraryStillOrder(photosLibraryRenderedStills(items), current);
+    return PhotosLibraryStillOrder(
+      photosLibraryRenderedStills(items),
+      still.current.value,
+      moreBefore:
+          _monthBeside(still, PhotosLibraryStillDirection.previous) != null,
+      moreAfter: _monthBeside(still, PhotosLibraryStillDirection.next) != null,
+    );
   }
 
-  /// Moves a route's current item to the requested still in grid order.
-  /// Returns false at an edge or when the month, session or screen has moved on.
-  bool _moveStill(
-    ValueNotifier<PhotosTimelineBucketItem> current,
-    PhotosLibraryStillOrder? Function() readOrder,
+  /// The nearest month of the bucket list in [direction] that may hold a still.
+  String? _monthBeside(
+    _OpenStill still,
     PhotosLibraryStillDirection direction,
   ) {
+    final keys = _loader.monthKeys;
+    final loaded = _loader.loadedMonths;
+    final step = direction == PhotosLibraryStillDirection.next ? 1 : -1;
+    final from = keys.indexOf(still.accepted.key);
+    if (from < 0) return null;
+    for (var i = from + step; i >= 0 && i < keys.length; i += step) {
+      final key = keys[i];
+      if (_loader.countOf(key) > 0 &&
+          !still.barren.contains(key) &&
+          (loaded[key]?.any((item) => item.kind == 'photo') ?? true)) {
+        return key;
+      }
+    }
+    return null;
+  }
+
+  /// Moves to the requested still in the list's order. Returns false at an end of
+  /// the Library, or when the month, session or screen has moved on.
+  bool _moveStill(
+    _OpenStill still,
+    PhotosLibraryStillOrder? Function() readOrder,
+    PhotosLibraryStillDirection direction, {
+    required PhotosLibraryMonthLoader owner,
+    required AccountSession session,
+    required int generation,
+  }) {
     final order = readOrder();
     if (order == null) return false;
     final to = switch (direction) {
       PhotosLibraryStillDirection.next => order.next,
       PhotosLibraryStillDirection.previous => order.previous,
       PhotosLibraryStillDirection.first =>
-        order.hasPrevious ? order.stills.first : null,
+        order.previous == null ? null : order.stills.first,
       PhotosLibraryStillDirection.last =>
-        order.hasNext ? order.stills.last : null,
+        order.next == null ? null : order.stills.last,
     };
-    if (to == null) return false;
-    current.value = to;
+    if (to != null) {
+      still.current.value = to;
+      return true;
+    }
+    final beyond = switch (direction) {
+      PhotosLibraryStillDirection.next => order.hasNext,
+      PhotosLibraryStillDirection.previous => order.hasPrevious,
+      _ => false,
+    };
+    if (!beyond || still.reading?.direction == direction) return false;
+    unawaited(
+      _moveIntoMonth(
+        still,
+        direction,
+        owner: owner,
+        session: session,
+        generation: generation,
+      ),
+    );
     return true;
   }
 
-  /// The month heading the grid shows for [accepted].
-  String _monthLabel(
-    BuildContext context,
-    PhotosLibraryAcceptedMonth accepted,
-  ) => MaterialLocalizations.of(context).formatMonthYear(
-    DateTime(
-      int.parse(accepted.key.substring(0, 4)),
-      int.parse(accepted.key.substring(5, 7)),
-    ),
-  );
+  /// Shows the nearest still of a neighboring month, reading months until one
+  /// has a still. A failed read leaves the photo shown and says why; only
+  /// another press reads again.
+  Future<void> _moveIntoMonth(
+    _OpenStill still,
+    PhotosLibraryStillDirection direction, {
+    required PhotosLibraryMonthLoader owner,
+    required AccountSession session,
+    required int generation,
+  }) async {
+    bool open() =>
+        mounted &&
+        identical(_still, still) &&
+        !still.closed &&
+        !still.retired &&
+        identical(owner, _loader) &&
+        identical(session, widget.session) &&
+        generation == _loadGeneration &&
+        _isCurrentSession();
+    void stop(String? notice) {
+      still
+        ..reading = null
+        ..notice = notice;
+      _keepMonths();
+      _notifyStillOrderChanged();
+    }
+
+    while (open()) {
+      final key = _monthBeside(still, direction);
+      if (key == null) return stop('No more photos');
+      final month = _monthLabel(context, key);
+      var items = owner.loadedMonths[key];
+      if (items == null) {
+        if (_retryIsBlocked) {
+          return stop('Couldn\u2019t load $month. Too many requests.');
+        }
+        final read = still.reading = (key: key, direction: direction);
+        still.notice = 'Loading $month\u2026';
+        _notifyStillOrderChanged();
+        _keepMonths();
+        owner.resumeMonthReads();
+        await owner.loadMonth(key);
+        if (!open() || still.reading != read) return;
+        items = owner.loadedMonths[key];
+        if (items == null) {
+          final error = owner.monthErrors[key];
+          final note = error == null ? null : _noteFor(error);
+          return stop(
+            note == null ? null : 'Couldn\u2019t load $month. $note.',
+          );
+        }
+      }
+      final stills = photosLibraryRenderedStills(items);
+      final accepted = owner.captureAcceptedMonth(key);
+      if (stills.isEmpty || accepted == null) {
+        still.barren.add(key);
+        continue;
+      }
+      still
+        ..reading = null
+        ..accepted = accepted;
+      setState(() => _safeMonth = key);
+      still.current.value = direction == PhotosLibraryStillDirection.next
+          ? stills.first
+          : stills.last;
+      // The month left stays until the viewer no longer checks against it.
+      WidgetsBinding.instance
+        ..addPostFrameCallback((_) {
+          if (mounted) _keepMonths();
+        })
+        ..ensureVisualUpdate();
+      return;
+    }
+  }
+
+  /// The month heading the grid shows for the month [key].
+  String _monthLabel(BuildContext context, String key) =>
+      MaterialLocalizations.of(context).formatMonthYear(
+        DateTime(
+          int.parse(key.substring(0, 4)),
+          int.parse(key.substring(5, 7)),
+        ),
+      );
 
   /// A viewer for [item], with every callback bound to that item alone.
   Widget _stillPreview({
@@ -2202,6 +2423,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       onAutomaticRetire: onRetire,
       order: order,
       monthLabel: monthLabel,
+      notice: still.notice,
       onMove: onMove,
       isSessionActive: widget.isSessionActive,
       ownershipChanges: _previewOwnership,

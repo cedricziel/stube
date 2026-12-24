@@ -215,6 +215,24 @@ void main() {
       expect(fake.starts, isEmpty);
     });
 
+    testWidgets('carries the choice to keep backing up automatically', (
+      tester,
+    ) async {
+      fake.automaticPhone = 'iPhone';
+      await openContinueForm(tester);
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const ValueKey('photos-backup-setup-automatic')),
+          matching: find.byType(Switch),
+        ),
+      );
+      await tester.pump();
+      await tester.tap(_submit);
+      await tester.pump();
+
+      expect(fake.prepares.single.choice.automatic, isFalse);
+    });
+
     testWidgets('is the one that was pressed, not the first or a name', (
       tester,
     ) async {

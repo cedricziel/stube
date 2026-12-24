@@ -311,7 +311,7 @@ The upload path and `put` share one commit sequence. The bytes go to the backend
 
    For every "→ publish" case, set the upload to `committing` with `result_hash`, commit, and release the advisory lock.
 
-4. **Publish.** Without any lock, copy the staged file to the final key, then `head` it to confirm the size. Content-addressed writes are idempotent, so two concurrent publishers write the same bytes. If publishing fails, the commit gives up under the lock: it deletes the `pending` row it inserted, and the bytes it added to household usage, unless a reference, claim, charge or `committing` upload holds the blob. A held blob goes back to `missing` for the next upload to heal. A failed multipart publish is aborted.
+4. **Publish.** Without any lock, copy the staged file to the final key, then `head` it to confirm the size. Content-addressed writes are idempotent, so two concurrent publishers write the same bytes. If publishing fails, the commit gives up under the lock: it deletes the `pending` row it inserted, and the bytes it added to household usage, unless a reference, claim, charge or another `committing` upload holds the blob. A held blob goes back to `missing` for the next upload to heal. A failed multipart publish is aborted.
 5. **Finish.** In one `HouseholdTx`:
    - `UPDATE blobs SET state='present', last_verified_at=now(), pending_since=NULL WHERE state IN ('pending','present')`.
    - Upsert the claim, and insert the `blob_charges` row (adding to account usage only if the row is new).
@@ -319,7 +319,15 @@ The upload path and `put` share one commit sequence. The bytes go to the backend
    - Write the `upload.completed` outbox row, then commit.
    - Delete the staging file.
 
+   If this transaction fails, the upload is still `committing`, with its reservation and its staging file, and nothing is claimed or charged.
+
+Every transaction on this path takes its locks in one order: the advisory lock, the blob row, the upload row, the household's usage row, then the account's usage row. Cancel and expiry follow it from the upload row on. Creation reserves first and then inserts its upload row, which no other transaction can hold yet.
+
 GC (decision 6) never selects a `pending` row, so no object can be deleted between steps 3 and 5. Orphan cleanup skips any key that has a row. If the server crashes in step 4, the upload stays `committing`. The expiry job resumes the commit from the staging file if it still exists. If it does not, the job deletes the `pending` row, under the lock, when no other upload is `committing` with that hash, and fails the upload.
+
+The job resumes only a file that holds the whole upload. A single-request upload is `committing` while its body arrives, so a crash can leave its file cut short, and that must never be stored as if it were complete. The file must hash to `result_hash`. If the crash came before that was recorded, the file must be exactly as long as the recorded `offset`, which must be above 0. In both cases it must also match a declared length and the digests the client sent. Any other file is deleted and the upload fails. A resume that fails is repeated by the next run until the upload is past `upload_expiry`; then the job gives the upload up and releases what it holds.
+
+**The upload row holds what the upload has reserved.** An upload of unknown length, or a single-request upload, reserves up to 8 MiB more at a time as the bytes arrive, and each step adds to `uploads.reserved` in the transaction that adds to the counters. Whoever ends the upload (completion, failure, cancel or expiry) releases exactly that. A crash between reserving and recording the offset therefore leaves nothing that no row accounts for. A `put` has no upload row; scrub reconciles what a crash leaves there.
 
 **Quota reservation** is atomic (review finding 8). One statement per level, household first and then account, in one transaction:
 
@@ -361,6 +369,16 @@ Any grant failure returns `NotFound`.
   - Drop the account's `blob_charges` row (subtracting `size`) when the account has no remaining reference to that blob and no unexpired claim.
 
 Two concurrent releases of the last two references now serialize on the row lock, so the second one sees no references and sets the hint. As a second line of defense, scrub sets `unreferenced_since` on any row that has neither references nor the hint.
+
+**Claim expiry** (part of `core.blobs.expire-uploads`): in batches of 500 per household, each in its own `HouseholdTx`:
+
+- Take expired claims with their blob rows, `FOR UPDATE SKIP LOCKED`. A blob that is being referenced, released or committed is left for the next run.
+- Delete those claims.
+- Then, in a new statement, drop the charges as `release` does. An account that still references the blob keeps paying, and other accounts' claims and charges stay.
+
+Blob rows, references and objects are not touched: GC decides about them. The job waits for an account's usage row for at most 500 ms, less than PostgreSQL's deadlock check. If a request holds that row and waits for one of the batch's blobs, the job gives up and tries again, not the request.
+
+A client that uploaded content but attaches it only after its claim has gone gets `NotFound`, and check reports the hash as absent, so it sends the bytes again.
 
 **GC** (`core.blobs.gc`, hourly instance job, `InstanceTx`):
 
@@ -408,7 +426,13 @@ The race cases:
 
 `committing` is internal. HEAD reports `Upload-Complete: ?0` with the final offset, and appends get 409 `conflict` until `complete`. A request to an upload that is `cancelled`, `expired` or `failed`, or that does not exist, gets 404 `not-found`, so other accounts cannot tell these states apart.
 
-Only one append runs per upload at a time. An in-process registry of per-upload `tokio::sync::Mutex` is acquired with `try_lock`, and a concurrent append gets 409 `conflict`. The body streams outside any transaction. The upload row is locked only for the short offset update after `fsync`.
+Only one append runs per upload at a time. An in-process registry of per-upload `tokio::sync::Mutex` is acquired with `try_lock`, and a concurrent append gets 409 `conflict`. The body streams outside any transaction. The upload row is locked only for the short offset update after `fsync` and, while the length is unknown, for each reservation step. A single-request upload is `committing` while its body arrives, so it holds the same mutex until its request ends. The mutex holds no database connection. When the connection drops, the request ends and with it any chance that it completes the upload later.
+
+The expiry job takes the same lock before it expires an upload and skips one that is in use: a body can take longer than `upload_expiry` to arrive, which `last_activity_at` does not show. It then re-checks the state and the idle time under the row lock, so a cancel and the job never both release a reservation. It deletes the staging file before it releases the reservation. If the file cannot be deleted, the upload stays `open`, its bytes stay accounted for, and the next run tries again.
+
+The same job purges finished uploads. "At once" for a cancelled upload means the next run, at most 15 minutes later; it answers 404 either way. The 24 hours of the others count from the moment they finished. The purge first deletes a staging file that was left behind, and keeps the row if that fails. It skips an upload whose lock is held, because an append can still be writing when its upload is cancelled.
+
+The job runs only in the server, on the queue `core-uploads`. `stube worker` is another process: it doesn't see the mutexes, so it could expire an upload that is still arriving, and its staging directory may be a different one. The server refuses `run_in = "worker"` for this queue, and a worker refuses to start with it.
 
 The 104 interim response is not sent in v1, because hyper 1.x has no server API for arbitrary 1xx responses. The draft makes 104 a SHOULD (§6.2). Without 104, a single-request upload (`POST` with `Upload-Complete: ?1`) cannot be resumed: if it breaks off, the client starts over. The Dart client therefore always creates the upload with an empty body and then appends.
 

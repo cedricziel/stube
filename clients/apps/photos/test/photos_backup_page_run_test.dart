@@ -718,7 +718,7 @@ void main() {
       ) async {
         platform(phone);
         final backup = w.makeBackup(offerAutomatic: true);
-        await tester.runAsync(() => w.register(backup));
+        await tester.runAsync(() => w.register(backup, automatic: null));
         await show(tester, backup);
         await untilShown(tester, _backUpNow, 'the status');
         await until(

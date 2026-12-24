@@ -6,9 +6,12 @@ pub mod api;
 pub mod append;
 pub mod backend;
 pub mod check;
+#[cfg(test)]
+mod commit_tests;
 pub mod config;
 pub mod content;
 mod declare;
+pub mod expiry;
 pub mod handle;
 pub mod layout;
 pub mod read;
@@ -17,6 +20,8 @@ pub mod reservation;
 pub mod staging;
 pub mod storage;
 pub mod store;
+#[cfg(test)]
+mod testing;
 pub mod upload;
 pub mod usage;
 
@@ -45,7 +50,7 @@ pub fn migrations() -> MigrationSource {
     MigrationSource::core("blobs", &MIGRATIONS)
 }
 
-/// The core crate's contributions to the `core` pseudo-module: the blob read routes,
+/// The core crate's contributions to the `core` pseudo-module: the blob routes and jobs,
 /// served from the store the handle is filled with once the core started.
 ///
 /// # Errors
@@ -68,6 +73,7 @@ pub fn contribute(
         {
             contributions.add(route);
         }
+        expiry::contribute(&handle, contributions);
         Ok(())
     }
 }

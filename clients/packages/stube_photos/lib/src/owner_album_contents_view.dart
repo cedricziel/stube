@@ -742,7 +742,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       PhotosLibraryStillOrder(
         _assets.where(_eligible).toList(),
         viewed,
-        more: _nextCursor != null,
+        moreAfter: _nextCursor != null,
+        totalKnown: _nextCursor == null,
       );
 
   bool _moveViewer(PhotosLibraryStillDirection direction) {
@@ -757,7 +758,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       PhotosLibraryStillDirection.last => order.stills.last,
     };
     if (target == null) {
-      if (direction != PhotosLibraryStillDirection.next || !order.more) {
+      if (direction != PhotosLibraryStillDirection.next || !order.moreAfter) {
         return false;
       }
       setState(() => _advance = true);
@@ -791,7 +792,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       _moveViewer(PhotosLibraryStillDirection.next);
       return;
     }
-    if (_advance && (order.index < 0 || !order.more)) {
+    if (_advance && (order.index < 0 || !order.moreAfter)) {
       setState(() => _advance = false);
     }
     if (!repeated) _loadAhead();

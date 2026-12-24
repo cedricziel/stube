@@ -805,6 +805,48 @@ mod tests {
         assert_eq!(ids_of(&items), vec![first, still_only]);
     }
 
+    /// A pair that goes (the setting turned off) leaves two photos and two videos; identical
+    /// ones still count once each, and the pair is one item again when it holds again.
+    #[tokio::test]
+    async fn identical_copies_stay_right_after_a_pair_goes() {
+        use crate::pairing_apply::apply;
+        use crate::pairing_plan::{Guards, Plan};
+        let db = migrated().await;
+        let home = household(db.db(), "A").await;
+        let alice = member(db.db(), home, "owner").await;
+        let mut tx = begin(db.db(), home).await;
+        let first = copy(&mut tx, &alice, 1).await;
+        let first_clip = copy(&mut tx, &alice, 2).await;
+        paired(&mut tx, first, first_clip).await;
+        let second = copy(&mut tx, &alice, 1).await;
+        let second_clip = copy(&mut tx, &alice, 2).await;
+        paired(&mut tx, second, second_clip).await;
+        assert_eq!(
+            ids_of(&shown(&mut tx, &alice, TimelineView::Timeline).await),
+            vec![first]
+        );
+
+        let plan = Plan {
+            clear: vec![first_clip, second_clip],
+            ..Plan::default()
+        };
+        let outcome = apply(&mut tx, &plan, &Guards::new()).await.unwrap();
+        assert_eq!(outcome.cleared.len(), 2);
+
+        let mut apart = ids_of(&shown(&mut tx, &alice, TimelineView::Timeline).await);
+        apart.sort();
+        let mut expected = vec![first, first_clip];
+        expected.sort();
+        assert_eq!(apart, expected);
+
+        paired(&mut tx, first, first_clip).await;
+        paired(&mut tx, second, second_clip).await;
+        assert_eq!(
+            ids_of(&shown(&mut tx, &alice, TimelineView::Timeline).await),
+            vec![first]
+        );
+    }
+
     /// A withheld clip is no copy of the same video standing on its own.
     #[tokio::test]
     async fn a_withheld_clip_hides_no_identical_video() {

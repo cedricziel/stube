@@ -460,6 +460,20 @@ impl Expansion<'_> {
         true
     }
 
+    /// The household's accounts with `role` now.
+    async fn members_with_role(
+        &self,
+        conn: &mut PgConnection,
+        role: &str,
+    ) -> Result<Vec<Uuid>, AuthzError> {
+        sqlx::query_scalar(MEMBERS_WITH_ROLE)
+            .bind(self.household)
+            .bind(role)
+            .fetch_all(conn)
+            .await
+            .map_err(internal)
+    }
+
     fn expand<'a>(
         &'a mut self,
         conn: &'a mut PgConnection,
@@ -482,12 +496,7 @@ impl Expansion<'_> {
             };
             if ty.is_virtual(&name) {
                 if object.type_name == HOUSEHOLD && object.id == self.household.uuid() {
-                    let accounts: Vec<Uuid> = sqlx::query_scalar(MEMBERS_WITH_ROLE)
-                        .bind(self.household)
-                        .bind(&name)
-                        .fetch_all(&mut *conn)
-                        .await
-                        .map_err(internal)?;
+                    let accounts = self.members_with_role(conn, &name).await?;
                     self.found.extend(
                         accounts
                             .into_iter()
@@ -505,6 +514,12 @@ impl Expansion<'_> {
                     .fetch_all(&mut *conn)
                     .await
                     .map_err(internal)?;
+                // A members-only relation counts no account that is a guest now.
+                let guests = if ty.def().members_only_relations.contains(&name) {
+                    self.members_with_role(conn, "guest").await?
+                } else {
+                    Vec::new()
+                };
                 for (type_name, id, relation) in rows {
                     match relation {
                         Some(relation) => {
@@ -521,6 +536,8 @@ impl Expansion<'_> {
                             let userset = ObjectRef::new(type_name, id);
                             self.expand(conn, userset, relation, next).await?;
                         }
+                        None if type_name == SubjectType::ACCOUNT.type_name
+                            && guests.contains(&id) => {}
                         None if type_name == SubjectType::ACCOUNT.type_name
                             || type_name == SubjectType::LINK.type_name =>
                         {
@@ -586,7 +603,8 @@ const SEEDS: &str = "SELECT DISTINCT object_id FROM core.authz_tuples \
     WHERE household_id = $1 AND object_type = $2 AND relation = $3 \
       AND (subject_type, subject_id, coalesce(subject_relation, '')) IN \
           (SELECT * FROM unnest($4::text[], $5::uuid[], $6::text[])) \
-      AND (expires_at IS NULL OR expires_at > clock_timestamp())";
+      AND (expires_at IS NULL OR expires_at > clock_timestamp()) \
+      AND NOT (subject_type = 'core/account' AND relation = ANY($7))";
 
 /// Objects of a type whose unexpired direct tupleset tuples point at an object of the
 /// subject type with one of the given IDs, or at any (a wildcard seed) for `NULL`.
@@ -712,6 +730,7 @@ impl<'s> ReverseWalk<'s> {
             .bind(types)
             .bind(ids)
             .bind(relations)
+            .bind(self.subjects.barred(self.schema, &node.0))
             .fetch_all(conn)
             .await
             .map_err(internal)?;

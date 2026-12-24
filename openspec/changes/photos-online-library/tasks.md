@@ -81,10 +81,11 @@ Requires: photos-online-library group 9
 
 Requires: photos-online-library group 8
 
-- [x] 11.1 Select loaded photos of several months, up to the 500 one request takes, and say so at the limit; a selected month stays loaded. Amend the month-bound selection text in `mobile-apps`. Prove with `selects_across_months`, `says_when_500_are_selected`, `selected_months_stay_loaded` and `a_removal_prunes_and_a_refresh_ends_a_selection_of_months` in `photos_library_continuous_test.dart`.
+- [x] 11.1 Select loaded photos of several months, up to the 500 one request takes, and say so at the limit; a selected month stays loaded. Amend the month-bound selection text in `mobile-apps`. Prove with `selects_across_months`, `says_when_500_are_selected`, `selected_months_stay_loaded` and `a_removal_prunes_the_selection` in `photos_library_continuous_test.dart`.
+- [x] 11.2 Keep the selection through a refresh of the same account: bind it to the new month bodies, drop what is gone, hold Add to album until every selected month was read again, and say why with Retry when one cannot be. Access loss, account change and sign-out still end it. Prove with `app_resume_keeps_the_selection`, `a_replaced_month_keeps_the_photos_still_in_it`, `a_month_no_longer_listed_takes_its_photos`, `an_unreadable_selected_month_holds_add_to_album_until_retry`, `retry_waits_as_the_server_asked`, `a_refresh_closes_the_album_picker`, `overlapping_refreshes_and_late_replies_keep_the_selection`, `a_failed_refresh_keeps_the_selection_for_retry`, `access_lost_ends_the_selection_on_401`, `access_lost_ends_the_selection_on_403` and `a_lost_session_ends_the_selection` in `photos_library_continuous_test.dart`.
 
 ## 12. Previous and Next across months (scope `app-photos`)
 
 Requires: photos-online-library group 8
 
-- [ ] 12.1 Let Previous, Next and swipe go on into the neighboring month, loading it when needed. Amend `photos-library-still-navigation` ("Previous and Next follow the displayed grouping within the opened month"). Prove with `next_on_the_last_photo_opens_the_older_month` and `previous_on_the_first_photo_opens_the_newer_month` in `photos_library_still_navigation_test.dart`.
+- [x] 12.1 Let Previous, Next and swipe go on into the neighboring month, loading it when needed. Amend `photos-library-still-navigation` (now "Previous and Next follow the list's order across months"). Prove with `next_on_the_last_photo_opens_the_older_month` and `previous_on_the_first_photo_opens_the_newer_month` in `photos_library_still_navigation_test.dart`.

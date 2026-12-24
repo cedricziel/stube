@@ -434,6 +434,15 @@ class _Headline extends StatelessWidget {
               style: style.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
             ),
           ],
+          if (status.sentCount > 0 &&
+              status.phase != PhotosBackupPhase.backingUp) ...<Widget>[
+            SizedBox(height: tokens.space1),
+            Text(
+              'Sent, confirming: ${_items(status.sentCount)}',
+              key: const ValueKey('photos-backup-sent-confirming'),
+              style: style.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+          ],
           if (held && status.waitingCount > 0) ...<Widget>[
             SizedBox(height: tokens.space1),
             Text(
@@ -441,7 +450,8 @@ class _Headline extends StatelessWidget {
               style: style.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
             ),
           ],
-          if (lastRun != null) ...<Widget>[
+          if (lastRun != null &&
+              hold != PhotosBackupHold.systemFull) ...<Widget>[
             SizedBox(height: tokens.space1),
             Text(
               'Last backup: ${whenWords(context, lastRun, now())}',

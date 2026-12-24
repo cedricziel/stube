@@ -62,13 +62,15 @@ final class NativeReconcile {
   final String accountKey;
 
   /// Applies [automatic] (the switch) and [policy]; [wanted] says whether the ledger still has the
-  /// item. Every step stands on its own: one that fails (the sweep, the stop, one item) is reported
+  /// item. With automatic off, [stillWanted] (when given) says whether it still is, and is asked
+  /// right before each stop. Every step stands on its own: one that fails (the sweep, the stop, one item) is reported
   /// in [NativeReconciled.failed] and never keeps the next from running, so a failing tidy-up cannot
   /// leave uploads going after the person turned automatic backup off, or on a network they refused.
   Future<NativeReconciled> run({
     required bool automatic,
     required BackupPolicy policy,
     required Future<bool> Function(String itemKey) wanted,
+    Future<bool> Function()? stillWanted,
   }) async {
     var moved = 0, dropped = 0, stillRunning = 0;
     var failed = false, journalUnreadable = false;
@@ -92,7 +94,10 @@ final class NativeReconcile {
     if (!automatic) {
       try {
         // Stopped first, dropped only once nothing runs: a task that does not end in time is
-        // counted, so the person can be told, and the next apply tries again.
+        // counted, so the person can be told, and the next apply tries again. [stillWanted] is
+        // asked right before each stop: a person who turned automatic backup on meanwhile keeps
+        // what they turned on.
+        if (stillWanted != null && !await stillWanted()) return result();
         await uploads.stopAll(accountKey, drop: false);
         final running = [
           for (final c in await uploads.list(accountKey))
@@ -100,7 +105,7 @@ final class NativeReconcile {
         ];
         if (running.isNotEmpty) {
           stillRunning = running.length;
-        } else {
+        } else if (stillWanted == null || await stillWanted()) {
           await uploads.stopAll(accountKey, drop: true);
         }
       } on Object {
