@@ -7,5 +7,5 @@
 ## 2. File and find a bill in Home
 
 - [ ] 2.1 Start with `test_private_pair`, `test_shared_home_viewer_cannot_read_either_file` and `test_failed_write_stops`. Encrypt locally and save only to a new Home folder over authenticated WebDAV and report partial writes.
-- [ ] 2.2 Start with `test_find_in_own_home` and `test_short_read`. Match across lines without fetching images, document scan through download and demonstrate with two synthetic members.
+- [ ] 2.2 Start with `test_find_in_own_home`, `test_short_read` and `test_unreadable_transcript_preserves_matches`. Match across lines without fetching images, document scan through download and demonstrate with two synthetic members.
 - [ ] 2.3 Run focused tests, make spec-check and the verify skill. Require applicable CI and independent review before merging.

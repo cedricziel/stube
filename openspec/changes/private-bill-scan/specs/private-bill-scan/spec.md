@@ -53,3 +53,8 @@ The client SHALL match a nonempty phrase across line breaks and case in Home bil
 
 - **WHEN** another member searches their Home or requests the same relative paths
 - **THEN** no private hit, transcript or original is returned and missing WebDAV paths return 404
+
+#### Scenario: An unreadable transcript alongside a match
+
+- **WHEN** another transcript cannot be decrypted
+- **THEN** the client preserves readable matches and warns that results are incomplete, while an authorization failure still stops the search
