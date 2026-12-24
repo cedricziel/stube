@@ -44,7 +44,7 @@ into transactional replay accept keys. Existing tools keep their input and
 approval contracts. Checking approval alone cannot authorize an old object,
 and saving a reply after commit can duplicate a creation after a crash.
 
-Additive module contract 1.16 exposes a ToolSpec flag and optional ToolCallCtx
+Additive module contract 1.17 exposes a ToolSpec flag and optional ToolCallCtx
 replay state. In WIT this is a boolean, a stored JSON result and a completion
 operation on the current transaction. The tool reauthorizes stored results
 without writing. New mutations store the structured result sealed in the
