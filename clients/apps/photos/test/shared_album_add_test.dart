@@ -242,22 +242,30 @@ void main() {
     WidgetTester tester, {
     List<String>? add,
     AlbumContributions? contributions,
+    VoidCallback? onHostBack,
   }) async {
     final session = await albumSession(tester, accountId: _bea, locks: locks);
     await tester.pumpWidget(
       MaterialApp(
         theme: StubeTheme.light(),
         home: Scaffold(
-          body: SingleChildScrollView(
-            child: OwnerAlbumsSection(
-              addAssetIds: add,
-              contributions: contributions ?? adding,
-              session: session,
-              httpClient: home.client,
-              isSessionActive: (_) => true,
-              onAuthenticationFailure: (_) async {},
-              retryDeadline: (_) => null,
-              onRetryAfter: (_, _) {},
+          body: PopScope<void>(
+            // The page around the picker takes Back to close it.
+            canPop: onHostBack == null,
+            onPopInvokedWithResult: (didPop, _) {
+              if (!didPop) onHostBack!();
+            },
+            child: SingleChildScrollView(
+              child: OwnerAlbumsSection(
+                addAssetIds: add,
+                contributions: contributions ?? adding,
+                session: session,
+                httpClient: home.client,
+                isSessionActive: (_) => true,
+                onAuthenticationFailure: (_) async {},
+                retryDeadline: (_) => null,
+                onRetryAfter: (_, _) {},
+              ),
             ),
           ),
         ),
@@ -440,6 +448,41 @@ void main() {
       [_id(7)],
     ]);
     expect(find.text('Added to Hillside'), findsOneWidget);
+  });
+
+  testWidgets('back_from_the_question_returns_to_the_albums', (tester) async {
+    var hostBacks = 0;
+    await show(tester, add: [_id(7)], onHostBack: () => hostBacks++);
+    await tap(tester, find.bySemanticsLabel('Add to Hillside'));
+    expect(find.text('Add 1 photo'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Add 1 photo'), findsNothing);
+    expect(find.bySemanticsLabel('Add to Hillside'), findsOneWidget);
+    expect(hostBacks, 0);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(hostBacks, 1);
+  });
+
+  testWidgets('the_question_leaves_with_the_picker', (tester) async {
+    await show(tester, add: [_id(7)]);
+    await tap(tester, find.bySemanticsLabel('Add to Hillside'));
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Hillside'), findsNothing);
+  });
+
+  testWidgets('the_owner_can_add_to_an_album_nobody_else_sees', (tester) async {
+    adding.names = (everyone: false, accounts: const []);
+    await show(tester);
+    await tap(tester, find.text('Mine'));
+    await pick(tester);
+    expect(find.text('Nobody else can see this album now.'), findsOneWidget);
+    expect(find.text(location), findsNothing);
+    expect(find.textContaining('with more people later'), findsNothing);
+    await tap(tester, find.text('Add 2 photos'));
+    expect(home.sent('/assets'), hasLength(1));
   });
 
   testWidgets('picker_leaves_out_albums_one_may_only_view', (tester) async {

@@ -300,6 +300,12 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     _keepButton.dispose();
     _name.dispose();
     _description.dispose();
+    if (_question case final question?) {
+      // The tree is being torn down, so the route leaves after this frame.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (question.isActive) question.navigator?.removeRoute(question);
+      });
+    }
     super.dispose();
   }
 
@@ -721,8 +727,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
   int _targetsRead = 0;
   bool _targetsFailed = false;
 
-  /// The shared album the person is asked about before anything is added to it.
-  PhotosAlbumSummary? _confirming;
+  /// The question asked before anything is added to a shared album. It is a page of its own, so
+  /// Back leaves only the question.
+  Route<bool>? _question;
 
   bool _creating = false;
   AlbumCreation? _creation;
@@ -801,6 +808,38 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     } finally {
       if (current()) setState(() => _busy = false);
     }
+  }
+
+  Future<void> _ask(PhotosAlbumSummary album) async {
+    if (_question != null) return;
+    setState(() => _addingTo = null);
+    final session = widget.session;
+    bool current() =>
+        mounted &&
+        identical(session, widget.session) &&
+        widget.isSessionActive(session);
+    final question = DialogRoute<bool>(
+      context: context,
+      builder: (dialog) => Dialog(
+        child: SingleChildScrollView(
+          child: AlbumAddConfirm(
+            album: album,
+            count: widget.addAssetIds!.length,
+            session: session,
+            httpClient: widget.httpClient,
+            isCurrent: current,
+            onAuthenticationFailure: widget.onAuthenticationFailure,
+            contributions: widget.contributions,
+            onAdd: () => Navigator.pop(dialog, true),
+            onCancel: () => Navigator.pop(dialog, false),
+          ),
+        ),
+      ),
+    );
+    _question = question;
+    final add = await Navigator.of(context, rootNavigator: true).push(question);
+    _question = null;
+    if ((add ?? false) && current()) await _add(album);
   }
 
   static bool _mayAddTo(PhotosAlbumSummary album) =>
@@ -1443,12 +1482,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
         ),
       );
     }
-    if (widget.addAssetIds case final assets?) {
-      return switch (_confirming) {
-        null => _list(remaining),
-        final album => _confirm(album, assets.length),
-      };
-    }
+    if (widget.addAssetIds != null) return _list(remaining);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1469,25 +1503,6 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
         ),
         _list(remaining),
       ],
-    );
-  }
-
-  Widget _confirm(PhotosAlbumSummary album, int count) {
-    final session = widget.session;
-    return AlbumAddConfirm(
-      album: album,
-      count: count,
-      session: session,
-      httpClient: widget.httpClient,
-      isCurrent: () =>
-          identical(session, widget.session) && widget.isSessionActive(session),
-      onAuthenticationFailure: widget.onAuthenticationFailure,
-      contributions: widget.contributions,
-      onAdd: () {
-        setState(() => _confirming = null);
-        unawaited(_add(album));
-      },
-      onCancel: () => setState(() => _confirming = null),
     );
   }
 
@@ -1638,10 +1653,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
                         ? null
                         : album.role == 'owner'
                         ? () => _add(album)
-                        : () => setState(() {
-                            _confirming = album;
-                            _addingTo = null;
-                          }),
+                        : () => _ask(album),
                     child: Text(
                       'Add',
                       semanticsLabel: album.description.trim().isEmpty

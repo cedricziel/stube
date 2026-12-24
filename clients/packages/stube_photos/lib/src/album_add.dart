@@ -135,12 +135,14 @@ class _AlbumAddConfirmState extends State<AlbumAddConfirm> {
         for (final member in members) member.id: member.displayName,
       };
       final owner = names[widget.album.owner] ?? 'Its owner';
+      final alone = !audience.everyone && audience.accounts.isEmpty;
       setState(
         () => _audience = [
           _whoSees(audience, names),
           if (_contributes) '$owner can share it with more people later.',
-          'People who see the album can download the originals, which include '
-              'where each photo was taken.',
+          if (!alone)
+            'People who see the album can download the originals, which '
+                'include where each photo was taken.',
         ],
       );
     } on Object {

@@ -440,12 +440,10 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     if (current()) setState(() => _audience = audience);
   }
 
-  /// Whether photos can be put into this shared album from here.
+  /// Whether photos can be put into this album from here.
   bool get _mayAdd => switch (_audience) {
     null => false,
-    final audience =>
-      widget.album.role == 'contributor' ||
-          _owned && (audience.everyone || audience.accounts.isNotEmpty),
+    _ => widget.album.role == 'contributor' || _owned,
   };
 
   Future<void> _openAdd() async {
