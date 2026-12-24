@@ -457,6 +457,14 @@ impl Accounts {
         .bind(creator)
         .execute(tx.conn())
         .await?;
+        events::publish(
+            tx,
+            household.id,
+            events::MEMBERSHIP_CREATED,
+            creator,
+            Role::Owner,
+        )
+        .await?;
         Ok(household)
     }
 
@@ -527,6 +535,7 @@ impl Accounts {
         if inserted.rows_affected() == 0 {
             return Err(AccountError::AlreadyMember);
         }
+        events::publish(tx, household, events::MEMBERSHIP_CREATED, account, role).await?;
         Ok(())
     }
 
@@ -738,6 +747,8 @@ impl Accounts {
         .execute(tx.conn())
         .await?;
         let memberships = memberships_of(&mut tx, account).await?;
+        // Read before the deletion takes its join blocks with it.
+        let households_known = households_of(&mut tx, account).await?;
         sqlx::query("DELETE FROM core.accounts WHERE id = $1")
             .bind(account)
             .execute(tx.conn())
@@ -751,6 +762,9 @@ impl Accounts {
                 role,
             )
             .await?;
+        }
+        for household in households_known {
+            events::publish_deleted(&mut tx, household, account).await?;
         }
         tx.commit().await?;
         Ok(())
@@ -786,6 +800,21 @@ pub(crate) async fn memberships_of(
     rows.into_iter()
         .map(|(household, role)| Ok((household, parse_role(&role)?)))
         .collect()
+}
+
+/// Every household `account` belongs to or has left.
+pub(crate) async fn households_of(
+    tx: &mut InstanceTx,
+    account: AccountId,
+) -> Result<Vec<HouseholdId>, AccountError> {
+    let households = sqlx::query_scalar(
+        "SELECT household_id FROM core.memberships WHERE account_id = $1 \
+         UNION SELECT household_id FROM core.join_blocks WHERE account_id = $1",
+    )
+    .bind(account)
+    .fetch_all(tx.conn())
+    .await?;
+    Ok(households)
 }
 
 pub(crate) fn parse_role(role: &str) -> Result<Role, AccountError> {

@@ -60,7 +60,7 @@ Future<AlbumListing?> askAddAnyway(
     context: context,
     builder: (dialog) => AlertDialog(
       title: Text('Add to ${chosen.listing.name ?? 'this album'} anyway?'),
-      content: StubeMessageBlock.info(message: chosen.warning.text),
+      content: AudienceMessage(offer: offer!, destination: chosen),
       actions: <Widget>[
         TextButton(
           style: touchTarget(),

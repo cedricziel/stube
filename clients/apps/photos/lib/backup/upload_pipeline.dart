@@ -369,6 +369,9 @@ final class UploadPipeline {
   /// A [presence] answer from [checkPresence] that covers the row's content replaces the
   /// uploader's own check for it; one for other content (the row was replaced) is ignored.
   ///
+  /// [onProgress] hears the offsets the server confirmed of this item's content, as the uploader
+  /// reports them.
+  ///
   /// Completing [cancel] stops the request in flight and returns [ItemCancelled].
   Future<ItemOutcome> upload(
     AssetKey key, {
@@ -376,6 +379,7 @@ final class UploadPipeline {
     Future<void>? cancel,
     AssetGeneration? ifGeneration,
     PresenceChecked? presence,
+    void Function(int bytes)? onProgress,
   }) async {
     if (key.deviceId != deviceId) return const ItemNotReady('wrong-device');
     final signal = _Cancel(cancel);
@@ -420,6 +424,7 @@ final class UploadPipeline {
         source: copy.resource.asUploadSource(),
         cancel: cancel,
         presence: presence,
+        onProgress: onProgress,
       );
       switch (result) {
         case UploadCompleted(:final completion):

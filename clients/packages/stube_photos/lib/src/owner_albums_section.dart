@@ -10,8 +10,9 @@ import 'package:stube_ui/stube_ui.dart';
 import 'owner_album_contents_view.dart';
 import 'photos_link_problem.dart';
 import 'photos_search_screen.dart' show photoFindShortcuts;
+import 'photos_send_copy.dart';
 
-/// A session-scoped view of albums the active account owns.
+/// A session-scoped view of the albums the active account owns and of those shared with it.
 class OwnerAlbumsSection extends StatefulWidget {
   /// Creates the list for the active account and shared HTTP client.
   const OwnerAlbumsSection({
@@ -25,6 +26,8 @@ class OwnerAlbumsSection extends StatefulWidget {
     this.loadOnOpen = false,
     this.openAlbumId,
     this.findRequests,
+    this.canShare = false,
+    this.copies,
     this.now,
     super.key,
   });
@@ -59,6 +62,13 @@ class OwnerAlbumsSection extends StatefulWidget {
   /// Focuses the filter on each notification, for a host whose shortcut works outside this list.
   final Listenable? findRequests;
 
+  /// Whether an owner can open the share screen. Off until the server accepts album shares
+  /// (photos-family-albums, group 5).
+  final bool canShare;
+
+  /// Saves an opened photo to the device. Without it, or without its saver, saving is not offered.
+  final PhotosSendCopyService? copies;
+
   /// Clock used by retry countdowns; apps use wall time.
   final DateTime Function()? now;
 
@@ -69,6 +79,12 @@ class OwnerAlbumsSection extends StatefulWidget {
 class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   static const _pageSize = 50;
   final _albums = <PhotosAlbumSummary>[];
+
+  /// Whether the list holds what others share instead of the account's own albums.
+  bool _shared = false;
+
+  /// Display names by account id; empty until a shared album needs one.
+  Map<String, String> _names = const {};
   String? _nextCursor;
   String? _failedCursor;
   bool _failedFirstPage = false;
@@ -210,6 +226,41 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     }
   }
 
+  void _showList({required bool shared}) {
+    if (shared == _shared) return;
+    _filter.clear();
+    _sortByName = false;
+    _shared = shared;
+    _albums.clear();
+    _nextCursor = null;
+    unawaited(_loadFirstPage());
+  }
+
+  /// Albums name their owner by account id only. A name that cannot be read is left out.
+  Future<void> _loadNames() async {
+    final session = widget.session;
+    bool current() =>
+        mounted &&
+        identical(session, widget.session) &&
+        widget.isSessionActive(session);
+    try {
+      final members = await HouseholdMembersClient(
+        session: session,
+        httpClient: widget.httpClient,
+        isCurrent: current,
+        onAuthenticationFailure: widget.onAuthenticationFailure,
+      ).listMembers();
+      if (!current()) return;
+      setState(
+        () => _names = {
+          for (final member in members) member.id: member.displayName,
+        },
+      );
+    } on Object {
+      // The album is useful without the name.
+    }
+  }
+
   Future<void> _openLinkedAlbum() async {
     final id = _linkedId;
     final session = widget.session;
@@ -222,11 +273,12 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
         httpClient: widget.httpClient,
         isCurrent: () => _current(generation, session),
         onAuthenticationFailure: widget.onAuthenticationFailure,
-      ).ownedAlbum(id);
+      ).album(id);
       if (!_current(generation, session)) return;
       setState(() {
         _linkedId = null;
         _listUnread = true;
+        _shared = album.role != 'owner';
         // Only the list shows a count, and it reloads before it is shown.
         _openAlbum = PhotosAlbumSummary(
           id: album.id,
@@ -234,10 +286,12 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
           description: album.description,
           role: album.role,
           count: 0,
-          shared: false,
+          shared: _shared,
           updatedAt: album.updatedAt,
+          owner: album.owner,
         );
       });
+      if (_shared) unawaited(_loadNames());
     } on Object catch (error) {
       if (!_current(generation, session)) return;
       final problem = error is StubeProblem ? error : null;
@@ -305,6 +359,11 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
     _returnToList(opener);
   }
 
+  void _leftAlbum() {
+    _needsRefresh = true;
+    _returnToAlbums();
+  }
+
   Future<void> _loadNextPage() async {
     if (_remaining != null || _loading || _loadingMore || _failedFirstPage) {
       return;
@@ -332,7 +391,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
         httpClient: widget.httpClient,
         isCurrent: () => _current(generation, session),
         onAuthenticationFailure: widget.onAuthenticationFailure,
-      ).listAlbums(cursor: cursor, limit: _pageSize);
+      ).listAlbums(cursor: cursor, limit: _pageSize, shared: _shared);
       if (!_current(generation, session)) return;
       setState(() {
         if (replace) _albums.clear();
@@ -344,6 +403,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
         _loading = false;
         _loadingMore = false;
       });
+      if (_shared && replace && _albums.isNotEmpty) unawaited(_loadNames());
     } on Object catch (error) {
       if (!_current(generation, session)) return;
       final problem = error is StubeProblem
@@ -967,6 +1027,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
   Widget? _albumSubtitle(PhotosAlbumSummary album) {
     final description = album.description.trim();
     final details = [
+      if (_names[album.owner] case final name? when album.role != 'owner')
+        'Shared by $name',
       if (widget.addAssetIds == null)
         album.count == 1 ? '1 photo' : '${album.count} photos',
       if (description.isNotEmpty) description,
@@ -995,6 +1057,10 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
         onRetryAfter: widget.onRetryAfter,
         now: widget.now,
         onMembershipChanged: () => _needsRefresh = true,
+        ownerName: _names[openAlbum.owner],
+        onLeft: _leftAlbum,
+        canShare: widget.canShare,
+        copies: widget.copies,
         focusBackOnOpen:
             _sectionFocus.hasFocus &&
             FocusManager.instance.highlightMode ==
@@ -1022,6 +1088,28 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
               ),
       );
     }
+    if (widget.addAssetIds != null) return _list(remaining);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Center(
+          child: SegmentedButton<bool>(
+            segments: const [
+              ButtonSegment(value: false, label: Text('My albums')),
+              ButtonSegment(value: true, label: Text('Shared with me')),
+            ],
+            selected: {_shared},
+            onSelectionChanged: _busy || remaining != null
+                ? null
+                : (choice) => _showList(shared: choice.single),
+          ),
+        ),
+        _list(remaining),
+      ],
+    );
+  }
+
+  Widget _list(Duration? remaining) {
     if (_loading && _albums.isEmpty) {
       return const StubeLoading(label: 'Loading albums');
     }
@@ -1056,7 +1144,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
       children: [
         if (_loading) const StubeLoading(label: 'Refreshing albums'),
         if (_loadingMore) const StubeLoading(label: 'Loading more albums'),
-        if (error == null)
+        if (error == null && !_shared)
           TextButton.icon(
             focusNode: _newAlbum,
             onPressed: _loading || _loadingMore || _busy || remaining != null
@@ -1091,10 +1179,17 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
           ],
         ),
         if (_albums.isEmpty)
-          const StubeEmptyState(
-            title: 'No albums yet',
-            description: 'Albums you own will appear here.',
-          ),
+          _shared
+              ? const StubeEmptyState(
+                  title: 'Nothing shared with you yet',
+                  description:
+                      'Albums people in your household share with you will '
+                      'appear here.',
+                )
+              : const StubeEmptyState(
+                  title: 'No albums yet',
+                  description: 'Albums you own will appear here.',
+                ),
         if (_albums.isNotEmpty && matches.isEmpty)
           Semantics(
             liveRegion: true,

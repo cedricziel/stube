@@ -1,0 +1,425 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:stube_photos/stube_photos.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+import 'support/album_session.dart';
+import 'support/app_fixture.dart';
+import 'support/send_copy_fixture.dart';
+
+const _album = 'stube:photos:album:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
+const _photo = 'stube:photos:asset:00000000-0000-7000-8000-000000000001';
+const _alex = 'stube:core:account:00000000-0000-7000-8000-00000000000a';
+const _bea = 'stube:core:account:00000000-0000-7000-8000-00000000000b';
+const _everyone = 'stube:core:household:00000000-0000-7000-8000-0000000000ff';
+const _png =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABAQMAAAAl21bKAAAAA1BMVEX/AAAZ4gk3AAAACklEQVQI12NgAAAAAgAB4iG8MwAAAABJRU5ErkJggg==';
+
+/// The server as Bea sees it: Alex shared one album with her.
+class _Home {
+  final requests = <http.Request>[];
+
+  /// Who the album is shared with.
+  List<String> subjects = [_bea];
+
+  bool membersFail = false;
+  bool originalGone = false;
+
+  late final http.Client client = MockClient((request) async {
+    requests.add(request);
+    final path = request.url.path;
+    final query = request.url.queryParameters;
+    final visible = subjects.isNotEmpty;
+    if (request.method == 'DELETE' && path.startsWith('/api/v1/shares/')) {
+      subjects = [
+        for (final subject in subjects)
+          if (!path.endsWith(subject.split(':').last)) subject,
+      ];
+      return http.Response('', 204);
+    }
+    if (path == '/api/v1/household/members') {
+      if (membersFail) return _problem('Not now', 503);
+      return _page([
+        {'id': _alex, 'display_name': 'Alex', 'role': 'owner'},
+        {'id': _bea, 'display_name': 'Bea', 'role': 'member'},
+      ]);
+    }
+    if (path == '/api/v1/shares') {
+      return _page([
+        for (final subject in subjects)
+          {
+            'id': 'stube:core:share:${subject.split(':').last}',
+            'object': {
+              'id': _album,
+              'type': 'photos/album',
+              'title': 'Hillside',
+              'icon': 'album',
+              'updated_at': '2026-01-01T00:00:00Z',
+              'deep_link': '/photos/albums/x',
+            },
+            'subject': subject,
+            'role': 'viewer',
+            'created_at': '2026-01-01T00:00:00Z',
+          },
+      ]);
+    }
+    if (path == '/api/photos/v1/albums') {
+      return _page([
+        if (query['filter'] == 'shared' && visible) _summary,
+        if (query['filter'] == 'owned')
+          {..._summary, 'title': 'Mine', 'role': 'owner', 'owner': _bea},
+      ]);
+    }
+    if (!visible) return _problem('Not found', 404);
+    if (path.endsWith('/thumbnail/thumb') ||
+        path.endsWith('/thumbnail/preview')) {
+      return http.Response.bytes(base64Decode(_png), 200);
+    }
+    if (path.endsWith('/original')) {
+      return originalGone
+          ? _problem('Not found', 404)
+          : http.Response.bytes(
+              base64Decode(_png),
+              200,
+              headers: {
+                'content-disposition':
+                    'attachment; filename="2026-01-01_000000.png"; '
+                    "filename*=UTF-8''2026-01-01_000000.png",
+              },
+            );
+    }
+    if (path.endsWith('/assets')) {
+      return _page([
+        {
+          'archived': false,
+          'favourite': false,
+          'has_motion': false,
+          'id': _photo,
+          'kind': 'photo',
+          'taken_local': '2026-01-01T00:00:00',
+          'thumb_v': 'v1',
+        },
+      ]);
+    }
+    return _json({
+      ..._summary,
+      'revision': 1,
+      'sort': 'taken_desc',
+      'created_at': '2026-01-01T00:00:00Z',
+    });
+  });
+
+  static const _summary = {
+    'count': 1,
+    'description': '',
+    'id': _album,
+    'owner': _alex,
+    'role': 'viewer',
+    'shared': true,
+    'title': 'Hillside',
+    'updated_at': '2026-01-01T00:00:00Z',
+  };
+
+  static http.Response _json(Object body) => http.Response(
+    jsonEncode(body),
+    200,
+    headers: {'content-type': 'application/json'},
+  );
+
+  static http.Response _page(List<Object> items) =>
+      _json({'items': items, 'next_cursor': null});
+
+  static http.Response _problem(String title, int status) => http.Response(
+    jsonEncode({
+      'type': status == 404
+          ? 'urn:stube:problem:not-found'
+          : 'urn:stube:problem:unavailable',
+      'title': title,
+      'status': status,
+    }),
+    status,
+    headers: {'content-type': 'application/problem+json'},
+  );
+}
+
+void main() {
+  late Directory locks;
+  late _Home home;
+
+  setUp(() async {
+    locks = await Directory.systemTemp.createTemp('shared-albums');
+    home = _Home();
+  });
+
+  tearDown(() async {
+    home.client.close();
+    await locks.delete(recursive: true);
+  });
+
+  Future<void> show(
+    WidgetTester tester, {
+    String? link,
+    List<String>? add,
+    PhotosSendCopyService? copies,
+  }) async {
+    final session = await albumSession(tester, accountId: _bea, locks: locks);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: OwnerAlbumsSection(
+              loadOnOpen: true,
+              openAlbumId: link,
+              addAssetIds: add,
+              copies: copies,
+              session: session,
+              httpClient: home.client,
+              isSessionActive: (_) => true,
+              onAuthenticationFailure: (_) async {},
+              retryDeadline: (_) => null,
+              onRetryAfter: (_, _) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await settle(tester);
+  }
+
+  Future<void> tap(WidgetTester tester, Finder target) async {
+    await tester.ensureVisible(target);
+    await tester.pump();
+    await tester.tap(target);
+    await tester.pump();
+    await settle(tester);
+  }
+
+  Future<void> openShared(
+    WidgetTester tester, {
+    PhotosSendCopyService? copies,
+  }) async {
+    await show(tester, copies: copies);
+    await tap(tester, find.text('Shared with me'));
+    await tap(tester, find.text('Hillside'));
+  }
+
+  Iterable<String> changes() => home.requests
+      .where((request) => request.method != 'GET')
+      .map((request) => '${request.method} ${request.url.path}');
+
+  testWidgets('shared_with_me_lists_albums_with_their_owner', (tester) async {
+    await show(tester);
+    expect(find.text('Mine'), findsOneWidget);
+    expect(find.text('Hillside'), findsNothing);
+
+    await tap(tester, find.text('Shared with me'));
+    expect(find.text('Hillside'), findsOneWidget);
+    expect(find.text('Shared by Alex · 1 photo'), findsOneWidget);
+    expect(find.text('Mine'), findsNothing);
+    expect(find.text('New album'), findsNothing);
+
+    await tap(tester, find.text('My albums'));
+    expect(find.text('Mine'), findsOneWidget);
+    expect(find.text('Hillside'), findsNothing);
+    expect(find.text('New album'), findsOneWidget);
+  });
+
+  testWidgets('no_shared_album_says_so', (tester) async {
+    home.subjects = [];
+    await show(tester);
+    await tap(tester, find.text('Shared with me'));
+    expect(find.text('Nothing shared with you yet'), findsOneWidget);
+  });
+
+  testWidgets('an_unknown_owner_name_does_not_hide_the_album', (tester) async {
+    home.membersFail = true;
+    await show(tester);
+    await tap(tester, find.text('Shared with me'));
+    expect(find.text('1 photo'), findsOneWidget);
+    await tap(tester, find.text('Hillside'));
+    expect(find.byType(StubeMediaTile), findsOneWidget);
+    expect(find.textContaining('Shared by'), findsNothing);
+  });
+
+  testWidgets('photos_are_added_to_own_albums_only', (tester) async {
+    await show(tester, add: [_photo]);
+    expect(find.text('Mine'), findsOneWidget);
+    expect(find.text('Shared with me'), findsNothing);
+  });
+
+  testWidgets('viewer_has_no_edit_actions', (tester) async {
+    await openShared(tester);
+    expect(find.text('Shared by Alex'), findsOneWidget);
+    expect(find.byType(StubeMediaTile), findsOneWidget);
+    expect(find.byTooltip('Edit album Hillside'), findsNothing);
+    expect(find.byTooltip('Show favourites only'), findsNothing);
+
+    await tap(tester, find.byType(StubeMediaTile));
+    await settle(
+      tester,
+      done: () => find.bySemanticsLabel('Photo preview').evaluate().isNotEmpty,
+    );
+    expect(find.bySemanticsLabel('Photo preview'), findsOneWidget);
+    expect(find.text('Remove from album'), findsNothing);
+
+    await tap(tester, find.text('Back to album contents'));
+    await tap(tester, find.text('Back to Albums'));
+    expect(find.byTooltip('Edit album Hillside'), findsNothing);
+    expect(changes(), isEmpty);
+  });
+
+  testWidgets('the_owner_stays_quieter_than_the_title', (tester) async {
+    await openShared(tester);
+    final owner = find.text('Shared by Alex');
+    final theme = Theme.of(tester.element(owner));
+    final style = tester.widget<Text>(owner).style!;
+    expect(style.color, theme.colorScheme.onSurfaceVariant);
+    expect(style.fontSize, theme.textTheme.bodyMedium!.fontSize);
+    expect(
+      tester.getTopLeft(find.byType(StubeMediaGrid)).dy -
+          tester.getBottomLeft(owner).dy,
+      greaterThanOrEqualTo(8),
+    );
+  });
+
+  Future<void> openPhoto(WidgetTester tester, {PhotosCopySaver? saver}) async {
+    await openShared(
+      tester,
+      copies: PhotosSendCopyService(
+        sharer: FakeSharer(),
+        saver: saver,
+        tempRoot: () async => locks,
+        sweepsShareCache: false,
+      ),
+    );
+    await tap(tester, find.byType(StubeMediaTile));
+    await settle(
+      tester,
+      done: () => find.bySemanticsLabel('Photo preview').evaluate().isNotEmpty,
+    );
+  }
+
+  final save = find.text('Save to device');
+  final agree = find.byKey(const ValueKey('photos-send-copy-confirm'));
+
+  testWidgets('a_viewer_saves_a_photo_to_the_device', (tester) async {
+    final saver = FakeSaver();
+    await openPhoto(tester, saver: saver);
+    await tap(tester, save);
+    expect(home.requests.where(_isOriginal), isEmpty);
+
+    await tester.ensureVisible(agree);
+    await tester.tap(agree);
+    await settleOrFail(
+      tester,
+      done: () => find.text(photosSavedMessage).evaluate().isNotEmpty,
+      what: 'the photo to be saved',
+    );
+    expect(saver.saved.single.bytes, base64Decode(_png));
+    expect(saver.saved.single.file.name, '2026-01-01_000000.png');
+    expect(home.requests.where(_isOriginal), hasLength(1));
+    expect(changes(), isEmpty);
+  });
+
+  testWidgets('a_photo_that_is_gone_is_not_saved', (tester) async {
+    home.originalGone = true;
+    final saver = FakeSaver();
+    await openPhoto(tester, saver: saver);
+    await tap(tester, save);
+    await tester.ensureVisible(agree);
+    await tester.tap(agree);
+    await settleOrFail(
+      tester,
+      done: () =>
+          find.textContaining('Nothing was saved').evaluate().isNotEmpty,
+      what: 'the refusal',
+    );
+    expect(saver.saved, isEmpty);
+  });
+
+  testWidgets('saving_is_not_offered_where_the_device_cannot', (tester) async {
+    await openPhoto(tester);
+    expect(find.bySemanticsLabel('Photo preview'), findsOneWidget);
+    expect(save, findsNothing);
+  });
+
+  testWidgets('leaving_ends_the_share_that_names_the_person', (tester) async {
+    await openShared(tester);
+    await tap(tester, find.text('Leave album'));
+    expect(changes(), isEmpty);
+    expect(
+      find.text('Leave “Hillside”? You will no longer see it.'),
+      findsOneWidget,
+    );
+    await tap(tester, find.text('Cancel'));
+    expect(changes(), isEmpty);
+
+    await tap(tester, find.text('Leave album'));
+    await tap(tester, find.text('Leave'));
+    expect(changes(), ['DELETE /api/v1/shares/stube:core:share:${_id(_bea)}']);
+    expect(find.text('Nothing shared with you yet'), findsOneWidget);
+  });
+
+  testWidgets('an_album_for_everyone_cannot_be_left', (tester) async {
+    home.subjects = [_everyone];
+    await openShared(tester);
+    await tap(tester, find.text('Leave album'));
+    expect(
+      find.text(
+        '“Hillside” is shared with everyone in the household, so you cannot '
+        'leave it.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Leave'), findsNothing);
+    expect(changes(), isEmpty);
+  });
+
+  testWidgets('leaving_says_when_the_album_stays', (tester) async {
+    home.subjects = [_bea, _everyone];
+    await openShared(tester);
+    await tap(tester, find.text('Leave album'));
+    expect(
+      find.text(
+        'Leave “Hillside”? It is also shared with everyone in the household, '
+        'so you will still see it.',
+      ),
+      findsOneWidget,
+    );
+    await tap(tester, find.text('Leave'));
+    expect(home.subjects, [_everyone]);
+    expect(find.text('Hillside'), findsOneWidget);
+  });
+
+  testWidgets('an_ended_share_leaves_the_list_on_the_way_back', (tester) async {
+    await openShared(tester);
+    home.subjects = [];
+    await tap(tester, find.byTooltip('Refresh album contents'));
+    expect(find.byType(StubeMediaTile), findsNothing);
+    expect(find.text('Leave album'), findsNothing);
+    await tap(tester, find.text('Back to Albums'));
+    expect(find.text('Hillside'), findsNothing);
+  });
+
+  testWidgets('a_link_opens_a_shared_album', (tester) async {
+    await show(tester, link: _album);
+    expect(find.text('Hillside'), findsOneWidget);
+    expect(find.text('Shared by Alex'), findsOneWidget);
+    expect(find.byType(StubeMediaTile), findsOneWidget);
+
+    await tap(tester, find.text('Back to Albums'));
+    expect(find.text('Hillside'), findsOneWidget);
+    expect(find.text('Mine'), findsNothing);
+  });
+}
+
+bool _isOriginal(http.Request request) =>
+    request.url.path.endsWith('/original');
+
+String _id(String global) => global.split(':').last;

@@ -3,28 +3,39 @@ import 'package:flutter/services.dart';
 
 /// Keeps the app working for a run after the person leaves it.
 abstract interface class RunKeeper {
-  /// Asks the phone to; false when it will not, so leaving the app ends the run.
+  /// Asks the phone to; false when it will not, so leaving the app ends the run. On an iPhone the
+  /// answer comes once the system has started the task, not when it accepted the request.
   Future<bool> hold();
 
-  /// Says in the phone's notification how far the run is.
-  Future<void> show({required int done, required int? total});
+  /// Says in the phone's notification how far the run is: [done] of [total] items, and [bytes] of
+  /// [bytesTotal] inside them, which moves while one large item goes.
+  Future<void> show({
+    required int done,
+    required int? total,
+    int bytes = 0,
+    int? bytesTotal,
+  });
 
   /// Lets go: the run is over.
   Future<void> release();
 
-  /// Called when the phone takes the hold back while the run goes.
+  /// Called when the phone takes the hold back while the run goes, in front of the person or not.
   set onLost(VoidCallback? callback);
 }
 
-/// The foreground service behind `MainActivity`, on Android. Elsewhere, and on a phone that
-/// refuses, nothing holds the run; nothing is thrown.
+/// The foreground service behind `MainActivity` on Android, and on an iPhone the system's
+/// continued processing task (iOS 26 and later). Elsewhere, and on a phone that refuses, nothing
+/// holds the run; nothing is thrown.
 final class MethodChannelRunKeeper implements RunKeeper {
   /// The app's channel.
   MethodChannelRunKeeper();
 
   static const _channel = MethodChannel('dev.stube.photos/run');
 
-  bool get _android => defaultTargetPlatform == TargetPlatform.android;
+  bool get _supported => switch (defaultTargetPlatform) {
+    TargetPlatform.android || TargetPlatform.iOS => true,
+    _ => false,
+  };
 
   VoidCallback? _lost;
 
@@ -32,8 +43,17 @@ final class MethodChannelRunKeeper implements RunKeeper {
   Future<bool> hold() async => await _call<bool>('hold') ?? false;
 
   @override
-  Future<void> show({required int done, required int? total}) =>
-      _call<void>('show', {'done': done, 'total': total});
+  Future<void> show({
+    required int done,
+    required int? total,
+    int bytes = 0,
+    int? bytesTotal,
+  }) => _call<void>('show', {
+    'done': done,
+    'total': total,
+    'bytes': bytes,
+    'bytesTotal': bytesTotal,
+  });
 
   @override
   Future<void> release() => _call<void>('release');
@@ -42,7 +62,7 @@ final class MethodChannelRunKeeper implements RunKeeper {
   set onLost(VoidCallback? callback) => _lost = callback;
 
   Future<T?> _call<T>(String method, [Object? arguments]) async {
-    if (!_android) return null;
+    if (!_supported) return null;
     try {
       // Listened from the first call on: there is an app, and so a channel, only then.
       _channel.setMethodCallHandler((call) async {
