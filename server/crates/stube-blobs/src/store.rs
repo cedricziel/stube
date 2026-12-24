@@ -561,9 +561,12 @@ impl BlobStore {
         let household = commit.household;
         let hash = commit.staged.digests.blake3;
         let conn = tx.conn();
+        // Sent again is used again: an unreferenced blob starts its grace over, so that it
+        // cannot be collected before the sender refers to it.
         let marked = sqlx::query(
             "UPDATE core.blobs SET state = 'present', last_verified_at = now(), \
-             pending_since = NULL \
+             pending_since = NULL, \
+             unreferenced_since = CASE WHEN unreferenced_since IS NOT NULL THEN now() END \
              WHERE household_id = $1 AND hash = $2 AND state IN ('pending', 'present')",
         )
         .bind(household.uuid())

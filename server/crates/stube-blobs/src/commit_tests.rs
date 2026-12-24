@@ -246,6 +246,34 @@ async fn a_failed_publish_keeps_the_pending_row_of_another_upload_of_the_same_co
 }
 
 #[tokio::test]
+async fn content_sent_again_starts_its_grace_again() {
+    let fx = Fixture::new().await;
+    let first = fx.open(fx.household, 6, b"").await;
+    assert_eq!(
+        fx.finish_upload(first, Body::from("photo!")).await,
+        StatusCode::CREATED
+    );
+    // Nothing refers to it, and has not for longer than any grace.
+    fx.sql("UPDATE core.blobs SET unreferenced_since = now() - interval '30 days'")
+        .await;
+
+    let again = fx.open(fx.household, 6, b"").await;
+    assert_eq!(
+        fx.finish_upload(again, Body::from("photo!")).await,
+        StatusCode::CREATED
+    );
+
+    // Whoever sent it has yet to refer to it: a collection must not take it first.
+    let mut tx = fx.tx(fx.household).await;
+    let fresh: bool =
+        sqlx::query_scalar("SELECT unreferenced_since > now() - interval '1 hour' FROM core.blobs")
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+    assert!(fresh);
+}
+
+#[tokio::test]
 async fn a_failed_publish_alone_takes_its_pending_row_back() {
     let (writes, mut asked) = mpsc::unbounded_channel();
     let fx = Fixture::over(Arc::new(Asking {
