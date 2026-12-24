@@ -2,7 +2,7 @@
 
 ## 1. Isolate submission credentials
 
-- [ ] 1.1 Start with `submission_link_has_only_submit_scope` and `submission_role_rejects_members`. Allow a link-only submit role, keep it out of member changes and verify live credentials. This unblocks blind uploads.
+- [ ] 1.1 Start with `submission_link_has_only_submit_scope`, `submission_issuer_needs_edit` and `submission_role_rejects_members`. Allow a link-only submit role, keep it out of member changes and verify live credentials. This unblocks blind uploads.
 
 ## 2. Accept a file
 
@@ -11,7 +11,7 @@
 
 ## 3. Manage requests
 
-- [ ] 3.1 Start with `creator_lists_only_own_links` and `owner_link_parity`. Support paged creator review via REST and MCP and retain authenticated REST revocation. Regenerate clients.
+- [ ] 3.1 Start with `creator_lists_only_own_links`, `creator_can_stop_request_after_losing_share` and `owner_link_parity`. Support paged creator review via REST and MCP and retain authenticated REST revocation. Regenerate clients.
 
 ## 4. Submit from a browser
 

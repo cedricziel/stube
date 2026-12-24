@@ -71,3 +71,14 @@ without disclosing secrets, deleting files or needing household administration.
 
 - **WHEN** a caller with matching module access uses GET /api/v1/share-links?mine=true and core_list_my_links
 - **THEN** both return the same live links without secrets and the tool excludes modules outside its approved scopes
+
+#### Scenario: Manager cannot grant missing edit access
+
+- **WHEN** a caller with share and view but no edit requests an upload link
+- **THEN** return 403 urn:stube:problem:forbidden
+
+#### Scenario: Creator loses sharing rights
+
+- **WHEN** the creator loses share permission and revokes their request by id
+- **THEN** return 204 without disclosing the folder or its contents
+- **AND** a different viewer without share receives 403 urn:stube:problem:forbidden

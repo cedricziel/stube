@@ -14,12 +14,16 @@ No ModuleCtx or web contract change.
 
 ## Decisions
 
-1. Allow a link-only relation implying submit. Use one scope calculation in
+1. Allow a link-only relation implying submit. Files defines submit as
+   edit OR uploader. An account can only satisfy this through edit. Issuance
+   checks both share and submit, so a manager with only share cannot issue. Use one scope calculation in
    issuance and live verification. Keep normal share validation for all other
    relations. Limit gateway access to an explicitly submit-scoped module route.
 2. Use core.share_links and existing tuples, expiry, revocation and idempotency.
    Filter by authenticated creator before pagination and bind cursors to that
-   filter. Keep object resolution and authorization. Never list secrets.
+   filter. Keep object resolution and authorization.
+   A creator may revoke their own request by id even after losing share.
+   This gives them no visibility into a folder they can no longer read. Never list secrets.
 3. Check live submit permission before accepting bytes and again under the
    household write lock before committing. Use managed folders, normal Files
    name validation, automatic conflict renaming, locks, blob receipts, quota,

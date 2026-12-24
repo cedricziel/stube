@@ -224,7 +224,7 @@ The server SHALL store only a hash of a link token; no later response other than
 
 ### Requirement: List share links
 
-`GET /api/v1/share-links?object=<id>` SHALL list the object's live links to callers holding `share` on it; without `object` it SHALL list every live link in the household to callers holding `manage` on the household.
+`GET /api/v1/share-links?object=<id>` SHALL list the object's live links to callers holding `share` on it; with `mine=true` it SHALL restrict results to links created by the caller, including across visible objects without household management. Without either filter it SHALL list every live link in the household to callers holding `manage` on the household.
 
 #### Scenario: Admin oversees all links
 
@@ -238,7 +238,7 @@ The server SHALL store only a hash of a link token; no later response other than
 
 ### Requirement: Redeem a share link
 
-`POST /api/v1/share-links/redeem` with a valid `token` (and `password` when set) SHALL require no authentication and SHALL return an access token valid for at most 10 minutes, bound to the link's household, whose principal is the link, with scope `<module>:read` plus `<module>:write` only when the role implies `edit`.
+`POST /api/v1/share-links/redeem` with a valid `token` (and `password` when set) SHALL require no authentication and SHALL return an access token valid for at most 10 minutes, bound to the link's household, whose principal is the link, with scope `<module>:read` plus `<module>:write` only when the role implies `edit`. A link-only role implying `submit` is the exception. It SHALL receive only `<module>:submit` and a relative submission URL.
 
 #### Scenario: Redeem and read
 
