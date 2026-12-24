@@ -7,17 +7,21 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photos/backup/automatic_backup.dart';
 import 'package:photos/backup/background_tasks.dart';
+import 'package:photos/backup/backup_ledger.dart';
 import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/backup/backup_registration.dart';
 import 'package:photos/backup/backup_run_start.dart';
 import 'package:photos/backup/existing_device_folders.dart';
 import 'package:photos/backup/first_run_launcher.dart';
 import 'package:photos/backup/foreground_run.dart';
+import 'package:photos/backup/ledger_upload_state_store.dart';
 import 'package:photos/backup/library_source.dart';
+import 'package:photos/backup/native_uploads.dart';
 import 'package:photos/backup/pending_continue.dart';
 import 'package:photos/photos_backup_composition.dart';
 import 'package:photos/photos_backup_onboarding.dart';
@@ -69,6 +73,108 @@ void main() {
 
     Future<bool> isOn(PhotosBackup backup) =>
         backup.automatic!.switchFile.isOn();
+
+    group('items sent and not confirmed yet', () {
+      late BackupLedger ledger;
+      late FakeNativeUploads uploads;
+      late String key;
+
+      setUp(() async {
+        key = nativeAccountKey(w.scope);
+        ledger = await BackupLedger.open(NativeDatabase.memory(), w.scope);
+        await ledger.registerDevice(
+          id: 'dev-1',
+          owner: w.scope,
+          household: 'h1',
+          name: 'iPhone',
+          createdAt: DateTime.utc(2026, 3, 1),
+        );
+        await ledger.recordScan('dev-1', [
+          for (final id in ['A', 'B'])
+            ScannedResource(
+              localId: id,
+              resource: 'photo',
+              modifiedAt: DateTime.utc(2026, 3, 1),
+              takenAt: DateTime.utc(2026, 3, 1),
+            ),
+        ]);
+        for (final id in ['A', 'B']) {
+          final asset = AssetKey(
+            deviceId: 'dev-1',
+            localId: id,
+            resource: 'photo',
+          );
+          await ledger.markHashing(asset);
+          await ledger.recordHash(asset, blake3: id * 64, size: 10);
+        }
+        uploads = FakeNativeUploads(chunks);
+      });
+      tearDown(() => ledger.close());
+
+      Future<void> chunk(
+        String id, {
+        required int offset,
+        required int length,
+        NativeChunkResult? result,
+      }) async {
+        File('${chunks.path}/$id-$offset')
+            .writeAsBytesSync(List.filled(length, 1));
+        await uploads.submit(
+          key,
+          NativeTransferPolicy.wifiOnly,
+          id: '$id-$offset',
+          itemKey: ItemKeyCodec.encode(id, 'photo'),
+          file: '$id-$offset',
+          url: 'https://home.example.org/api/v1/uploads/$id',
+          offset: offset,
+          length: length,
+          headers: const {},
+          authorization: 'Bearer t',
+        );
+        if (result != null) await uploads.finish(uploads.chunks.last, result);
+      }
+
+      PhotosBackup backup() => w.makeBackup(
+        offerAutomatic: true,
+        uploads: uploads,
+        tasks: BackgroundTasks(),
+      );
+
+      test('counts an item whose last chunk the server accepted', () async {
+        await chunk(
+          'A',
+          offset: 0,
+          length: 10,
+          result: const NativeAccepted(10),
+        );
+
+        expect(await backup().sentConfirming(ledger, 'dev-1'), 1);
+      });
+
+      test('does not count an item that still has bytes to go, or a chunk '
+          'that runs or failed', () async {
+        await chunk('A', offset: 0, length: 4, result: const NativeAccepted(4));
+        await chunk('B', offset: 0, length: 10);
+
+        expect(await backup().sentConfirming(ledger, 'dev-1'), 0);
+
+        await uploads.finish(uploads.chunks.last, const NativeNetwork(-1009));
+        expect(await backup().sentConfirming(ledger, 'dev-1'), 0);
+      });
+
+      test(
+        'counts nothing, not an error, when the journal cannot be read',
+        () async {
+          uploads.failing['list'] = StateError('no channel');
+
+          expect(await backup().sentConfirming(ledger, 'dev-1'), 0);
+        },
+      );
+
+      test('is null where the system has no uploader', () async {
+        expect(await w.makeBackup().sentConfirming(ledger, 'dev-1'), isNull);
+      });
+    });
 
     test('is named by the ports only when it is offered', () {
       expect(offering().ports.automaticPhone, isNotNull);

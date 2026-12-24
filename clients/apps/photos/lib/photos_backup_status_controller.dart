@@ -34,12 +34,14 @@ class PhotosBackupStatusController {
     this.listLimit = photosBackupListLimit,
     String Function(AssetRow row)? describe,
     this._now = DateTime.now,
+    this._sentConfirming,
   }) : _describe = describe ?? photosBackupItemName;
 
   final BackupLedger _ledger;
   final String _deviceId;
   final String Function(AssetRow row) _describe;
   final DateTime Function() _now;
+  final Future<int?> Function()? _sentConfirming;
 
   /// How many rows each list holds at most.
   final int listLimit;
@@ -120,7 +122,7 @@ class PhotosBackupStatusController {
         _deviceId,
         listLimit: listLimit,
       );
-      next = _statusOf(snapshot);
+      next = _statusOf(snapshot, await _sent());
     } on Object {
       next = PhotosBackupStatus(phase: PhotosBackupPhase.unreadable);
     }
@@ -308,7 +310,19 @@ class PhotosBackupStatusController {
     );
   }
 
-  PhotosBackupStatus _statusOf(LedgerStatusSnapshot snapshot) {
+  /// How many items the system delivered that are not confirmed yet; nothing is shown for a
+  /// journal that cannot be asked.
+  Future<int> _sent() async {
+    final count = _sentConfirming;
+    if (count == null) return 0;
+    try {
+      return await count() ?? 0;
+    } on Object {
+      return 0;
+    }
+  }
+
+  PhotosBackupStatus _statusOf(LedgerStatusSnapshot snapshot, int sent) {
     final now = _now();
     final pause = snapshot.storagePause;
     // A pause holds until its recheck time; at that moment a run may try again.
@@ -334,6 +348,7 @@ class PhotosBackupStatusController {
       ],
       waitingCount: snapshot.notBackedUp,
       waiting: [for (final row in snapshot.openRows) _waitingItem(row, now)],
+      sentCount: sent,
     );
   }
 

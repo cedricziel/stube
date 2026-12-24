@@ -16,6 +16,7 @@ import 'backup/backup_ledger.dart';
 import 'backup/backup_policy.dart';
 import 'backup/backup_registration.dart';
 import 'backup/backup_start.dart';
+import 'backup/backup_status_reader.dart' show BackupLedgerStatus;
 import 'backup/current_household.dart';
 import 'backup/device_conditions.dart';
 import 'backup/first_run_launcher.dart';
@@ -287,6 +288,32 @@ base class PhotosBackup {
       wanted: (_) async => true,
       tasks: _tasks,
     );
+  }
+
+  /// How many items the system has delivered whole and this app has not confirmed yet: the last
+  /// chunk of the item was accepted (`2xx`) and is still in the system's journal, so neither the
+  /// offset nor the Files link was looked at. Null where there is no system uploader. Never
+  /// throws: a journal that cannot be read counts nothing.
+  Future<int?> sentConfirming(BackupLedger ledger, String deviceId) async {
+    final uploads = _nativeUploads;
+    if (uploads == null) return null;
+    try {
+      final reach = <String, int>{};
+      for (final chunk in await uploads.list(nativeAccountKey(scope))) {
+        final result = chunk.result;
+        if (chunk.running || result is! NativeAccepted) continue;
+        final end = result.offset ?? chunk.offset + chunk.length;
+        if (end > (reach[chunk.itemKey] ?? 0)) reach[chunk.itemKey] = end;
+      }
+      if (reach.isEmpty) return 0;
+      final sizes = await ledger.sizesOf(deviceId, reach.keys);
+      return [
+        for (final MapEntry(:key, value: end) in reach.entries)
+          if (sizes[key] case final size? when end >= size) key,
+      ].length;
+    } on Object {
+      return 0;
+    }
   }
 
   Directory get _durable =>

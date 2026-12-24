@@ -464,6 +464,22 @@ void main() {
         );
       }
 
+      test(
+        'a_run_that_ended_system_full_says_more_goes_out_next_time',
+        () async {
+          await cleanScan();
+          controller.runObserver(_p(found: 1, total: 1, active: 1));
+
+          controller.runObserver(_end(1, stop: 'system-full', total: 1));
+          await pumpEventQueue();
+
+          expect(now().hold, PhotosBackupHold.systemFull);
+          expect(now().phase, PhotosBackupPhase.waiting);
+          expect(now().holdEnded, isTrue);
+          expect(now().isClean, isFalse, reason: 'never up to date');
+        },
+      );
+
       test('a_known_hold_is_shown_at_once', () async {
         await cleanScan();
         final read = reads.holdRead(reads.reads);

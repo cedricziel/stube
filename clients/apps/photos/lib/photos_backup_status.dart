@@ -68,6 +68,14 @@ enum PhotosBackupHold {
   /// means for most of a new library.
   queued('queued', 'Waiting for its turn', needsPerson: false),
 
+  /// The system took as many uploads as it takes at once: the run ended on purpose and the rest
+  /// goes with the next run. The normal end of a scheduled run on a big library.
+  systemFull(
+    'system-full',
+    'More photos go out with the next backup',
+    needsPerson: false,
+  ),
+
   /// The item had a problem and is tried again by itself.
   retrying(
     'retrying',
@@ -376,6 +384,7 @@ final class PhotosBackupStatus {
     this.retryingFailed = false,
     this.retryError = false,
     this.lastRunError = false,
+    this.sentCount = 0,
   }) : waitingCount = waitingCount ?? waiting.length,
        failedCount = failedCount ?? failed.length,
        assert(
@@ -431,6 +440,11 @@ final class PhotosBackupStatus {
   /// Items the server has and is still processing (`GET /api/photos/v1/status`).
   final int serverProcessing;
 
+  /// Items whose bytes the system delivered and the app has not confirmed yet ("Sent,
+  /// confirming"). They are not backed up: they stay in [waitingCount] until the offset and the
+  /// Files link are confirmed.
+  final int sentCount;
+
   /// Whether "Retry failed" was asked for and is being carried out.
   final bool retryingFailed;
 
@@ -454,6 +468,7 @@ final class PhotosBackupStatus {
     retryingFailed: retrying,
     retryError: error,
     lastRunError: lastRunError,
+    sentCount: sentCount,
   );
 
   /// This status as the run that is going, or that has just ended, makes it: [phase] with its
@@ -482,6 +497,7 @@ final class PhotosBackupStatus {
     retryingFailed: retryingFailed,
     retryError: retryError,
     lastRunError: lastRunError,
+    sentCount: sentCount,
   );
 
   /// Whether the last run ended with an error of its own (not a hold the screen has words for).

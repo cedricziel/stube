@@ -2,6 +2,7 @@ import 'package:drift/drift.dart';
 
 import 'backup_ledger.dart';
 import 'ledger_database.dart';
+import 'ledger_upload_state_store.dart' show ItemKeyCodec;
 
 /// What the ledger knows about one device's backup, read in one transaction (mobile-apps 18.1b).
 ///
@@ -139,6 +140,34 @@ extension BackupLedgerStatus on BackupLedger {
       );
     }),
   );
+
+  /// The size in bytes of each resource of [deviceId] that [itemKeys] name and the ledger knows
+  /// the size of. A key that is not an item key, or names nothing here, is left out.
+  Future<Map<String, int>> sizesOf(
+    String deviceId,
+    Iterable<String> itemKeys,
+  ) => _guard((type) => LedgerReadFailed(causeType: type), () async {
+    final sizes = <String, int>{};
+    for (final key in itemKeys) {
+      final ({String localId, String resource}) id;
+      try {
+        id = ItemKeyCodec.decode(key);
+      } on FormatException {
+        continue;
+      }
+      final row =
+          await (database.select(database.assets)..where(
+                (a) =>
+                    a.deviceId.equals(deviceId) &
+                    a.localId.equals(id.localId) &
+                    a.resource.equals(id.resource),
+              ))
+              .getSingleOrNull();
+      final size = row?.size;
+      if (size != null) sizes[key] = size;
+    }
+    return sizes;
+  });
 
   /// Puts the failed rows of [deviceId] back to `pending` with a fresh attempt count and no
   /// problem, in one statement, and returns how many it moved.
