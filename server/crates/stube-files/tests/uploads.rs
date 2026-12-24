@@ -1528,6 +1528,14 @@ async fn restore_at_maximum_file_depth() {
     for _ in 1..stube_files::tree::MAX_DEPTH {
         world.root = common::linked_folder(&mut tx, &world.alice, space, world.root, "sub").await;
     }
+    // Give view directly so view -> edit does not need a 33rd hop.
+    // The own and edit walks still traverse all 32 parents.
+    grant(
+        &mut tx,
+        &world.alice,
+        vec![(folder(world.root), "viewer", account_of(&world.alice))],
+    )
+    .await;
     tx.commit().await.unwrap();
     let id = create_file(&world, "budget.txt", b"budget").await;
     assert_eq!(
