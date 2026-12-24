@@ -1,0 +1,152 @@
+//! Conditional transfers at the native address book endpoint.
+
+use crate::{Book, Card, MAX_CARD_BYTES};
+use axum::{
+    Extension,
+    body::{Body, to_bytes},
+    extract::State,
+    response::{IntoResponse, Response},
+    routing::any,
+};
+use http::{
+    HeaderMap, Method, StatusCode as Status, Uri,
+    header::{CONTENT_LENGTH, CONTENT_TYPE, IF_MATCH, IF_NONE_MATCH},
+};
+use stube_sdk::{ETag, IfMatch, IfNoneMatch, ModuleCtx, Principal, Problem, ProtocolSpec};
+use uuid::Uuid;
+
+const BOOK: &str = "/dav/contacts/household/";
+const VCARD: &str = "text/vcard; charset=utf-8";
+
+pub(super) fn routes() -> Vec<ProtocolSpec> {
+    vec![ProtocolSpec::new("/dav/contacts/{*path}", any(handle))]
+}
+
+fn resource(path: &str) -> Option<&str> {
+    let name = path.strip_prefix(BOOK)?;
+    (name.len() <= 255
+        && !matches!(name, "" | "." | "..")
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"-_.~".contains(&c)))
+    .then_some(name)
+}
+
+fn error(name: &str) -> Response {
+    (Status::FORBIDDEN,[(CONTENT_TYPE,"application/xml; charset=utf-8")],
+        format!(r#"<D:error xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:carddav"><C:{name}/></D:error>"#)).into_response()
+}
+
+fn problem(p: Problem) -> Response {
+    if p.status() == Status::CONFLICT {
+        error("no-uid-conflict")
+    } else {
+        p.status().into_response()
+    }
+}
+
+fn tag(id: Uuid) -> ETag {
+    ETag::new(id.to_string()).unwrap_or_else(|| unreachable!("UUID is a valid opaque tag"))
+}
+
+struct Request {
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    matching: IfMatch,
+    none: IfNoneMatch,
+}
+
+async fn handle(
+    State(ctx): State<ModuleCtx>,
+    Extension(principal): Extension<Principal>,
+    (method, uri, headers): (Method, Uri, HeaderMap),
+    matching: IfMatch,
+    none: IfNoneMatch,
+    body: Body,
+) -> Response {
+    let request = Request {
+        method,
+        uri,
+        headers,
+        matching,
+        none,
+    };
+    let Ok(bytes) = to_bytes(body, MAX_CARD_BYTES).await else {
+        return Status::PAYLOAD_TOO_LARGE.into_response();
+    };
+    let mut book = match Book::open(&ctx, &principal).await {
+        Ok(book) => book,
+        Err(p) => return problem(p),
+    };
+    let result = transfer(&mut book, &request, &bytes).await;
+    match result {
+        Ok(response) => match book.commit().await {
+            Ok(()) => response,
+            Err(p) => problem(p),
+        },
+        Err(response) => response,
+    }
+}
+
+async fn transfer(book: &mut Book, req: &Request, body: &[u8]) -> Result<Response, Response> {
+    let href = resource(req.uri.path()).ok_or_else(|| Status::NOT_FOUND.into_response())?;
+    if !matches!(
+        req.method,
+        Method::GET | Method::HEAD | Method::PUT | Method::DELETE
+    ) {
+        return Err(Status::METHOD_NOT_ALLOWED.into_response());
+    }
+    let current = book.get(href).await.map_err(problem)?;
+    if matches!(req.method, Method::GET | Method::HEAD) {
+        let (id, source) = current.ok_or_else(|| Status::NOT_FOUND.into_response())?;
+        let etag = tag(id);
+        req.matching.check(&etag).map_err(problem)?;
+        req.none.check(&etag).map_err(IntoResponse::into_response)?;
+        let len = source.len().to_string();
+        let data = if req.method == Method::HEAD {
+            String::new()
+        } else {
+            source
+        };
+        return Ok((etag, [(CONTENT_TYPE, VCARD), (CONTENT_LENGTH, &len)], data).into_response());
+    }
+    let create = req.method == Method::PUT
+        && req.headers.get(IF_NONE_MATCH).is_some_and(|v| v == "*")
+        && !req.headers.contains_key(IF_MATCH);
+    let expected = if create {
+        if current.is_some() {
+            return Err(Status::PRECONDITION_FAILED.into_response());
+        }
+        None
+    } else {
+        if req.headers.get(IF_MATCH).and_then(ETag::parse).is_none()
+            || req.headers.get_all(IF_MATCH).iter().count() != 1
+            || req.headers.contains_key(IF_NONE_MATCH)
+        {
+            return Err(Status::PRECONDITION_REQUIRED.into_response());
+        }
+        let (id, _) = current.ok_or_else(|| Status::PRECONDITION_FAILED.into_response())?;
+        req.matching.check(&tag(id)).map_err(problem)?;
+        Some(id)
+    };
+    if let (Method::DELETE, Some(id)) = (&req.method, expected) {
+        book.delete(href, id).await.map_err(problem)?;
+        return Ok(Status::NO_CONTENT.into_response());
+    }
+    let card = std::str::from_utf8(body)
+        .ok()
+        .and_then(Card::parse)
+        .ok_or_else(|| error("valid-address-data"))?;
+    let (status, id) = match expected {
+        Some(id) => (
+            Status::NO_CONTENT,
+            book.replace(href, id, &card).await.map_err(problem)?,
+        ),
+        None => (
+            Status::CREATED,
+            book.create(href, &card).await.map_err(problem)?,
+        ),
+    };
+    Ok((status, tag(id), ()).into_response())
+}

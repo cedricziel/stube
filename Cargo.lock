@@ -5308,6 +5308,8 @@ dependencies = [
 name = "stube-contacts"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "http",
  "sqlx",
  "stube-authz",
  "stube-db",
@@ -5315,6 +5317,7 @@ dependencies = [
  "stube-sdk",
  "stube-testkit",
  "tokio",
+ "tower",
  "uuid",
 ]
 

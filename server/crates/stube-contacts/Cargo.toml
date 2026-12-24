@@ -15,12 +15,15 @@ kind = "module"
 workspace = true
 
 [dependencies]
+axum = { workspace = true, default-features = false }
+http.workspace = true
 stube-sdk.workspace = true
 sqlx = { workspace = true, features = ["postgres", "uuid"] }
 uuid = { workspace = true, features = ["v7"] }
 
 [dev-dependencies]
 stube-identity.workspace = true
+tower = { workspace = true, features = ["util"] }
 stube-authz.workspace = true
 stube-db = { workspace = true, features = ["testing"] }
 stube-sdk = { workspace = true, features = ["core-mint"] }
