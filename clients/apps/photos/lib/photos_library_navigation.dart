@@ -82,6 +82,7 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
   void initState() {
     super.initState();
     widget.searchOffered?.addListener(_offerChanged);
+    _monthTitle.goToMonth.addListener(_offerChanged);
   }
 
   @override
@@ -185,6 +186,8 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
           ),
         ],
         actions: <Widget>[
+          if (_current == 0 && _monthTitle.goToMonth.value != null)
+            PhotosLibraryGoToMonthAction(title: _monthTitle),
           if (_searchShown)
             _SearchAction(onPressed: () => widget.onSearch!(focusQuery: false)),
           _AccountAvatar(name: widget.accountName, onPressed: widget.onAccount),

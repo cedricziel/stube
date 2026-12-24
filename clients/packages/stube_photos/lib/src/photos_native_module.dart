@@ -7,6 +7,7 @@ import 'package:stube_module/stube_module.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'owner_albums_section.dart';
+import 'photos_library_go_to_month.dart';
 import 'photos_library_month_loader.dart';
 import 'photos_library_read_signal.dart';
 import 'photos_library_screen.dart';
@@ -262,6 +263,7 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
                     onPressed: _openAlbums,
                     child: const Text('Albums'),
                   ),
+                  PhotosLibraryGoToMonthAction(title: _monthTitle),
                   if (shown)
                     IconButton(
                       tooltip: 'Search',
