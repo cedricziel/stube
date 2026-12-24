@@ -156,6 +156,30 @@ mod tests {
         assert_eq!(tuples_naming(&mut tx, &x).await, 1);
     }
 
+    /// The membership triggers move whole rows between the two tables (`SELECT *`): a
+    /// column added to one and not the other would fail every removal of a member.
+    #[tokio::test]
+    async fn held_tuples_have_the_columns_of_tuples() {
+        let fx = Fixture::new().await;
+        let mut tx = fx.db().instance_tx().await.unwrap();
+        let mut columns = Vec::new();
+        for table in ["authz_tuples", "authz_held_tuples"] {
+            let of_table: Vec<(String, String, bool)> = sqlx::query_as(
+                "SELECT attname::text, format_type(atttypid, atttypmod), attnotnull \
+                   FROM pg_attribute \
+                  WHERE attrelid = ('core.' || $1)::regclass AND attnum > 0 AND NOT attisdropped \
+                  ORDER BY attnum",
+            )
+            .bind(table)
+            .fetch_all(tx.conn())
+            .await
+            .unwrap();
+            columns.push(of_table);
+        }
+        assert_ne!(columns[0], []);
+        assert_eq!(columns[0], columns[1]);
+    }
+
     #[tokio::test]
     async fn deleted_account_keeps_nothing_aside() {
         let fx = Fixture::new().await;
