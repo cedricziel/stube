@@ -129,8 +129,20 @@ The Library SHALL let the person select loaded photos of any months in the list,
 
 - **WHEN** a selected photo is removed or denied
 - **THEN** it leaves the selection and the others stay
-- **WHEN** the Library is refreshed, access is lost or the account changes
-- **THEN** the selection ends
+- **WHEN** access is lost, the account changes or the person signs out
+- **THEN** the selection ends at once
+
+#### Scenario: Refresh while selecting
+
+- **WHEN** the Library is refreshed, as it is when the app returns to the foreground, while photos are selected
+- **THEN** selection mode stays on, an open album picker closes, and Add to album waits until every selected month was read again
+- **WHEN** those months were read
+- **THEN** a selected photo still in its month with the same id and thumbnail version stays selected, one that is gone or whose month is gone leaves the selection and the count says so, and photos new to a month change nothing
+
+#### Scenario: A selected month cannot be read
+
+- **WHEN** a month with selected photos cannot be read again
+- **THEN** its photos stay selected, Add to album is not offered, and the reason is shown next to it with Retry, which sends nothing before `Retry-After` has passed
 
 ### Requirement: Library keeps a bounded amount in memory
 
