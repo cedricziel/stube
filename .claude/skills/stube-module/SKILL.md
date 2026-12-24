@@ -64,6 +64,8 @@ For blind submissions, declare a link-only relation implying `submit` and use
 `ScopeLevel::Submit` on a bearer-only route. Check the link principal and the
 exact destination in the service. Never grant view or edit to the link.
 
+Tasks uses the SDK default purge for its household tables. Its shared shopping data goes only in owner-authorized household exports under `tasks/shopping.json`. Account exports must omit it, including for members who can edit the list. The host checks `view` before object resolution and the module queries only the supplied IDs under forced RLS.
+
 ## Tests a module change needs
 
 The spec rules in `openspec/config.yaml` turn into tests: a denied-authorization variant for every read or write of user data, REST/MCP parity for each capability exposed both ways, the problem `type` and status for each error, and a retry with the same `Idempotency-Key` for each mutation. Write each test first and watch it fail.

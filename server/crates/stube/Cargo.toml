@@ -39,6 +39,7 @@ stube-identity.workspace = true
 stube-jobs.workspace = true
 stube-mcp.workspace = true
 stube-music = { workspace = true, optional = true }
+stube-tasks = { workspace = true, optional = true }
 stube-photos = { workspace = true, optional = true }
 stube-search.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }
@@ -61,6 +62,7 @@ default = ["files", "music", "photos"]
 files = ["dep:stube-files"]
 # The Music module (music design D1).
 music = ["dep:stube-music"]
+tasks = ["dep:stube-tasks"]
 # The Photos module (photos design D1).
 photos = ["dep:stube-photos"]
 

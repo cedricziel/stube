@@ -4,8 +4,8 @@ Start each task with the named failing test. Land groups in order, one PR each.
 
 ## 1. Isolate the household list
 
-- [ ] 1.1 `shopping_isolated_by_household` proves the Tasks module migration, forced RLS and tenant purge. Register the feature and update stube-module.
-- [ ] 1.2 `mixed_shopping_resolution_hides_denials`, `account_exports_omit_shopping` and `shopping_json_preserves_state` cover permissions, resolution and portable export before members enter data.
+- [x] 1.1 `shopping_isolated_by_household` proves the Tasks module migration, forced RLS and tenant purge. Register the feature and update stube-module.
+- [x] 1.2 `mixed_shopping_resolution_hides_denials`, `account_exports_omit_shopping` and `shopping_json_preserves_state` cover permissions, resolution and portable export before members enter data.
 
 ## 2. Add and read groceries
 

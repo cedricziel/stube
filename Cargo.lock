@@ -5223,6 +5223,7 @@ dependencies = [
  "stube-photos",
  "stube-sdk",
  "stube-search",
+ "stube-tasks",
  "stube-testkit",
  "stube-web",
  "tempfile",
@@ -5676,6 +5677,21 @@ dependencies = [
  "tokio",
  "tracing",
  "utoipa",
+ "uuid",
+]
+
+[[package]]
+name = "stube-tasks"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "serde_json",
+ "stube-authz",
+ "stube-db",
+ "stube-identity",
+ "stube-sdk",
+ "stube-testkit",
+ "tokio",
  "uuid",
 ]
 
