@@ -183,6 +183,14 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 - **THEN** their rows say to press "Back up now" to carry on, and none says it waits for its turn
 - **AND** a scheduled run ends at once, as before
 
+#### Scenario: With automatic backup on, what is left goes by itself
+
+- **GIVEN** "Keep backing up automatically" is on and no run is going
+- **WHEN** items are not backed up, or a run ended while it waited for Wi-Fi, the charger, a network or the home server
+- **THEN** the headline, the items' rows and the words about the wait say that the next automatic backup goes on with them, not to press "Back up now"
+- **AND** what only the person can end (signing in, photo access, a full store, a problem with the backup folder, an item too large) promises nothing by itself
+- **AND** the words follow the switch as soon as it is flipped; no time is given for the next automatic backup
+
 #### Scenario: A waiting item says why
 
 - **WHEN** an item waits because Android would hand it out without its location, or because the phone or iCloud did not hand out its bytes

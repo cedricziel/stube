@@ -11,6 +11,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:photos/backup/account_scope.dart';
+import 'package:photos/backup/background_tasks.dart';
 import 'package:photos/backup/backup_access.dart';
 import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/backup/backup_policy.dart';
@@ -329,6 +330,7 @@ final class BackupWorld {
         keeper: keeper,
       ),
       offerAutomatic: offerAutomatic,
+      tasks: offerAutomatic ? BackgroundTasks() : null,
       clock: () => now,
       sleep: (wait) async {
         await sleepGate?.future;

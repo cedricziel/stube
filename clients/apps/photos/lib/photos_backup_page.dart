@@ -424,6 +424,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
         selection: _selection,
         notRecorded: _notRecorded,
         counting: _counting,
+        automatic: _automaticOn && (_pending?.isConfirmed ?? true),
         bottom: backup == null
             ? null
             : _BackupBar(

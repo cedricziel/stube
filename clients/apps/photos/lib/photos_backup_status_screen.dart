@@ -30,6 +30,7 @@ class PhotosBackupStatusScreen extends StatelessWidget {
     this.selection,
     this.notRecorded = 0,
     this.counting = false,
+    this.automatic = false,
     this.now = DateTime.now,
     super.key,
   });
@@ -62,6 +63,9 @@ class PhotosBackupStatusScreen extends StatelessWidget {
   /// Whether they are being counted now.
   final bool counting;
 
+  /// Whether the phone also backs up by itself.
+  final bool automatic;
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Backup')),
@@ -80,6 +84,8 @@ class PhotosBackupStatusScreen extends StatelessWidget {
                 selection: selection,
                 notRecorded: notRecorded,
                 counting: counting,
+                // What only the person can end, the next automatic backup does not either.
+                automatic: automatic && (value.hold?.endsByItself ?? true),
               ),
       ),
     ),
@@ -96,6 +102,7 @@ class _Body extends StatelessWidget {
     required this.selection,
     required this.notRecorded,
     required this.counting,
+    required this.automatic,
   });
 
   final PhotosBackupStatus status;
@@ -114,6 +121,9 @@ class _Body extends StatelessWidget {
 
   /// Whether they are being counted now.
   final bool counting;
+
+  /// Whether the next automatic backup goes on without the person.
+  final bool automatic;
 
   @override
   Widget build(BuildContext context) {
@@ -144,6 +154,7 @@ class _Body extends StatelessWidget {
                     selection: selection,
                     notRecorded: notRecorded,
                     counting: counting,
+                    automatic: automatic,
                   ),
                   if (status.phase == PhotosBackupPhase.unreadable &&
                       onReload != null)
@@ -241,8 +252,11 @@ class _Body extends StatelessWidget {
                     title: Text(item.name),
                     subtitle: Text(
                       item.retryAt == null
-                          ? item.hold.itemLabelOn(defaultTargetPlatform)
-                          : '${item.hold.itemLabelOn(defaultTargetPlatform)}'
+                          ? item.hold.itemLabelOn(
+                              defaultTargetPlatform,
+                              automatic: automatic,
+                            )
+                          : '${item.hold.itemLabelOn(defaultTargetPlatform, automatic: automatic)}'
                                 ' · next try '
                                 '${_at(context, item.retryAt!, now())}',
                     ),
@@ -279,6 +293,7 @@ class _Headline extends StatelessWidget {
     required this.selection,
     required this.notRecorded,
     required this.counting,
+    required this.automatic,
   });
 
   final PhotosBackupStatus status;
@@ -294,6 +309,9 @@ class _Headline extends StatelessWidget {
 
   /// Whether they are being counted now.
   final bool counting;
+
+  /// Whether the next automatic backup goes on without the person.
+  final bool automatic;
 
   @override
   Widget build(BuildContext context) {
@@ -317,7 +335,7 @@ class _Headline extends StatelessWidget {
             : selection != null && !selection!.known
             ? 'Nothing waiting to back up'
             : (notRecorded ?? 0) > 0
-            ? _notRecorded(notRecorded!)
+            ? _notRecorded(notRecorded!, automatic: automatic)
             : notRecorded == null && start is! BackupStartUnknown
             ? 'Everything was backed up at the last backup'
             : selection != null && start is! BackupStartUnknown
@@ -337,12 +355,15 @@ class _Headline extends StatelessWidget {
       PhotosBackupPhase.waiting || PhotosBackupPhase.paused =>
         hold!.needsPerson
             ? StubeMessageBlock.error(
-                message: hold.messageOn(defaultTargetPlatform),
+                message: hold.messageOn(
+                  defaultTargetPlatform,
+                  automatic: automatic,
+                ),
               )
             : Text(
                 status.holdEnded
                     ? '${hold.messageOn(defaultTargetPlatform)}. '
-                          'Press “Back up now” to carry on.'
+                          '${automatic ? _carriesOn : 'Press “Back up now” to carry on.'}'
                     : hold.messageOn(defaultTargetPlatform),
                 style: style.titleMedium,
               ),
@@ -358,6 +379,13 @@ class _Headline extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           lead,
+          if (automatic &&
+              status.phase == PhotosBackupPhase.idle &&
+              (notRecorded ?? 0) == 0 &&
+              status.waiting.any((item) => item.hold.endsByItself)) ...<Widget>[
+            SizedBox(height: tokens.space1),
+            Text(_carriesOn, style: style.bodyMedium),
+          ],
           // Below a headline about something else, else it is the headline above.
           if ((notRecorded ?? 0) > 0 &&
               status.phase != PhotosBackupPhase.backingUp &&
@@ -365,7 +393,10 @@ class _Headline extends StatelessWidget {
                   status.isClean &&
                   (selection?.known ?? true))) ...<Widget>[
             SizedBox(height: tokens.space1),
-            Text(_notRecorded(notRecorded!), style: style.bodyMedium),
+            Text(
+              _notRecorded(notRecorded!, automatic: automatic),
+              style: style.bodyMedium,
+            ),
           ],
           if (counting && status.phase == PhotosBackupPhase.idle) ...<Widget>[
             SizedBox(height: tokens.space1),
@@ -520,9 +551,11 @@ String _backingUp(PhotosBackupProgress progress) {
       : 'Backing up, ${progress.doneItems} done so far';
 }
 
-String _notRecorded(int n) =>
+const _carriesOn = 'The next automatic backup carries on.';
+
+String _notRecorded(int n, {required bool automatic}) =>
     '${_items(n)} ${n == 1 ? 'is' : 'are'} not backed up yet. '
-    'Press “Back up now”.';
+    '${automatic ? _carriesOn : 'Press “Back up now”.'}';
 
 String _items(int n) => n == 1 ? '1 item' : '$n items';
 

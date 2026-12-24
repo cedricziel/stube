@@ -633,6 +633,9 @@ void main() {
         await tester.tap(automatic);
         await untilShown(tester, byItself, 'the words for on');
         expect(stops, findsNothing);
+        PhotosBackupStatusScreen screen() =>
+            tester.widget(find.byType(PhotosBackupStatusScreen));
+        expect(screen().automatic, isTrue);
 
         await until(
           tester,
@@ -642,6 +645,7 @@ void main() {
         await tester.tap(automatic);
         await untilShown(tester, stops, 'the words for off');
         expect(byItself, findsNothing);
+        expect(screen().automatic, isFalse);
       });
 
       pageTest('a saved choice counts when the page opens', (tester) async {
