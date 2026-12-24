@@ -43,7 +43,18 @@ class FakeSharer implements PhotosCopySharer {
 /// A photo library that records what it was asked to add and what the file held then.
 class FakeSaver implements PhotosCopySaver {
   /// What each call was offered.
-  final saved = <({PhotosCopyFile file, List<int> bytes})>[];
+  final saved =
+      <
+        ({
+          PhotosCopyFile file,
+          List<int> bytes,
+          PhotosCopyFile? motion,
+          List<int>? motionBytes,
+        })
+      >[];
+
+  /// What a save with a motion clip answers with.
+  var landed = PhotosCopySaved.livePhoto;
 
   /// Whether adding is allowed.
   var allowed = true;
@@ -71,13 +82,24 @@ class FakeSaver implements PhotosCopySaver {
   }
 
   @override
-  Future<void> save(PhotosCopyFile file) async {
-    saved.add((file: file, bytes: await File(file.path).readAsBytes()));
+  Future<PhotosCopySaved> save(
+    PhotosCopyFile file, {
+    PhotosCopyFile? motion,
+  }) async {
+    saved.add((
+      file: file,
+      bytes: await File(file.path).readAsBytes(),
+      motion: motion,
+      motionBytes: motion == null
+          ? null
+          : await File(motion.path).readAsBytes(),
+    ));
     await gate?.future;
     final lost = error;
     if (lost != null) throw lost;
     final refusal = failure;
     if (refusal != null) throw PhotosCopySaveException(refusal);
+    return motion == null ? PhotosCopySaved.photo : landed;
   }
 }
 

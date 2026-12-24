@@ -104,6 +104,7 @@ In the question before **Choose where to send**, the switch **Remove metadata (J
 
 - On iOS the first save asks for permission to add photos. The app only adds: it never reads your library for this. If you said no, the app says so and saves nothing; you can allow it later in Settings.
 - Android needs no permission to add a photo.
+- A photo with motion (a Live Photo) is saved with its motion, and the question says so. On an iPhone it arrives as a Live Photo. Where the phone keeps no Live Photos, such as Android, the photo goes to Pictures and its motion clip to Movies as a video. If the clip cannot be downloaded nothing is saved; if the phone stores the photo but not the clip, the app says the photo was saved without its motion.
 - The app does not read your library, so it cannot tell if the photo is already on your phone. It remembers only what it saved in this run, for the account you are signed in with, and then asks again with **Save again**, which adds another copy.
 - If your phone has no room, or cannot store this kind of photo, the app says so and saves nothing. It never saves the smaller preview instead.
 - **Cancel**, leaving the photo or changing the account stops the save and deletes its temporary file, until the app hands the photo to your phone. From then on the bar says it is saving, **Cancel** and a second save are not offered, and the app waits for your phone to answer. The phone stores the whole photo or nothing, so a full disk never leaves half a photo in your library.

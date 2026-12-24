@@ -898,6 +898,33 @@ void main() {
       expect(requests.single.headers, isNot(contains('range')));
     });
 
+    test('motion_is_one_whole_authenticated_request_of_the_clip', () async {
+      final requests = <http.BaseRequest>[];
+      final contents = client(
+        MockClient((request) async {
+          requests.add(request);
+          return http.Response.bytes([5, 6, 7], 200);
+        }),
+      );
+
+      final clip = await contents.getAssetMotion(
+        assetId: 'stube:photos:asset:$localAssetUuid',
+      );
+
+      expect(await clip.fold<List<int>>([], (all, b) => all..addAll(b)), [
+        5,
+        6,
+        7,
+      ]);
+      expect(requests, hasLength(1));
+      expect(
+        requests.single.url.path,
+        '/api/photos/v1/assets/$localAssetUuid/motion',
+      );
+      expect(requests.single.headers['authorization'], 'Bearer active-token');
+      expect(requests.single.headers, isNot(contains('range')));
+    });
+
     test('original_bytes_are_discarded_after_session_replacement', () async {
       var current = true;
       final contents = client(

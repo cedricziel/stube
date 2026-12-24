@@ -916,6 +916,16 @@ The app SHALL let the person save the original of a photo open in the Library vi
 - **WHEN** the person chooses "Save to device" and agrees
 - **THEN** the original file, metadata included, is added to the device's photo library, nothing is sent to anyone, no link is created, and the app says it was saved
 
+#### Scenario: Save a photo with its motion
+
+- **WHEN** the photo has a motion clip (a Live Photo) and the person agrees to save it
+- **THEN** the question says the motion is taken along, and the clip is fetched before anything is stored: on an iPhone the photo and the clip are added as one Live Photo, on another device as the photo and, beside it, the clip as a video; nothing is added when the clip cannot be fetched
+
+#### Scenario: Device keeps no Live Photo
+
+- **WHEN** the device refuses to keep the photo and its clip as one Live Photo, or has none
+- **THEN** the photo is added and the clip is added as a video next to it, the app says that the motion is a video, and a clip the device then cannot store is reported as a photo saved without its motion, never as a full save
+
 #### Scenario: Saving again
 
 - **WHEN** the person already saved this photo with this account in this run of the app and chooses it again
