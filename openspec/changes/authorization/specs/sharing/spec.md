@@ -233,7 +233,7 @@ The server SHALL store only a hash of a link token; no later response other than
 
 #### Scenario: Member lists household links
 
-- **WHEN** a household `member` calls `GET /api/v1/share-links` without `object`
+- **WHEN** a household `member` calls `GET /api/v1/share-links` without `object` or `mine=true`
 - **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
 
 ### Requirement: Redeem a share link
