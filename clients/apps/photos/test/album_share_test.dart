@@ -183,6 +183,16 @@ void main() {
     expect(find.byTooltip('Share album Hillside'), findsNothing);
   });
 
+  testWidgets('people_are_offered_before_the_whole_household', (tester) async {
+    await openSharing(tester);
+    expect(
+      tester.getTopLeft(action('Share', 'Bea')).dy,
+      lessThan(
+        tester.getTopLeft(action('Share', 'Everyone in the household')).dy,
+      ),
+    );
+  });
+
   testWidgets('share_screen_says_how_many_photos_are_not_shown', (
     tester,
   ) async {

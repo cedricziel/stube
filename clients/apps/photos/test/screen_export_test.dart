@@ -12,12 +12,15 @@ import 'package:material_ui/material_ui.dart';
 import 'package:photos/app_root.dart';
 import 'package:photos/signed_in_screen.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'support/album_session.dart';
 import 'support/app_fixture.dart';
 import 'support/library_capture_fixture.dart';
 import 'support/search_capture_fixture.dart';
 import 'support/search_session.dart';
+import 'support/send_copy_fixture.dart';
 
 final _screens = {
   'find-your-stube',
@@ -28,6 +31,8 @@ final _screens = {
   'albums-empty',
   'shared-albums',
   'shared-album',
+  'album-share',
+  'album-save',
   for (final capture in LibraryCapture.values) capture.screen,
   for (final capture in SearchCapture.all) capture.screen,
 };
@@ -120,7 +125,12 @@ void main() {
       if (request.url.path == '/api/v1/household/members') {
         return _json([
           {'id': _sam, 'display_name': 'Sam', 'role': 'member'},
+          if (screen == 'album-share')
+            {'id': _robin, 'display_name': 'Robin', 'role': 'member'},
         ]);
+      }
+      if (request.url.path == '/api/v1/shares') {
+        return _json([_shareWithSam]);
       }
       if (request.url.queryParameters['filter'] == 'shared') {
         return _json([
@@ -142,9 +152,23 @@ void main() {
           screen == 'albums-empty'
               ? []
               : [
-                  _album('11111111-1111-7111-8111-111111111111', 'Family'),
+                  _album(_family, 'Family'),
                   _album('22222222-2222-7222-8222-222222222222', 'Garden'),
                 ],
+        );
+      }
+      if (request.url.path.endsWith('/albums/$_family')) {
+        return http.Response(
+          jsonEncode({
+            ..._album(_family, 'Family'),
+            'id': 'stube:photos:album:$_family',
+            'revision': 1,
+            'sort': 'taken_desc',
+            'created_at': '2026-01-01T00:00:00Z',
+            'not_shown_to_others': 1,
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
         );
       }
       if (request.url.path.endsWith('/assets')) {
@@ -175,9 +199,17 @@ void main() {
     } else if (screen == 'albums' ||
         screen == 'album-contents' ||
         screen == 'album-still-preview' ||
+        screen == 'album-save' ||
         screen == 'albums-empty' ||
         screen.startsWith('shared-album')) {
       activeSession = await _session(tester, locks);
+    } else if (screen == 'album-share') {
+      activeSession = await albumSession(
+        tester,
+        accountId: subject,
+        locks: locks,
+        household: _household,
+      );
     }
 
     await library?.prepare(tester);
@@ -203,13 +235,40 @@ void main() {
             : MaterialApp(
                 debugShowCheckedModeBanner: false,
                 theme: _dark ? StubeTheme.dark() : StubeTheme.light(),
-                home: SignedInScreen(
-                  session: activeSession,
-                  httpClient: client,
-                  isSessionActive: (_) => true,
-                  onAuthenticationFailure: (_) async {},
-                  onSignOut: (_) async {},
-                ),
+                // The app does not offer sharing yet, so the section stands alone here.
+                home: screen == 'album-share'
+                    ? Scaffold(
+                        appBar: AppBar(title: const Text('Photos')),
+                        body: SingleChildScrollView(
+                          padding: EdgeInsets.all(
+                            StubeTheme.light().extension<StubeTokens>()!.space4,
+                          ),
+                          child: OwnerAlbumsSection(
+                            session: activeSession,
+                            httpClient: client,
+                            isSessionActive: (_) => true,
+                            onAuthenticationFailure: (_) async {},
+                            canShare: true,
+                            retryDeadline: (_) => null,
+                            onRetryAfter: (_, _) {},
+                          ),
+                        ),
+                      )
+                    : SignedInScreen(
+                        session: activeSession,
+                        httpClient: client,
+                        copies: screen == 'album-save'
+                            ? PhotosSendCopyService(
+                                sharer: FakeSharer(),
+                                saver: FakeSaver(),
+                                tempRoot: () async => locks,
+                                sweepsShareCache: false,
+                              )
+                            : null,
+                        isSessionActive: (_) => true,
+                        onAuthenticationFailure: (_) async {},
+                        onSignOut: (_) async {},
+                      ),
               ),
       ),
     );
@@ -292,8 +351,10 @@ void main() {
           await tester.pump();
         }
         break;
+      case 'album-share':
       case 'album-contents':
       case 'album-still-preview':
+      case 'album-save':
         tester
             .widget<TextButton>(find.widgetWithText(TextButton, 'Load albums'))
             .onPressed!
@@ -329,12 +390,28 @@ void main() {
           hasLength(3),
           reason: 'synthetic thumbnails are decoded',
         );
-        if (screen == 'album-still-preview') {
-          await tester.tap(
-            find.bySemanticsLabel(
-              'stube:photos:asset:00000000-0000-7000-8000-000000000001',
-            ),
+        if (screen == 'album-share') {
+          tester
+              .widget<IconButton>(
+                find.ancestor(
+                  of: find.byIcon(Icons.person_add_alt_outlined),
+                  matching: find.byType(IconButton),
+                ),
+              )
+              .onPressed!
+              .call();
+          await tester.pump();
+          await settle(tester);
+          expect(find.text('Who can see it'), findsOneWidget);
+          expect(find.text('Sam'), findsOneWidget);
+          expect(find.text('Robin'), findsOneWidget);
+        }
+        if (screen == 'album-still-preview' || screen == 'album-save') {
+          final grid = tester.widget<StubeMediaGrid>(
+            find.byType(StubeMediaGrid),
           );
+          grid.onOpen!(grid.sections.first.items.first);
+          await tester.pump();
           final decodedPreview = await _waitForDecodedPreviewImage(tester);
           expect(
             decodedPreview,
@@ -343,6 +420,24 @@ void main() {
           );
           expect(find.text('Still preview'), findsOneWidget);
           expect(find.text('Back to album contents'), findsOneWidget);
+        }
+        if (screen == 'album-save') {
+          await tester.ensureVisible(find.text('Save to device'));
+          tester
+              .widget<TextButton>(
+                find.ancestor(
+                  of: find.text('Save to device'),
+                  matching: find.bySubtype<TextButton>(),
+                ),
+              )
+              .onPressed!
+              .call();
+          await tester.pump();
+          await settle(tester);
+          expect(
+            find.byKey(const ValueKey('photos-send-copy-confirm')),
+            findsOneWidget,
+          );
         }
         break;
     }
@@ -455,6 +550,9 @@ Future<AccountSession> _session(WidgetTester tester, Directory locks) async {
   );
 }
 
+const _family = '11111111-1111-7111-8111-111111111111';
+const _household = 'stube:core:household:00000000-0000-7000-8000-0000000000ff';
+const _robin = 'stube:core:account:00000000-0000-7000-8000-00000000005b';
 const _sam = 'stube:core:account:00000000-0000-7000-8000-00000000005a';
 
 Map<String, Object?> _album(String id, String title) => {
@@ -465,6 +563,21 @@ Map<String, Object?> _album(String id, String title) => {
   'shared': false,
   'title': title,
   'updated_at': '2026-01-01T00:00:00Z',
+};
+
+const _shareWithSam = {
+  'id': 'stube:core:share:00000000-0000-7000-8000-00000000005c',
+  'object': {
+    'id': 'stube:photos:album:$_family',
+    'type': 'photos/album',
+    'title': 'Family',
+    'icon': 'album',
+    'updated_at': '2026-01-01T00:00:00Z',
+    'deep_link': '/photos/albums/x',
+  },
+  'subject': _sam,
+  'role': 'viewer',
+  'created_at': '2026-01-01T00:00:00Z',
 };
 
 Map<String, Object?> _asset(String id) => {
