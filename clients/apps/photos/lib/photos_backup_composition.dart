@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier;
+import 'package:flutter/foundation.dart'
+    show ValueListenable, ValueNotifier, setEquals;
 import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
 import 'package:stube_core/stube_core.dart';
@@ -202,7 +203,16 @@ base class PhotosBackup {
       sleep: sleep,
     );
     _keeper.onLost = _lost;
-    _runs = launcher.states.listen((_) => _keep());
+    var last = launcher.state.phase;
+    _runs = launcher.states.listen((state) {
+      // Only a new run: one that is stopping still reports its progress.
+      if (state.phase == FirstRunPhase.running && last != state.phase) {
+        _endedByChoice = false;
+        _endedByTurnOff = false;
+      }
+      last = state.phase;
+      _keep();
+    });
     _startWait.addListener(_keep);
   }
 
@@ -313,14 +323,26 @@ base class PhotosBackup {
   PhotosBackupOnboardingPorts? _ports;
   RunObserver? _attached;
 
+  /// Whether the last run was ended because the backup settings changed, not because the app
+  /// was left.
+  bool get endedByChoice => _endedByChoice;
+  var _endedByChoice = false;
+
+  /// Whether backup was turned off since the last run began. A run that was going ends either
+  /// by the stop or by reading that it is off; neither is something to tell the person.
+  bool get endedByTurnOff => _endedByTurnOff;
+  var _endedByTurnOff = false;
+
   /// The choice to keep backing up automatically and what the system does about it, or null while
   /// the choice is not offered (it is off by default: nothing in the app turns it on until the
   /// iPhone's whole run has been tried). Saving it, or a changed policy, counts at once.
   ///
   /// The control keeps every chunk the system holds that the ledger might still want: it does not
   /// open the ledger, and the next scheduled run drops what is no longer wanted.
-  AutomaticBackupControl? get automatic {
-    if (!_offered) return null;
+  AutomaticBackupControl? get automatic => _offered ? _control : null;
+
+  // The one control of this account, for the switch and for the backup settings.
+  AutomaticBackupControl get _control {
     return _automatic ??= AutomaticBackupControl(
       switchFile: AutomaticBackupSwitch(_durable, scope),
       uploads: _nativeUploads,
@@ -422,64 +444,138 @@ base class PhotosBackup {
     _attached?.call(progress);
   }
 
-  /// The album choice of this phone's backup, for its settings, or null where there is none to
-  /// offer. [ledger] and [deviceId] are those of the enrolled device; the caller keeps the
-  /// ledger.
-  PhotosBackupAlbumSettings? albumSettings(
-    BackupLedger ledger,
-    String deviceId,
-  ) {
+  /// The settings of this phone's backup, or null where there are none to offer. [ledger] and
+  /// [deviceId] are those of the enrolled device; the caller keeps the ledger.
+  PhotosBackupSettings? settings(BackupLedger ledger, String deviceId) {
     final albums = ports.albums?.call(scope);
     if (albums == null) return null;
     final durable = directories.durableFor(
       session.record.server,
       session.record.accountId,
     );
-    return PhotosBackupAlbumSettings(
+    Future<bool> wanted(String itemKey) =>
+        ForegroundBackup.stillUploading(ledger, deviceId, itemKey);
+    void requireCurrent() {
+      if (_closed || !_isCurrent()) throw const OnboardingSessionChanged();
+    }
+
+    Future<BackupSetup> setup() async =>
+        await readBackupSetup(durable, scope) ??
+        (throw const BackupSetupChanged());
+
+    // Whether a run was going; it is over when this completes.
+    Future<bool> endRun() async {
+      final running = busy;
+      if (running) {
+        _endedByChoice = true;
+        stop();
+        await launcher.settled;
+      }
+      return running;
+    }
+
+    return PhotosBackupSettings(
       albums: albums,
       read: () async {
-        final setup = await readBackupSetup(durable, scope);
-        if (setup == null) throw const BackupSetupChanged();
-        return setup.albums;
+        final saved = await setup();
+        return PhotosBackupChoices(
+          albums: saved.albums,
+          cellular: saved.policy.cellular,
+          onlyWhileCharging: saved.policy.onlyWhileCharging,
+          off: saved.off,
+        );
       },
-      save: (picked) async {
-        if (_closed || !_isCurrent()) throw const OnboardingSessionChanged();
-        final copies = StagedCopies(
-          backupStagingDirectory(durable, deviceId),
-          deviceId: deviceId,
+      save: (choices) async {
+        requireCurrent();
+        final running = await endRun();
+        final before = await setup();
+        var tidied = true;
+        if (!setEquals(before.albums, choices.albums)) {
+          final copies = StagedCopies(
+            backupStagingDirectory(durable, deviceId),
+            deviceId: deviceId,
+          );
+          tidied = await saveAlbumChoice(
+            durable: durable,
+            scope: scope,
+            albums: choices.albums,
+            ledger: ledger,
+            assetsOfAlbums: (ids) => assetsOfAlbums(_source, ids),
+            discard: (row) async {
+              final blake3 = row.blake3;
+              if (blake3 == null) return;
+              await copies.discard(
+                AssetKey(
+                  deviceId: deviceId,
+                  localId: row.localId,
+                  resource: row.resource,
+                ),
+                blake3,
+              );
+            },
+          );
+        }
+        await writeBackupRules(
+          durable,
+          scope,
+          cellular: choices.cellular,
+          onlyWhileCharging: choices.onlyWhileCharging,
         );
-        final tidied = await saveAlbumChoice(
-          durable: durable,
-          scope: scope,
-          albums: picked,
-          ledger: ledger,
-          assetsOfAlbums: (ids) => assetsOfAlbums(_source, ids),
-          discard: (row) async {
-            final blake3 = row.blake3;
-            if (blake3 == null) return;
-            await copies.discard(
-              AssetKey(
-                deviceId: deviceId,
-                localId: row.localId,
-                resource: row.resource,
-              ),
-              blake3,
-            );
-          },
-        );
-        // What the system holds of dropped items is stopped now, not at the next run.
-        final applied = await AutomaticBackupControl(
-          switchFile: AutomaticBackupSwitch(durable, scope),
-          uploads: _nativeUploads,
-          accountKey: nativeAccountKey(scope),
-          policy: () async =>
-              (await savedBackupPolicy(durable, scope)) ?? const BackupPolicy(),
-          wanted: (itemKey) =>
-              ForegroundBackup.stillUploading(ledger, deviceId, itemKey),
-        ).apply();
+        // The schedule and what the system holds follow the new choice now.
+        final applied = await _control.apply(wanted: wanted);
+        // The run that was going goes on, under the new choice.
+        if (running) await _resume();
         return tidied && applied.inEffect;
       },
+      turnOff: () async {
+        requireCurrent();
+        // Before "off" is saved: the run may read it and end at once.
+        _endedByTurnOff = true;
+        final before = await setup();
+        // Kept so that turning backup on again brings back what was on.
+        final automaticWasOn = before.off
+            ? before.resumeAutomatic
+            : await AutomaticBackupSwitch(durable, scope).isOn();
+        await writeBackupOff(
+          durable,
+          scope,
+          off: true,
+          resumeAutomatic: automaticWasOn,
+        );
+        await endRun();
+        final applied = await _control.setAutomatic(on: false, wanted: wanted);
+        return applied.inEffect;
+      },
+      turnOn: () async {
+        requireCurrent();
+        final before = await setup();
+        await writeBackupOff(durable, scope, off: false);
+        if (before.resumeAutomatic) {
+          await _control.setAutomatic(on: true, wanted: wanted);
+        }
+      },
     );
+  }
+
+  Future<void> _resume() async {
+    try {
+      await backUpNow();
+    } on Object {
+      // The settings are saved; "Back up now" says what keeps a run from starting.
+    }
+  }
+
+  /// Whether the person turned backup off; false when the setup cannot be read.
+  Future<bool> turnedOff() async {
+    try {
+      final setup = await readBackupSetup(
+        directories.durableFor(session.record.server, session.record.accountId),
+        scope,
+      );
+      return setup?.off ?? false;
+    } on Object {
+      return false;
+    }
   }
 
   /// What a press on "Back up now" waits for before its run can start, or waited for in vain;
@@ -550,7 +646,7 @@ base class PhotosBackup {
         directories.durableFor(session.record.server, session.record.accountId),
         scope,
       );
-      if (setup == null) return _selected = null;
+      if (setup == null || setup.off) return _selected = null;
       final count = await _library.countItems(
         BackupSetupCountRequest(
           scope: scope,
@@ -579,7 +675,7 @@ base class PhotosBackup {
         directories.durableFor(session.record.server, session.record.accountId),
         scope,
       );
-      if (setup == null) return null;
+      if (setup == null || setup.off) return null;
       final access = await _source.access();
       if (access != LibraryAccess.full && access != LibraryAccess.limited) {
         return null;

@@ -184,6 +184,7 @@ final class ForegroundRun {
     this.since,
     this.albums,
     this.stillChosen = _yes,
+    this.savedPolicy,
     required this.conditions,
     required this.lockFile,
     required this.freeBytes,
@@ -249,6 +250,10 @@ final class ForegroundRun {
 
   /// Whether what is saved still asks for [albums]; asked before anything new starts.
   final Future<bool> Function() stillChosen;
+
+  /// The policy as saved now, so that rules changed during a run apply from the next item; null
+  /// keeps [policy].
+  final Future<BackupPolicy?> Function()? savedPolicy;
 
   static Future<bool> _yes() async => true;
 
@@ -746,11 +751,11 @@ final class _Session {
     final conditions = await run.conditions();
     if (_halted) return;
     final reason = _reasonOf(
-      run.policy.decide('photo', conditions, origin: origin),
+      _policy.decide('photo', conditions, origin: origin),
     );
     if (reason != null) return _stopWith(reason);
     _withVideos =
-        run.policy.decide('video', conditions, origin: origin) ==
+        _policy.decide('video', conditions, origin: origin) ==
         BackupDecision.proceed;
   }
 
@@ -768,9 +773,9 @@ final class _Session {
   Future<bool> _mayRead(String resource) async {
     while (true) {
       final conditions = await run.conditions();
-      final all = run.policy.decide('photo', conditions, origin: origin);
+      final all = _policy.decide('photo', conditions, origin: origin);
       if (_networkLost(all) && await _sitOutNetwork(all)) continue;
-      return run.policy.decide(resource, conditions, origin: origin) ==
+      return _policy.decide(resource, conditions, origin: origin) ==
           BackupDecision.proceed;
     }
   }
@@ -870,6 +875,9 @@ final class _Session {
   // Videos that cannot go now (left out, or mobile data for photos only) are not staged: they
   // would fill the lookahead and hold the photos behind them back. A later run takes them.
   var _withVideos = true;
+
+  // The rules as last read: a change applies from the next item on.
+  late var _policy = run.policy;
 
   /// Whether the scan of this run took videos in.
   bool get withVideos => _withVideos;
@@ -979,8 +987,9 @@ final class _Session {
       final conditions = await run.conditions();
       if (_halted) return;
       if (!await run.stillChosen()) return _stopWith('choice-changed');
+      _policy = await run.savedPolicy?.call() ?? _policy;
       if (_halted) return;
-      final all = run.policy.decide('photo', conditions, origin: origin);
+      final all = _policy.decide('photo', conditions, origin: origin);
       // With nothing left to send, a network that goes now costs nobody a wait.
       final left = !_producerDone || _queue.isNotEmpty || _active.isNotEmpty;
       if (_networkLost(all) && left && await _sitOutNetwork(all)) continue;
@@ -1014,7 +1023,7 @@ final class _Session {
           if (earliest == null || at.isBefore(earliest)) earliest = at;
           continue;
         }
-        final decision = run.policy.decide(
+        final decision = _policy.decide(
           item.row.resource,
           conditions,
           origin: origin,
