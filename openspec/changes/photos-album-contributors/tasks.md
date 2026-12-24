@@ -19,10 +19,12 @@ One group, one PR, about 500 changed lines, in order. Nobody can be given the ro
 
 ## 3. Reading
 
-- [ ] 3.1 One read for owner, contributor and viewer, with `added_by`, `role: contributor`, `audience` for those who may add and each adder's count of photos not shown, over REST and MCP; prove with `albums::tests::everyone_sees_contributed_photos_with_their_adder`, `only_those_who_may_add_learn_the_audience`, `contributor_sees_what_they_added_and_hold`, `rest_and_mcp_agree_for_a_contributor` and the existing `own_copy_changes_nothing`.
+- [x] 3.1 One read for owner, contributor and viewer, with `added_by`, `role: contributor` and each adder's count of photos not shown, over REST and MCP; prove with `albums::tests::everyone_sees_contributed_photos_with_their_adder`, `contributor_sees_what_they_added_and_hold`, `rest_and_mcp_agree_for_a_contributor` and the existing `own_copy_changes_nothing`.
+- [x] 3.2 A removal takes the pairing lock only for an album that is shared or has more than one adder, since a curation check can hold it for a whole album; prove with `album_items::tests::only_a_shared_album_removal_waits_for_pairing`.
 
 ## 4. The role can be given
 
+- [ ] 4.0 Give who may add the album read's `audience`; prove with `albums::tests::only_those_who_may_add_learn_the_audience`.
 - [ ] 4.1 Add the `contributor` share role; prove with `tests/photos_albums.rs::contributor_adds_and_takes_back`, `role_changes_without_a_new_share` and `contributor_cannot_rename_delete_or_share`.
 - [ ] 4.2 Regenerate the OpenAPI document and the Dart client (`make api-client`).
 

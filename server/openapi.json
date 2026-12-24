@@ -2252,7 +2252,7 @@
             "type": "string"
           },
           "not_shown_to_others": {
-            "description": "For the owner of a shared album, how many of its photos others do not see.",
+            "description": "For who added photos to a shared album, how many of theirs others do not see.",
             "format": "int64",
             "type": [
               "integer",
@@ -2272,7 +2272,7 @@
             "type": "integer"
           },
           "role": {
-            "description": "The caller's role: `owner`, or `viewer` of an album shared with them.",
+            "description": "The caller's role: `owner`; of an album shared with them, `contributor` if they may\nadd to it, else `viewer`.",
             "type": "string"
           },
           "sort": {
@@ -2375,7 +2375,7 @@
             ]
           },
           "role": {
-            "description": "The caller's role: `owner`, or `viewer`.",
+            "description": "The caller's role: `owner`, `contributor` or `viewer`.",
             "type": "string"
           },
           "shared": {
@@ -3029,6 +3029,13 @@
       },
       "PhotosTimelineBucketItem": {
         "properties": {
+          "added_by": {
+            "description": "In an album, who added it: `stube:core:account:<uuid>`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "archived": {
             "description": "Whether the caller archived the asset; the caller's own state, as `favourite` is.",
             "type": "boolean"

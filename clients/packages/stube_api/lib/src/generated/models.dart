@@ -2906,6 +2906,7 @@ class PhotosTimelineBucketContents {
 
 class PhotosTimelineBucketItem {
   const PhotosTimelineBucketItem({
+    this.addedBy,
     required this.archived,
     this.durationMs,
     required this.favourite,
@@ -2922,6 +2923,7 @@ class PhotosTimelineBucketItem {
   factory PhotosTimelineBucketItem.fromJson(
     Map<String, dynamic> json,
   ) => PhotosTimelineBucketItem(
+    addedBy: json['added_by'] == null ? null : json['added_by'] as String,
     archived: json['archived'] as bool,
     durationMs: json['duration_ms'] == null ? null : json['duration_ms'] as int,
     favourite: json['favourite'] as bool,
@@ -2935,6 +2937,7 @@ class PhotosTimelineBucketItem {
     w: json['w'] == null ? null : json['w'] as int,
   );
 
+  final String? addedBy;
   final bool archived;
   final int? durationMs;
   final bool favourite;
@@ -2947,6 +2950,7 @@ class PhotosTimelineBucketItem {
   final String? thumbhash;
   final int? w;
   Map<String, dynamic> toJson() => {
+    if (addedBy != null) 'added_by': addedBy!,
     'archived': archived,
     if (durationMs != null) 'duration_ms': durationMs!,
     'favourite': favourite,
