@@ -1431,7 +1431,7 @@ void main() {
     await newDestination(tester);
     expect(server.creates.single.body, {'title': 'Summer'});
     expect(server.additions.single.body, {'assets': server.libraryIds});
-    expect(find.text('12 photos in Summer'), findsOneWidget);
+    expect(find.text('Added 12 photos to Summer'), findsOneWidget);
     await tester.tap(find.text('Done'));
     await idle(tester);
     expect(find.text('Summer'), findsOneWidget);
@@ -1441,14 +1441,18 @@ void main() {
     await selectPhotos(tester);
     server.unavailableAsset = server.libraryIds.last;
     await newDestination(tester);
-    expect(find.text('1 of 2 in Summer. 1 unavailable.'), findsOneWidget);
+    expect(
+      find.text('Added 1 of 2 photos to Summer. 1 unavailable.'),
+      findsOneWidget,
+    );
     server.existingAsset = server.libraryIds.first;
     server.unavailableAsset = null;
     await tester.tap(find.text('Retry'));
     await idle(tester);
     expect(server.creates, hasLength(1));
     expect(server.additions, hasLength(2));
-    expect(find.text('2 photos in Summer'), findsOneWidget);
+    // One of them was already there.
+    expect(find.text('2 photos are now in Summer'), findsOneWidget);
   });
 
   testWidgets('selection_denied', (tester) async {
@@ -1458,7 +1462,7 @@ void main() {
     await tester.tap(find.text('Add'));
     await idle(tester);
     expect(find.text('problem'), findsOneWidget);
-    expect(find.text('2 photos in Hillside'), findsNothing);
+    expect(find.text('Added 2 photos to Hillside'), findsNothing);
   });
 
   testWidgets('selection_back_preserves_checked_photos', (tester) async {

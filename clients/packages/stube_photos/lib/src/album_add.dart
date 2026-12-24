@@ -25,9 +25,14 @@ String albumAddNotice(
       .where((r) => r == AlbumAddResult.unavailable)
       .length;
   if (result.length > 1) {
-    return unavailable == 0
-        ? '${albumItemWords(result.length, video: video)} in $title'
-        : '${result.length - unavailable} of ${result.length} in $title. $unavailable unavailable.';
+    final there = result.length - unavailable;
+    final all = albumItemWords(result.length, video: video);
+    if (there == 0) return albumAddFailure(null, result.length, video: video);
+    final count = unavailable == 0 ? all : '$there of $all';
+    final said = result.contains(AlbumAddResult.alreadyPresent)
+        ? '$count ${there == 1 ? 'is' : 'are'} now in $title'
+        : 'Added $count to $title';
+    return unavailable == 0 ? said : '$said. $unavailable unavailable.';
   }
   return switch (result.single) {
     AlbumAddResult.added => 'Added to $title',

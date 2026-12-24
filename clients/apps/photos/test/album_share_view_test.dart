@@ -27,10 +27,13 @@ class _Roles implements AlbumSharing {
   Completer<void>? hold;
   final sent = <String>[];
   bool offersAdding = true;
+  Completer<void>? holdAlbum;
 
   @override
-  Future<SharedAlbumFacts> album(String album) async =>
-      (notShown: null, offersAdding: offersAdding);
+  Future<SharedAlbumFacts> album(String album) async {
+    await holdAlbum?.future;
+    return (notShown: null, offersAdding: offersAdding);
+  }
 
   @override
   Future<List<AlbumShare>> shares(String album) async => [...list];
@@ -310,6 +313,18 @@ void main() {
     expect(find.textContaining('Can view'), findsNothing);
     expect(find.textContaining('cannot add, change'), findsOneWidget);
     expect(find.text('Share with'), findsNothing);
+  });
+
+  testWidgets('says_nothing_about_adding_until_the_server_answers', (
+    tester,
+  ) async {
+    final answer = Completer<void>();
+    roles.holdAlbum = answer;
+    await open(tester, sharing: roles);
+    expect(find.textContaining('People you share with'), findsNothing);
+    answer.complete();
+    await settle(tester);
+    expect(find.textContaining('Can view and add'), findsOneWidget);
   });
 
   testWidgets('an_audience_from_the_server_offers_roles', (tester) async {

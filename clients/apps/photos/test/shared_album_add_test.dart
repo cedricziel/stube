@@ -350,7 +350,10 @@ void main() {
     expect(home.sent('/assets'), [
       for (var attempt = 0; attempt < 3; attempt++) [_id(7), _id(8)],
     ]);
-    expect(find.text('1 of 2 in Hillside. 1 unavailable.'), findsOneWidget);
+    expect(
+      find.text('Added 1 of 2 photos to Hillside. 1 unavailable.'),
+      findsOneWidget,
+    );
     expect(find.byTooltip('Add photos'), findsOneWidget);
   });
 
@@ -639,7 +642,7 @@ void main() {
     expect(home.sent('/assets'), [
       [_id(7), _id(8)],
     ]);
-    expect(find.text('2 items in Hillside'), findsOneWidget);
+    expect(find.text('Added 2 items to Hillside'), findsOneWidget);
 
     await tap(tester, find.byTooltip('Add photos'));
     await tap(tester, tile(_id(8)));
