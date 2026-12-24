@@ -44,6 +44,139 @@ void main() {
       ),
   ];
 
+  group('with automatic backup on', () {
+    Future<void> showOn(
+      WidgetTester tester,
+      PhotosBackupStatus shown, {
+      bool automatic = true,
+      int? notRecorded = 0,
+    }) async {
+      status.value = shown;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          home: PhotosBackupStatusScreen(
+            status: status,
+            onRetryFailed: () => retries++,
+            now: () => _now,
+            notRecorded: notRecorded,
+            automatic: automatic,
+          ),
+        ),
+      );
+    }
+
+    PhotosBackupStatus left(
+      PhotosBackupHold row, {
+      PhotosBackupPhase phase = PhotosBackupPhase.idle,
+      PhotosBackupHold? hold,
+      bool ended = false,
+    }) => PhotosBackupStatus(
+      phase: phase,
+      hold: hold,
+      holdEnded: ended,
+      waitingCount: 2,
+      waiting: waiting(2, row),
+    );
+
+    final press = find.textContaining('Back up now');
+    final goesWithNext = find.text('Goes with the next automatic backup');
+    final carriesOn = find.text('The next automatic backup carries on.');
+
+    testWidgets('a row and the headline say what happens by itself', (
+      tester,
+    ) async {
+      await showOn(tester, left(PhotosBackupHold.notStarted));
+      expect(find.text('2 items not backed up'), findsOneWidget);
+      expect(carriesOn, findsOneWidget);
+      expect(goesWithNext, findsNWidgets(2));
+      expect(press, findsNothing);
+
+      await showOn(tester, left(PhotosBackupHold.notStarted), automatic: false);
+      expect(press, findsNWidgets(2));
+      expect(carriesOn, findsNothing);
+      expect(goesWithNext, findsNothing);
+    });
+
+    testWidgets('a wait that ended goes on by itself', (tester) async {
+      await showOn(
+        tester,
+        left(
+          PhotosBackupHold.notStarted,
+          phase: PhotosBackupPhase.waiting,
+          hold: PhotosBackupHold.waitingForWifi,
+          ended: true,
+        ),
+      );
+      expect(
+        find.text('Waiting for Wi-Fi. The next automatic backup carries on.'),
+        findsOneWidget,
+      );
+      expect(press, findsNothing);
+    });
+
+    testWidgets('a busy server and unread items are tried again', (
+      tester,
+    ) async {
+      for (final hold in [
+        PhotosBackupHold.serverStillBusy,
+        PhotosBackupHold.waitingForOriginal,
+      ]) {
+        await showOn(
+          tester,
+          left(
+            PhotosBackupHold.stillWaiting,
+            phase: PhotosBackupPhase.paused,
+            hold: hold,
+          ),
+        );
+        expect(
+          find.textContaining('The next automatic backup tries again.'),
+          findsWidgets,
+        );
+        expect(press, findsNothing);
+      }
+    });
+
+    testWidgets('new items go with the next one', (tester) async {
+      await showOn(
+        tester,
+        PhotosBackupStatus(phase: PhotosBackupPhase.idle),
+        notRecorded: 3,
+      );
+      expect(
+        find.text(
+          '3 items are not backed up yet. The next automatic backup carries on.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('what needs the person promises nothing by itself', (
+      tester,
+    ) async {
+      for (final hold in [
+        PhotosBackupHold.signInRequired,
+        PhotosBackupHold.accessRequired,
+        PhotosBackupHold.storageFullAccount,
+      ]) {
+        await showOn(
+          tester,
+          left(
+            PhotosBackupHold.notStarted,
+            phase: PhotosBackupPhase.paused,
+            hold: hold,
+          ),
+          notRecorded: 3,
+        );
+        expect(find.textContaining('automatic backup'), findsNothing);
+        expect(press, findsWidgets);
+      }
+      await showOn(tester, left(PhotosBackupHold.tooLarge));
+      expect(find.textContaining('automatic backup'), findsNothing);
+    });
+  });
+
   group('items no run has looked at', () {
     Future<void> showClean(
       WidgetTester tester,

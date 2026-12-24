@@ -337,6 +337,7 @@ final class BackupWorld {
     RunKeeper? keeper,
     BackgroundTasks? tasks,
     NativeUploads? nativeUploads,
+    bool offerAutomatic = false,
   }) {
     final made = PhotosBackup(
       session: session,
@@ -356,7 +357,8 @@ final class BackupWorld {
         keeper: keeper,
         nativeUploads: nativeUploads,
       ),
-      tasks: tasks,
+      offerAutomatic: offerAutomatic,
+      tasks: tasks ?? (offerAutomatic ? BackgroundTasks() : null),
       clock: () => now,
       sleep: (wait) async {
         await sleepGate?.future;
