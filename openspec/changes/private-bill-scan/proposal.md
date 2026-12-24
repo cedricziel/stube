@@ -2,7 +2,7 @@
 
 ## Why
 
-A member remembers “meter service charge” but cannot identify the right camera filename. With one English bill photographed on a phone and copied to Linux, they can correct the supplier, find that phrase and download and decrypt the unchanged image. A second member must see neither the match nor either file.
+A member remembers “meter service charge” but cannot identify the right camera filename. With one English bill photographed on a phone and copied to Linux, they can correct the supplier, find that phrase and download and decrypt the unchanged image. A second member without the key cannot read the image or transcript or find the printed phrase. An existing Home viewer may download ciphertext and see file metadata.
 
 ## What Changes
 
