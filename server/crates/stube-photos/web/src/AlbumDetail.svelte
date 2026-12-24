@@ -240,9 +240,9 @@
           onopen={() => {
             void reread();
           }}
-          onchange={() => {
-            if (album) onsharechange?.(album.id);
-            void reread();
+          onchange={(sharedId: string) => {
+            onsharechange?.(sharedId);
+            if (album?.id === sharedId) void reread();
           }}
         />
       {/if}
