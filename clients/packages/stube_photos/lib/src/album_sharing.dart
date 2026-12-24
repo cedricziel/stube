@@ -71,7 +71,11 @@ final class CoreAlbumSharing implements AlbumSharing {
   @override
   Future<List<AlbumShare>> shares(String album) async => [
     for (final share in await client.shares(album))
-      (id: share.id, subject: share.subject, role: null),
+      (
+        id: share.id,
+        subject: share.subject,
+        role: AlbumRole.fromApi(share.role),
+      ),
   ];
 
   @override
@@ -79,14 +83,21 @@ final class CoreAlbumSharing implements AlbumSharing {
     String album, {
     required String subject,
     required AlbumRole role,
-  }) {
-    if (role != AlbumRole.view) throw UnsupportedError('adding');
-    return client.shareToView(album, subject: subject);
-  }
+  }) => client.share(album, subject: subject, role: role.api);
 
   @override
-  Future<void> setRole(String album, AlbumShare share, AlbumRole role) =>
-      throw UnsupportedError('roles');
+  Future<void> setRole(String album, AlbumShare share, AlbumRole role) async {
+    // Read now: posting for a share that has ended since would bring it back.
+    final current = (await client.shares(album))
+        .firstWhere((other) => other.id == share.id);
+    await client.share(
+      album,
+      subject: current.subject,
+      role: role.api,
+      expiresAt: current.expiresAt,
+      audience: current.audience,
+    );
+  }
 
   @override
   Future<void> end(String id) => client.end(id);
