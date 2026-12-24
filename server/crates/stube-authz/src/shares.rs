@@ -391,23 +391,10 @@ pub async fn revoke(
     let tuple = parse_share_id(id).ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
     let scope = TxScope::from_principal(principal)?;
     let mut tx = ctx.begin(&scope).await?;
-    let row: Option<ShareRow> = sqlx::query_as(
-        "SELECT id, object_type, object_id, relation, subject_type, subject_id, \
-                subject_relation, expires_at, created_by, created_at \
-           FROM core.authz_tuples WHERE household_id = $1 AND id = $2",
-    )
-    .bind(household)
-    .bind(tuple)
-    .fetch_optional(tx.conn())
-    .await
-    .map_err(|error| Problem::internal(&error))?;
-    let Some(row) = row else {
-        return Err(Problem::core(CoreProblem::NotFound));
-    };
+    // Read under the lock: the tuple is removed by its role, which must be the one it has.
+    write::lock_household(tx.conn(), household).await?;
+    let row = update::stored(&mut tx, api, household, tuple).await?;
     let object = ObjectRef::new(row.object_type.clone(), row.object_id);
-    if !is_share(api.engine(), &object, &row.relation) || row.subject_type == "core/link" {
-        return Err(Problem::core(CoreProblem::NotFound));
-    }
     let direct = row.subject_type == "core/account"
         && row.subject_relation.is_none()
         && principal.account_id().map(|a| a.uuid()) == Some(row.subject_id);

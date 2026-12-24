@@ -303,7 +303,7 @@ The object's own deleted tuples (those with the object as object, not those nami
   3. Check the permission the resulting role implies and that the subject still belongs to the household.
   4. Update the tuple in place: id, `created_at` and `created_by` stay. A subject with another share on the object is 409, since the two would become one.
   - The `etag` is a digest of id, role, audience and expiry, so it needs no column. A client can tell from its presence that the server takes the change.
-- **Revoking a share.** `DELETE /shares/{id}` accepts only tuples whose relation is a share role and whose subject is not `core/link`. Anything else returns 404, so `parent`, `owner` and group-membership tuples cannot be deleted through it.
+- **Revoking a share.** The role is read under the same lock, so a role change that commits first does not save the share. `DELETE /shares/{id}` accepts only tuples whose relation is a share role and whose subject is not `core/link`. Anything else returns 404, so `parent`, `owner` and group-membership tuples cannot be deleted through it.
 - **Shared with me.** `?subject=me` returns share-role tuples whose subject is in S(principal). It omits objects of modules disabled for the household (D14).
 - **Groups.**
   - Creation needs household `manage_groups`. It writes the row and a `manager` tuple for the creator.

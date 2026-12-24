@@ -176,6 +176,30 @@ async fn a_change_that_waits_for_a_removal_leaves_no_share() {
 }
 
 #[tokio::test]
+async fn a_removal_that_waits_for_a_role_change_removes_the_share() {
+    let w = World::new().await;
+    let mut promotion = w.fx.tx(w.household).await;
+    crate::write::replace_share(
+        &mut promotion,
+        &test_schema(),
+        &w.owner,
+        &w.folder,
+        &SubjectRef::new("core/account", w.bob.account_id().unwrap().uuid()),
+        "editor",
+        None,
+    )
+    .await
+    .unwrap();
+
+    tokio::join!(w.revoke(), async {
+        w.until_one_waits().await;
+        promotion.commit().await.unwrap();
+    });
+
+    assert!(w.listed().await.is_empty());
+}
+
+#[tokio::test]
 async fn a_share_made_again_is_another_share() {
     let w = World::new().await;
     w.revoke().await;

@@ -153,7 +153,7 @@ A share request MAY include `expires_at` in the future; the grant SHALL stop at 
 
 ### Requirement: Revoke a share
 
-`DELETE /api/v1/shares/{id}` SHALL delete the share and return 204, for callers holding `share` on the object or named directly as the share's subject. It SHALL accept only share-role tuples whose subject is not a share link, and treat any other ID as not found.
+`DELETE /api/v1/shares/{id}` SHALL delete the share, with whatever role it has by then, and return 204, for callers holding `share` on the object or named directly as the share's subject. It SHALL accept only share-role tuples whose subject is not a share link, and treat any other ID as not found.
 
 #### Scenario: Recipient leaves a share
 
@@ -164,6 +164,11 @@ A share request MAY include `expires_at` in the future; the grant SHALL stop at 
 
 - **WHEN** account Z, who cannot view F, deletes a share on F
 - **THEN** the response is 404 with problem type `urn:stube:problem:not-found`
+
+#### Scenario: Revoked while its role changes
+
+- **WHEN** account X deletes the share of F with Y while another request changes its role
+- **THEN** the response is 204 and Y has no access to F
 
 #### Scenario: Structural tuple is not a share
 
