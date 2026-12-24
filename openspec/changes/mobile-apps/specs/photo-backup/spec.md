@@ -244,7 +244,7 @@ On iOS the app SHALL transfer uploads through a background `URLSession` it owns,
 - **AND** on iPhone either accepted request suffices because both can start a backup
 - **AND** a later successful schedule or turning the choice off clears the scheduling warning
 - **AND** if saving a rule fails only at scheduling, settings name the refused operation (scheduling or cancellation) without suggesting an upload is still running
-- **AND** refusing a cancellation does not prevent the app from stopping uploads or saving the off choice
+- **AND** refusing a cancellation does not prevent the app from stopping uploads or saving the off choice, and a separate failure to stop uploads stays visible alongside the scheduling problem
 
 #### Scenario: A stale token in a background upload
 

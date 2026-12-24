@@ -7,6 +7,7 @@ import 'package:stube_ui/stube_ui.dart';
 import 'backup/automatic_backup.dart';
 import 'backup/backup_policy.dart';
 import 'photos_backup_album_choice.dart';
+import 'photos_backup_automatic_tile.dart';
 import 'photos_backup_network_choice.dart';
 
 /// What a set-up phone backs up, and when.
@@ -107,15 +108,7 @@ final class PhotosBackupSettings {
   final Future<void> Function() turnOn;
 }
 
-enum _Outcome {
-  none,
-  busy,
-  saved,
-  late,
-  scheduleFailure,
-  cancelFailure,
-  failed,
-}
+enum _Outcome { none, busy, saved, late, failed }
 
 /// The settings of this phone's backup (mobile-apps A36): what is backed up, over which network,
 /// whether only while charging, and turning backup off. The rules are saved when the person
@@ -173,18 +166,9 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
     PhotosBackupChoices then,
   ) async {
     setState(() => _outcome = _Outcome.busy);
-    _Outcome outcome;
-    final scheduleFailure = widget.settings.scheduleFailure;
+    var outcome = _Outcome.saved;
     try {
-      if (!await change()) {
-        outcome = _Outcome.late;
-      } else {
-        outcome = switch (scheduleFailure?.call()) {
-          ScheduleFailure.cancel => _Outcome.cancelFailure,
-          ScheduleFailure.schedule => _Outcome.scheduleFailure,
-          null => _Outcome.saved,
-        };
-      }
+      if (!await change()) outcome = _Outcome.late;
     } on Object {
       outcome = _Outcome.failed;
     }
@@ -226,23 +210,20 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
       return const StubeLoading(label: 'Reading your backup settings');
     }
     final busy = _outcome == _Outcome.busy;
+    final failure = widget.settings.scheduleFailure?.call();
     final said = Semantics(
       liveRegion: true,
       child: switch (_outcome) {
         _Outcome.none || _Outcome.busy => const SizedBox.shrink(),
-        _Outcome.saved => const StubeMessageBlock.info(
-          message: 'Saved. Nothing was deleted.',
-        ),
-        _Outcome.cancelFailure => const StubeMessageBlock.info(
-          message: 'The phone could not cancel scheduled work. Photos will try again next time it starts.',
-        ),
-        _Outcome.scheduleFailure => const StubeMessageBlock.info(
-          message: 'Saved, but the phone could not schedule automatic backup. Use “Back up now” on Backup.',
-        ),
-        _Outcome.late => const StubeMessageBlock.info(
-          message:
-              'Saved. An upload that was already under way may still '
-              'finish.',
+        _Outcome.saved || _Outcome.late => StubeMessageBlock.info(
+          message: [
+            'Saved.',
+            if (_outcome == _Outcome.late)
+              'An upload that was already under way may still finish.'
+            else if (failure == null)
+              'Nothing was deleted.',
+            ?failure?.message,
+          ].join(' '),
         ),
         _Outcome.failed => const StubeMessageBlock.error(
           message: 'That could not be saved. Try again.',
@@ -263,7 +244,7 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
               ),
             ),
             // That it was saved and nothing deleted is what the sentence above says.
-            if (_outcome != _Outcome.saved) said,
+            if (_outcome != _Outcome.saved || failure != null) said,
           ],
         ),
         actions: <Widget>[

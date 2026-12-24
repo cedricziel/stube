@@ -200,6 +200,27 @@ void main() {
     expect(asked, contains('cancel'), reason: 'the next runs are taken back');
   });
 
+  testWidgets('a_refused_cancel_and_a_running_upload_are_both_visible', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      await file.write(on: true);
+      await submitChunk();
+    });
+    uploads.quiet = false;
+    systemFailure = PlatformException(code: 'unavailable');
+    await show(tester);
+
+    await flip(tester);
+
+    expect(shownOn(tester), isFalse);
+    expect(
+      find.textContaining('could not cancel scheduled work'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Still stopping: one upload'), findsOneWidget);
+  });
+
   testWidgets('a_task_that_does_not_stop_is_said_on_the_screen', (
     tester,
   ) async {
