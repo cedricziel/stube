@@ -1,0 +1,302 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+/// An album of the phone and what is in it.
+final class PhoneAlbumContents {
+  /// The album [id] called [name], holding [assetIds].
+  const PhoneAlbumContents({
+    required this.id,
+    required this.name,
+    required this.assetIds,
+  });
+
+  /// The phone's id of the album.
+  final String id;
+
+  /// What the phone calls it.
+  final String name;
+
+  /// The phone's ids of what is in it.
+  final Set<String> assetIds;
+}
+
+/// The calls on Stube the albums need. A call whose outcome is unknown throws.
+abstract interface class PhoneAlbumRemote {
+  /// The titles of the person's own albums.
+  Future<Set<String>> ownedTitles();
+
+  /// Creates an album and returns its id. The same [key] names the same album.
+  Future<String> create(String title, {required String key});
+
+  /// The asset id the library holds for each of [blake3] that it holds.
+  Future<Map<String, String>> lookup(List<String> blake3);
+
+  /// Adds to the album and returns the assets that are in it now, or null when the album is
+  /// not there any more.
+  Future<Set<String>?> add(String albumId, List<String> assetIds);
+}
+
+/// The record of the albums made from the phone's cannot be read. Nothing is created then:
+/// without it a second set of albums would appear.
+final class PhoneAlbumsUnreadable implements Exception {
+  /// The record cannot be read.
+  const PhoneAlbumsUnreadable();
+}
+
+const _version = 1;
+
+/// What this phone has done with albums of one account, in files beside the backup setup: which
+/// album it made for which phone album and what it added, and, apart from that so that a run
+/// never writes over it, the person's choice.
+final class PhoneAlbumRecord {
+  /// The record in [file].
+  const PhoneAlbumRecord(this.file);
+
+  /// Where the record is kept.
+  final File file;
+
+  /// Whether phone albums are to appear in Stube. Without a choice of the person, they do with
+  /// [selected] albums and do not with all photos.
+  Future<bool> enabled({required bool selected}) async {
+    if (!_choice.existsSync()) return selected;
+    return switch (await _choice.readAsString()) {
+      'on' => true,
+      'off' => false,
+      _ => throw const PhoneAlbumsUnreadable(),
+    };
+  }
+
+  /// Keeps the person's choice.
+  Future<void> setEnabled({required bool on}) =>
+      _replace(_choice, on ? 'on' : 'off');
+
+  File get _choice => File('${file.path}.choice');
+
+  static Future<void> _replace(File target, String contents) async {
+    final temporary = File('${target.path}.tmp');
+    await temporary.writeAsString(contents, flush: true);
+    await temporary.rename(target.path);
+  }
+
+  Future<Map<String, _Entry>> _read() async {
+    if (!file.existsSync()) return {};
+    try {
+      final json = jsonDecode(await file.readAsString());
+      if (json case {
+        'version': _version,
+        'albums': final Map<String, Object?> albums,
+      }) {
+        return {
+          for (final MapEntry(:key, :value) in albums.entries)
+            key: _Entry.parse(value),
+        };
+      }
+      throw const PhoneAlbumsUnreadable();
+    } on FormatException {
+      throw const PhoneAlbumsUnreadable();
+    }
+  }
+
+  Future<void> _write(Map<String, _Entry> albums) => _replace(
+    file,
+    jsonEncode({
+      'version': _version,
+      'albums': {
+        for (final MapEntry(:key, :value) in albums.entries)
+          key: value.toJson(),
+      },
+    }),
+  );
+}
+
+final class _Entry {
+  _Entry({
+    required this.key,
+    required this.title,
+    this.albumId,
+    this.gone = false,
+    Set<String>? added,
+    Set<String>? assets,
+  }) : added = added ?? {},
+       assets = assets ?? {};
+
+  factory _Entry.parse(Object? json) {
+    if (json
+        case {
+          'key': final String key,
+          'title': final String title,
+          'album': final String? albumId,
+          'gone': final bool gone,
+          'added': final List<Object?> added,
+          'assets': final List<Object?> assets,
+        }
+        when added.every((e) => e is String) &&
+            assets.every((e) => e is String)) {
+      return _Entry(
+        key: key,
+        title: title,
+        albumId: albumId,
+        gone: gone,
+        added: added.cast<String>().toSet(),
+        assets: assets.cast<String>().toSet(),
+      );
+    }
+    throw const PhoneAlbumsUnreadable();
+  }
+
+  final String key;
+  final String title;
+  String? albumId;
+  bool gone;
+
+  /// The phone's ids of what was put into the album, or is in it as a copy of the same bytes.
+  final Set<String> added;
+
+  /// Stube's ids of what was put into the album, so that what the person takes out stays out,
+  /// also when another copy of it appears on the phone.
+  final Set<String> assets;
+
+  Map<String, Object?> toJson() => {
+    'key': key,
+    'title': title,
+    'album': albumId,
+    'gone': gone,
+    'added': added.toList()..sort(),
+    'assets': assets.toList()..sort(),
+  };
+}
+
+// The most assets one add request names.
+const _batch = 500;
+
+/// Makes the phone's albums appear in Stube, one way and additions only. It writes into no
+/// album it did not create, renames nothing and deletes nothing.
+///
+/// An add whose answer is lost is tried again: it cannot be told from one that never arrived,
+/// and a photo missing from the album is worse than one the person took out coming back in that
+/// rare case.
+final class PhoneAlbumSync {
+  /// Over [record] and [remote], for the phone called [deviceName].
+  const PhoneAlbumSync({
+    required this.record,
+    required this.remote,
+    required this.deviceName,
+    required this.wanted,
+  });
+
+  /// Whether phone albums are still to appear; asked before every request.
+  final Future<bool> Function() wanted;
+
+  /// What was done before.
+  final PhoneAlbumRecord record;
+
+  /// Stube.
+  final PhoneAlbumRemote remote;
+
+  /// Put behind a title that is taken.
+  final String deviceName;
+
+  /// Brings [albums] up to date with what is backed up: [uploaded] maps the phone's id of each
+  /// backed-up item to the hash of its bytes.
+  Future<void> sync(
+    List<PhoneAlbumContents> albums,
+    Map<String, String> uploaded,
+  ) async {
+    final entries = await record._read();
+    Set<String>? taken;
+    for (final album in albums) {
+      var entry = entries[album.id];
+      if (entry != null && entry.gone) continue;
+      final due = [
+        for (final id in album.assetIds)
+          if (uploaded.containsKey(id) && !(entry?.added.contains(id) ?? false))
+            id,
+      ];
+      for (var at = 0; at < due.length; at += _batch) {
+        final part = due.sublist(at, min(at + _batch, due.length));
+        if (!await wanted()) return;
+        final found = await remote.lookup([
+          for (final id in part) uploaded[id]!,
+        ]);
+        final assets = {for (final id in part) id: ?found[uploaded[id]]};
+        if (assets.isEmpty) continue;
+        // A copy of what was added before is handled, not sent: the person may have taken it
+        // out.
+        final copies = [
+          for (final MapEntry(:key, :value) in assets.entries)
+            if (entry?.assets.contains(value) ?? false) key,
+        ];
+        if (copies.isNotEmpty) {
+          entry!.added.addAll(copies);
+          assets.removeWhere((id, _) => copies.contains(id));
+          await record._write(entries);
+          if (assets.isEmpty) continue;
+        }
+        if (entry == null) {
+          if (!await wanted()) return;
+          taken ??= await remote.ownedTitles();
+          entry = _Entry(
+            key: _newKey(),
+            title: _title(
+              album.name.isEmpty ? 'Other' : album.name,
+              onStube: taken,
+              // Also those whose creation has not succeeded yet.
+              ours: {for (final other in entries.values) other.title},
+            ),
+          );
+          entries[album.id] = entry;
+          // Kept before the request: if its answer is lost, the same key finds the album.
+          await record._write(entries);
+        }
+        if (entry.albumId == null) {
+          if (!await wanted()) return;
+          entry.albumId = await remote.create(entry.title, key: entry.key);
+          taken?.add(entry.title);
+          await record._write(entries);
+        }
+        if (!await wanted()) return;
+        final inAlbum = await remote.add(
+          entry.albumId!,
+          assets.values.toSet().toList(),
+        );
+        if (inAlbum == null) {
+          entry.gone = true;
+          await record._write(entries);
+          break;
+        }
+        for (final MapEntry(:key, :value) in assets.entries) {
+          if (!inAlbum.contains(value)) continue;
+          entry.added.add(key);
+          entry.assets.add(value);
+        }
+        await record._write(entries);
+      }
+    }
+  }
+
+  // A name somebody else's album has gets the device; a second album of this phone with one
+  // name gets a number.
+  String _title(
+    String name, {
+    required Set<String> onStube,
+    required Set<String> ours,
+  }) {
+    final base = onStube.contains(name) && !ours.contains(name)
+        ? '$name ($deviceName)'
+        : name;
+    var title = base;
+    for (var n = 2; onStube.contains(title) || ours.contains(title); n++) {
+      title = '$base ($n)';
+    }
+    return title;
+  }
+
+  static String _newKey() {
+    final random = Random.secure();
+    return List.generate(
+      16,
+      (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ).join();
+  }
+}
