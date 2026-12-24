@@ -293,7 +293,8 @@ pub(super) async fn verify(path: &str, deep: bool) -> Result<PathBuf> {
             conn.execute(AssertSqlSafe(format!(
                 "DO $$ DECLARE pw text := gen_random_uuid()::text;
                  BEGIN
-                   EXECUTE format('CREATE ROLE {db} LOGIN PASSWORD %L', pw);
+                   EXECUTE format('CREATE ROLE {db} LOGIN PASSWORD %L VALID UNTIL %L',
+                                  pw, now() + interval '1 day');
                    PERFORM set_config('stube.drill_password', pw, false);
                  END $$"
             )))
@@ -313,6 +314,14 @@ pub(super) async fn verify(path: &str, deep: bool) -> Result<PathBuf> {
             scratch(set, &m, &app, &admin).await
         }
         .await;
+        // The provisioning connection may have expired while pg_restore ran.
+        drop(conn);
+        admin.set_path("/stube");
+        let mut conn = PgConnection::connect(admin.as_str()).await?;
+        if created {
+            conn.execute(AssertSqlSafe(format!("ALTER ROLE {db} NOLOGIN")))
+                .await?;
+        }
         conn.execute(AssertSqlSafe(format!("DROP DATABASE {db} WITH (FORCE)")))
             .await?;
         if created {
