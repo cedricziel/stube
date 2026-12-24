@@ -1052,7 +1052,7 @@ fn token(
 }
 
 /// One HTTP/1.1 request over TCP; `headers` include `Authorization`.
-fn request(
+pub(crate) fn request(
     addr: &str,
     method: &str,
     path: &str,

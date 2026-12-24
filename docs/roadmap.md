@@ -54,7 +54,7 @@ Sharing a whole library to get a few holiday photos gives away too much. Partici
 Families coordinate across separate apps with different sharing rules. Two people coordinate a week using their usual phones and keep personal information private.
 
 - **P1 · Share a calendar with the phone apps people already use** [#1609](https://github.com/cedricziel/stube/issues/1609). Share a recurring event, edit one occurrence across time zones and verify it on a second phone. Keep personal events private. Include calendar import and export.
-- **P1 · Keep a shared address book alongside private contacts** [#1610](https://github.com/cedricziel/stube/issues/1610). Import contacts, update one shared number, verify it on another phone and export it. Exclude personal contacts.
+- **P1 · Keep a shared address book alongside private contacts** [#1610](https://github.com/cedricziel/stube/issues/1610). [Two-phone drill](household-contacts.md). Import contacts, update one shared number, verify it on another phone and export it. Exclude personal contacts.
 - **P1 · Share shopping lists and assign recurring household chores** [#1611](https://github.com/cedricziel/stube/issues/1611). Check off an item on a second phone and verify both see it. Complete a recurring chore and show the next due date and assignee.
 - **P1 · Keep shared notes and attachments readable offline** [#1612](https://github.com/cedricziel/stube/issues/1612). Open a saved note offline, edit it and reconnect without losing another edit. Export readable Markdown and attachments.
 
