@@ -703,12 +703,12 @@ export const sharedCaption = (album: AlbumSummary, names: ReadonlyMap<string, st
 const NOT_SHOWN_WHY = "They only see photos you can edit and have not hidden.";
 
 /**
- * What the share screen says of the photos others do not see, in the words of the Photos app. The
- * server counts them only once the album is shared; until then the screen says it may be some.
+ * What the share screen says of the photos others do not see, in the words of the Photos app.
+ * Nothing while the server sends no count: that is so before the first share, and the album read
+ * cannot tell it from a library too large to count.
  */
-export function notShownLabel(count: number | null | undefined): string {
-  if (count === null || count === undefined)
-    return "Others only see photos you can edit and have not hidden, so they may not see all of them.";
+export function notShownLabel(count: number | null | undefined): string | null {
+  if (count === null || count === undefined) return null;
   if (count < 1) return "Others see every photo in this album.";
   if (count === 1) return `1 photo is not shown to others. ${NOT_SHOWN_WHY}`;
   const n = new Intl.NumberFormat("en").format(count);

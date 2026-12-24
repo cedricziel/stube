@@ -47,7 +47,9 @@
     {#key id}
       <SharePanel {ctx} object={id} {formats} roles={ALBUM_ROLES_SHARED} links={false} everyone {onchange} />
     {/key}
-    <p class="count" aria-live="polite">{count}</p>
+    <div aria-live="polite">
+      {#if count}<p class="count">{count}</p>{/if}
+    </div>
   {/if}
   {#snippet actions()}
     <Button

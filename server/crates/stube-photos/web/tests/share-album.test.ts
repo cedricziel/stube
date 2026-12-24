@@ -72,16 +72,13 @@ describe("The share screen of an album", () => {
     expect(within(dialog).queryByText(/not shown to others/)).toBeNull();
   });
 
-  it("before_the_first_share_it_says_others_may_not_see_all_of_them", async () => {
+  it("before_the_first_share_nothing_is_counted", async () => {
     server({});
 
     const dialog = await share();
+    await within(dialog).findByRole("button", { name: "Share" });
 
-    expect(
-      await within(dialog).findByText(
-        "Others only see photos you can edit and have not hidden, so they may not see all of them.",
-      ),
-    ).not.toBeNull();
+    expect(within(dialog).queryByText(/not shown to others|see every photo/)).toBeNull();
   });
 
   it("it_offers_everyone_in_the_household_with_the_note_on_later_members_and_no_links", async () => {
@@ -117,7 +114,7 @@ describe("The share screen of an album", () => {
     });
 
     const dialog = await share();
-    await within(dialog).findByText(/so they may not see all of them/);
+    await within(dialog).findByRole("button", { name: "Share" });
     await fireEvent.click(await within(dialog).findByRole("button", { name: "Share" }));
 
     expect(
