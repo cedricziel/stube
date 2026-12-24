@@ -12,7 +12,7 @@ typedef PhotosLibraryReadMonth = Future<PhotosTimelineBucketContents> Function(
   String key,
 );
 
-/// Loads and retains the active month and its nearest older and newer months.
+/// Loads and retains the months in view and the nearest month on each side.
 ///
 /// This object owns month requests and in-memory item bodies only. It does not
 /// build widgets, group days, request images, or interpret authorization.
@@ -65,7 +65,62 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
     return request.completer.future;
   }
 
-  /// Makes [key] the active month and requests its body if it is not loaded.
+  /// Says the months from [newest] down to [oldest] are in view, and requests
+  /// them and the month on each side. A month whose read failed is left to an
+  /// explicit [loadMonth].
+  Future<void> showMonths(String newest, String oldest) {
+    final generation = _contextGeneration;
+    final refresh = _contextRefreshGeneration;
+    if (generation == null ||
+        refresh == null ||
+        !_isCurrent(generation, refresh)) {
+      return Future<void>.value();
+    }
+    if (_hasUnacceptedIndex) {
+      return _waitForIndexAcceptance(
+        generation,
+        refresh,
+      ).then((_) => _showInCurrentIndex(newest, oldest, generation, refresh));
+    }
+    return _showInCurrentIndex(newest, oldest, generation, refresh);
+  }
+
+  Future<void> _showInCurrentIndex(
+    String newest,
+    String oldest,
+    int generation,
+    int refresh,
+  ) {
+    if (!_hasCapturedContext(generation, refresh) ||
+        _hasUnacceptedIndex ||
+        _indexError != null) {
+      return Future<void>.value();
+    }
+    final first = _monthKeys.indexOf(newest);
+    final last = _monthKeys.indexOf(oldest);
+    if (first < 0 || last < first) {
+      return Future<void>.error(
+        ArgumentError.value('$newest..$oldest', 'months'),
+      );
+    }
+    _activeMonthKey = newest;
+    _oldestMonthInView = oldest;
+    _pruneRetainedData();
+    _notify();
+    // Those in view go first; the neighbors wait behind them.
+    return Future.wait<void>([
+      for (final key in [
+        ..._monthKeys.getRange(first, last + 1),
+        if (first > 0) _monthKeys[first - 1],
+        if (last + 1 < _monthKeys.length) _monthKeys[last + 1],
+      ])
+        if (!_monthErrors.containsKey(key))
+          _requestMonth(key, generation, refresh),
+    ]);
+  }
+
+  /// Makes [key] the only month in view and requests its body if it is not
+  /// loaded.
   Future<void> activateMonth(String key) {
     final generation = _contextGeneration;
     final refresh = _contextRefreshGeneration;
@@ -102,9 +157,7 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
     if (!_containsMonth(key)) {
       return Future<void>.error(ArgumentError.value(key, 'key'));
     }
-    _activeMonthKey = key;
-    _pruneRetainedData();
-    _notify();
+    _showOnly(key);
     if (!_hasCapturedContext(generation, refresh) ||
         _hasUnacceptedIndex ||
         _indexError != null ||
@@ -115,7 +168,7 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
   }
 
   /// Requests the next older month after [key], without changing the active
-  /// month when that month is already inside the three-month retention window.
+  /// month when that month is already retained.
   Future<void> loadOlderThan(String key) {
     final generation = _contextGeneration;
     final refresh = _contextRefreshGeneration;
@@ -155,9 +208,7 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
     }
     final olderKey = _monthKeys[index + 1];
     if (!_isRetained(olderKey)) {
-      _activeMonthKey = key;
-      _pruneRetainedData();
-      _notify();
+      _showOnly(key);
       if (!_hasCapturedContext(generation, refresh) ||
           _hasUnacceptedIndex ||
           _indexError != null ||
@@ -168,7 +219,7 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
     return _requestMonth(olderKey, generation, refresh);
   }
 
-  /// Requests [key] when it belongs to the active month and its neighbors.
+  /// Requests [key] when it is a month in view or a neighbor of one.
   /// Repeating a pending request for the same key returns the same future.
   Future<void> loadMonth(String key) {
     final generation = _contextGeneration;
@@ -236,7 +287,7 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
     return accepted;
   }
 
-  /// Accepted bodies that remain inside the loader's three-month window.
+  /// Accepted bodies that the loader still retains.
   Map<PhotosLibraryAcceptedMonth, List<PhotosTimelineBucketItem>>
   get acceptedMonths {
     final generation = _contextGeneration;
@@ -339,7 +390,7 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
   /// Error from the last bucket-index request, if it failed.
   Object? get indexError => _indexError;
 
-  /// Active month whose older and newer neighbors are eligible for retention.
+  /// The newest month in view.
   String? get activeMonthKey => _activeMonthKey;
 
   /// Whether the bucket index is currently loading.
@@ -376,6 +427,7 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
   final Set<_MonthRequest> _activeRequests = {};
   _IndexRequest? _indexRequest;
   String? _activeMonthKey;
+  String? _oldestMonthInView;
   Object? _indexError;
   int _generation = 0;
   int? _contextGeneration;
@@ -398,6 +450,12 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
           : _containsMonth(previousActive)
           ? previousActive
           : _monthKeys.first;
+      final oldest = _oldestMonthInView;
+      if (!_containsMonth(previousActive) ||
+          oldest == null ||
+          _monthKeys.indexOf(oldest) < _monthKeys.indexOf(previousActive!)) {
+        _oldestMonthInView = _activeMonthKey;
+      }
       _indexError = null;
       _loadedMonths.clear();
       _acceptedMonths.clear();
@@ -412,12 +470,17 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
       }
       final active = _activeMonthKey;
       if (active != null) {
-        await _requestMonth(
-          active,
-          request.generation,
-          request.refreshGeneration,
-          force: true,
-        );
+        final first = _monthKeys.indexOf(active);
+        final last = _monthKeys.indexOf(_oldestMonthInView!);
+        await Future.wait([
+          for (final key in _monthKeys.getRange(first, last + 1))
+            _requestMonth(
+              key,
+              request.generation,
+              request.refreshGeneration,
+              force: true,
+            ),
+        ]);
       }
     } on Object catch (error) {
       if (_ownsCurrentIndexRequest(request)) {
@@ -586,15 +649,21 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
 
   bool _containsMonth(String? key) => key != null && _monthKeys.contains(key);
 
+  void _showOnly(String key) {
+    _activeMonthKey = key;
+    _oldestMonthInView = key;
+    _pruneRetainedData();
+    _notify();
+  }
+
   bool _isRetained(String key) {
     final active = _activeMonthKey;
-    if (active == null) return false;
-    final activeIndex = _monthKeys.indexOf(active);
-    final keyIndex = _monthKeys.indexOf(key);
-    return activeIndex >= 0 &&
-        keyIndex >= 0 &&
-        keyIndex >= activeIndex - 1 &&
-        keyIndex <= activeIndex + 1;
+    final oldest = _oldestMonthInView;
+    if (active == null || oldest == null) return false;
+    final first = _monthKeys.indexOf(active);
+    final last = _monthKeys.indexOf(oldest);
+    final index = _monthKeys.indexOf(key);
+    return first >= 0 && index >= 0 && index >= first - 1 && index <= last + 1;
   }
 
   void _pruneRetainedData() {
@@ -651,6 +720,7 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
     _acceptedRenditionCounts.clear();
     _monthErrors.clear();
     _activeMonthKey = null;
+    _oldestMonthInView = null;
     _indexError = null;
     _loadingIndex = false;
     _contextGeneration = null;
