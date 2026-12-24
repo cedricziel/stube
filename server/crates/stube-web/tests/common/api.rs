@@ -72,9 +72,8 @@ impl Module for Core {
         // Stands for `/mcp`, whose layer (mcp-host 3.2) reads only the
         // `Authorization` header, like a bearer-only route.
         .add(
-            RouteSpec::new(1, Method::GET, "/mcp", get(whoami), Operation::new()).with_meta(
-                RouteMeta::rest(&Method::GET).with_auth(stube_sdk::AuthMethods::Bearer),
-            ),
+            RouteSpec::new(1, Method::GET, "/mcp", get(whoami), Operation::new())
+                .with_meta(RouteMeta::rest(&Method::GET).with_auth(stube_sdk::AuthMethods::Bearer)),
         );
         Ok(())
     }
