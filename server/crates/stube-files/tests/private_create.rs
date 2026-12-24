@@ -35,6 +35,20 @@ async fn private_create_rest_replay() {
             Some(&body),
         )
     };
+    let invalid = body.replace("files:folder:", "files:file:");
+    assert_eq!(
+        call(
+            router.clone(),
+            Method::POST,
+            "/api/files/v1/folders",
+            "token",
+            None,
+            Some(&invalid)
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
     let first = create().await;
     assert_eq!(first.0, StatusCode::CREATED, "{first:?}");
     assert_eq!(create().await, first);
@@ -333,7 +347,7 @@ async fn interrupted_private_settlement() {
         .unwrap();
     let mut tx = begin(db.db(), h).await;
     let id: Uuid = sqlx::query_scalar(
-        "SELECT id FROM m_files.nodes WHERE name='one.jpg' AND size = 0 AND guarded_pending",
+        "SELECT id FROM m_files.nodes WHERE name='one.jpg' AND size = 0 AND guarded_version=0",
     )
     .fetch_one(tx.conn())
     .await
@@ -372,6 +386,12 @@ async fn interrupted_private_settlement() {
         .await
         .unwrap();
     assert_eq!(create("\"first\"").await, recovered);
+    sqlx::query("UPDATE m_files.nodes SET version = version + 1 WHERE id=$1")
+        .bind(id)
+        .execute(&admin)
+        .await
+        .unwrap();
+    assert_eq!(create("\"first\"").await.0, StatusCode::CONFLICT);
     let mut tx = begin(db.db(), h).await;
     grant(
         &mut tx,

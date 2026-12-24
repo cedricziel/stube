@@ -93,13 +93,7 @@ async fn create_with_ticket(
 ) -> Result<(StatusCode, NodeItem), Problem> {
     let scope = TxScope::from_principal(principal)?;
     let hash = blob_hash(&request.blob)?;
-    let parent = crate::nodes::node_id(&request.parent)?;
-    if request.private_home_only && request.parent != global_id(Kind::Folder, parent) {
-        return Err(Problem::validation([FieldError::new(
-            "/parent",
-            "expected a Files folder ID",
-        )]));
-    }
+    let parent = crate::nodes::creation_parent(&request.parent, request.private_home_only)?;
     let name = Name::parse(&request.name, "/name")?;
 
     let mut tx = ctx.begin(&scope).await?;
@@ -183,11 +177,12 @@ async fn create_with_ticket(
         };
     let version = content_version(&mut tx, id).await?;
     if request.private_home_only {
-        sqlx::query("UPDATE m_files.nodes SET guarded_pending=true WHERE household_id=core.current_household() AND id=$1")
+        sqlx::query("UPDATE m_files.nodes SET guarded_version=0 WHERE household_id=core.current_household() AND id=$1")
             .bind(id).execute(tx.conn()).await.map_err(|e|Problem::internal(&e))?;
         let marker = PrivateFile {
             id: global_id(Kind::File, id),
             content_version: version,
+            version: None,
         };
         if let Some(ticket) = ticket {
             crate::nodes::save_creation(&mut tx, ticket, &marker).await?;
@@ -216,6 +211,8 @@ async fn create_with_ticket(
 #[derive(serde::Serialize, Deserialize)]
 struct PrivateFile {
     id: String,
+    // Earlier hosts saved the whole settled item.
+    version: Option<i64>,
     content_version: i64,
 }
 
@@ -241,9 +238,13 @@ impl PrivateFile {
             {
                 return Err(Problem::core(CoreProblem::Conflict));
             }
-            let pending:bool=sqlx::query_scalar("SELECT guarded_pending FROM m_files.nodes WHERE household_id=core.current_household() AND id=$1")
-                .bind(id).fetch_one(tx.conn()).await.map_err(|e|Problem::internal(&e))?;
-            if !pending {
+            let publication:Option<i64>=sqlx::query_scalar(
+                "SELECT guarded_version FROM m_files.nodes WHERE household_id=core.current_household() AND id=$1",
+            ).bind(id).fetch_one(tx.conn()).await.map_err(|e|Problem::internal(&e))?;
+            if publication != Some(0) {
+                if publication.or(self.version) != Some(item.version) {
+                    return Err(Problem::core(CoreProblem::Conflict));
+                }
                 tx.commit().await?;
                 return Ok(item);
             }
@@ -916,7 +917,7 @@ async fn pending(
         "SELECT id FROM m_files.nodes \
          WHERE household_id = core.current_household() AND parent_id = $1 AND name_key = $2 \
            AND trashed_at IS NULL AND origin = 'managed' AND blob_hash = $3 \
-           AND size = 0 AND media_type IS NULL AND NOT guarded_pending",
+           AND size = 0 AND media_type IS NULL AND guarded_version IS NULL",
     )
     .bind(parent)
     .bind(key)
@@ -964,7 +965,8 @@ async fn store_meta(
     // between moved the content version (a same-hash replace may only change the media
     // type) and must keep its own metadata.
     sqlx::query(
-        "UPDATE m_files.nodes SET size = $2, media_type = $3, guarded_pending=false, version = version + 1 \
+        "UPDATE m_files.nodes SET size = $2, media_type = $3, \
+             guarded_version=CASE WHEN guarded_version=0 THEN version+1 ELSE guarded_version END, version = version + 1 \
          WHERE household_id = core.current_household() AND id = $1 \
            AND blob_hash = $4 AND content_version = $5",
     )
