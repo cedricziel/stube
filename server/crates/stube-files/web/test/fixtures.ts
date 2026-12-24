@@ -97,3 +97,40 @@ export const problem = (
     { type, title, status, ...extras },
     { status, headers: { "content-type": "application/problem+json" } },
   );
+
+/** An object as the core describes it in a share or a link (`ObjectDto` in `server/openapi.json`). */
+export const objectDto = (id: string, type: string, title: string) => ({
+  id,
+  type,
+  title,
+  icon: type === "files/folder" ? "folder" : "file",
+  updated_at: "2026-12-01T10:00:00Z",
+  deep_link: `/app/files/${id}`,
+});
+
+/** One share as `GET /api/v1/shares` lists it (`ShareItem`). */
+export const shareItem = (fields: {
+  id: string;
+  object: ReturnType<typeof objectDto>;
+  subject: string;
+  role: string;
+  created_by: string | null;
+  audience?: "members" | "everyone";
+}) => ({
+  expires_at: null,
+  created_at: "2026-12-01T10:00:00Z",
+  ...fields,
+});
+
+/** One link as `GET /api/v1/share-links` lists it (`LinkItem`). */
+export const linkItem = (fields: {
+  id: string;
+  object: ReturnType<typeof objectDto>;
+  role: string;
+  expires_at: string;
+  created_by: string | null;
+}) => ({
+  has_password: false,
+  created_at: "2026-12-01T10:00:00Z",
+  ...fields,
+});
