@@ -189,6 +189,12 @@ A household owner SHALL list left-behind albums with the title, who left and how
 - **WHEN** a household owner reads the list
 - **THEN** each entry has the title, the person who left and the number of people who see it, or says "Everyone in the household", and no photo, cover or photo count
 
+#### Scenario: In the Photos app
+
+- **WHEN** a household owner opens the Albums tab and at least one album was left behind
+- **THEN** My albums ends with one entry that says how many, and it opens the list, where each delete is confirmed first
+- **AND** nothing about it is shown to anyone else, to a household owner without such an album, or when the list cannot be read, and nothing is requested before the tab was opened
+
 #### Scenario: Delete
 
 - **WHEN** a household owner deletes an entry
