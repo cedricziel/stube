@@ -1231,7 +1231,6 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       back,
       OwnerAlbumsSection(
         addAssetIds: [widget.item.id],
-        loadOnOpen: true,
         session: widget.session,
         httpClient: client.httpClient,
         isSessionActive: (session) =>

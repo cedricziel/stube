@@ -285,7 +285,9 @@ void main() {
   Future<void> albums(WidgetTester tester) async {
     final tab = find.bySemanticsLabel(RegExp(r'^Albums\nTab '));
     await tester.tap(tab);
-    await tester.pumpAndSettle();
+    // The list loads on opening, and a test may hold its answer back.
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
   }
 
   Future<void> confirmSignOut(WidgetTester tester) async {
@@ -384,7 +386,8 @@ void main() {
       );
     }
     await albums(tester);
-    await tester.tap(find.text('Load albums'));
+    // Only what the person asks for ends the session; the list that loads by itself does not.
+    await tester.tap(find.text('Shared with me'));
     await tester.pump();
     await settle(
       tester,
@@ -2386,7 +2389,6 @@ void main() {
       now: tester.binding.clock.now,
     );
     await albums(tester);
-    await tester.tap(find.text('Load albums'));
     await settle(tester);
     await tester.tap(find.text('Load more albums'));
     await settle(tester);
@@ -2403,7 +2405,6 @@ void main() {
       done: () => find.bySemanticsLabel('Account, Bea').evaluate().isNotEmpty,
     );
     await albums(tester);
-    await tester.tap(find.text('Load albums'));
     await settle(tester);
     expect(find.text('Bea albums'), findsOneWidget);
     expect(
@@ -2423,7 +2424,6 @@ void main() {
     );
     await albums(tester);
     expect(find.text('Try again later'), findsOneWidget);
-    expect(find.text('Load albums'), findsNothing);
     expect(
       albumRequests(),
       hasLength(3),
@@ -2431,8 +2431,6 @@ void main() {
     );
 
     await tester.pump(const Duration(seconds: 30));
-    expect(find.text('Load albums'), findsOneWidget);
-    await tester.tap(find.text('Load albums'));
     await settle(tester);
     expect(albumRequests(), hasLength(4));
     expect(
@@ -2489,7 +2487,8 @@ void main() {
     });
     await start(tester, [alex, bea], httpClient: appClient);
     await albums(tester);
-    await tester.tap(find.text('Load albums'));
+    // Only what the person asks for ends the session; the list that loads by itself does not.
+    await tester.tap(find.text('Shared with me'));
     await tester.pump();
     await settle(
       tester,

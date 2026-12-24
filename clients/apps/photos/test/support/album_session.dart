@@ -7,19 +7,25 @@ import 'package:stube_core/stube_core.dart';
 
 import 'app_fixture.dart';
 
-/// The session of the account [accountId], bound to [household] when one is given.
+/// The session of the account [accountId], bound to [household] when one is given. With [revoked]
+/// the server refuses to refresh it.
 Future<AccountSession> albumSession(
   WidgetTester tester, {
   required String accountId,
   required Directory locks,
   String? household,
+  bool revoked = false,
 }) async {
   final server = serverAt('https://home.example.org');
   final tokens = TokenManager.forAccount(
     server: server.origin,
     accountId: accountId,
     secrets: FakeSecrets(),
-    httpClient: MockClient((_) async => http.Response('{}', 500)),
+    httpClient: MockClient(
+      (_) async => revoked
+          ? http.Response('{"error":"invalid_grant"}', 400)
+          : http.Response('{}', 500),
+    ),
     tokenEndpoint: server.metadata!.tokenEndpoint,
     clientId: 'stube-app',
     lockDirectory: locks,

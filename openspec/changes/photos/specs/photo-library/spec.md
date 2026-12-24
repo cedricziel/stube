@@ -242,6 +242,16 @@ Photos SHALL extract capture time and offset, GPS, dimensions, orientation, dura
 - **WHEN** a PNG without metadata named `Screenshot_20250102-081500.png` is indexed
 - **THEN** its capture time is `2025-01-02T08:15:00` from the file name and `tz_known` is false
 
+#### Scenario: A HEIF image without EXIF pixel tags
+
+- **WHEN** a HEIC or AVIF image without EXIF pixel width and height (an export by another tool, or a file whose metadata was removed) is indexed
+- **THEN** its width and height are read from the container without decoding it: the `ispe` size of the primary item (the grid for an iPhone photo made of tiles), with the item's `clap` and `irot` applied in the order it lists them, so the stored size is the one displayed; EXIF sizes still win when present; a container that is damaged, cut short or has no readable size gives no size and the asset fails as before with `unsupported-format`, and a size above `max_pixels` is not trusted: it fails with `too-large`
+
+#### Scenario: Photos that failed for lack of a size are tried again
+
+- **WHEN** a photo failed with `unsupported-format` and has no stored size, and the server starts with a release that reads the size of HEIF containers
+- **THEN** it is extracted again once, without the person doing anything; a photo with a stored size, one that failed for another reason, a video and a trashed photo are left alone, and delivering the same file again queues nothing more
+
 #### Scenario: Video metadata
 
 - **WHEN** an iPhone `.MOV` with `com.apple.quicktime.creationdate` `2026-03-01T09:00:00-0500` and an ISO 6709 location is indexed

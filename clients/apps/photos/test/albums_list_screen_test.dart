@@ -138,8 +138,7 @@ void main() {
     matching: find.byType(IconButton),
   );
 
-  Future<void> loadAlbums(WidgetTester tester) =>
-      tapAndSettle(tester, find.text('Load albums'));
+  Future<void> loadAlbums(WidgetTester tester) => settle(tester);
 
   testWidgets('rename_refuses_a_mismatched_album_before_editing', (
     tester,
@@ -1506,8 +1505,6 @@ void main() {
     expect(find.text('Old account'), findsNothing);
     expect(find.text('Load more albums'), findsNothing);
     if (holdNewFirstPage) {
-      expect(find.text('Load albums'), findsOneWidget);
-      await tester.tap(find.text('Load albums'));
       await tester.pump();
       expect(find.byType(StubeLoading), findsOneWidget);
     } else {

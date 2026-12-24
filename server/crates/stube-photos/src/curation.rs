@@ -29,7 +29,7 @@ const CHECK_KIND: &str = "photos.curation-check";
 const DEBOUNCE: Duration = Duration::from_secs(30);
 
 /// The most tuples one job writes or removes; the rest continues in another job.
-const BUDGET: usize = 2000;
+pub(crate) const BUDGET: usize = 2000;
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct CheckPayload {}
@@ -146,7 +146,7 @@ pub(crate) async fn after_add(
 
 #[derive(Debug, thiserror::Error)]
 #[error("the curation check could not be queued: {0:?}")]
-struct JobFailed(ErrorCode);
+pub(crate) struct JobFailed(pub(crate) ErrorCode);
 
 /// Ends what `removed` photos granted through `album`, in the transaction that removes them,
 /// so that viewers lose them at their next request. That includes the clip of a removed Live
@@ -237,6 +237,14 @@ fn grant(album: Uuid, asset: Uuid) -> TupleKey {
     )
 }
 
+#[cfg(test)]
+pub(crate) fn check_job(context: Arc<OnceLock<ModuleCtx>>) -> impl JobHandler {
+    CheckJob {
+        context,
+        budget: BUDGET,
+    }
+}
+
 struct CheckJob {
     context: Arc<OnceLock<ModuleCtx>>,
     budget: usize,
@@ -305,7 +313,7 @@ async fn check(
 
 /// Brings one album's grants up to date, changing at most `budget` of them, and says how many
 /// it changed.
-async fn check_album(
+pub(crate) async fn check_album(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     scope: &TxScope,
@@ -331,7 +339,9 @@ async fn check_album(
             .into_iter()
             .collect();
     let authz = ctx.authz()?;
-    let wanted = if shared(tx, authz, album, owner).await? {
+    let wanted = if crate::members::settle(tx, authz, album, owner).await? {
+        crate::members::kept(tx, album, owner).await?
+    } else if shared(tx, authz, album, owner).await? {
         passed_on(tx, authz, album, owner).await?
     } else {
         BTreeSet::new()

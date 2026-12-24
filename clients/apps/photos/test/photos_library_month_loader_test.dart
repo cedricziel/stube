@@ -179,6 +179,81 @@ void main() {
     expect(loader.loadedMonths, hasLength(3));
   });
 
+  test('keeps_the_months_in_view_and_one_each_side', () async {
+    final loader = _loader(
+      readBuckets: () async => _bucketList(),
+      readMonth: (key) async => _month(key),
+    );
+    addTearDown(loader.dispose);
+    await loader.loadLatest();
+
+    await loader.showMonths('2026-06', '2026-05');
+
+    expect(loader.activeMonthKey, '2026-06');
+    expect(loader.loadedMonths.keys, [
+      '2026-07',
+      '2026-06',
+      '2026-05',
+      '2026-04',
+    ]);
+
+    await loader.showMonths('2026-04', '2026-04');
+    expect(loader.loadedMonths.keys, ['2026-05', '2026-04', '2026-03']);
+  });
+
+  test('a_jump_drops_months_and_their_requests_left_behind', () async {
+    final asked = <String>[];
+    final responses = <String, Completer<PhotosTimelineBucketContents>>{};
+    final loader = _loader(
+      readBuckets: () async => _bucketList(),
+      readMonth: (key) {
+        if (key == '2026-07' && asked.isEmpty) {
+          asked.add(key);
+          return Future.value(_month(key));
+        }
+        asked.add(key);
+        return (responses[key] = Completer()).future;
+      },
+    );
+    addTearDown(loader.dispose);
+    await loader.loadLatest();
+
+    // Four months to read, three at a time: the fourth waits.
+    final before = loader.showMonths('2026-06', '2026-04');
+    expect(asked, ['2026-07', '2026-06', '2026-05', '2026-04']);
+    final after = loader.showMonths('2026-03', '2026-03');
+    for (final key in ['2026-06', '2026-05', '2026-04']) {
+      responses[key]!.complete(_month(key));
+    }
+    await pumpEventQueue();
+    responses['2026-03']!.complete(_month('2026-03'));
+    await Future.wait([before, after]);
+    await pumpEventQueue();
+
+    // The three reads under way finish and are dropped, except the neighbor.
+    expect(loader.loadedMonths.keys, ['2026-04', '2026-03']);
+  });
+
+  test('showing_months_again_does_not_retry_a_failed_one', () async {
+    var reads = 0;
+    final loader = _loader(
+      readBuckets: () async => _bucketList(),
+      readMonth: (key) async {
+        if (key != '2026-06') return _month(key);
+        reads++;
+        throw StateError('no network');
+      },
+    );
+    addTearDown(loader.dispose);
+    await loader.loadLatest();
+
+    await loader.showMonths('2026-06', '2026-06');
+    await loader.showMonths('2026-06', '2026-06');
+
+    expect(reads, 1);
+    expect(loader.monthErrors.keys, ['2026-06']);
+  });
+
   test('photos_library_never_exceeds_three_bucket_requests', () async {
     final started = <String, Completer<void>>{
       for (final key in _keys) key: Completer<void>(),
