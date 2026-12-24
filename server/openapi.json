@@ -2143,7 +2143,7 @@
         "description": "An album as its owner sees it.",
         "properties": {
           "cover": {
-            "description": "The global id of the cover asset, only while the caller holds it in their library.",
+            "description": "The global id of the cover asset, a photo the caller may see.",
             "type": [
               "string",
               "null"
@@ -2160,13 +2160,28 @@
             "description": "The global album id, `stube:photos:album:<uuid>`.",
             "type": "string"
           },
+          "not_shown_to_others": {
+            "description": "For the owner of a shared album, how many of its photos others do not see.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "owner": {
+            "description": "The owner, `stube:core:account:<uuid>`; their name is in the household's member list.\nOptional for clients, which may meet a server that does not send it yet.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "revision": {
             "description": "Counts every change to the album.",
             "format": "int64",
             "type": "integer"
           },
           "role": {
-            "description": "The caller's role; `owner` while albums are owner-only.",
+            "description": "The caller's role: `owner`, or `viewer` of an album shared with them.",
             "type": "string"
           },
           "sort": {
@@ -2243,7 +2258,7 @@
         "description": "One album in a list.",
         "properties": {
           "count": {
-            "description": "The photos in the album that the caller holds and that are not in the trash.",
+            "description": "The photos in the album the caller may see that are not in the trash.",
             "format": "int64",
             "type": "integer"
           },
@@ -2261,12 +2276,19 @@
             "description": "The global album id, `stube:photos:album:<uuid>`.",
             "type": "string"
           },
+          "owner": {
+            "description": "The owner, `stube:core:account:<uuid>`; optional as on [`Album`].",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "role": {
-            "description": "The caller's role; `owner` while albums are owner-only.",
+            "description": "The caller's role: `owner`, or `viewer`.",
             "type": "string"
           },
           "shared": {
-            "description": "Whether the album is shared; always `false` while albums are owner-only.",
+            "description": "Whether anyone but the owner can see the album.",
             "type": "boolean"
           },
           "title": {
@@ -6631,7 +6653,7 @@
     },
     "/api/photos/v1/albums": {
       "get": {
-        "description": "Lists the caller's own albums, newest change first. `filter` is `owned` (the default), `shared` or `all`: while albums are owner-only `shared` is empty and `all` is the same as `owned`. `count` is the photos in the album that the caller holds and that are not in the trash; `cover` is the chosen cover while it is one of them, otherwise the newest of them. A guest gets an empty page.",
+        "description": "Lists albums, newest change first. `filter` is `owned` (the default, the caller's own), `shared` (albums others share with the caller) or `all`. In the caller's own album `count` is the photos the caller holds that are not in the trash; in a shared one it is the photos the caller may see. `cover` is the chosen cover while it is one of those, otherwise the newest of them. A guest gets an empty page.",
         "operationId": "listAlbums",
         "parameters": [
           {
@@ -6912,7 +6934,7 @@
                 }
               }
             },
-            "description": "`not-found`: the album is unknown or not the caller's, whatever the reason"
+            "description": "`not-found`: the album is unknown, or neither the caller's nor shared with them"
           },
           "409": {
             "content": {
@@ -6978,7 +7000,7 @@
                 }
               }
             },
-            "description": "The album, with its cover only while the caller holds it",
+            "description": "The album; its cover is a photo the caller may see",
             "headers": {
               "ETag": {
                 "description": "The album's revision, `\"<revision>\"`, for `If-Match`",
@@ -7026,7 +7048,7 @@
                 }
               }
             },
-            "description": "`not-found`: the album is unknown or not the caller's, whatever the reason"
+            "description": "`not-found`: the album is unknown, or neither the caller's nor shared with them"
           },
           "429": {
             "content": {
@@ -7149,7 +7171,7 @@
                 }
               }
             },
-            "description": "`not-found`: the album is unknown or not the caller's, whatever the reason"
+            "description": "`not-found`: the album is unknown, or neither the caller's nor shared with them"
           },
           "409": {
             "content": {
@@ -7216,7 +7238,7 @@
     },
     "/api/photos/v1/albums/{id}/assets": {
       "get": {
-        "description": "Lists the photos of the caller's own album in the album's `sort`. It lists only photos the caller holds in their library that are not in the trash and that they have not hidden; a clip that belongs to a listed still is not an entry of its own.",
+        "description": "Lists an album's photos in the album's `sort`. In the caller's own album these are the photos they hold that are not in the trash and that they have not hidden; in one shared with them, the photos they may see. A clip that belongs to a listed still is not an entry of its own.",
         "operationId": "listAlbumAssets",
         "parameters": [
           {
@@ -7296,7 +7318,7 @@
                 }
               }
             },
-            "description": "`not-found`: the album is unknown or not the caller's, whatever the reason"
+            "description": "`not-found`: the album is unknown, or neither the caller's nor shared with them"
           },
           "429": {
             "content": {
@@ -7412,7 +7434,7 @@
                 }
               }
             },
-            "description": "`not-found`: the album is unknown or not the caller's, whatever the reason"
+            "description": "`not-found`: the album is unknown, or neither the caller's nor shared with them"
           },
           "409": {
             "content": {
@@ -7540,7 +7562,7 @@
                 }
               }
             },
-            "description": "`not-found`: the album is unknown or not the caller's, whatever the reason"
+            "description": "`not-found`: the album is unknown, or neither the caller's nor shared with them"
           },
           "409": {
             "content": {
