@@ -256,6 +256,18 @@ enum PhotosBackupHold {
   }
 }
 
+/// A press on "Back up now" that has not become a run yet, and why.
+final class PhotosBackupStartWait {
+  /// Waits for [hold], or with [ended] waited for it in vain.
+  const PhotosBackupStartWait(this.hold, {this.ended = false});
+
+  /// What the start waits for.
+  final PhotosBackupHold hold;
+
+  /// Whether the press is over, so that nothing starts by itself.
+  final bool ended;
+}
+
 /// What the backup is doing.
 enum PhotosBackupPhase {
   /// The backup has not finished looking at this phone's photos, so nothing is known about

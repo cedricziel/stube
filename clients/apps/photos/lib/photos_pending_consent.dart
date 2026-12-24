@@ -20,8 +20,17 @@ class PhotosPendingConsent extends StatefulWidget {
     required this.onStart,
     required this.onLeave,
     this.autoStart = false,
+    this.automaticPhone,
+    this.onAutomaticChanged,
     super.key,
   });
+
+  /// How the phone is named when the person is asked "Keep backing up automatically", or null
+  /// when the saved choice stays as it is and nothing is asked.
+  final String? automaticPhone;
+
+  /// The switch changed; it starts on, as in a new setup.
+  final ValueChanged<bool>? onAutomaticChanged;
 
   /// Starts at once: the person confirmed this setup and can read no more than then.
   final bool autoStart;
@@ -42,6 +51,7 @@ class PhotosPendingConsent extends StatefulWidget {
 class _PhotosPendingConsentState extends State<PhotosPendingConsent> {
   var _busy = false;
   var _failed = false;
+  var _automatic = true;
 
   @override
   void initState() {
@@ -93,6 +103,21 @@ class _PhotosPendingConsentState extends State<PhotosPendingConsent> {
           SizedBox(height: tokens.space4),
           for (final line in pendingContinueLines(choice.policy, choice.since))
             Text(line),
+          if (widget.automaticPhone case final phone?) ...<Widget>[
+            SizedBox(height: tokens.space4),
+            StubeSwitchTile(
+              key: const ValueKey('photos-pending-consent-automatic'),
+              title: 'Keep backing up automatically',
+              subtitle: 'Your $phone decides when; it can take hours.',
+              value: _automatic,
+              onChanged: _busy
+                  ? null
+                  : (on) {
+                      setState(() => _automatic = on);
+                      widget.onAutomaticChanged?.call(on);
+                    },
+            ),
+          ],
           if (_failed) ...<Widget>[
             SizedBox(height: tokens.space4),
             const StubeMessageBlock.error(

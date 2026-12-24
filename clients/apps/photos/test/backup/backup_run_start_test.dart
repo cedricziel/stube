@@ -621,12 +621,39 @@ void main() {
         () async => null,
         () async => '',
         () async => '  ',
-        () async => throw http.ClientException('down'),
+        () async => throw const StubeProblem(
+          type: 'about:blank',
+          title: 'refused',
+          status: 403,
+        ),
+        () async => throw StubeProblem.fromResponse(
+          http.Response('', 503, headers: {'retry-after': '30'}),
+        ),
+        () async => throw StubeProblem.fromResponse(http.Response('', 500)),
       ]) {
         final refused = await refusalOf(
           () => starter(currentHousehold: read).run(),
         );
         expect(refused.refusal, BackupRunRefusal.householdUnknown);
+      }
+      await expectZeroWork();
+    });
+
+    test('a_server_that_gives_no_answer', () async {
+      await register();
+      for (final read in <Future<String?> Function()>[
+        () async => throw http.ClientException('down'),
+        () async => throw TimeoutException('silent'),
+        () async => throw sessionRefreshUnavailable,
+        for (final status in [502, 503, 504])
+          () async => throw StubeProblem.fromResponse(
+            http.Response('<html>Bad gateway</html>', status),
+          ),
+      ]) {
+        final refused = await refusalOf(
+          () => starter(currentHousehold: read).run(),
+        );
+        expect(refused.refusal, BackupRunRefusal.serverUnreachable);
       }
       await expectZeroWork();
     });

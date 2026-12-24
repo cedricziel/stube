@@ -19,11 +19,11 @@ One group, one PR. Land them in the order 1, 3, 4, 2, 5, 7, 6: sharing from the 
 
 ## 4. Photos: viewer reads
 
-- [ ] 4.1 `filter=shared`, album read and item list for viewers over REST and MCP; prove with `albums::tests::viewer_sees_passed_on_photos_only`, `member_without_share_gets_not_found`, `rest_and_mcp_agree` and `own_copy_changes_nothing`.
-- [ ] 4.2 The owner's count of photos not shown to others; prove with `albums::tests::owner_learns_how_many_others_do_not_see`.
-- [ ] 4.3 `private, no-cache` derivatives for callers without `library`; prove with `http::tests::album_only_thumbnail_is_not_immutable`.
-- [ ] 4.4 Name a download by time taken for callers without `library`; prove with `http::tests::album_only_download_carries_no_file_name`.
-- [ ] 4.5 Regenerate the Dart client (`make api-client`).
+- [x] 4.1 `filter=shared`, album read and item list for viewers over REST and MCP; prove with `albums::tests::viewer_sees_passed_on_photos_only`, `member_without_share_gets_not_found`, `rest_and_mcp_agree` and `own_copy_changes_nothing`.
+- [x] 4.2 The owner's count of photos not shown to others; prove with `albums::tests::owner_learns_how_many_others_do_not_see`.
+- [x] 4.3 `private, no-cache` derivatives for callers without `library`; prove with `http::tests::album_only_thumbnail_is_not_immutable`.
+- [x] 4.4 Name a download by time taken for callers without `library`; prove with `http::tests::album_only_download_carries_no_file_name`.
+- [x] 4.5 Regenerate the Dart client (`make api-client`).
 
 ## 5. Sharing switched on
 
