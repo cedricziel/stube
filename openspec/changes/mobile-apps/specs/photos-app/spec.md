@@ -919,7 +919,12 @@ The app SHALL let the person save the original of a photo open in the Library vi
 #### Scenario: Save a photo with its motion
 
 - **WHEN** the photo has a motion clip (a Live Photo) and the person agrees to save it
-- **THEN** the question says the motion is taken along, and the clip is fetched before anything is stored: on an iPhone the photo and the clip are added as one Live Photo, on another device as the photo and, beside it, the clip as a video; nothing is added when the clip cannot be fetched
+- **THEN** the question says the motion is taken along, and the clip is fetched before anything is stored: on an iPhone the photo and the clip are added as one Live Photo, on another device as the photo and, beside it, the clip as a video
+
+#### Scenario: Clip not available
+
+- **WHEN** the server does not hand out the clip (not found or not allowed, such as for a viewer of a shared album without access to the clip, or when the pair just went)
+- **THEN** the photo is saved alone and the app says it was saved without its motion; a clip that fails for any passing reason (network, server error, cancel) saves nothing and the app says to try again
 
 #### Scenario: Device keeps no Live Photo
 

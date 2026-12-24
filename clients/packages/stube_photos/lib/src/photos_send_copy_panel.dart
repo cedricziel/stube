@@ -98,8 +98,7 @@ const photosSavedWithVideoMessage =
 
 /// The words for a photo that landed without its motion clip.
 const photosSavedWithoutMotionMessage =
-    'The photo was saved to your Photos library, but its motion could not be. '
-    'Save it again to add the motion.';
+    'The photo was saved to your Photos library, but without its motion.';
 
 /// One viewer's "Send copy": the person's agreement, the fetch and its cancellation.
 ///

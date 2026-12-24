@@ -570,8 +570,10 @@ class PhotosSendCopyService {
   /// on the save cannot be undone: it is neither interrupted nor reported as not saved. An
   /// answer that does not say whether the copy landed is [PhotosSendCopyStatus.unconfirmed].
   ///
-  /// With [withMotion] the photo's motion clip is fetched too, before anything is stored: a clip
-  /// that cannot be fetched ends the save with nothing added. The device then keeps the two as
+  /// With [withMotion] the photo's motion clip is fetched too, before anything is stored. A clip
+  /// the server does not hand out (not found, not allowed) is left out and the photo is saved
+  /// alone ([PhotosSendCopyStatus.savedWithoutMotion]); any other failure of the clip ends the
+  /// save with nothing added. The device then keeps the two as
   /// one Live Photo ([PhotosSendCopyStatus.saved]) or, where it cannot, as the photo and a video
   /// ([PhotosSendCopyStatus.savedWithVideo]). A photo that landed while its clip did not is
   /// [PhotosSendCopyStatus.savedWithoutMotion].
@@ -703,15 +705,24 @@ class PhotosSendCopyService {
       // The clip's own answer must not rename the photo.
       final givenName = transfer.fileName;
       Object? clip;
+      var motionMissing = false;
       if (withMotion) {
-        clip = await _fetch(
-          motion: true,
-          client: client,
-          assetId: assetId,
-          transfer: transfer,
-          isCurrent: isCurrent,
-          folder: folder,
-        );
+        try {
+          clip = await _fetch(
+            motion: true,
+            client: client,
+            assetId: assetId,
+            transfer: transfer,
+            isCurrent: isCurrent,
+            folder: folder,
+          );
+        } on StubeProblem catch (problem) {
+          // A clip this person cannot get (no access through a shared album, the pair is gone)
+          // never keeps the photo from being saved; any other failure may pass, so it ends the
+          // save for a retry.
+          if (_statusOf(problem) != PhotosSendCopyStatus.unavailable) rethrow;
+          motionMissing = true;
+        }
         if (clip is PhotosSendCopyStatus) return PhotosSendCopyResult(clip);
       }
       if (transfer.isCancelled) {
@@ -720,13 +731,16 @@ class PhotosSendCopyService {
       if (!isCurrent()) {
         return const PhotosSendCopyResult(PhotosSendCopyStatus.stale);
       }
+      final status = await deliver(
+        file as PhotosCopyFile,
+        clip as PhotosCopyFile?,
+        givenName,
+        interrupted,
+      );
       return PhotosSendCopyResult(
-        await deliver(
-          file as PhotosCopyFile,
-          clip as PhotosCopyFile?,
-          givenName,
-          interrupted,
-        ),
+        motionMissing && status == PhotosSendCopyStatus.saved
+            ? PhotosSendCopyStatus.savedWithoutMotion
+            : status,
       );
     } on StubeProblem catch (problem) {
       return PhotosSendCopyResult(_statusOf(problem));

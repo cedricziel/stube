@@ -75,15 +75,30 @@ void main() {
     httpClient: MockClient.streaming((request, _) async {
       requests.add(request);
       if (request.url.path.endsWith('/motion')) {
+        if (clipStatus != 200) {
+          final type = switch (clipStatus) {
+            404 => 'not-found',
+            403 => 'forbidden',
+            401 => 'unauthenticated',
+            _ => 'internal',
+          };
+          return http.StreamedResponse(
+            Stream.value(
+              utf8.encode(
+                '{"type":"urn:stube:problem:$type","title":"x","status":$clipStatus}',
+              ),
+            ),
+            clipStatus,
+            headers: {'content-type': 'application/problem+json'},
+          );
+        }
         return http.StreamedResponse(
-          Stream.value(clipStatus == 200 ? clip ?? _clip('qt  ') : const []),
-          clipStatus,
-          headers: clipStatus == 200
-              ? const {
-                  'content-disposition':
-                      "attachment; filename*=UTF-8''IMG_0100_motion.mov",
-                }
-              : const {'content-type': 'application/problem+json'},
+          Stream.value(clip ?? _clip('qt  ')),
+          200,
+          headers: {
+            'content-disposition':
+                "attachment; filename*=UTF-8''IMG_0100_motion.mov",
+          },
         );
       }
       return http.StreamedResponse(
@@ -154,15 +169,34 @@ void main() {
     expect(saver.saved.single.motion, isNull);
   });
 
-  test('a_clip_that_cannot_be_fetched_saves_nothing', () async {
-    final result = await save(server(clipStatus: 404));
+  for (final status in [404, 403]) {
+    test(
+      'a_clip_the_server_refuses_with_${status}_saves_the_photo_alone',
+      () async {
+        final result = await save(server(clipStatus: status));
 
-    expect(result.status, isNot(PhotosSendCopyStatus.saved));
-    expect(saver.saved, isEmpty);
-    expect(saver.accessRequests, 0);
-    expect(service.hasSaved(session, _assetId), isFalse);
-    expect(Directory('${root.path}/stube-send-copy').listSync(), isEmpty);
-  });
+        expect(result.status, PhotosSendCopyStatus.savedWithoutMotion);
+        final added = saver.saved.single;
+        expect(added.bytes, _jpeg());
+        expect(added.motion, isNull);
+        expect(service.hasSaved(session, _assetId), isTrue);
+        expect(Directory('${root.path}/stube-send-copy').listSync(), isEmpty);
+      },
+    );
+  }
+
+  for (final status in [500, 503, 401]) {
+    test('a_clip_that_fails_with_${status}_saves_nothing', () async {
+      final result = await save(server(clipStatus: status));
+
+      expect(result.status, isNot(PhotosSendCopyStatus.saved));
+      expect(result.status, isNot(PhotosSendCopyStatus.savedWithoutMotion));
+      expect(saver.saved, isEmpty);
+      expect(saver.accessRequests, 0);
+      expect(service.hasSaved(session, _assetId), isFalse);
+      expect(Directory('${root.path}/stube-send-copy').listSync(), isEmpty);
+    });
+  }
 
   test(
     'a_device_without_live_photos_says_it_saved_a_video_beside_the_photo',
