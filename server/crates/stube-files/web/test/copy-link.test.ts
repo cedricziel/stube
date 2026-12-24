@@ -165,7 +165,10 @@ describe("Copy a signed-in link", () => {
 
     expect(section.textContent).toContain("signed in");
     expect(section.textContent).toContain("does not share");
-    expect(el.querySelector("section[aria-label=Sharing]")).not.toBeNull();
+    // The share panel loads on first use, so it follows the link section.
+    await waitFor(() => {
+      expect(el.querySelector("section[aria-label=Sharing]")).not.toBeNull();
+    });
   });
 
   it("nothing_is_written_read_or_created_without_the_click", async () => {

@@ -126,6 +126,8 @@ void main() {
       );
 
   Future<void> tapAndSettle(WidgetTester tester, Finder target) async {
+    await tester.ensureVisible(target);
+    await tester.pump();
     await tester.tap(target);
     await tester.pump();
     await settle(tester);

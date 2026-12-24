@@ -143,6 +143,10 @@ describe("Albums at desktop width", () => {
     expect(document.activeElement).toBe(navButton("Albums"));
     await userEvent.tab();
     expect(document.activeElement?.textContent.trim()).toBe("New album");
+    await userEvent.tab();
+    expect(document.activeElement?.textContent.trim()).toBe("My albums");
+    await userEvent.tab();
+    expect(document.activeElement?.textContent.trim()).toBe("Shared with me");
     const tiles = document.querySelectorAll("[data-album-id]");
     for (const tile of tiles) {
       await userEvent.tab();

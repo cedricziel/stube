@@ -4,7 +4,7 @@ import 'package:stube_api/stube_api.dart';
 import 'account_session_auth_handler.dart';
 import 'account_sessions.dart';
 
-/// Authenticated access to the signed-in account's owner album list.
+/// Authenticated access to the signed-in account's album lists.
 class OwnerAlbumListClient {
   /// Creates an owner-list client bound to one account session.
   const OwnerAlbumListClient({
@@ -26,8 +26,13 @@ class OwnerAlbumListClient {
   /// Account-scoped session end after a refresh and replay both fail.
   final Future<void> Function(AccountSession session) onAuthenticationFailure;
 
-  /// Reads one owner-only page, refreshing once through the API client.
-  Future<PhotosAlbumPage> listAlbums({String? cursor, int? limit}) async {
+  /// Reads one page of the account's own albums, or with [shared] of those others share with it,
+  /// refreshing once through the API client.
+  Future<PhotosAlbumPage> listAlbums({
+    String? cursor,
+    int? limit,
+    bool shared = false,
+  }) async {
     if (!isCurrent()) throw StateError('account session is no longer active');
     final String? token;
     try {
@@ -72,6 +77,10 @@ class OwnerAlbumListClient {
           onAuthenticationFailure: onAuthenticationFailure,
         ),
       ),
-    ).listAlbums(filter: 'owned', cursor: cursor, limit: limit);
+    ).listAlbums(
+      filter: shared ? 'shared' : 'owned',
+      cursor: cursor,
+      limit: limit,
+    );
   }
 }

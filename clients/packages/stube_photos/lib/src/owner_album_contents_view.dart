@@ -7,13 +7,17 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'album_photo_save.dart';
+import 'album_share_view.dart';
 import 'photo_capture_time.dart';
+import 'photos_send_copy.dart';
 import 'photos_video_page.dart';
+import 'shared_album_leave.dart';
 import 'zoomable_still.dart';
 
-/// A session-scoped view of one owner's album contents.
+/// A session-scoped view of one album's contents. Only its owner gets the actions that change it.
 class OwnerAlbumContentsView extends StatefulWidget {
-  /// Creates the contents view for a deliberately selected owner album.
+  /// Creates the contents view for a deliberately selected album.
   const OwnerAlbumContentsView({
     required this.album,
     required this.session,
@@ -26,11 +30,15 @@ class OwnerAlbumContentsView extends StatefulWidget {
     this.onEdit,
     this.focusBackOnOpen = false,
     this.onMembershipChanged,
+    this.ownerName,
+    this.onLeft,
+    this.canShare = false,
+    this.copies,
     this.now,
     super.key,
   });
 
-  /// The album selected from this session's owner list.
+  /// The album selected from this session's lists.
   final PhotosAlbumSummary album;
 
   /// The account and server whose data is displayed.
@@ -63,6 +71,19 @@ class OwnerAlbumContentsView extends StatefulWidget {
   /// Requests fresh counts and permissions when the member returns.
   final VoidCallback? onMembershipChanged;
 
+  /// The name of the person who shared the album, when it is known.
+  final String? ownerName;
+
+  /// Called when the person left an album that was shared with them. Without it leaving is not
+  /// offered.
+  final VoidCallback? onLeft;
+
+  /// Whether the owner can choose who sees the album.
+  final bool canShare;
+
+  /// Saves an opened photo to the device. Without it, or without its saver, saving is not offered.
+  final PhotosSendCopyService? copies;
+
   /// Clock used by retry countdowns; apps use wall time.
   final DateTime Function()? now;
 
@@ -92,6 +113,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   bool _hasLoadedContents = false;
   bool _showDescription = false;
   bool _accessLost = false;
+  bool _sharing = false;
   String? _nextCursor;
   String? _failedCursor;
   bool _failedFirstPage = false;
@@ -101,6 +123,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   Timer? _deadlineTimer;
   final _gridFocus = FocusNode(skipTraversal: true);
   final _albumsBack = FocusNode();
+  final _shareButton = FocusNode();
   final _previewFocus = FocusNode();
   final _previewBack = FocusNode();
   final _removeButton = FocusNode();
@@ -160,6 +183,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     }
     _gridFocus.dispose();
     _albumsBack.dispose();
+    _shareButton.dispose();
     _previewFocus.dispose();
     _previewBack.dispose();
     _removeButton.dispose();
@@ -342,6 +366,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       if (accessLost) {
         if (_previewAsset != null) _invalidatePreview(problem: problem);
         _clearContents();
+        // A share that ended also leaves the list this album was opened from.
+        if (!_owned) widget.onMembershipChanged?.call();
       }
       final retryAfter = problem.retryAfter;
       if (retryAfter != null && retryAfter > Duration.zero) {
@@ -1004,7 +1030,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Visibility(
-          visible: previewAsset == null && !_previewUnavailable,
+          visible: !_sharing && previewAsset == null && !_previewUnavailable,
           maintainState: true,
           child: CallbackShortcuts(
             bindings: {
@@ -1013,7 +1039,19 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             child: _buildContents(context),
           ),
         ),
-        if (previewAsset != null || _previewUnavailable)
+        if (_sharing)
+          AlbumShareView(
+            album: widget.album,
+            session: widget.session,
+            httpClient: widget.httpClient,
+            isSessionActive: widget.isSessionActive,
+            onAuthenticationFailure: widget.onAuthenticationFailure,
+            onRetryAfter: _retryAfter,
+            onChanged: () => widget.onMembershipChanged?.call(),
+            onBack: _closeSharing,
+            enabled: _remaining == null,
+          )
+        else if (previewAsset != null || _previewUnavailable)
           CallbackShortcuts(
             bindings: {
               const SingleActivator(LogicalKeyboardKey.escape): _escapePreview,
@@ -1131,6 +1169,26 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             icon: const Icon(Icons.motion_photos_on),
             label: const Text('Play motion'),
           ),
+        if (widget.copies case final copies?
+            when copies.saver != null && _previewImage != null && asset != null)
+          AlbumPhotoSave(
+            key: ValueKey(asset.id),
+            assetId: asset.id,
+            service: copies,
+            session: widget.session,
+            createClient: ({required session, required isCurrent}) =>
+                OwnerAlbumContentsClient(
+                  session: session,
+                  httpClient: widget.httpClient,
+                  isCurrent: isCurrent,
+                  onAuthenticationFailure: widget.onAuthenticationFailure,
+                  endSessionOnAuthenticationFailure: false,
+                ),
+            isCurrent: () => _currentPreview(generation, asset),
+            onSignInRequired: () =>
+                unawaited(widget.onAuthenticationFailure(widget.session)),
+            enabled: !_removing && _remaining == null,
+          ),
         if (_previewPosition() case final position?)
           Wrap(
             alignment: WrapAlignment.center,
@@ -1213,8 +1271,10 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     );
   }
 
+  bool get _owned => widget.album.role == 'owner';
+
   bool get _canEdit =>
-      widget.album.role == 'owner' &&
+      _owned &&
       _hasLoadedContents &&
       !_accessLost &&
       !_loading &&
@@ -1244,6 +1304,18 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         child: const Text('Load more album contents'),
       ),
   ];
+
+  void _retryAfter(Duration delay) {
+    widget.onRetryAfter(widget.session, _now.add(delay));
+    _watchDeadline();
+  }
+
+  void _closeSharing() {
+    setState(() => _sharing = false);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _shareButton.requestFocus();
+    });
+  }
 
   Widget _buildContents(BuildContext context) {
     final generation = _generation;
@@ -1281,6 +1353,15 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
                       }
                     },
                   ),
+                if (widget.canShare && _owned && !_accessLost)
+                  IconButton(
+                    focusNode: _shareButton,
+                    tooltip: 'Share album ${widget.album.title}',
+                    icon: const Icon(Icons.person_add_alt_outlined),
+                    onPressed: _hasLoadedContents && _remaining == null
+                        ? () => setState(() => _sharing = true)
+                        : null,
+                  ),
                 IconButton(
                   tooltip: 'Refresh album contents',
                   onPressed:
@@ -1292,7 +1373,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
                       : () => unawaited(_loadPage()),
                   icon: const Icon(Icons.refresh),
                 ),
-                if (_assets.isNotEmpty || _favouritesOnly)
+                if (_owned && (_assets.isNotEmpty || _favouritesOnly))
                   IconButton(
                     tooltip: _favouritesOnly
                         ? 'Show all items'
@@ -1311,6 +1392,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           widget.album.title,
           style: Theme.of(context).textTheme.titleMedium,
         ),
+        if (widget.ownerName case final name? when !_owned)
+          Text('Shared by $name'),
         if (_hasLoadedContents && description.isNotEmpty) ...[
           Align(
             alignment: AlignmentDirectional.centerStart,
@@ -1361,9 +1444,11 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
                   description:
                       'Choose Show all items to see the rest of the album.',
                 )
-              : const StubeEmptyState(
+              : StubeEmptyState(
                   title: 'No photos in this album',
-                  description: 'Photos added to this album will appear here.',
+                  description: _owned
+                      ? 'Photos added to this album will appear here.'
+                      : 'Photos its owner shares will appear here.',
                 ),
         if (visibleAssets.isNotEmpty) ...[
           SizedBox(
@@ -1409,6 +1494,18 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           ),
         ],
         ..._moreButton(),
+        if (widget.onLeft case final onLeft?
+            when !_owned && _hasLoadedContents && !_accessLost)
+          SharedAlbumLeave(
+            album: widget.album,
+            session: widget.session,
+            httpClient: widget.httpClient,
+            isSessionActive: widget.isSessionActive,
+            onAuthenticationFailure: widget.onAuthenticationFailure,
+            onRetryAfter: _retryAfter,
+            onLeft: onLeft,
+            enabled: _remaining == null,
+          ),
       ],
     );
   }

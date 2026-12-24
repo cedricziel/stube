@@ -73,7 +73,9 @@ struct BackgroundTasksTests {
     #expect((info["UIBackgroundModes"] as? [String])?.count == 2)
     #expect(
       Set(info["BGTaskSchedulerPermittedIdentifiers"] as? [String] ?? [])
-        == ["dev.stube.photos.refresh", "dev.stube.photos.backup"])
+        == [
+          "dev.stube.photos.refresh", "dev.stube.photos.backup", "dev.stube.photos.continued.*",
+        ])
   }
 
   // MARK: the requests

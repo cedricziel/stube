@@ -605,8 +605,9 @@ class _Unresolved extends StatelessWidget {
   }
 }
 
-/// What leaving the app does to a backup on this phone. With [endsWhenLeft] an Android phone has
-/// refused to keep one going; with [automaticOn] the phone also backs up by itself.
+/// What leaving the app does to a backup on this phone. [endsWhenLeft] says the phone has not
+/// agreed to keep one going: an Android phone that refused, or an iPhone until the system said yes;
+/// with [automaticOn] the phone also backs up by itself.
 String _leavingNote(
   TargetPlatform platform, {
   required bool endsWhenLeft,
@@ -628,14 +629,27 @@ String _leavingNote(
         'notification if you allow it. Closing Photos from the recent apps '
         'ends it; “Back up now” carries on, and nothing already sent is '
         'sent again.',
-  TargetPlatform.iOS when automaticOn =>
+  TargetPlatform.iOS when automaticOn && endsWhenLeft =>
     'New photos are backed up by themselves. “Back up now” sends them '
         'right away, until you leave Photos or the screen locks.',
-  _ =>
-    'A backup you start stops when you leave Photos or the screen locks. '
-        'Open Backup and press “Back up now” to carry on. Nothing already '
-        'sent is sent again.',
+  TargetPlatform.iOS when automaticOn =>
+    'New photos are backed up by themselves. “Back up now” sends them '
+        'right away and goes on when you leave Photos, and the phone shows '
+        'how far it is. Closing Photos from the app switcher ends it.',
+  TargetPlatform.iOS =>
+    endsWhenLeft
+        ? _stopsWhenLeft
+        : 'A backup you start goes on when you leave Photos, and the phone '
+              'shows how far it is. Closing Photos from the app switcher ends '
+              'it; “Back up now” carries on, and nothing already sent is sent '
+              'again.',
+  _ => _stopsWhenLeft,
 };
+
+const _stopsWhenLeft =
+    'A backup you start stops when you leave Photos or the screen locks. '
+    'Open Backup and press “Back up now” to carry on. Nothing already '
+    'sent is sent again.';
 
 /// Something the person should read about their last press, in words.
 final class _Notice {

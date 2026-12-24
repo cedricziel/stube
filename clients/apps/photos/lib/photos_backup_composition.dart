@@ -2,7 +2,12 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart'
-    show ValueListenable, ValueNotifier, setEquals;
+    show
+        TargetPlatform,
+        ValueListenable,
+        ValueNotifier,
+        defaultTargetPlatform,
+        setEquals;
 import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
 import 'package:stube_core/stube_core.dart';
@@ -243,14 +248,18 @@ base class PhotosBackup {
   StreamSubscription<FirstRunState>? _runs;
   var _holding = false;
   var _kept = false;
-  (int, int?)? _shown;
+  (int, int?, int, int?)? _shown;
 
   /// Whether the run that goes is held by the phone, so leaving the app need not end it.
   bool get keptAlive => _kept;
 
   /// Whether the phone refused the last hold or took it back, so that leaving the app ends a run.
   ValueListenable<bool> get endsWhenLeft => _endsWhenLeft;
-  final _endsWhenLeft = ValueNotifier<bool>(false);
+  // An iPhone keeps a run going only once the system has agreed to (iOS 26 and later); until
+  // then, and on an older iPhone, leaving the app ends it.
+  final _endsWhenLeft = ValueNotifier<bool>(
+    defaultTargetPlatform == TargetPlatform.iOS,
+  );
 
   // A run is held, and a start from its first wait on. Between that wait and the run nothing is
   // let go: a phone gives no new hold to an app that was left.
@@ -437,10 +446,22 @@ base class PhotosBackup {
 
   void _relay(RunProgress progress) {
     _startWait.value = null;
-    final shown = (progress.itemsDone, progress.itemsTotal);
+    final shown = (
+      progress.itemsDone,
+      progress.itemsTotal,
+      progress.bytesDone + progress.bytesActive,
+      progress.bytesTotal,
+    );
     if (_kept && !progress.isFinal && shown != _shown) {
       _shown = shown;
-      unawaited(_keeper.show(done: shown.$1, total: shown.$2));
+      unawaited(
+        _keeper.show(
+          done: shown.$1,
+          total: shown.$2,
+          bytes: shown.$3,
+          bytesTotal: shown.$4,
+        ),
+      );
     }
     _attached?.call(progress);
   }
