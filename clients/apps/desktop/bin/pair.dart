@@ -149,9 +149,7 @@ final class Pair {
     if (entry['recovery'] != null) {
       return 'Review displaced draft in ${entry["recovery"]}';
     }
-    if (entry['conflict'] == true) {
-      return 'Conflict. Unsent draft in ${entry["unsent"]}';
-    }
+    if (entry['conflict'] == true) return _conflict(entry);
     if (entry['pending'] != null && bytes != null) {
       return _publish(entry, node, bytes);
     }
@@ -169,7 +167,7 @@ final class Pair {
       if (digest(bytes) != baseline) {
         return node.blake3 == baseline
             ? await _publish(entry, node, bytes)
-            : 'Conflict, both drafts kept';
+            : _conflict(entry);
       }
       final updated = await _download(node);
       final latest = _read(local, name);

@@ -10,6 +10,7 @@ import 'package:stube_core/hashing.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_core/upload.dart';
 
+part 'conflict.dart';
 part 'linux.dart';
 part 'pair.dart';
 part 'publish.dart';
@@ -104,6 +105,7 @@ Future<void> _login(
   String address,
   http.Client transport,
   Directory locks,
+  List<String> args,
 ) async {
   final registry = ServerRegistry.release(httpClient: transport);
   final added = await registry.add(address);
@@ -173,6 +175,19 @@ Future<void> _login(
     result.account.subject,
     household,
   ]);
+  if (args.length == 3) {
+    final name = args.last;
+    if (args[1] == 'compare') {
+      final copy = await pair.compare(name);
+      stdout.writeln(
+        'Files draft saved at ${jsonEncode(copy.path)}. Edit your local copy, then run publish with the same name.',
+      );
+    } else {
+      final status = await pair.confirm(name);
+      stdout.writeln(status ?? 'Verified');
+    }
+    return;
+  }
   if (pair.folder != null) {
     pair.status();
     await _watch(pair);
@@ -251,7 +266,9 @@ Future<List<FilesNode>> children(FilesBackupClient files, String parent) async {
 
 /// Starts a foreground Linux session.
 Future<void> main(List<String> args) async {
-  if (!Platform.isLinux || args.length != 1) {
+  if (!Platform.isLinux ||
+      !(args.length == 1 ||
+          args.length == 3 && ['compare', 'publish'].contains(args[1]))) {
     stderr.writeln('On Linux run dart run bin/stube.dart https://your-server');
     exitCode = 64;
     return;
@@ -269,11 +286,11 @@ Future<void> main(List<String> args) async {
   final lock = await LockFile.acquire(file, timeout: Duration.zero);
   final transport = http.Client();
   try {
-    if (args.single == 'disconnect') {
+    if (args.first == 'disconnect') {
       _disconnect(locks);
       return;
     }
-    if (args.single == 'reset-login') {
+    if (args.first == 'reset-login') {
       final cache = File('${locks.path}/clients.json');
       if (cache.existsSync()) cache.deleteSync();
       stdout.writeln(
@@ -281,7 +298,10 @@ Future<void> main(List<String> args) async {
       );
       return;
     }
-    await _login(args.single, transport, locks);
+    await _login(args.first, transport, locks, args);
+  } on StateError catch (e) {
+    stderr.writeln(e.message);
+    exitCode = 1;
   } catch (_) {
     stderr.writeln(
       'Stopped. Check the HTTPS address, connection and Files access, then sign in again. For a rebuilt server run with reset-login.',
