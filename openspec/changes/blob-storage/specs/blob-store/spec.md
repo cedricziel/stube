@@ -307,7 +307,12 @@ If a reference or upload of a blob commits while the GC job or orphan cleanup pr
 
 ### Requirement: Orphan cleanup
 
-The system SHALL find stored objects that have no blob row and staging files that have no open or committing upload, once they are older than `gc_grace`. It SHALL remove them only when `gc_delete` is set, and otherwise SHALL only report them. It SHALL look only inside the blob store and the staging directory, SHALL NOT follow links, and SHALL keep and count any file it cannot place in a known household.
+The system SHALL find stored objects that have no blob row and staging files that have neither an open or committing upload nor a live module put, once they are older than `gc_grace`. It SHALL remove them only when `gc_delete` is set, and otherwise SHALL only report them. It SHALL look only inside the blob store and the staging directory, SHALL NOT follow links, and SHALL keep and count any file it cannot place in a known household.
+
+#### Scenario: A module write pauses beyond the grace period
+
+- **WHEN** a module pauses during `Blobs::put` and another worker scans its staging file and an abandoned file, both older than the grace, with deletion enabled after a clean pass
+- **THEN** only the abandoned file is reported and removed, and the module can resume and publish its bytes
 
 #### Scenario: Orphaned object
 

@@ -375,6 +375,50 @@ fn upload(key: &str, households: &HashMap<String, HouseholdId>) -> Option<(House
     Some((*households.get(household)?, id))
 }
 
+/// Open relative to the household directory without following links. A busy
+/// file belongs to a module put or another collector. Keep the lock until unlink.
+fn sweep_staging(
+    base: &Path,
+    household: HouseholdId,
+    id: Uuid,
+    grace: Duration,
+    delete: bool,
+) -> std::io::Result<Option<u64>> {
+    use std::os::unix::fs::MetadataExt as _;
+
+    use nix::fcntl::{OFlag, open, openat};
+    use nix::sys::stat::Mode;
+    use nix::unistd::{UnlinkatFlags, unlinkat};
+
+    let flags = OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
+    let dir = open(
+        &base.join(household.uuid().to_string()),
+        flags | OFlag::O_DIRECTORY,
+        Mode::empty(),
+    )?;
+    let name = format!("{id}.part");
+    let file = std::fs::File::from(openat(
+        &dir,
+        name.as_str(),
+        flags | OFlag::O_NONBLOCK | OFlag::O_RDWR,
+        Mode::empty(),
+    )?);
+    match file.try_lock() {
+        Ok(()) => {}
+        Err(std::fs::TryLockError::WouldBlock) => return Ok(None),
+        Err(std::fs::TryLockError::Error(error)) => return Err(error),
+    }
+    let meta = file.metadata()?;
+    // Another sweep may have unlinked this inode before we got its lock.
+    if meta.nlink() == 0 || !meta.is_file() || !older(meta.modified()?, grace) {
+        return Ok(None);
+    }
+    if delete {
+        unlinkat(&dir, name.as_str(), UnlinkatFlags::NoRemoveDir)?;
+    }
+    Ok(Some(meta.len()))
+}
+
 /// Whether `modified` is at least `grace` ago.
 fn older(modified: SystemTime, grace: Duration) -> bool {
     SystemTime::now()
@@ -476,7 +520,7 @@ impl BlobStore {
             if run.over() {
                 break;
             }
-            let Some(((household, id), (size, modified))) =
+            let Some(((household, id), (_, modified))) =
                 upload(&entry.key, households).zip(entry.file)
             else {
                 run.unrecognized(&entry.key);
@@ -485,19 +529,21 @@ impl BlobStore {
             if !older(modified, grace) || self.upload_is_live(household, id).await? {
                 continue;
             }
-            run.found(size);
-            if !self.may_delete() {
-                continue;
-            }
-            // Looked at again: the walk may be minutes old.
-            let still = file_without_links(base, &entry.key).await;
-            if still.is_some_and(|(_, modified)| older(modified, grace)) {
-                let removed = tokio::fs::remove_file(base.join(&entry.key)).await;
-                run.removed(
-                    removed
-                        .map(|()| true)
-                        .map_err(|e| BlobError::Backend(format!("staging file: {e}"))),
-                );
+            let delete = self.may_delete();
+            let root = base.to_owned();
+            let result = tokio::task::spawn_blocking(move || {
+                sweep_staging(&root, household, id, grace, delete)
+            })
+            .await
+            .map_err(|e| BlobError::Backend(e.to_string()))?;
+            match result {
+                Ok(Some(size)) => {
+                    run.found(size);
+                    run.removed(Ok(delete));
+                }
+                Ok(None) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => run.removed(Err(BlobError::Backend(format!("staging file: {e}")))),
             }
         }
         Ok(())

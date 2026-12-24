@@ -90,9 +90,11 @@ impl ModuleBlobs {
             household,
             Uuid::now_v7(),
         );
-        let mut reservation =
-            Reservation::new(self.store.clone(), household, account, path.clone());
-        let staged = stage_body(&path, body, settings.max_size, expect, &mut reservation).await;
+        let (writer, _lease) = StagedWriter::create_for_put(path.clone())
+            .await
+            .map_err(stage)?;
+        let mut reservation = Reservation::new(self.store.clone(), household, account, path);
+        let staged = stage_writer(writer, body, settings.max_size, expect, &mut reservation).await;
         let meta = match staged {
             Ok(staged) => reservation.commit(&staged, media_type).await?,
             Err(e) => {
@@ -109,12 +111,22 @@ impl ModuleBlobs {
 /// `expect`.
 pub(crate) async fn stage_body(
     path: &std::path::Path,
+    body: ByteStream,
+    max: u64,
+    expect: Option<BlobHash>,
+    reservation: &mut Reservation,
+) -> Result<Staged, BlobError> {
+    let writer = StagedWriter::create(path.to_owned()).await.map_err(stage)?;
+    stage_writer(writer, body, max, expect, reservation).await
+}
+
+async fn stage_writer(
+    mut writer: StagedWriter,
     mut body: ByteStream,
     max: u64,
     expect: Option<BlobHash>,
     reservation: &mut Reservation,
 ) -> Result<Staged, BlobError> {
-    let mut writer = StagedWriter::create(path.to_owned()).await.map_err(stage)?;
     while let Some(chunk) = body.next().await {
         let chunk = chunk.map_err(|e| stage(StageError::Body(e)))?;
         let total = writer.len().saturating_add(chunk.len() as u64);
