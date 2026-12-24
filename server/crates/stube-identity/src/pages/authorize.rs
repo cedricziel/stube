@@ -72,6 +72,15 @@ fn rejected(rejection: Rejection) -> Response {
     }
 }
 
+/// The sign-in page, returning to the authorization request in `query` afterwards.
+fn sign_in_then_resume(authorizer: &Authorizer, query: &str) -> String {
+    let next = format!("/oauth/authorize?{}", authorizer.mark_sign_in(query));
+    let next: String = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("next", &next)
+        .finish();
+    format!("/login?{next}")
+}
+
 /// `GET /oauth/authorize`.
 pub(super) async fn authorize(State(pages): State<Pages>, request: Request) -> Response {
     let Some(authorizer) = pages.0.authorizer.clone() else {
@@ -113,11 +122,7 @@ pub(super) async fn authorize(State(pages): State<Pages>, request: Request) -> R
                 "the person must sign in",
             ));
         }
-        let next = format!("/oauth/authorize?{}", authorizer.mark_sign_in(&query));
-        let next: String = url::form_urlencoded::Serializer::new(String::new())
-            .append_pair("next", &next)
-            .finish();
-        return Redirect::to(&format!("/login?{next}")).into_response();
+        return Redirect::to(&sign_in_then_resume(&authorizer, &query)).into_response();
     };
     proceed(&pages, &authorizer, &req, &session, (&query, resumed)).await
 }
@@ -563,6 +568,7 @@ pub(super) async fn decide(State(pages): State<Pages>, request: Request) -> Resp
         Ok(session) => session,
         Err(refused) => return refused,
     };
+    let headers = request.headers().clone();
     let Ok(Form(form)) = Form::<DecisionForm>::from_request(request, &()).await else {
         return error_page("The form was incomplete.");
     };
@@ -608,6 +614,12 @@ pub(super) async fn decide(State(pages): State<Pages>, request: Request) -> Resp
             return rejected(rejection);
         }
     };
+    // Signs out and asks for a sign-in that resumes this very request, built from what the
+    // server kept of it, never from the form.
+    if form.decision == "switch" {
+        let location = sign_in_then_resume(&authorizer, &query);
+        return super::end_session(&pages, &headers, &location).await;
+    }
     if form.decision != "allow" {
         return oauth_error(&req.error(
             authorizer.issuer(),

@@ -62,6 +62,11 @@ The server SHALL preregister the public client `stube-app` (Flutter apps) with t
 - **WHEN** a signed-in member authorizes `stube-app` for their only household
 - **THEN** a "Continue as <name>" page without a scope list is shown, and the code is issued after the person continues
 
+#### Scenario: Use another account
+
+- **WHEN** a signed-in person chooses "Use another account" on the "Continue as" or consent page
+- **THEN** that browser session ends as at sign-out and the sign-in page opens with the same authorization request, its parameters unchanged, to return to; the return address is the server's own, never one the form names; after another account signs in, the page is shown for that account
+
 #### Scenario: Silent first-party request
 
 - **WHEN** `stube-app` sends `prompt=none` with an existing session

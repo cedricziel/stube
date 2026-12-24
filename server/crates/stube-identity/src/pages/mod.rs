@@ -870,7 +870,12 @@ async fn logout(
             "This form has expired. Reload the page and try again.",
         );
     }
-    if let Some(cookie) = session_cookie(&headers)
+    end_session(&pages, &headers, "/login").await
+}
+
+/// Ends the browser session the request's cookie names, drops the cookie and goes to `location`.
+async fn end_session(pages: &Pages, headers: &HeaderMap, location: &str) -> Response {
+    if let Some(cookie) = session_cookie(headers)
         && let Err(error) = pages.0.sessions.end(&cookie).await
     {
         tracing::error!(%error, "could not end a browser session");
@@ -878,7 +883,7 @@ async fn logout(
     }
     (
         [(header::SET_COOKIE, Sessions::clear_cookie())],
-        Redirect::to("/login"),
+        Redirect::to(location),
     )
         .into_response()
 }
