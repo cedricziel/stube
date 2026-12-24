@@ -1034,3 +1034,75 @@ async fn asset_share_creation_stays_not_found() {
     assert_eq!(refused.status, 404, "{}", refused.text);
     f.stop().await;
 }
+
+async fn set_role(f: &Fixture, account: AccountId, role: &str) {
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.memberships SET role = $1 WHERE account_id = $2")
+        .bind(role)
+        .bind(account)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+/// An owner made a guest neither reads, changes, deletes nor shares the album, nor sees or
+/// ends its shares; the people it was shared with keep it, and promotion brings it back.
+#[tokio::test(flavor = "multi_thread")]
+async fn owner_made_a_guest_cannot_reach_or_share_the_album() {
+    let f = fixture().await;
+    let author = member(&f, "member").await;
+    let named = member(&f, "member").await;
+    let other = member(&f, "member").await;
+    let owner = token(&f, author);
+    let made = f.rest(
+        &owner,
+        "POST",
+        "/api/photos/v1/albums",
+        Some(json!({"title": "Summer"})),
+    );
+    assert_eq!(made.status, 201, "{}", made.text);
+    let album = made.body;
+    let path = album_path(&album);
+    let shares = "/api/v1/shares";
+    let share =
+        |who| json!({"object": global(&album), "subject": account_gid(who), "role": "viewer"});
+    let granted = f.rest(&owner, "POST", shares, Some(share(named)));
+    assert_eq!(granted.status, 201, "{}", granted.text);
+    let share_path = format!("{shares}/{}", granted.body["id"].as_str().unwrap());
+    let of_album = format!("{shares}?object={}", global(&album));
+
+    set_role(&f, author, "guest").await;
+
+    let guest = token(&f, author);
+    let list = f.rest(&guest, "GET", "/api/photos/v1/albums?filter=all", None);
+    assert_eq!(list.body["items"], json!([]), "{}", list.text);
+    let refused = [
+        f.rest(&guest, "GET", &path, None),
+        f.rest(&guest, "PATCH", &path, Some(json!({"title": "Mine"}))),
+        f.rest(&guest, "DELETE", &path, None),
+        f.rest(&guest, "POST", shares, Some(share(other))),
+        f.rest(&guest, "GET", &of_album, None),
+        f.rest(&guest, "DELETE", &share_path, None),
+    ];
+    for reply in refused {
+        assert!(matches!(reply.status, 403 | 404), "{}", reply.text);
+    }
+    let viewer = token(&f, named);
+    let seen = f.rest(&viewer, "GET", &path, None);
+    assert_eq!(seen.status, 200, "{}", seen.text);
+    assert_eq!(seen.body["title"], "Summer");
+
+    set_role(&f, author, "member").await;
+
+    let back = token(&f, author);
+    assert_eq!(f.rest(&back, "GET", &path, None).status, 200);
+    let still = f.rest(&back, "GET", &of_album, None);
+    assert_eq!(
+        still.body["items"].as_array().map(Vec::len),
+        Some(1),
+        "{}",
+        still.text
+    );
+    f.stop().await;
+}

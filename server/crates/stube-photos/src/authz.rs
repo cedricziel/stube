@@ -30,7 +30,9 @@ pub fn types() -> [AuthzTypeDef; 2] {
             .visibility("view")
             .share_role("viewer", "view"),
         AuthzTypeDef::new("album")
+            // An owner made a guest keeps the tuple for a later promotion, and nothing else.
             .relation("owner", [S::ACCOUNT])
+            .members_only_relation("owner")
             .relation("editor", S::SHAREES)
             // Named household members and "everyone in the household"; no guest, group
             // or link sees an album.

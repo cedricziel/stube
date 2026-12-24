@@ -45,6 +45,11 @@ The owner of an album SHALL share it with accounts of household members or with 
 - **WHEN** the owner repeats the share with the same `Idempotency-Key`
 - **THEN** the response replays and one share exists
 
+#### Scenario: The owner is made a guest
+
+- **WHEN** owner A is made a guest of the household
+- **THEN** A can neither read, list, change, delete nor share the album, nor list or remove its shares, the people it was shared with keep seeing it, it is not listed as left behind, and making A a member again restores all of it
+
 ### Requirement: A viewer looks and does not change
 
 A viewer SHALL read the album, list its photos and read their thumbnails, previews, motion and originals, over REST and, for the album reads, MCP with the same results. A viewer SHALL NOT change the album, its photos or their state, SHALL NOT receive file names or paths, a download's headers included, and SHALL be able to leave a share that names their account. A shared photo SHALL NOT appear in the viewer's timeline, search or lookup through the album.

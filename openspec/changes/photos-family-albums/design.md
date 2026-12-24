@@ -12,7 +12,7 @@ Missing: Photos has no `ObjectResolver`, so sharing an album answers 404; no `in
 
 Accounts of household members, and the household's members (`core/household#edit`, shown as "Everyone in the household"). The household audience is evaluated at each check, so a person who joins later sees the album, and the share screen says so.
 
-Guests see nothing in version 1. The audience above excludes them. A share naming a guest's account must grant nothing, also after a member is made a guest: `AuthzTypeDef` gains a way to mark a relation as members only, and the engine ignores an account tuple on it while the account is a guest. This is an additive SDK change. `photos/album#viewer` accepts accounts and `core/household#edit` only, without groups or links. The `editor` share role is not declared until editing by others exists.
+Guests see nothing in version 1. The audience above excludes them. A share naming a guest's account must grant nothing, also after a member is made a guest: `AuthzTypeDef` gains a way to mark a relation as members only, and the engine ignores an account tuple on it while the account is a guest. This is an additive SDK change. `photos/album#owner` is members only too: an owner made a guest can neither read, change, delete nor share the album, the people it was shared with keep it, it does not count as left behind, and promotion restores it. `photos/album#viewer` accepts accounts and `core/household#edit` only, without groups or links. The `editor` share role is not declared until editing by others exists.
 
 ### 2. Resolver for albums only
 
