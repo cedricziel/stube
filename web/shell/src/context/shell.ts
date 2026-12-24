@@ -59,6 +59,8 @@ export interface ShellAppearance extends AppearanceAccess {
 }
 
 export interface Shell {
+  readonly api: ModuleContext["api"];
+  readonly objects: ModuleContext["objects"];
   readonly windows: Windows;
   readonly toasts: Toasts;
   /** The tasks modules report through `ctx.progress`. */
@@ -200,6 +202,8 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
   });
 
   return {
+    api,
+    objects,
     windows,
     toasts,
     progress,
