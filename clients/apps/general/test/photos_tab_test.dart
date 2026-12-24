@@ -981,7 +981,8 @@ void main() {
     await tester.pump();
     await idle(tester);
     await tester.pump();
-    expect(server.albumFilter, 'owned');
+    // Without own albums it also looks for shared ones.
+    expect(server.albumFilter, server.emptyAlbums ? 'shared' : 'owned');
     expect(server.requests.where((r) => r.path.endsWith('/assets')), isEmpty);
   }
 
@@ -1091,6 +1092,26 @@ void main() {
     expect(server.requests, hasLength(requests));
   });
 
+  testWidgets('system_back_closes_the_album_before_the_albums_page', (
+    tester,
+  ) async {
+    await openAlbums(tester);
+    await tester.tap(find.text('Hillside'));
+    await idle(tester);
+    expect(find.byTooltip('Back to Albums'), findsOneWidget);
+
+    await tester.binding.handlePopRoute();
+    await idle(tester);
+    expect(find.byTooltip('Back to Albums'), findsNothing);
+    expect(find.text('Hillside'), findsOneWidget);
+
+    await tester.binding.handlePopRoute();
+    await idle(tester);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(OwnerAlbumsSection), findsNothing);
+    expect(find.byType(PhotosLibraryScreen), findsOneWidget);
+  });
+
   testWidgets('album_back_restores_filtered_row', (tester) async {
     server.secondAlbum = true;
     await openAlbums(tester);
@@ -1121,7 +1142,7 @@ void main() {
           expect(find.text('Hillside'), findsNothing);
           expect(find.text('Retry'), findsOneWidget);
         } else {
-          expect(find.text('0 photos'), findsOneWidget);
+          expect(find.text('0 items'), findsOneWidget);
           expect(
             Focus.of(tester.element(find.text('Hillside'))).hasPrimaryFocus,
             isTrue,
@@ -1152,7 +1173,7 @@ void main() {
     expect(find.byType(StubeMediaTile), findsNothing);
     await tester.tap(find.byTooltip('Back to Albums'));
     await idle(tester);
-    expect(find.text('0 photos'), findsOneWidget);
+    expect(find.text('0 items'), findsOneWidget);
   });
 
   for (final (name, denied, leave) in [

@@ -24,7 +24,7 @@ Open the **Albums** tab. It loads the albums the signed-in account owns, and ref
 
 ![Albums tab with synthetic owned albums](images/photos-getting-started/albums-tab.png)
 
-An open album has one bar: a back arrow to **Albums**, the album’s name with its number of items, and its actions. On a narrow screen the last actions are behind **More actions** (⋮).
+An open album has one bar: a back arrow to **Albums**, the album’s name with its number of items, and its actions. On a narrow screen the last actions are behind **More actions** (⋮). Your system Back does the same as the arrow: from a photo to its album, then to the album list, then to the Library.
 
 ![Synthetic open album with its name, item count and actions in one bar](images/photos-getting-started/album-contents.png)
 
@@ -32,7 +32,7 @@ An open album has one bar: a back arrow to **Albums**, the album’s name with i
 
 **Current main, unreleased:** nobody can share an album from the apps or the web yet, so this list stays empty until that part is ready.
 
-Choose **Shared with me** above the list to see the albums other people in your household share with you, with the name of the person who shared each one. You can look at the photos and videos. You cannot change the album. **My albums** goes back to your own.
+Choose **Shared with me** above the list to see the albums other people in your household share with you, with the name of the person who shared each one. You can look at the photos and videos. You cannot change the album. **My albums** goes back to your own. If you have no albums of your own and someone shares one with you, the app starts on **Shared with me**.
 
 To keep a photo from a shared album or one of your own, open it and choose **Save to device**. The app says what the file can contain, then adds the original to this phone's photo library when you confirm.
 

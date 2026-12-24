@@ -42,6 +42,12 @@ pub(super) fn routes() -> Vec<Route> {
             get(members),
         ),
         (
+            Method::GET,
+            "/household/former-members",
+            "listFormerHouseholdMembers",
+            get(former_members),
+        ),
+        (
             Method::PATCH,
             "/household/members/{id}",
             "updateHouseholdMember",
@@ -322,6 +328,47 @@ async fn members(
         .into_iter()
         .map(|m| MemberBody::new(m, show_email))
         .collect();
+    Ok(Json(json!({ "items": items, "next_cursor": null })))
+}
+
+/// `GET /household/former-members`: the accounts that left this household or were removed,
+/// are not members now and still exist, so that an owner can name them (`accounts` spec).
+async fn former_members(
+    State(ctx): State<ModuleCtx>,
+    Extension(handle): Extension<ApiHandle>,
+    principal: Principal,
+) -> Result<Json<Value>, Problem> {
+    let household = authorize(&ctx, &principal, "own").await?;
+    let mut tx = handle
+        .get()?
+        .db
+        .instance_tx()
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    let rows: Vec<(uuid::Uuid, String)> = sqlx::query_as(
+        "SELECT a.id, a.display_name \
+         FROM core.join_blocks b \
+         JOIN core.accounts a ON a.id = b.account_id \
+         WHERE b.household_id = $1 AND b.reason IN ('left', 'removed') \
+           AND NOT EXISTS (SELECT 1 FROM core.memberships m \
+                 WHERE m.household_id = b.household_id AND m.account_id = b.account_id) \
+         ORDER BY a.display_name, a.id",
+    )
+    .bind(household)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    tx.commit()
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    let items = rows
+        .into_iter()
+        .map(|(id, display_name)| {
+            AccountId::from_uuid(id)
+                .map(|id| NamedBody { id, display_name })
+                .map_err(|error| Problem::internal(&error))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(Json(json!({ "items": items, "next_cursor": null })))
 }
 

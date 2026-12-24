@@ -16,6 +16,15 @@ import 'photos_video_page.dart';
 import 'shared_album_leave.dart';
 import 'zoomable_still.dart';
 
+/// Closes the photo or the share page open inside an album, for a system Back.
+class AlbumInnerBack {
+  bool Function()? _step;
+
+  /// Goes back one step inside the album, or holds a Back that has to wait. False when the album
+  /// itself is what is open.
+  bool close() => _step?.call() ?? false;
+}
+
 /// A session-scoped view of one album's contents. Only its owner gets the actions that change it.
 class OwnerAlbumContentsView extends StatefulWidget {
   /// Creates the contents view for a deliberately selected album.
@@ -36,6 +45,7 @@ class OwnerAlbumContentsView extends StatefulWidget {
     this.canShare = false,
     this.copies,
     this.fillsPage = false,
+    this.innerBack,
     this.now,
     super.key,
   });
@@ -89,6 +99,9 @@ class OwnerAlbumContentsView extends StatefulWidget {
   /// Whether the view has the height of a page to itself and scrolls on its own. Otherwise it
   /// lies in a page that scrolls.
   final bool fillsPage;
+
+  /// Lets the host close what is open inside the album before the album itself.
+  final AlbumInnerBack? innerBack;
 
   /// Clock used by retry countdowns; apps use wall time.
   final DateTime Function()? now;
@@ -166,6 +179,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   @override
   void initState() {
     super.initState();
+    widget.innerBack?._step = _closeInner;
     if (widget.focusBackOnOpen) _albumsBack.requestFocus();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -910,6 +924,20 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
 
   void _backToContents() => _returnToContents(restoreTile: true);
 
+  /// Does what the arrow of an open photo or of the share page does; false with neither open.
+  bool _closeInner() {
+    if (_sharing) {
+      _closeSharing();
+    } else if (_previewAsset != null || _previewUnavailable) {
+      if (!_removing || _previewAsset == null) _backToContents();
+    } else if (_leaving) {
+      _stay();
+    } else {
+      return false;
+    }
+    return true;
+  }
+
   void _returnToContents({bool restoreTile = false}) {
     final restoreFocus = _previewFocus.hasFocus;
     final opener = restoreTile ? _opener : null;
@@ -1583,10 +1611,6 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     final count = _hasLoadedContents && _nextCursor == null && _error == null
         ? _assets.length
         : widget.album.count;
-    return switch (count) {
-      0 when !_hasLoadedContents => null,
-      1 => '1 item',
-      _ => '$count items',
-    };
+    return count == 0 && !_hasLoadedContents ? null : AlbumPage.count(count);
   }
 }

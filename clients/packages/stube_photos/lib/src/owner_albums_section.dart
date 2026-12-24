@@ -35,6 +35,7 @@ class OwnerAlbumsSection extends StatefulWidget {
     this.canShare = false,
     this.copies,
     this.fillsPage = false,
+    this.onBack,
     this.now,
     super.key,
   });
@@ -81,6 +82,9 @@ class OwnerAlbumsSection extends StatefulWidget {
   /// open album draws its own bar, which it tells the host with a [StubePageBarNotification].
   final bool fillsPage;
 
+  /// What a system Back does from the album list; none leaves it to the page around it.
+  final VoidCallback? onBack;
+
   /// Clock used by retry countdowns; apps use wall time.
   final DateTime Function()? now;
 
@@ -95,6 +99,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
 
   /// Whether the list holds what others share instead of the account's own albums.
   bool _shared = false;
+
+  /// Whether the first list is still to be chosen; a person's own choice settles it too.
+  bool _choosesList = true;
 
   /// Display names by account id; empty until a shared album needs one.
   Map<String, String> _names = const {};
@@ -153,14 +160,40 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
   Timer? _deadlineTimer;
 
   bool _coversBar = false;
+  final _innerBack = AlbumInnerBack();
+
+  /// Whether a page is open over the album list.
+  bool get _pageOpen =>
+      _openAlbum != null || _editing != null || _creating || _leftBehindOpen;
+
+  /// Whether a system Back is for this section. The album picker sits on a page of its own.
+  bool get _takesBack =>
+      _shown &&
+      widget.addAssetIds == null &&
+      (_pageOpen || widget.onBack != null);
+
+  /// A system Back: one step at a time, as the arrow or Cancel of what is open.
+  void _back() {
+    if (_creating || _editing != null) return _leaveEditor();
+    if (_openAlbum != null) {
+      if (!_innerBack.close()) _returnToAlbums();
+      return;
+    }
+    if (_leftBehindOpen) return _closeLeftBehind();
+    widget.onBack?.call();
+  }
+
+  void _leaveEditor() {
+    if (_confirmDelete) return _keepAlbum();
+    if (_canCloseEditor) _closeEditor();
+  }
 
   // The host has to drop or bring back its bar in the frame that shows the change, so it is told
   // here and not from build.
   @override
   void setState(VoidCallback fn) {
     super.setState(fn);
-    final covers =
-        _openAlbum != null || _editing != null || _creating || _leftBehindOpen;
+    final covers = _pageOpen;
     if (!widget.fillsPage || covers == _coversBar) return;
     _coversBar = covers;
     StubePageBarNotification(covers: covers).dispatch(context);
@@ -331,6 +364,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     _filter.clear();
     _sortByName = false;
     _shared = shared;
+    _choosesList = false;
     _albums.clear();
     _nextCursor = null;
     unawaited(_loadFirstPage());
@@ -534,11 +568,42 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     final session = widget.session;
     if (_remaining != null) return;
     try {
-      final page = await _readPage(generation, cursor, asked: asked);
+      var page = await _readPage(generation, cursor, asked: asked);
       if (!_current(generation, session)) return;
+      if (_choosesList) {
+        final shared = await _sharedInstead(page, generation);
+        if (!_current(generation, session)) return;
+        _choosesList = false;
+        if (shared != null) {
+          _shared = true;
+          page = shared;
+        }
+      }
       _showPage(page.items, page.nextCursor, replace: replace);
     } on Object catch (error) {
       if (_current(generation, session)) _pageFailed(error, cursor);
+    }
+  }
+
+  /// What others share, for a person whose first look at their own albums finds none.
+  Future<PhotosAlbumPage?> _sharedInstead(
+    PhotosAlbumPage own,
+    int generation,
+  ) async {
+    if (_shared || own.items.isNotEmpty || widget.addAssetIds != null) {
+      return null;
+    }
+    try {
+      final shared = await _readPage(
+        generation,
+        null,
+        asked: false,
+        shared: true,
+      );
+      return shared.items.isEmpty ? null : shared;
+    } on Object {
+      // Their own empty list is a true answer without it.
+      return null;
     }
   }
 
@@ -546,6 +611,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     int generation,
     String? cursor, {
     required bool asked,
+    bool? shared,
   }) {
     final session = widget.session;
     return OwnerAlbumListClient(
@@ -555,7 +621,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       onAuthenticationFailure: asked || widget.onReauthenticate == null
           ? widget.onAuthenticationFailure
           : (_) async {},
-    ).listAlbums(cursor: cursor, limit: _pageSize, shared: _shared);
+    ).listAlbums(cursor: cursor, limit: _pageSize, shared: shared ?? _shared);
   }
 
   void _showPage(
@@ -1099,7 +1165,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
         backLabel: _openAlbum == null || _needsRefresh
             ? 'Back to Albums'
             : 'Back to album',
-        onBack: _canCloseEditor ? _closeEditor : null,
+        onBack: _canCloseEditor ? _leaveEditor : null,
       ),
       children: [form],
     );
@@ -1197,17 +1263,21 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
   Widget build(BuildContext context) => CallbackShortcuts(
     bindings: {
       if (_creating || _editing != null)
-        const SingleActivator(LogicalKeyboardKey.escape): () {
-          if (_confirmDelete) return _keepAlbum();
-          if (_canCloseEditor) _closeEditor();
-        },
+        const SingleActivator(LogicalKeyboardKey.escape): _leaveEditor,
     },
     child: photoFindShortcuts(
       onFind: _canFind ? _findAlbum : null,
       child: Focus(
         focusNode: _sectionFocus,
         skipTraversal: true,
-        child: _page(),
+        child: PopScope<void>(
+          canPop: !_takesBack,
+          onPopInvokedWithResult: (didPop, _) {
+            // Every handler of the page hears of a Back that another one held.
+            if (!didPop && _takesBack) _back();
+          },
+          child: _page(),
+        ),
       ),
     ),
   );
@@ -1217,8 +1287,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     final details = [
       if (_names[album.owner] case final name? when album.role != 'owner')
         'Shared by $name',
-      if (widget.addAssetIds == null)
-        album.count == 1 ? '1 photo' : '${album.count} photos',
+      if (widget.addAssetIds == null) AlbumPage.count(album.count),
       if (description.isNotEmpty) description,
     ];
     if (details.isEmpty) return null;
@@ -1259,6 +1328,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
         canShare: widget.canShare,
         copies: widget.copies,
         fillsPage: widget.fillsPage,
+        innerBack: _innerBack,
         focusBackOnOpen:
             _sectionFocus.hasFocus &&
             FocusManager.instance.highlightMode ==

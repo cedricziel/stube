@@ -30,6 +30,9 @@ class _Home {
   bool membersFail = false;
   bool originalGone = false;
 
+  /// Whether the person has an album of their own.
+  bool owns = true;
+
   late final http.Client client = MockClient((request) async {
     requests.add(request);
     final path = request.url.path;
@@ -83,7 +86,7 @@ class _Home {
     if (path == '/api/photos/v1/albums') {
       return _page([
         if (query['filter'] == 'shared' && visible) _summary,
-        if (query['filter'] == 'owned')
+        if (query['filter'] == 'owned' && owns)
           {..._summary, 'title': 'Mine', 'role': 'owner', 'owner': _bea},
       ]);
     }
@@ -231,7 +234,7 @@ void main() {
 
     await tap(tester, find.text('Shared with me'));
     expect(find.text('Hillside'), findsOneWidget);
-    expect(find.text('Shared by Alex · 1 photo'), findsOneWidget);
+    expect(find.text('Shared by Alex · 1 item'), findsOneWidget);
     expect(find.text('Mine'), findsNothing);
     expect(find.text('New album'), findsNothing);
 
@@ -239,6 +242,32 @@ void main() {
     expect(find.text('Mine'), findsOneWidget);
     expect(find.text('Hillside'), findsNothing);
     expect(find.text('New album'), findsOneWidget);
+  });
+
+  testWidgets('without_own_albums_it_starts_on_the_shared_ones', (
+    tester,
+  ) async {
+    home.owns = false;
+    await show(tester);
+    expect(find.text('Hillside'), findsOneWidget);
+    expect(find.text('Shared by Alex · 1 item'), findsOneWidget);
+
+    await tap(tester, find.text('My albums'));
+    expect(find.text('No albums yet'), findsOneWidget);
+    await tap(tester, find.byTooltip('Refresh albums'));
+    expect(find.text('No albums yet'), findsOneWidget, reason: 'they chose it');
+  });
+
+  testWidgets('with_no_album_at_all_it_starts_on_my_albums', (tester) async {
+    home
+      ..owns = false
+      ..subjects = [];
+    await show(tester);
+    expect(find.text('No albums yet'), findsOneWidget);
+
+    home.subjects = [_bea];
+    await tap(tester, find.byTooltip('Refresh albums'));
+    expect(find.text('No albums yet'), findsOneWidget, reason: 'only at first');
   });
 
   testWidgets('no_shared_album_says_so', (tester) async {
@@ -252,7 +281,7 @@ void main() {
     home.membersFail = true;
     await show(tester);
     await tap(tester, find.text('Shared with me'));
-    expect(find.text('1 photo'), findsOneWidget);
+    expect(find.text('1 item'), findsOneWidget);
     await tap(tester, find.text('Hillside'));
     expect(find.byType(StubeMediaTile), findsOneWidget);
     expect(find.textContaining('Shared by'), findsNothing);
@@ -359,6 +388,17 @@ void main() {
     await tap(tester, find.byTooltip('More actions'));
     await tap(tester, find.text('Leave album'));
   }
+
+  testWidgets('back_keeps_the_album_when_asked_to_leave', (tester) async {
+    await openShared(tester);
+    await askToLeave(tester);
+    expect(find.text('Leave'), findsOneWidget);
+
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(find.text('Leave'), findsNothing);
+    expect(find.byTooltip('Back to Albums'), findsOneWidget);
+  });
 
   testWidgets('leaving_ends_the_share_that_names_the_person', (tester) async {
     await openShared(tester);
