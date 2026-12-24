@@ -74,13 +74,43 @@ describe("SharePanel", () => {
   it("lists_who_has_access_and_removes_one", async () => {
     const user = userEvent.setup();
     const ctx = panel({
-      [`DELETE /api/v1/shares/${SHARE}`]: new Response(null, { status: 204 }),
+      [`DELETE /api/v1/shares/${share.id}`]: new Response(null, {
+        status: 204,
+      }),
     });
 
     expect(await screen.findByText("Can edit")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Remove access" }));
 
-    expect(ctx.calls.api).toContain(`DELETE /api/v1/shares/${SHARE}`);
+    expect(ctx.calls.api).toContain(`DELETE /api/v1/shares/${share.id}`);
+  });
+
+  it("revokes_a_view_link_by_its_full_id", async () => {
+    const user = userEvent.setup();
+    const link = "stube:core:link:0190aa00-0000-7000-8000-000000000081";
+    const ctx = panel({
+      [`GET /api/v1/share-links?object=${object}&limit=200`]: {
+        items: [
+          {
+            ...share,
+            id: link,
+            role: "viewer",
+            expires_at: "2026-12-31T10:00:00Z",
+            has_password: false,
+          },
+        ],
+        next_cursor: null,
+      },
+      [`DELETE /api/v1/share-links/${link}`]: new Response(null, {
+        status: 204,
+      }),
+    });
+
+    await user.click(
+      await screen.findByRole("button", { name: "Revoke link" }),
+    );
+
+    expect(ctx.calls.api).toContain(`DELETE /api/v1/share-links/${link}`);
   });
 
   // The core resolves no `core/account` and leaves what it does not resolve out of its answer.
@@ -334,7 +364,9 @@ describe("SharePanel", () => {
     const onchange = vi.fn();
     panel(
       {
-        [`DELETE /api/v1/shares/${SHARE}`]: new Response(null, { status: 204 }),
+        [`DELETE /api/v1/shares/${share.id}`]: new Response(null, {
+          status: 204,
+        }),
         "POST /api/v1/shares": Response.json(share, { status: 201 }),
       },
       { onchange },
