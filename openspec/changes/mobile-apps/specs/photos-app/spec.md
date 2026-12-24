@@ -151,6 +151,12 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 - **WHEN** the person presses "Back up now" while another backup holds the phone's lock
 - **THEN** the screen says another backup is already running, and nothing is read or sent
 
+#### Scenario: What is not backed up counts down during a run
+
+- **WHEN** a run sends items while the Backup screen is open
+- **THEN** within a few seconds "Not backed up" shows the smaller number, and an item that was sent leaves its list, without the screen being opened again
+- **AND** when the phone's record cannot be read for a moment, the screen keeps what it showed
+
 #### Scenario: With no run going nothing is said to wait for its turn
 
 - **WHEN** items are not backed up and no run is going
