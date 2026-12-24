@@ -354,10 +354,11 @@ async fn cover_of(
                    AND still.trashed_at IS NULL AND ",
         crate::timeline::pair_holds!("x", "still"),
         ") THEN x.motion_of END AS pair_still, COALESCE(x.id = a.cover_asset_id, false) \
-         FROM album_items i JOIN albums a \
-           ON a.household_id = i.household_id AND a.id = i.album_id \
+         FROM (SELECT DISTINCT household_id, album_id, asset_id FROM album_items \
+                WHERE album_id = $1) i \
+         JOIN albums a ON a.household_id = i.household_id AND a.id = i.album_id \
          JOIN assets x ON x.household_id = i.household_id AND x.id = i.asset_id \
-         WHERE i.album_id = $1 AND x.trashed_at IS NULL \
+         WHERE x.trashed_at IS NULL \
            AND NOT EXISTS (SELECT 1 FROM m_photos.asset_account_state s \
                             WHERE s.household_id = x.household_id AND s.asset_id = x.id \
                               AND s.account_id = $3 AND s.hidden) \
@@ -705,7 +706,9 @@ async fn held_items(
     let rows: Vec<(Uuid, Option<Uuid>, Uuid, bool)> = sqlx::query_as(
         "SELECT al.id, al.cover_asset_id, a.id, a.state = 'failed' \
            FROM albums al \
-           JOIN album_items i ON i.household_id = al.household_id AND i.album_id = al.id \
+           JOIN (SELECT DISTINCT household_id, album_id, asset_id FROM album_items \
+                  WHERE album_id = ANY($1)) i \
+             ON i.household_id = al.household_id AND i.album_id = al.id \
            JOIN assets a ON a.household_id = i.household_id AND a.id = i.asset_id \
           WHERE al.id = ANY($1) AND a.trashed_at IS NULL \
           ORDER BY a.taken_local DESC, a.id DESC",
@@ -951,7 +954,10 @@ pub(crate) mod tests {
             Capability::Events,
             Capability::Authz,
             Capability::Activity,
+            Capability::Jobs,
         ]);
+        let jobs: Arc<dyn stube_sdk::jobs::Jobs> =
+            Arc::new(crate::extract::tests::JobsRecorder::default());
         let authz: Arc<dyn Authz> = wrap(Arc::new(stube_authz::ModuleAuthz::new(
             Arc::new(crate::test_support::engine()),
             "photos",
@@ -966,6 +972,7 @@ pub(crate) mod tests {
         let ctx = ModuleCtxBuilder::new(&manifest, config, metrics)
             .service(Capability::Authz, Arc::clone(&authz))
             .service(Capability::Events, events_service)
+            .service(Capability::Jobs, jobs)
             .activity(activity_service)
             .changes(changes_service)
             .tx_source(Arc::new(
@@ -2907,13 +2914,26 @@ pub(crate) mod tests {
             },
         )
         .await
-        .unwrap_err();
+        .unwrap();
 
         assert_eq!(
             serde_json::to_value(&state).unwrap()["results"][0]["status"],
             "not-found"
         );
-        assert_eq!(status(&removed), 404);
+        // A removal takes out only what the caller added, and Bob added nothing.
+        assert_eq!(
+            serde_json::to_value(&removed).unwrap(),
+            serde_json::json!({
+                "removed": [],
+                "skipped": [{ "id": global_asset(photo), "reason": "not-found" }],
+            })
+        );
+        let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM album_items WHERE album_id = $1")
+            .bind(album)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+        assert_eq!(rows, 1);
     }
 
     #[tokio::test]
