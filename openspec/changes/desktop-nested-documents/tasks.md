@@ -4,5 +4,5 @@
 
 ## 2. Publish new documents
 
-- [ ] 2.1 Fail `offline_nested_creations_converge`, `new_name_conflict_keeps_both`, `denied_create_preserves_local` and `lost_create_reuses_request`. Create folders and files safely and document platform support and limits.
+- [x] 2.1 Fail `offline_nested_creations_converge`, `new_name_conflict_keeps_both`, `denied_create_preserves_local` and `lost_create_reuses_request`. Create folders and files safely and document platform support and limits.
 - [ ] 2.2 Verify the two-client outcome on Linux, run focused Dart checks, spec-check, the verify skill and applicable PR checks.

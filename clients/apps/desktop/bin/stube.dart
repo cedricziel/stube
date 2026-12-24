@@ -11,6 +11,7 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_core/upload.dart';
 
 part 'conflict.dart';
+part 'create.dart';
 part 'linux.dart';
 part 'pair.dart';
 part 'publish.dart';
@@ -167,11 +168,18 @@ Future<void> _login(
     household,
   ]);
   if (args.length == 2) {
+    final both = args[1] == 'both';
     stdout.writeln(
-      'Receive new documents and subfolders, and send edits to those documents? Copies remain after disconnect. Type include to confirm.',
+      both
+          ? 'Send all eligible local documents and folders, including existing unpaired files, and receive all Files documents? Copies remain after disconnect. Type include to confirm.'
+          : 'Receive new documents and subfolders, and send edits to those documents? Copies remain after disconnect. Type include to confirm.',
     );
     if (stdin.readLineSync() != 'include') return;
-    pair.includeTree();
+    if (both) {
+      pair.includeAdditions();
+    } else {
+      pair.includeTree();
+    }
   }
   if (args.length == 3) {
     final name = args.last;
@@ -266,7 +274,7 @@ Future<List<FilesNode>> children(FilesBackupClient files, String parent) async {
 Future<void> main(List<String> args) async {
   if (!Platform.isLinux ||
       !(args.length == 1 ||
-          args.length == 2 && args[1] == 'tree' ||
+          args.length == 2 && ['tree', 'both'].contains(args[1]) ||
           args.length == 3 && ['compare', 'publish'].contains(args[1]))) {
     stderr.writeln('On Linux run dart run bin/stube.dart https://your-server');
     exitCode = 64;
