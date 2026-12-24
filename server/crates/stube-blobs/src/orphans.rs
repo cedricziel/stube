@@ -3,7 +3,7 @@
 //!
 //! Unless `blobs.gc_delete` is set it only counts, logs and exposes what it would free.
 //! Even then the first whole pass after a start only counts, and nothing is removed
-//! while more than [`MOST_ORPHANS`] objects have no row: crashes leave few, a restored or
+//! while more than `MOST_ORPHANS` objects have no row: crashes leave few, a restored or
 //! copied database many.
 //! It looks only under the store's `v1` and the staging directory, and never follows a
 //! link. A file it cannot place in a household this database knows is kept: that also
@@ -425,7 +425,7 @@ impl Run<'_> {
 impl BlobStore {
     /// Counts the objects without a row and the staging files without an upload that are
     /// older than `blobs.gc_grace` and, with `blobs.gc_delete`, removes up to
-    /// [`PER_RUN`] of them until `stop` says so. A run that stops early leaves the next
+    /// `PER_RUN` of them until `stop` says so. A run that stops early leaves the next
     /// one to go on from there.
     ///
     /// # Errors
