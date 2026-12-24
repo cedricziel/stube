@@ -16,7 +16,9 @@ const _syntheticText = {
   '1:23',
   'Sun, Jul 5',
   'Sat, Jul 4',
-  'Older',
+  'June 2026',
+  '3 items',
+  'Fri, Jun 5',
   'Library',
   'Albums',
   'A',
@@ -180,7 +182,6 @@ void main() {
     expect(find.text('Sun, Jul 5'), findsOneWidget);
     expect(find.text('Sat, Jul 4'), findsOneWidget);
     expect(find.text('Sunday, July 5, 2026'), findsNothing);
-    expect(find.text('Older'), findsOneWidget);
     expect(
       find.descendant(of: find.byType(AppBar), matching: find.text('Library')),
       findsOneWidget,
@@ -215,7 +216,7 @@ void main() {
     expect(third.top - first.bottom, closeTo(4, 0.01));
 
     final scrollable = find.descendant(
-      of: find.byType(PhotosLibraryMonthGrid),
+      of: find.byType(PhotosLibraryTimelineGrid),
       matching: find.byType(Scrollable),
     );
     final position = tester.state<ScrollableState>(scrollable.first).position;
@@ -226,7 +227,6 @@ void main() {
     final bottoms = [
       for (final tile in tester.widgetList(tiles))
         tester.getRect(find.byWidget(tile)).bottom,
-      tester.getRect(find.text('Older')).bottom,
     ];
     expect(bottoms.reduce((a, b) => a > b ? a : b), lessThanOrEqualTo(barTop));
 
@@ -354,7 +354,7 @@ void main() {
     tester,
   ) async {
     await open(tester, LibraryCapture.stillViewerWide);
-    expect(find.byType(StubeMediaTile), findsNWidgets(8));
+    expect(find.byType(StubeMediaTile), findsAtLeastNWidgets(8));
     expect(find.byTooltip('Close photo'), findsOneWidget);
     expect(find.byTooltip('Next photo'), findsOneWidget);
   });

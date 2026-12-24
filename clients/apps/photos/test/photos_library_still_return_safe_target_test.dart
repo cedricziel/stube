@@ -122,7 +122,7 @@ class _Rig {
   var itemCount = 3;
   var failOlder = false;
   var indexForbidden = false;
-  var noThumbnails = false;
+  var holdIndex = false;
   var gridRequests = 0;
 
   Future<AccountSession> session(String account) async {
@@ -176,8 +176,10 @@ class _Rig {
       for (final probe in onCreateLoader) {
         probe();
       }
+      final held = holdIndex;
       final loader = PhotosLibraryMonthLoader(
         readBuckets: () async {
+          if (held) await Completer<void>().future;
           if (indexForbidden) {
             throw StubeProblem(
               type: _forbidden,
@@ -200,8 +202,9 @@ class _Rig {
               status: 500,
             );
           }
+          final first = key == '2026-03' ? 1000 : 0;
           return PhotosTimelineBucketContents.fromJson({
-            'items': [for (var n = 0; n < itemCount; n++) _itemJson(n)],
+            'items': [for (var n = 0; n < itemCount; n++) _itemJson(first + n)],
           });
         },
         isSessionCurrent: () => true,
@@ -210,19 +213,14 @@ class _Rig {
       months.add(loader);
       return loader;
     },
-    renderMonth: noThumbnails
-        ? (context, key, items, loadOlder) => const SizedBox()
-        : null,
-    createThumbnailLoader: noThumbnails
-        ? null
-        : (session, _) {
-            final loader = PhotosLibraryThumbnailLoader(
-              accountKey: session.record.accountId,
-              fetch: _fetchFor(session),
-            );
-            thumbnails.add(loader);
-            return loader;
-          },
+    createThumbnailLoader: (session, _) {
+      final loader = PhotosLibraryThumbnailLoader(
+        accountKey: session.record.accountId,
+        fetch: _fetchFor(session),
+      );
+      thumbnails.add(loader);
+      return loader;
+    },
     createPreviewClient: ({required session, required isCurrent}) => client,
   );
 
@@ -863,7 +861,7 @@ void main() {
   );
 
   testWidgets(
-    'photos_library_still_grid_scope_leaves_status_retry_outside_and_focusable',
+    'photos_library_still_month_retry_takes_focus_after_the_grid_scope_is_replaced',
     (tester) async {
       platform(TargetPlatform.android);
       final rig = _Rig(tester)
@@ -871,32 +869,23 @@ void main() {
         ..failOlder = true;
       final session = await rig.session('status');
       await rig.mount(session);
-      await tester.tap(
-        find.byKey(const ValueKey('photos-library-older-action')),
-      );
-      final retry = find.widgetWithText(FilledButton, 'Retry');
+      final retry = find.widgetWithText(TextButton, 'Retry');
       await settle(tester, done: () => retry.evaluate().isNotEmpty);
-      expect(retry, findsOneWidget, reason: 'the month failed with a status');
-      final status = Focus.of(
-        tester.element(
-          find.descendant(of: retry, matching: find.text('Retry')),
-        ),
-      );
-      expect(
-        FocusScope.of(tester.element(retry)).debugLabel,
-        isNot('photos-library-grid'),
-        reason: 'Retry sits outside the grid scope',
-      );
+      expect(retry, findsOneWidget, reason: 'the month failed');
 
       final old = await rig.open(_a);
       rig.client.fail(_a, _forbidden, 403);
       await rig.untilClosed();
       await tester.pumpAndSettle();
       expect(old.canRequestFocus, isFalse);
-      status.requestFocus();
+      final button = Focus.of(
+        tester.element(
+          find.descendant(of: retry, matching: find.text('Retry')),
+        ),
+      )..requestFocus();
       await tester.pump();
       expect(
-        status.hasPrimaryFocus,
+        button.hasPrimaryFocus,
         isTrue,
         reason: 'Retry takes focus after it',
       );
@@ -1166,14 +1155,6 @@ void main() {
       final heading = find.byKey(
         const ValueKey('photos-library-month-heading'),
       );
-      expect(
-        find.byKey(
-          const ValueKey('photos-library-month-heading'),
-          skipOffstage: false,
-        ),
-        findsOneWidget,
-        reason: 'the sliver is always built',
-      );
       rig.client.fail(_a, _forbidden, 403);
       await rig.untilClosed();
       await settle(tester);
@@ -1186,7 +1167,12 @@ void main() {
       if (offset == 10) {
         expect(live.position.pixels, 10, reason: 'visible: offset unchanged');
       } else {
-        expect(box.top, closeTo(view.top, 0.5), reason: '$offset: no further');
+        // At most the heading's own top padding above it.
+        expect(
+          box.top - view.top,
+          lessThanOrEqualTo(16.5),
+          reason: '$offset: no further',
+        );
       }
       await tester.pumpWidget(const SizedBox());
     }
@@ -1234,14 +1220,14 @@ void main() {
       await rig.open(_a);
       final second = await rig.session('detached-2');
       final third = await rig.session('detached-3');
-      // The replacement renders its own month, so no heading is built.
-      rig.noThumbnails = true;
+      // The replacement is still reading its index, so no heading is built.
+      rig.holdIndex = true;
       await tester.pumpWidget(rig.app(second));
       await rig.untilClosed();
       await settle(tester, done: () => false);
       expect(tester.takeException(), isNull);
       rig.expectSafeTarget(_region, 'the detached heading falls back');
-      rig.noThumbnails = false;
+      rig.holdIndex = false;
       await tester.pumpWidget(rig.app(third));
       await settle(tester, done: () => rig.tile(_a).evaluate().isNotEmpty);
       await tester.pumpAndSettle();

@@ -507,28 +507,12 @@ Widget _keyedApp(
   ),
 );
 
+Future<PhotosTimelineBucketList> _noMonths() async =>
+    PhotosTimelineBucketList.fromJson({'buckets': <Object>[]});
+
 Future<Finder> _showJune(WidgetTester tester) async {
-  await settle(
-    tester,
-    done: () => find
-        .byKey(ValueKey('photos-library-item-${_item(7, 0, kind: 'video').id}'))
-        .evaluate()
-        .isNotEmpty,
-  );
-  final older = find.byKey(const ValueKey('photos-library-older-action'));
-  await tester.scrollUntilVisible(
-    older,
-    100,
-    scrollable: find.byType(Scrollable).first,
-  );
-  await tester.tap(older);
   final tile = find.byKey(ValueKey('photos-library-item-${_item(6, 0).id}'));
   await settle(tester, done: () => tile.evaluate().isNotEmpty);
-  expect(
-    [for (final a in tester.takeAnnouncements()) a.message],
-    ['June 2026'],
-    reason: 'the change of month is announced, drained here',
-  );
   await tester.ensureVisible(tile);
   return tile;
 }
@@ -769,9 +753,6 @@ void main() {
         reason: 'a video never opens the still preview',
       );
 
-      final older = find.byKey(const ValueKey('photos-library-older-action'));
-      await tester.ensureVisible(older);
-      await tester.tap(older);
       await settle(
         tester,
         done: () => find.text('June 2026').evaluate().isNotEmpty,
@@ -779,6 +760,11 @@ void main() {
 
       final item = _item(6, 12);
       final tile = find.byKey(ValueKey('photos-library-item-${item.id}'));
+      await tester.scrollUntilVisible(
+        tile,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
       await tester.ensureVisible(tile);
       await tester.pumpAndSettle();
       final scrollable = find.byType(Scrollable).first;
@@ -962,7 +948,6 @@ void main() {
           .evaluate()
           .isNotEmpty,
     );
-    await tester.tap(find.byKey(const ValueKey('photos-library-older-action')));
     final item = _item(6, 0);
     final tile = find.byKey(ValueKey('photos-library-item-${item.id}'));
     await settle(tester, done: () => tile.evaluate().isNotEmpty);
@@ -1009,7 +994,6 @@ void main() {
       final item = _item(6, 0);
       final sibling = _item(6, 1);
       final heldMay = Completer<PhotosTimelineBucketContents>();
-      var holdMay = false;
       var mayReads = 0;
       final thumbnailClient = OwnerAlbumContentsClient(
         session: active,
@@ -1057,7 +1041,7 @@ void main() {
       Future<PhotosTimelineBucketContents> readMonth(String key) {
         if (key == '2026-05') {
           mayReads++;
-          if (holdMay) return heldMay.future;
+          return heldMay.future;
         }
         final month = int.parse(key.substring(5));
         final count = month == 7
@@ -1102,9 +1086,6 @@ void main() {
             .evaluate()
             .isNotEmpty,
       );
-      await tester.tap(
-        find.byKey(const ValueKey('photos-library-older-action')),
-      );
       final tile = find.byKey(ValueKey('photos-library-item-${item.id}'));
       await settle(tester, done: () => tile.evaluate().isNotEmpty);
       await tester.ensureVisible(tile);
@@ -1114,9 +1095,6 @@ void main() {
       expect(_previewPaintSuppressed(tester), isFalse);
       final accepted = monthLoader!.captureAcceptedMonth('2026-06')!;
 
-      holdMay = true;
-      final unrelatedLoad = monthLoader!.loadOlderThan('2026-06');
-      await tester.pump();
       expect(
         mayReads,
         1,
@@ -1126,8 +1104,11 @@ void main() {
       expect(_previewRawImage(tester), findsOneWidget);
       expect(previewRoute.isCurrent, isTrue);
       heldMay.complete(contents(5, 2, replacementVersion: 'unrelated-new-v'));
-      await unrelatedLoad;
-      await tester.pump();
+      await settle(
+        tester,
+        done: () => monthLoader!.loadedMonths.containsKey('2026-05'),
+      );
+      expect(monthLoader!.loadedMonths, contains('2026-05'));
       expect(find.text('Still preview'), findsOneWidget);
       expect(_previewRawImage(tester), findsOneWidget);
       expect(previewRoute.isCurrent, isTrue);
@@ -1314,9 +1295,6 @@ void main() {
           .evaluate()
           .isNotEmpty,
     );
-    final older = find.byKey(const ValueKey('photos-library-older-action'));
-    await tester.ensureVisible(older);
-    await tester.tap(older);
     final item = _item(6, 0);
     final tile = find.byKey(ValueKey('photos-library-item-${item.id}'));
     await settle(tester, done: () => tile.evaluate().isNotEmpty);
@@ -1328,7 +1306,8 @@ void main() {
 
     await tester.pumpWidget(
       _app(
-        _screen(session: newSession, client: client),
+        // An empty library: the other account shows none of these photos.
+        _screen(session: newSession, client: client, readBuckets: _noMonths),
         observer: observer,
       ),
     );
@@ -1388,7 +1367,6 @@ void main() {
           .evaluate()
           .isNotEmpty,
     );
-    await tester.tap(find.byKey(const ValueKey('photos-library-older-action')));
     final item = _item(6, 0);
     final tile = find.byKey(ValueKey('photos-library-item-${item.id}'));
     await settle(tester, done: () => tile.evaluate().isNotEmpty);
@@ -1405,7 +1383,11 @@ void main() {
     );
     unawaited(navigator.push<void>(cover));
     await tester.pumpAndSettle();
-    currentScreen.value = _screen(session: newSession, client: client);
+    currentScreen.value = _screen(
+      session: newSession,
+      client: client,
+      readBuckets: _noMonths,
+    );
     await tester.pump();
     await tester.pump();
 
@@ -1900,9 +1882,6 @@ void main() {
               .evaluate()
               .isNotEmpty,
         );
-        await tester.tap(
-          find.byKey(const ValueKey('photos-library-older-action')),
-        );
         final tile = find.byKey(ValueKey('photos-library-item-${item.id}'));
         await settle(tester, done: () => tile.evaluate().isNotEmpty);
         await tester.ensureVisible(tile);
@@ -2033,9 +2012,6 @@ void main() {
               )
               .evaluate()
               .isNotEmpty,
-        );
-        await tester.tap(
-          find.byKey(const ValueKey('photos-library-older-action')),
         );
         final item = _item(6, 0);
         final tile = find.byKey(ValueKey('photos-library-item-${item.id}'));

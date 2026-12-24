@@ -382,6 +382,18 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
     return entry;
   }
 
+  /// The earliest Retry-After still ahead of [now], if any thumbnail waits.
+  DateTime? nextRetryAt(DateTime now) {
+    DateTime? earliest;
+    for (final entry in _entries.values) {
+      final failure = entry.failure;
+      final at = failure is PhotosThumbnailRetryable ? failure.retryAt : null;
+      if (at == null || !at.isAfter(now)) continue;
+      if (earliest == null || at.isBefore(earliest)) earliest = at;
+    }
+    return earliest;
+  }
+
   /// Forgets [assetId]: its image, failure and queued or active work.
   void evict(String assetId) {
     if (_drop(assetId)) _notify();

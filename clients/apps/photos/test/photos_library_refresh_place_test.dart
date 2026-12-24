@@ -126,7 +126,7 @@ void main() {
     final server = _Server();
     final session = await librarySession(tester, locks);
     await _open(tester, server, session);
-    final before = await _scrollIntoOlderDay(tester);
+    await _scrollIntoOlderDay(tester);
 
     server.failIndex = true;
     server.addRowInNewerDay();
@@ -136,7 +136,7 @@ void main() {
     server.failIndex = false;
     await _refresh(tester, server, session);
 
-    expect(_top(tester, before.id), isNot(closeTo(before.top, 1)));
+    expect(tester.state<ScrollableState>(_scrollable).position.pixels, 0);
   });
 }
 

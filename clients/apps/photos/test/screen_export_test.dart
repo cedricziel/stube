@@ -277,7 +277,7 @@ void main() {
     switch (screen) {
       case 'library':
         expect(find.byType(StubeMediaTile), findsWidgets);
-        expect(find.text('Older'), findsOneWidget);
+        expect(find.text('July 2026'), findsOneWidget);
         break;
       case 'library-320-short':
         expect(find.byType(StubeMediaTile), findsWidgets);

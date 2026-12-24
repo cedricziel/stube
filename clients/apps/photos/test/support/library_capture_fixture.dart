@@ -282,7 +282,13 @@ class LibraryCaptureFixture {
         expect(find.text('Retry'), findsOneWidget);
     }
     if (capture.opensViewer) {
-      await tester.tap(find.byType(StubeMediaTile).at(2));
+      final third = tester
+          .widget<StubeMediaTile>(find.byType(StubeMediaTile).at(2))
+          .item;
+      final tile = find.byKey(ValueKey('photos-library-item-${third.id}'));
+      await tester.ensureVisible(tile);
+      await tester.pump();
+      await tester.tap(tile);
       await phase('viewer', _viewerPictureShown);
       expect(find.text('Still preview'), findsOneWidget);
       expect(find.text('Photo 3 of 7'), findsOneWidget);
