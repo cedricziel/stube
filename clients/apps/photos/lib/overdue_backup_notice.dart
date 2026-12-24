@@ -9,14 +9,15 @@ import 'photos_backup_status.dart';
 import 'photos_backup_status_screen.dart' show photosBackupDay;
 
 /// Says that automatic backup has not succeeded for a day, and takes no space when it has or is
-/// off. It asks [read] when it appears, when its page is in front again, when the app comes back
-/// and after each of [changes].
+/// off. It asks [read] when it appears, when its page is in front again, when the app comes back,
+/// after each of [changes] and when [choice] is flipped.
 class OverdueBackupNotice extends StatefulWidget {
   /// Creates the notice. With [onOpen] it offers a way to the Backup screen.
   const OverdueBackupNotice({
     required this.read,
     this.onOpen,
     this.changes,
+    this.choice,
     super.key,
   });
 
@@ -28,6 +29,9 @@ class OverdueBackupNotice extends StatefulWidget {
 
   /// Something that may have changed the answer, such as a run that ended.
   final Stream<Object?>? changes;
+
+  /// The choice to back up automatically; flipping it changes the answer too.
+  final Listenable? choice;
 
   @override
   State<OverdueBackupNotice> createState() => _OverdueBackupNoticeState();
@@ -45,6 +49,7 @@ class _OverdueBackupNoticeState extends State<OverdueBackupNotice>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _changes = widget.changes?.listen((_) => unawaited(_read()));
+    widget.choice?.addListener(_read);
   }
 
   @override
@@ -71,6 +76,7 @@ class _OverdueBackupNoticeState extends State<OverdueBackupNotice>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_changes?.cancel());
+    widget.choice?.removeListener(_read);
     super.dispose();
   }
 
