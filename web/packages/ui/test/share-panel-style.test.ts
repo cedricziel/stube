@@ -1,17 +1,17 @@
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
 import { compile } from "svelte/compiler";
 import { describe, expect, it } from "vitest";
 
 const source = (name: string): string =>
-  readFileSync(
-    fileURLToPath(new URL(`../src/${name}`, import.meta.url)),
-    "utf8",
-  );
+  readFileSync(resolve(import.meta.dirname, "../src", name), "utf8");
 
 const css = (name: string): string | null =>
-  compile(source(name), { generate: "client", css: "external", filename: name })
-    .css?.code ?? null;
+  compile(source(name), {
+    generate: "client",
+    css: "external",
+    filename: name,
+  }).css?.code ?? null;
 
 describe("SharePanel styles", () => {
   it("the_lazy_body_ships_no_stylesheet_of_its_own", () => {
