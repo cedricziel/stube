@@ -174,6 +174,7 @@ final class LibraryAlbum {
     required this.name,
     required this.count,
     this.coverId,
+    this.automatic = false,
   });
 
   /// The platform's album id, which stays the same across runs.
@@ -187,6 +188,10 @@ final class LibraryAlbum {
 
   /// The local id of the asset shown for it, when it has one.
   final String? coverId;
+
+  /// Whether the phone puts it together by itself, as an iPhone does its "Videos" or
+  /// "Favourites": it can be backed up, and never becomes an album in Stube.
+  final bool automatic;
 }
 
 /// A source that knows the phone's albums.

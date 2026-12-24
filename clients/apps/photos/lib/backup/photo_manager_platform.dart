@@ -1,5 +1,5 @@
 import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform;
+    show TargetPlatform, defaultTargetPlatform, visibleForTesting;
 import 'package:photo_manager/photo_manager.dart';
 
 import 'library_source.dart';
@@ -114,6 +114,11 @@ final class PhotoManagerPlatform
         pathFilterOption: _albumPaths,
       );
 
+  /// Whether [path] is one of the iPhone's smart albums. An Android folder never is.
+  @visibleForTesting
+  static bool isAutomaticGroup(AssetPathEntity path) =>
+      path.albumTypeEx?.darwin?.type == PMDarwinAssetCollectionType.smartAlbum;
+
   @override
   Future<List<LibraryAlbum>> albums() async {
     final albums = <LibraryAlbum>[];
@@ -128,6 +133,7 @@ final class PhotoManagerPlatform
           name: path.name,
           count: count,
           coverId: cover.firstOrNull?.id,
+          automatic: isAutomaticGroup(path),
         ),
       );
     }

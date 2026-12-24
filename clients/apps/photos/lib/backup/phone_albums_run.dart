@@ -11,7 +11,8 @@ import 'library_source.dart';
 import 'phone_albums.dart';
 
 /// Makes the albums the backup covers appear in Stube (mobile-apps A36): the selected ones, or
-/// with all photos every album [source] lists, which has no cloud-shared one. Nothing is asked
+/// with all photos every album [source] lists, which has no cloud-shared one. Only the person's
+/// own, never a group the phone puts together by itself. Nothing is asked
 /// of [remote] while backup or the switch is off, and nothing more once the saved choice changed
 /// or [stopped] says so. Returns what [PhoneAlbumSync.sync] still misses.
 Future<Set<String>> appearPhoneAlbums({
@@ -39,7 +40,11 @@ Future<Set<String>> appearPhoneAlbums({
   if (!await wanted()) return const {};
   final albums = <PhoneAlbumContents>[];
   for (final album in await source.albums()) {
-    if (album.count == 0 || !(chosen?.contains(album.id) ?? true)) continue;
+    if (album.automatic ||
+        album.count == 0 ||
+        !(chosen?.contains(album.id) ?? true)) {
+      continue;
+    }
     albums.add(
       PhoneAlbumContents(
         id: album.id,

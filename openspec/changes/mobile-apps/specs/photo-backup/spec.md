@@ -294,7 +294,7 @@ Backup setup and the backup settings SHALL offer "All photos", preselected, and 
 #### Scenario: Which albums are offered
 
 - **WHEN** the person picks "Selected albums"
-- **THEN** an iPhone lists the person's own albums and the system albums of their own library, not iCloud Shared Albums, and Android lists the folders of the phone's media
+- **THEN** an iPhone lists the person's own albums first and then, under "Automatic groups", the system albums of their own library, not iCloud Shared Albums, and Android lists the folders of the phone's media
 
 #### Scenario: No album picked
 
@@ -366,12 +366,17 @@ The backup settings SHALL let the person change the album choice, the network ru
 
 ### Requirement: Backed-up phone albums appear in the Stube library
 
-A setting, "Create my phone albums in Stube", SHALL be on by default with "Selected albums" and off by default with "All photos". While it is on, each selected album, or with "All photos" every album of the phone that is not cloud-shared, SHALL appear as an album of the same name in the person's Stube library with its backed-up photos. The app SHALL write only into albums this device created, and SHALL only add to them.
+A setting, "Create my phone albums in Stube", SHALL be on by default with "Selected albums" and off by default with "All photos". While it is on, each selected album, or with "All photos" every album of their own that is not cloud-shared, SHALL appear as an album of the same name in the person's Stube library with its backed-up photos. The app SHALL write only into albums this device created, and SHALL only add to them.
 
 #### Scenario: All photos, with albums
 
 - **WHEN** the person turns the setting on with "All photos"
-- **THEN** every album of the phone that is not cloud-shared is created in Stube
+- **THEN** every album of the person's own that is not cloud-shared is created in Stube, and no automatic group
+
+#### Scenario: An automatic group
+
+- **WHEN** a group the phone puts together by itself, such as an iPhone's "Videos" or "Favourites", is covered by the backup, selected or with "All photos"
+- **THEN** no album is created for it, and an album made for it earlier stays and gets nothing more
 
 #### Scenario: The setting is turned off
 
