@@ -140,7 +140,7 @@ To add several photos from one month, tap **Select** above the grid, tap each ph
 
 To take a photo out of an album you own, open it from **Albums**, choose **Remove from album**, check the album name and tap **Remove**. A motion photo’s paired clip leaves the album too. Both stay in your library.
 
-To rename an album you own, open **Albums**, choose **Load albums** and tap the pencil beside its name. If the album is already open, use the pencil next to **Refresh album contents**. Saving returns you to the updated list. Enter a name of up to 200 characters and choose **Save**. If someone changed the album while you were editing, Photos shows its latest name. Review it before trying again.
+To rename an album you own, open **Albums** and tap the pencil beside its name. If the album is already open, use the pencil next to **Refresh album contents**. Saving returns you to the updated list. Enter a name of up to 200 characters and choose **Save**. If someone changed the album while you were editing, Photos shows its latest name. Review it before trying again.
 
 Albums is the second tab. It has no title in the bar. Your account avatar sits at the top right of the Library and Albums screens. Tap it to open the account picker you already use to switch accounts.
 

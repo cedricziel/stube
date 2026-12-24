@@ -1,4 +1,5 @@
 // Opt-in host captures of the production Photos app. See test/README.md.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -33,6 +34,9 @@ final _screens = {
   'shared-album',
   'album-share',
   'album-save',
+  'albums-tab',
+  'albums-tab-loading',
+  'albums-tab-sign-in',
   for (final capture in LibraryCapture.values) capture.screen,
   for (final capture in SearchCapture.all) capture.screen,
 };
@@ -121,7 +125,10 @@ void main() {
     addTearDown(tester.view.reset);
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
 
+    final held = Completer<void>();
     final client = MockClient((request) async {
+      if (screen == 'albums-tab-loading') await held.future;
+      if (screen == 'albums-tab-sign-in') return http.Response('{}', 401);
       if (request.url.path == '/api/v1/household/members') {
         return _json([
           {'id': _sam, 'display_name': 'Sam', 'role': 'member'},
@@ -196,7 +203,15 @@ void main() {
       });
     } else if (library != null) {
       await real(tester, phone.seed);
+    } else if (screen == 'albums-tab-sign-in') {
+      activeSession = await albumSession(
+        tester,
+        accountId: subject,
+        locks: locks,
+        revoked: true,
+      );
     } else if (screen == 'albums' ||
+        screen.startsWith('albums-tab') ||
         screen == 'album-contents' ||
         screen == 'album-still-preview' ||
         screen == 'album-save' ||
@@ -267,6 +282,10 @@ void main() {
                             : null,
                         isSessionActive: (_) => true,
                         onAuthenticationFailure: (_) async {},
+                        onReauthenticate: (_) {},
+                        libraryContentBuilder: screen.startsWith('albums-tab')
+                            ? (_) => const SizedBox.shrink()
+                            : null,
                         onSignOut: (_) async {},
                       ),
               ),
@@ -301,12 +320,28 @@ void main() {
         expect(find.text('Sign in to $home'), findsOneWidget);
         expect(find.widgetWithText(FilledButton, 'Sign in'), findsOneWidget);
         break;
+      case 'albums-tab':
+      case 'albums-tab-loading':
+      case 'albums-tab-sign-in':
+        tester
+            .widget<NavigationBar>(find.byType(NavigationBar))
+            .onDestinationSelected!
+            .call(1);
+        await tester.pump();
+        if (screen == 'albums-tab-loading') {
+          await tester.pump(const Duration(seconds: 1));
+          expect(find.text('Loading albums'), findsOneWidget);
+        } else {
+          await settle(tester);
+          await tester.pump(const Duration(seconds: 1));
+          expect(
+            find.text(screen == 'albums-tab' ? 'Family' : 'Sign in again'),
+            findsOneWidget,
+          );
+        }
+        break;
       case 'albums':
       case 'albums-empty':
-        tester
-            .widget<TextButton>(find.widgetWithText(TextButton, 'Load albums'))
-            .onPressed!
-            .call();
         await tester.pump();
         await settle(tester);
         if (screen == 'albums-empty') {
@@ -321,10 +356,6 @@ void main() {
         break;
       case 'shared-albums':
       case 'shared-album':
-        tester
-            .widget<TextButton>(find.widgetWithText(TextButton, 'Load albums'))
-            .onPressed!
-            .call();
         await tester.pump();
         await settle(tester);
         tester
@@ -355,10 +386,6 @@ void main() {
       case 'album-contents':
       case 'album-still-preview':
       case 'album-save':
-        tester
-            .widget<TextButton>(find.widgetWithText(TextButton, 'Load albums'))
-            .onPressed!
-            .call();
         await tester.pump();
         await settle(tester);
         tester
@@ -442,7 +469,13 @@ void main() {
         break;
     }
 
-    await _export(tester, screen, size, output!);
+    await _export(
+      tester,
+      screen,
+      size,
+      output!,
+      loading: screen == 'albums-tab-loading',
+    );
   }, skip: output == null);
 }
 

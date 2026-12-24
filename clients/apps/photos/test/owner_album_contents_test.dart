@@ -122,7 +122,7 @@ void main() {
       );
 
   Future<void> openAlbum(WidgetTester tester, String title) async {
-    await tapAndSettle(tester, find.text('Load albums'));
+    await settle(tester);
     await settle(tester);
     await tapAndSettle(tester, find.text(title));
     await settle(tester);
@@ -928,7 +928,7 @@ void main() {
       return page([asset('one')]);
     });
     await pump(tester, await session(tester, subject), client);
-    await tapAndSettle(tester, find.text('Load albums'));
+    await settle(tester);
     await tester.tap(find.byTooltip('Refresh albums'));
     await tester.pump();
     await tester.tap(find.text('Family'));
@@ -965,7 +965,7 @@ void main() {
       return page([asset('one')]);
     });
     await pump(tester, await session(tester, subject), client);
-    await tapAndSettle(tester, find.text('Load albums'));
+    await settle(tester);
     await tester.tap(find.text('Load more albums'));
     await tester.pump();
     await tester.tap(find.text('Family'));
@@ -1174,7 +1174,7 @@ void main() {
       now: () => now,
       retryDeadline: (_) => deadline,
     );
-    await tapAndSettle(tester, find.text('Load albums'));
+    await settle(tester);
     deadline = now.add(const Duration(seconds: 30));
     await tester.tap(find.text('Family'));
     await tester.pump();
@@ -1215,7 +1215,7 @@ void main() {
       now: () => now,
       retryDeadline: (_) => deadline,
     );
-    await tapAndSettle(tester, find.text('Load albums'));
+    await settle(tester);
     deadline = now.add(const Duration(seconds: 30));
     await tester.tap(find.text('Family'));
     await tester.pump();
@@ -1394,7 +1394,7 @@ void main() {
         isActive: (session) => identical(session, selected),
         onAuthenticationFailure: (_) async => authFailures++,
       );
-      await tapAndSettle(tester, find.text('Load albums'));
+      await settle(tester);
       await settle(tester);
       await tester.tap(find.text('Family'));
       await tester.pump();
@@ -1409,7 +1409,6 @@ void main() {
       firstResponse.complete(page([asset('stale')]));
       await tester.pump();
 
-      expect(find.text('Load albums'), findsOneWidget);
       expect(tileFor(_assetId('stale')), findsNothing);
       expect(
         requests.where((r) => r.url.path.endsWith('/assets')),
@@ -2906,7 +2905,7 @@ void main() {
         client,
         isActive: (s) => s.record.accountId == active,
       );
-      await tapAndSettle(t, find.text('Load albums'));
+      await settle(t);
       await t.runAsync(
         () => canceled.future.timeout(const Duration(seconds: 1)),
       );

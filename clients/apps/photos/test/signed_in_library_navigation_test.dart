@@ -290,7 +290,6 @@ void main() {
 
       await tester.tap(find.bySemanticsLabel(RegExp(r'^Albums\nTab ')));
       await tester.pump();
-      expect(find.text('Load albums'), findsOneWidget);
       expect(find.bySemanticsLabel('Albums\nTab 2 of 2'), findsOneWidget);
       expect(indexReads, 1, reason: 'opening Albums does not refresh Library');
       expect(
@@ -808,7 +807,6 @@ void main() {
     );
     expect(appSessions.signOutCalls, 0);
     await _selectDestination(tester, 'Albums');
-    await tester.tap(find.text('Load albums'));
     await tester.pumpAndSettle();
 
     expect(find.text('No albums yet'), findsOneWidget);
@@ -903,7 +901,6 @@ void main() {
       await tester.pumpAndSettle();
 
       await _selectDestination(tester, 'Albums');
-      expect(find.text('Load albums'), findsOneWidget);
       expect(find.bySemanticsLabel('Albums\nTab 2 of 2'), findsOneWidget);
       expect(appSessions.signOutCalls, 0);
       await tester.tap(find.bySemanticsLabel(RegExp(r'^Library\nTab ')));
@@ -1090,7 +1087,6 @@ void main() {
       expect(replacement.record.accountKey, original.record.accountKey);
 
       await _selectDestination(tester, 'Albums');
-      await tester.tap(find.text('Load albums'));
       await tester.pumpAndSettle();
       expect(albumReads, 1);
       expect(find.text('Family'), findsOneWidget);
@@ -1218,7 +1214,6 @@ void main() {
       expect(appSessions.signOutCalls, 0);
 
       await _selectDestination(tester, 'Albums');
-      await tester.tap(find.text('Load albums'));
       await tester.pumpAndSettle();
       expect(albumAuthorizations, hasLength(1));
       expect(find.text('Family'), findsOneWidget);
@@ -1590,7 +1585,6 @@ void main() {
       expect(appSessions.signOutCalls, 0);
       expect(find.textContaining('Signed out'), findsNothing);
       await _selectDestination(tester, 'Albums');
-      await tester.tap(find.text('Load albums'));
       await tester.pumpAndSettle();
       expect(albumReads, 1);
       expect(find.text('Family'), findsOneWidget);
@@ -2135,8 +2129,6 @@ void main() {
       expect(libraryOffset, greaterThan(300));
 
       await _selectDestination(tester, 'Albums');
-      expect(find.text('Load albums'), findsOneWidget);
-      await tester.tap(find.text('Load albums'));
       await tester.pumpAndSettle();
       expect(find.text('Home album 0'), findsOneWidget);
       final lastAlbum = find.text('Home album 19');
@@ -2179,7 +2171,8 @@ void main() {
       );
       expect(
         requests.where((request) => request.url.path.endsWith('/albums')),
-        hasLength(2),
+        hasLength(4),
+        reason: 'coming back reads both loaded pages again',
       );
 
       final firstAlbum = find.text('Home album 0');
@@ -2256,10 +2249,17 @@ void main() {
       final albumRequests = requests
           .where((request) => request.url.path.endsWith('/albums'))
           .toList();
-      expect(albumRequests, hasLength(3));
+      expect(
+        albumRequests,
+        hasLength(7),
+        reason: 'the list was read again behind the open album',
+      );
       expect(
         albumRequests.map((request) => request.url.queryParameters['cursor']),
-        [null, 'albums-page-2', 'albums-page-3'],
+        [
+          for (var read = 0; read < 3; read++) ...[null, 'albums-page-2'],
+          'albums-page-3',
+        ],
       );
 
       await _selectDestination(tester, 'Library');
@@ -2313,8 +2313,6 @@ void main() {
         0,
       );
       await _selectDestination(tester, 'Albums');
-      expect(find.text('Load albums'), findsOneWidget);
-      await tester.tap(find.text('Load albums'));
       await tester.pumpAndSettle();
       expect(
         requests.where((request) => request.url.host == 'second.example.org'),
@@ -2435,7 +2433,7 @@ void main() {
       final albumStarted = Completer<void>();
       final client = MockClient((request) async {
         if (request.url.path == '/api/photos/v1/albums') {
-          albumStarted.complete();
+          if (!albumStarted.isCompleted) albumStarted.complete();
           return albumResponse.future;
         }
         if (request.url.path == '/oauth/token') {
@@ -2458,7 +2456,8 @@ void main() {
       );
 
       await _selectDestination(tester, 'Albums');
-      await tester.tap(find.text('Load albums'));
+      // Only what the person asks for ends the session; the list that loads by itself does not.
+      await tester.tap(find.text('Shared with me'));
       await tester.pump();
       expect(albumStarted.isCompleted, isTrue);
       await _selectDestination(tester, 'Library');
@@ -2510,7 +2509,7 @@ void main() {
       final albumStarted = Completer<void>();
       final client = MockClient((request) async {
         if (request.url.path == '/api/photos/v1/albums') {
-          albumStarted.complete();
+          if (!albumStarted.isCompleted) albumStarted.complete();
           return albumResponse.future;
         }
         if (request.url.path == '/oauth/token') {
@@ -2533,7 +2532,8 @@ void main() {
       );
 
       await _selectDestination(tester, 'Albums');
-      await tester.tap(find.text('Load albums'));
+      // Only what the person asks for ends the session; the list that loads by itself does not.
+      await tester.tap(find.text('Shared with me'));
       await tester.pump();
       expect(albumStarted.isCompleted, isTrue);
       await _selectDestination(tester, 'Library');
@@ -2851,7 +2851,6 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Load albums'));
     await tester.pumpAndSettle();
     expect(find.text('Desktop album 39'), findsOneWidget);
     final albumScroll = _albumListScroll();
@@ -2926,7 +2925,6 @@ void main() {
     expect(_thumbnailRequests(requests, _albumOnly), isEmpty);
 
     await _selectDestination(tester, 'Albums');
-    await tester.tap(find.text('Load albums'));
     await settle(tester, done: () => find.text('Family').evaluate().isNotEmpty);
     await tester.tap(find.text('Family'));
     await settle(
@@ -3222,7 +3220,9 @@ Future<void> _selectDestination(WidgetTester tester, String label) async {
   await tester.tap(
     find.descendant(of: find.byType(NavigationBar), matching: find.text(label)),
   );
-  await tester.pumpAndSettle();
+  // Albums loads on opening, and a test may hold its answer back.
+  await tester.pump();
+  await tester.pump(const Duration(seconds: 1));
 }
 
 void _size(WidgetTester tester) {

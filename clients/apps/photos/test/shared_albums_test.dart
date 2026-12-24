@@ -174,7 +174,6 @@ void main() {
         home: Scaffold(
           body: SingleChildScrollView(
             child: OwnerAlbumsSection(
-              loadOnOpen: true,
               openAlbumId: link,
               addAssetIds: add,
               copies: copies,

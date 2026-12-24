@@ -4065,6 +4065,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           httpClient: widget.httpClient,
           isSessionActive: _isActiveSession,
           onAuthenticationFailure: _authenticationFailure,
+          onReauthenticate: (session) =>
+              unawaited(_reauthenticateLibrary(session)),
           retryDeadline: _ownerAlbumRetryDeadline,
           onRetryAfter: _rememberOwnerAlbumRetryDeadline,
           copies: _sendCopy,
