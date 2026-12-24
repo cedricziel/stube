@@ -742,8 +742,8 @@ export const addBlock = (count: number): string | null =>
   count > ADD_LIMIT ? `Choose up to ${String(ADD_LIMIT)} photos at a time` : null;
 
 /**
- * What a failed add means for the picker. A missing or forbidden album is gone for the member
- * alike; a full one is full; a request the server refused as invalid shows its own title. Anything
+ * What a failed add means for the picker. A missing album and one the member may only look at now
+ * are worded alike; a full one is full; a request the server refused as invalid shows its own title. Anything
  * that may pass (no answer, a 5xx, a 429, a request still running under the same key) is offered
  * again.
  */
@@ -751,7 +751,7 @@ export function addOutcome(error: unknown): Extract<PickerOutcome, { ok: false }
   if (!(error instanceof ProblemError) || retriesWithSameKey(error))
     return { ok: false, message: "The photos couldn't be added", retry: true };
   if (error.status === 404 || error.status === 403)
-    return { ok: false, message: "That album isn't available any more", refresh: true };
+    return { ok: false, message: "You can't add to that album any more", refresh: true };
   if (error.status === 409 && error.type === "urn:stube:problem:photos:album-limit")
     return { ok: false, message: "That album is full" };
   return { ok: false, message: error.title };

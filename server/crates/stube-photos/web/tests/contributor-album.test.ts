@@ -115,6 +115,36 @@ describe("Adding to an album someone shares", () => {
     });
   });
 
+  it("a_member_who_may_no_longer_add_is_told_so_and_the_album_says_so_too", async () => {
+    const detail: Record<string, unknown> = {};
+    server(albumPath(SHARED.id), {
+      detail,
+      add: () => {
+        // Sam made the member a viewer while they were choosing.
+        Object.assign(detail, { role: "viewer", audience: undefined });
+        return problem("Forbidden", 403, "urn:stube:problem:forbidden");
+      },
+    });
+    const dialog = await startAdding();
+    await fireEvent.click(at(await within(dialog).findAllByRole("option"), 0));
+    await waitFor(() => {
+      expect(addButton(dialog).disabled).toBe(false);
+    });
+    await fireEvent.click(addButton(dialog));
+
+    expect(await within(dialog).findByText("You can't add to that album any more")).not.toBeNull();
+    expect(addButton(dialog).disabled).toBe(true);
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "Add photos" })).toBeNull();
+    });
+    expect(await screen.findByRole("heading", { level: 1, name: "Lake" })).not.toBeNull();
+    await waitFor(() => {
+      expect(document.activeElement?.textContent).toBe("Lake");
+    });
+  });
+
   it("the_add_screen_names_who_sees_them", async () => {
     server(albumPath(SHARED.id));
 

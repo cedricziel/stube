@@ -328,6 +328,9 @@
           onannounce(message);
           void reread();
         }}
+        onrefused={() => {
+          if (album?.id === target) void load(target);
+        }}
       />
     {/if}
     {#key `${album.id}:${album.sort}:${String(adds)}`}
