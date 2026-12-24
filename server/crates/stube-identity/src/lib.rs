@@ -10,6 +10,7 @@ pub mod clock;
 pub mod config;
 pub mod crypto;
 pub mod egress;
+pub mod events;
 pub mod household;
 pub mod invitations;
 pub mod join_rules;
