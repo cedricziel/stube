@@ -5,10 +5,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:stube_core/stube_core.dart';
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'support/album_session.dart';
 import 'support/app_fixture.dart';
 
 const _album = 'stube:photos:album:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
@@ -151,37 +151,7 @@ void main() {
     String? link,
     List<String>? add,
   }) async {
-    final server = serverAt('https://home.example.org');
-    final tokens = TokenManager.forAccount(
-      server: server.origin,
-      accountId: _bea,
-      secrets: FakeSecrets(),
-      httpClient: MockClient((_) async => http.Response('{}', 500)),
-      tokenEndpoint: server.metadata!.tokenEndpoint,
-      clientId: 'stube-app',
-      lockDirectory: locks,
-    );
-    await tester.runAsync(
-      () => tokens.adopt(
-        TokenSet(
-          accessToken: accessToken,
-          refreshToken: 'refresh',
-          expiresAt: DateTime.now().add(const Duration(hours: 1)),
-          scopes: const ['photos:read'],
-        ),
-        const SignedInAccount(subject: _bea, sessionId: 'session'),
-        server: server.origin,
-      ),
-    );
-    final session = AccountSession(
-      record: AccountRecord(
-        server: server.origin,
-        accountId: _bea,
-        name: 'Bea',
-      ),
-      server: server,
-      tokens: tokens,
-    );
+    final session = await albumSession(tester, accountId: _bea, locks: locks);
     await tester.pumpWidget(
       MaterialApp(
         theme: StubeTheme.light(),

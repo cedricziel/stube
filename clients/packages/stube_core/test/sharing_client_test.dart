@@ -363,4 +363,59 @@ void main() {
       expect(client().end('s1'), throwsA(isA<StubeProblem>()));
     });
   });
+
+  test('shares_names_everyone_an_object_is_shared_with', () async {
+    answers['/api/v1/shares'] = (
+      200,
+      page(
+        items: [
+          for (final subject in [
+            'stube:core:account:a',
+            'stube:core:account:b',
+          ])
+            {
+              'id': 'share-of-$subject',
+              'object': {
+                'id': _folder,
+                'type': 'files/folder',
+                'title': 'Folder',
+                'icon': 'folder',
+                'updated_at': '2026-01-01T00:00:00Z',
+                'deep_link': '/files/x',
+              },
+              'subject': subject,
+              'role': 'viewer',
+              'created_at': '2026-01-01T00:00:00Z',
+            },
+        ],
+      ),
+    );
+
+    expect(await client().shares(_folder), [
+      (id: 'share-of-stube:core:account:a', subject: 'stube:core:account:a'),
+      (id: 'share-of-stube:core:account:b', subject: 'stube:core:account:b'),
+    ]);
+    expect(seen.single.url.queryParameters['object'], _folder);
+  });
+
+  test('a_household_share_leaves_guests_out', () async {
+    for (final (subject, audience) in [
+      ('stube:core:account:a', null),
+      ('stube:core:household:h', 'members'),
+    ]) {
+      seen.clear();
+      answers['/api/v1/shares'] = (403, {'title': 'Forbidden', 'status': 403});
+      await expectLater(
+        client().shareToView(_folder, subject: subject),
+        throwsA(isA<Exception>()),
+      );
+      expect(seen.single.method, 'POST');
+      expect(jsonDecode(seen.single.body), {
+        'object': _folder,
+        'subject': subject,
+        'role': 'viewer',
+        'audience': ?audience,
+      });
+    }
+  });
 }

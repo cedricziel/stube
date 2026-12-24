@@ -25,6 +25,7 @@ class OwnerAlbumsSection extends StatefulWidget {
     this.loadOnOpen = false,
     this.openAlbumId,
     this.findRequests,
+    this.canShare = false,
     this.now,
     super.key,
   });
@@ -58,6 +59,10 @@ class OwnerAlbumsSection extends StatefulWidget {
 
   /// Focuses the filter on each notification, for a host whose shortcut works outside this list.
   final Listenable? findRequests;
+
+  /// Whether an owner can open the share screen. Off until the server accepts album shares
+  /// (photos-family-albums, group 5).
+  final bool canShare;
 
   /// Clock used by retry countdowns; apps use wall time.
   final DateTime Function()? now;
@@ -1049,6 +1054,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection> {
         onMembershipChanged: () => _needsRefresh = true,
         ownerName: _names[openAlbum.owner],
         onLeft: _leftAlbum,
+        canShare: widget.canShare,
         focusBackOnOpen:
             _sectionFocus.hasFocus &&
             FocusManager.instance.highlightMode ==
