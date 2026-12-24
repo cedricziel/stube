@@ -456,6 +456,26 @@ pub trait Blobs: Send + Sync {
         Box::pin(async { Err(BlobError::NotFound) })
     }
 
+    /// Retains a private copy under `owner` charged to `account`, returning
+    /// authoritative metadata. Both objects must belong to this module.
+    ///
+    /// # Errors
+    ///
+    /// Fails closed unless the actor can view the referencing source and
+    /// the account has both `own` and `view` on it. Normal quota checks apply.
+    fn retain<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        p: &'a Principal,
+        hash: &'a BlobHash,
+        source: &'a GlobalId,
+        owner: &'a GlobalId,
+        account: crate::AccountId,
+    ) -> BoxFuture<'a, Result<BlobMeta, BlobError>> {
+        let _ = (tx, p, hash, source, owner, account);
+        Box::pin(async { Err(BlobError::NotFound) })
+    }
+
     /// Removes `owner`'s reference to `hash`, or all of its references with `None`, in
     /// the caller's transaction; returns how many were removed.
     ///
@@ -489,6 +509,7 @@ mod tests {
             "reference: func(hash: blob-hash, owner: string, grant: grant, hint: option<string>)",
             "reference-scoped: func(hash: blob-hash, owner: string, receipt: borrow<put-receipt>,",
             "reference-from-scoped: func(hash: blob-hash, source: string, owner: string,",
+            "retain: func(hash: blob-hash, source: string, owner: string, account: string)",
             "release: func(owner: string, hash: option<blob-hash>) -> result<u64, blob-error>;",
         ] {
             assert!(BLOBS_WIT.contains(item), "blobs.wit lacks `{item}`");

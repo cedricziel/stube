@@ -23,3 +23,7 @@ Frequent autosaves can displace the useful copy. Describe exactly which save sur
 ## Migration Plan
 
 Add the empty table in a schema-only migration. Existing files gain history on their next qualifying overwrite. For rollback pause writes, preserve previous copies in a verified backup, release history references through Files, drop the table and return to the prior binary. Live files are unchanged.
+
+### Account-bound retention
+
+Add `Blobs::retain` with a denying default in module contract 1.15.0. Its WIT mapping is `retain(hash, source, owner, account) -> result<blob-meta, blob-error>`, with the principal and transaction implicit. The host checks both objects belong to the calling module, the source holds the bytes, the writer can view it and the beneficiary currently holds both own and view on it. Keep the existing quota checks and return authoritative metadata from the locked blob in this transaction. Files derives own only from the Home root owner. No web contract change.
