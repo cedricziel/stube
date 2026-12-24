@@ -218,6 +218,10 @@ base class PhotosBackup {
   late final NativeUploads? _nativeUploads;
   final BackgroundTasks? _tasks;
   final bool _offerAutomatic;
+
+  // The choice is offered only where the system can be asked to run the backup: with no schedule
+  // it would save a choice and change nothing.
+  bool get _offered => _offerAutomatic && _tasks != null;
   AutomaticBackupControl? _automatic;
   final RunKeeper _keeper;
   StreamSubscription<FirstRunState>? _runs;
@@ -311,7 +315,7 @@ base class PhotosBackup {
   /// The control keeps every chunk the system holds that the ledger might still want: it does not
   /// open the ledger, and the next scheduled run drops what is no longer wanted.
   AutomaticBackupControl? get automatic {
-    if (!_offerAutomatic) return null;
+    if (!_offered) return null;
     return _automatic ??= AutomaticBackupControl(
       switchFile: AutomaticBackupSwitch(_durable, scope),
       uploads: _nativeUploads,
