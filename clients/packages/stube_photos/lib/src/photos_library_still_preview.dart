@@ -1300,12 +1300,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
           titleSpacing: tokens.space1,
           title: PhotosLibraryPreviewPaintGate(
             revocation: _paintRevocation,
-            child: Text(
-              motion ? 'Motion photo' : 'Still preview',
-              maxLines: 2,
-              softWrap: true,
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
+            child: PhotoTakenTitle(widget.item.takenLocal),
           ),
           actions: [
             if (showImage)
@@ -1388,9 +1383,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
                       : _imageStop(
                           tokens,
                           _loading
-                              ? const StubeLoading(
-                                  label: 'Loading still preview',
-                                )
+                              ? const StubeLoading(label: 'Loading photo')
                               : _image != null
                               ? Semantics(
                                   image: true,
