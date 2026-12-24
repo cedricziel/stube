@@ -80,9 +80,9 @@ pub(crate) async fn list_assets(
         let library = library_ids(tx, ctx.authz()?, principal, max_set).await?;
         let listed = crate::copies::listed(tx, ctx.authz()?, principal, &library).await?;
         let members: Vec<(Uuid, bool)> = sqlx::query_as(
-            "SELECT a.id, a.state = 'failed' FROM album_items i JOIN m_photos.assets a \
-               ON a.household_id = i.household_id AND a.id = i.asset_id \
-             WHERE i.album_id = $1 AND a.trashed_at IS NULL",
+            "SELECT a.id, a.state = 'failed' FROM m_photos.assets a \
+             WHERE a.id IN (SELECT asset_id FROM album_items WHERE album_id = $1) \
+               AND a.trashed_at IS NULL",
         )
         .bind(album)
         .fetch_all(tx.conn())
@@ -112,7 +112,9 @@ pub(crate) async fn list_assets(
                        AND d.variant = 'thumb' ORDER BY d.format LIMIT 1), a.revision::text) AS thumb_v, \
            {column}::text AS sort_key \
          FROM unnest($1::uuid[], $2::bool[], $7::bool[]) AS shown(id, favourite, archived) \
-         JOIN album_items i ON i.asset_id = shown.id AND i.album_id = $3 \
+         CROSS JOIN LATERAL (SELECT i.household_id, i.asset_id, i.added_at FROM album_items i \
+           WHERE i.asset_id = shown.id AND i.album_id = $3 \
+           ORDER BY (i.added_by = $8) DESC, i.added_at, i.added_by LIMIT 1) i \
          JOIN m_photos.assets a ON a.household_id = i.household_id AND a.id = i.asset_id \
          WHERE a.trashed_at IS NULL \
            AND ($4::text IS NULL OR ({column}, a.id) {comparison} ($4::{cast}, $5)) \
@@ -126,6 +128,7 @@ pub(crate) async fn list_assets(
         .bind(after.as_ref().map(|after| after.id))
         .bind(limit + 1)
         .bind(&archived)
+        .bind(readable.account)
         .fetch_all(tx.conn())
         .await
         .map_err(|error| Problem::internal(&error))?;
@@ -154,7 +157,7 @@ pub(crate) async fn list_assets(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use stube_sdk::PageRequest;
 
     use stube_sdk::principal::{Jti, PrincipalKind, Role};
@@ -640,7 +643,7 @@ mod tests {
     }
 
     /// Every page of the album at `limit`, as the ids in order and the size of each page.
-    async fn walk(
+    pub(crate) async fn walk(
         h: &Harness,
         tx: &mut HouseholdTx,
         who: &Principal,

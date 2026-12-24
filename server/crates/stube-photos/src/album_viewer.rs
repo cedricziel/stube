@@ -38,10 +38,11 @@ pub(crate) async fn visible(
     granted: &[Uuid],
 ) -> Result<Visible, Problem> {
     let ids = sqlx::query_scalar(concat!(
-        "SELECT a.id FROM m_photos.album_items i \
+        "SELECT a.id FROM (SELECT DISTINCT household_id, album_id, asset_id \
+                            FROM m_photos.album_items WHERE album_id = $1) i \
          JOIN m_photos.albums al ON al.household_id = i.household_id AND al.id = i.album_id \
          JOIN m_photos.assets a ON a.household_id = i.household_id AND a.id = i.asset_id \
-         WHERE i.album_id = $1 AND a.id = ANY($2) AND a.trashed_at IS NULL \
+         WHERE a.id = ANY($2) AND a.trashed_at IS NULL \
            AND NOT EXISTS (SELECT 1 FROM m_photos.assets still \
                  WHERE still.household_id = a.household_id AND still.id = a.motion_of \
                    AND still.id = ANY($2) AND still.trashed_at IS NULL AND ",

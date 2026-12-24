@@ -34,9 +34,9 @@ pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLoc
     ));
 }
 
-/// Whether `album` of `owner` is left behind, noting what it shows when it first is and
-/// forgetting that once its owner holds it again. The caller holds the album's row lock.
-pub(crate) async fn settle(
+/// Whether `album`'s owner can no longer manage it, which leaves it behind. A guest still
+/// owns theirs.
+pub(crate) async fn owner_gone(
     tx: &mut HouseholdTx,
     authz: &dyn Authz,
     album: Uuid,
@@ -45,7 +45,18 @@ pub(crate) async fn settle(
     let account = AccountId::from_uuid(owner).map_err(|error| Problem::internal(&error))?;
     let object = [ObjectRef::new("photos/album", album)];
     let holds = authz.check_batch_as(tx, account, "delete", &object).await?;
-    if holds == [true] || is_guest_owner(tx, authz, account, &object[0]).await? {
+    Ok(holds != [true] && !is_guest_owner(tx, authz, account, &object[0]).await?)
+}
+
+/// Whether `album` of `owner` is left behind, noting what it shows when it first is and
+/// forgetting that once its owner holds it again. The caller holds the album's row lock.
+pub(crate) async fn settle(
+    tx: &mut HouseholdTx,
+    authz: &dyn Authz,
+    album: Uuid,
+    owner: Uuid,
+) -> Result<bool, Problem> {
+    if !owner_gone(tx, authz, album, owner).await? {
         sqlx::query("DELETE FROM m_photos.left_albums WHERE album_id = $1")
             .bind(album)
             .execute(tx.conn())

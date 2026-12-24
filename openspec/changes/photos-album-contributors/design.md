@@ -52,13 +52,13 @@ A person who added photos and can see them gets `not_shown_to_others` for their 
 
 The gate of an add is `add` on the album, checked under the album's row lock, and the album not being left behind. A person who can view but not add gets 403. A person who cannot view gets 404.
 
-Each person who adds a photo gets a row of their own. When the album already shows the caller that content through someone else's row, the add still stores theirs and answers `already-present`: nothing new appears, and the photo stays under their name if the other row goes. Adding it again answers `already-present` and stores nothing. A row the caller cannot see never changes the answer: the add stores theirs, answers `added`, and the list shows the photo once. A removal that leaves another row with the same content has the album checked again, so that row is granted.
+Each person who adds a photo gets a row of their own. When the album already shows the caller that content through someone else's row, the add still stores theirs and answers `already-present`: nothing new appears, and the photo stays under their name if the other row goes. Adding it again answers `already-present` and stores nothing. A row the caller cannot see never changes the answer: the add stores theirs, answers `added`, and the list shows the photo once. A removal that leaves another row with the same content judges the album again in the same transaction, so the photo stays visible without a gap. The asset may itself be in the album once for each adder, so every read of the items answers it once.
 
 A removal needs `view`. The owner removes any photo, and with it every row with the same content, whoever added it. Anyone else removes only their own rows; another id answers the existing per-item `not-found`. So a person turned back into a viewer can still take their photos back. If someone else added an identical photo, it stays, under their name.
 
 A removed photo can be added again by anyone who may add. The owner stops that only by leaving the person no share that lets them add: their own row set to "Can view", and no "Everyone in the household" share that may add.
 
-Limits are unchanged: 500 ids for each request and 50 000 rows for each album, all adders together (409 `album-limit`). The gateway's rate limits and `Idempotency-Key` apply as today.
+The limits are 500 ids for each request and 50 000 photos for each album, all adders together: a photo that several people hold counts once (409 `album-limit`). The gateway's rate limits and `Idempotency-Key` apply as today.
 
 ### 5. When a contributor's situation changes
 

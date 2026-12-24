@@ -215,6 +215,26 @@ pub(crate) async fn after_remove(
     album: Uuid,
     removed: &[Uuid],
 ) -> Result<(), Problem> {
+    // Someone else's row may hold a removed photo, or an identical one, in the album still.
+    let stays: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM album_items i JOIN assets a \
+           ON a.household_id = i.household_id AND a.id = i.asset_id \
+          WHERE i.album_id = $1 AND (a.id = ANY($2) OR a.content_blake3 IN ( \
+            SELECT content_blake3 FROM assets WHERE id = ANY($2))))",
+    )
+    .bind(album)
+    .bind(removed)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    if stays {
+        let owner: Uuid = sqlx::query_scalar("SELECT owner_account FROM albums WHERE id = $1")
+            .bind(album)
+            .fetch_one(tx.conn())
+            .await
+            .map_err(|error| Problem::internal(&error))?;
+        return judge_again(ctx, tx, principal, album, owner).await;
+    }
     let granted: Vec<Uuid> = sqlx::query_scalar(
         "DELETE FROM album_grants g WHERE g.album_id = $1 AND (g.asset_id = ANY($2) OR ( \
            g.asset_id IN (SELECT id FROM m_photos.assets WHERE motion_of = ANY($2)) \
@@ -447,6 +467,55 @@ pub(crate) async fn check_album(
     let Some(owner) = owner else {
         return Ok(0);
     };
+    let authz = ctx.authz()?;
+    let Change {
+        mut remove,
+        mut add,
+    } = change(tx, authz, album, owner).await?;
+    remove.truncate(budget);
+    add.truncate(budget - remove.len());
+    if remove.is_empty() && add.is_empty() {
+        return Ok(0);
+    }
+    let (writes, keys) = mirror(tx, album, &add, &remove).await?;
+    authz.write_scoped(tx, scope, &writes, &keys).await?;
+    Ok(remove.len() + add.len())
+}
+
+/// Brings `album`'s grants up to date in a request's own transaction, so that a photo which
+/// stays in the album never leaves its viewers in between. The caller took the pairing lock
+/// before the album row.
+async fn judge_again(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    album: Uuid,
+    owner: Uuid,
+) -> Result<(), Problem> {
+    let authz = ctx.authz()?;
+    let Change { remove, add } = change(tx, authz, album, owner).await?;
+    let (writes, keys) = mirror(tx, album, &add, &remove).await?;
+    for chunk in keys.chunks(BUDGET) {
+        authz.write(tx, principal, &[], chunk).await?;
+    }
+    for chunk in writes.chunks(BUDGET) {
+        authz.write(tx, principal, chunk, &[]).await?;
+    }
+    Ok(())
+}
+
+/// The grants `album` is to lose and to gain.
+struct Change {
+    remove: Vec<Uuid>,
+    add: Vec<Uuid>,
+}
+
+async fn change(
+    tx: &mut HouseholdTx,
+    authz: &dyn Authz,
+    album: Uuid,
+    owner: Uuid,
+) -> Result<Change, Problem> {
     let granted: BTreeSet<Uuid> =
         sqlx::query_scalar("SELECT asset_id FROM m_photos.album_grants WHERE album_id = $1")
             .bind(album)
@@ -455,7 +524,6 @@ pub(crate) async fn check_album(
             .map_err(|error| Problem::internal(&error))?
             .into_iter()
             .collect();
-    let authz = ctx.authz()?;
     let wanted = if crate::members::settle(tx, authz, album, owner).await? {
         // The leaver's rights cannot be judged any more; those of the others still can.
         let kept = crate::members::kept(tx, album, owner).await?;
@@ -465,18 +533,22 @@ pub(crate) async fn check_album(
     } else {
         BTreeSet::new()
     };
-    let remove: Vec<Uuid> = granted.difference(&wanted).copied().take(budget).collect();
-    let add: Vec<Uuid> = wanted
-        .difference(&granted)
-        .copied()
-        .take(budget - remove.len())
-        .collect();
-    if remove.is_empty() && add.is_empty() {
-        return Ok(0);
-    }
+    Ok(Change {
+        remove: granted.difference(&wanted).copied().collect(),
+        add: wanted.difference(&granted).copied().collect(),
+    })
+}
+
+/// Records the change in `album_grants` and returns the tuples that carry it out.
+async fn mirror(
+    tx: &mut HouseholdTx,
+    album: Uuid,
+    add: &[Uuid],
+    remove: &[Uuid],
+) -> Result<(Vec<TupleWrite>, Vec<TupleKey>), Problem> {
     sqlx::query("DELETE FROM m_photos.album_grants WHERE album_id = $1 AND asset_id = ANY($2)")
         .bind(album)
-        .bind(&remove)
+        .bind(remove)
         .execute(tx.conn())
         .await
         .map_err(|error| Problem::internal(&error))?;
@@ -485,17 +557,16 @@ pub(crate) async fn check_album(
          SELECT core.current_household(), $1, unnest($2::uuid[])",
     )
     .bind(album)
-    .bind(&add)
+    .bind(add)
     .execute(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    let writes: Vec<TupleWrite> = add
+    let writes = add
         .iter()
         .map(|id| TupleWrite::permanent(grant(album, *id)))
         .collect();
-    let keys: Vec<TupleKey> = remove.iter().map(|id| grant(album, *id)).collect();
-    authz.write_scoped(tx, scope, &writes, &keys).await?;
-    Ok(remove.len() + add.len())
+    let keys = remove.iter().map(|id| grant(album, *id)).collect();
+    Ok((writes, keys))
 }
 
 /// The photos `album` shows other people, each judged by who added it (change
@@ -1183,6 +1254,11 @@ mod tests {
         world.check().await;
         let ctx = world.context.get().unwrap();
         let mut tx = begin(world.db.db(), world.home).await;
+        sqlx::query("DELETE FROM m_photos.album_items WHERE asset_id = $1")
+            .bind(photo)
+            .execute(tx.conn())
+            .await
+            .unwrap();
 
         after_remove(ctx, &mut tx, &world.alice, world.album, &[photo])
             .await

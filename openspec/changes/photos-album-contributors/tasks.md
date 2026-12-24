@@ -13,8 +13,9 @@ One group, one PR, about 500 changed lines, in order. Nobody can be given the ro
 
 ## 2. Adding and removing
 
-- [ ] 2.1 Add by `add`, with `forbidden` for a photo a contributor may not pass on, the `already-present` rule and the left-behind refusal; prove with `album_items::tests::contributor_adds_own_photo`, `viewer_add_is_forbidden`, `view_only_photo_is_skipped` and `left_behind_album_takes_no_photo`.
-- [ ] 2.2 Removal of one's own rows, and of any photo by the owner; prove with `album_items::tests::contributor_cannot_remove_others_photos`, `owner_removes_every_copy` and `viewer_again_removes_their_own`.
+- [x] 2.1 Add by `add`, with `forbidden` for a photo a contributor may not pass on, the `already-present` rule and the left-behind refusal; prove with `album_items::tests::contributor_adds_own_photo`, `viewer_add_is_forbidden`, `view_only_photo_is_skipped` and `left_behind_album_takes_no_photo`.
+- [x] 2.2 Removal of one's own rows, and of any photo by the owner; prove with `album_items::tests::contributor_cannot_remove_others_photos`, `owner_removes_every_copy` and `viewer_again_removes_their_own`.
+- [x] 2.3 Answer an asset that several people hold once in the list, its pages, the count, the cover and the size limit, and hand a removed photo to the row that stays without a gap; prove with `album_items::tests::a_photo_two_people_hold_is_read_once` and `an_identical_photo_takes_over_without_a_gap`.
 
 ## 3. Reading
 

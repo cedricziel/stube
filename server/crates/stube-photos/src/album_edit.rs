@@ -281,7 +281,7 @@ async fn checked(
     let (patch, mut faults) = patch.checked();
     if let Some(CoverChange::Set(cover)) = &patch.cover
         && let Some(photo) = asset_uuid(cover)
-        && !shown_items(ctx, tx, principal, album, account, &[photo])
+        && !shown_items(ctx, tx, principal, album, account, None, &[photo])
             .await?
             .contains(&photo)
     {
