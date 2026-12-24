@@ -82,3 +82,13 @@ adds the replay marker only when the handler returns the stored response.
 ## Before you report done
 
 Run the focused local checks for what changed and the `verify` skill before opening the PR, then make every applicable required CI check pass. If the OpenAPI document changed, regenerate the Dart client.
+
+### Private creation in Files
+
+Files accepts `private_home_only: true` for fresh file and folder creates.
+Check support with `GET /api/files/v1/nodes/{id}?private_home_only=true`
+and require `Stube-Private-Home: true` before transferring private content.
+The server must repeat the check in the create transaction. An empty
+`Authz::write` batch takes the household revision lock before reading the
+Home root and expanding `view` subjects. Keep the lock through commit.
+A successful preflight alone cannot protect a write racing a share.
