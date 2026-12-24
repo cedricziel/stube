@@ -1034,7 +1034,7 @@ async fn history_never_follows_copy_or_purge() {
         .await;
         assert!(status.is_success(), "{path} {status} {response:?}");
     }
-    assert!(world.retained().await.is_empty());
+    assert_eq!(world.retained().await, Vec::new());
     assert_eq!(
         world.refs(world.alice.household_id().unwrap()).await.len(),
         1
@@ -1062,7 +1062,7 @@ async fn history_ends_when_the_file_leaves_home() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert!(world.retained().await.is_empty());
+    assert_eq!(world.retained().await, Vec::new());
     assert_eq!(
         world.refs(world.alice.household_id().unwrap()).await.len(),
         1
@@ -1094,7 +1094,7 @@ async fn retention_releases_history_after_membership_loss() {
     stube_files::purge::expire(&world.context(), &scope)
         .await
         .unwrap();
-    assert!(world.retained().await.is_empty());
+    assert_eq!(world.retained().await, Vec::new());
     assert_eq!(world.refs(h).await.len(), 1);
 }
 
