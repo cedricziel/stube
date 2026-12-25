@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -232,6 +233,45 @@ async fn scratch(set: &Path, m: &Manifest, app: &Url, admin: &Url) -> Result<()>
     load(set, m, app, &mut conn).await
 }
 
+async fn cleanup(admin: &Url, db: &str, role: bool) -> Result<()> {
+    for _ in 0..2 {
+        let Ok(mut conn) = PgConnection::connect(admin.as_str()).await else {
+            continue;
+        };
+        if role {
+            // Even if disabling the login fails, try both drops.
+            let _ = conn
+                .execute(AssertSqlSafe(format!("ALTER ROLE {db} NOLOGIN")))
+                .await;
+        }
+        let removed = conn
+            .execute(AssertSqlSafe(format!(
+                "DROP DATABASE IF EXISTS {db} WITH (FORCE)"
+            )))
+            .await
+            .is_ok();
+        let retired = !role
+            || conn
+                .execute(AssertSqlSafe(format!("DROP ROLE IF EXISTS {db}")))
+                .await
+                .is_ok();
+        if removed && retired {
+            return Ok(());
+        }
+    }
+    Err(Error::Database)
+}
+
+fn finish(db: &str, verified: Result<()>, cleaned: Result<()>) -> Result<()> {
+    if cleaned.is_err() {
+        let _ = writeln!(
+            std::io::stderr(),
+            "scratch cleanup failed. Check database and role {db} before retrying"
+        );
+    }
+    verified.and(cleaned)
+}
+
 pub(super) async fn verify(path: &str, deep: bool) -> Result<PathBuf> {
     let set = Path::new(path);
     let m = inspect(set).await?;
@@ -241,14 +281,27 @@ pub(super) async fn verify(path: &str, deep: bool) -> Result<PathBuf> {
         let db = format!("stube_drill_{}", Uuid::now_v7().simple());
         app.set_username(&db).map_err(|()| Error::Config)?;
         app.set_path(&db);
+        if let Err(error) = conn
+            .execute(AssertSqlSafe(format!("CREATE DATABASE {db}")))
+            .await
+        {
+            // A server rejection (including a name collision) owns nothing.
+            // A lost response may follow a committed CREATE DATABASE.
+            if error.as_database_error().is_none() {
+                drop(conn);
+                finish(&db, Err(Error::Database), cleanup(&admin, &db, false).await)?;
+            }
+            return Err(Error::Database);
+        }
         admin.set_path(&db);
-        conn.execute(AssertSqlSafe(format!("CREATE DATABASE {db}")))
-            .await?;
         let mut created = false;
         let result = async {
+            // Mark the role for cleanup before COMMIT so even a lost
+            // commit response cannot strand a successfully created login.
+            let mut tx = conn.begin().await?;
             // Generate the short-lived password inside PostgreSQL so it
             // never appears in a client SQL statement or process arguments.
-            conn.execute(AssertSqlSafe(format!(
+            tx.execute(AssertSqlSafe(format!(
                 "DO $$ DECLARE pw text := gen_random_uuid()::text;
                  BEGIN
                    EXECUTE format('CREATE ROLE {db} LOGIN PASSWORD %L VALID UNTIL %L',
@@ -258,6 +311,7 @@ pub(super) async fn verify(path: &str, deep: bool) -> Result<PathBuf> {
             )))
             .await?;
             created = true;
+            tx.commit().await?;
             let password: String =
                 sqlx::query_scalar("SELECT current_setting('stube.drill_password')")
                     .fetch_one(&mut conn)
@@ -275,18 +329,24 @@ pub(super) async fn verify(path: &str, deep: bool) -> Result<PathBuf> {
         // The provisioning connection may have expired while pg_restore ran.
         drop(conn);
         admin.set_path("/stube");
-        let mut conn = PgConnection::connect(admin.as_str()).await?;
-        if created {
-            conn.execute(AssertSqlSafe(format!("ALTER ROLE {db} NOLOGIN")))
-                .await?;
-        }
-        conn.execute(AssertSqlSafe(format!("DROP DATABASE {db} WITH (FORCE)")))
-            .await?;
-        if created {
-            conn.execute(AssertSqlSafe(format!("DROP ROLE {db}")))
-                .await?;
-        }
-        result?;
+        finish(&db, result, cleanup(&admin, &db, created).await)?;
     }
     Ok(set.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cleanup_failure_preserves_verification_error() {
+        assert!(matches!(
+            finish("drill", Err(Error::Integrity), Err(Error::Database)),
+            Err(Error::Integrity)
+        ));
+        assert!(matches!(
+            finish("drill", Ok(()), Err(Error::Database)),
+            Err(Error::Database)
+        ));
+    }
 }

@@ -63,6 +63,10 @@ pub async fn run(args: &[OsString]) -> ExitCode {
                 Error::Key => (2, "server.master_key_file missing or mismatched; supply the matching separate key with --key-file only on an empty target".into()),
                 Error::Busy(n) => (2,format!("stop Stube and its workers before restore ({n} application sessions)")),
                 Error::Occupied => (2,"restore requires an empty database and a fresh data volume".into()),
+                Error::Config if args.starts_with(&["backup", "verify"]) => (
+                    2,
+                    "check backup verify arguments and deep verification provisioning credentials, database host and port".to_owned(),
+                ),
                 Error::Config => (
                     2,
                     "check command and credentials: backup create --with-blobs needs a read-only BYPASSRLS login, deep verification and restore need provisioning credentials"

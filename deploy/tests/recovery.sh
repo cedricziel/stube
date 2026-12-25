@@ -92,6 +92,9 @@ printf X >>"$set_path/database.dump"
 reject 3 "$bin" backup verify "$set_path"
 mv good.dump "$set_path/database.dump"
 export STUBE_OPS__SECRETS_DIR="$work/keys/db"
+PATH="$work" reject 1 "$bin" backup verify "$set_path"
+STUBE_OPS__DB_HOST=wrong reject 2 "$bin" backup verify "$set_path" --deep 2>error
+grep -q 'provisioning' error
 psql -v ON_ERROR_STOP=1 -c "ALTER ROLE stube_admin SET idle_session_timeout = '2s'"
 ln -s "$(command -v pg_restore)" real-restore
 mkdir check-client
