@@ -47,7 +47,9 @@ void main() {
     List<LibraryAlbum> own = const [..._mine, ..._auto],
     List<LibraryAlbum>? shared = _trip,
     bool hasShared = true,
+    Map<String, int> unread = const {},
   }) => BackupSetupAlbums(
+    unread: (ids) async => unread,
     list: () async => own,
     cover: (_) async => null,
     shared: hasShared ? () async => shared : null,
@@ -88,6 +90,18 @@ void main() {
     expect(album('camera'), findsNothing);
     expect(find.byType(SegmentedButton<BackupAlbumSegment>), findsNothing);
     expect(state.shared, isEmpty);
+  });
+
+  testWidgets('an_album_says_what_could_not_be_read', (tester) async {
+    await pump(
+      tester,
+      _Choice(albums(unread: {'trip': 1}), shared: const {'trip'}),
+    );
+
+    expect(
+      find.text('2 items · 1 couldn’t be read from iCloud'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('ticks_survive_switching_the_choice', (tester) async {

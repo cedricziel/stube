@@ -446,6 +446,13 @@ final class BackupLedger {
     return (await query.get()).isNotEmpty;
   });
 
+  /// The local ids of the shared-album items of [deviceId] that wait because they could not be
+  /// read.
+  Future<Set<String>> unreadSharedIds(String deviceId) => _read(() async {
+    final query = _db.select(_db.assets)..where(_waitsShared(deviceId));
+    return {for (final row in await query.get()) row.localId};
+  });
+
   Expression<bool> Function($AssetsTable) _waitsShared(String deviceId) =>
       (a) =>
           a.deviceId.equals(deviceId) &

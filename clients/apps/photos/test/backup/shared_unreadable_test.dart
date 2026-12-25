@@ -10,6 +10,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photos/backup/backup_ledger.dart';
 import 'package:photos/backup/backup_stage.dart';
+import 'package:photos/backup/backup_status_reader.dart';
 import 'package:photos/backup/covered_library.dart';
 import 'package:photos/backup/library_identity.dart';
 import 'package:photos/backup/library_source.dart';
@@ -188,6 +189,24 @@ void main() {
       expect((await row('bad'))!.status, 'pending');
     }
     expect(handed, containsAll(['own', 's']));
+  });
+
+  test('unread_items_are_counted_once_each', () async {
+    library.trip = [_asset('bad'), _asset('s')];
+    library.openFails['bad'] = StateError('cloud');
+    await run();
+
+    expect(await ledger.unreadSharedIds('dev-1'), {'bad'});
+    final status = await ledger.readStatus('dev-1', listLimit: 10);
+    expect(status.unreadShared, 1);
+
+    expect(await countByAlbum(library, {'trip', 'other'}, {'bad'}), {
+      'trip': 1,
+    });
+
+    library.openFails.clear();
+    await run(backUpNow: true);
+    expect(await ledger.unreadSharedIds('dev-1'), isEmpty);
   });
 
   test('a_shared_item_waits_longer_each_time', () async {

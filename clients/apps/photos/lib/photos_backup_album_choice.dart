@@ -13,6 +13,7 @@ final class BackupSetupAlbums {
     required this.cover,
     this.knowsEmpty = true,
     this.shared,
+    this.unread,
   });
 
   /// Whether an empty album is listed, so that one missing from the list is gone. An Android
@@ -28,6 +29,21 @@ final class BackupSetupAlbums {
   /// The iCloud Shared Albums, or null when the app may see only selected photos and so cannot
   /// list them. Null itself on a phone that has none, which is every Android phone.
   final Future<List<LibraryAlbum>?> Function()? shared;
+
+  /// How many items of each of these shared albums could not be read from iCloud and are still
+  /// waiting; albums with none may be left out. Null where there is no record to ask.
+  final Future<Map<String, int>> Function(Set<String> albumIds)? unread;
+
+  /// These albums with [unread] to say what could not be read.
+  BackupSetupAlbums withUnread(
+    Future<Map<String, int>> Function(Set<String> albumIds) unread,
+  ) => BackupSetupAlbums(
+    list: list,
+    cover: cover,
+    knowsEmpty: knowsEmpty,
+    shared: shared,
+    unread: unread,
+  );
 }
 
 /// The kinds of album the choice keeps apart.
@@ -89,6 +105,9 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
   var _segment = BackupAlbumSegment.mine;
   final _covers = <String, Future<Uint8List?>>{};
 
+  // Items per shared album that could not be read; empty until known.
+  Map<String, int> _unread = const {};
+
   // What the person had picked before going back to all photos.
   Set<String> _last = const {};
 
@@ -103,6 +122,18 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
     final shared = widget.albums.shared;
     _sharedList = Future.sync(() => shared == null ? const [] : shared())
       ..ignore();
+    _readUnread();
+  }
+
+  Future<void> _readUnread() async {
+    final unread = widget.albums.unread;
+    if (unread == null || widget.sharedPicked.isEmpty) return;
+    try {
+      final counts = await unread(widget.sharedPicked);
+      if (mounted) setState(() => _unread = counts);
+    } on Object {
+      // The albums are still listed, without the note.
+    }
   }
 
   @override
@@ -372,7 +403,15 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
       secondary: ExcludeSemantics(child: _cover(album.coverId, tokens)),
       // An Android folder can be without a name.
       title: Text(album.name.isEmpty ? 'Other' : album.name),
-      subtitle: Text(album.count == 1 ? '1 item' : '${album.count} items'),
+      subtitle: Text(
+        [
+          album.count == 1 ? '1 item' : '${album.count} items',
+          if (shared &&
+              picked.contains(album.id) &&
+              (_unread[album.id] ?? 0) > 0)
+            '${_unread[album.id]} couldn’t be read from iCloud',
+        ].join(' · '),
+      ),
     );
   }
 
