@@ -88,6 +88,91 @@ pub(crate) async fn item_in(
     Ok(item.with_parent(path.parent().map(|p| global_id(p.kind, p.id))))
 }
 
+pub(crate) fn creation_parent(raw: &str, private: bool) -> Result<Uuid, Problem> {
+    let id = node_id(raw)?;
+    if private && raw != global_id(Kind::Folder, id) {
+        return Err(Problem::validation([FieldError::new(
+            "/parent",
+            "expected a Files folder ID",
+        )]));
+    }
+    Ok(id)
+}
+
+/// Record a guarded creation on the same connection as its node and reference.
+pub(crate) async fn save_creation(
+    tx: &mut HouseholdTx,
+    completion: &stube_sdk::IdempotencyCompletion,
+    value: &impl Serialize,
+) -> Result<(), Problem> {
+    let body = serde_json::to_vec(value).map_err(|e| Problem::internal(&e))?;
+    completion
+        .complete(
+            tx.conn(),
+            &stube_sdk::StoredResponse {
+                status: StatusCode::CREATED.as_u16(),
+                headers: vec![("content-type".into(), "application/json".into())],
+                body: body.into(),
+            },
+        )
+        .await
+}
+
+/// Existing ordinary responses and failures keep their original representation.
+pub(crate) fn original(stored: stube_sdk::StoredResponse) -> Result<Response, Problem> {
+    let mut builder = Response::builder().status(stored.status);
+    for (name, value) in &stored.headers {
+        builder = builder.header(name, value);
+    }
+    let mut response = builder
+        .body(axum::body::Body::from(stored.body.clone()))
+        .map_err(|e| Problem::internal(&e))?;
+    response.extensions_mut().insert(stored);
+    Ok(response)
+}
+
+/// Lock the path and serialize authorization writes before validating the audience.
+pub(crate) async fn require_private(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &stube_sdk::Principal,
+    id: Uuid,
+) -> Result<(), Problem> {
+    let denied = || Problem::core(CoreProblem::Forbidden);
+    let account = crate::spaces::home_owner(principal).ok_or_else(denied)?;
+    let authz = ctx.authz()?;
+    // Moves take root-to-leaf row locks before writing authorization tuples.
+    lock_move(tx, id, None).await?;
+    // Even an empty batch locks the household revision through commit.
+    authz.write(tx, principal, &[], &[]).await?;
+    let chain = Chain::load(tx, id)
+        .await?
+        .filter(Chain::is_live)
+        .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+    let object = chain.node().object();
+    authz
+        .access(tx, principal, "view", &object)
+        .await?
+        .require()?;
+    let root = chain.nodes().last().ok_or_else(denied)?;
+    let own_home: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM m_files.spaces WHERE household_id = core.current_household() \
+         AND kind = 'home' AND account_id = $1 AND root_id = $2)",
+    )
+    .bind(account)
+    .bind(root.id)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    if !own_home
+        || authz.list_subjects(tx, &object, "view").await?
+            != [SubjectRef::new("core/account", account)]
+    {
+        return Err(denied());
+    }
+    Ok(())
+}
+
 /// The node row of `id`.
 pub(crate) async fn row(tx: &mut HouseholdTx, id: Uuid) -> Result<NodeRow, Problem> {
     let sql = format!(
@@ -112,9 +197,13 @@ pub async fn stat(
     principal: &stube_sdk::Principal,
     id: Uuid,
     if_none_match: &IfNoneMatch,
+    private_home_only: bool,
 ) -> Result<Response, Problem> {
     let scope = TxScope::from_principal(principal)?;
     let mut tx = ctx.begin(&scope).await?;
+    if private_home_only {
+        require_private(ctx, &mut tx, principal, id).await?;
+    }
     let item = item_in(ctx, &mut tx, principal, id).await?;
     tx.commit().await?;
     let etag = ETag::strong(u64::try_from(item.version).unwrap_or_default());
@@ -357,6 +446,9 @@ async fn patch_change_in(
     }
     if moved {
         crate::dav::locks::check_rest_lock(tx, principal, parent).await?;
+    }
+    if source.space != space {
+        crate::history::discard(ctx, tx, id).await?;
     }
     write_node(tx, principal, id, parent, space, &name).await?;
     if moved {
@@ -703,14 +795,38 @@ pub(crate) fn node_id(raw: &str) -> Result<Uuid, Problem> {
     Ok(value.uuid())
 }
 
+#[derive(Deserialize)]
+struct StatQuery {
+    #[serde(default)]
+    private_home_only: bool,
+}
+
 /// `GET /nodes/{id}`.
 async fn stat_route(
     State(ctx): State<ModuleCtx>,
     principal: HouseholdPrincipal,
     Path(id): Path<Uuid>,
+    axum::extract::Query(query): axum::extract::Query<StatQuery>,
     if_none_match: IfNoneMatch,
 ) -> Result<Response, Problem> {
-    stat(&ctx, &principal, id, &if_none_match).await
+    let mut response = stat(
+        &ctx,
+        &principal,
+        id,
+        &if_none_match,
+        query.private_home_only,
+    )
+    .await?;
+    if query.private_home_only {
+        response
+            .headers_mut()
+            .insert("stube-private-home", http::HeaderValue::from_static("true"));
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            http::HeaderValue::from_static("no-store"),
+        );
+    }
+    Ok(response)
 }
 
 /// `POST /nodes/stat`.
@@ -761,7 +877,11 @@ pub fn routes() -> Vec<RouteSpec> {
             Method::GET,
             "/nodes/{id}",
             get(stat_route),
-            op("statNode"),
+            OperationBuilder::new()
+                .operation_id(Some("statNode"))
+                .description(Some("With private_home_only=true, require the caller’s private Home and confirm support for guarded creation with Stube-Private-Home: true."))
+                .tag("files")
+                .build(),
         ),
         RouteSpec::new(
             1,

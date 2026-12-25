@@ -56,6 +56,7 @@ pub(super) async fn put(
             media_type,
             on_conflict: OnConflict::Replace,
             if_match: Some(&conditions.if_match),
+            private_home_only: false,
             if_none_match: Some(&conditions.if_none_match),
         },
         stream,
@@ -93,6 +94,7 @@ pub(super) async fn mkcol(
         Err(response) => return response,
     };
     let request = NewFolder {
+        private_home_only: false,
         parent: Some(global_id(Kind::Folder, parent)),
         name: Some(name.clone()),
         space: None,

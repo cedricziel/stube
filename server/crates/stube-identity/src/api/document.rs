@@ -14,6 +14,10 @@ use stube_sdk::openapi::openapi::{Components, Ref, RefOr, Required};
 
 /// Adds the documented bodies and responses of the routes `documents` lists.
 pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) -> OperationBuilder {
+    let operation = match path_id(path) {
+        Some(description) => operation.parameter(id_parameter(description)),
+        None => operation,
+    };
     match (method, path) {
         ("GET", "/me/households") => operation.response(
             "200",
@@ -33,9 +37,9 @@ pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) ->
         ("POST", "/household/join-rules") => operation
             .request_body(Some(body("JoinRuleRequest")))
             .response("201", json("The pending rule", "JoinRule")),
-        ("DELETE", "/household/join-rules/{id}") => operation
-            .parameter(path_id())
-            .response("204", Response::new("The rule is gone")),
+        ("DELETE", "/household/join-rules/{id}") => {
+            operation.response("204", Response::new("The rule is gone"))
+        }
         ("POST", "/household/service-accounts") => operation
             .request_body(Some(body("ServiceAccountRequest")))
             .response(
@@ -45,12 +49,12 @@ pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) ->
                     "CreatedServiceAccount",
                 ),
             ),
-        ("POST", "/household/service-accounts/{id}/secret") => operation
-            .parameter(path_id())
-            .response("200", json("The new secret", "RotatedSecret")),
-        ("DELETE", "/household/service-accounts/{id}") => operation
-            .parameter(path_id())
-            .response("204", Response::new("The account is gone")),
+        ("POST", "/household/service-accounts/{id}/secret") => {
+            operation.response("200", json("The new secret", "RotatedSecret"))
+        }
+        ("DELETE", "/household/service-accounts/{id}") => {
+            operation.response("204", Response::new("The account is gone"))
+        }
         ("GET", "/household/audit/recoveries") => operation.response(
             "200",
             json(
@@ -58,6 +62,21 @@ pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) ->
                 "RecoveryAudit",
             ),
         ),
+        ("GET", "/identity-providers") => {
+            operation.response("200", json("The sign-in providers", "IdentityProviders"))
+        }
+        ("POST", "/identity-providers") => operation
+            .request_body(Some(body("IdentityProviderRequest")))
+            .response("201", json("The added provider", "IdentityProvider")),
+        ("GET", "/identity-providers/{id}") => {
+            operation.response("200", json("The provider", "IdentityProvider"))
+        }
+        ("PUT", "/identity-providers/{id}") => operation
+            .request_body(Some(body("IdentityProviderChange")))
+            .response("200", json("The changed provider", "IdentityProvider")),
+        ("DELETE", "/identity-providers/{id}") => {
+            operation.response("204", Response::new("The provider is gone"))
+        }
         _ => operation,
     }
 }
@@ -65,7 +84,7 @@ pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) ->
 /// Whether the route documents bodies or responses of its own.
 #[must_use]
 pub(super) fn documents(method: &str, path: &str) -> bool {
-    const ROUTES: [(&str, &str); 10] = [
+    const ROUTES: [(&str, &str); 15] = [
         ("GET", "/me/households"),
         ("GET", "/household/members"),
         ("GET", "/household/former-members"),
@@ -76,6 +95,11 @@ pub(super) fn documents(method: &str, path: &str) -> bool {
         ("POST", "/household/service-accounts/{id}/secret"),
         ("DELETE", "/household/service-accounts/{id}"),
         ("GET", "/household/audit/recoveries"),
+        ("GET", "/identity-providers"),
+        ("POST", "/identity-providers"),
+        ("GET", "/identity-providers/{id}"),
+        ("PUT", "/identity-providers/{id}"),
+        ("DELETE", "/identity-providers/{id}"),
     ];
     ROUTES.contains(&(method, path))
 }
@@ -101,6 +125,10 @@ pub(super) fn components() -> Components {
         ("FormerHouseholdMembers", former_members()),
         ("MyHousehold", my_household()),
         ("MyHouseholds", my_households()),
+        ("IdentityProvider", identity_provider()),
+        ("IdentityProviders", identity_providers()),
+        ("IdentityProviderRequest", identity_provider_request()),
+        ("IdentityProviderChange", identity_provider_change()),
     ] {
         components.schemas.insert(name.to_owned(), RefOr::T(schema));
     }
@@ -342,6 +370,86 @@ fn my_households() -> Schema {
     )
 }
 
+/// An array of strings.
+fn texts() -> Schema {
+    Schema::Array(Array::new(text()))
+}
+
+/// A sign-in provider as the API returns it: never its client secret.
+fn identity_provider() -> Schema {
+    object(
+        &[
+            ("id", inline(text())),
+            ("slug", inline(text())),
+            ("display_name", inline(text())),
+            ("issuer", inline(text())),
+            ("client_id", inline(text())),
+            ("has_client_secret", inline(flag())),
+            ("scopes", inline(texts())),
+            ("enabled", inline(flag())),
+            ("allow_account_creation", inline(flag())),
+            ("trusted_for_auto_join", inline(flag())),
+        ],
+        &[
+            "id",
+            "slug",
+            "display_name",
+            "issuer",
+            "client_id",
+            "has_client_secret",
+            "scopes",
+            "enabled",
+            "allow_account_creation",
+            "trusted_for_auto_join",
+        ],
+    )
+}
+
+/// The sign-in providers.
+fn identity_providers() -> Schema {
+    object(&[("items", array_of("IdentityProvider"))], &["items"])
+}
+
+/// The settings a provider's creation and change share.
+fn provider_settings() -> Vec<(&'static str, RefOr<Schema>)> {
+    vec![
+        ("display_name", inline(text())),
+        ("client_id", inline(text())),
+        ("client_secret", inline(nullable_text())),
+        ("scopes", inline(texts())),
+        ("enabled", inline(flag())),
+        ("allow_account_creation", inline(flag())),
+        ("trusted_for_auto_join", inline(flag())),
+    ]
+}
+
+/// The provider-creation body.
+fn identity_provider_request() -> Schema {
+    let mut properties = provider_settings();
+    properties.push(("slug", inline(text())));
+    properties.push(("issuer", inline(text())));
+    object(
+        &properties,
+        &["slug", "display_name", "issuer", "client_id"],
+    )
+}
+
+/// The provider-change body: an absent client secret stays, a `null` one is
+/// removed.
+fn identity_provider_change() -> Schema {
+    object(
+        &provider_settings(),
+        &[
+            "display_name",
+            "client_id",
+            "scopes",
+            "enabled",
+            "allow_account_creation",
+            "trusted_for_auto_join",
+        ],
+    )
+}
+
 /// A required JSON body carrying the component `name`.
 fn body(name: &str) -> RequestBody {
     let mut body = RequestBody::new();
@@ -363,10 +471,34 @@ fn json(description: &str, name: &str) -> Response {
     response
 }
 
+/// What the `{id}` in `path` is. Accounts are named by their full ID and everything else
+/// by its UUID, and the wrong form is refused.
+fn path_id(path: &str) -> Option<&'static str> {
+    let (collection, _) = path.split_once("/{id}")?;
+    Some(match collection {
+        "/household/members" => {
+            "The member's full ID, `stube:core:account:<uuid>`; the UUID alone is not found"
+        }
+        "/household/service-accounts" => {
+            "The service account's full ID, `stube:core:account:<uuid>`; the UUID alone is refused"
+        }
+        "/household/invitations" => "The invitation's UUID",
+        "/household/join-rules" => "The rule's UUID",
+        "/identity-providers" => "The provider's UUID",
+        "/me/app-passwords" => "The app password's UUID",
+        "/me/federated-identities" => "The linked identity's UUID",
+        "/me/passkeys" => "The passkey's UUID",
+        "/me/sessions" => "The session's UUID",
+        "/me/tokens" => "The token's UUID",
+        _ => return None,
+    })
+}
+
 /// The `{id}` path parameter.
-fn path_id() -> Parameter {
+fn id_parameter(description: &str) -> Parameter {
     let mut parameter = Parameter::new("id");
     parameter.parameter_in = ParameterIn::Path;
+    parameter.description = Some(description.to_owned());
     parameter.schema = Some(text().into());
     parameter
 }

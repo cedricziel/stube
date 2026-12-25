@@ -31,15 +31,20 @@ interface Channel {
 export interface ReauthEnv {
   /** Shows the "Confirm it's you" dialog; false when the person cancels. */
   confirm(purpose: ReauthPurpose, module?: string): Promise<boolean>;
-  /** `window.open`; null when the browser blocked the popup. */
+  /**
+   * `window.open`; null when the browser blocked the popup. `closed` is also true for an open
+   * popup that a `Cross-Origin-Opener-Policy`, the shell's or a sign-in provider's, cut off.
+   */
   openPopup(url: string): { readonly closed: boolean } | null;
   channel(name: string): Channel;
   saveDesktop(): Promise<void>;
   assign(url: string): void;
   /** The current deep link, the redirect's return target. */
   deepLink(): string;
-  /** How often to check whether the person closed the popup. */
-  readonly pollMs?: number;
+  /** Calls `cb` whenever the person comes back to this window; returns the unsubscriber. */
+  onFocus(cb: () => void): () => void;
+  /** How long after coming back the popup's answer may still arrive. */
+  readonly graceMs?: number;
 }
 
 const loginUrl = (mode: "popup" | "redirect", purpose: ReauthPurpose) =>
@@ -62,7 +67,7 @@ export function createReauth(env: ReauthEnv): Reauth {
         // The page is leaving; the request stays pending instead of failing visibly.
         return await new Promise<boolean>(() => undefined);
       }
-      let poll: ReturnType<typeof setInterval> | undefined;
+      let unfocus: (() => void) | undefined;
       let grace: ReturnType<typeof setTimeout> | undefined;
       return await new Promise<boolean>((resolve) => {
         channel.addEventListener("message", ({ data }) => {
@@ -74,15 +79,17 @@ export function createReauth(env: ReauthEnv): Reauth {
           if (message?.type === "stube-bff" && message.purpose === purpose)
             resolve(message.ok === true);
         });
-        poll = setInterval(() => {
+        // `closed` alone does not tell a closed popup from one that was cut off, but the
+        // person is only back here once they left it.
+        unfocus = env.onFocus(() => {
           if (!popup.closed || grace) return;
           // The success message may arrive just before the popup closes.
           grace = setTimeout(() => {
             resolve(false);
-          }, env.pollMs ?? 500);
-        }, env.pollMs ?? 500);
+          }, env.graceMs ?? 500);
+        });
       }).finally(() => {
-        clearInterval(poll);
+        unfocus?.();
         clearTimeout(grace);
       });
     } finally {

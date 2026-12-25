@@ -26,6 +26,12 @@ export async function startDesktop(
     compact: window.matchMedia(COMPACT_MEDIA).matches,
     theme,
     openPopup: (url) => window.open(url, "stube-sign-in", "popup"),
+    onFocus: (cb) => {
+      window.addEventListener("focus", cb);
+      return () => {
+        window.removeEventListener("focus", cb);
+      };
+    },
     channel: (name) => new BroadcastChannel(name),
     assign: (url) => {
       location.assign(url);

@@ -46,7 +46,7 @@ services:
     configs:
       - { source: provision, target: /etc/stube/provision.sh }
     secrets: [db_admin_password]
-    volumes: [keys:/keys]
+    volumes: [keys:/keys, backup_keys:/backups]
     restart: "no"
     networks: [backend]
 
@@ -90,7 +90,7 @@ services:
       upgrade: { condition: service_completed_successfully }
     volumes:
       - data:/data:ro
-      - keys:/keys:ro
+      - backup_keys:/keys:ro
       - backups:/backups
     healthcheck:
       test: [CMD, stube, backup, healthcheck]
@@ -157,6 +157,7 @@ volumes:
     name: ${STUBE_DB_VOLUME_NAME:-ix-stube_db}
   data: {}
   keys: {}
+  backup_keys: {}
   backups: {}
   models: {}
 

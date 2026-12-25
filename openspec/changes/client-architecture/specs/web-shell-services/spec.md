@@ -20,6 +20,12 @@ When the launcher query has at least two characters, the shell SHALL query the c
 - **WHEN** Bob types a word that matches only Alice's private file
 - **THEN** the launcher shows no result for it, exactly as `GET /api/v1/search` returns none for Bob
 
+#### Scenario: Reopen after losing access
+
+- **WHEN** a member closes the launcher after finding a trip photo and itinerary and a share is revoked
+- **THEN** opening the launcher again retains no query, preview or count from the last search
+- **AND** repeating the search shows only the current response, even if an earlier request finishes late
+
 #### Scenario: Snippet with markup
 
 - **WHEN** a result's snippet contains `<img src=x onerror=alert(1)>`
