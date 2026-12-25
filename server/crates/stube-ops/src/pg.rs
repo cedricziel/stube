@@ -55,18 +55,51 @@ pub(super) async fn dump(url: &Url, snapshot: &str, output: std::fs::File) -> Re
         snapshot,
     ])
     .stdout(output);
-    execute(cmd).await
+    execute(cmd, Error::Database).await
 }
 
-async fn execute(mut cmd: Command) -> Result<()> {
-    if tokio::time::timeout(time::Duration::DAY.unsigned_abs(), cmd.status())
+async fn execute(mut cmd: Command, rejected: Error) -> Result<()> {
+    let status = tokio::time::timeout(time::Duration::DAY.unsigned_abs(), cmd.status())
         .await
-        .is_ok_and(|s| s.is_ok_and(|status| status.success()))
-    {
+        .map_err(|_| Error::Database)?
+        .map_err(|_| Error::Database)?;
+    if status.success() {
         Ok(())
     } else {
-        Err(Error::Database)
+        Err(rejected)
     }
+}
+
+pub(super) async fn list(path: &std::path::Path) -> Result<()> {
+    let mut cmd = Command::new("pg_restore");
+    cmd.env_clear()
+        .arg("--list")
+        .arg("--")
+        .arg(path)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    for key in ["PATH", "LD_LIBRARY_PATH"] {
+        if let Some(value) = std::env::var_os(key) {
+            cmd.env(key, value);
+        }
+    }
+    execute(cmd, Error::Integrity).await
+}
+
+pub(super) async fn restore(url: &Url, path: &std::path::Path) -> Result<()> {
+    let (mut cmd, _file) = client("pg_restore", url)?;
+    cmd.args([
+        "--no-owner",
+        "--no-privileges",
+        "--exit-on-error",
+        "--single-transaction",
+        "--dbname",
+        url.path().trim_start_matches('/'),
+        "--",
+    ])
+    .arg(path);
+    execute(cmd, Error::Database).await
 }
 
 #[cfg(test)]

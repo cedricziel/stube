@@ -19,3 +19,7 @@ Support one shopping trip, including correcting a mistaken check. No shopping hi
 ## Risks / Trade-offs
 
 A stationary phone can be stale. Show a refresh action and refresh on foreground and after writes. Ignore obsolete responses and flag failed refreshes. Do not mark anything bought before confirmation. This first list retains checked items until purge.
+
+## Implementation sequence
+
+The shared read and add service lands before its two transport adapters so pagination, access checks and writes can be tested independently. Both adapters use that service and commit the response with the write. SDK 1.17 supplies transactional MCP replay through nextcloud-files-import task 2.1b. This covers the retry requirement without waiting for unrelated work in mcp-host group 10. Authorize before returning a stored result on either surface. Use SDK pages with a sealed cursor bound to the caller, household and shopping operation.

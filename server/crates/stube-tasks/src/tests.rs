@@ -7,7 +7,7 @@ use stube_sdk::{
     ctx::{ModuleCtxBuilder, ModuleMetrics},
     exports::{ExportSink, ExportTarget, Exporter, FileWriter},
 };
-use stube_testkit::fakes::{AllModulesOn, NoCursors, NoSealer};
+use stube_testkit::fakes::{AllModulesOn, NoSealer};
 
 use super::Tasks;
 use stube_db::{
@@ -102,7 +102,9 @@ fn context(db: &TestDb) -> ModuleCtx {
     )
     .sealer(Arc::new(NoSealer))
     .household_modules(Arc::new(AllModulesOn))
-    .cursors(Arc::new(NoCursors))
+    .cursors(Arc::new(stube_gateway::SealedCursors::new(Arc::new(
+        stube_db::sealer::PgSealer::new(stube_db::sealer::KeyRing::generate(1).unwrap().0),
+    ))))
     .build()
     .unwrap()
 }
@@ -205,4 +207,117 @@ async fn shopping_json_preserves_state() {
         serde_json::from_slice::<Value>(&archive.0).unwrap(),
         json!([{"id":milk.uuid().to_string(),"label":"Milk","checked":true,"revision":1}])
     );
+}
+
+fn shopper(scope: &TxScope, role: Role) -> Principal {
+    Principal::mint(
+        PrincipalKind::User,
+        Jti::new("shopping"),
+        ["tasks:read", "tasks:write"].into_iter().collect(),
+    )
+    .with_account_id(AccountId::new())
+    .with_household_id(scope.household())
+    .with_membership_role(role)
+}
+
+#[tokio::test]
+async fn second_member_reads_milk() {
+    use super::shopping::{Shopping, list};
+    let (db, a, b) = fixture().await;
+    let ctx = context(&db);
+    let mut shop = Shopping::open(&ctx, &shopper(&a, Role::Member))
+        .await
+        .unwrap();
+    let milk = shop.add(" Milk ").await.unwrap();
+    shop.into_transaction().commit().await.unwrap();
+    assert_eq!(milk.label, "Milk");
+    assert!(!milk.checked);
+    assert_eq!(milk.revision, 0);
+    let page = list(
+        &ctx,
+        &shopper(&a, Role::Member),
+        &stube_sdk::PageRequest::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(page.items, [milk]);
+    let other = list(
+        &ctx,
+        &shopper(&b, Role::Member),
+        &stube_sdk::PageRequest::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(other.items.len(), 0);
+}
+
+#[tokio::test]
+async fn guest_cannot_add_or_read() {
+    use super::shopping::{Shopping, list};
+    let (db, a, _) = fixture().await;
+    let ctx = context(&db);
+    insert(&ctx, &a).await;
+    let guest = shopper(&a, Role::Guest);
+    for failure in [
+        Shopping::open(&ctx, &guest).await.err().unwrap(),
+        list(&ctx, &guest, &stube_sdk::PageRequest::default())
+            .await
+            .unwrap_err(),
+    ] {
+        assert_eq!(failure.status().as_u16(), 403);
+        assert_eq!(failure.type_uri(), "urn:stube:problem:forbidden");
+    }
+}
+
+#[tokio::test]
+async fn invalid_label_rejected() {
+    let (db, a, _) = fixture().await;
+    let ctx = context(&db);
+    let mut shop = super::shopping::Shopping::open(&ctx, &shopper(&a, Role::Member))
+        .await
+        .unwrap();
+    for label in ["  \t", "milk\0", &"ä".repeat(201)] {
+        let failure = shop.add(label).await.unwrap_err();
+        assert_eq!(failure.status().as_u16(), 400);
+        assert_eq!(failure.type_uri(), "urn:stube:problem:validation");
+    }
+    assert_eq!(
+        shop.add(&"ä".repeat(200))
+            .await
+            .unwrap()
+            .label
+            .chars()
+            .count(),
+        200
+    );
+}
+
+#[tokio::test]
+async fn shopping_cursor_is_personal() {
+    use super::shopping::list;
+    use stube_sdk::PageRequest;
+    let (db, a, _) = fixture().await;
+    let ctx = context(&db);
+    let user = shopper(&a, Role::Member);
+    let first = insert(&ctx, &a).await;
+    let second = insert(&ctx, &a).await;
+    let mut request = PageRequest {
+        cursor: None,
+        limit: Some(1),
+    };
+    let page = list(&ctx, &user, &request).await.unwrap();
+    assert_eq!(page.items[0].id, first.uuid());
+    request.cursor = page.next_cursor;
+    let other = shopper(&a, Role::Member);
+    assert_eq!(
+        list(&ctx, &other, &request)
+            .await
+            .unwrap_err()
+            .status()
+            .as_u16(),
+        400
+    );
+    let end = list(&ctx, &user, &request).await.unwrap();
+    assert_eq!(end.items[0].id, second.uuid());
+    assert_eq!(end.next_cursor, None);
 }
