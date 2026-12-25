@@ -54,6 +54,10 @@ pub async fn run(args: &[OsString]) -> ExitCode {
         }
         Err(error) => {
             let (code, message) = match error {
+                Error::Config if args.starts_with(&["backup", "verify"]) => (
+                    2,
+                    "check backup verify arguments and deep verification provisioning credentials, database host and port".to_owned(),
+                ),
                 Error::Config => (
                     2,
                     "expected backup create --with-blobs and a read-only BYPASSRLS backup login"
