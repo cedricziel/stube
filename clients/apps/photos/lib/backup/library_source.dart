@@ -108,7 +108,7 @@ final class LibraryListing {
     required this.resources,
     this.takenAt,
     this.asset,
-    this.shared = false,
+    this.sharedAlbums = const {},
   });
 
   /// The listing of an asset a source already knows by name.
@@ -140,19 +140,22 @@ final class LibraryListing {
   /// [LibraryListings.namedAsset] and only for what needs backing up.
   final LibraryAsset? asset;
 
-  /// Whether it is listed from an iCloud Shared Album: its bytes may not be readable, and it
-  /// then waits (mobile-apps A37).
-  final bool shared;
+  /// The ids of the ticked iCloud Shared Albums it is listed from; empty for the library's own.
+  final Set<String> sharedAlbums;
+
+  /// Whether it is listed from a shared album: its bytes may not be readable, and it then waits
+  /// (mobile-apps A37).
+  bool get shared => sharedAlbums.isNotEmpty;
 
   /// This listing as one of a shared album.
-  LibraryListing asShared() => LibraryListing(
+  LibraryListing asShared(Set<String> albumIds) => LibraryListing(
     localId: localId,
     kind: kind,
     modifiedAt: modifiedAt,
     takenAt: takenAt,
     resources: resources,
     asset: asset,
-    shared: true,
+    sharedAlbums: albumIds,
   );
 
   /// The date that decides whether the asset is inside a backup's range.
@@ -169,7 +172,7 @@ final class LibraryListing {
         if (r != 'paired_video') r,
     ],
     asset: asset?.withoutPairedVideo(),
-    shared: shared,
+    sharedAlbums: sharedAlbums,
   );
 }
 

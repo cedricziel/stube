@@ -272,7 +272,18 @@ The system SHALL let the token verifier look up a link by ID and return its hous
 
 ### Requirement: Password-protected links
 
-A link with a password SHALL redeem only with the correct password; attempts SHALL be counted before verification, and after 5 attempts within 15 minutes the link SHALL refuse further attempts for the rest of the window, even when attempts arrive concurrently.
+A link with a password SHALL redeem only with the correct password; a redemption without a password SHALL NOT count as an attempt; attempts SHALL be counted before verification, and after 5 attempts within 15 minutes the link SHALL refuse further attempts for the rest of the window, even when attempts arrive concurrently.
+
+#### Scenario: Opening without a password
+
+- **WHEN** a password-protected link is opened more than 5 times without a password and then with the correct one
+- **THEN** it redeems
+
+#### Scenario: A locked link after the window
+
+- **WHEN** a link locked by wrong passwords is opened without a password after the window has ended
+- **THEN** it asks for the password, and the correct one redeems
+- **AND** the same opening inside the window returns 429 and does not extend it
 
 #### Scenario: Missing or wrong password
 

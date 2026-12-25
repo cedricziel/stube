@@ -151,6 +151,13 @@ enum PhotosBackupHold {
     needsPerson: true,
   ),
 
+  /// One item of a shared album could not be read; it is tried again after a wait.
+  unreadableShared(
+    'unreadable-shared',
+    'Couldn’t be read from iCloud',
+    needsPerson: false,
+  ),
+
   /// The sign-in was rejected.
   signInRequired(
     'sign-in-required',
@@ -418,6 +425,7 @@ final class PhotosBackupStatus {
     this.retryError = false,
     this.lastRunError = false,
     this.sentCount = 0,
+    this.unreadSharedCount = 0,
   }) : waitingCount = waitingCount ?? waiting.length,
        failedCount = failedCount ?? failed.length,
        assert(
@@ -478,6 +486,10 @@ final class PhotosBackupStatus {
   /// Files link are confirmed.
   final int sentCount;
 
+  /// Items of shared albums that could not be read from iCloud. They are not backed up and are
+  /// among [waitingCount].
+  final int unreadSharedCount;
+
   /// Whether "Retry failed" was asked for and is being carried out.
   final bool retryingFailed;
 
@@ -502,6 +514,7 @@ final class PhotosBackupStatus {
     retryError: error,
     lastRunError: lastRunError,
     sentCount: sentCount,
+    unreadSharedCount: unreadSharedCount,
   );
 
   /// This status as the run that is going, or that has just ended, makes it: [phase] with its
@@ -531,6 +544,7 @@ final class PhotosBackupStatus {
     retryError: retryError,
     lastRunError: lastRunError,
     sentCount: sentCount,
+    unreadSharedCount: unreadSharedCount,
   );
 
   /// Whether the last run ended with an error of its own (not a hold the screen has words for).

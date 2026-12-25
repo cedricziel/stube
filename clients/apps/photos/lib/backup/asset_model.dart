@@ -46,6 +46,7 @@ final class ScannedResource {
     required this.resource,
     required this.modifiedAt,
     this.takenAt,
+    this.sharedAlbums = const {},
   }) {
     if (!ledgerResources.contains(resource)) {
       throw ArgumentError('resource is not a ledger resource');
@@ -63,6 +64,9 @@ final class ScannedResource {
 
   /// When the media was taken, if the platform knows.
   final DateTime? takenAt;
+
+  /// The ids of the shared albums the item was listed from; empty for the library's own.
+  final Set<String> sharedAlbums;
 }
 
 /// How many resources a scan added, changed or left alone.

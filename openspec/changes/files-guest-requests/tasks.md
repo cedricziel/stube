@@ -23,6 +23,7 @@
 ## 3. Manage requests
 
 - [x] 3.1 Start with `creator_lists_only_own_links`, `creator_can_stop_request_after_losing_share` and `owner_link_parity`. Support paged creator review via REST and MCP and retain authenticated REST revocation. Regenerate clients.
+- [x] 3.2 Start with `a_request_on_an_unseen_folder_stays_listed_and_revocable` and `opening_without_a_password_is_not_a_failed_attempt`.
 
 ## 4. Submit from a browser
 

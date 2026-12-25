@@ -4,7 +4,7 @@
 
 #![expect(clippy::unwrap_used, reason = "tests fail by panicking")]
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -57,11 +57,11 @@ impl HouseholdModules for DemoOn {
     }
 }
 
-/// A module that counts its runs and fails while told to.
+/// A module that counts its runs and fails with what it is told to.
 #[derive(Default)]
 struct Module {
     runs: AtomicUsize,
-    fail: AtomicBool,
+    fail: Mutex<Option<CoreProblem>>,
 }
 
 impl Dispatch for Module {
@@ -73,12 +73,11 @@ impl Dispatch for Module {
         _: Value,
     ) -> BoxFuture<'a, Result<Value, Problem>> {
         self.runs.fetch_add(1, Ordering::SeqCst);
-        let failed = self.fail.load(Ordering::SeqCst);
+        let failed = *self.fail.lock().unwrap();
         Box::pin(async move {
-            if failed {
-                Err(Problem::core(CoreProblem::Conflict))
-            } else {
-                Ok(json!({"done": true}))
+            match failed {
+                Some(problem) => Err(Problem::core(problem)),
+                None => Ok(json!({"done": true})),
             }
         })
     }
@@ -259,8 +258,9 @@ impl Harness {
             .await
             .unwrap();
         let document: Value = serde_json::from_slice(&body).unwrap();
-        assert!(document["result"].is_object(), "{document}");
-        document["result"].clone()
+        // A broken tool is a JSON-RPC error instead of a result.
+        let result = document.get("result").or(document.get("error")).unwrap();
+        result.clone()
     }
 
     /// Asks for a deletion and returns the state of the question.
@@ -433,21 +433,41 @@ async fn state_used_twice_reasks() {
     assert_eq!(harness.runs(), 1);
 }
 
-#[tokio::test]
-async fn failed_run_gives_the_confirmation_back() {
-    let harness = Harness::new().await;
+/// The same answer sent again after a run that failed with `failure`.
+async fn answer_again_after(harness: &Harness, failure: CoreProblem) -> Value {
     let state = harness.asked().await;
     let retry = || Call {
         answer: Some((&state, accept())),
         ..harness.delete()
     };
-    harness.module.fail.store(true, Ordering::SeqCst);
-    assert_eq!(problem(&harness.send(retry()).await)["status"], 409);
-    harness.module.fail.store(false, Ordering::SeqCst);
+    *harness.module.fail.lock().unwrap() = Some(failure);
+    let failed = harness.send(retry()).await;
+    assert_ne!(failed["resultType"], "input_required", "{failed}");
+    *harness.module.fail.lock().unwrap() = None;
+    harness.send(retry()).await
+}
 
-    let result = harness.send(retry()).await;
+#[tokio::test]
+async fn refused_run_gives_the_confirmation_back() {
+    for refusal in [
+        CoreProblem::Conflict,
+        CoreProblem::NotFound,
+        CoreProblem::Validation,
+    ] {
+        let harness = Harness::new().await;
+        let result = answer_again_after(&harness, refusal).await;
+        assert_eq!(result["resultType"], "complete", "{refusal:?}: {result}");
+        assert_eq!(harness.runs(), 2);
+    }
+}
 
-    assert_eq!(result["resultType"], "complete", "{result}");
+/// The tool may have taken effect before it broke, so one "yes" must not run it again.
+#[tokio::test]
+async fn broken_run_keeps_the_confirmation_used() {
+    let harness = Harness::new().await;
+    let result = answer_again_after(&harness, CoreProblem::Internal).await;
+    state(&result);
+    assert_eq!(harness.runs(), 1);
 }
 
 #[tokio::test]
@@ -550,7 +570,7 @@ async fn client_without_elicitation_gets_confirmation_required() {
             result["content"][0]["text"],
             "Stube did not run \"Delete item\", because this app cannot show you a question \
              first. To allow it, connect the app to Stube again and tick \"Let it delete \
-             without asking me\"."
+             or overwrite without asking me\"."
         );
         assert_eq!(
             harness.outcomes().last(),

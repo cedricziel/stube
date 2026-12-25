@@ -109,21 +109,6 @@ final class PhotoManagerPlatform
     ),
   );
 
-  /// Whether the iPhone has an iCloud Shared Album, which [albums] leaves out. True when it
-  /// cannot be told: with access to selected photos only the phone shows none.
-  static Future<bool> mayHaveSharedAlbums() async {
-    try {
-      final state = await PhotoManager.getPermissionState(
-        requestOption: _permission,
-      );
-      if (state != PermissionState.authorized) return true;
-      final shared = await _sharedPathList();
-      return shared.isNotEmpty;
-    } on Object {
-      return true;
-    }
-  }
-
   static const _sharedPaths = PMPathFilter(
     darwin: PMDarwinPathFilter(
       type: [PMDarwinAssetCollectionType.album],
@@ -131,14 +116,13 @@ final class PhotoManagerPlatform
     ),
   );
 
-  static Future<List<AssetPathEntity>> _sharedPathList([
-    PMFilter? filterOption,
-  ]) => PhotoManager.getAssetPathList(
-    hasAll: false,
-    type: RequestType.common,
-    filterOption: filterOption,
-    pathFilterOption: _sharedPaths,
-  );
+  static Future<List<AssetPathEntity>> _sharedPathList(PMFilter filterOption) =>
+      PhotoManager.getAssetPathList(
+        hasAll: false,
+        type: RequestType.common,
+        filterOption: filterOption,
+        pathFilterOption: _sharedPaths,
+      );
 
   // Only an iPhone has them; Android would answer every folder.
   Future<List<AssetPathEntity>> _sharedAlbumPaths() async =>

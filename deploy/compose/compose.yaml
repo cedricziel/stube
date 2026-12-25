@@ -20,7 +20,7 @@ services:
     secrets: [db_admin_password]
     volumes: [db:/var/lib/postgresql/data]
     healthcheck:
-      test: [CMD-SHELL, pg_isready -U stube_admin -d stube]
+      test: [CMD-SHELL, pg_isready -h 127.0.0.1 -U stube_admin -d stube]
       interval: 10s
       timeout: 5s
       retries: 10

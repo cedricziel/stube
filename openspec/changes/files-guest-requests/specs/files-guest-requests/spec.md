@@ -47,6 +47,16 @@ SHALL preserve both submissions under distinct names and return no node metadata
 - **WHEN** a guest submits to a different folder or household
 - **THEN** return 404 urn:stube:problem:not-found without creating a file
 
+### Requirement: A live request stays revocable
+
+The creator's list SHALL keep an upload request whose folder they cannot see,
+including one in the trash, titled "Unavailable folder" without the folder's name.
+
+#### Scenario: Folder out of sight
+
+- **WHEN** the creator lists active requests and the folder of one no longer resolves for them
+- **THEN** the request is listed as Unavailable folder and can be revoked
+
 ### Requirement: Stop collection
 
 The owner SHALL be able to review live requests across folders and revoke one

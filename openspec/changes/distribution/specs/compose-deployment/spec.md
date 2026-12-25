@@ -46,7 +46,7 @@ Services SHALL declare `depends_on` with conditions: `upgrade` waits for `db` `s
 
 ### Requirement: Every long-running service has a health check
 
-`db` SHALL use `pg_isready`; `stube` SHALL use `stube healthcheck`; `ml` SHALL use `stube-ml healthcheck`; `backup` SHALL use `stube backup healthcheck`. Each SHALL set `interval`, `timeout`, `retries` and a `start_period` that covers the service's slowest normal start (60 seconds for `stube`, 120 seconds for `ml`).
+`db` SHALL use `pg_isready` over TCP, because the first-run server of the image listens on its socket only; `stube` SHALL use `stube healthcheck`; `ml` SHALL use `stube-ml healthcheck`; `backup` SHALL use `stube backup healthcheck`. Each SHALL set `interval`, `timeout`, `retries` and a `start_period` that covers the service's slowest normal start (60 seconds for `stube`, 120 seconds for `ml`).
 
 #### Scenario: Healthy stack
 

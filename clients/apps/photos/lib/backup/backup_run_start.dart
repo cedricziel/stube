@@ -96,6 +96,7 @@ final class ContinueBinding {
     required this.since,
     required this.household,
     this.albums,
+    this.sharedAlbums,
   });
 
   /// The account and server.
@@ -116,6 +117,9 @@ final class ContinueBinding {
   /// The confirmed albums, or `null` for all photos.
   final Set<String>? albums;
 
+  /// The confirmed ticks of iCloud Shared Albums, or `null` for none.
+  final Set<String>? sharedAlbums;
+
   bool _matches(AccountScope actual, BackupSetup setup) {
     final chosen = setup.continueFolder;
     final other = setup.since;
@@ -125,6 +129,7 @@ final class ContinueBinding {
         chosen.id == folder.id &&
         chosen.name == folder.name &&
         setEquals(albums, setup.albums) &&
+        setEquals(sharedAlbums, setup.sharedAlbums) &&
         policy.cellular == setup.policy.cellular &&
         policy.pauseOnBatterySaver == setup.policy.pauseOnBatterySaver &&
         policy.onlyWhileCharging == setup.policy.onlyWhileCharging &&

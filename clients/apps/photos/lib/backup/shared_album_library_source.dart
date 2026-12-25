@@ -30,20 +30,32 @@ final class SharedAlbumsSource implements LibraryListingSource {
 
   @override
   Stream<LibraryListing> listing() async* {
-    yield* _library.listing();
+    final own = <String>{};
+    await for (final listed in _library.listing()) {
+      own.add(listed.localId);
+      yield listed;
+    }
     if (!await _readable()) return;
-    final seen = <String>{};
+    // Every album is listed before the first item goes on, so each one says all it is in: it
+    // stays wanted while one of them is ticked.
+    final found = <String, LibraryListing>{};
+    final albums = <String, Set<String>>{};
     // One album at a time, so one that fails does not hide the others.
     for (final albumId in albumIds) {
       try {
         await for (final listed in _shared.sharedListing({albumId})) {
-          if (seen.add(listed.localId)) yield listed.asShared();
+          if (own.contains(listed.localId)) continue;
+          found[listed.localId] = listed;
+          (albums[listed.localId] ??= {}).add(albumId);
         }
       } on LibraryPlatformFailed {
         final unlisted = onUnlisted;
         if (unlisted == null) rethrow;
         unlisted();
       }
+    }
+    for (final listed in found.values) {
+      yield listed.asShared(albums[listed.localId]!);
     }
   }
 

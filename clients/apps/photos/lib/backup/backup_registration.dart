@@ -29,6 +29,7 @@ final class BackupRegistrationRequest {
     required this.policy,
     required this.since,
     this.albums,
+    this.sharedAlbums,
   });
 
   /// The account the device is set up for.
@@ -45,6 +46,9 @@ final class BackupRegistrationRequest {
 
   /// The ids of the picked albums, or `null` for all photos.
   final Set<String>? albums;
+
+  /// The ids of the ticked iCloud Shared Albums, or `null` for none.
+  final Set<String>? sharedAlbums;
 }
 
 /// Why a registration did not finish. Nothing here carries a name, path or server message.
@@ -166,6 +170,7 @@ final class BackupContinueRequest {
     required this.since,
     required this.access,
     this.albums,
+    this.sharedAlbums,
   });
 
   /// The account the device is set up for.
@@ -185,6 +190,9 @@ final class BackupContinueRequest {
 
   /// The ids of the picked albums, or `null` for all photos.
   final Set<String>? albums;
+
+  /// The ids of the ticked iCloud Shared Albums, or `null` for none.
+  final Set<String>? sharedAlbums;
 }
 
 /// A device that is bound to the folder the person chose, and whose setup is still pending: the
@@ -792,6 +800,7 @@ final class BackupRegistrar {
         policy: request.policy,
         since: request.since,
         albums: request.albums,
+        sharedAlbums: request.sharedAlbums,
         requireActive: requireActive,
       );
       requireActive();
@@ -850,6 +859,7 @@ final class BackupRegistrar {
         policy: request.policy,
         since: request.since,
         albums: request.albums,
+        sharedAlbums: request.sharedAlbums,
         requireActive: requireActive,
       );
       return BackupRegistered(
@@ -961,6 +971,7 @@ final class BackupRegistrar {
         policy: request.policy,
         since: request.since,
         albums: request.albums,
+        sharedAlbums: request.sharedAlbums,
         continueFolder: folder,
         confirmedAccess: request.access,
         requireActive: requireActive,
@@ -1192,6 +1203,7 @@ final class BackupRegistrar {
     ExistingDeviceFolder? continueFolder,
     BackupAccess? confirmedAccess,
     Set<String>? albums,
+    Set<String>? sharedAlbums,
   }) async {
     final path = '${durable.path}/$backupSetupFileName';
     final record = _setupRecord(
@@ -1206,6 +1218,7 @@ final class BackupRegistrar {
       continueFolder: continueFolder,
       confirmedAccess: confirmedAccess,
       albums: albums,
+      sharedAlbums: sharedAlbums,
     );
     await _replaceSetupFile(path, record, temporaryToken(), requireActive);
   }

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:drift/drift.dart';
 
 import 'account_scope.dart';
@@ -10,6 +12,16 @@ export 'account_scope.dart';
 export 'asset_model.dart';
 export 'ledger_database.dart' show AssetRow, DeviceRow, RunRow, ledgerStatuses;
 export 'ledger_errors.dart';
+
+/// Whether [row] came from shared albums of which none is in [ticked] any more, so that nothing
+/// of it may be sent (mobile-apps A37).
+bool fromUntickedAlbum(AssetRow row, Set<String>? ticked) {
+  final albums = row.sharedAlbumIds;
+  if (albums == null) return false;
+  return !(jsonDecode(albums) as List<Object?>).any(
+    (id) => ticked?.contains(id) ?? false,
+  );
+}
 
 /// The version of a library item and its hashed content that a row stands for: a long upload
 /// carries it and passes it to the writes that end the upload, so a row that was replaced
@@ -280,6 +292,13 @@ final class BackupLedger {
       final modifiedAt = r.modifiedAt.toUtc().millisecondsSinceEpoch;
       final takenAt = r.takenAt?.toUtc().millisecondsSinceEpoch;
       final row = await _byKey(key).getSingleOrNull();
+      final shared = r.sharedAlbums.isEmpty
+          ? null
+          : jsonEncode(r.sharedAlbums.toList()..sort());
+      // Where it comes from says nothing about its content, so it alone resets nothing.
+      if (row != null && row.sharedAlbumIds != shared) {
+        await _update(key, AssetsCompanion(sharedAlbumIds: Value(shared)));
+      }
       if (row == null) {
         await _db
             .into(_db.assets)
@@ -291,6 +310,7 @@ final class BackupLedger {
                 modifiedAt: modifiedAt,
                 status: 'pending',
                 takenAt: Value(takenAt),
+                sharedAlbumIds: Value(shared),
               ),
             );
         added++;
@@ -445,6 +465,29 @@ final class BackupLedger {
       ..limit(1);
     return (await query.get()).isNotEmpty;
   });
+
+  /// The local ids of the shared-album items of [deviceId] that wait because they could not be
+  /// read.
+  Future<Set<String>> unreadSharedIds(String deviceId) => _read(() async {
+    final query = _db.select(_db.assets)..where(_waitsShared(deviceId));
+    return {for (final row in await query.get()) row.localId};
+  });
+
+  /// How many of the items [unreadSharedIds] names each shared album holds, by album id.
+  Future<Map<String, int>> unreadSharedByAlbum(String deviceId) => _read(
+    () async {
+      final query = _db.select(_db.assets)..where(_waitsShared(deviceId));
+      final items = <String, Set<String>>{};
+      for (final row in await query.get()) {
+        final albums = row.sharedAlbumIds;
+        if (albums == null) continue;
+        for (final id in jsonDecode(albums) as List<Object?>) {
+          (items[id! as String] ??= {}).add(row.localId);
+        }
+      }
+      return {for (final entry in items.entries) entry.key: entry.value.length};
+    },
+  );
 
   Expression<bool> Function($AssetsTable) _waitsShared(String deviceId) =>
       (a) =>
@@ -1023,6 +1066,38 @@ final class BackupLedger {
     final dropped = [
       for (final row in rows)
         if (!keep(row.localId)) row,
+    ];
+    for (final row in dropped) {
+      await (_db.delete(_db.assets)..where(
+            (a) =>
+                a.deviceId.equals(deviceId) &
+                a.localId.equals(row.localId) &
+                a.resource.equals(row.resource),
+          ))
+          .go();
+    }
+    return dropped;
+  });
+
+  /// Deletes the unsettled rows of [deviceId] that came from shared albums of which none is in
+  /// [ticked], and returns them. Nothing is listed: the row says where it is from, so an album
+  /// the phone no longer shows is left out all the same. A row with a Files link stays.
+  Future<List<AssetRow>> dropUnticked(
+    String deviceId, {
+    required Set<String>? ticked,
+  }) => _tx(() async {
+    final rows =
+        await (_db.select(_db.assets)..where(
+              (a) =>
+                  a.deviceId.equals(deviceId) &
+                  a.status.isNotIn(const ['done']) &
+                  a.fileId.isNull() &
+                  a.sharedAlbumIds.isNotNull(),
+            ))
+            .get();
+    final dropped = [
+      for (final row in rows)
+        if (fromUntickedAlbum(row, ticked)) row,
     ];
     for (final row in dropped) {
       await (_db.delete(_db.assets)..where(

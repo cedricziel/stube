@@ -151,7 +151,11 @@ impl Pipeline {
             .dispatch
             .call(entry.owner(), &tool.action, ctx, args)
             .await;
-        if result.is_err()
+        // Only a refusal (not found, conflict, validation) says that nothing happened. After
+        // any other failure the tool may have taken effect, so the answer stays used and the
+        // next try asks again.
+        if let Err(problem) = &result
+            && problem.status().is_client_error()
             && let (Some(nonce), Some(gate)) = (confirmed, gate)
             && let Some(household) = ctx.principal().household_id()
         {
