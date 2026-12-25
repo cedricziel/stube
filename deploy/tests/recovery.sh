@@ -95,7 +95,6 @@ export STUBE_OPS__SECRETS_DIR="$work/keys/db"
 PATH="$work" reject 1 "$bin" backup verify "$set_path"
 STUBE_OPS__DB_HOST=wrong reject 2 "$bin" backup verify "$set_path" --deep 2>error
 grep -q 'provisioning' error
-psql -v ON_ERROR_STOP=1 -c "ALTER ROLE stube_admin SET idle_session_timeout = '2s'"
 ln -s "$(command -v pg_restore)" real-restore
 mkdir check-client
 cat >check-client/pg_restore <<'CHECK'
@@ -103,7 +102,13 @@ cat >check-client/pg_restore <<'CHECK'
 if [ "$1" = --no-owner ]; then
     case "$PGUSER" in stube_drill_*) ;; *) exit 1 ;; esac
     test "$PGUSER" = "$PGDATABASE" || exit 1
-    sleep 3
+    if [ -f delay-restore ]; then
+        sleep 3
+    else
+        test "$(psql -XAtc "SELECT EXISTS (SELECT FROM pg_locks
+        WHERE locktype='advisory' AND granted AND database=(SELECT oid FROM pg_database WHERE datname='stube')
+        AND objid = (hashtextextended(current_database(), 0) & 4294967295)::oid)")" = t || exit 1
+    fi
 fi
 exec ./real-restore "$@"
 CHECK
@@ -121,6 +126,8 @@ manifest['rows']['core.blobs'] += 1
 with open(path, 'w') as f:
     json.dump(manifest, f)
 PY
+psql -v ON_ERROR_STOP=1 -c "ALTER ROLE stube_admin SET idle_session_timeout = '2s'"
+touch delay-restore
 reject 3 "$bin" backup verify "$set_path" --deep
 test "$(psql -Atc "SELECT count(*) FROM pg_database WHERE datname LIKE 'stube_drill_%'")" = 0
 test "$(psql -Atc "SELECT count(*) FROM pg_roles WHERE rolname LIKE 'stube_drill_%'")" = 0
