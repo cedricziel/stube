@@ -1401,13 +1401,15 @@ fn tool_audit(services: &SharedServices) -> Arc<stube_mcp::audit::Audit> {
     audit
 }
 
-/// Asks the person before a destructive tool runs.
+/// Asks the person before a destructive tool runs, and cleans up used answers.
 fn tool_confirmation(services: &SharedServices) -> Arc<stube_mcp::confirm::Confirm> {
-    Arc::new(stube_mcp::confirm::Confirm::new(
+    let confirm = Arc::new(stube_mcp::confirm::Confirm::new(
         Arc::clone(&services.sealer),
         Arc::new(stube_mcp::confirm::PgNonces::new(services.db.clone())),
         Arc::new(stube_mcp::approvals::PgApprovals::new(services.db.clone())),
-    ))
+    ));
+    stube_mcp::confirm::Confirm::spawn_sweeper(&confirm, services.db.clone());
+    confirm
 }
 
 /// Starts identity, then the modules of `order` (recording each in

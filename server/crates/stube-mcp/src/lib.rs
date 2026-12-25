@@ -23,11 +23,18 @@ use stube_sdk::events::EventType;
 use stube_sdk::{Migration, ModuleError};
 
 /// The migrations of `core/mcp`, applied after `core/db`.
-const MIGRATIONS: [Migration; 1] = [Migration {
-    version: 1,
-    name: "mcp_approvals",
-    sql: include_str!("../migrations/0001_mcp_approvals.sql"),
-}];
+const MIGRATIONS: [Migration; 2] = [
+    Migration {
+        version: 1,
+        name: "mcp_approvals",
+        sql: include_str!("../migrations/0001_mcp_approvals.sql"),
+    },
+    Migration {
+        version: 2,
+        name: "mcp_confirmation_sweep",
+        sql: include_str!("../migrations/0002_mcp_confirmation_sweep.sql"),
+    },
+];
 
 /// The MCP tables' migrations, tracked as `core/mcp` in schema `core`.
 #[must_use]

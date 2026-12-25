@@ -8,8 +8,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use axum::body::Body;
+use axum::body::{Body, BodyDataStream};
 use axum::http::{Request, header};
+use futures_util::StreamExt as _;
 use serde_json::{Value, json};
 use stube_db::households::Households;
 use stube_db::migrate::migrate;
@@ -20,7 +21,9 @@ use stube_mcp::audit::{Audit, Memory, Outcome};
 use stube_mcp::auth::Approved;
 use stube_mcp::catalog::{Catalog, Enablement};
 use stube_mcp::config::McpConfig;
-use stube_mcp::confirm::{Caller, Confirm, Decision, PgNonces, STATE_TTL};
+use stube_mcp::confirm::{
+    Asking, Caller, Confirm, Decision, Nonces as _, PgNonces, STATE_TTL, sweep_expired,
+};
 use stube_mcp::endpoint;
 use stube_mcp::pipeline::Dispatch;
 use stube_sdk::household_modules::HouseholdModules;
@@ -587,7 +590,7 @@ async fn expired_state_reasks() {
     };
     let caller = Caller {
         principal: &principal,
-        can_ask: true,
+        asking: Asking::Again,
         state: None,
         responses: None,
     };
@@ -623,4 +626,161 @@ async fn expired_state_reasks() {
         .await
         .unwrap();
     assert!(matches!(in_time, Decision::Confirmed(_)), "{in_time:?}");
+}
+
+/// Sends a 2025-11-25 message and returns the session it answers in and its body.
+async fn legacy(
+    harness: &Harness,
+    session: Option<&str>,
+    message: Value,
+) -> (Option<String>, Body) {
+    let mut request = Request::post("/mcp")
+        .header(header::HOST, "127.0.0.1:8080")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::ACCEPT, "application/json, text/event-stream")
+        .header("mcp-protocol-version", "2025-11-25");
+    if let Some(session) = session {
+        request = request.header("mcp-session-id", session);
+    }
+    let mut request = request.body(Body::from(message.to_string())).unwrap();
+    request.extensions_mut().insert(
+        Principal::mint(
+            PrincipalKind::Agent,
+            Jti::new("t"),
+            Scopes::from_iter(["demo:write"]),
+        )
+        .with_household_id(harness.household)
+        .with_account_id(harness.account)
+        .with_client_id(ClientId::new("agent")),
+    );
+    request.extensions_mut().insert(Approved(Arc::new(Approval {
+        tool_snapshot: vec!["demo_delete".to_owned()],
+        ..approval(false)
+    })));
+    let response = harness.app.clone().oneshot(request).await.unwrap();
+    assert!(response.status().is_success(), "{}", response.status());
+    let session = response
+        .headers()
+        .get("mcp-session-id")
+        .map(|id| id.to_str().unwrap().to_owned());
+    (session, response.into_body())
+}
+
+/// The next JSON-RPC message of the event stream `body`.
+async fn next_message(body: &mut BodyDataStream) -> Value {
+    let wait = Duration::from_secs(10);
+    loop {
+        let frame = tokio::time::timeout(wait, body.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let data = String::from_utf8(frame.to_vec()).unwrap();
+        let message = data
+            .lines()
+            .filter_map(|line| line.strip_prefix("data:"))
+            .find_map(|line| serde_json::from_str(line.trim()).ok());
+        if let Some(message) = message {
+            return message;
+        }
+    }
+}
+
+/// What the call of `demo_delete` returns in a 2025-11-25 session whose person answers
+/// with `answer`; the approval is revoked first when `revoke` is set.
+async fn legacy_call(harness: &Harness, answer: Value, revoke: bool) -> Value {
+    let (session, _) = legacy(
+        harness,
+        None,
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-11-25",
+            "capabilities": {"elicitation": {}},
+            "clientInfo": {"name": "test", "version": "1"},
+        }}),
+    )
+    .await;
+    let session = session.unwrap();
+    let ready = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
+    drop(legacy(harness, Some(&session), ready).await);
+    let call = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+        "name": "demo_delete", "arguments": {"id": ITEM},
+    }});
+    let (_, body) = legacy(harness, Some(&session), call).await;
+    let mut stream = body.into_data_stream();
+
+    let question = next_message(&mut stream).await;
+    assert_eq!(question["method"], "elicitation/create", "{question}");
+    assert_eq!(
+        question["params"]["message"],
+        format!("Delete item: 1 object: {ITEM}")
+    );
+    assert_eq!(harness.runs(), 0);
+    if revoke {
+        *harness.stored.0.lock().unwrap() = None;
+    }
+    let reply = json!({"jsonrpc": "2.0", "id": question["id"], "result": answer});
+    drop(legacy(harness, Some(&session), reply).await);
+    next_message(&mut stream).await["result"].clone()
+}
+
+#[tokio::test]
+async fn legacy_session_elicits_inline() {
+    let accept = json!({"action": "accept", "content": {"confirm": true}});
+    let harness = Harness::new().await;
+    let result = legacy_call(&harness, accept.clone(), false).await;
+    assert_ne!(result["isError"], true, "{result}");
+    assert_eq!(harness.runs(), 1);
+
+    for answer in [
+        json!({"action": "decline"}),
+        json!({"action": "cancel"}),
+        json!({"action": "accept", "content": {"confirm": false}}),
+    ] {
+        let harness = Harness::new().await;
+        let result = legacy_call(&harness, answer, false).await;
+        assert_eq!(
+            problem(&result)["type"],
+            "urn:stube:problem:mcp:confirmation-declined"
+        );
+        assert_eq!(harness.runs(), 0);
+    }
+
+    // Revoked while the question was open.
+    let harness = Harness::new().await;
+    let result = legacy_call(&harness, accept, true).await;
+    assert_eq!(
+        problem(&result)["type"],
+        "urn:stube:problem:unauthenticated"
+    );
+    assert_eq!(harness.runs(), 0);
+}
+
+#[tokio::test]
+async fn expired_nonces_are_swept() {
+    let harness = Harness::new().await;
+    let nonces = PgNonces::new(harness.test_db.db().clone());
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let (old, current) = (uuid::Uuid::now_v7(), uuid::Uuid::now_v7());
+    for (nonce, expires) in [(old, now - 3660), (current, now - 60)] {
+        assert!(
+            nonces
+                .claim(harness.household, nonce, expires)
+                .await
+                .unwrap()
+        );
+    }
+
+    let swept = sweep_expired(harness.test_db.db()).await.unwrap();
+
+    assert_eq!(swept, 1);
+    // One that just expired stays used, in case the clocks differ.
+    assert!(
+        !nonces
+            .claim(harness.household, current, now - 60)
+            .await
+            .unwrap()
+    );
 }
