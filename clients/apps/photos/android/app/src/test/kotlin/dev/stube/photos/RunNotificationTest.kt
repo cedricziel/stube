@@ -16,11 +16,19 @@ class RunNotificationTest {
     }
 
     @Test
-    fun `two runs have a short title and both counts`() {
+    fun `two runs have one short count, and each its own in the text below`() {
         val text = RunNotification.text(mapOf("backup" to at(4, 6), "share" to at(1, 2)))
         assertEquals("Backing up and sharing", text.title)
-        assertEquals("4 of 6 · 1 of 2", text.count)
+        assertEquals("5 of 8", text.count)
+        assertEquals("Backup: 4 of 6 · Shared: 1 of 2", text.detail)
         assertNull(text.bar)
+    }
+
+    @Test
+    fun `with a total unknown the short count says how many are done`() {
+        val text = RunNotification.text(mapOf("backup" to at(4, null), "share" to at(1, 2)))
+        assertEquals("5 done", text.count)
+        assertEquals("Backup: 4 done so far · Shared: 1 of 2", text.detail)
     }
 
     @Test

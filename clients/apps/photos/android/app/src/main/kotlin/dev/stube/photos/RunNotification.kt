@@ -14,8 +14,9 @@ object RunNotification {
 
     data class Bar(val max: Int, val progress: Int)
 
-    // [bar] is null where there is none to draw.
-    data class Text(val title: String, val count: String, val bar: Bar?)
+    // [count] shows beside the title and [detail] once opened; [bar] is null where there is none
+    // to draw.
+    data class Text(val title: String, val count: String, val detail: String, val bar: Bar?)
 
     private const val FINE = 1000
 
@@ -25,11 +26,19 @@ object RunNotification {
         val share = runs[BackupRunService.SHARE]
         if (backup != null && share != null) {
             // Two runs have no one bar.
-            return Text("Backing up and sharing", "${count(backup)} · ${count(share)}", null)
+            // There is room for one short count beside the title.
+            val done = backup.done + share.done
+            val total = backup.total?.let { first -> share.total?.let { first + it } }
+            return Text(
+                "Backing up and sharing",
+                total?.let { "$done of $it" } ?: "$done done",
+                "Backup: ${count(backup)} · Shared: ${count(share)}",
+                null,
+            )
         }
         val one = share ?: backup ?: Reading(0, null)
         val title = if (share != null) "Adding shared photos" else "Backing up your photos"
-        return Text(title, count(one), bar(one))
+        return Text(title, count(one), count(one), bar(one))
     }
 
     private fun count(run: Reading) =
