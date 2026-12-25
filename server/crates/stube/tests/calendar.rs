@@ -263,23 +263,7 @@ async fn phone_put_moves_one_occurrence() {
             .status,
         428
     );
-    for query in [QUERY, &multiget(path)] {
-        let refreshed = b.send("REPORT", COLLECTION, &[("Depth", "1")], query);
-        assert_eq!(refreshed.status, 207);
-        assert_eq!(
-            refreshed
-                .text
-                .matches("RECURRENCE-ID;TZID=Europe/Berlin:20270328T090000")
-                .count(),
-            1
-        );
-        assert!(
-            refreshed
-                .text
-                .contains("DTSTART;TZID=Europe/Berlin:20270328T110000")
-        );
-        assert!(!refreshed.text.contains("Private appointment"));
-    }
+    assert_refreshed(&b, path);
     let export = b.send(
         "GET",
         path,
@@ -316,4 +300,24 @@ async fn phone_put_moves_one_occurrence() {
     );
     assert_eq!(importer.send("GET", path, &[], "").text, MOVED);
     fresh.stop().await;
+}
+
+fn assert_refreshed(phone: &Phone, path: &str) {
+    for query in [QUERY, &multiget(path)] {
+        let refreshed = phone.send("REPORT", COLLECTION, &[("Depth", "1")], query);
+        assert_eq!(refreshed.status, 207);
+        assert_eq!(
+            refreshed
+                .text
+                .matches("RECURRENCE-ID;TZID=Europe/Berlin:20270328T090000")
+                .count(),
+            1
+        );
+        assert!(
+            refreshed
+                .text
+                .contains("DTSTART;TZID=Europe/Berlin:20270328T110000")
+        );
+        assert!(!refreshed.text.contains("Private appointment"));
+    }
 }
