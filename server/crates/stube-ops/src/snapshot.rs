@@ -47,13 +47,15 @@ async fn objects(conn: &mut PgConnection, set: &Path, previous: Option<&Path>) -
         let obj = Object {
             household,
             hash,
-            size: size.try_into().map_err(|_| Error::Integrity)?,
+            size: size
+                .try_into()
+                .map_err(|_| Error::Integrity("a blob size in core.blobs".to_owned()))?,
         };
         let path = obj.path()?;
         let dest = blobs.join(&path);
         let source = data().join(&path);
         if !source.is_file() {
-            return Err(Error::Integrity);
+            return Err(super::damaged(&source));
         }
         let mut linked = false;
         if let Some(previous) = previous {
@@ -114,10 +116,36 @@ pub(super) async fn create(kind: &str, previous: Option<&Path>) -> Result<PathBu
     let parent = root().join(kind);
     directory(&parent, true)?;
     let set = parent.join(format!("{timestamp}-{version}"));
+    // Fails when the directory exists, so what follows only ever removes this run's own.
     directory(&set, false)?;
+    let written = write(kind, &set, previous, now, &url, &snapshot, major, tx).await;
+    if let Err(error) = written {
+        // The first failure is the one to report.
+        let _ = fs::remove_dir_all(&set);
+        return Err(error);
+    }
+    Ok(set)
+}
+
+/// Fills the new directory `set`, the manifest last.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the second half of `create`, split so that its failure can be cleaned up"
+)]
+async fn write(
+    kind: &str,
+    set: &Path,
+    previous: Option<&Path>,
+    now: OffsetDateTime,
+    url: &Url,
+    snapshot: &str,
+    major: i32,
+    mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
+) -> Result<()> {
+    let version = env!("CARGO_PKG_VERSION");
     let dump = set.join("database.dump");
     let output = private(&dump)?;
-    pg::dump(&url, &snapshot, output.try_clone()?).await?;
+    pg::dump(url, snapshot, output.try_clone()?).await?;
     output.sync_all()?;
     let keys: Vec<(i32, String)> = sqlx::query_as("SELECT version, left(encode(sha256(key_check),'hex'),16) FROM core.sealing_keys ORDER BY version").fetch_all(&mut *tx).await?;
     if keys.is_empty() {
@@ -129,7 +157,7 @@ pub(super) async fn create(kind: &str, previous: Option<&Path>) -> Result<PathBu
         .collect();
     let digest: String = sqlx::query_scalar("SELECT encode(sha256(convert_to(string_agg(source || ':' || version || ':' || encode(checksum,'hex'), E'\\n' ORDER BY source,version),'UTF8')),'hex') FROM core.schema_migrations").fetch_one(&mut *tx).await?;
     let rows = super::verify::counts(&mut tx).await?;
-    let blobs = objects(&mut tx, &set, previous).await?;
+    let blobs = objects(&mut tx, set, previous).await?;
     tx.commit().await?;
     let manifest = json!({
         "format":1,"kind":kind,"status":"complete","stube_version":version,
@@ -143,6 +171,6 @@ pub(super) async fn create(kind: &str, previous: Option<&Path>) -> Result<PathBu
     file.write_all(manifest.to_string().as_bytes())?;
     file.sync_all()?;
     fs::rename(tmp, set.join("manifest.json"))?;
-    File::open(&set)?.sync_all()?;
-    Ok(set)
+    File::open(set)?.sync_all()?;
+    Ok(())
 }

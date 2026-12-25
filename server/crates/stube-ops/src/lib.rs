@@ -33,8 +33,17 @@ enum Error {
     Occupied,
     Database,
     Storage(io::Error),
-    Integrity,
-    Newer { made_by: String, migration: String },
+    /// Names the file, table or record that is wrong.
+    Integrity(String),
+    Newer {
+        made_by: String,
+        migration: String,
+    },
+}
+
+/// The file that is missing, unreadable or not what the set records.
+fn damaged(path: &Path) -> Error {
+    Error::Integrity(path.display().to_string())
 }
 
 impl From<io::Error> for Error {
@@ -87,6 +96,12 @@ pub async fn run(args: &[OsString], known: &KnownMigrations) -> ExitCode {
                     "check command and credentials: backup create --with-blobs needs a read-only BYPASSRLS login, deep verification and restore need provisioning credentials"
                         .to_owned(),
                 ),
+                Error::Database if args.starts_with(&["backup", "create"]) => (
+                    1,
+                    "database operation failed; check PostgreSQL tools, credentials and the free \
+                     space at the backup destination"
+                        .to_owned(),
+                ),
                 Error::Database => (
                     1,
                     "database operation failed; check PostgreSQL tools and credentials".to_owned(),
@@ -96,9 +111,9 @@ pub async fn run(args: &[OsString], known: &KnownMigrations) -> ExitCode {
                     2,
                     newer::message(&made_by, env!("CARGO_PKG_VERSION"), &migration),
                 ),
-                Error::Integrity => (
+                Error::Integrity(what) => (
                     3,
-                    "missing data, checksum mismatch or inconsistent restore".to_owned(),
+                    format!("missing data, checksum mismatch or inconsistent restore: {what}"),
                 ),
             };
             let _ = writeln!(io::stderr(), "stube: {message}");
@@ -166,7 +181,9 @@ struct Object {
 impl Object {
     fn path(&self) -> Result<PathBuf> {
         if self.hash.len() != 64 || !self.hash.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(Error::Integrity);
+            return Err(Error::Integrity(
+                "an object hash in manifest.json".to_owned(),
+            ));
         }
         Ok(Path::new("v1")
             .join(self.household.to_string())
@@ -179,7 +196,7 @@ impl Object {
         let mut hash = blake3::Hasher::new();
         let size = io::copy(&mut regular(path)?, &mut hash)?;
         if size != self.size || hash.finalize().to_hex().as_str() != self.hash {
-            return Err(Error::Integrity);
+            return Err(damaged(path));
         }
         Ok(())
     }
@@ -194,7 +211,7 @@ fn regular(path: &Path) -> Result<File> {
         let name = match part {
             Component::Normal(name) => name,
             Component::RootDir | Component::CurDir => continue,
-            _ => return Err(Error::Integrity),
+            _ => return Err(damaged(path)),
         };
         file = openat(
             &file,
@@ -202,11 +219,11 @@ fn regular(path: &Path) -> Result<File> {
             OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
             Mode::empty(),
         )
-        .map_err(|_| Error::Integrity)?
+        .map_err(|_| damaged(path))?
         .into();
     }
     if !file.metadata()?.is_file() {
-        return Err(Error::Integrity);
+        return Err(damaged(path));
     }
     Ok(file)
 }

@@ -36,19 +36,23 @@ pub(super) fn message(made_by: &str, current: &str, migration: &str) -> String {
     }
 }
 
+fn records_damaged() -> Error {
+    Error::Integrity("the migration records in database.dump".to_owned())
+}
+
 /// The first record in the `COPY` data of `core.schema_migrations` that `known` lacks.
 fn unknown(records: &str, known: &KnownMigrations) -> Result<Option<String>> {
     let mut lines = records.lines();
     lines
         .find(|line| line.starts_with("COPY core.schema_migrations (source, version,"))
-        .ok_or(Error::Integrity)?;
+        .ok_or_else(records_damaged)?;
     for line in lines.take_while(|line| *line != "\\.") {
         let mut fields = line.split('\t');
-        let source = fields.next().ok_or(Error::Integrity)?;
+        let source = fields.next().ok_or_else(records_damaged)?;
         let version: u32 = fields
             .next()
             .and_then(|version| version.parse().ok())
-            .ok_or(Error::Integrity)?;
+            .ok_or_else(records_damaged)?;
         if known.get(source).is_none_or(|latest| version > *latest) {
             return Ok(Some(format!("{source} version {version}")));
         }

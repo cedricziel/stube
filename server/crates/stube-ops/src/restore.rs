@@ -89,7 +89,7 @@ pub(super) async fn restore(
         let dest = stage.path().join(name);
         copy(&set.join("blobs").join(name), &dest)?;
         if super::checksum(&dest)? != *hash {
-            return Err(Error::Integrity);
+            return Err(super::damaged(&set.join("blobs").join(name)));
         }
     }
     empty(&mut conn).await?;

@@ -201,3 +201,7 @@ Requires: api-gateway group 13 ("OpenAPI document (scope `server`)"); api-gatewa
 ## 34. Refuse a set from a newer server
 
 - [x] 34.1 Refuse, before changing anything, a set whose dump records a migration this server does not have. Prove with `newer::tests::only_a_migration_this_server_lacks_is_newer` and `deploy/tests/recovery.sh`.
+
+## 35. Failed runs and damaged sets
+
+- [x] 35.1 Remove the set a failed `backup create` run made, and only that one; name the file or table in integrity errors. Prove with `deploy/tests/recovery.sh`.

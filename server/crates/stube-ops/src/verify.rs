@@ -10,7 +10,7 @@ use stube_db::{Db, DbSettings, invariants};
 use url::Url;
 use uuid::Uuid;
 
-use super::{Error, Object, Result, checksum, finish, pg, setting};
+use super::{Error, Object, Result, checksum, damaged, finish, pg, setting};
 
 #[derive(Deserialize)]
 pub(super) struct Manifest {
@@ -59,8 +59,9 @@ fn hexadecimal(value: &str, length: usize) -> bool {
 }
 
 pub(super) fn inventory(set: &Path) -> Result<Manifest> {
-    let file = super::regular(&set.join("manifest.json"))?;
-    let m: Manifest = serde_json::from_reader(file).map_err(|_| Error::Integrity)?;
+    let manifest = set.join("manifest.json");
+    let file = super::regular(&manifest)?;
+    let m: Manifest = serde_json::from_reader(file).map_err(|_| damaged(&manifest))?;
     let dir = set.join("blobs");
     if m.format != 1
         || m.status != "complete"
@@ -76,10 +77,6 @@ pub(super) fn inventory(set: &Path) -> Result<Manifest> {
         || !hexadecimal(&m.database.sha256, 64)
         || m.database.file != "database.dump"
         || m.database.bytes == 0
-        || super::regular(&set.join("database.dump"))?
-            .metadata()?
-            .len()
-            != m.database.bytes
         || m.blobs.mode != "included"
         || m.blobs.count != m.blobs.objects.len()
         || m.rows.is_empty()
@@ -93,7 +90,11 @@ pub(super) fn inventory(set: &Path) -> Result<Manifest> {
         })
         || !m.blobs.metadata.contains_key(Path::new("v1/README.txt"))
     {
-        return Err(Error::Integrity);
+        return Err(damaged(&manifest));
+    }
+    let dump = set.join("database.dump");
+    if super::regular(&dump)?.metadata()?.len() != m.database.bytes {
+        return Err(damaged(&dump));
     }
     for (path, expected) in &m.blobs.metadata {
         let valid = match path
@@ -108,19 +109,22 @@ pub(super) fn inventory(set: &Path) -> Result<Manifest> {
             _ => false,
         };
         if !valid || !hexadecimal(expected, 64) {
-            return Err(Error::Integrity);
+            return Err(damaged(&manifest));
         }
         super::regular(&dir.join(path))?;
     }
     let mut total = 0u64;
     for object in &m.blobs.objects {
-        if super::regular(&dir.join(object.path()?))?.metadata()?.len() != object.size {
-            return Err(Error::Integrity);
+        let path = dir.join(object.path()?);
+        if super::regular(&path)?.metadata()?.len() != object.size {
+            return Err(damaged(&path));
         }
-        total = total.checked_add(object.size).ok_or(Error::Integrity)?;
+        total = total
+            .checked_add(object.size)
+            .ok_or_else(|| damaged(&manifest))?;
     }
     if total != m.blobs.bytes {
-        return Err(Error::Integrity);
+        return Err(damaged(&manifest));
     }
     Ok(m)
 }
@@ -129,12 +133,13 @@ pub(super) async fn inspect(set: &Path) -> Result<Manifest> {
     let m = inventory(set)?;
     let dump = set.join("database.dump");
     if checksum(&dump)? != m.database.sha256 {
-        return Err(Error::Integrity);
+        return Err(damaged(&dump));
     }
     pg::list(&dump).await?;
     for (path, expected) in &m.blobs.metadata {
-        if checksum(&set.join("blobs").join(path))? != *expected {
-            return Err(Error::Integrity);
+        let path = set.join("blobs").join(path);
+        if checksum(&path)? != *expected {
+            return Err(damaged(&path));
         }
     }
     for object in &m.blobs.objects {
@@ -190,6 +195,11 @@ pub(super) fn credentials() -> Result<(Url, Url)> {
     Ok((app, admin))
 }
 
+/// The restored `table` does not hold what the manifest records.
+fn wrong(table: &str) -> Error {
+    Error::Integrity(format!("{table} differs from manifest.json"))
+}
+
 pub(super) async fn load(set: &Path, manifest: &Manifest, app: &Url, admin: &Url) -> Result<()> {
     let db = Db::connect_lazy(&DbSettings {
         url: app.to_string(),
@@ -209,7 +219,7 @@ pub(super) async fn load(set: &Path, manifest: &Manifest, app: &Url, admin: &Url
     pg::restore(app, &set.join("database.dump")).await?;
     invariants::check_schema(&db)
         .await
-        .map_err(|_| Error::Integrity)?;
+        .map_err(|e| Error::Integrity(e.to_string()))?;
     // Only the offline owner reads restored data. The exclusive locks and
     // FORCE changes disappear together on rollback, including on errors.
     let mut inventory = db.pool().begin().await?;
@@ -241,7 +251,7 @@ pub(super) async fn load(set: &Path, manifest: &Manifest, app: &Url, admin: &Url
             objects.get(&(*id, hash.as_str())).copied() != u64::try_from(*size).ok()
         })
     {
-        return Err(Error::Integrity);
+        return Err(wrong("core.blobs"));
     }
     let keys:Vec<(i32,String)>=sqlx::query_as(
         "SELECT version,left(encode(sha256(key_check),'hex'),16) FROM core.sealing_keys ORDER BY version"
@@ -255,13 +265,18 @@ pub(super) async fn load(set: &Path, manifest: &Manifest, app: &Url, admin: &Url
                     || format!("v{version}:{digest}") != key.fingerprint
             })
     {
-        return Err(Error::Integrity);
+        return Err(wrong("core.sealing_keys"));
     }
     let rows = counts(&mut inventory).await?;
     inventory.rollback().await?;
     db.pool().close().await;
     if rows != manifest.rows {
-        return Err(Error::Integrity);
+        let table = manifest
+            .rows
+            .keys()
+            .chain(rows.keys())
+            .find(|table| rows.get(*table) != manifest.rows.get(*table));
+        return Err(wrong(table.map_or("a table", String::as_str)));
     }
     Ok(())
 }
@@ -398,8 +413,8 @@ mod tests {
     #[test]
     fn cleanup_failure_preserves_verification_error() {
         assert!(matches!(
-            finish("drill", Err(Error::Integrity), Err(Error::Database)),
-            Err(Error::Integrity)
+            finish("drill", Err(wrong("t")), Err(Error::Database)),
+            Err(Error::Integrity(_))
         ));
         assert!(matches!(
             finish("drill", Ok(()), Err(Error::Database)),

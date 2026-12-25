@@ -15,6 +15,20 @@ A backup set SHALL be a directory `<backups>/<kind>/<UTC timestamp>-<version>/` 
 - **WHEN** a backup is killed after the dump was written and before the manifest rename
 - **THEN** the directory has no `manifest.json`, `stube backup list` shows it as `incomplete`, and retention pruning removes it at the next run
 
+#### Scenario: A run that fails
+
+- **WHEN** a backup fails, for instance on a full destination
+- **THEN** the run removes the set directory it made and no other
+
+### Requirement: A damaged set is named
+
+When a set or a restore does not match what the manifest records, the command SHALL exit 3 and name the file or table that differs.
+
+#### Scenario: Changed dump
+
+- **WHEN** `database.dump` no longer has the recorded checksum
+- **THEN** the message names `database.dump`
+
 ### Requirement: The manifest records what a restore needs to know
 
 `manifest.json` SHALL contain `format: 1`, `kind`, `status`, `stube_version`, `created_at`, `postgres_major`, `applied_set_digest`, the dump's size and SHA-256, a blob section and the key fingerprints, and SHALL NOT contain key bytes or credentials. Without `--with-blobs` the blob section says `mode: "referenced"` and `valid_for_restore_until` equals `created_at` plus `blobs.gc_grace`.
