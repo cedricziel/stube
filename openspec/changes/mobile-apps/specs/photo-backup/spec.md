@@ -626,6 +626,11 @@ When `/me/households` lists a restore this account and device have not seen, the
 - **WHEN** an album the app made after the backup is gone, or a photo of an album is sent again, at once or once it is covered again
 - **THEN** a later run makes the album again and puts the photo back, and albums the server still has or that are older than the backup are left as they are
 
+#### Scenario: Told without opening Backup
+
+- **WHEN** items are gone for good, or a shared album holds the check up
+- **THEN** the Library says so with Open Backup until the count is dismissed or the check finishes, says nothing there about items that are only sent again, and still says there that automatic backup is overdue
+
 #### Scenario: An older server
 
 - **WHEN** the server lists no restores field
