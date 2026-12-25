@@ -1,0 +1,224 @@
+//! A single shared calendar in each participating household.
+mod api;
+mod dav;
+use stube_ical::Series;
+use stube_sdk::{
+    Capability, CoreProblem, HouseholdTx, Manifest, Migration, Module, ModuleCtx, Principal,
+    PrincipalKind, Problem, TxScope, authz::ObjectRef, db::sqlx,
+};
+use uuid::Uuid;
+
+#[cfg(test)]
+mod tests;
+
+/// The optional household Calendar module.
+#[derive(Debug, Default)]
+pub struct Calendar(std::sync::OnceLock<ModuleCtx>);
+
+impl Module for Calendar {
+    fn manifest(&self) -> Manifest {
+        Manifest::new("calendar", env!("CARGO_PKG_VERSION"))
+            .contract("^1.14")
+            .default_enabled(false)
+            .protocols(&["caldav"])
+            .capabilities(&[Capability::Db, Capability::Authz, Capability::Mcp])
+    }
+    fn contribute(&self, c: &mut stube_sdk::Contributions) -> Result<(), stube_sdk::ModuleError> {
+        c.add(stube_sdk::WellKnownClaim::new("caldav", "/dav/calendar/"));
+        for route in dav::routes() {
+            c.add(route);
+        }
+        for r in api::routes() {
+            c.add(r);
+        }
+        for tool in api::tools().map_err(|e| stube_sdk::ModuleError(e.to_string()))? {
+            c.add(tool);
+        }
+        Ok(())
+    }
+    fn start(
+        &self,
+        ctx: ModuleCtx,
+    ) -> stube_sdk::BoxFuture<'_, Result<(), stube_sdk::ModuleError>> {
+        Box::pin(async move {
+            self.0
+                .set(ctx)
+                .map_err(|_| stube_sdk::ModuleError("calendar already started".into()))
+        })
+    }
+    fn call_tool<'a>(
+        &'a self,
+        call: &'a dyn stube_sdk::mcp::ToolCallCtx,
+        action: &'a str,
+        args: serde_json::Value,
+    ) -> stube_sdk::BoxFuture<'a, Result<serde_json::Value, Problem>> {
+        self.dispatch(call, action, args)
+    }
+    fn migrations(&self) -> &'static [Migration] {
+        &[Migration {
+            version: 1,
+            name: "events",
+            sql: include_str!("../migrations/0001_events.sql"),
+        }]
+    }
+}
+
+/// A request transaction with household membership and token scopes checked.
+#[derive(Debug)]
+pub struct Store {
+    tx: HouseholdTx,
+    read: bool,
+    write: bool,
+}
+
+// A database diagnostic can contain the submitted series.
+fn database_error(_: sqlx::Error) -> Problem {
+    Problem::core(CoreProblem::Internal)
+}
+
+impl Store {
+    /// Check the current household audience before looking up any series.
+    ///
+    /// # Errors
+    /// Denies guests, unbound callers and missing scopes.
+    pub async fn open(ctx: &ModuleCtx, p: &Principal, write: bool) -> Result<Self, Problem> {
+        let read = p.scopes().has("calendar:read");
+        if !matches!(p.kind(), PrincipalKind::User | PrincipalKind::Agent)
+            || p.account_id().is_none()
+            || (write && !p.scopes().has("calendar:write"))
+            || (!write && !read)
+        {
+            return Err(Problem::core(CoreProblem::Forbidden));
+        }
+        let scope = TxScope::from_principal(p)?;
+        let mut tx = ctx.begin(&scope).await?;
+        let home = ObjectRef::new("core/household", scope.household().uuid());
+        if !ctx.authz()?.check(&mut tx, p, "edit", &home).await? {
+            return Err(Problem::core(CoreProblem::Forbidden));
+        }
+        Ok(Self { tx, read, write })
+    }
+
+    /// Read the exact uploaded series and its revision.
+    ///
+    /// # Errors
+    /// Fails without read scope or on database failure.
+    pub async fn get(&mut self, id: Uuid) -> Result<Option<(Uuid, String)>, Problem> {
+        if !self.read {
+            return Err(Problem::core(CoreProblem::Forbidden));
+        }
+        sqlx::query_as("SELECT etag,payload FROM events WHERE household_id=$1 AND id=$2")
+            .bind(self.tx.household().uuid())
+            .bind(id)
+            .fetch_optional(self.tx.conn())
+            .await
+            .map_err(database_error)
+    }
+
+    /// Create once or replace exactly the revision seen by the client.
+    ///
+    /// # Errors
+    /// Rejects missing permissions, invalid series, duplicate or changed UIDs and stale writes.
+    pub async fn put(
+        &mut self,
+        id: Uuid,
+        expected: Option<Uuid>,
+        source: &str,
+    ) -> Result<Uuid, Problem> {
+        self.put_named(id, &format!("{id}.ics"), expected, source)
+            .await
+    }
+
+    async fn put_named(
+        &mut self,
+        id: Uuid,
+        href: &str,
+        expected: Option<Uuid>,
+        source: &str,
+    ) -> Result<Uuid, Problem> {
+        if !self.write {
+            return Err(Problem::core(CoreProblem::Forbidden));
+        }
+        // Every accepted series must also be representable in XML 1.0 reports.
+        let series = Series::parse(source.as_bytes())
+            .filter(|_| !source.contains(['\u{fffe}', '\u{ffff}']))
+            .filter(|_| id.get_version_num() == 7 && id.get_variant() == uuid::Variant::RFC4122)
+            .ok_or_else(|| Problem::core(CoreProblem::Validation))?;
+        let household = self.tx.household().uuid();
+        let tag = Uuid::now_v7();
+        let result = if let Some(previous) = expected {
+            sqlx::query(
+                "UPDATE events SET etag=$1,payload=$2
+                 WHERE household_id=$3 AND id=$4 AND etag=$5 AND uid=$6",
+            )
+            .bind(tag)
+            .bind(source)
+            .bind(household)
+            .bind(id)
+            .bind(previous)
+            .bind(series.uid())
+            .execute(self.tx.conn())
+            .await
+        } else {
+            // Keep the entire collection enumerable by a newly connected phone.
+            sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+                .bind(format!("calendar:events:{household}"))
+                .execute(self.tx.conn())
+                .await
+                .map_err(database_error)?;
+            let full: bool = sqlx::query_scalar(
+                "SELECT count(*) >= 2000 AND NOT bool_or(id=$2 OR href=$3 OR uid=$4)
+                 FROM events WHERE household_id=$1",
+            )
+            .bind(household)
+            .bind(id)
+            .bind(href)
+            .bind(series.uid())
+            .fetch_one(self.tx.conn())
+            .await
+            .map_err(database_error)?;
+            if full {
+                return Err(Problem::core(CoreProblem::InsufficientStorage));
+            }
+            sqlx::query(
+                "INSERT INTO events(household_id,id,href,uid,etag,payload)
+                 VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING",
+            )
+            .bind(household)
+            .bind(id)
+            .bind(href)
+            .bind(series.uid())
+            .bind(tag)
+            .bind(source)
+            .execute(self.tx.conn())
+            .await
+        }
+        .map_err(database_error)?;
+        if result.rows_affected() == 1 {
+            return Ok(tag);
+        }
+        let current: Option<Uuid> = sqlx::query_scalar(
+            "SELECT etag FROM events WHERE household_id=$1 AND (id=$2 OR ($3 AND href=$4))",
+        )
+        .bind(household)
+        .bind(id)
+        .bind(expected.is_none())
+        .bind(href)
+        .fetch_optional(self.tx.conn())
+        .await
+        .map_err(database_error)?;
+        Err(Problem::core(if current == expected {
+            CoreProblem::Conflict
+        } else {
+            CoreProblem::PreconditionFailed
+        }))
+    }
+
+    /// Complete the transaction.
+    ///
+    /// # Errors
+    /// Propagates a failed commit.
+    pub async fn commit(self) -> Result<(), Problem> {
+        self.tx.commit().await
+    }
+}

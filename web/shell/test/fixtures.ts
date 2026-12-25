@@ -121,6 +121,8 @@ export function shellFixture(
 ) {
   const channels: { name: string; listeners: ((e: MessageEvent) => void)[] }[] =
     [];
+  const opened = { closed: false };
+  const focus = new Set<() => void>();
   let windowCount = 0;
   const env: ShellEnv = {
     origin: "https://stube.test",
@@ -128,8 +130,11 @@ export function shellFixture(
     windowStorage,
     compact,
     theme: shellTheme(media([])),
-    openPopup: () => (popup ? { closed: false } : null),
-    onFocus: () => () => undefined,
+    openPopup: () => (popup ? opened : null),
+    onFocus: (cb) => {
+      focus.add(cb);
+      return () => focus.delete(cb);
+    },
     channel: (name) => {
       const channel = { name, listeners: [] as ((e: MessageEvent) => void)[] };
       channels.push(channel);
@@ -152,6 +157,9 @@ export function shellFixture(
   return {
     shell,
     channels,
+    /** The sign-in popup, and what runs when the person comes back. */
+    opened,
+    focus,
     assign: env.assign,
     theme: env.theme.state,
     windowStorage,

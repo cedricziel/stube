@@ -1065,7 +1065,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
             ),
           ),
         );
-      case HouseholdSwitch.notAMember:
+      case HouseholdSwitch.notAMember || HouseholdSwitch.signInRequired:
         setState(() => _switching = null);
       case HouseholdSwitch.failed:
         setState(() => _switching = null);

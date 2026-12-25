@@ -1,5 +1,10 @@
 import { expect, it, vi } from "vitest";
-import { ClosedRequest, redeemSubmission } from "../src/submission.ts";
+import {
+  BusyRequest,
+  ClosedRequest,
+  FullRequest,
+  redeemSubmission,
+} from "../src/submission.ts";
 
 it("guest form never fetches children and retries the same file safely", async () => {
   const url = "/api/files/v1/submissions/0190aa00-0000-7000-8000-000000000001";
@@ -74,4 +79,23 @@ it("renews a short-lived bearer once and stops on a revoked request", async () =
     ClosedRequest,
   );
   expect(send).toHaveBeenCalledTimes(6);
+});
+
+it("tells a full request apart from one to try again", async () => {
+  const submission_url =
+    "/api/files/v1/submissions/0190aa00-0000-7000-8000-000000000001";
+  const send = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(
+      Response.json({ access_token: "bearer", submission_url }),
+    )
+    .mockResolvedValueOnce(new Response(null, { status: 507 }))
+    .mockResolvedValueOnce(new Response(null, { status: 429 }));
+  const submit = await redeemSubmission("secret", send);
+  await expect(submit(new File(["one"], "a.pdf"))).rejects.toBeInstanceOf(
+    FullRequest,
+  );
+  await expect(submit(new File(["two"], "b.pdf"))).rejects.toBeInstanceOf(
+    BusyRequest,
+  );
 });

@@ -1602,6 +1602,7 @@ class HouseholdMember {
     required this.displayName,
     required this.email,
     required this.id,
+    this.kind,
     required this.role,
     required this.username,
   });
@@ -1611,6 +1612,7 @@ class HouseholdMember {
         displayName: json['display_name'] as String,
         email: json['email'] == null ? null : json['email'] as String,
         id: json['id'] as String,
+        kind: json['kind'] == null ? null : json['kind'] as String,
         role: json['role'] as String,
         username: json['username'] as String,
       );
@@ -1618,12 +1620,14 @@ class HouseholdMember {
   final String displayName;
   final String? email;
   final String id;
+  final String? kind;
   final String role;
   final String username;
   Map<String, dynamic> toJson() => {
     'display_name': displayName,
     'email': email == null ? null : email,
     'id': id,
+    if (kind != null) 'kind': kind!,
     'role': role,
     'username': username,
   };
@@ -2167,6 +2171,23 @@ class LyricsResponse {
     if (lang != null) 'lang': lang!,
     if (synced != null) 'synced': synced!.map((item) => item.toJson()).toList(),
     if (unsynced != null) 'unsynced': unsynced!,
+  };
+}
+
+class MemberSignOutRequest {
+  const MemberSignOutRequest({this.revokeAppCredentials});
+
+  factory MemberSignOutRequest.fromJson(Map<String, dynamic> json) =>
+      MemberSignOutRequest(
+        revokeAppCredentials: json['revoke_app_credentials'] == null
+            ? null
+            : json['revoke_app_credentials'] as bool,
+      );
+
+  final bool? revokeAppCredentials;
+  Map<String, dynamic> toJson() => {
+    if (revokeAppCredentials != null)
+      'revoke_app_credentials': revokeAppCredentials!,
   };
 }
 
@@ -3976,6 +3997,27 @@ class ShoppingPage {
   Map<String, dynamic> toJson() => {
     'items': items.map((item) => item.toJson()).toList(),
     'next_cursor': nextCursor == null ? null : nextCursor,
+  };
+}
+
+class SignOutRequest {
+  const SignOutRequest({this.keepCurrent, this.revokeAppCredentials});
+
+  factory SignOutRequest.fromJson(Map<String, dynamic> json) => SignOutRequest(
+    keepCurrent: json['keep_current'] == null
+        ? null
+        : json['keep_current'] as bool,
+    revokeAppCredentials: json['revoke_app_credentials'] == null
+        ? null
+        : json['revoke_app_credentials'] as bool,
+  );
+
+  final bool? keepCurrent;
+  final bool? revokeAppCredentials;
+  Map<String, dynamic> toJson() => {
+    if (keepCurrent != null) 'keep_current': keepCurrent!,
+    if (revokeAppCredentials != null)
+      'revoke_app_credentials': revokeAppCredentials!,
   };
 }
 

@@ -1315,6 +1315,47 @@ async fn cancel_removes_staging_releases_reservation_and_then_404() {
     assert_eq!(head.status, 404, "{}", head.text());
 }
 
+/// A restore brings back the upload's row but not its staged bytes: the client is told the
+/// upload is gone, so it starts over instead of retrying an append that cannot succeed.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upload_whose_staged_bytes_are_gone_is_404_and_released() {
+    let fx = Fixture::new().await;
+    for (first, keep) in [("HEAD", None), ("PATCH", Some(b"he".as_slice()))] {
+        let created = fx.send_body(
+            &fx.alice,
+            "POST",
+            "/api/v1/uploads",
+            &[
+                ("Upload-Complete", "?0".to_owned()),
+                ("Upload-Length", "100".to_owned()),
+            ],
+            None,
+        );
+        let id = Fixture::created_id(&created);
+        let appended = fx.patch(&id, 0, "hello", false);
+        assert_eq!(appended.status, 204, "{}", appended.text());
+        let staging = fx
+            .dir
+            .path()
+            .join("data/staging")
+            .join(fx.household.uuid().to_string())
+            .join(format!("{id}.part"));
+        match keep {
+            Some(bytes) => std::fs::write(&staging, bytes).unwrap(),
+            None => std::fs::remove_file(&staging).unwrap(),
+        }
+
+        let reply = if first == "HEAD" {
+            fx.send(&fx.alice, "HEAD", &format!("/api/v1/uploads/{id}"), &[])
+        } else {
+            fx.patch(&id, 5, "world", false)
+        };
+
+        assert_eq!(reply.status, 404, "{first}: {}", reply.text());
+        assert_eq!(fx.reserved_bytes().await, 0, "{first}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn cancel_by_other_account_is_404() {
     let fx = Fixture::new().await;

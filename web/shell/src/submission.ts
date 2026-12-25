@@ -2,6 +2,8 @@ import { uuidv7 } from "./context/uuid.ts";
 
 export class ClosedRequest extends Error {}
 export class RejectedFile extends Error {}
+export class FullRequest extends Error {}
+export class BusyRequest extends Error {}
 export class PasswordRequired extends Error {}
 
 const options = {
@@ -66,6 +68,8 @@ export async function redeemSubmission(
     }
     if (result.status === 401 || result.status === 404)
       throw new ClosedRequest();
+    if (result.status === 507) throw new FullRequest();
+    if (result.status === 429) throw new BusyRequest();
     if ([400, 413, 422].includes(result.status)) throw new RejectedFile();
     if (result.status !== 204) throw new Error();
   };

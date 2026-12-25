@@ -29,7 +29,7 @@ To reproduce the file check from the repository root, run
 `uv run docs/calendar/test_pickup.py`. This expands both files with an
 independent reader. It does not exercise a phone or contact a Stube server.
 
-## Two-phone acceptance check once CalDAV is available
+## Two-phone acceptance check with the optional module
 
 Use fresh test calendars. Connect two separate test members of the same
 household on the two phones. Keep the display zones above.
@@ -64,3 +64,57 @@ at most one moved occurrence in the same zone. Extra properties, alarms,
 attendees, private classifications and additional series are rejected. A
 calendar app may export a valid file outside this narrow profile. Keep the
 original and avoid deleting fields to force an import.
+
+## Import and export through the optional module
+
+Build the server with `cargo build -p stube --features calendar`. Enable
+Calendar for the test household. A member can PUT JSON with an `ical` string
+to `/api/calendar/v1/events/{id}` using a fresh UUIDv7. Without an If-Match
+header this only creates. Keep the quoted `etag` from the response and send
+it as If-Match when replacing the series. Use a fresh Idempotency-Key for
+each change and reuse it only to retry that same change. GET returns the
+original `ical` and current `etag`. A 412 means refresh before editing again.
+
+The corresponding MCP tools are `calendar_get_event` and `calendar_put_event`.
+Pass `stube:calendar:event:{id}` as `id` and the quoted revision as `if_match`
+when replacing. Both interfaces require calendar:read for export and
+calendar:write for import. Every member can see the shared event.
+
+## Connect a test account
+
+Use HTTPS and a separate household member account for each client. In
+**Settings → App passwords and tokens → Create app password**, select only
+**Calendar** and create a different password for each device. Use the
+member's username and this password in the client's CalDAV account setup.
+Start at the server's HTTPS address or specify `/dav/calendar/` with the
+trailing slash. Select **Household**. Leave the personal calendar as the
+default and decline any prompt to merge or upload existing calendars.
+
+Discovery and collection refresh use CalDAV protocol requests. Their
+`ParityExemption` covers client negotiation only. Event content has the
+REST and MCP counterparts above. Guests cannot browse the collection.
+
+Refresh uses full ETag listings and whole-event calendar-multiget or
+calendar-query with a VCALENDAR filter and optional VEVENT child. Clients
+requiring time-range filters, partial components or incremental sync are
+unsupported. Requests use absolute paths inside the household collection.
+Each XML request is limited to 4 KiB, multiget to 64 paths and reports to
+2,000 entries and 8 MiB of calendar content. Fetch larger sets in batches.
+
+## Save one change and refresh
+
+A CalDAV client creates a resource such as `/dav/calendar/household/pickup.ics`
+with `PUT`, `Content-Type: text/calendar` and `If-None-Match: *`. For an edit,
+send the whole series with the same UID and the latest quoted ETag in
+`If-Match`. After a 412, fetch the current series and reconcile changes
+before saving. A 428 means a required condition is missing or unsupported.
+At 2,000 series the household can still edit and refresh existing entries,
+but a new series returns 507. This first version has no DAV delete operation.
+
+Run `cargo test -p stube --test calendar` with the test database configured.
+Two synthetic members use different app passwords. The test rejects a file
+containing a second, private appointment, moves only the March 28 pickup,
+checks both refresh methods and reimports the exact export into a fresh
+household. Run `uv run docs/calendar/test_pickup.py` to expand the same bytes
+in both zones. These checks cover HTTP clients and an independent file reader.
+Compatibility with specific phone apps still needs the two-phone check above.

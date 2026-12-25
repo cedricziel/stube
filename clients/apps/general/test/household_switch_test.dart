@@ -422,6 +422,40 @@ void main() {
     expect(server.exchanges, [cabinId, cabinId]);
   });
 
+  testWidgets('a_switch_that_needs_a_sign_in_stays_and_offers_it', (
+    tester,
+  ) async {
+    await open(tester);
+    await openSettings(tester);
+    server.exchangeRefusal = (status: 400, error: 'login_required');
+    await openChooser(tester);
+    await choose(tester, 'Cabin');
+    await settle(
+      tester,
+      done: () =>
+          server.requests
+              .where((r) => r.path.endsWith('/me/households'))
+              .length >=
+          2,
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text(
+        "Cabin needs you to sign in again before you can open it. You're still in Flat.",
+      ),
+      findsOneWidget,
+    );
+    expect(barLabels(tester), ['Files', 'Settings']);
+    expect(session.tokens.household, homeId);
+    expect(find.text('Try again'), findsNothing);
+    expect(signInAgain, 0);
+
+    await tester.tap(find.text('Sign in again'));
+    expect(signInAgain, 1);
+    expect(server.exchanges, [cabinId]);
+  });
+
   testWidgets('a_revoked_sign_in_during_a_switch_ends_the_session', (
     tester,
   ) async {

@@ -9,6 +9,7 @@ export const members = {
   items: [
     {
       id: SELF,
+      kind: "person",
       display_name: "Test User",
       username: "test",
       email: "test@example.test",
@@ -16,6 +17,7 @@ export const members = {
     },
     {
       id: "stube:core:account:00000000-0000-7000-8000-00000000000a",
+      kind: "person",
       display_name: "Grace Hopper",
       username: "grace",
       email: "grace@example.test",
@@ -23,6 +25,7 @@ export const members = {
     },
     {
       id: "stube:core:account:00000000-0000-7000-8000-00000000000b",
+      kind: "person",
       display_name: "Ada Lovelace",
       username: "ada",
       email: null,

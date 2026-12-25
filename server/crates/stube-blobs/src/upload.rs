@@ -635,7 +635,12 @@ pub(crate) async fn head(
         && time::OffsetDateTime::now_utc() - upload.last_activity_at
             >= time::Duration::try_from(store.settings().upload_expiry)
                 .unwrap_or(time::Duration::MAX);
-    if expired {
+    if expired
+        || store
+            .drop_if_staging_lost(&scope, account, &upload)
+            .await
+            .map_err(Problem::from)?
+    {
         return Err(not_found());
     }
     let mut headers = vec![
@@ -1163,6 +1168,31 @@ impl BlobStore {
             _ => {}
         }
         Ok(true)
+    }
+
+    /// Ends an open upload whose staged bytes are gone or shorter than its offset, as after
+    /// a restore, which brings back the row without them. No append could succeed again, so
+    /// the client has to start over. `true` when the upload was ended here.
+    pub(crate) async fn drop_if_staging_lost(
+        &self,
+        scope: &TxScope,
+        account: AccountId,
+        upload: &Upload,
+    ) -> Result<bool, stube_sdk::BlobError> {
+        if upload.state != "open" || upload.offset == 0 {
+            return Ok(false);
+        }
+        let staging = staging_path(self.backend().staging_dir(), scope.household(), upload.id);
+        let staged = match tokio::fs::metadata(&staging).await {
+            Ok(metadata) => metadata.len(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
+            // An unreadable volume says nothing about the bytes.
+            Err(_) => return Ok(false),
+        };
+        if staged >= upload.offset.unsigned_abs() {
+            return Ok(false);
+        }
+        self.cancel_upload(scope, account, upload.id).await
     }
 
     /// Records the content the client expects, refusing a value that contradicts one

@@ -1,0 +1,336 @@
+use super::{Calendar, Store};
+use std::sync::Arc;
+use stube_db::{
+    ModuleTxSource,
+    households::Households,
+    migrate::{MigrationSource, migrate},
+    testing::TestDb,
+};
+use stube_sdk::{
+    AccountId, Capability, HouseholdId, Module, ModuleCtx, Principal, PrincipalKind, SharedMetrics,
+    authz::Authz,
+    ctx::{ModuleCtxBuilder, ModuleMetrics},
+    principal::{Jti, Role, Scopes},
+};
+use stube_testkit::fakes::{AllModulesOn, NoCursors, NoSealer};
+
+async fn setup() -> (TestDb, ModuleCtx) {
+    let db = TestDb::new().await.unwrap();
+    migrate(
+        db.db(),
+        &[
+            stube_db::core_migrations(),
+            stube_identity::migrations(),
+            stube_authz::migrations(),
+            MigrationSource::module("calendar", Calendar::default().migrations()),
+        ],
+    )
+    .await
+    .unwrap();
+    let schema = stube_authz::schema::compile(
+        stube_authz::builtins::builtins()
+            .iter()
+            .map(|def| ("core", def)),
+    )
+    .unwrap();
+    let ctx = ModuleCtxBuilder::new(
+        &Calendar::default().manifest(),
+        ().into(),
+        ModuleMetrics::new("calendar", Arc::new(SharedMetrics::default())),
+    )
+    .tx_source(Arc::new(
+        ModuleTxSource::new(db.db().clone(), "calendar").unwrap(),
+    ))
+    .service::<dyn Authz>(
+        Capability::Authz,
+        Arc::new(stube_authz::engine::Engine::new(Arc::new(schema))),
+    )
+    .service::<()>(Capability::Mcp, Arc::new(()))
+    .sealer(Arc::new(NoSealer))
+    .household_modules(Arc::new(AllModulesOn))
+    .cursors(Arc::new(NoCursors))
+    .build()
+    .unwrap();
+    (db, ctx)
+}
+
+fn user(household: HouseholdId, role: Role) -> Principal {
+    Principal::mint(
+        PrincipalKind::User,
+        Jti::new("phone"),
+        Scopes::from_iter(["calendar:read", "calendar:write"]),
+    )
+    .with_account_id(AccountId::new())
+    .with_household_id(household)
+    .with_membership_role(role)
+}
+
+use uuid::Uuid;
+const PICKUP: &str = include_str!("../../../../docs/calendar/pickup.ics");
+const MOVED: &str = include_str!("../../../../docs/calendar/pickup-moved.ics");
+
+#[tokio::test]
+async fn calendar_is_private_to_current_members() {
+    let (db, ctx) = setup().await;
+    let homes = Households::new(db.db().clone());
+    let id = Uuid::now_v7();
+    for name in ["A", "B"] {
+        let h = homes.create(name).await.unwrap().id;
+        let member = user(h, Role::Member);
+        assert_eq!(
+            Store::open(&ctx, &user(h, Role::Guest), false)
+                .await
+                .unwrap_err()
+                .status(),
+            403
+        );
+        let mut store = Store::open(&ctx, &member, true).await.unwrap();
+        assert!(store.get(id).await.unwrap().is_none());
+        store.put(id, None, PICKUP).await.unwrap();
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM events")
+            .fetch_one(store.tx.conn())
+            .await
+            .unwrap();
+        assert_eq!(count, 1);
+        store.commit().await.unwrap();
+        let other = user(h, Role::Member);
+        let mut reader = Store::open(&ctx, &other, false).await.unwrap();
+        assert_eq!(reader.get(id).await.unwrap().unwrap().1, PICKUP);
+        assert_eq!(reader.put(id, None, MOVED).await.unwrap_err().status(), 403);
+        assert!(
+            Store::open(&ctx, &user(h, Role::Guest), true)
+                .await
+                .is_err()
+        );
+    }
+}
+
+#[tokio::test]
+async fn stale_edit_keeps_newer_bytes() {
+    let (db, ctx) = setup().await;
+    let h = Households::new(db.db().clone())
+        .create("Home")
+        .await
+        .unwrap()
+        .id;
+    let p = user(h, Role::Member);
+    let id = Uuid::now_v7();
+    let mut s = Store::open(&ctx, &p, true).await.unwrap();
+    let first = s.put(id, None, PICKUP).await.unwrap();
+    assert_eq!(s.put(id, None, PICKUP).await.unwrap_err().status(), 412);
+    assert_eq!(
+        s.put(Uuid::now_v7(), None, PICKUP)
+            .await
+            .unwrap_err()
+            .status(),
+        409
+    );
+    let second = s.put(id, Some(first), MOVED).await.unwrap();
+    assert_eq!(
+        s.put(id, Some(first), PICKUP).await.unwrap_err().status(),
+        412
+    );
+    assert_eq!(
+        s.put(id, Some(second), "invalid")
+            .await
+            .unwrap_err()
+            .status(),
+        400
+    );
+    assert_eq!(
+        s.get(id).await.unwrap().unwrap(),
+        (second, MOVED.to_owned())
+    );
+}
+
+#[tokio::test]
+async fn token_scope_cannot_be_upgraded_by_membership() {
+    let (db, ctx) = setup().await;
+    let h = Households::new(db.db().clone())
+        .create("Home")
+        .await
+        .unwrap()
+        .id;
+    for (scope, write) in [("calendar:read", true), ("calendar:write", false)] {
+        let p = Principal::mint(
+            PrincipalKind::User,
+            Jti::new("restricted"),
+            Scopes::from_iter([scope]),
+        )
+        .with_account_id(AccountId::new())
+        .with_household_id(h)
+        .with_membership_role(Role::Owner);
+        assert_eq!(
+            Store::open(&ctx, &p, write).await.unwrap_err().status(),
+            403
+        );
+    }
+}
+
+use axum::{
+    Extension, Router,
+    body::{Body, to_bytes},
+    response::Response,
+};
+use http::Request;
+use serde_json::{Value, json};
+use stube_sdk::{
+    TxScope,
+    mcp::{ToolCallCtx, ToolReplay},
+};
+use tower::ServiceExt;
+
+struct Call(Principal, TxScope, Option<ToolReplay>);
+impl ToolCallCtx for Call {
+    fn principal(&self) -> &Principal {
+        &self.0
+    }
+    fn scope(&self) -> &TxScope {
+        &self.1
+    }
+    fn replay(&self) -> Option<&ToolReplay> {
+        self.2.as_ref()
+    }
+    fn progress(&self, _: f64, _: Option<f64>, _: Option<&str>) {}
+    fn is_cancelled(&self) -> bool {
+        false
+    }
+}
+fn call(p: Principal) -> Call {
+    let scope = TxScope::from_principal(&p).unwrap();
+    Call(p, scope, None)
+}
+async fn rest(ctx: &ModuleCtx, p: Principal, id: Uuid, input: Option<Value>) -> Response {
+    let mut router = Router::new();
+    for r in super::api::routes() {
+        router = router.route(r.path, r.handler);
+    }
+    router
+        .layer(Extension(p))
+        .with_state(ctx.clone())
+        .oneshot(
+            Request::builder()
+                .uri(format!("/events/{id}"))
+                .method(if input.is_some() { "PUT" } else { "GET" })
+                .header("content-type", "application/json")
+                .body(Body::from(input.map(|v| v.to_string()).unwrap_or_default()))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+}
+async fn json_body(r: Response) -> Value {
+    assert_eq!(r.status(), 200);
+    serde_json::from_slice(&to_bytes(r.into_body(), 1 << 20).await.unwrap()).unwrap()
+}
+#[tokio::test]
+async fn calendar_import_export_parity() {
+    let (db, ctx) = setup().await;
+    let h = Households::new(db.db().clone())
+        .create("Home")
+        .await
+        .unwrap()
+        .id;
+    let p = user(h, Role::Member);
+    let id = Uuid::now_v7();
+    let args = json!({"id":format!("stube:calendar:event:{id}")});
+    let module = Calendar::default();
+    module.start(ctx.clone()).await.unwrap();
+    let saved = json_body(rest(&ctx, p.clone(), id, Some(json!({"ical":PICKUP}))).await).await;
+    let mut edit = args.clone();
+    edit["ical"] = json!(MOVED);
+    edit["if_match"] = saved["etag"].clone();
+    let changed = module
+        .call_tool(&call(p.clone()), "put_event", edit)
+        .await
+        .unwrap();
+    let exported = json_body(rest(&ctx, p.clone(), id, None).await).await;
+    assert_eq!(exported["ical"], MOVED);
+    assert_eq!(exported["etag"], changed["etag"]);
+    assert_eq!(
+        exported,
+        module
+            .call_tool(&call(p), "get_event", args.clone())
+            .await
+            .unwrap()
+    );
+    let guest = user(h, Role::Guest);
+    assert_eq!(rest(&ctx, guest.clone(), id, None).await.status(), 403);
+    assert_eq!(
+        module
+            .call_tool(&call(guest), "get_event", args)
+            .await
+            .unwrap_err()
+            .status(),
+        403
+    );
+}
+#[tokio::test]
+async fn calendar_retry_after_revocation() {
+    let (db, ctx) = setup().await;
+    let h = Households::new(db.db().clone())
+        .create("Home")
+        .await
+        .unwrap()
+        .id;
+    let module = Calendar::default();
+    module.start(ctx).await.unwrap();
+    let mut caller = call(user(h, Role::Member));
+    let args = json!({"id":format!("stube:calendar:event:{}",Uuid::now_v7()),"ical":PICKUP});
+    let saved = module
+        .call_tool(&caller, "put_event", args.clone())
+        .await
+        .unwrap();
+    caller.2 = Some(ToolReplay::Stored(saved.clone()));
+    assert_eq!(
+        saved,
+        module
+            .call_tool(&caller, "put_event", args.clone())
+            .await
+            .unwrap()
+    );
+    caller.0 = caller.0.with_membership_role(Role::Guest);
+    assert_eq!(
+        module
+            .call_tool(&caller, "put_event", args)
+            .await
+            .unwrap_err()
+            .status(),
+        403
+    );
+}
+
+#[tokio::test]
+async fn full_calendar_keeps_retries_and_edits_available() {
+    let (db, ctx) = setup().await;
+    let home = Households::new(db.db().clone())
+        .create("Full")
+        .await
+        .unwrap()
+        .id;
+    let mut store = Store::open(&ctx, &user(home, Role::Member), true)
+        .await
+        .unwrap();
+    let id = Uuid::now_v7();
+    let tag = store.put(id, None, PICKUP).await.unwrap();
+    sqlx::query(
+        "INSERT INTO events(household_id,id,href,uid,etag,payload)
+        SELECT $1,gen_random_uuid(),n||'.ics',n::text,gen_random_uuid(),'fixture'
+        FROM generate_series(1,1999) n",
+    )
+    .bind(home.uuid())
+    .execute(store.tx.conn())
+    .await
+    .unwrap();
+    let extra = PICKUP.replace("pickup@example", "extra@example");
+    assert_eq!(
+        store
+            .put(Uuid::now_v7(), None, &extra)
+            .await
+            .unwrap_err()
+            .status(),
+        507
+    );
+    assert_eq!(store.put(id, None, PICKUP).await.unwrap_err().status(), 412);
+    store.put(id, Some(tag), MOVED).await.unwrap();
+}

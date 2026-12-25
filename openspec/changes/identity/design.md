@@ -236,7 +236,7 @@ A background task wakes hourly, per algorithm (`EdDSA`, `RS256`): if no pending 
 
 ### 10. Login pages and CSRF
 
-askama templates, one stylesheet, one static `webauthn.js`; CSP `default-src 'self'; frame-ancestors 'none'; form-action 'self' <registered redirect origins on consent>`. Pending authorization requests live in `sessions.pending`, keyed by a request id in the page URL. CSRF token = HMAC(session.csrf_secret, form id), plus `Origin` check. Upstream `state` and `nonce` are stored server-side and bound to a `__Host-stube_fed` cookie set when the flow starts; the callback requires that cookie. `/account/security` is the session-backed credential page used after setup, recovery codes and recovery links, and by people without a native app.
+askama templates, one stylesheet, one static `webauthn.js`; CSP `default-src 'self'; frame-ancestors 'none'; form-action 'self' <registered redirect origins on consent>`. Pending authorization requests live in `sessions.pending`, keyed by a request id in the page URL. CSRF token = HMAC(session.csrf_secret, form id), plus `Origin` check. Upstream `state` and `nonce` are stored server-side and bound to a cookie set when the flow starts, `__Host-stube_fed_<id>` with an ID derived from the hash of `state`, so tabs do not overwrite each other; the callback requires the cookie its `state` names and clears only that one. A start drops the oldest beyond five, taking the order the browser sends them in (RFC 6265 §5.4). `/account/security` is the session-backed credential page used after setup, recovery codes and recovery links, and by people without a native app.
 
 ### 11. Sequencing and authorization checks
 

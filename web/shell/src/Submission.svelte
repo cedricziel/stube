@@ -2,7 +2,9 @@
   import { Button, TextField } from "@stube/ui";
   import { onMount } from "svelte";
   import {
+    BusyRequest,
     ClosedRequest,
+    FullRequest,
     RejectedFile,
     PasswordRequired,
     redeemSubmission,
@@ -10,7 +12,14 @@
   let { secret }: { secret: string } = $props();
   let submit = $state<Awaited<ReturnType<typeof redeemSubmission>>>();
   let phase = $state<
-    "checking" | "password" | "ready" | "sending" | "sent" | "closed" | "failed"
+    | "checking"
+    | "password"
+    | "ready"
+    | "sending"
+    | "sent"
+    | "closed"
+    | "failed"
+    | "full"
   >("checking");
   let password = $state("");
   let file = $state<File>();
@@ -40,12 +49,15 @@
       phase = "sent";
     } catch (error) {
       if (error instanceof ClosedRequest) phase = "closed";
+      else if (error instanceof FullRequest) phase = "full";
       else {
         if (error instanceof RejectedFile) {
           file = undefined;
           message =
             "File rejected. Check its name and size, then choose a file again.";
-        } else message = "Could not confirm delivery. Try sending again.";
+        } else if (error instanceof BusyRequest)
+          message = "Too many files at once. Wait a minute and try again.";
+        else message = "Could not confirm delivery. Try sending again.";
         phase = "ready";
       }
     }
@@ -58,6 +70,11 @@
     {#if phase === "closed"}
       <p role="status">
         This request is unavailable. Ask the sender for a new link.
+      </p>
+    {:else if phase === "full"}
+      <p role="status">
+        This request can't take any more files. Ask the person who sent it for a
+        new link.
       </p>
     {:else if phase === "checking"}
       <p role="status">Checking the link…</p>

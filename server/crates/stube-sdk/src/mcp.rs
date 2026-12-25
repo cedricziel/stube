@@ -648,7 +648,7 @@ impl<'a> ConsentRequest<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ConsentItem {
-    /// What is granted.
+    /// What is granted; empty when `detail` stands alone.
     pub label: String,
     /// The consequence, in one sentence.
     pub detail: String,
@@ -665,6 +665,12 @@ impl ConsentItem {
             detail: detail.into(),
             destructive,
         }
+    }
+
+    /// The sentence `detail` without a label.
+    #[must_use]
+    pub fn note(detail: impl Into<String>, destructive: bool) -> Self {
+        Self::new("", detail, destructive)
     }
 }
 

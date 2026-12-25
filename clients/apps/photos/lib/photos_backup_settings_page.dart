@@ -16,6 +16,7 @@ final class PhotosBackupChoices {
   /// The choices.
   const PhotosBackupChoices({
     this.albums,
+    this.sharedAlbums = const {},
     this.cellular = CellularUse.never,
     this.onlyWhileCharging = false,
     this.off = false,
@@ -24,6 +25,9 @@ final class PhotosBackupChoices {
 
   /// The picked albums' ids, or null for all photos.
   final Set<String>? albums;
+
+  /// The ticked iCloud Shared Albums' ids.
+  final Set<String> sharedAlbums;
 
   /// The mobile data a backup may use.
   final CellularUse cellular;
@@ -44,12 +48,14 @@ final class PhotosBackupChoices {
   /// These choices with what is given changed; [albums] is a function so that null can be said.
   PhotosBackupChoices copyWith({
     Set<String>? Function()? albums,
+    Set<String>? sharedAlbums,
     CellularUse? cellular,
     bool? onlyWhileCharging,
     bool? off,
     bool? phoneAlbums,
   }) => PhotosBackupChoices(
     albums: albums == null ? this.albums : albums(),
+    sharedAlbums: sharedAlbums ?? this.sharedAlbums,
     cellular: cellular ?? this.cellular,
     onlyWhileCharging: onlyWhileCharging ?? this.onlyWhileCharging,
     off: off ?? this.off,
@@ -61,6 +67,7 @@ final class PhotosBackupChoices {
       other is PhotosBackupChoices &&
       (albums == null) == (other.albums == null) &&
       setEquals(albums, other.albums) &&
+      setEquals(sharedAlbums, other.sharedAlbums) &&
       cellular == other.cellular &&
       onlyWhileCharging == other.onlyWhileCharging &&
       off == other.off &&
@@ -69,6 +76,7 @@ final class PhotosBackupChoices {
   @override
   int get hashCode => Object.hash(
     albums?.length,
+    sharedAlbums.length,
     cellular,
     onlyWhileCharging,
     off,
@@ -158,7 +166,8 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
     });
   }
 
-  bool get _noAlbum => _choices.albums?.isEmpty ?? false;
+  bool get _noAlbum =>
+      (_choices.albums?.isEmpty ?? false) && _choices.sharedAlbums.isEmpty;
 
   /// Runs [change]; once it went through, [then] is what is saved.
   Future<void> _apply(
@@ -271,6 +280,9 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
             onChanged: busy
                 ? null
                 : (picked) => _change(_choices.copyWith(albums: () => picked)),
+            sharedPicked: _choices.sharedAlbums,
+            onSharedChanged: (shared) =>
+                _change(_choices.copyWith(sharedAlbums: shared)),
           ),
           StubeSettingsGroup(
             title: 'Albums in Stube',
