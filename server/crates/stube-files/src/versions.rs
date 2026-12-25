@@ -1,0 +1,214 @@
+//! Owner-only recovery of the previous distinct save of a Home file.
+use crate::tree::Chain;
+use axum::{
+    Json,
+    extract::{Path, State},
+    routing::get,
+};
+use http::Method;
+use serde::Serialize;
+use serde_json::{Value, json};
+use stube_sdk::authz::ObjectRef;
+use stube_sdk::db::sqlx;
+use stube_sdk::http::HouseholdPrincipal;
+use stube_sdk::mcp::{IncompleteTool, OutputTrust, ToolAnnotations, ToolSpec};
+use stube_sdk::openapi::openapi::{
+    Components, Content, Ref, Response as ApiResponse, path::OperationBuilder,
+};
+use stube_sdk::openapi::openapi::{
+    Required,
+    path::{Parameter, ParameterIn},
+    schema::{ObjectBuilder, Schema, Type},
+};
+use stube_sdk::openapi::{PartialSchema as _, ToSchema};
+use stube_sdk::time::OffsetDateTime;
+use stube_sdk::{
+    CoreProblem, GlobalId, HouseholdTx, ModuleCtx, Principal, Problem, RouteSpec, TxScope,
+};
+use uuid::Uuid;
+
+#[derive(Serialize, ToSchema)]
+struct FileVersions {
+    content_etag: String,
+    previous: Option<PreviousSave>,
+}
+
+#[derive(Serialize, ToSchema)]
+struct PreviousSave {
+    version: i64,
+    size: i64,
+    replaced_at: String,
+}
+
+fn missing() -> Problem {
+    Problem::core(CoreProblem::NotFound)
+}
+
+async fn authorize(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    p: &Principal,
+    id: Uuid,
+) -> Result<i64, Problem> {
+    let account = crate::spaces::home_owner(p).ok_or_else(missing)?;
+    let version: i64 = sqlx::query_scalar(
+        "SELECT n.content_version FROM m_files.nodes n JOIN m_files.spaces s
+           ON s.id = n.space_id AND s.household_id = n.household_id
+         WHERE n.id = $1 AND n.kind = 'file' AND n.origin = 'managed'
+           AND s.kind = 'home' AND s.account_id = $2 AND NOT n.purging
+           AND n.guarded_version IS DISTINCT FROM 0
+         FOR UPDATE OF n FOR SHARE OF s",
+    )
+    .bind(id)
+    .bind(account)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?
+    .ok_or_else(missing)?;
+    let file = ObjectRef::new("files/file", id);
+    let authz = ctx.authz()?;
+    if !crate::history::member(ctx, tx, account).await?
+        || !Chain::load(tx, id)
+            .await?
+            .is_some_and(|chain| chain.is_live())
+        || !authz.check(tx, p, "own", &file).await?
+        || !authz.check(tx, p, "view", &file).await?
+        || !authz.check(tx, p, "edit", &file).await?
+    {
+        return Err(missing());
+    }
+    Ok(version)
+}
+
+async fn read(
+    tx: &mut HouseholdTx,
+    p: &Principal,
+    id: Uuid,
+    version: i64,
+) -> Result<FileVersions, Problem> {
+    let row: Option<(i64, i64, OffsetDateTime)> = sqlx::query_as(
+        "SELECT content_version,size,replaced_at FROM m_files.previous_versions
+         WHERE file_id = $1 AND account_id = $2",
+    )
+    .bind(id)
+    .bind(crate::spaces::home_owner(p))
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    let previous = if let Some((version, size, at)) = row {
+        Some(PreviousSave {
+            version,
+            size,
+            replaced_at: at
+                .format(&time::format_description::well_known::Rfc3339)
+                .map_err(|e| Problem::internal(&e))?,
+        })
+    } else {
+        None
+    };
+    Ok(FileVersions {
+        content_etag: format!("\"{version}\""),
+        previous,
+    })
+}
+
+async fn list(ctx: &ModuleCtx, p: &Principal, id: Uuid) -> Result<FileVersions, Problem> {
+    let mut tx = ctx.begin(&TxScope::from_principal(p)?).await?;
+    let version = authorize(ctx, &mut tx, p, id).await?;
+    let result = read(&mut tx, p, id, version).await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+async fn list_route(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+    Path(id): Path<Uuid>,
+) -> Result<Json<FileVersions>, Problem> {
+    list(&ctx, &p, id).await.map(Json)
+}
+
+const LIST: &str = "/files/{id}/versions";
+
+fn parameter(name: &str, location: ParameterIn, description: &str) -> Parameter {
+    Parameter::builder()
+        .name(name)
+        .parameter_in(location)
+        .description(Some(description))
+        .required(Required::True)
+        .schema(Some(Schema::Object(
+            ObjectBuilder::new().schema_type(Type::String).build(),
+        )))
+        .build()
+}
+
+pub(crate) fn route() -> RouteSpec {
+    let mut components = Components::new();
+    components
+        .schemas
+        .insert("FileVersions".into(), FileVersions::schema());
+    components
+        .schemas
+        .insert("PreviousSave".into(), PreviousSave::schema());
+    let mut response = ApiResponse::new("Current content tag and the previous save, if available");
+    response.content.insert(
+        "application/json".into(),
+        Content::new(Some(Ref::from_schema_name("FileVersions"))).into(),
+    );
+    RouteSpec::new(
+        1,
+        Method::GET,
+        LIST,
+        get(list_route),
+        OperationBuilder::new()
+            .operation_id(Some("listFileVersions"))
+            .tag("files")
+            .parameter(parameter("id", ParameterIn::Path, "The file’s UUID"))
+            .response("200", response)
+            .response("404", ApiResponse::new("No editable Home file"))
+            .build(),
+    )
+    .with_components(components)
+}
+
+fn output() -> Value {
+    let mut schema = json!(FileVersions::schema());
+    schema["properties"]["previous"] = json!({"anyOf":[PreviousSave::schema(),{"type":"null"}]});
+    schema
+}
+
+pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
+    ToolSpec::builder(
+        "versions",
+        "Previous save",
+        "Shows the previous distinct save and current content tag of a file in your Home.",
+    )
+    .input_schema(json!({
+        "type": "object",
+        "properties": {"id": {"type": "string", "description": "Global Files file ID"}},
+        "required": ["id"],
+        "additionalProperties": false
+    }))
+    .output_schema(output())
+    .annotations(ToolAnnotations::new(true, false, true, false))
+    .output_trust(OutputTrust::Trusted)
+    .rest_counterpart("GET", LIST)
+    .build()
+}
+
+pub(crate) async fn call(
+    ctx: &ModuleCtx,
+    p: &Principal,
+    action: &str,
+    args: Value,
+) -> Result<Value, Problem> {
+    let file = args["id"]
+        .as_str()
+        .and_then(|id| id.parse::<GlobalId>().ok())
+        .filter(|id| id.module() == "files" && id.type_name() == "file")
+        .ok_or_else(missing)?;
+    match action {
+        "versions" => Ok(json!(list(ctx, p, file.uuid()).await?)),
+        _ => Err(missing()),
+    }
+}

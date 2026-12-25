@@ -29,6 +29,7 @@ pub mod subtree;
 pub mod trash;
 pub mod tree;
 pub mod uploads;
+mod versions;
 pub mod watch;
 
 use std::sync::Arc;
@@ -161,6 +162,8 @@ impl Module for Files {
         for route in purge::routes() {
             contributions.add(path_ids::describe(route));
         }
+        contributions.add(versions::route());
+        contributions.add(versions::tool().map_err(|error| ModuleError(error.to_string()))?);
         for route in uploads::routes() {
             contributions.add(path_ids::describe(route));
         }
@@ -234,7 +237,10 @@ impl Module for Files {
                 .context
                 .get()
                 .ok_or_else(|| stube_sdk::Problem::core(stube_sdk::CoreProblem::Internal))?;
-            mcp::call(module, ctx, action, args).await
+            match action {
+                "versions" => versions::call(module, ctx.principal(), action, args).await,
+                _ => mcp::call(module, ctx, action, args).await,
+            }
         })
     }
 

@@ -1091,6 +1091,26 @@ async fn retention_releases_history_after_membership_loss() {
         .await
         .unwrap();
     tx.commit().await.unwrap();
+    // The request may already have passed the gateway when membership ends.
+    let path = format!("{FILES}/{id}/versions");
+    let args = serde_json::json!({"id":format!("stube:files:file:{id}")});
+    let error = world
+        .tool(&world.alice, "versions", args)
+        .await
+        .unwrap_err();
+    assert_eq!(error.status(), StatusCode::NOT_FOUND);
+    let (status, body) = common::call(
+        world.app(&world.alice),
+        Method::GET,
+        &path,
+        TOKEN,
+        None,
+        None,
+    )
+    .await;
+    // A fresh HTTP request is rejected before dispatch by the gateway.
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(body.get("previous").is_none());
     stube_files::purge::expire(&world.context(), &scope)
         .await
         .unwrap();
@@ -1174,4 +1194,105 @@ async fn pending_replacement_is_not_a_retried_create() {
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
+}
+
+struct ToolCaller<'a>(&'a Principal, TxScope);
+impl stube_sdk::mcp::ToolCallCtx for ToolCaller<'_> {
+    fn principal(&self) -> &Principal {
+        self.0
+    }
+    fn scope(&self) -> &TxScope {
+        &self.1
+    }
+    fn progress(&self, _: f64, _: Option<f64>, _: Option<&str>) {}
+    fn is_cancelled(&self) -> bool {
+        false
+    }
+}
+
+impl World {
+    async fn tool(
+        &self,
+        p: &Principal,
+        action: &str,
+        args: serde_json::Value,
+    ) -> Result<serde_json::Value, stube_sdk::Problem> {
+        use stube_sdk::Module as _;
+        let files = stube_files::Files::default();
+        files.worker_context_ready(self.context()).unwrap();
+        files
+            .call_tool(&ToolCaller(p, TxScope::from_principal(p)?), action, args)
+            .await
+    }
+}
+
+#[tokio::test]
+async fn versions_rest_mcp_owner_only() {
+    let world = World::home().await;
+    let id = create_file(&world, "budget.txt", b"budget").await;
+    let path = format!("{FILES}/{id}/versions");
+    let args = serde_json::json!({"id":format!("stube:files:file:{id}")});
+    let empty = world
+        .tool(&world.alice, "versions", args.clone())
+        .await
+        .unwrap();
+    assert!(empty["previous"].is_null());
+    let h = world.alice.household_id().unwrap();
+    let mut tx = begin(world.db.db(), h).await;
+    grant(
+        &mut tx,
+        &world.alice,
+        vec![(file(id), "editor", account_of(&world.bob))],
+    )
+    .await;
+    tx.commit().await.unwrap();
+    assert_eq!(world.overwrite(&world.bob, id, b"B").await, StatusCode::OK);
+    let (status, body) = common::call(
+        world.app(&world.alice),
+        Method::GET,
+        &path,
+        TOKEN,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["previous"]["version"], 1);
+    assert_eq!(body["previous"]["size"], 6);
+    assert!(body["previous"]["replaced_at"].is_string());
+    assert_eq!(body["content_etag"], "\"2\"");
+    assert_eq!(
+        world
+            .tool(&world.alice, "versions", args.clone())
+            .await
+            .unwrap(),
+        body
+    );
+    let foreign = household(world.db.db(), "B").await;
+    let other = member(world.db.db(), foreign, "owner").await;
+    for denied in [&world.bob, &other] {
+        let (status, body) =
+            common::call(world.app(denied), Method::GET, &path, TOKEN, None, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let error = world
+            .tool(denied, "versions", args.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(error.type_uri(), "urn:stube:problem:not-found");
+        assert_eq!(body["type"], error.type_uri());
+    }
+    let link = Principal::mint_link(
+        stube_sdk::GlobalId::from_parts("core", "link", Uuid::now_v7()).unwrap(),
+        h,
+        stube_sdk::principal::Jti::new("link"),
+        world.alice.scopes().clone(),
+    );
+    assert_eq!(
+        world
+            .tool(&link, "versions", args)
+            .await
+            .unwrap_err()
+            .status(),
+        StatusCode::NOT_FOUND
+    );
 }

@@ -310,6 +310,21 @@ async fn guarded_upload_replays_with_expected_hash_and_time() {
     assert_eq!(create().await, first);
 }
 
+async fn unpublished_import_has_no_history(router: &axum::Router, id: Uuid, admin: &sqlx::PgPool) {
+    let path = format!("/api/files/v1/files/{id}/versions");
+    let (status, _) = call(router.clone(), Method::GET, &path, "token", None, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let pending = sqlx::query_scalar::<_, bool>(
+        "SELECT guarded_version=0 AND content_version=1 AND NOT EXISTS
+         (SELECT FROM m_files.previous_versions WHERE file_id=$1)
+         FROM m_files.nodes WHERE id=$1",
+    )
+    .bind(id)
+    .fetch_one(admin)
+    .await;
+    assert!(matches!(pending, Ok(true)), "{pending:?}");
+}
+
 #[tokio::test]
 async fn interrupted_private_settlement() {
     let db = migrated().await;
@@ -491,7 +506,12 @@ async fn only_the_private_retry_can_publish_before_replacement() {
         .0,
         StatusCode::NOT_FOUND
     );
+    unpublished_import_has_no_history(&router, id, &admin).await;
     assert_eq!(create().await.0, StatusCode::CREATED);
+    let versions = format!("/api/files/v1/files/{id}/versions");
+    let (status, history) = call(router.clone(), Method::GET, &versions, "token", None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(history["previous"].is_null());
     assert_eq!(replace().await.0, StatusCode::OK);
     assert_eq!(create().await.0, StatusCode::CONFLICT);
     let previous: (i64, String) =
