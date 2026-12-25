@@ -914,3 +914,44 @@ async fn a_restore_asks_first_and_runs_once_confirmed() {
         "{refused}"
     );
 }
+
+/// An app lists its tools right after the person approved it again, and keeps that list:
+/// it must show the new approval, not the one the server still remembers.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_approval_shows_in_the_next_list() {
+    const WRITE: &str = "files_restore_version";
+    let db = TestDb::new().await.unwrap();
+    let dir = TempDir::new().unwrap();
+    let (addr, _running) =
+        start_with(&db, &dir, vec![Box::new(stube_files::Files::default())]).await;
+    let cookie = format!("__Host-stube_session={}", signed_in_member(&db).await);
+    let client = register(&addr);
+    let approve = |scope: &str| {
+        let page = authorize_page(&addr, &cookie, &client, scope, "mcp");
+        let code = answer(&addr, &cookie, &page, "allow")
+            .location_param("code")
+            .unwrap();
+        let tokens = json(&token_request(
+            &addr,
+            &[
+                ("grant_type", "authorization_code"),
+                ("client_id", &client),
+                ("code", &code),
+                ("redirect_uri", REDIRECT),
+                ("code_verifier", VERIFIER),
+            ],
+        ));
+        tokens["access_token"].as_str().unwrap().to_owned()
+    };
+    let lists_write = |access: &str| listed_tools(&addr, access).contains(&WRITE.to_owned());
+
+    let read = approve("files:read");
+    assert!(!lists_write(&read));
+
+    let write = approve("files:read files:write");
+    assert!(lists_write(&write), "approved more");
+
+    // The older token still carries the scope; the approval no longer does.
+    approve("files:read");
+    assert!(!lists_write(&write), "approved less");
+}

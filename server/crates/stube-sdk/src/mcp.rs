@@ -752,6 +752,11 @@ pub trait ConsentExtension: Send + Sync {
         req: &'a ConsentRequest<'a>,
         choices: &'a BTreeMap<String, bool>,
     ) -> BoxFuture<'a, Result<(), Problem>>;
+
+    /// Called once the grant's transaction ended, so what [`Self::on_granted`] recorded can
+    /// be read: the moment to forget what was remembered of an earlier grant. Also called
+    /// when the commit failed, because its outcome may be unknown.
+    fn after_grant(&self, _req: &ConsentRequest<'_>) {}
 }
 
 impl fmt::Display for Exposure {

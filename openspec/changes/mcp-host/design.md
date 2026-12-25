@@ -56,7 +56,7 @@ _Alternative rejected:_ writing the transport by hand. Era detection, `Mcp-Name`
 3. **Bearer auth from headers only:**
    - `TokenVerifier::verify`, then require `aud ∋ <public_url>/mcp` and `kind = Agent`.
    - Then the gateway's household binding (household active, membership row exists).
-   - Then the approval lookup in `core.mcp_approvals` through `HouseholdTx`, cached in moka for 30 s keyed by (household, account, client). Tokens carry no approval claim, so this lookup is the only source. The cache serves only this request path; stream re-validation (D9) bypasses it.
+   - Then the approval lookup in `core.mcp_approvals` through `HouseholdTx`, cached for 30 s keyed by (household, account, client). Storing an approval drops its entry in the same process once the grant's transaction ended (`ConsentExtension::after_grant`), so an app that lists its tools right after consent sees the new ones; a lookup that began before the drop is not kept. The 30 s are the limit for other processes. Tokens carry no approval claim, so this lookup is the only source. The cache serves only this request path; stream re-validation (D9) bypasses it.
    - Any failure returns a 401 challenge. No body byte has been read yet.
 4. **Per-client and per-account limiters:** `governor` keyed on (household, client) and on account. Returns 429.
 5. **Body limit and peek:** buffer at most `mcp.max_request_bytes` (413). Parse `method`, `params.name` or `params.uri`, and `params._meta` into `RpcPeek`, then rebuild the body.
@@ -127,6 +127,7 @@ pub trait ConsentExtension: Send + Sync {
     fn sections(&self, req: &ConsentRequest<'_>) -> Vec<ConsentSection>;   // title, items {label, detail, destructive}, choices
     fn on_granted<'a>(&'a self, tx: &'a mut HouseholdTx, req: &'a ConsentRequest<'a>,
                       choices: &'a BTreeMap<String, bool>) -> BoxFuture<'a, Result<(), Problem>>;
+    fn after_grant(&self, req: &ConsentRequest<'_>) {}   // once the grant's transaction ended
 }
 ```
 

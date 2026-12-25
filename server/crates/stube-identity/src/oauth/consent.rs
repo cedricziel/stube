@@ -94,4 +94,11 @@ impl ConsentExtensions {
         }
         Ok(())
     }
+
+    /// Tells every extension of `/mcp` that the transaction of `request` ended.
+    pub(crate) fn mcp_after_grant(&self, request: &ConsentRequest<'_>) {
+        for extension in self.applicable(MCP_RESOURCE) {
+            extension.after_grant(request);
+        }
+    }
 }
