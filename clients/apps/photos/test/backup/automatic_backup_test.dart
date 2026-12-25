@@ -389,7 +389,26 @@ void main() {
       expect(asked.map((c) => c.method), ['cancel']);
     });
 
-    test('a_schedule_that_fails_does_not_fail_the_setting', () async {
+    test('a_refused_cancel_still_stops_uploads', () async {
+      await file.write(on: true);
+      await chunkOf(NativeTransferPolicy.wifiOnly);
+      failure = PlatformException(code: 'no');
+      final done = await AutomaticBackupControl(
+        switchFile: file,
+        uploads: uploads,
+        accountKey: _key,
+        policy: () async => policy,
+        wanted: (_) async => true,
+        tasks: BackgroundTasks(),
+      ).setAutomatic(on: false);
+
+      expect(await file.isOn(), isFalse);
+      expect(uploads.chunks, isEmpty);
+      expect(done.scheduleFailure, ScheduleFailure.cancel);
+      expect(done.inEffect, isFalse);
+    });
+
+    test('a_refused_schedule_is_saved_but_not_in_effect', () async {
       failure = PlatformException(code: 'no');
       final done = await AutomaticBackupControl(
         switchFile: file,
@@ -400,7 +419,7 @@ void main() {
         tasks: BackgroundTasks(),
       ).setAutomatic(on: true);
 
-      expect(done.inEffect, isTrue);
+      expect(done.inEffect, isFalse);
       expect(
         await file.isOn(),
         isTrue,
