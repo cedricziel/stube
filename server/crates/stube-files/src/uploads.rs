@@ -9,11 +9,11 @@
 
 mod submissions;
 
-use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{post, put};
+use axum::{Extension, Json};
 use http::{Method, StatusCode};
 use serde::Deserialize;
 use stube_sdk::authz::ObjectRef;
@@ -84,9 +84,18 @@ pub async fn create(
     principal: &Principal,
     request: NewFile,
 ) -> Result<(StatusCode, NodeItem), Problem> {
+    create_with_ticket(ctx, principal, request, None).await
+}
+
+async fn create_with_ticket(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    request: NewFile,
+    ticket: Option<&stube_sdk::IdempotencyCompletion>,
+) -> Result<(StatusCode, NodeItem), Problem> {
     let scope = TxScope::from_principal(principal)?;
     let hash = blob_hash(&request.blob)?;
-    let parent = crate::nodes::node_id(&request.parent)?;
+    let parent = crate::nodes::creation_parent(&request.parent, request.private_home_only)?;
     let name = Name::parse(&request.name, "/name")?;
 
     let mut tx = ctx.begin(&scope).await?;
@@ -168,6 +177,11 @@ pub async fn create(
             }
         };
     let version = content_version(&mut tx, id).await?;
+    if request.private_home_only {
+        let marker = PrivateFile::record(&mut tx, id, version, ticket).await?;
+        tx.commit().await?;
+        return Ok((status, marker.finish(ctx, principal, &request).await?));
+    }
     tx.commit().await?;
     let item = settle(
         ctx,
@@ -181,6 +195,108 @@ pub async fn create(
     )
     .await?;
     Ok((status, item))
+}
+
+/// The key names only this committed reference. Never infer ownership of an
+/// unfinished upload from a matching sibling or identical bytes.
+#[derive(serde::Serialize, Deserialize)]
+struct PrivateFile {
+    id: String,
+    // Earlier hosts saved the whole settled item.
+    version: Option<i64>,
+    content_version: i64,
+}
+
+impl PrivateFile {
+    async fn record(
+        tx: &mut HouseholdTx,
+        id: Uuid,
+        version: i64,
+        ticket: Option<&stube_sdk::IdempotencyCompletion>,
+    ) -> Result<Self, Problem> {
+        sqlx::query(
+            "UPDATE m_files.nodes SET guarded_version=0 \
+             WHERE household_id=core.current_household() AND id=$1",
+        )
+        .bind(id)
+        .execute(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+        let marker = PrivateFile {
+            id: global_id(Kind::File, id),
+            content_version: version,
+            version: None,
+        };
+        if let Some(ticket) = ticket {
+            crate::nodes::save_creation(tx, ticket, &marker).await?;
+        }
+        Ok(marker)
+    }
+
+    async fn finish(
+        &self,
+        ctx: &ModuleCtx,
+        principal: &Principal,
+        request: &NewFile,
+    ) -> Result<NodeItem, Problem> {
+        let scope = TxScope::from_principal(principal)?;
+        let id = crate::nodes::node_id(&self.id)?;
+        let hash = blob_hash(&request.blob)?;
+        let mut metadata = None;
+        loop {
+            let mut tx = ctx.begin(&scope).await?;
+            crate::nodes::require_private(ctx, &mut tx, principal, id).await?;
+            let item = crate::nodes::item_in(ctx, &mut tx, principal, id).await?;
+            if item.parent.as_ref() != Some(&request.parent)
+                || item.name != Name::parse(&request.name, "/name")?.as_str()
+                || item.content_version != self.content_version
+                || item.blake3.as_ref() != Some(&request.blob)
+            {
+                return Err(Problem::core(CoreProblem::Conflict));
+            }
+            let publication: Option<i64> = sqlx::query_scalar(
+                "SELECT guarded_version FROM m_files.nodes \
+                 WHERE household_id=core.current_household() AND id=$1",
+            )
+            .bind(id)
+            .fetch_one(tx.conn())
+            .await
+            .map_err(|e| Problem::internal(&e))?;
+            if publication != Some(0) {
+                if publication.or(self.version) != Some(item.version) {
+                    return Err(Problem::core(CoreProblem::Conflict));
+                }
+                tx.commit().await?;
+                return Ok(item);
+            }
+            if let Some(meta) = metadata {
+                crate::dav::locks::check_rest_lock(&mut tx, principal, id).await?;
+                store_meta(
+                    &mut tx,
+                    id,
+                    &meta,
+                    self.content_version,
+                    request.media_type.as_deref(),
+                )
+                .await?;
+                sqlx::query(
+                    "UPDATE m_files.nodes SET guarded_version=version \
+                     WHERE household_id=core.current_household() AND id=$1 AND guarded_version=0",
+                )
+                .bind(id)
+                .execute(tx.conn())
+                .await
+                .map_err(|e| Problem::internal(&e))?;
+                published(ctx, &mut tx, principal, id, Verb::Created).await?;
+                let item = crate::nodes::item_in(ctx, &mut tx, principal, id).await?;
+                tx.commit().await?;
+                return Ok(item);
+            }
+            // Read outside the path lock and recheck before publication.
+            tx.rollback().await?;
+            metadata = Some(blob_meta(ctx, &scope, id, &hash).await?);
+        }
+    }
 }
 
 /// `PUT /files/{id}/content`: replaces a managed file's content in place, releasing the
@@ -603,10 +719,12 @@ pub(crate) async fn writable_file(
         .await?
         .require()?;
     // The lock makes a concurrent replace wait here and re-read the version, so two
-    // requests cannot both pass the same `If-Match`.
+    // requests cannot both pass the same `If-Match`. Only the private retry can
+    // publish a guarded reference, including when a new editor has gained access.
     let row: Option<(String, Option<Vec<u8>>, i64)> = sqlx::query_as(
         "SELECT origin, blob_hash, content_version FROM m_files.nodes \
-         WHERE household_id = core.current_household() AND id = $1 FOR UPDATE",
+         WHERE household_id = core.current_household() AND id = $1 \
+           AND guarded_version IS DISTINCT FROM 0 FOR UPDATE",
     )
     .bind(id)
     .fetch_optional(tx.conn())
@@ -859,7 +977,7 @@ async fn pending(
         "SELECT id, content_version FROM m_files.nodes \
          WHERE household_id = core.current_household() AND parent_id = $1 AND name_key = $2 \
            AND trashed_at IS NULL AND origin = 'managed' AND blob_hash = $3 \
-           AND content_version = 1 AND size = 0 AND media_type IS NULL",
+           AND content_version = 1 AND size = 0 AND media_type IS NULL AND guarded_version IS NULL",
     )
     .bind(parent)
     .bind(key)
@@ -907,7 +1025,8 @@ async fn store_meta(
     // between moved the content version (a same-hash replace may only change the media
     // type) and must keep its own metadata.
     sqlx::query(
-        "UPDATE m_files.nodes SET size = $2, media_type = $3, pending_media_type = NULL, version = version + 1 \
+        "UPDATE m_files.nodes SET size = $2, media_type = $3, pending_media_type = NULL, \
+             version = version + 1 \
          WHERE household_id = core.current_household() AND id = $1 \
            AND blob_hash = $4 AND content_version = $5",
     )
@@ -1037,11 +1156,25 @@ fn read_only() -> Problem {
 async fn create_route(
     State(ctx): State<ModuleCtx>,
     principal: HouseholdPrincipal,
+    completion: Option<Extension<stube_sdk::IdempotencyCompletion>>,
+    replay: Option<Extension<stube_sdk::StoredResponse>>,
     body: Bytes,
 ) -> Result<Response, Problem> {
     let request: NewFile = serde_json::from_slice(&body)
         .map_err(|e| Problem::validation([FieldError::new("", e.to_string())]))?;
-    let (status, item) = create(&ctx, &principal, request).await?;
+    if let Some(Extension(stored)) = replay {
+        if !request.private_home_only || stored.status != 201 {
+            return crate::nodes::original(stored);
+        }
+        let marker: PrivateFile =
+            serde_json::from_slice(&stored.body).map_err(|e| Problem::internal(&e))?;
+        let item = marker.finish(&ctx, &principal, &request).await?;
+        let mut response = (StatusCode::CREATED, Json(item)).into_response();
+        response.extensions_mut().insert(stored);
+        return Ok(response);
+    }
+    let (status, item) =
+        create_with_ticket(&ctx, &principal, request, completion.as_deref()).await?;
     Ok((status, Json(item)).into_response())
 }
 
@@ -1070,7 +1203,9 @@ pub fn routes() -> Vec<RouteSpec> {
             .build()
     };
     // Both attach a blob the caller uploaded, so both need the upload scope too.
-    let create_meta = RouteMeta::rest(&Method::POST).with_extra_scope("core:write");
+    let create_meta = RouteMeta::rest(&Method::POST)
+        .with_extra_scope("core:write")
+        .with_idempotency(stube_sdk::route::IdempotencyMode::ReplayAuthorized);
     let replace_meta = RouteMeta::rest(&Method::PUT).with_extra_scope("core:write");
     vec![
         submissions::route(),
