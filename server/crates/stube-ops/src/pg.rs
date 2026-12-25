@@ -55,17 +55,18 @@ pub(super) async fn dump(url: &Url, snapshot: &str, output: std::fs::File) -> Re
         snapshot,
     ])
     .stdout(output);
-    execute(cmd).await
+    execute(cmd, Error::Database).await
 }
 
-async fn execute(mut cmd: Command) -> Result<()> {
-    if tokio::time::timeout(time::Duration::DAY.unsigned_abs(), cmd.status())
+async fn execute(mut cmd: Command, rejected: Error) -> Result<()> {
+    let status = tokio::time::timeout(time::Duration::DAY.unsigned_abs(), cmd.status())
         .await
-        .is_ok_and(|s| s.is_ok_and(|status| status.success()))
-    {
+        .map_err(|_| Error::Database)?
+        .map_err(|_| Error::Database)?;
+    if status.success() {
         Ok(())
     } else {
-        Err(Error::Database)
+        Err(rejected)
     }
 }
 
@@ -83,7 +84,7 @@ pub(super) async fn list(path: &std::path::Path) -> Result<()> {
             cmd.env(key, value);
         }
     }
-    execute(cmd).await.map_err(|_| Error::Integrity)
+    execute(cmd, Error::Integrity).await
 }
 
 pub(super) async fn restore(url: &Url, path: &std::path::Path) -> Result<()> {
@@ -98,7 +99,7 @@ pub(super) async fn restore(url: &Url, path: &std::path::Path) -> Result<()> {
         "--",
     ])
     .arg(path);
-    execute(cmd).await
+    execute(cmd, Error::Database).await
 }
 
 #[cfg(test)]
