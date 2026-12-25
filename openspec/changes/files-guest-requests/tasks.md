@@ -18,15 +18,15 @@
 
 ## 2d. Prove the submission boundary
 
-- [ ] 2d.1 Exercise `revocation_during_submission`, `expiry_during_submission_rolls_back_metadata`, `expired_submission_token_cannot_publish` and `submission_only_accepts_the_exact_folder` against real credentials and storage.
+- [x] 2d.1 Exercise `revocation_during_submission`, `expiry_during_submission_rolls_back_metadata`, `expired_submission_token_cannot_publish` and `submission_only_accepts_the_exact_folder` against real credentials and storage.
 
 ## 3. Manage requests
 
-- [ ] 3.1 Start with `creator_lists_only_own_links`, `creator_can_stop_request_after_losing_share` and `owner_link_parity`. Support paged creator review via REST and MCP and retain authenticated REST revocation. Regenerate clients.
+- [x] 3.1 Start with `creator_lists_only_own_links`, `creator_can_stop_request_after_losing_share` and `owner_link_parity`. Support paged creator review via REST and MCP and retain authenticated REST revocation. Regenerate clients.
 
 ## 4. Submit from a browser
 
-- [ ] 4.1 Start with `guest form never fetches children`. Serve the public form, handle closed links and show acknowledgement.
+- [x] 4.1 Start with `guest form never fetches children`. Serve the public form, handle closed links and show acknowledgement.
 
 ## 5. Request and stop collection in Files
 

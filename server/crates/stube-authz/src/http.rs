@@ -189,6 +189,26 @@ impl ApiHandle {
             .ok_or_else(|| Problem::core(CoreProblem::NotReady))
     }
 
+    /// Lists only links the caller created, through the same service as REST.
+    ///
+    /// # Errors
+    ///
+    /// As [`crate::links::list`], or `not-ready` during startup.
+    pub async fn my_links(
+        &self,
+        ctx: &ModuleCtx,
+        principal: &Principal,
+        cursor: Option<String>,
+        visible: impl Fn(&str) -> bool,
+    ) -> Result<crate::links::LinksPage, Problem> {
+        let mut query = crate::links::LinkQuery {
+            mine: true,
+            ..Default::default()
+        };
+        query.page.cursor = cursor;
+        crate::links::list_visible(ctx, self.get()?, principal, &query, visible).await
+    }
+
     /// One batch of the module data purge (D17), in one transaction of `scope`'s
     /// household: removes at most 1,000 of `module`'s tuples, revokes at most 1,000
     /// links to its objects and drops at most 1,000 of their retained tuples, all written

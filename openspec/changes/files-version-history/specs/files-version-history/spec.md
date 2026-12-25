@@ -29,6 +29,12 @@ Files SHALL retain exactly the most recent displaced contents of each managed Ho
 - **WHEN** a share recipient including an editor, a link visitor, another household or an owner who lost access requests history or restore
 - **THEN** REST and MCP disclose no version information and make no change, returning 404 `urn:stube:problem:not-found` for an authenticated request with the operation scopes
 
+#### Scenario: An interrupted private import is unpublished
+
+- **WHEN** a private Home creation has committed its reference but has not published the file
+- **THEN** history, restore and undo return 404 without publishing the file or retaining a save
+- **AND** only the original authorized creation retry can publish it
+
 ### Requirement: Restore without losing a newer save
 
 Files SHALL offer confirmation explaining that current recipients will see the restored bytes. Restore SHALL require the selected version and current content tag, preserve the file identity and permissions, and make the displaced contents recoverable.

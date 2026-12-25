@@ -62,6 +62,21 @@ pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) ->
                 "RecoveryAudit",
             ),
         ),
+        ("GET", "/identity-providers") => {
+            operation.response("200", json("The sign-in providers", "IdentityProviders"))
+        }
+        ("POST", "/identity-providers") => operation
+            .request_body(Some(body("IdentityProviderRequest")))
+            .response("201", json("The added provider", "IdentityProvider")),
+        ("GET", "/identity-providers/{id}") => {
+            operation.response("200", json("The provider", "IdentityProvider"))
+        }
+        ("PUT", "/identity-providers/{id}") => operation
+            .request_body(Some(body("IdentityProviderChange")))
+            .response("200", json("The changed provider", "IdentityProvider")),
+        ("DELETE", "/identity-providers/{id}") => {
+            operation.response("204", Response::new("The provider is gone"))
+        }
         _ => operation,
     }
 }
@@ -69,7 +84,7 @@ pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) ->
 /// Whether the route documents bodies or responses of its own.
 #[must_use]
 pub(super) fn documents(method: &str, path: &str) -> bool {
-    const ROUTES: [(&str, &str); 10] = [
+    const ROUTES: [(&str, &str); 15] = [
         ("GET", "/me/households"),
         ("GET", "/household/members"),
         ("GET", "/household/former-members"),
@@ -80,6 +95,11 @@ pub(super) fn documents(method: &str, path: &str) -> bool {
         ("POST", "/household/service-accounts/{id}/secret"),
         ("DELETE", "/household/service-accounts/{id}"),
         ("GET", "/household/audit/recoveries"),
+        ("GET", "/identity-providers"),
+        ("POST", "/identity-providers"),
+        ("GET", "/identity-providers/{id}"),
+        ("PUT", "/identity-providers/{id}"),
+        ("DELETE", "/identity-providers/{id}"),
     ];
     ROUTES.contains(&(method, path))
 }
@@ -105,6 +125,10 @@ pub(super) fn components() -> Components {
         ("FormerHouseholdMembers", former_members()),
         ("MyHousehold", my_household()),
         ("MyHouseholds", my_households()),
+        ("IdentityProvider", identity_provider()),
+        ("IdentityProviders", identity_providers()),
+        ("IdentityProviderRequest", identity_provider_request()),
+        ("IdentityProviderChange", identity_provider_change()),
     ] {
         components.schemas.insert(name.to_owned(), RefOr::T(schema));
     }
@@ -346,6 +370,86 @@ fn my_households() -> Schema {
     )
 }
 
+/// An array of strings.
+fn texts() -> Schema {
+    Schema::Array(Array::new(text()))
+}
+
+/// A sign-in provider as the API returns it: never its client secret.
+fn identity_provider() -> Schema {
+    object(
+        &[
+            ("id", inline(text())),
+            ("slug", inline(text())),
+            ("display_name", inline(text())),
+            ("issuer", inline(text())),
+            ("client_id", inline(text())),
+            ("has_client_secret", inline(flag())),
+            ("scopes", inline(texts())),
+            ("enabled", inline(flag())),
+            ("allow_account_creation", inline(flag())),
+            ("trusted_for_auto_join", inline(flag())),
+        ],
+        &[
+            "id",
+            "slug",
+            "display_name",
+            "issuer",
+            "client_id",
+            "has_client_secret",
+            "scopes",
+            "enabled",
+            "allow_account_creation",
+            "trusted_for_auto_join",
+        ],
+    )
+}
+
+/// The sign-in providers.
+fn identity_providers() -> Schema {
+    object(&[("items", array_of("IdentityProvider"))], &["items"])
+}
+
+/// The settings a provider's creation and change share.
+fn provider_settings() -> Vec<(&'static str, RefOr<Schema>)> {
+    vec![
+        ("display_name", inline(text())),
+        ("client_id", inline(text())),
+        ("client_secret", inline(nullable_text())),
+        ("scopes", inline(texts())),
+        ("enabled", inline(flag())),
+        ("allow_account_creation", inline(flag())),
+        ("trusted_for_auto_join", inline(flag())),
+    ]
+}
+
+/// The provider-creation body.
+fn identity_provider_request() -> Schema {
+    let mut properties = provider_settings();
+    properties.push(("slug", inline(text())));
+    properties.push(("issuer", inline(text())));
+    object(
+        &properties,
+        &["slug", "display_name", "issuer", "client_id"],
+    )
+}
+
+/// The provider-change body: an absent client secret stays, a `null` one is
+/// removed.
+fn identity_provider_change() -> Schema {
+    object(
+        &provider_settings(),
+        &[
+            "display_name",
+            "client_id",
+            "scopes",
+            "enabled",
+            "allow_account_creation",
+            "trusted_for_auto_join",
+        ],
+    )
+}
+
 /// A required JSON body carrying the component `name`.
 fn body(name: &str) -> RequestBody {
     let mut body = RequestBody::new();
@@ -380,7 +484,9 @@ fn path_id(path: &str) -> Option<&'static str> {
         }
         "/household/invitations" => "The invitation's UUID",
         "/household/join-rules" => "The rule's UUID",
+        "/identity-providers" => "The provider's UUID",
         "/me/app-passwords" => "The app password's UUID",
+        "/me/federated-identities" => "The linked identity's UUID",
         "/me/passkeys" => "The passkey's UUID",
         "/me/sessions" => "The session's UUID",
         "/me/tokens" => "The token's UUID",

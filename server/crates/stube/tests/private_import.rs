@@ -201,6 +201,82 @@ async fn group_membership_race_blocks_private_create_rest_and_mcp() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn recover_budget_across_files_surfaces() {
+    let (f, user, agent, root) = setup().await;
+    let made = f.mcp_call(
+        &agent,
+        "files_write",
+        &json!({
+            "parent":root,"name":"Budget.txt","content":"budget","private_home_only":true,
+            "idempotency_key":"create-budget"
+        }),
+    );
+    let global = made.structured()["id"].as_str().unwrap();
+    let id = global.rsplit(':').next().unwrap();
+    let path = format!("/api/files/v1/files/{id}");
+    let upload = f.rest_with_headers(
+        &user,
+        "POST",
+        "/api/v1/uploads",
+        &[
+            ("Upload-Complete", "?1".to_owned()),
+            ("Upload-Length", "1".to_owned()),
+            ("Content-Type", "text/plain".to_owned()),
+        ],
+        Some("B"),
+    );
+    assert_eq!(upload.status, 201, "{}", upload.text);
+    let save = f.rest(
+        &user,
+        "PUT",
+        &format!("{path}/content"),
+        Some(json!({"blob":upload.body["blake3"]})),
+    );
+    assert_eq!(save.status, 200, "{}", save.text);
+    let list = |token| f.mcp_call(token, "files_versions", &json!({"id":global}));
+    let history = f.rest(&user, "GET", &format!("{path}/versions"), None);
+    assert_eq!(history.status, 200, "{}", history.text);
+    assert_eq!(list(&agent).structured(), &history.body);
+    let args = json!({"id":global, "version":history.body["previous"]["version"],
+        "if_match":history.body["content_etag"],"idempotency_key":"restore-budget"});
+    let restore = |token| f.mcp_call(token, "files_restore_version", &args);
+    let other = f.new_member().await;
+    f.approve_account(other).await;
+    let outsider = f.token_for(other, "agent", SCOPES, "/mcp");
+    assert_eq!(list(&outsider).tool_problem()["status"], 404);
+    assert_eq!(restore(&outsider).tool_problem()["status"], 404);
+    let first = restore(&agent);
+    assert_eq!(
+        first.structured()["previous"]["version"],
+        2,
+        "{}",
+        first.text
+    );
+    assert_eq!(restore(&agent).structured(), first.structured());
+    let content = || f.rest(&user, "GET", &format!("{path}/content"), None).text;
+    assert_eq!(content(), "budget");
+    let undo = f.rest_with_headers(
+        &user,
+        "POST",
+        &format!("{path}/versions/2/restore"),
+        &[(
+            "If-Match",
+            first.structured()["content_etag"]
+                .as_str()
+                .unwrap()
+                .to_owned(),
+        )],
+        None,
+    );
+    assert_eq!(undo.status, 200, "{}", undo.text);
+    assert_eq!(content(), "B");
+    let trashed = f.rest(&user, "DELETE", &format!("/api/files/v1/nodes/{id}"), None);
+    assert_eq!(trashed.status, 204, "{}", trashed.text);
+    assert_eq!(restore(&agent).tool_problem()["status"], 404);
+    Arc::into_inner(f).unwrap().stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires uv and the Python trial dependencies"]
 async fn resume_against_running_files() {
     let (f, user, agent, root) = setup().await;

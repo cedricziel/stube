@@ -67,11 +67,40 @@ class AdminApi {
         decode: (json) => AdminJobItem.fromJson(json as Map<String, dynamic>),
       );
 
+  /// createIdentityProvider
+  Future<IdentityProvider> createIdentityProvider({
+    required IdentityProviderRequest body,
+  }) => _client.post<IdentityProvider>(
+    '/api/v1/admin/identity-providers',
+    body: body.toJson(),
+    decode: (json) => IdentityProvider.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// deleteIdentityProvider
+  Future<void> deleteIdentityProvider({required String id}) =>
+      _client.delete<void>('/api/v1/admin/identity-providers/${id}');
+
+  /// getIdentityProvider
+  Future<IdentityProvider> getIdentityProvider({required String id}) =>
+      _client.get<IdentityProvider>(
+        '/api/v1/admin/identity-providers/${id}',
+        decode: (json) =>
+            IdentityProvider.fromJson(json as Map<String, dynamic>),
+      );
+
   /// listAdminMounts
   Future<AdminMounts> listAdminMounts() => _client.get<AdminMounts>(
     '/api/v1/admin/files/mounts',
     decode: (json) => AdminMounts.fromJson(json as Map<String, dynamic>),
   );
+
+  /// listIdentityProviders
+  Future<IdentityProviders> listIdentityProviders() =>
+      _client.get<IdentityProviders>(
+        '/api/v1/admin/identity-providers',
+        decode: (json) =>
+            IdentityProviders.fromJson(json as Map<String, dynamic>),
+      );
 
   /// setAdminMountHouseholds
   Future<AdminMount> setAdminMountHouseholds({
@@ -81,5 +110,15 @@ class AdminApi {
     '/api/v1/admin/files/mounts/${id}/households',
     body: body.toJson(),
     decode: (json) => AdminMount.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// updateIdentityProvider
+  Future<IdentityProvider> updateIdentityProvider({
+    required String id,
+    required IdentityProviderChange body,
+  }) => _client.put<IdentityProvider>(
+    '/api/v1/admin/identity-providers/${id}',
+    body: body.toJson(),
+    decode: (json) => IdentityProvider.fromJson(json as Map<String, dynamic>),
   );
 }
