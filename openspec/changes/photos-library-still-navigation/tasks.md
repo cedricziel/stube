@@ -51,7 +51,7 @@ Requires: photos-library-still-navigation group 4
 
 - [x] 5.1 Update `docs/photos-online-library.md` "Open one photo" to match the proposal: Back, Previous, Next, a position, zoom to 2x and Reset, and still no sharing, selection, original download, video or cross-month navigation. It replaces "a back button and nothing else", labels samples synthetic and gives the capture command. Prove with `photos_library_guide_describes_still_navigation_and_zoom` and `photos_library_guide_states_when_the_original_loads_and_cross_month_navigation` in `photos_library_docs_test.dart`.
 - [x] 5.2 Add reproducible synthetic captures of the viewer at 390dp and 320dp short height, from the real widgets. Prove with `photos_library_still_navigation_capture_390dp_synthetic` and `photos_library_still_navigation_capture_320dp_short_height_synthetic` in `photos_library_capture_test.dart`.
-- [ ] 5.3 Run `make check` and the project `verify` skill after the implementation groups land; both pass, and the group is reviewed as one cohesive change.
+- [x] 5.3 Run `make check` and the project `verify` skill after the implementation groups land; both pass, and the group is reviewed as one cohesive change.
 
 ## 6. Zoom without a pointer in Hub and Photos
 
