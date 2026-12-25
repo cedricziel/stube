@@ -28,7 +28,8 @@ import 'photo_library_platform.dart';
 ///
 /// A library that changes between pages can repeat or skip an asset; both are
 /// harmless because a scan is idempotent and the next one catches up.
-final class PhotoManagerLibrarySource implements LibraryAlbumSource {
+final class PhotoManagerLibrarySource
+    implements LibraryAlbumSource, SharedAlbumSource {
   /// A source over [platform] that reads [pageSize] assets at a time.
   PhotoManagerLibrarySource(this._platform, {this.pageSize = 200, this.content})
     : assert(pageSize > 0, 'pageSize must be positive');
@@ -132,21 +133,67 @@ final class PhotoManagerLibrarySource implements LibraryAlbumSource {
       }
       for (final asset in batch) {
         if (asset.id.isEmpty) continue;
-        yield LibraryListing(
-          localId: asset.id,
-          kind: asset.kind,
-          modifiedAt: asset.modifiedAt,
-          takenAt: asset.createdAt,
-          resources: [
-            asset.kind == LibraryKind.video ? 'video' : 'photo',
-            if (asset.kind == LibraryKind.photo && asset.isLivePhoto)
-              'paired_video',
-          ],
-        );
+        yield _listed(asset);
       }
       if (batch.length < pageSize) return;
     }
   }
+
+  @override
+  Future<List<LibraryAlbum>> sharedAlbums() async {
+    final platform = _platform;
+    if (platform is! SharedAlbumPhotoLibraryPlatform) return const [];
+    final granted = await access();
+    if (granted != LibraryAccess.full && granted != LibraryAccess.limited) {
+      return const [];
+    }
+    try {
+      return await platform.sharedAlbums();
+    } on Object catch (cause) {
+      throw LibraryPlatformFailed(cause.runtimeType.toString());
+    }
+  }
+
+  @override
+  Stream<LibraryListing> sharedListing(Set<String> albumIds) async* {
+    final platform = _platform;
+    if (platform is! SharedAlbumPhotoLibraryPlatform) return;
+    final granted = await access();
+    if (granted != LibraryAccess.full && granted != LibraryAccess.limited) {
+      return;
+    }
+    // An item can be in several albums.
+    final seen = <String>{};
+    for (final albumId in albumIds) {
+      for (var page = 0; ; page++) {
+        final List<PlatformAsset> batch;
+        try {
+          batch = await platform.sharedAlbumPage(
+            albumId,
+            page: page,
+            size: pageSize,
+          );
+        } on Object catch (cause) {
+          throw LibraryPlatformFailed(cause.runtimeType.toString());
+        }
+        for (final asset in batch) {
+          if (asset.id.isNotEmpty && seen.add(asset.id)) yield _listed(asset);
+        }
+        if (batch.length < pageSize) break;
+      }
+    }
+  }
+
+  LibraryListing _listed(PlatformAsset asset) => LibraryListing(
+    localId: asset.id,
+    kind: asset.kind,
+    modifiedAt: asset.modifiedAt,
+    takenAt: asset.createdAt,
+    resources: [
+      asset.kind == LibraryKind.video ? 'video' : 'photo',
+      if (asset.kind == LibraryKind.photo && asset.isLivePhoto) 'paired_video',
+    ],
+  );
 
   @override
   Future<LibraryAsset?> named(String localId) async {

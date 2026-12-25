@@ -586,8 +586,10 @@ base class PhotosBackup {
             durable: durable,
             scope: scope,
             albums: choices.albums,
+            sharedAlbums: before.sharedAlbums,
             ledger: ledger,
             assetsOfAlbums: (ids) => assetsOfAlbums(_source, ids),
+            assetsOfSharedAlbums: (ids) => assetsOfSharedAlbums(_source, ids),
             discard: (row) async {
               final blake3 = row.blake3;
               if (blake3 == null) return;
@@ -755,6 +757,7 @@ base class PhotosBackup {
           since: setup.since,
           includeVideos: setup.policy.includeVideos,
           albums: setup.albums,
+          sharedAlbums: setup.sharedAlbums,
         ),
       );
       return _selected = count > 0 ? count : null;
@@ -783,7 +786,12 @@ base class PhotosBackup {
         return null;
       }
       return await countNotRecorded(
-        coveredLibrary(_source, since: setup.since, albums: setup.albums),
+        coveredLibrary(
+          _source,
+          since: setup.since,
+          albums: setup.albums,
+          sharedAlbums: setup.sharedAlbums,
+        ),
         ledger,
         deviceId,
         includeVideos: setup.policy.includeVideos,

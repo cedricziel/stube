@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show setEquals;
 import 'backup_ledger.dart';
 import 'backup_registration.dart';
 import 'backup_run.dart';
+import 'covered_library.dart';
 import 'foreground_backup.dart' show backupLockFile;
 import 'library_source.dart';
 import 'phone_albums.dart';
@@ -27,6 +28,7 @@ Future<Set<String>> appearPhoneAlbums({
   final setup = await readBackupSetup(durable, scope);
   if (setup == null || source is! LibraryAlbumSource) return const {};
   final chosen = setup.albums;
+  final ticked = setup.sharedAlbums;
   final record = PhoneAlbumRecord.of(durable);
   Future<bool> wanted() async {
     if (stopped()) return false;
@@ -34,6 +36,7 @@ Future<Set<String>> appearPhoneAlbums({
     return now != null &&
         !now.off &&
         setEquals(now.albums, chosen) &&
+        setEquals(now.sharedAlbums, ticked) &&
         await record.enabled(selected: chosen != null);
   }
 
@@ -50,6 +53,21 @@ Future<Set<String>> appearPhoneAlbums({
         id: album.id,
         name: album.name,
         assetIds: await source.assetsInAlbums({album.id}),
+      ),
+    );
+  }
+  final shared = <LibraryAlbum>[
+    if (ticked != null)
+      if (source case final SharedAlbumSource cloud)
+        ...await cloud.sharedAlbums(),
+  ];
+  for (final album in shared) {
+    if (album.count == 0 || !ticked!.contains(album.id)) continue;
+    albums.add(
+      PhoneAlbumContents(
+        id: album.id,
+        name: album.name,
+        assetIds: await assetsOfSharedAlbums(source, {album.id}),
       ),
     );
   }
