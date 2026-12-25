@@ -289,6 +289,27 @@ describe("Admin: members", () => {
     );
   });
 
+  it("service_account_offers_no_sign_out", async () => {
+    openAdmin({
+      route: "/members",
+      api: {
+        "GET /api/v1/household/members": {
+          ...members,
+          items: members.items.map((m) =>
+            m.username === "ada" ? { ...m, kind: "service" } : m,
+          ),
+        },
+      },
+    });
+    const ada = await row("Ada Lovelace");
+    expect(
+      ada.getByRole("button", { name: "Remove Ada Lovelace" }),
+    ).toBeTruthy();
+    expect(
+      ada.queryByRole("button", { name: "Sign out Ada Lovelace" }),
+    ).toBeNull();
+  });
+
   it("sign_out_axe_clean", async () => {
     const { el } = openAdmin({
       route: "/members",

@@ -60,7 +60,7 @@ The rule is that of removing a member: owners for everyone, administrators for `
 Both use the shared `Dialog`, `Checkbox` and `Button`.
 
 - **Settings → Sessions and devices:** "Sign out everywhere" above the list. The dialog says that browsers, apps, phone backup and connected assistants have to sign in again.
-- **Admin → Members:** "Sign out" on each row that can be managed. Title: "Sign out {name}?". Text: "Browsers, apps and connected devices such as phone backup lose access to {household} until {name} signs in again. Other households are not affected." The unticked choice reads "Also revoke app passwords and access tokens for {household}. Otherwise they keep working."
+- **Admin → Members:** "Sign out" on each row that can be managed, except service accounts. Title: "Sign out {name}?". Text: "Browsers, apps and connected devices such as phone backup lose access to {household} until {name} signs in again. Other households are not affected." The unticked choice reads "Also revoke app passwords and access tokens for {household}. Otherwise they keep working."
 
 ## D5. A refused switch keeps the working sign-in
 
