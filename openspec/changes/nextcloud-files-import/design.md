@@ -22,3 +22,17 @@ Verification can cost an extra read. The receipt covers the observed files at tr
 ## Migration Plan
 
 No schema, tables, SDK changes or new CloudEvents. Existing Files creates publish `dev.stube.files.folder.created` and `dev.stube.files.file.created`. The client consumes none. Files keeps ordinary managed originals in their original formats, downloadable without the importer. Removing the client leaves both libraries usable.
+
+## Files integration
+
+Use GET /nodes/{id}?private_home_only=true to check a saved node before sending
+bytes. Require the affirmative Stube-Private-Home response header. Older servers
+ignore unknown queries and cannot supply that proof. Recheck at creation even
+after a successful read. Only fresh creates qualify, never ensure or replace.
+Lock the destination path in move order first. An empty SDK Authz write serializes the transaction on the same household revision
+as tuple, link and group changes before resolving readers and checking the Home root.
+Require the owner as the sole expanded viewer. No new SDK surface.
+
+The planned Files MCP tools and host replay are not yet shipped. Deliver the
+three tools needed here and reuse the gateway replay store for keyed tool calls.
+Keep the client's checkpoint, WebDAV credentials and remote traffic off the server.

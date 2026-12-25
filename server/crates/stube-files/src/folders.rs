@@ -306,6 +306,7 @@ pub fn routes() -> Vec<RouteSpec> {
             post(create_route),
             OperationBuilder::new()
                 .operation_id(Some("createFolder"))
+                .description(Some("Set private_home_only to true to require a fresh folder under the caller’s private Home. Incompatible with ensure."))
                 .tag("files")
                 .build(),
         ),
@@ -316,6 +317,9 @@ pub fn routes() -> Vec<RouteSpec> {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NewFolder {
+    /// Require a fresh creation in the caller's private Home.
+    #[serde(default)]
+    pub private_home_only: bool,
     /// The parent folder's global ID; with `name`, creates one folder.
     pub parent: Option<String>,
     /// The new folder's name; with `parent`, creates one folder.
@@ -359,6 +363,9 @@ pub async fn create_in(
     principal: &stube_sdk::Principal,
     request: NewFolder,
 ) -> Result<(StatusCode, NodeItem), Problem> {
+    if request.private_home_only && request.ensure {
+        return Err(Problem::core(CoreProblem::Forbidden));
+    }
     if request.ensure {
         let space = request.space.as_deref().ok_or_else(|| {
             Problem::validation([stube_sdk::FieldError::new(
@@ -417,6 +424,9 @@ pub async fn create_in(
         })?,
         "/name",
     )?;
+    if request.private_home_only {
+        crate::nodes::require_private(ctx, tx, principal, parent).await?;
+    }
     let Some(chain) = Chain::load(tx, parent).await? else {
         return Err(Problem::core(CoreProblem::NotFound));
     };

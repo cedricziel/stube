@@ -1,0 +1,92 @@
+use std::io::Write;
+use std::process::Stdio;
+
+use tempfile::NamedTempFile;
+use tokio::process::Command;
+use url::Url;
+
+use super::{Error, Result};
+
+fn client(tool: &str, url: &Url) -> Result<(Command, NamedTempFile)> {
+    let host = url.host_str().ok_or(Error::Config)?;
+    let port = url.port().unwrap_or(5432);
+    let db = url.path().trim_start_matches('/');
+    let user = url.username();
+    // Compose creates hex passwords. Reject escaped URLs instead of passing
+    // different credentials to libpq and sqlx.
+    let password = url.password().ok_or(Error::Config)?;
+    if [host, db, user, password]
+        .iter()
+        .any(|s| s.is_empty() || s.contains(['%', ':', '\\', '*', '\n', '\r']))
+    {
+        return Err(Error::Config);
+    }
+    let mut file = NamedTempFile::new()?;
+    writeln!(file, "{host}:{port}:{db}:{user}:{password}")?;
+    let mut cmd = Command::new(tool);
+    cmd.env_clear()
+        .env("PGHOST", host)
+        .env("PGPORT", port.to_string())
+        .env("PGDATABASE", db)
+        .env("PGUSER", user)
+        .env("PGPASSFILE", file.path())
+        .env("PGCONNECT_TIMEOUT", "10")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    for key in ["PATH", "LD_LIBRARY_PATH"] {
+        if let Some(value) = std::env::var_os(key) {
+            cmd.env(key, value);
+        }
+    }
+    Ok((cmd, file))
+}
+
+pub(super) async fn dump(url: &Url, snapshot: &str, output: std::fs::File) -> Result<()> {
+    let (mut cmd, _file) = client("pg_dump", url)?;
+    cmd.args([
+        "--format=custom",
+        "--no-owner",
+        "--no-privileges",
+        "--schema=core",
+        "--schema=m_*",
+        "--snapshot",
+        snapshot,
+    ])
+    .stdout(output);
+    execute(cmd).await
+}
+
+async fn execute(mut cmd: Command) -> Result<()> {
+    if tokio::time::timeout(time::Duration::DAY.unsigned_abs(), cmd.status())
+        .await
+        .is_ok_and(|s| s.is_ok_and(|status| status.success()))
+    {
+        Ok(())
+    } else {
+        Err(Error::Database)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn passfile_is_private_and_ephemeral() -> Result<()> {
+        let url = Url::parse("postgres://reader:secret@db/stube").map_err(|_| Error::Config)?;
+        let (cmd, file) = client("pg_dump", &url)?;
+        let path = file.path().to_owned();
+        assert_eq!(path.metadata()?.permissions().mode() & 0o777, 0o600);
+        assert!(!format!("{cmd:?}").contains("secret"));
+        assert_eq!(
+            std::fs::read_to_string(&path)?,
+            "db:5432:stube:reader:secret\n"
+        );
+        drop(file);
+        assert!(!path.exists());
+        Ok(())
+    }
+}

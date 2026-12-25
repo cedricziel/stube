@@ -38,6 +38,9 @@ const OCTET_STREAM: &str = "application/octet-stream";
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NewFile {
+    /// Require a fresh creation in the caller's private Home.
+    #[serde(default)]
+    pub private_home_only: bool,
     /// The parent folder's global ID.
     pub parent: String,
     /// The new file's name.
@@ -85,11 +88,19 @@ pub async fn create(
     let name = Name::parse(&request.name, "/name")?;
 
     let mut tx = ctx.begin(&scope).await?;
+    if request.private_home_only {
+        if request.on_conflict != OnConflict::Fail {
+            return Err(Problem::core(CoreProblem::Forbidden));
+        }
+        crate::nodes::require_private(ctx, &mut tx, principal, parent).await?;
+    }
     let chain = editable_parent(ctx, &mut tx, principal, parent).await?;
     // A create that committed its row and reference but failed before settling leaves a
     // file with no size or media type. The same request retried completes it instead of
     // reporting a name conflict, so a `500` here is recoverable (design D7's settle step).
-    if let Some((existing, version)) = pending(&mut tx, parent, name.key(), &hash).await? {
+    if !request.private_home_only
+        && let Some((existing, version)) = pending(&mut tx, parent, name.key(), &hash).await?
+    {
         tx.rollback().await?;
         let item = settle(
             ctx,
@@ -131,14 +142,7 @@ pub async fn create(
                     None,
                 )
                 .await?;
-                if let Some(requested) = &request.media_type {
-                    sqlx::query("UPDATE m_files.nodes SET pending_media_type=$2 WHERE id=$1")
-                        .bind(id)
-                        .bind(requested)
-                        .execute(tx.conn())
-                        .await
-                        .map_err(|e| Problem::internal(&e))?;
-                }
+                remember_media_type(&mut tx, id, request.media_type.as_deref()).await?;
                 (StatusCode::CREATED, id, Verb::Created)
             }
             Resolved::Replace(existing) => {
@@ -787,6 +791,23 @@ pub(crate) async fn published(
     .await
 }
 
+/// Preserve an explicit type if a replacement arrives before settlement.
+async fn remember_media_type(
+    tx: &mut HouseholdTx,
+    id: Uuid,
+    requested: Option<&str>,
+) -> Result<(), Problem> {
+    if let Some(media_type) = requested {
+        sqlx::query("UPDATE m_files.nodes SET pending_media_type=$2 WHERE id=$1")
+            .bind(id)
+            .bind(media_type)
+            .execute(tx.conn())
+            .await
+            .map_err(|e| Problem::internal(&e))?;
+    }
+    Ok(())
+}
+
 /// The file a create left in the pre-settlement state: same parent and name, same blob, no
 /// size or media type yet. `settle` always writes both, so this state only exists between
 /// the insert and the settlement of one create.
@@ -1019,7 +1040,11 @@ pub fn routes() -> Vec<RouteSpec> {
             Method::POST,
             "/files",
             post(create_route),
-            op("createFile"),
+            OperationBuilder::new()
+                .operation_id(Some("createFile"))
+                .description(Some("Set private_home_only to true to require a fresh file under the caller’s private Home with on_conflict fail."))
+                .tag("files")
+                .build(),
         )
         .with_meta(create_meta),
         RouteSpec::new(

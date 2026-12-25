@@ -20,7 +20,12 @@ enum GeneratorGap {
 /// Gaps a named operation may have, and why.
 class GeneratorException {
   /// An operation that may have [gaps] because of [reason].
-  const GeneratorException(this.gaps, this.reason, {this.voidReturn = false});
+  const GeneratorException(
+    this.gaps,
+    this.reason, {
+    this.voidReturn = false,
+    this.omitMethod = false,
+  });
 
   /// The gaps the operation may have; it must have each of them.
   final Set<GeneratorGap> gaps;
@@ -31,6 +36,9 @@ class GeneratorException {
   /// Whether an operation with [GeneratorGap.mixedSuccessResponses] returns nothing. When
   /// false it keeps the type of its first success response, as before the guard.
   final bool voidReturn;
+
+  /// Omit a browser-only operation instead of emitting a method without its body.
+  final bool omitMethod;
 }
 
 /// The operations that may use constructs the generator cannot express, by `operationId`.

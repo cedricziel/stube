@@ -93,6 +93,7 @@ pub(super) async fn mkcol(
         Err(response) => return response,
     };
     let request = NewFolder {
+        private_home_only: false,
         parent: Some(global_id(Kind::Folder, parent)),
         name: Some(name.clone()),
         space: None,

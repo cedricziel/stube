@@ -53,7 +53,7 @@ For user-visible history, declare `activity` and call `ctx.activity()?.record(&m
 
    Choices that are instance-wide rather than per household — which households may use a mount, a global limit — are not settings rows: mark the routes `with_instance_admin()` (they serve `/api/v1/admin/<module>/…` to an `instance:admin` principal with no household, with step-up on `PUT` and `DELETE` and no idempotency) and keep the choice in your module's `InstanceSettingsSchema` document, read with `ctx.instance_settings().get()` (cached 5 s) and written with `put(&principal, &document)` for a full document or `patch(&principal, &merge_patch)` for an atomic member update. A `null` member means the default, as for household settings, and what a household member may then do with the choice still needs your own authorization check.
 6. **Store file content as blobs.** With `blobs` declared, `ctx.blobs()` gives a handle bound to your module (blob-storage design decision 1). Attach content to your own objects with `reference(tx, principal, hash, owner, grant, hint)` in the same transaction that writes the object, and detach it with `release`. The grant is `Claim` (the caller uploaded or checked it), `Via(object)` (the caller can `view` an object that already references it) or `Receipt` (your handle just `put` it). Check `view` on the owner before `read`. A denied grant is `NotFound`, exactly like an unknown hash. To read another module's object (e.g. a `files/file`), call `ctx.content().read(scope, object, range)` (also `blobs`): the core finds the owner's `ContentSource`, refuses objects of modules the household turned off (`not-found`) and authorizes the read: a principal scope needs `view` on the object (`not-found` otherwise), a job or event scope a household `EventSubscriber` of your module matching the object type's events (`forbidden` otherwise). Key derived data on `ContentRead.meta.etag`. Managed Files validators encode the file’s `content_version` and BLAKE3 prefix (Files D15). Workers prepare source contexts for the types their selected job owners declare in `content_reads`.
-   For a private retained copy, `Blobs::retain` (contract 1.15) verifies the actor can view the source and the paying account holds both `own` and `view` there. It returns authoritative metadata in the write transaction. An ordinary `Via` reference lets the acting account renew a claim on those bytes.
+   For a private retained copy, `Blobs::retain` (contract 1.16) verifies the actor can view the source and the paying account holds both `own` and `view` there. It returns authoritative metadata in the write transaction. An ordinary `Via` reference lets the acting account renew a claim on those bytes.
    Files keeps the previous distinct Home save under `files/history` with the file UUID. Release it through `history::discard` on permanent deletion and cross-space moves. Never copy history or attach its bytes to the live file for listing.
 7. **Never talk to another module directly.** React to its CloudEvents and refer to its objects by global id (`stube:<module>:<type>:<uuidv7>`).
 8. **Use the delivery scope for event writes.** An event handler borrows its host-minted household scope from `DeliveryTx::household_scope()` and passes it to scoped authorization and blob operations; do not reconstruct it from event fields. Instance deliveries have no household scope. Keep `core-mint` disabled in module crates.
@@ -62,6 +62,10 @@ For user-visible history, declare `activity` and call `ctx.activity()?.record(&m
 10. **Page lists with cursors.** A list operation takes `PageRequest` and returns `Page<T>`. Seal the keyset of the last item returned with `ctx.cursors().seal(principal, op, query_fp, keyset)` and open an incoming cursor with `open` (a cursor from another caller, household, module, operation or filter, or a tampered one, is `400 validation`). Compute `query_fp` with `stube_sdk::query_fingerprint(&query)?` over the operation's filter parameters (`PageRequest` flattened in or left out, ordered collections only), so a cursor never opens under another filter.
 11. **Sync collections with `/changes`.** A module declaring `db` gets `ctx.changes()`, bound to its own collections (`<module>/<type>:<uuid>` or `<module>/<name>`). In each write transaction, `record` what was created, updated or destroyed (several collections in sorted order). List responses carry `state(tx, principal, collection)`, taken before reading the rows. `GET …/changes?since=&max_changes=` checks `view` on the collection (404 otherwise) and returns `since(tx, principal, collection, state, max, &AuthzChangeFilter::new(ctx.authz()?))`, or the module's own `ChangeFilter` when its deletes keep tuples. Commit the transaction that took a state or delta, even on a read, and in writes do tuple writes and `state` before `record`, recording last. Record only ids of authz types the module declares. States are opaque: clients never compare them and resync on 410.
 12. **Errors** are `Problem`s: core slugs, or `Problem::module("<module>", "<slug>", status, title)`, which renders as `urn:stube:problem:<module>:<slug>`.
+
+For blind submissions, declare a link-only relation implying `submit` and use
+`ScopeLevel::Submit` on a bearer-only route. Check the link principal and the
+exact destination in the service. Never grant view or edit to the link.
 
 ## Tests a module change needs
 
@@ -81,3 +85,13 @@ adds the replay marker only when the handler returns the stored response.
 ## Before you report done
 
 Run the focused local checks for what changed and the `verify` skill before opening the PR, then make every applicable required CI check pass. If the OpenAPI document changed, regenerate the Dart client.
+
+### Private creation in Files
+
+Files accepts `private_home_only: true` for fresh file and folder creates.
+Check support with `GET /api/files/v1/nodes/{id}?private_home_only=true`
+and require `Stube-Private-Home: true` before transferring private content.
+The server must repeat the check in the create transaction. An empty
+`Authz::write` batch takes the household revision lock before reading the
+Home root and expanding `view` subjects. Keep the lock through commit.
+A successful preflight alone cannot protect a write racing a share.
