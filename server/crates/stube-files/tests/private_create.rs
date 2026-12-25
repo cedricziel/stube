@@ -406,3 +406,65 @@ async fn interrupted_private_settlement() {
     tx.commit().await.unwrap();
     assert_eq!(create("\"first\"").await.0, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn replacement_before_private_settlement_preserves_type_and_blocks_replay() {
+    let db = migrated().await;
+    let h = household(db.db(), "Trial").await;
+    let owner = member(db.db(), h, "member").await;
+    let storage = common::Storage::unlimited(db.db());
+    let ctx = common::context_with(db.db(), storage.handle());
+    let (_, root) = home(&ctx, &owner).await;
+    let hash = storage.upload(&owner, b"example", None).await;
+    let next = storage.upload(&owner, b"replacement", None).await;
+    let router = app(&db, ctx, owner, "token");
+    let body = json!({
+        "parent":format!("stube:files:folder:{root}"),"name":"trial.txt",
+        "blob":hash.to_string(),"media_type":"text/csv","private_home_only":true
+    })
+    .to_string();
+    let create = || {
+        call(
+            router.clone(),
+            Method::POST,
+            "/api/files/v1/files",
+            "token",
+            Some("\"create\""),
+            Some(&body),
+        )
+    };
+    let admin = sqlx::PgPool::connect(db.admin_url()).await.unwrap();
+    sqlx::query("ALTER TABLE m_files.nodes ADD CONSTRAINT pause_settlement CHECK (size = 0)")
+        .execute(&admin)
+        .await
+        .unwrap();
+    assert_eq!(create().await.0, StatusCode::INTERNAL_SERVER_ERROR);
+    sqlx::query("ALTER TABLE m_files.nodes DROP CONSTRAINT pause_settlement")
+        .execute(&admin)
+        .await
+        .unwrap();
+    let id: Uuid = sqlx::query_scalar(
+        "SELECT id FROM m_files.nodes WHERE name='trial.txt' AND guarded_version=0",
+    )
+    .fetch_one(&admin)
+    .await
+    .unwrap();
+    let replacement = call(
+        router.clone(),
+        Method::PUT,
+        &format!("/api/files/v1/files/{id}/content"),
+        "token",
+        Some("\"replace\""),
+        Some(&json!({"blob":next.to_string()}).to_string()),
+    )
+    .await;
+    assert_eq!(replacement.0, StatusCode::OK, "{replacement:?}");
+    assert_eq!(create().await.0, StatusCode::CONFLICT);
+    let previous: (i64, String) =
+        sqlx::query_as("SELECT size,media_type FROM m_files.previous_versions WHERE file_id=$1")
+            .bind(id)
+            .fetch_one(&admin)
+            .await
+            .unwrap();
+    assert_eq!(previous, (7, "text/csv".to_owned()));
+}
