@@ -23,6 +23,44 @@ pub const LIST_MY_LINKS: &str = "list_my_links";
 /// The most IDs [`RESOLVE`] accepts.
 pub const MAX_RESOLVE_IDS: usize = 100;
 
+/// The `GET /me/households` object.
+fn households_output() -> serde_json::Value {
+    serde_json::json!({
+        "type": "object",
+        "properties": {
+            "items": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "id": {"type": "string"},
+                        "name": {"type": "string"},
+                        "role": {"type": "string"},
+                        "current": {"type": "boolean"},
+                        "restores": {
+                            "type": ["array", "null"],
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "id": {"type": "string"},
+                                    "backup_taken_at": {"type": "string"},
+                                },
+                                "required": ["id", "backup_taken_at"],
+                                "additionalProperties": false,
+                            },
+                        },
+                    },
+                    "required": ["id", "name", "role", "current"],
+                    "additionalProperties": false,
+                },
+            },
+            "next_cursor": {"type": ["string", "null"]},
+        },
+        "required": ["items", "next_cursor"],
+        "additionalProperties": false,
+    })
+}
+
 /// An empty object, the input of the tools that take no arguments.
 fn no_arguments() -> serde_json::Value {
     serde_json::json!({
@@ -72,28 +110,7 @@ pub fn tools() -> Result<Vec<ToolSpec>, stube_sdk::mcp::IncompleteTool> {
             "Lists the households the account belongs to and marks the current one.",
         )
         .input_schema(no_arguments())
-        .output_schema(serde_json::json!({
-            "type": "object",
-            "properties": {
-                "items": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "id": {"type": "string"},
-                            "name": {"type": "string"},
-                            "role": {"type": "string"},
-                            "current": {"type": "boolean"},
-                        },
-                        "required": ["id", "name", "role", "current"],
-                        "additionalProperties": false,
-                    },
-                },
-                "next_cursor": {"type": ["string", "null"]},
-            },
-            "required": ["items", "next_cursor"],
-            "additionalProperties": false,
-        }))
+        .output_schema(households_output())
         .annotations(annotations)
         // Household names are written by owners and admins, so they are user content.
         .output_trust(OutputTrust::UserControlled)

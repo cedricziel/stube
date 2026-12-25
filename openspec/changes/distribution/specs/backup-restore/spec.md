@@ -221,6 +221,26 @@ Before it reports success `stube restore` SHALL give every household an ACL epoc
 - **WHEN** a restore stops or fails after loading data and before its last step, such as while placing the files or writing the key
 - **THEN** the server refuses to start and says to begin again with empty volumes
 
+### Requirement: A restore is visible to signed-in clients
+
+Each restore SHALL add an entry with a new id and the time the restored backup was taken to a list in the restored database, and every household of `GET /api/v1/me/households` SHALL carry the list as `restores`, oldest first, or `null` when the instance was never restored. The list SHALL NOT be a setting, and SHALL survive later backups and restores.
+
+#### Scenario: The same backup restored twice
+
+- **WHEN** a backup is restored, and later the same backup is restored again into empty volumes
+- **THEN** `restores` holds one entry, with an id the first restore did not give
+- **AND** a client therefore acts on an id it has not seen, never on the number of entries, and accepts that an id it saw is gone
+
+#### Scenario: A backup taken after a restore
+
+- **WHEN** a backup taken on a restored instance is restored
+- **THEN** `restores` holds the earlier entry and, after it, a new one with a different id
+
+#### Scenario: A household session
+
+- **WHEN** a household-scoped transaction or the settings store addresses the list
+- **THEN** it can neither read it as a setting nor change it
+
 ### Requirement: Backup and restore tools use no command-line secrets
 
 `pg_dump`, `pg_restore` and `pg_isready` SHALL receive credentials through a temporary `PGPASSFILE` with mode `0600` that is removed on exit, never on the command line or in the environment of the child process, and their output SHALL be scrubbed of any connection URL before logging.

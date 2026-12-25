@@ -179,6 +179,8 @@ struct MyHousehold {
     name: String,
     role: String,
     current: bool,
+    /// The restores the instance went through; `null` when it never was restored.
+    restores: Option<Value>,
 }
 
 async fn households(
@@ -205,6 +207,9 @@ pub(crate) async fn households_value(
     .fetch_all(tx.conn())
     .await
     .map_err(internal)?;
+    let restores = stube_db::restores::list(tx.conn())
+        .await
+        .map_err(internal)?;
     tx.commit().await.map_err(internal)?;
     let items: Vec<MyHousehold> = rows
         .into_iter()
@@ -213,6 +218,7 @@ pub(crate) async fn households_value(
             id,
             name,
             role,
+            restores: restores.clone(),
         })
         .collect();
     Ok(json!({ "items": items, "next_cursor": null }))

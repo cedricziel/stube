@@ -2359,6 +2359,15 @@
           "name": {
             "type": "string"
           },
+          "restores": {
+            "items": {
+              "$ref": "#/components/schemas/Restore"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "role": {
             "type": "string"
           }
@@ -3716,6 +3725,22 @@
         "required": [
           "items",
           "not_found"
+        ],
+        "type": "object"
+      },
+      "Restore": {
+        "additionalProperties": false,
+        "properties": {
+          "backup_taken_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "backup_taken_at"
         ],
         "type": "object"
       },

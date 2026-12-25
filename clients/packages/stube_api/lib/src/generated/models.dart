@@ -2266,6 +2266,7 @@ class MyHousehold {
     required this.current,
     required this.id,
     required this.name,
+    this.restores,
     required this.role,
   });
 
@@ -2273,17 +2274,25 @@ class MyHousehold {
     current: json['current'] as bool,
     id: json['id'] as String,
     name: json['name'] as String,
+    restores: json['restores'] == null
+        ? null
+        : (json['restores'] as List<dynamic>)
+              .map((item) => Restore.fromJson(item as Map<String, dynamic>))
+              .toList(),
     role: json['role'] as String,
   );
 
   final bool current;
   final String id;
   final String name;
+  final List<Restore>? restores;
   final String role;
   Map<String, dynamic> toJson() => {
     'current': current,
     'id': id,
     'name': name,
+    if (restores != null)
+      'restores': restores!.map((item) => item.toJson()).toList(),
     'role': role,
   };
 }
@@ -3592,6 +3601,19 @@ class ResolveResult {
     'items': items.map((item) => item.toJson()).toList(),
     'not_found': notFound.map((item) => item).toList(),
   };
+}
+
+class Restore {
+  const Restore({required this.backupTakenAt, required this.id});
+
+  factory Restore.fromJson(Map<String, dynamic> json) => Restore(
+    backupTakenAt: json['backup_taken_at'] as String,
+    id: json['id'] as String,
+  );
+
+  final String backupTakenAt;
+  final String id;
+  Map<String, dynamic> toJson() => {'backup_taken_at': backupTakenAt, 'id': id};
 }
 
 class RotatedSecret {

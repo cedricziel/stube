@@ -9,6 +9,7 @@ use std::path::Path;
 
 use sqlx::{Connection, Executor, PgConnection};
 use stube_db::invariants::RESTORE_MARKER;
+use stube_db::restores;
 use url::Url;
 
 use super::{Error, Result, private};
@@ -30,6 +31,7 @@ pub(super) async fn install(
     stage: &Path,
     blobs: &Path,
     key: Option<(&Path, &str)>,
+    backup_taken_at: &str,
 ) -> Result<()> {
     sync_directories(stage)?;
     fs::rename(stage, blobs)?;
@@ -40,7 +42,7 @@ pub(super) async fn install(
         file.sync_all()?;
         sync_parent(target)?;
     }
-    finish(admin).await
+    finish(admin, backup_taken_at).await
 }
 
 /// Syncs the names in `path` and below; the files themselves were synced when copied.
@@ -61,12 +63,12 @@ fn sync_parent(path: &Path) -> Result<()> {
 }
 
 /// Gives every household an ACL epoch no server has issued, so every sync state from
-/// before answers 410, and removes the marker, in one transaction.
+/// before answers 410, records the restore and removes the marker, in one transaction.
 ///
 /// The dump rewinds the revision sequence to the backup, and the old server went on
 /// issuing from there. It counts up, so the sequence first jumps to the time of this
 /// restore in microseconds, and at least 2^32 past the backup.
-pub(super) async fn finish(admin: &Url) -> Result<()> {
+pub(super) async fn finish(admin: &Url, backup_taken_at: &str) -> Result<()> {
     let mut conn = PgConnection::connect(admin.as_str()).await?;
     let mut tx = conn.begin().await?;
     tx.execute(
@@ -82,6 +84,7 @@ pub(super) async fn finish(admin: &Url) -> Result<()> {
          ON CONFLICT (household_id) DO UPDATE SET acl_epoch = EXCLUDED.acl_epoch",
     )
     .await?;
+    restores::record(&mut tx, backup_taken_at).await?;
     tx.execute(sqlx::AssertSqlSafe(format!("DROP SCHEMA {RESTORE_MARKER}")))
         .await?;
     tx.commit().await?;
@@ -95,6 +98,8 @@ mod tests {
     use stube_db::testing::TestDb;
 
     use super::*;
+
+    const TAKEN: &str = "2026-01-02T03:04:05Z";
 
     const HOUSEHOLDS: &str = "INSERT INTO core.households (id, name) VALUES \
         ('0190aa00-0000-7000-8000-000000000001', 'shared something'), \
@@ -134,14 +139,14 @@ mod tests {
         let taken = dir.path().join("taken");
         fs::create_dir(&taken)?;
         fs::write(taken.join("file"), "")?;
-        assert!(install(&admin, &stage, &taken, None).await.is_err());
+        assert!(install(&admin, &stage, &taken, None, TAKEN).await.is_err());
         assert!(check_restore_finished(db.db()).await.is_err());
 
         // The key fails: its directory is not there.
         let blobs = dir.path().join("blobs");
         let nowhere = dir.path().join("missing/master.key");
         assert!(
-            install(&admin, &stage, &blobs, Some((&nowhere, "key")))
+            install(&admin, &stage, &blobs, Some((&nowhere, "key")), TAKEN)
                 .await
                 .is_err()
         );
@@ -154,6 +159,7 @@ mod tests {
             &stage,
             &dir.path().join("placed"),
             Some((&key, "key")),
+            TAKEN,
         )
         .await
         .map_err(|_| "install")?;
@@ -194,7 +200,9 @@ mod tests {
             Err(InvariantError::UnfinishedRestore)
         ));
 
-        finish(&admin).await.map_err(|_| "finish")?;
+        finish(&admin, "2026-01-02T03:04:05Z")
+            .await
+            .map_err(|_| "finish")?;
         check_restore_finished(db.db()).await?;
         let first = epochs(&mut conn).await.map_err(|_| "epochs")?;
         assert_eq!(first.len(), 2);
@@ -206,7 +214,19 @@ mod tests {
 
         // A second restore moves on again.
         mark(&admin).await.map_err(|_| "mark")?;
-        finish(&admin).await.map_err(|_| "finish")?;
+        // A database that already holds a record, as one restored from a later backup does,
+        // gains a second entry under a new id.
+        finish(&admin, "2026-01-02T03:04:05Z")
+            .await
+            .map_err(|_| "finish")?;
+        let restores: serde_json::Value = sqlx::query_scalar(
+            "SELECT value FROM core.module_instance_settings WHERE module_id = 'core/restores'",
+        )
+        .fetch_one(&mut conn)
+        .await?;
+        assert_eq!(restores.as_array().map(Vec::len), Some(2), "{restores}");
+        assert_eq!(restores[0]["backup_taken_at"], "2026-01-02T03:04:05Z");
+        assert_ne!(restores[0]["id"], restores[1]["id"]);
         let second = epochs(&mut conn).await.map_err(|_| "epochs")?;
         assert!(second.iter().min() > first.iter().max(), "{second:?}");
         Ok(())
