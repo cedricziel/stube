@@ -16,6 +16,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use super::{ApiHandle, ApiServices, Route, account_of, account_problem, internal, json};
+use crate::federation::flow::Federation;
 use crate::federation::providers::{
     NewProvider, Provider, ProviderChange, ProviderError, ProviderSettings, Providers,
 };
@@ -162,8 +163,9 @@ async fn admin<'a>(
         return Err(forbidden());
     }
     services
-        .providers
+        .federation
         .as_ref()
+        .map(Federation::providers)
         .ok_or_else(|| Problem::core(CoreProblem::NotReady))
 }
 

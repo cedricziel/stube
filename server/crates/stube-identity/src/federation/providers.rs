@@ -276,6 +276,39 @@ impl Providers {
         row.map(provider).ok_or(ProviderError::NotFound)
     }
 
+    /// The enabled provider `slug` and its client secret, if it has one.
+    ///
+    /// # Errors
+    ///
+    /// [`ProviderError::NotFound`] for an unknown or disabled provider, or
+    /// [`ProviderError::Seal`].
+    pub(super) async fn for_sign_in(
+        &self,
+        slug: &str,
+    ) -> Result<(Provider, Option<Zeroizing<String>>), ProviderError> {
+        let mut tx = self.db.instance_tx().await?;
+        let found: Option<(Uuid, Option<Vec<u8>>)> = sqlx::query_as(
+            "SELECT id, client_secret_sealed FROM core.identity_providers \
+             WHERE slug = $1 AND enabled",
+        )
+        .bind(slug)
+        .fetch_optional(tx.conn())
+        .await?;
+        tx.commit().await?;
+        let (id, sealed) = found.ok_or(ProviderError::NotFound)?;
+        let secret = sealed
+            .map(|sealed| {
+                let opened = self
+                    .sealer
+                    .open(SECRET_SEAL_PURPOSE, id.as_bytes(), &sealed)?;
+                String::from_utf8(opened)
+                    .map(Zeroizing::new)
+                    .map_err(|_| SealError::Invalid)
+            })
+            .transpose()?;
+        Ok((self.get(id).await?, secret))
+    }
+
     /// Adds `new` once its issuer serves a discovery document naming it.
     ///
     /// # Errors

@@ -18,8 +18,11 @@ use stube_sdk::{Principal, Role};
 const PATH: &str = "/admin/identity-providers";
 
 async fn admin_api(f: &Fixture) -> Api {
-    f.api_from(f.api_services().with_upstream(MockUpstream::new()))
-        .await
+    f.api_from(
+        f.api_services()
+            .with_federation(f.federation(&MockUpstream::new())),
+    )
+    .await
 }
 
 /// An account with the instance admin flag set to `flag`, holding an

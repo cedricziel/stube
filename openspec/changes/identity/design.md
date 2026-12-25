@@ -173,6 +173,10 @@ CREATE TABLE core.identity_providers (id uuid PRIMARY KEY, slug text NOT NULL UN
 CREATE TABLE core.federated_identities (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES core.accounts
   ON DELETE CASCADE, provider_id uuid NOT NULL REFERENCES core.identity_providers, iss text NOT NULL,
   sub text NOT NULL, email text, linked_at timestamptz NOT NULL, UNIQUE (iss, sub));
+CREATE TABLE core.federated_flows (state_hash bytea PRIMARY KEY, browser_hash bytea NOT NULL,
+  provider_id uuid NOT NULL REFERENCES core.identity_providers ON DELETE CASCADE,
+  session_id uuid REFERENCES core.sessions ON DELETE CASCADE, nonce text NOT NULL, code_verifier text NOT NULL,
+  next text NOT NULL, fresh boolean NOT NULL, created_at timestamptz NOT NULL);
 -- no cascade from the provider: deleting one that people sign in through is a conflict
 CREATE TABLE core.household_join_rules (id uuid PRIMARY KEY,
   household_id uuid NOT NULL REFERENCES core.households ON DELETE CASCADE,

@@ -11,6 +11,7 @@
 pub(crate) mod app_links;
 mod authorize;
 pub mod csrf;
+mod federation;
 mod invite;
 #[cfg(test)]
 mod tests;
@@ -102,6 +103,8 @@ pub struct PageServices {
     pub authorizer: Option<crate::oauth::authorize::Authorizer>,
     /// Invitations; without them `/invite/{token}` is not found.
     pub invitations: Option<crate::invitations::Invitations>,
+    /// Upstream sign-in; without it `/login/federated/{slug}` is not found.
+    pub federation: Option<crate::federation::flow::Federation>,
 }
 
 impl std::fmt::Debug for PageServices {
@@ -132,6 +135,7 @@ impl PageServices {
             clock,
             authorizer: None,
             invitations: None,
+            federation: None,
         }
     }
 
@@ -139,6 +143,13 @@ impl PageServices {
     #[must_use]
     pub fn with_authorizer(mut self, authorizer: crate::oauth::authorize::Authorizer) -> Self {
         self.authorizer = Some(authorizer);
+        self
+    }
+
+    /// The same services with sign-in through upstream providers.
+    #[must_use]
+    pub fn with_federation(mut self, federation: crate::federation::flow::Federation) -> Self {
+        self.federation = Some(federation);
         self
     }
 
@@ -162,6 +173,7 @@ struct Inner {
     clock: Arc<dyn Clock>,
     authorizer: Option<crate::oauth::authorize::Authorizer>,
     invitations: Option<crate::invitations::Invitations>,
+    federation: Option<crate::federation::flow::Federation>,
 }
 
 /// The sign-in pages.
@@ -191,6 +203,7 @@ impl Pages {
             clock,
             authorizer,
             invitations,
+            federation,
         } = services;
         Self(Arc::new(Inner {
             config,
@@ -204,6 +217,7 @@ impl Pages {
             clock,
             authorizer,
             invitations,
+            federation,
         }))
     }
 
@@ -215,6 +229,11 @@ impl Pages {
             .route("/login/recovery", get(recovery_page).post(recovery_sign_in))
             .route("/login/passkey/start", post(passkey_start))
             .route("/login/passkey/finish", post(passkey_finish))
+            .route("/login/federated/{slug}", get(federation::start))
+            .route(
+                "/login/federated/{slug}/callback",
+                get(federation::callback),
+            )
             .route("/logout", post(logout))
             .route("/setup", get(setup_page).post(setup_submit))
             .route("/invite/{token}", get(invite::page).post(invite::submit))
@@ -275,6 +294,7 @@ impl Pages {
         account: stube_sdk::AccountId,
         amr: Vec<Amr>,
         restricted: bool,
+        auth_time: time::OffsetDateTime,
         ip: IpAddr,
         headers: &HeaderMap,
     ) -> Option<HeaderValue> {
@@ -289,7 +309,7 @@ impl Pages {
                 account,
                 restricted,
                 amr,
-                auth_time: self.0.clock.now(),
+                auth_time,
                 ip: Some(ip),
                 user_agent,
             })
@@ -324,7 +344,26 @@ impl Pages {
         to: &str,
     ) -> Response {
         match self
-            .start_session(account, amr, restricted, ip, headers)
+            .start_session(account, amr, restricted, self.0.clock.now(), ip, headers)
+            .await
+        {
+            Some(cookie) => ([(header::SET_COOKIE, cookie)], Redirect::to(to)).into_response(),
+            None => unavailable(),
+        }
+    }
+
+    /// [`Self::signed_in`] with a full session for somebody an upstream
+    /// provider authenticated at `auth_time`.
+    async fn signed_in_upstream(
+        &self,
+        account: stube_sdk::AccountId,
+        auth_time: time::OffsetDateTime,
+        ip: IpAddr,
+        headers: &HeaderMap,
+        to: &str,
+    ) -> Response {
+        match self
+            .start_session(account, vec![Amr::Fed], false, auth_time, ip, headers)
             .await
         {
             Some(cookie) => ([(header::SET_COOKIE, cookie)], Redirect::to(to)).into_response(),
@@ -335,6 +374,11 @@ impl Pages {
 
 /// The value of the session cookie in `headers`, if any.
 fn session_cookie(headers: &HeaderMap) -> Option<String> {
+    cookie(headers, SESSION_COOKIE)
+}
+
+/// The value of the cookie `wanted` in `headers`, if any.
+fn cookie(headers: &HeaderMap, wanted: &str) -> Option<String> {
     headers
         .get_all(header::COOKIE)
         .iter()
@@ -342,7 +386,7 @@ fn session_cookie(headers: &HeaderMap) -> Option<String> {
         .flat_map(|v| v.split(';'))
         .find_map(|pair| {
             let (name, value) = pair.trim().split_once('=')?;
-            (name == SESSION_COOKIE).then(|| value.to_owned())
+            (name == wanted).then(|| value.to_owned())
         })
 }
 
@@ -456,6 +500,7 @@ async fn session_gate(State(pages): State<Pages>, request: Request, next: Next) 
 struct LoginPage {
     message: Option<String>,
     passkeys: bool,
+    providers: Vec<federation::ProviderLink>,
     next: String,
 }
 
@@ -550,13 +595,24 @@ async fn login_page(
     State(pages): State<Pages>,
     query: Result<Query<NextQuery>, QueryRejection>,
 ) -> Response {
+    login_page_with(&pages, None, query_next(query), StatusCode::OK).await
+}
+
+/// `/login` returning to `next`, with a message, if any.
+async fn login_page_with(
+    pages: &Pages,
+    message: Option<&str>,
+    next: String,
+    status: StatusCode,
+) -> Response {
     render(
         &LoginPage {
-            message: None,
+            message: message.map(str::to_owned),
             passkeys: pages.0.passkeys.available(),
-            next: query_next(query),
+            providers: federation::provider_links(pages, &next).await,
+            next,
         },
-        StatusCode::OK,
+        status,
     )
 }
 
@@ -825,7 +881,14 @@ async fn passkey_finish(State(pages): State<Pages>, request: Request) -> Respons
     };
     pages.0.login.passkey_succeeded(attempt).await;
     match pages
-        .start_session(account, vec![Amr::Hwk], false, ip, &headers)
+        .start_session(
+            account,
+            vec![Amr::Hwk],
+            false,
+            pages.0.clock.now(),
+            ip,
+            &headers,
+        )
         .await
     {
         Some(cookie) => (

@@ -196,6 +196,52 @@ impl Egress {
     ///
     /// As [`Self::get`].
     pub(crate) async fn get_up_to(&self, url: &Url, limit: usize) -> Result<Fetched, EgressError> {
+        self.check(url)?;
+        let response = self
+            .client
+            .get(url.clone())
+            .header(http::header::ACCEPT, "application/json")
+            .send()
+            .await
+            .map_err(|e| classify(&e))?;
+        read_body(response, limit).await
+    }
+
+    /// Posts the urlencoded `form` to `url` under the same rules, with the
+    /// `Authorization` header `authorization`, if any.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::get`].
+    pub(crate) async fn post_form_up_to(
+        &self,
+        url: &Url,
+        form: String,
+        authorization: Option<&str>,
+        limit: usize,
+    ) -> Result<Fetched, EgressError> {
+        self.check(url)?;
+        let mut request = self
+            .client
+            .post(url.clone())
+            .header(http::header::ACCEPT, "application/json")
+            .header(
+                http::header::CONTENT_TYPE,
+                "application/x-www-form-urlencoded",
+            )
+            .body(form);
+        if let Some(value) = authorization {
+            let mut value = http::HeaderValue::from_str(value)
+                .map_err(|e| EgressError::Failed(e.to_string()))?;
+            value.set_sensitive(true);
+            request = request.header(http::header::AUTHORIZATION, value);
+        }
+        let response = request.send().await.map_err(|e| classify(&e))?;
+        read_body(response, limit).await
+    }
+
+    /// The rules a URL must meet before any connection.
+    fn check(&self, url: &Url) -> Result<(), EgressError> {
         if url.scheme() != "https" {
             return Err(EgressError::NotHttps);
         }
@@ -214,14 +260,7 @@ impl Egress {
         {
             return Err(EgressError::NotGlobal);
         }
-        let response = self
-            .client
-            .get(url.clone())
-            .header(http::header::ACCEPT, "application/json")
-            .send()
-            .await
-            .map_err(|e| classify(&e))?;
-        read_body(response, limit).await
+        Ok(())
     }
 }
 

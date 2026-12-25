@@ -73,6 +73,20 @@ The slug and issuer of a provider SHALL NOT change after creation, because the r
 - **WHEN** someone opens `/login/federated/{slug}` for a disabled provider
 - **THEN** the response is 404
 
+### Requirement: Upstream sign-in is only as recent as the provider says
+
+A session from an upstream sign-in SHALL carry the ID token's `auth_time`, and one without it SHALL NOT count as recent. When the browser already holds a Stube session, or the authorization request asks for a new sign-in, the server sends `max_age=0` and SHALL refuse an ID token whose `auth_time` is missing or more than 60 seconds (clock difference) before the flow started. A refused upstream sign-in SHALL offer the other ways to sign in without losing where it was going.
+
+#### Scenario: Provider still knows the person
+
+- **WHEN** the ID token's `auth_time` is an hour old
+- **THEN** the session's authentication is an hour old and a sensitive operation asks for step-up
+
+#### Scenario: Step-up through the provider
+
+- **WHEN** a signed-in browser starts `/login/federated/{slug}` and the ID token's `auth_time` predates the start or is missing
+- **THEN** no session is created and the page asks for a passkey or password
+
 ### Requirement: Linking by issuer and subject
 
 Upstream identities SHALL be linked to accounts only by the pair (`iss`, `sub`), unique across the instance. Linking happens only at `/account/link/{slug}`, needs a session authenticated within the last 10 minutes, a browser-bound `state`, and a confirmation page naming the provider and the upstream account before the link is stored. The server SHALL NOT link or merge accounts by email address.
