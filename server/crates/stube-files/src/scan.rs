@@ -1819,12 +1819,12 @@ async fn insert(
     id: Uuid,
 ) -> Result<(), Problem> {
     let media_type = (entry.kind == Kind::File).then(|| media_type(&entry.name));
-    sqlx::query(
+    let (version, content_version): (i64, i64) = sqlx::query_as(
         "INSERT INTO m_files.nodes (household_id, id, kind, space_id, parent_id, name, name_key, \
            origin, mount_id, ext_path, ext_dev, ext_ino, ext_mtime_ns, ext_seen_scan, size, \
            media_type) \
          VALUES (core.current_household(), $1, $2, $3, $4, $5, $6, 'external', $7, $8, $9, \
-           $10, $11, $12, $13, $14)",
+           $10, $11, $12, $13, $14) RETURNING version, content_version",
     )
     .bind(id)
     .bind(entry.kind.segment())
@@ -1840,7 +1840,7 @@ async fn insert(
     .bind(batch.generation)
     .bind(entry.size)
     .bind(&media_type)
-    .execute(tx.conn())
+    .fetch_one(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
     ctx.authz()?
@@ -1860,8 +1860,8 @@ async fn insert(
         Kind::File => FILE_CREATED,
         Kind::Folder => FOLDER_CREATED,
     };
-    let payload = data(batch, entry, id, &entry.rel, parent_id, 1);
-    publish(ctx, tx, verb, entry.kind, id, 1, &payload).await
+    let payload = data(batch, entry, id, &entry.rel, parent_id, content_version);
+    publish(ctx, tx, verb, entry.kind, id, version, &payload).await
 }
 
 /// Bumps a file's `content_version` after it changed on the host.
@@ -1873,7 +1873,8 @@ async fn update_content(
     batch: &Batch,
 ) -> Result<(), Problem> {
     let (version, content_version): (i64, i64) = sqlx::query_as(
-        "UPDATE m_files.nodes SET content_version = content_version + 1, version = version + 1, \
+        "UPDATE m_files.nodes SET content_version = core.next_version(content_version), \
+           version = core.next_version(version), \
            size = $2, ext_dev = $3, ext_ino = $4, ext_mtime_ns = $5, ext_seen_scan = $6, \
            media_type = $7, \
            modified_at = now() \
@@ -1940,7 +1941,7 @@ async fn move_row(
     let version: i64 = sqlx::query_scalar(
         "UPDATE m_files.nodes SET ext_path = $2, parent_id = $3, name = $4, name_key = $5, \
            ext_dev = $6, ext_ino = $7, ext_mtime_ns = $8, size = $9, ext_seen_scan = $10, \
-           media_type = $11, version = version + 1, modified_at = now() \
+           media_type = $11, version = core.next_version(version), modified_at = now() \
          WHERE household_id = core.current_household() AND id = $1 \
          RETURNING version",
     )

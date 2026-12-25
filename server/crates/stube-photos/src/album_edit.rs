@@ -250,7 +250,7 @@ pub(crate) async fn update(
             "UPDATE albums SET title = coalesce($2, title), \
              description = coalesce($3, description), sort = coalesce($4, sort), \
              cover_asset_id = CASE WHEN $5 THEN $6 ELSE cover_asset_id END, \
-             revision = revision + 1, updated_at = now() WHERE id = $1 RETURNING revision",
+             revision = core.next_version(revision), updated_at = now() WHERE id = $1 RETURNING revision",
         )
         .bind(id)
         .bind(patch.title)

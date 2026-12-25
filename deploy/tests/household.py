@@ -56,6 +56,7 @@ class Browser:
             problem = json.loads(data).get("type") if "problem+json" in response.getheader("Content-Type", "") else ""
             raise AssertionError((method, path.split("?")[0].split("/invite/")[0], response.status, problem))
         self.location = response.getheader("Location")
+        self.etag = response.getheader("ETag")
         return data
 
     def form(self, path, **fields):
@@ -116,10 +117,16 @@ def sync_state(browser):
     return browser.api(f"/api/files/v1/folders/{root}/children")["state"]
 
 
-def write(password, name, content):
+def dav(password, name, method, content=None, headers=None, expected=(200,)):
     basic = base64.b64encode(("alice:" + password).encode()).decode()
-    Browser().request("/dav/files/home/" + name, "PUT", content,
-                      {"Authorization": "Basic " + basic, "Content-Type": "text/plain"}, (201, 204))
+    client = Browser()
+    client.request("/dav/files/home/" + name, method, content,
+                   {"Authorization": "Basic " + basic, **(headers or {})}, expected)
+    return client.etag
+
+
+def write(password, name, content):
+    dav(password, name, "PUT", content, {"Content-Type": "text/plain"}, (201, 204))
 
 
 originals = {"shared.txt": b"Picnic at noon\n", "private.txt": b"Private journal entry\n", "lake.png": png()}
@@ -160,6 +167,7 @@ elif phase == "diverge":
     owner.sign_in(*owner_login)
     write(dav_password, "private.txt", b"Written after the backup\n")
     states["after the backup"] = sync_state(owner)
+    files["held tag"] = dav(dav_password, "private.txt", "GET")
     owner.api("/api/v1/shares", {"object": "stube:files:file:" + files["private.txt"],
                                  "subject": "stube:core:account:" + files["bob"], "role": "viewer"})
     states["after a new share"] = sync_state(owner)
@@ -187,6 +195,11 @@ assert [item["id"] for item in owner.api(album_path + "/assets")["items"]] == [a
 if phase == "restored":
     restores = owner.api("/api/v1/me/households")["items"][0]["restores"]
     assert len(restores) == 1 and restores[0]["backup_taken_at"], restores
+    # As many changes as the old server made: the old client's tag must still not match.
+    write(dav_password, "private.txt", b"Written after the restore\n")
+    dav(dav_password, "private.txt", "PUT", b"The old client's copy\n",
+        {"Content-Type": "text/plain", "If-Match": files["held tag"]}, (412,))
+    print("a tag from before the restore is refused")
     # More changes than the old server made, so no state is refused just for being ahead.
     for number in range(8):
         write(dav_password, "private.txt", f"Written after the restore {number}\n".encode())

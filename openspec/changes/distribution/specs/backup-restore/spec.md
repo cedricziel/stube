@@ -250,6 +250,11 @@ A version number that a client sends back as a precondition SHALL be raised with
 - **WHEN** a counter is raised after a restore
 - **THEN** the new number is above any number the instance gave before the restore
 
+#### Scenario: A client's copy from before the restore
+
+- **WHEN** a client sends the `ETag` it got after the backup was taken, for a file, a path or an album that has since been written again
+- **THEN** the write is refused with `precondition-failed`
+
 #### Scenario: Never restored
 
 - **WHEN** a counter is raised on an instance that was never restored

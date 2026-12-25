@@ -57,6 +57,8 @@ const CORE_HELPERS: &[&str] = &[
     "enable_instance_scope",
     "current_household",
     "in_instance_scope",
+    // Reads the floor of the version numbers, for a column default.
+    "next_version",
 ];
 
 /// Keywords after which a PL/pgSQL statement starts. Any other identifier
