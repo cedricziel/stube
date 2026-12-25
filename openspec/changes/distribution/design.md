@@ -697,3 +697,12 @@ single transaction and check its inventory against the manifest before
 publishing the blob tree and installing the separately saved key. If a
 post-commit check fails, keep the replacement offline and retry on new
 empty storage. Never delete or overwrite an existing instance.
+
+The backup profile is opt-in. The separate-storage overlay replaces only
+the scheduler's /backups mount with a pre-existing operator path. Check
+its .stube-backup marker every minute, including between due times.
+A one-shot schedule --once runs the same due check and returns; restarting
+the service resets failure backoff. Each daily set contains its own object
+paths. Reuse an immutable object from the previous complete set by hard
+link when supported, after checking the hash. Fall back to copying on
+filesystems without hard links. The manifest is the final publication step.
