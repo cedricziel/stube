@@ -116,8 +116,9 @@ fn summary(row: SummaryRow) -> Result<ObjectSummary, Problem> {
     let id = GlobalId::from_parts("photos", "asset", row.id)
         .map_err(|error| Problem::internal(&error))?;
     let title = title_of(row.description.as_deref(), &row.file_name);
+    let deep_link = format!("/photos/asset/{id}");
     let mut summary =
-        ObjectSummary::new(id, ASSET_TYPE, title, "photos", row.updated_at, "/photos");
+        ObjectSummary::new(id, ASSET_TYPE, title, "photos", row.updated_at, deep_link);
     summary.mime = Some(row.media_type);
     Ok(summary)
 }
@@ -270,7 +271,7 @@ mod tests {
         assert_eq!(found[0].icon, "photos");
         assert_eq!(found[0].mime.as_deref(), Some("image/jpeg"));
         assert_eq!(found[0].updated_at, updated);
-        assert_eq!(found[0].deep_link, "/photos");
+        assert_eq!(found[0].deep_link, format!("/photos/asset/{}", gid(id)));
         assert_eq!(found[0].subtitle, None);
         assert_eq!(found[0].web_url, None);
     }
@@ -367,15 +368,14 @@ mod tests {
     async fn summary_has_no_folder_path_location_or_source() {
         let db = migrated().await;
         let mut tx = begin(db.db(), household(db.db(), "home").await).await;
-        let id = Uuid::now_v7();
+        // Neither the id in the link nor the timestamp should contain canary digits.
+        let id = Uuid::from_u128(0x7000_8000_0000_0000_0000);
         insert(&mut tx, id, &READY).await;
 
         let who = viewer(&tx, Uuid::now_v7());
         let mut found = found(&mut tx, &who, &[gid(id)]).await;
 
-        // A random id and the time of writing can hold a canary's digits by chance.
         for summary in &mut found {
-            summary.id = gid(Uuid::from_u128(0x7000_8000_0000_0000_0000));
             summary.updated_at = OffsetDateTime::UNIX_EPOCH;
         }
         let text = format!("{found:?}");
