@@ -1,7 +1,14 @@
 /// The restore check as a run of the backup makes it (mobile-apps A38).
 library;
 
+import 'dart:io';
+
+import 'package:http/http.dart' as http;
+import 'package:stube_core/stube_core.dart';
+
+import 'backup_ledger.dart';
 import 'covered_library.dart';
+import 'current_household.dart';
 import 'library_source.dart';
 import 'restore_check.dart';
 
@@ -103,6 +110,18 @@ Future<PhoneContents> readPhoneContents(
   );
 }
 
+/// Takes in the server's restores. It never throws.
+Future<void> noteRestores(
+  RestoreCheck check,
+  Future<List<RestoreMarker>?> Function() restores,
+) async {
+  try {
+    await check.note(await restores());
+  } on Object {
+    // A restore already known is checked all the same.
+  }
+}
+
 /// Takes in the server's restores and checks what is pending. It never throws: what could not
 /// be done stays pending, and the backup goes on without saying that it is complete.
 Future<void> checkRestore({
@@ -111,14 +130,80 @@ Future<void> checkRestore({
   required RestoredFiles files,
   required Future<PhoneContents> Function() phone,
 }) async {
-  try {
-    await check.note(await restores());
-  } on Object {
-    // A restore already known is checked all the same.
-  }
+  await noteRestores(check, restores);
   try {
     await check.run(files, phone);
   } on Object {
     // Stays pending for the next run.
   }
+}
+
+/// The restores the server of [session] lists (`GET /api/v1/me/households`).
+Future<List<RestoreMarker>?> Function() serverRestores({
+  required AccountSession session,
+  required http.Client httpClient,
+  required bool Function() isCurrent,
+  required Future<void> Function(AccountSession session)
+  onAuthenticationFailure,
+}) {
+  final households = MyHouseholdsClient(
+    session: session,
+    httpClient: httpClient,
+    isCurrent: isCurrent,
+    onAuthenticationFailure: onAuthenticationFailure,
+  );
+  return () async => [
+    for (final (:id, :backupTakenAt)
+        in await households.listRestores() ?? const <ServerRestore>[])
+      RestoreMarker(id: id, backupTakenAt: backupTakenAt),
+  ];
+}
+
+/// [checkRestore] of the device in [ledger] against the server of [session], for what is backed
+/// up: [includeVideos], [since], [albums] and [sharedAlbums]. The caller holds the account's
+/// backup lock.
+Future<void> checkRestoreOf({
+  required AccountSession session,
+  required http.Client httpClient,
+  required bool Function() isCurrent,
+  required Future<void> Function(AccountSession session)
+  onAuthenticationFailure,
+  required FilesBackupClient files,
+  required BackupLedger ledger,
+  required String deviceId,
+  required Directory durable,
+  required LibrarySource source,
+  required bool includeVideos,
+  DateTime? since,
+  Set<String>? albums,
+  Set<String>? sharedAlbums,
+}) async {
+  final devices = await ledger.devices();
+  final check = RestoreCheck.of(durable, ledger: ledger, deviceId: deviceId);
+  await checkRestore(
+    check: check,
+    restores: serverRestores(
+      session: session,
+      httpClient: httpClient,
+      isCurrent: isCurrent,
+      onAuthenticationFailure: onAuthenticationFailure,
+    ),
+    files: ServerRestoredFiles(
+      existing: files.existingNodes,
+      household: devices.firstWhere((d) => d.id == deviceId).household,
+      currentHousehold: currentHouseholdReader(
+        session: session,
+        httpClient: httpClient,
+        isCurrent: isCurrent,
+        onAuthenticationFailure: onAuthenticationFailure,
+      ),
+    ),
+    phone: () => readPhoneContents(
+      source,
+      includeVideos: includeVideos,
+      since: since,
+      albums: albums,
+      sharedAlbums: sharedAlbums,
+    ),
+  );
 }

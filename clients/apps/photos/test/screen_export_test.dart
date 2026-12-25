@@ -11,6 +11,10 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/app_root.dart';
+import 'package:photos/backup/backup_start.dart';
+import 'package:photos/backup/restore_check.dart';
+import 'package:photos/photos_backup_status.dart';
+import 'package:photos/photos_backup_status_screen.dart';
 import 'package:photos/signed_in_screen.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_photos/stube_photos.dart';
@@ -43,6 +47,7 @@ final _screens = {
   'albums-tab-left-behind',
   'albums-tab-left-behind-page',
   'albums-tab-left-behind-delete',
+  'backup-restored',
   for (final capture in LibraryCapture.values) capture.screen,
   for (final capture in SearchCapture.all) capture.screen,
 };
@@ -107,6 +112,20 @@ void main() {
 
   testWidgets('exports a settled production Photos screen', (tester) async {
     expect(_screens, contains(screen));
+    if (screen == 'backup-restored') {
+      tester.view.physicalSize = _size * _pixelRatio;
+      tester.view.devicePixelRatio = _pixelRatio;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: const ValueKey('photos-screen-capture'),
+          child: _restoredBackup(),
+        ),
+      );
+      await tester.pump();
+      await _export(tester, screen, _size, output!);
+      return;
+    }
     final searchCapture = SearchCapture.named(screen);
     if (searchCapture != null) {
       final app = (await tester.runAsync(SignedInSearch.create))!;
@@ -547,6 +566,42 @@ void main() {
     );
   }, skip: output == null);
 }
+
+/// The Backup screen of a phone whose server was restored from an older backup.
+Widget _restoredBackup() => MaterialApp(
+  debugShowCheckedModeBanner: false,
+  theme: _dark ? StubeTheme.dark() : StubeTheme.light(),
+  home: PhotosBackupStatusScreen(
+    status: ValueNotifier(
+      PhotosBackupStatus(
+        phase: PhotosBackupPhase.idle,
+        waitingCount: 2,
+        waiting: [
+          for (final (i, name) in ['IMG_2041.HEIC', 'IMG_2042.HEIC'].indexed)
+            PhotosBackupWaitingItem(
+              id: 'w$i',
+              name: name,
+              hold: PhotosBackupHold.waitingForWifi,
+            ),
+        ],
+      ),
+    ),
+    onRetryFailed: () {},
+    now: () => DateTime(2026, 6, 12, 9),
+    start: const BackupStartsAllTime(),
+    restore: RestoreNotice(
+      status: const RestoreStatus(
+        pending: false,
+        restored: true,
+        resent: 2,
+        notOnPhone: 1,
+        notCovered: 0,
+        report: true,
+      ),
+      onDismiss: () {},
+    ),
+  ),
+);
 
 /// The screens of an open album are captured on the Albums tab, where people see them.
 bool _onTab(String screen) => const [

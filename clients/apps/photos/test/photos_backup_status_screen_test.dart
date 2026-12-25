@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/backup_start.dart';
+import 'package:photos/backup/restore_check.dart';
 import 'package:photos/photos_backup_status.dart';
 import 'package:photos/photos_backup_status_screen.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -43,6 +44,198 @@ void main() {
         hold: hold,
       ),
   ];
+
+  group('after the server was restored', () {
+    Future<void> restored(
+      WidgetTester tester,
+      RestoreStatus restore, {
+      bool checking = false,
+      List<String?> heldUp = const [],
+      PhotosBackupSelection? selection,
+      bool off = false,
+      VoidCallback? onDismiss,
+      PhotosBackupStatus? shown,
+    }) async {
+      status.value = shown ?? PhotosBackupStatus(phase: PhotosBackupPhase.idle);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          home: PhotosBackupStatusScreen(
+            status: status,
+            onRetryFailed: () => retries++,
+            now: () => _now,
+            start: const BackupStartsAllTime(),
+            selection: selection,
+            restore: RestoreNotice(
+              status: restore,
+              checking: checking,
+              heldUp: heldUp,
+              off: off,
+              onDismiss: onDismiss ?? () {},
+            ),
+          ),
+        ),
+      );
+    }
+
+    RestoreStatus of({
+      bool pending = false,
+      int resent = 0,
+      int notOnPhone = 0,
+      int notCovered = 0,
+      bool report = false,
+      bool unanswered = false,
+    }) => RestoreStatus(
+      pending: pending,
+      restored: true,
+      resent: resent,
+      notOnPhone: notOnPhone,
+      notCovered: notCovered,
+      report: report,
+      unanswered: unanswered,
+    );
+
+    final dismiss = find.byKey(const ValueKey('photos-backup-restore-dismiss'));
+
+    testWidgets('a_pending_check_claims_nothing', (tester) async {
+      await restored(tester, of(pending: true), checking: true);
+
+      expect(
+        find.text(
+          'The server was restored from an older backup. Checking that your '
+          'photos are still there…',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Backup is up to date'), findsNothing);
+      expect(find.textContaining('backed up'), findsNothing);
+      expect(dismiss, findsNothing);
+    });
+
+    testWidgets('a_check_the_server_did_not_answer_says_so', (tester) async {
+      await restored(tester, of(pending: true, unanswered: true));
+
+      expect(
+        find.textContaining(
+          'The server didn’t answer for some items. Stube checks again later.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Backup is up to date'), findsNothing);
+    });
+
+    testWidgets('the_shared_album_that_holds_it_up_is_named', (tester) async {
+      await restored(tester, of(pending: true), heldUp: ['Trip']);
+
+      expect(
+        find.textContaining(
+          'Stube can’t read the shared album “Trip”, so the check stays open. '
+          'Untick it in Backup settings to finish.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('an_album_without_a_name_is_still_said', (tester) async {
+      await restored(tester, of(pending: true), heldUp: [null]);
+
+      expect(
+        find.textContaining(
+          'Stube can’t read a shared album you ticked, so the check stays '
+          'open. Untick it in Backup settings to finish.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('what_is_sent_again_is_counted', (tester) async {
+      await restored(tester, of(report: true, resent: 12));
+
+      expect(
+        find.text(
+          'The server was restored. 12 items are being backed up again.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('with_backup_off_nothing_is_said_to_be_on_its_way', (
+      tester,
+    ) async {
+      await restored(tester, of(report: true, resent: 1), off: true);
+
+      expect(
+        find.text(
+          'The server was restored. 1 item is backed up again once backup is '
+          'on.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('nothing_lost_is_said_and_can_be_put_away', (tester) async {
+      var dismissed = 0;
+      await restored(tester, of(report: true), onDismiss: () => dismissed++);
+
+      expect(
+        find.text(
+          'The server was restored. Everything this phone sent since then is '
+          'still there.',
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(dismiss);
+      expect(dismissed, 1);
+    });
+
+    testWidgets('what_is_gone_is_counted', (tester) async {
+      await restored(tester, of(report: true, notOnPhone: 3, notCovered: 1));
+
+      expect(find.text('The server was restored.'), findsOneWidget);
+      expect(
+        find.text(
+          '3 items are gone from the server and Stube can’t find them on this '
+          'phone.',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text(
+          '1 item is gone from the server and is not part of what is backed '
+          'up now.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('still there'), findsNothing);
+    });
+
+    testWidgets('limited_access_does_not_say_they_are_not_there', (
+      tester,
+    ) async {
+      await restored(
+        tester,
+        of(report: true, notOnPhone: 3),
+        selection: const PhotosBackupSelection(5),
+      );
+
+      expect(
+        find.text(
+          '3 items are gone from the server. Stube can’t see all your photos, '
+          'so it can’t send them again.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('can’t find'), findsNothing);
+    });
+
+    testWidgets('a_dismissed_check_says_nothing', (tester) async {
+      await restored(tester, of());
+
+      expect(find.textContaining('restored'), findsNothing);
+      expect(dismiss, findsNothing);
+      expect(find.text('Backup is up to date'), findsOneWidget);
+    });
+  });
 
   testWidgets('an_unread_shared_item_is_named', (tester) async {
     await show(

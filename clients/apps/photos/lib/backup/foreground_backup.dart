@@ -28,7 +28,6 @@ import 'photo_kit_content.dart';
 import 'photo_manager_library_source.dart';
 import 'photo_manager_platform.dart';
 import 'quiesced_uploader.dart';
-import 'restore_check.dart';
 import 'restore_run.dart';
 import 'run_progress.dart';
 import 'staged_copies.dart';
@@ -593,37 +592,20 @@ final class ForegroundBackup {
     // A continued backup reads the chosen folder itself and sends into no other; the check
     // comes with the first ordinary run.
     if (continuing != null) return;
-    final households = MyHouseholdsClient(
+    await checkRestoreOf(
       session: session,
       httpClient: httpClient,
       isCurrent: isCurrent,
       onAuthenticationFailure: onAuthenticationFailure,
-    );
-    final devices = await ledger.devices();
-    await checkRestore(
-      check: RestoreCheck.of(durable, ledger: ledger, deviceId: deviceId),
-      restores: () async => [
-        for (final (:id, :backupTakenAt)
-            in await households.listRestores() ?? const <ServerRestore>[])
-          RestoreMarker(id: id, backupTakenAt: backupTakenAt),
-      ],
-      files: ServerRestoredFiles(
-        existing: files.existingNodes,
-        household: devices.firstWhere((d) => d.id == deviceId).household,
-        currentHousehold: currentHouseholdReader(
-          session: session,
-          httpClient: httpClient,
-          isCurrent: isCurrent,
-          onAuthenticationFailure: onAuthenticationFailure,
-        ),
-      ),
-      phone: () => readPhoneContents(
-        source,
-        includeVideos: policy().includeVideos,
-        since: since(),
-        albums: albums(),
-        sharedAlbums: sharedAlbums(),
-      ),
+      files: files,
+      ledger: ledger,
+      deviceId: deviceId,
+      durable: durable,
+      source: source,
+      includeVideos: policy().includeVideos,
+      since: since(),
+      albums: albums(),
+      sharedAlbums: sharedAlbums(),
     );
   }
 

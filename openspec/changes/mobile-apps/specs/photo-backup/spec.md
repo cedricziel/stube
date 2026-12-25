@@ -606,6 +606,21 @@ When `/me/households` lists a restore this account and device have not seen, the
 - **WHEN** a lost item is not on the phone, or is not part of what is backed up now
 - **THEN** it is counted as such until the person dismisses the count
 
+#### Scenario: Opening the Backup screen
+
+- **WHEN** the Backup screen opens after a restore and no run is going
+- **THEN** the check runs there, the screen says the server was restored and that it is checking, and a press on Back up now waits for it
+
+#### Scenario: What the check found
+
+- **WHEN** the check is finished
+- **THEN** the screen says how many items are sent again or are lost, until they have arrived or the person dismisses it
+
+#### Scenario: What holds the check up
+
+- **WHEN** the server does not answer for some files, or a ticked shared album cannot be read
+- **THEN** the screen says which of the two it is, names the album where the phone still knows its name, and says that unticking it finishes the check
+
 #### Scenario: An older server
 
 - **WHEN** the server lists no restores field
