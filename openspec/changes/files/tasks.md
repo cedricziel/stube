@@ -340,6 +340,6 @@ Pilot check for #1604 (synthetic data, embedded shell in Chromium). With the Fam
 
 ## 42. Save large files over WebDAV
 
-Requires: files group 22 ("WebDAV writes").
+Requires: files group 22 ("WebDAV write methods").
 
 - [x] 42.1 Let a `PUT` carry up to `blobs.max_upload_size` without the request time limit, keeping the XML cap and the time limit for other methods. Prove with `a_put_larger_than_the_default_body_limit_is_stored`, `a_put_over_the_upload_limit_is_413_and_stores_nothing`, `an_oversized_xml_body_is_413` and `a_put_that_is_cut_off_leaves_the_old_file`.
