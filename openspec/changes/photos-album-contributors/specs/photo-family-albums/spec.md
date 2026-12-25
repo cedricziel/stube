@@ -20,6 +20,16 @@ The owner SHALL share an album with an account or with everyone in the household
 - **WHEN** A posts a share for B, who is a `viewer`, with role `contributor`, and later `viewer` again
 - **THEN** one share exists throughout, with the same id and the last role
 
+#### Scenario: Removed while the share screen was open
+
+- **WHEN** A's Photos app lists B, another device of A removes B, and A chooses another role for B
+- **THEN** the app says that B's access was removed and reads the shares again, and B has no access
+
+#### Scenario: Changed while the share screen was open
+
+- **WHEN** A chooses a role in the Photos app for a share that was changed since the app read it
+- **THEN** the app asks A to check and choose again, and shows the role the share has
+
 #### Scenario: Everyone may add
 
 - **WHEN** A shares with everyone in the household as `contributor`, and B also has a `viewer` share by name

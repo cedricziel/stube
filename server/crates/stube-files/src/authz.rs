@@ -8,12 +8,16 @@ use stube_sdk::authz::{AuthzTypeDef, SubjectType as S};
 /// `owner`, so in shared spaces only household admins can share (`household:manage`).
 /// `delete` equals `edit` today, kept apart so an upload-only role can differ later.
 #[must_use]
-pub fn types() -> [AuthzTypeDef; 3] {
+pub fn types() -> [AuthzTypeDef; 4] {
     [
         AuthzTypeDef::new("folder")
             .relation("parent", [S::type_("files/folder")])
             .structural_relation("parent")
             .relation("owner", [S::ACCOUNT])
+            .permission("own", ["owner", "parent->own"])
+            .relation("uploader", [S::LINK])
+            .permission("submit", ["edit", "uploader"])
+            .share_role("uploader", "submit")
             .relation("editor", S::SHAREES)
             .relation("viewer", S::SHAREES_AND_LINK)
             .permission("edit", ["owner", "editor", "parent->edit"])
@@ -28,6 +32,7 @@ pub fn types() -> [AuthzTypeDef; 3] {
             .structural_relation("parent")
             .relation("editor", S::SHAREES)
             .relation("viewer", S::SHAREES_AND_LINK)
+            .permission("own", ["parent->own"])
             .permission("edit", ["editor", "parent->edit"])
             .permission("view", ["viewer", "edit", "parent->view"])
             .permission("delete", ["edit", "parent->delete"])
@@ -35,6 +40,13 @@ pub fn types() -> [AuthzTypeDef; 3] {
             .visibility("view")
             .share_role("viewer", "view")
             .share_role("editor", "edit"),
+        // A restore temporarily places the save beside the file. Only the
+        // Home owner can view it, at the same depth as the live file.
+        AuthzTypeDef::new("history")
+            .relation("parent", [S::type_("files/folder")])
+            .structural_relation("parent")
+            .permission("view", ["parent->own"])
+            .visibility("view"),
         AuthzTypeDef::new("mount")
             .relation("folder", [S::type_("files/folder")])
             .permission("view", ["household:manage"])

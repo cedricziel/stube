@@ -175,6 +175,19 @@ grep -qi "^content-security-policy:.*frame-ancestors 'none'" "$work/login-header
 test -n "$(find "$work/data/setup-token" -perm 600)"
 curl -sf -o /dev/null "http://127.0.0.1:$port/setup?token=$(cat "$work/data/setup-token")"
 curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/setup?token=wrong" | grep -q '^404$'
+# Upstream sign-in: /login offers an enabled provider, one that cannot be reached leaves
+# the other ways, and an unknown one is not found. The issuer never resolves (RFC 6761).
+# Managing providers needs an instance admin; linking needs a session.
+admin_db_psql "$name" "INSERT INTO core.identity_providers (id, slug, display_name, issuer, client_id, scopes, enabled, allow_account_creation, trusted_for_auto_join) VALUES (gen_random_uuid(), 'idp', 'Home ID', 'https://idp.invalid', 'stube', '{openid}', true, false, false)"
+curl -sf "http://127.0.0.1:$port/login" | grep -q 'href="/login/federated/idp">Sign in with Home ID'
+curl -s -o "$work/federated" -w '%{http_code}' "http://127.0.0.1:$port/login/federated/idp" | grep -q '^502$'
+grep -q 'Continue with password' "$work/federated"
+curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/login/federated/idp/callback?state=x&code=y" | grep -q '^401$'
+curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/login/federated/unknown" | grep -q '^404$'
+curl -s -D "$work/h" -o /dev/null "http://127.0.0.1:$port/account/link/idp"
+grep -qi '^location: /login' "$work/h"
+curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/admin/identity-providers" | grep -q '^401$'
+curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/me/federated-identities" | grep -q '^401$'
 # The webview handoff needs the app's bearer token: without one it is a 401 problem,
 # stored nowhere, and never a page.
 curl -s -X POST -D "$work/handoff-headers" -o "$work/handoff" "http://127.0.0.1:$port/bff/handoff"

@@ -1,0 +1,277 @@
+//! Private trial copies are visible through both Files surfaces, only to the importer.
+#![cfg(feature = "files")]
+#![expect(clippy::unwrap_used, reason = "failed fixture setup fails the test")]
+
+#[path = "common/inprocess.rs"]
+mod inprocess;
+#[path = "common/net.rs"]
+mod net;
+#[path = "parity/mod.rs"]
+mod parity;
+
+use parity::Fixture;
+use serde_json::{Value, json};
+use std::sync::Arc;
+use stube_authz::engine::Engine;
+use stube_db::ModuleTxSource;
+use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
+use stube_sdk::scope::{TxScope, TxSource as _};
+use stube_sdk::{CORE_ID, Jti, Principal, PrincipalKind};
+use uuid::Uuid;
+
+const SCOPES: &str = "core:read core:write files:read files:write";
+
+async fn setup() -> (Arc<Fixture>, String, String, String) {
+    let f = Fixture::with_modules_and_env(
+        vec![Box::new(stube_files::Files::default())],
+        &[("STUBE_MODULES__FILES__ENABLED", "true")],
+    )
+    .await;
+    let user = f.token("user", SCOPES, "/api", f.home);
+    let agent = f.token("agent", SCOPES, "/mcp", f.home);
+    let spaces = f.rest(&user, "GET", "/api/files/v1/spaces", None);
+    let root = spaces.body["items"][0]["root"].as_str().unwrap().to_owned();
+    (Arc::new(f), user, agent, root)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn private_create_rest_mcp_replay() {
+    let (f, user, agent, root) = setup().await;
+    let folder = json!({"parent":root,"name":"Holiday","private_home_only":true});
+    let create = || {
+        f.rest_with_idempotency(
+            &user,
+            "POST",
+            "/api/files/v1/folders",
+            Some(folder.clone()),
+            "first",
+        )
+    };
+    let first = create();
+    assert_eq!(first.status, 201, "{}", first.text);
+    assert_eq!(create().body, first.body);
+    let parent = &first.body["id"];
+    for (tool, args) in [
+        (
+            "files_create_folder",
+            json!({"parent":parent,"name":"Empty","private_home_only":true,"idempotency_key":"second"}),
+        ),
+        (
+            "files_write",
+            json!({"parent":parent,"name":"One.txt","content":"first","private_home_only":true,"idempotency_key":"third"}),
+        ),
+    ] {
+        let item = f.mcp_call(&agent, tool, &args);
+        assert!(item.structured()["id"].is_string(), "{}", item.text);
+        assert_eq!(
+            f.mcp_call(&agent, tool, &args).structured(),
+            item.structured()
+        );
+    }
+    private_copy_listing_matches_rest_and_mcp(&f, &user, &agent, parent).await;
+    Arc::into_inner(f).unwrap().stop().await;
+}
+
+async fn private_copy_listing_matches_rest_and_mcp(
+    f: &Fixture,
+    user: &str,
+    agent: &str,
+    parent: &Value,
+) {
+    let id = parent.as_str().unwrap().rsplit(':').next().unwrap();
+    let path = format!("/api/files/v1/folders/{id}/children");
+    let rest = f.rest(user, "GET", &path, None);
+    let list = |token| f.mcp_call(token, "files_list", &json!({"folder":parent}));
+    let items = &rest.body["items"];
+    assert_eq!(items.as_array().unwrap().len(), 2);
+    assert_eq!(items[1]["size"], 5);
+    assert_eq!(items[1]["blake3"].as_str().unwrap().len(), 64);
+    assert_eq!(list(agent).structured()["items"], *items);
+    let other = f.new_member().await;
+    f.approve_account(other).await;
+    let outsider = f.token_for(other, "user", SCOPES, "/api");
+    let uninvited = f.token_for(other, "agent", SCOPES, "/mcp");
+    assert_eq!(f.rest(&outsider, "GET", &path, None).status, 404);
+    assert_eq!(list(&uninvited).tool_problem()["status"], 404);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn group_membership_race_blocks_private_create_rest_and_mcp() {
+    let (f, user, agent, root) = setup().await;
+    let folder = json!({"parent":root,"name":"Earlier","private_home_only":true});
+    let file = json!({"parent":root,"name":"Earlier.txt","content":"before","private_home_only":true,"idempotency_key":"earlier-file"});
+    let retry_folder = || {
+        f.rest_with_idempotency(
+            &user,
+            "POST",
+            "/api/files/v1/folders",
+            Some(folder.clone()),
+            "earlier-folder",
+        )
+    };
+    let retry_file = || f.mcp_call(&agent, "files_write", &file);
+    assert_eq!(retry_folder().status, 201);
+    assert!(retry_file().structured()["id"].is_string());
+    let reader = f.new_member().await;
+    let source = ModuleTxSource::core(f.db().clone());
+    let scope = TxScope::for_job(f.home, "trial.test");
+    let core = stube_authz::builtins::builtins();
+    let files = stube_files::authz::types();
+    let schema = stube_authz::schema::compile(
+        core.iter()
+            .map(|d| (CORE_ID, d))
+            .chain(files.iter().map(|d| ("files", d))),
+    )
+    .unwrap();
+    let engine = Engine::new(Arc::new(schema));
+    let owner = Principal::mint(
+        PrincipalKind::User,
+        Jti::new("test"),
+        stube_sdk::principal::Scopes::from_iter(["files:write"]),
+    )
+    .with_household_id(f.home)
+    .with_account_id(f.account);
+    let group = Uuid::now_v7();
+    let mut tx = source.begin(&scope).await.unwrap();
+    let root_id = Uuid::parse_str(root.rsplit(':').next().unwrap()).unwrap();
+    engine
+        .write(
+            &mut tx,
+            &owner,
+            &[TupleWrite::permanent(TupleKey::new(
+                ObjectRef::new("files/folder", root_id),
+                "viewer",
+                SubjectRef::new("core/group", group).with_relation("member"),
+            ))],
+            &[],
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let mut tx = source.begin(&scope).await.unwrap();
+    engine
+        .write(
+            &mut tx,
+            &owner,
+            &[TupleWrite::permanent(TupleKey::new(
+                ObjectRef::new("core/group", group),
+                "member",
+                SubjectRef::new("core/account", reader.uuid()),
+            ))],
+            &[],
+        )
+        .await
+        .unwrap();
+    let rest = {
+        let f = f.clone();
+        let root = root.clone();
+        let user = user.clone();
+        tokio::task::spawn_blocking(move || {
+            f.rest(
+                &user,
+                "POST",
+                "/api/files/v1/folders",
+                Some(json!({"parent":root,"name":"Folder","private_home_only":true})),
+            )
+        })
+    };
+    let mcp = {
+        let agent = agent.clone();
+        let f = f.clone();
+        tokio::task::spawn_blocking(move || {
+            f.mcp_call(&agent,"files_write",&json!({"parent":root,"name":"One.txt","content":"private","private_home_only":true}))
+        })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    assert!(!rest.is_finished() && !mcp.is_finished());
+    tx.commit().await.unwrap();
+    assert_eq!(rest.await.unwrap().status, 403);
+    assert_eq!(mcp.await.unwrap().tool_problem()["status"], 403);
+    let list = f.rest(
+        &user,
+        "GET",
+        &format!("/api/files/v1/folders/{root_id}/children"),
+        None,
+    );
+    assert_eq!(list.body["items"].as_array().unwrap().len(), 2);
+    assert_eq!(retry_folder().status, 403, "private_retry_after_share");
+    assert_eq!(retry_file().tool_problem()["status"], 403);
+    Arc::into_inner(f).unwrap().stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn recover_budget_across_files_surfaces() {
+    let (f, user, agent, root) = setup().await;
+    let made = f.mcp_call(
+        &agent,
+        "files_write",
+        &json!({
+            "parent":root,"name":"Budget.txt","content":"budget","private_home_only":true,
+            "idempotency_key":"create-budget"
+        }),
+    );
+    let global = made.structured()["id"].as_str().unwrap();
+    let id = global.rsplit(':').next().unwrap();
+    let path = format!("/api/files/v1/files/{id}");
+    let upload = f.rest_with_headers(
+        &user,
+        "POST",
+        "/api/v1/uploads",
+        &[
+            ("Upload-Complete", "?1".to_owned()),
+            ("Upload-Length", "1".to_owned()),
+            ("Content-Type", "text/plain".to_owned()),
+        ],
+        Some("B"),
+    );
+    assert_eq!(upload.status, 201, "{}", upload.text);
+    let save = f.rest(
+        &user,
+        "PUT",
+        &format!("{path}/content"),
+        Some(json!({"blob":upload.body["blake3"]})),
+    );
+    assert_eq!(save.status, 200, "{}", save.text);
+    let list = |token| f.mcp_call(token, "files_versions", &json!({"id":global}));
+    let history = f.rest(&user, "GET", &format!("{path}/versions"), None);
+    assert_eq!(history.status, 200, "{}", history.text);
+    assert_eq!(list(&agent).structured(), &history.body);
+    let args = json!({"id":global, "version":history.body["previous"]["version"],
+        "if_match":history.body["content_etag"],"idempotency_key":"restore-budget"});
+    let restore = |token| f.mcp_call(token, "files_restore_version", &args);
+    let other = f.new_member().await;
+    f.approve_account(other).await;
+    let outsider = f.token_for(other, "agent", SCOPES, "/mcp");
+    assert_eq!(list(&outsider).tool_problem()["status"], 404);
+    assert_eq!(restore(&outsider).tool_problem()["status"], 404);
+    let first = restore(&agent);
+    assert_eq!(
+        first.structured()["previous"]["version"],
+        2,
+        "{}",
+        first.text
+    );
+    assert_eq!(restore(&agent).structured(), first.structured());
+    let content = || f.rest(&user, "GET", &format!("{path}/content"), None).text;
+    assert_eq!(content(), "budget");
+    let undo = f.rest_with_headers(
+        &user,
+        "POST",
+        &format!("{path}/versions/2/restore"),
+        &[(
+            "If-Match",
+            first.structured()["content_etag"]
+                .as_str()
+                .unwrap()
+                .to_owned(),
+        )],
+        None,
+    );
+    assert_eq!(undo.status, 200, "{}", undo.text);
+    assert_eq!(content(), "B");
+    let trashed = f.rest(&user, "DELETE", &format!("/api/files/v1/nodes/{id}"), None);
+    assert_eq!(trashed.status, 204, "{}", trashed.text);
+    assert_eq!(restore(&agent).tool_problem()["status"], 404);
+    Arc::into_inner(f).unwrap().stop().await;
+}

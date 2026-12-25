@@ -47,8 +47,10 @@ Future<OverdueBackup?> readOverdueBackup({
   );
   if (enrollment is! BackupEnrolled) return null;
   try {
-    final (:success, :stopReason) = await enrollment.ledger.lastOutcome();
-    final from = success != null && success.isAfter(since) ? success : since;
+    final (:success, :stopReason) = await enrollment.ledger.lastOutcome(
+      since: since,
+    );
+    final from = success ?? since;
     if (now.difference(from) < overdueBackupAfter) return null;
     return OverdueBackup(since: from, stopReason: stopReason);
   } on Object {

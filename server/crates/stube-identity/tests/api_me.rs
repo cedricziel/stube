@@ -3,6 +3,7 @@
 pub mod common;
 
 use common::Fixture;
+use common::upstream::MockUpstream;
 use http::{Method, StatusCode};
 use serde_json::json;
 use stube_identity::authn::totp::TotpSecret;
@@ -601,4 +602,44 @@ async fn export_names_the_resource_of_each_consent_grant() {
     // Another account's export holds none of them.
     let theirs = api.get(&other, "/me/export").await;
     assert_eq!(theirs.body["consent_grants"].as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn unlinking_only_sign_in_conflicts() {
+    let f = Fixture::new().await;
+    let upstream = MockUpstream::new();
+    let provider = f.kanidm(&upstream).await;
+    let api = f
+        .api_from(f.api_services().with_federation(f.federation(&upstream)))
+        .await;
+    let alice = f.account("alice").await;
+    let bob = f.account("bob").await;
+    let home = f.household("Home").await;
+    f.member(home, alice, "owner").await;
+    f.member(home, bob, "member").await;
+    f.linked(&provider, alice, "alice").await;
+    let scopes = ["openid", "core:read", "core:write"];
+    let me = f.principal(alice, Some((home, Role::Owner)), &scopes);
+    let other = f.principal(bob, Some((home, Role::Member)), &scopes);
+
+    let listed = api.get(&me, "/me/federated-identities").await;
+    let item = &listed.body["items"][0];
+    assert_eq!(item["provider_name"], "Kanidm", "{}", listed.text);
+    assert_eq!(item["sub"], "alice");
+    let export = api.get(&me, "/me/export").await;
+    assert_eq!(export.body["federated_identities"][0]["sub"], "alice");
+    let theirs = api.get(&other, "/me/federated-identities").await;
+    assert_eq!(theirs.body["items"], json!([]));
+
+    let path = format!("/me/federated-identities/{}", item["id"].as_str().unwrap());
+    let unlink = async |who| api.send(who, Method::DELETE, &path, None, &[]).await;
+    let foreign = unlink(&other).await;
+    assert_eq!(foreign.problem(), "urn:stube:problem:not-found");
+    let only = unlink(&me).await;
+    assert_eq!(only.status, StatusCode::CONFLICT);
+    assert_eq!(only.problem(), "urn:stube:problem:conflict");
+
+    f.linked(&provider, alice, "alice-too").await;
+    assert_eq!(unlink(&me).await.status, StatusCode::NO_CONTENT);
+    assert_eq!(unlink(&me).await.status, StatusCode::NOT_FOUND);
 }

@@ -1,4 +1,5 @@
-//! `/me/sessions`, `/me/passkeys`, `/me/password` and `/me/recovery-codes`:
+//! `/me/sessions`, `/me/passkeys`, `/me/federated-identities`, `/me/password` and
+//! `/me/recovery-codes`:
 //! the caller's sign-ins and credentials (the `authentication` spec). Every
 //! change of a credential needs step-up.
 
@@ -23,6 +24,7 @@ use crate::authn::password::PasswordError;
 use crate::authn::recovery::{RecoveryError, display};
 use crate::authn::session::{ABSOLUTE_TIMEOUT, IDLE_TIMEOUT};
 use crate::authn::totp::TotpSecret;
+use crate::federation::links::LinkError;
 use crate::oauth::token::revoke_children;
 
 pub(super) fn routes() -> Vec<Route> {
@@ -52,6 +54,18 @@ pub(super) fn routes() -> Vec<Route> {
             "/me/passkeys/{id}",
             "deleteMyPasskey",
             delete(delete_passkey),
+        ),
+        (
+            Method::GET,
+            "/me/federated-identities",
+            "listMyFederatedIdentities",
+            get(federated_identities),
+        ),
+        (
+            Method::DELETE,
+            "/me/federated-identities/{id}",
+            "unlinkMyFederatedIdentity",
+            delete(unlink),
         ),
         (Method::PUT, "/me/password", "setMyPassword", put(password)),
         (
@@ -333,6 +347,57 @@ async fn delete_passkey(
         .delete(account, PasskeyId::from_uuid(uuid_path(&id)?))
         .await
         .map_err(passkey_problem)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+fn link_problem(error: LinkError) -> Problem {
+    match error {
+        LinkError::NotFound => not_found(),
+        LinkError::OnlySignIn | LinkError::LinkedElsewhere => {
+            Problem::core(CoreProblem::Conflict).with_detail(error.to_string())
+        }
+        LinkError::Db(error) => internal(error),
+    }
+}
+
+async fn federated_identities(
+    Extension(handle): Extension<ApiHandle>,
+    principal: Principal,
+) -> Result<Json<Value>, Problem> {
+    let linked = handle
+        .get()?
+        .federation()?
+        .linked(account_of(&principal)?)
+        .await
+        .map_err(link_problem)?;
+    let items: Vec<Value> = linked
+        .into_iter()
+        .map(|identity| {
+            json!({
+                "id": identity.id,
+                "provider_name": identity.provider_name,
+                "iss": identity.iss,
+                "sub": identity.sub,
+                "email": identity.email,
+                "linked_at": rfc3339(identity.linked_at),
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "items": items })))
+}
+
+async fn unlink(
+    Extension(handle): Extension<ApiHandle>,
+    principal: Principal,
+    Path(id): Path<String>,
+) -> Result<StatusCode, Problem> {
+    let services = handle.get()?;
+    let account = services.stepped_up(&principal).await?;
+    services
+        .federation()?
+        .unlink(account, uuid_path(&id)?)
+        .await
+        .map_err(link_problem)?;
     Ok(StatusCode::NO_CONTENT)
 }
 

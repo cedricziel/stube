@@ -200,6 +200,21 @@ describe("ctx.api.fetch", () => {
     expect(reauth).not.toHaveBeenCalled();
   });
 
+  it("admin_path_with_the_household_token_asks_for_admin", async () => {
+    // Without an admin sign-in the server uses the household token there.
+    const reauth = vi.fn(() => Promise.resolve(false));
+    const { api: access } = api(
+      () =>
+        problem(403, "urn:stube:problem:forbidden", {
+          "www-authenticate":
+            'Bearer error="insufficient_scope", scope="instance:admin"',
+        }),
+      { reauth },
+    );
+    await access.fetch("/api/v1/admin/accounts");
+    expect(reauth).toHaveBeenCalledExactlyOnceWith("admin");
+  });
+
   it("insufficient_scope_of_a_listed_module_asks_for_scope", async () => {
     const reauth = vi.fn(() => Promise.resolve(false));
     const challenge = (scope: string) => () =>
@@ -256,6 +271,7 @@ class FakeChannel {
 function reauthEnv(overrides: Partial<ReauthEnv> = {}) {
   const order: string[] = [];
   const popup = { closed: false };
+  const focus = new Set<() => void>();
   const openPopup = vi.fn((url: string) => {
     order.push(`popup ${url}`);
     return popup;
@@ -270,10 +286,14 @@ function reauthEnv(overrides: Partial<ReauthEnv> = {}) {
     },
     assign: (url) => order.push(`assign ${url}`),
     deepLink: () => "/app/settings/security",
-    pollMs: 5,
+    onFocus: (cb) => {
+      focus.add(cb);
+      return () => focus.delete(cb);
+    },
+    graceMs: 5,
     ...overrides,
   };
-  return { env, order, popup, openPopup };
+  return { env, order, popup, openPopup, focus };
 }
 
 describe("re-authentication", () => {
@@ -299,29 +319,37 @@ describe("re-authentication", () => {
     expect(order).toEqual([]);
   });
 
-  it("closed_popup_resolves_false", async () => {
-    const { env, popup } = reauthEnv();
+  it("closed_popup_resolves_false_once_the_person_is_back", async () => {
+    const { env, popup, focus } = reauthEnv();
     const done = createReauth(env)("step_up");
+    await vi.waitFor(() => {
+      expect(focus.size).toBe(1);
+    });
     popup.closed = true;
+    for (const cb of focus) cb();
     await expect(done).resolves.toBe(false);
+    expect(focus.size).toBe(0);
   });
 
-  it("stops_polling_once_answered", async () => {
+  it("popup_cut_off_by_an_opener_policy_still_answers", async () => {
     FakeChannel.all.length = 0;
-    const clear = vi.spyOn(globalThis, "clearInterval");
-    const { env } = reauthEnv();
-    const done = createReauth(env)("step_up");
+    const { env, popup, focus } = reauthEnv({ graceMs: 1 });
+    // The browser reports it as closed although the person is signing in there.
+    popup.closed = true;
+    const settled = vi.fn();
+    const done = createReauth(env)("admin").finally(settled);
     await vi.waitFor(() => {
       expect(FakeChannel.all).toHaveLength(1);
     });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(settled).not.toHaveBeenCalled();
     FakeChannel.all[0]?.deliver({
       type: "stube-bff",
-      purpose: "step_up",
+      purpose: "admin",
       ok: true,
     });
-    await done;
-    expect(clear).toHaveBeenCalled();
-    clear.mockRestore();
+    await expect(done).resolves.toBe(true);
+    expect(focus.size).toBe(0);
   });
 
   it("concurrent_requests_share_one_popup", async () => {

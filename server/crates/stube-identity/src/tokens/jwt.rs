@@ -197,14 +197,38 @@ pub fn verify_signature(token: &str, jwks: &[Value]) -> Result<Verified, Invalid
         .iter()
         .find(|k| k["kid"] == header.kid.as_str() && k["alg"] == header.alg.as_str())
         .ok_or(InvalidToken)?;
-    let member = |name: &str| decode(jwk[name].as_str().ok_or(InvalidToken)?);
     let signature = decode(signature_b64)?;
     let input = &token.as_bytes()[..header_b64.len() + 1 + payload_b64.len()];
+    check_signature(alg, jwk, input, &signature)?;
+    let claims = serde_json::from_slice(&decode(payload_b64)?).map_err(|_| InvalidToken)?;
+    Ok(Verified {
+        typ: header.typ,
+        alg,
+        claims,
+    })
+}
+
+/// Checks `signature` over `input` with the public key `jwk`.
+///
+/// # Errors
+///
+/// [`InvalidToken`], also for a key that is not one of `alg`.
+pub(crate) fn check_signature(
+    alg: KeyAlg,
+    jwk: &Value,
+    input: &[u8],
+    signature: &[u8],
+) -> Result<(), InvalidToken> {
+    let member = |name: &str| {
+        URL_SAFE_NO_PAD
+            .decode(jwk[name].as_str().ok_or(InvalidToken)?)
+            .map_err(|_| InvalidToken)
+    };
     match alg {
         KeyAlg::EdDSA => {
             let x: [u8; 32] = member("x")?.try_into().map_err(|_| InvalidToken)?;
             let signature =
-                ed25519_dalek::Signature::from_slice(&signature).map_err(|_| InvalidToken)?;
+                ed25519_dalek::Signature::from_slice(signature).map_err(|_| InvalidToken)?;
             ed25519_dalek::VerifyingKey::from_bytes(&x)
                 .and_then(|key| key.verify_strict(input, &signature))
                 .map_err(|_| InvalidToken)?;
@@ -213,19 +237,14 @@ pub fn verify_signature(token: &str, jwks: &[Value]) -> Result<Verified, Invalid
             let n = rsa::BoxedUint::from_be_slice_vartime(&member("n")?);
             let e = rsa::BoxedUint::from_be_slice_vartime(&member("e")?);
             let key = rsa::PublicKey::new(n, e).map_err(|_| InvalidToken)?;
-            let signature = rsa::pkcs1v15::Signature::try_from(signature.as_slice())
-                .map_err(|_| InvalidToken)?;
+            let signature =
+                rsa::pkcs1v15::Signature::try_from(signature).map_err(|_| InvalidToken)?;
             rsa::pkcs1v15::VerifyingKey::<sha2::Sha256>::new(key)
                 .verify(input, &signature)
                 .map_err(|_| InvalidToken)?;
         }
     }
-    let claims = serde_json::from_slice(&decode(payload_b64)?).map_err(|_| InvalidToken)?;
-    Ok(Verified {
-        typ: header.typ,
-        alg,
-        claims,
-    })
+    Ok(())
 }
 
 #[cfg(test)]

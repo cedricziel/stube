@@ -30,6 +30,8 @@ const SETTINGS: StoreSettings = StoreSettings {
     max_size: 1 << 30,
     claim_ttl: std::time::Duration::from_secs(86_400),
     upload_expiry: std::time::Duration::from_secs(86_400),
+    gc_grace: std::time::Duration::from_secs(7 * 86_400),
+    gc_delete: false,
     staging_available: u64::MAX,
     quotas: DefaultQuotas {
         household: Quota::Unlimited,
@@ -1085,4 +1087,74 @@ async fn a_long_list_of_expired_claims_goes_in_one_run() {
     assert_eq!(fx.store.expire_claims().await.unwrap(), 1001);
 
     assert_eq!(fx.used(&m).await, 0);
+}
+
+#[tokio::test]
+async fn retention_charges_only_the_authorized_owner() {
+    let fx = Fixture::new().await;
+    let (writer, owner) = (fx.member(), fx.member());
+    let account = owner.account_id().unwrap();
+    let creator = fx.member();
+    let hash = fx.upload(&creator, b"budget").await;
+    let source = file();
+    let target = file();
+    let blobs = fx.blobs("files");
+    let mut tx = common::tx(fx.db(), fx.household).await;
+
+    fx.views.set_owner(account);
+    let missing = file();
+    fx.views.grant(&missing);
+    assert!(matches!(
+        blobs
+            .retain(&mut tx, &writer, &hash, &missing, &target, account)
+            .await,
+        Err(BlobError::NotFound)
+    ));
+    tx.rollback().await.unwrap();
+
+    fx.reference(&creator, &hash, &source, Grant::Claim)
+        .await
+        .unwrap();
+    let mut tx = common::tx(fx.db(), fx.household).await;
+    let wrong = writer.account_id().unwrap();
+    assert!(matches!(
+        blobs
+            .retain(&mut tx, &writer, &hash, &source, &target, account)
+            .await,
+        Err(BlobError::NotFound)
+    ));
+    fx.views.grant(&source);
+    fx.views.hide_from_owner(true);
+    assert!(matches!(
+        blobs
+            .retain(&mut tx, &writer, &hash, &source, &target, account)
+            .await,
+        Err(BlobError::NotFound)
+    ));
+    fx.views.hide_from_owner(false);
+    assert!(matches!(
+        blobs
+            .retain(&mut tx, &writer, &hash, &source, &target, wrong)
+            .await,
+        Err(BlobError::NotFound)
+    ));
+    let meta = blobs
+        .retain(&mut tx, &writer, &hash, &source, &target, account)
+        .await
+        .unwrap();
+    assert_eq!(meta.size, 6);
+    assert!(matches!(
+        blobs
+            .retain(&mut tx, &writer, &hash, &source, &target, account)
+            .await,
+        Err(BlobError::NotFound)
+    ));
+    tx.commit().await.unwrap();
+    assert_eq!(fx.used(&owner).await, 6);
+    let held = fx
+        .store
+        .check(&TxScope::from_principal(&writer).unwrap(), wrong, &[hash])
+        .await
+        .unwrap();
+    assert_eq!(held, Vec::new());
 }

@@ -1,0 +1,78 @@
+#!/bin/bash
+# Disposable local cluster. No external database, Docker project or real keys.
+set -euo pipefail
+bin=$(realpath "${1:-target/debug/stube}")
+work=$(mktemp -d)
+pid=
+cleanup() {
+    if [ -n "$pid" ]; then kill "$pid" || true; wait "$pid" || true; fi
+    pg_ctl -D "$work/db" -m immediate stop >/dev/null 2>&1 || true
+    rm -rf "$work"
+}
+trap cleanup EXIT
+port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
+export PGHOST=127.0.0.1 PGPORT=$(port) PGUSER=stube_admin PGDATABASE=stube
+export STUBE_OPS__DB_HOST=$PGHOST STUBE_OPS__ADMIN_USER=$PGUSER
+export STUBE_OPS__ADMIN_PASSWORD_FILE="$work/password"
+export STUBE_OPS__SECRETS_DIR="$work/reader/db" STUBE_BACKUP__DIR="$work/offsite"
+export STUBE_SERVER__DATA_DIR="$work/data"
+mkdir -m 700 "$work"/{reader,keys,offsite}
+openssl rand -hex 32 >"$work/password"
+export PGPASSWORD=$(cat "$work/password")
+initdb -D "$work/db" -U stube_admin --auth-host=scram-sha-256 --auth-local=trust --pwfile="$work/password" >/dev/null
+pg_ctl -D "$work/db" -o "-h 127.0.0.1 -k $work -p $PGPORT" -l "$work/log" start
+createdb stube
+sed "s|/keys/|$work/keys/|g;s|/backups/|$work/reader/|g;s|:5432/|:$PGPORT/|g" deploy/compose/provision.sh >"$work/provision"
+sh "$work/provision"
+url="$work/keys/db/app.url"
+cp "$url" "$work/reader/db/bad"
+mv "$work/reader/db/backup.url" "$work/good"
+mv "$work/reader/db/bad" "$work/reader/db/backup.url"
+status=0
+"$bin" backup create --with-blobs 2>"$work/error" || status=$?
+test "$status" = 2 && grep -q BYPASSRLS "$work/error" || exit 1
+mv "$work/good" "$work/reader/db/backup.url"
+cd "$work"
+addr=127.0.0.1:$(port)
+start() {
+    env -u STUBE_OPS__SECRETS_DIR -u STUBE_BACKUP__DIR -u STUBE_OPS__ADMIN_PASSWORD_FILE \
+        -u STUBE_OPS__ADMIN_USER -u STUBE_OPS__DB_HOST -u PGPASSWORD -u STUBE_CONFIG \
+        STUBE_SERVER__LISTEN="$addr" STUBE_SERVER__PUBLIC_URL="http://$addr" \
+        STUBE_SERVER__MASTER_KEY_FILE="$work/keys/master.key" STUBE_DATABASE__URL_FILE="$url" \
+        STUBE_OBSERVABILITY__ADMIN_ENABLED=false "$bin" >server.log 2>&1 &
+    pid=$!
+    for _ in {1..300}; do
+        if curl -sf "http://$addr/readyz" >/dev/null; then return; fi
+        kill -0 "$pid" || break
+        sleep 0.1
+    done
+    echo 'Stube failed to start' >&2
+    exit 1
+}
+start
+house=0190aa00-0000-7000-8000-000000000001
+hash=af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262
+psql -v ON_ERROR_STOP=1 -c "INSERT INTO core.blobs(household_id,hash,size,sha256,state)
+    VALUES ('$house',decode('$hash','hex'),0,sha256(''::bytea),'present')"
+status=0
+"$bin" backup create --with-blobs || status=$?
+test "$status" = 3
+test -z "$(find offsite -name manifest.json)"
+mkdir -p "data/blobs/v1/$house/af/13"
+touch "data/blobs/v1/$house/af/13/$hash"
+set_path=$("$bin" backup create --with-blobs)
+test -f "$set_path/blobs/v1/$house/af/13/$hash"
+test ! -e "$set_path/master.key"
+test "$(stat -c %a "$set_path")" = 700
+test -z "$(find "$set_path" -type f ! -perm 600)"
+pg_restore --list "$set_path/database.dump" >toc
+grep -q 'TABLE DATA core blobs' toc
+grep -q 'TABLE DATA m_files ' toc
+grep -q 'TABLE DATA m_photos ' toc
+mv data/blobs/v1/README.txt readme
+ln -s "$work/reader/db/backup.url" data/blobs/v1/README.txt
+status=0
+"$bin" backup create --with-blobs || status=$?
+test "$status" = 3
+if grep -R -F -q -f "$work/reader/db/backup.url" offsite; then exit 1; fi
+mv -f readme data/blobs/v1/README.txt
