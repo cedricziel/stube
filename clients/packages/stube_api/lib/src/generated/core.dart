@@ -628,6 +628,15 @@ class CoreApi {
   Future<void> signOutEverywhere({required SignOutRequest body}) =>
       _client.post<void>('/api/v1/me/sign-out', body: body.toJson());
 
+  /// signOutHouseholdMember
+  Future<void> signOutHouseholdMember({
+    required String id,
+    required MemberSignOutRequest body,
+  }) => _client.post<void>(
+    '/api/v1/household/members/${id}/sign-out',
+    body: body.toJson(),
+  );
+
   /// startPasskeyRegistration
   Future<void> startPasskeyRegistration() =>
       _client.post<void>('/api/v1/me/passkeys/registration');

@@ -20,11 +20,11 @@ Unblocks group 2.
 
 Unblocks group 4.
 
-- [ ] 3.1 Migration `memberships_signed_out_at`, and refuse older sign-ins and those without a time on code redemption, refresh, exchange and access tokens; prove with `tests/sign_out.rs::code_from_before_the_household_sign_out_is_refused`, `tests/sign_out.rs::missing_sign_in_time_is_too_old`, `tests/sign_out.rs::refused_switch_spends_nothing` and `tests/sign_out.rs::new_sign_in_works`
-- [ ] 3.2 Ask for a new sign-in at `/oauth/authorize`; prove with `tests/sign_out.rs::signed_in_browser_must_sign_in_again` and `tests/sign_out.rs::silent_request_is_login_required`
-- [ ] 3.3 `POST /household/members/{account}/sign-out` with its checks; prove with `tests/sign_out.rs::admin_signs_a_member_out`, `tests/sign_out.rs::who_may_sign_whom_out`, `tests/sign_out.rs::old_sign_in_is_step_up_required`, `tests/sign_out.rs::own_account_and_service_accounts_are_a_conflict` and `tests/sign_out.rs::the_other_household_is_untouched`
-- [ ] 3.4 Answer a web household switch with `step-up-required`; prove with `stube-web`'s `tests/bff_api.rs::refused_switch_asks_for_a_sign_in`
-- [ ] 3.5 Regenerate the OpenAPI document and the Dart client; prove with `make api-check`. Add the route to the `verify` skill
+- [x] 3.1 Migration `memberships_signed_out_at`, and refuse older sign-ins and those without a time on code redemption, refresh, exchange and access tokens; prove with `tests/sign_out.rs::code_from_before_the_household_sign_out_is_refused`, `tests/sign_out.rs::missing_sign_in_time_is_too_old`, `tests/sign_out.rs::refused_switch_spends_nothing` and `tests/sign_out.rs::new_sign_in_works`
+- [x] 3.2 Ask for a new sign-in at `/oauth/authorize`; prove with `tests/sign_out.rs::signed_in_browser_must_sign_in_again` and `tests/sign_out.rs::silent_request_is_login_required`
+- [x] 3.3 `POST /household/members/{id}/sign-out` with its checks; prove with `tests/sign_out.rs::admin_signs_a_member_out`, `tests/sign_out.rs::who_may_sign_whom_out`, `tests/sign_out.rs::old_sign_in_is_step_up_required`, `tests/sign_out.rs::own_account_and_service_accounts_are_a_conflict` and `tests/sign_out.rs::the_other_household_is_untouched`
+- [x] 3.4 Answer a web household switch with `step-up-required`; prove with `stube-web`'s `tests/bff_switch.rs::refused_switch_asks_for_a_sign_in`
+- [x] 3.5 Regenerate the OpenAPI document and the Dart client; prove with `make api-check`. Add the route to the `verify` skill
 
 ## 4. Sign a member out of the household: web app
 

@@ -1,7 +1,8 @@
-//! Ending every sign-in of an account at once.
+//! Ending every sign-in of an account at once, or its access to one household.
 
 use stube_db::InstanceTx;
-use stube_sdk::AccountId;
+use stube_sdk::{AccountId, HouseholdId};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::authn::session::ABSOLUTE_TIMEOUT;
@@ -54,16 +55,35 @@ pub(crate) async fn end_sign_ins(
     Ok(())
 }
 
-/// Deletes `account`'s app passwords and personal access tokens.
+/// Whether a sign-in at `auth_time` may still be used in a household that
+/// signed the member out at `signed_out_at`. A missing time counts as earlier,
+/// and so does a tie: tokens carry whole seconds.
+pub(crate) fn accepts(
+    signed_out_at: Option<OffsetDateTime>,
+    auth_time: Option<OffsetDateTime>,
+) -> bool {
+    signed_out_at
+        .is_none_or(|out| auth_time.is_some_and(|at| at.unix_timestamp() > out.unix_timestamp()))
+}
+
+/// Deletes `account`'s app passwords and personal access tokens, of
+/// `household` only when given.
 pub(crate) async fn revoke_app_credentials(
     tx: &mut InstanceTx,
     account: AccountId,
+    household: Option<HouseholdId>,
 ) -> Result<(), sqlx::Error> {
     for sql in [
-        "DELETE FROM core.app_passwords WHERE account_id = $1",
-        "DELETE FROM core.personal_access_tokens WHERE account_id = $1",
+        "DELETE FROM core.app_passwords \
+         WHERE account_id = $1 AND ($2::uuid IS NULL OR household_id = $2)",
+        "DELETE FROM core.personal_access_tokens \
+         WHERE account_id = $1 AND ($2::uuid IS NULL OR household_id = $2)",
     ] {
-        sqlx::query(sql).bind(account).execute(tx.conn()).await?;
+        sqlx::query(sql)
+            .bind(account)
+            .bind(household)
+            .execute(tx.conn())
+            .await?;
     }
     Ok(())
 }

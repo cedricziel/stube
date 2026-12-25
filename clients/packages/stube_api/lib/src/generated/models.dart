@@ -2104,6 +2104,23 @@ class LyricsResponse {
   };
 }
 
+class MemberSignOutRequest {
+  const MemberSignOutRequest({this.revokeAppCredentials});
+
+  factory MemberSignOutRequest.fromJson(Map<String, dynamic> json) =>
+      MemberSignOutRequest(
+        revokeAppCredentials: json['revoke_app_credentials'] == null
+            ? null
+            : json['revoke_app_credentials'] as bool,
+      );
+
+  final bool? revokeAppCredentials;
+  Map<String, dynamic> toJson() => {
+    if (revokeAppCredentials != null)
+      'revoke_app_credentials': revokeAppCredentials!,
+  };
+}
+
 /// One item of `GET /household/modules` (design D14).
 class ModuleItem {
   const ModuleItem({

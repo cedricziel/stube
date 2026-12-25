@@ -65,6 +65,9 @@ pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) ->
         ("POST", "/me/sign-out") => operation
             .request_body(Some(body("SignOutRequest")))
             .response("204", Response::new("The other sign-ins have ended")),
+        ("POST", "/household/members/{id}/sign-out") => operation
+            .request_body(Some(body("MemberSignOutRequest")))
+            .response("204", Response::new("The member has to sign in again")),
         ("GET", "/identity-providers") => {
             operation.response("200", json("The sign-in providers", "IdentityProviders"))
         }
@@ -87,7 +90,8 @@ pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) ->
 /// Whether the route documents bodies or responses of its own.
 #[must_use]
 pub(super) fn documents(method: &str, path: &str) -> bool {
-    const ROUTES: [(&str, &str); 16] = [
+    const ROUTES: [(&str, &str); 17] = [
+        ("POST", "/household/members/{id}/sign-out"),
         ("POST", "/me/sign-out"),
         ("GET", "/me/households"),
         ("GET", "/household/members"),
@@ -128,6 +132,7 @@ pub(super) fn components() -> Components {
         ("FormerHouseholdMember", former_member()),
         ("FormerHouseholdMembers", former_members()),
         ("SignOutRequest", sign_out_request()),
+        ("MemberSignOutRequest", member_sign_out_request()),
         ("MyHousehold", my_household()),
         ("MyHouseholds", my_households()),
         ("IdentityProvider", identity_provider()),
@@ -465,6 +470,12 @@ fn sign_out_request() -> Schema {
         ],
         &[],
     )
+}
+
+/// The body of signing a member out: whether their app passwords and personal
+/// access tokens for the household go too.
+fn member_sign_out_request() -> Schema {
+    object(&[("revoke_app_credentials", inline(flag()))], &[])
 }
 
 /// A required JSON body carrying the component `name`.

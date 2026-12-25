@@ -373,7 +373,7 @@ async fn former_members(
 }
 
 /// The member a path names; an id that is no account id names no member.
-fn target(id: &str) -> Result<AccountId, Problem> {
+pub(super) fn target(id: &str) -> Result<AccountId, Problem> {
     id.parse().map_err(|_| Problem::core(CoreProblem::NotFound))
 }
 
