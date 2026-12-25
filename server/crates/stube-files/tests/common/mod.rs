@@ -837,14 +837,28 @@ impl Storage {
         )
     }
 
+    /// A store that takes no file larger than `bytes` bytes.
+    #[must_use]
+    pub fn with_max_size(db: &Db, bytes: u64) -> Self {
+        let quotas = DefaultQuotas {
+            household: Quota::Unlimited,
+            account: Quota::Unlimited,
+        };
+        Self::build(db, quotas, bytes)
+    }
+
     fn new(db: &Db, quotas: DefaultQuotas) -> Self {
+        Self::build(db, quotas, 1 << 30)
+    }
+
+    fn build(db: &Db, quotas: DefaultQuotas, max_size: u64) -> Self {
         let staging = tempfile::tempdir().unwrap();
         let backend = Backend::in_memory(staging.path().to_owned());
         let store = BlobStore::new(
             db.clone(),
             backend,
             StoreSettings {
-                max_size: 1 << 30,
+                max_size,
                 claim_ttl: std::time::Duration::from_secs(86_400),
                 upload_expiry: std::time::Duration::from_secs(86_400),
                 staging_available: u64::MAX,

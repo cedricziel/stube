@@ -337,3 +337,9 @@ Requires: files group 28 ("Web UI: bundle, views and live updates").
 - [x] 41.2 Keep following the folder after a temporary listing failure. Prove with `temporary_listing_failure_recovers_in_place`.
 
 Pilot check for #1604 (synthetic data, embedded shell in Chromium). With the Family space open, an invited editor uploaded over WebDAV. Before the fix the server listed the upload but the window stayed empty for 18 seconds. With the fallback the upload appeared and a private home file stayed absent (direct read returned 404). After a scheduled backup, a later upload appeared. Replacing the database and data volume from that backup caused the same page to receive 410, drop the later upload and show the next upload. The browser kept its pre-backup session at the same origin. This does not test expired sessions, sessions created after backup or a changed origin.
+
+## 42. Save large files over WebDAV
+
+Requires: files group 22 ("WebDAV writes").
+
+- [x] 42.1 Let a `PUT` carry up to `blobs.max_upload_size` without the request time limit, keeping the XML cap and the time limit for other methods. Prove with `a_put_larger_than_the_default_body_limit_is_stored`, `a_put_over_the_upload_limit_is_413_and_stores_nothing`, `an_oversized_xml_body_is_413` and `a_put_that_is_cut_off_leaves_the_old_file`.

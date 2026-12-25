@@ -205,6 +205,118 @@ async fn put_by_viewer_is_403() {
     );
 }
 
+const MIB: usize = 1 << 20;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_put_larger_than_the_default_body_limit_is_stored() {
+    let world = World::new(None).await;
+    let content = vec![7u8; 3 * MIB];
+    let length = content.len().to_string();
+
+    let (status, ..) = common::send(
+        world.app(),
+        Method::PUT,
+        "/dav/files/home/photo.raw",
+        OWNER,
+        &[("content-length", &length)],
+        Some(&content),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let (status, _, body) = common::send(
+        world.app(),
+        Method::GET,
+        "/dav/files/home/photo.raw",
+        OWNER,
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body[..] == content[..]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_put_over_the_upload_limit_is_413_and_stores_nothing() {
+    let mut world = World::new(None).await;
+    world.storage = Storage::with_max_size(world.db.db(), 2 * MIB as u64);
+    world.ctx = context_with(world.db.db(), world.storage.handle());
+
+    let (status, ..) = common::send(
+        world.app(),
+        Method::PUT,
+        "/dav/files/home/big.bin",
+        OWNER,
+        &[],
+        Some(&vec![0; 2 * MIB + 1]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+
+    let (status, ..) = common::send(
+        world.app(),
+        Method::GET,
+        "/dav/files/home/big.bin",
+        OWNER,
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_oversized_xml_body_is_413() {
+    let world = World::new(None).await;
+    let oversized = vec![b' '; MIB + 1];
+    for method in ["PROPFIND", "PROPPATCH", "LOCK"] {
+        let (status, ..) = common::send(
+            world.app(),
+            Method::from_bytes(method.as_bytes()).unwrap(),
+            "/dav/files/home/",
+            OWNER,
+            &[("depth", "0")],
+            Some(&oversized),
+        )
+        .await;
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{method}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_put_that_is_cut_off_leaves_the_old_file() {
+    use tower::ServiceExt as _;
+
+    let world = World::new(None).await;
+    let path = "/dav/files/home/letter.txt";
+    let (status, ..) = common::send(
+        world.app(),
+        Method::PUT,
+        path,
+        OWNER,
+        &[],
+        Some(b"the old letter"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let chunks = stream::iter([
+        Ok(Bytes::from(vec![1; 2 * MIB])),
+        Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof)),
+    ]);
+    let request = http::Request::put(path)
+        .header(http::header::AUTHORIZATION, format!("Bearer {OWNER}"))
+        .body(axum::body::Body::from_stream(chunks))
+        .unwrap();
+    let response = world.app().oneshot(request).await.unwrap();
+    assert!(!response.status().is_success(), "{}", response.status());
+
+    let (status, _, body) = common::send(world.app(), Method::GET, path, OWNER, &[], None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(&body[..], b"the old letter");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn put_over_quota_is_507() {
     let world = World::new(Some(1)).await;

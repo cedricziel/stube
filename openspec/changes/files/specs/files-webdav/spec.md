@@ -78,6 +78,21 @@ Files SHALL serve WebDAV classes 1 and 2 under `/dav/files/` as a protocol mount
 - **WHEN** a client repeats an identical `PUT` with the same `Idempotency-Key` header
 - **THEN** the header is ignored, the second `PUT` replaces the content with the same bytes, and exactly one file exists
 
+#### Scenario: Save a large file
+
+- **WHEN** a client sends a `PUT` of more than 1 MiB, however long the upload takes
+- **THEN** it is stored; one over `blobs.max_upload_size` answers 413 and stores nothing
+
+#### Scenario: Cut-off upload
+
+- **WHEN** the body of a replacing `PUT` ends in an error before it is complete
+- **THEN** the file keeps its old contents
+
+#### Scenario: Oversized XML
+
+- **WHEN** a `PROPFIND`, `PROPPATCH` or `LOCK` body exceeds 1 MiB
+- **THEN** the response is 413
+
 ### Requirement: WebDAV copy and move
 
 `MOVE` and `COPY` SHALL honour `Destination` (same server and mount only, else 502) and `Overwrite` (`F` with an existing target → 412; `T` trashes the target first). A folder `COPY` of more than 10 000 nodes SHALL be refused with 403 before anything is copied.

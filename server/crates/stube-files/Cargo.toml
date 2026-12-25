@@ -39,7 +39,7 @@ stube-sdk.workspace = true
 stube-web-embed.workspace = true
 thiserror = { workspace = true }
 time = { workspace = true, features = ["formatting", "macros"] }
-tokio = { workspace = true, features = ["io-util", "macros", "rt", "sync"] }
+tokio = { workspace = true, features = ["io-util", "macros", "rt", "sync", "time"] }
 tracing = { workspace = true }
 utoipa = { workspace = true, default-features = false, features = ["macros"] }
 unicode-normalization = { workspace = true }
