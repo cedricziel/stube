@@ -881,7 +881,7 @@ async fn legacy_question(harness: &Harness) -> (String, Value, BodyDataStream) {
     assert_eq!(question["method"], "elicitation/create", "{question}");
     assert_eq!(
         question["params"]["message"],
-        format!("Delete item: 1 object: {ITEM}")
+        format!("Delete item: item {ITEM}")
     );
     assert_eq!(harness.runs(), 0);
     (session, question, stream)
