@@ -3538,15 +3538,15 @@ void main() {
         await addAndWait(tester);
         final engine = root(tester).shareEngine;
         expect(engine, isNotNull, reason: 'the share made the import');
-        final before = root(tester).libraryRefreshRequests;
+        final before = root(tester).newPhotosRequests;
 
         engine!.tellLibraryForTest('b1');
         await tester.pump();
 
-        expect(root(tester).libraryRefreshRequests, before + 1);
+        expect(root(tester).newPhotosRequests, before + 1);
         engine.tellLibraryForTest('b1');
         await tester.pump();
-        expect(root(tester).libraryRefreshRequests, before + 2);
+        expect(root(tester).newPhotosRequests, before + 2);
       },
     );
 
@@ -3555,7 +3555,7 @@ void main() {
       await start(tester, armed: setup());
 
       expect(root(tester).shareEngine, isNull);
-      expect(root(tester).libraryRefreshRequests, 0);
+      expect(root(tester).newPhotosRequests, 0);
     });
 
     testWidgets('after the import ended, a late telling changes nothing', (
@@ -3567,7 +3567,7 @@ void main() {
       wire.upload.holdForTheTest((s) => s.method == 'PATCH');
       await addAndWait(tester);
       final engine = root(tester).shareEngine!;
-      final before = root(tester).libraryRefreshRequests;
+      final before = root(tester).newPhotosRequests;
 
       bindingGone = true;
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
@@ -3576,7 +3576,7 @@ void main() {
       engine.tellLibraryForTest('b1');
       await tester.pump();
 
-      expect(root(tester).libraryRefreshRequests, before);
+      expect(root(tester).newPhotosRequests, before);
       expect(tester.takeException(), isNull);
     });
   });

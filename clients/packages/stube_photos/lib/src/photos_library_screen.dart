@@ -248,8 +248,9 @@ class PhotosLibraryScreen extends StatefulWidget {
   /// navigation, even before [didUpdateWidget] receives the new value.
   final int Function()? currentRefreshRequest;
 
-  /// Incremented by the parent when the server has new photos while Library is open. Unlike
-  /// [refreshRequest] it waits while a selection or a preview is open, which a refresh would end.
+  /// Incremented by the parent when the server may have new photos while Library is open.
+  /// Unlike [refreshRequest] it changes nothing on screen until the answer is there, and it
+  /// waits while a selection or a preview is open and while the list is touched or moving.
   final int newPhotosRequest;
 
   /// Invalidates requests synchronously before a refresh starts.
@@ -540,19 +541,78 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   }
 
   var _newPhotosDue = false;
+  var _looking = false;
+  Timer? _restTimer;
+  Completer<void>? _restWait;
+
+  /// Whether a look may start, or its result may be shown, without ending or
+  /// moving anything the person is doing.
+  bool get _freeForNewPhotos =>
+      _selection == null &&
+      (_still?.closed ?? true) &&
+      _onTop &&
+      _isDestinationVisible;
 
   void _lookForNewPhotosWhenFree() {
-    if (!_newPhotosDue ||
-        _selection != null ||
-        !(_still?.closed ?? true) ||
-        !_onTop ||
-        !_isDestinationVisible) {
-      return;
-    }
+    if (!_newPhotosDue || _looking || !_freeForNewPhotos) return;
     _newPhotosDue = false;
+    _looking = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_loadLatest(resetMissingMonthRetries: true));
+      unawaited(_lookQuietly());
     });
+  }
+
+  /// Reads new photos beside what is shown and swaps them in once the list
+  /// rests. Nothing is shown of a look that fails, unless the failure says the
+  /// person may no longer see the Library.
+  Future<void> _lookQuietly() async {
+    try {
+      if (!mounted ||
+          !_indexAccepted ||
+          _status != null ||
+          _loadingLatest ||
+          _retryIsBlocked ||
+          !_isCurrentSession()) {
+        return;
+      }
+      final loader = _loader;
+      final look = await loader.stageLook();
+      if (look == null) return;
+      while (mounted &&
+          identical(loader, _loader) &&
+          !(_freeForNewPhotos && (_tileReturn.isResting?.call() ?? true))) {
+        await _waitToRest();
+      }
+      if (!mounted || !identical(loader, _loader) || !_isCurrentSession()) {
+        return;
+      }
+      if (!loader.applyLook(look, carry: _thumbnailLoader.carry)) {
+        _newPhotosDue = true;
+      }
+    } on Object catch (error) {
+      if (!mounted) return;
+      switch (photosLibraryFailure(
+        error,
+        request: PhotosLibraryRequest.bucketIndex,
+      )) {
+        case PhotosLibraryReauthenticate():
+        case PhotosLibraryShowStatus(clearsLibrary: true):
+          _handleFailure(error, PhotosLibraryRequest.bucketIndex);
+        case PhotosLibraryIgnore() ||
+            PhotosLibraryRefreshIndex() ||
+            PhotosLibraryShowStatus():
+          break;
+      }
+    } finally {
+      _looking = false;
+      if (mounted && _newPhotosDue) setState(() {});
+    }
+  }
+
+  Future<void> _waitToRest() {
+    final wait = _restWait = Completer<void>();
+    _restTimer = Timer(const Duration(milliseconds: 200), wait.complete);
+    return wait.future;
   }
 
   /// Whether no other page, such as a playing clip, is over the Library.
@@ -611,6 +671,8 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     _still = null;
     if (still?.route == null) still?.dispose();
     _settleRefreshWaiters();
+    _restTimer?.cancel();
+    if (_restWait case final wait? when !wait.isCompleted) wait.complete();
     super.dispose();
   }
 

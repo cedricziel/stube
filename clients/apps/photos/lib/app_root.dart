@@ -878,8 +878,11 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     unawaited(_libraryChanges?.cancel());
     _libraryChanges = composition.engine.libraryChanged.listen((_) {
       final session = _shareImportSession;
-      if (mounted && identical(_shareImport, made) && session != null) {
-        _onLibraryReturned(session);
+      if (mounted &&
+          identical(_shareImport, made) &&
+          session != null &&
+          _isActiveSession(session)) {
+        setState(() => _newPhotosRequest++);
       }
     });
   }

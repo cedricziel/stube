@@ -66,6 +66,156 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
     return request.completer.future;
   }
 
+  /// Reads the index, and the bodies of the retained months whose tag changed,
+  /// beside what is shown, which is not touched. Null when there is nothing to
+  /// look beside; a failed read is thrown. [applyLook] shows the result.
+  Future<PhotosLibraryStagedLook?> stageLook() async {
+    final generation = _contextGeneration;
+    final refresh = _contextRefreshGeneration;
+    bool current() =>
+        generation != null &&
+        refresh != null &&
+        _indexRequest == null &&
+        _isContextCurrent(generation, refresh);
+    if (!current() || _indexError != null) return null;
+    final buckets = _Buckets.of(await readBuckets());
+    if (!current()) return null;
+    final stale = _retainedIn(buckets.keys)
+        .where((key) => !_stillLoaded(key, buckets))
+        .toList();
+    final bodies = <String, List<PhotosTimelineBucketItem>>{};
+    for (var i = 0; i < stale.length; i += maxConcurrentMonthRequests) {
+      await Future.wait([
+        for (final key in stale.skip(i).take(maxConcurrentMonthRequests))
+          readMonth(
+            key,
+          ).then((contents) => bodies[key] = List.unmodifiable(contents.items)),
+      ], eagerError: true);
+      if (!current()) return null;
+    }
+    return PhotosLibraryStagedLook._(generation!, refresh!, buckets, bodies);
+  }
+
+  /// Shows [look] in one step. A month whose tag did not change keeps its
+  /// accepted body; [carry] is told which body replaced which before anyone
+  /// else hears of the change. False when [look] no longer fits what is shown,
+  /// so that it has to be read again.
+  bool applyLook(
+    PhotosLibraryStagedLook look, {
+    void Function(
+      Map<PhotosLibraryAcceptedMonth, PhotosLibraryAcceptedMonth> replaced,
+    )?
+    carry,
+  }) {
+    if (_indexRequest != null ||
+        !_isContextCurrent(look._generation, look._refreshGeneration)) {
+      return false;
+    }
+    final buckets = look._buckets;
+    // The person may have moved to a loaded month that changed and was not read.
+    if (_retainedIn(buckets.keys).any(
+      (key) =>
+          _loadedMonths.containsKey(key) &&
+          !_stillLoaded(key, buckets) &&
+          !look._bodies.containsKey(key),
+    )) {
+      return false;
+    }
+    for (final request in _pendingByKey.values.toList()) {
+      final key = request.key;
+      if (!buckets.keys.contains(key) || _etags[key] != buckets.etags[key]) {
+        _retireRequest(request);
+      }
+    }
+    _moveView(buckets.keys);
+    final replaced = <PhotosLibraryAcceptedMonth, PhotosLibraryAcceptedMonth>{};
+    _setIndex(buckets);
+    for (final MapEntry(key: key, value: items) in look._bodies.entries) {
+      final previous = _acceptedMonths[key];
+      final accepted = _accept(
+        key,
+        items,
+        look._generation,
+        look._refreshGeneration,
+      );
+      if (previous != null) replaced[previous] = accepted;
+    }
+    _pruneRetainedData();
+    carry?.call(replaced);
+    _notify();
+    return true;
+  }
+
+  bool _stillLoaded(String key, _Buckets buckets) =>
+      _loadedMonths.containsKey(key) &&
+      !_monthErrors.containsKey(key) &&
+      _etags[key] == buckets.etags[key];
+
+  /// The months of [keys] that the current view and kept set retain.
+  Iterable<String> _retainedIn(List<String> keys) {
+    final view = _viewIn(keys);
+    final first = view == null ? 0 : keys.indexOf(view.$1);
+    final last = view == null ? -1 : keys.indexOf(view.$2);
+    return [
+      for (var i = 0; i < keys.length; i++)
+        if (_kept.contains(keys[i]) ||
+            (view != null && i >= first - 1 && i <= last + 1))
+          keys[i],
+    ];
+  }
+
+  /// The newest and oldest month in view once [keys] is the index.
+  (String, String)? _viewIn(List<String> keys) {
+    if (keys.isEmpty) return null;
+    final previous = _activeMonthKey;
+    if (previous == null || !keys.contains(previous)) {
+      return (keys.first, keys.first);
+    }
+    final oldest = _oldestMonthInView;
+    return oldest == null || keys.indexOf(oldest) < keys.indexOf(previous)
+        ? (previous, previous)
+        : (previous, oldest);
+  }
+
+  void _moveView(List<String> keys) {
+    final view = _viewIn(keys);
+    _activeMonthKey = view?.$1;
+    _oldestMonthInView = view?.$2;
+  }
+
+  void _setIndex(_Buckets buckets) {
+    _monthKeys = List.unmodifiable(buckets.keys);
+    _counts
+      ..clear()
+      ..addAll(buckets.counts);
+    _etags
+      ..clear()
+      ..addAll(buckets.etags);
+  }
+
+  PhotosLibraryAcceptedMonth _accept(
+    String key,
+    List<PhotosTimelineBucketItem> items,
+    int generation,
+    int refresh,
+  ) {
+    final previous = _acceptedMonths[key];
+    if (previous != null) _acceptedRenditionCounts.remove(previous);
+    _loadedMonths[key] = items;
+    final accepted = PhotosLibraryAcceptedMonth._(
+      this,
+      key,
+      _nextBodyGeneration++,
+      generation,
+      refresh,
+      items.isEmpty,
+    );
+    _acceptedMonths[key] = accepted;
+    _acceptedRenditionCounts[accepted] = _countRenditions(items);
+    _monthErrors.remove(key);
+    return accepted;
+  }
+
   /// Says the months from [newest] down to [oldest] are in view, and requests
   /// them and the month on each side. A month whose read failed is left to an
   /// explicit [loadMonth].
@@ -463,6 +613,7 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
 
   List<String> _monthKeys = [];
   final _counts = <String, int>{};
+  final _etags = <String, String>{};
   Set<String> _kept = const {};
   bool _paused = false;
   final _loadedMonths = <String, List<PhotosTimelineBucketItem>>{};
@@ -488,31 +639,9 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
     try {
       final result = await readBuckets();
       if (!_ownsCurrentIndexRequest(request)) return;
-      final previousActive = _activeMonthKey;
-      final buckets = (result.toJson()['buckets']! as List<dynamic>)
-          .cast<Map<String, dynamic>>();
-      _monthKeys = List.unmodifiable(
-        buckets.map((bucket) => bucket['key']! as String),
-      );
-      _counts
-        ..clear()
-        ..addEntries(
-          buckets.map(
-            (bucket) =>
-                MapEntry(bucket['key']! as String, bucket['count']! as int),
-          ),
-        );
-      _activeMonthKey = _monthKeys.isEmpty
-          ? null
-          : _containsMonth(previousActive)
-          ? previousActive
-          : _monthKeys.first;
-      final oldest = _oldestMonthInView;
-      if (!_containsMonth(previousActive) ||
-          oldest == null ||
-          _monthKeys.indexOf(oldest) < _monthKeys.indexOf(previousActive!)) {
-        _oldestMonthInView = _activeMonthKey;
-      }
+      final buckets = _Buckets.of(result);
+      _moveView(buckets.keys);
+      _setIndex(buckets);
       _indexError = null;
       _loadedMonths.clear();
       _acceptedMonths.clear();
@@ -623,22 +752,12 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
         final items = List<PhotosTimelineBucketItem>.unmodifiable(
           contents.items,
         );
-        final previousAccepted = _acceptedMonths[request.key];
-        if (previousAccepted != null) {
-          _acceptedRenditionCounts.remove(previousAccepted);
-        }
-        _loadedMonths[request.key] = items;
-        final accepted = PhotosLibraryAcceptedMonth._(
-          this,
+        _accept(
           request.key,
-          _nextBodyGeneration++,
+          items,
           request.generation,
           request.refreshGeneration,
-          items.isEmpty,
         );
-        _acceptedMonths[request.key] = accepted;
-        _acceptedRenditionCounts[accepted] = _countRenditions(items);
-        _monthErrors.remove(request.key);
       }
     } on Object catch (error) {
       if (_ownsCurrentMonthRequest(request) && _isRetained(request.key)) {
@@ -775,6 +894,7 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
     _completeIndexRequest();
     _monthKeys = [];
     _counts.clear();
+    _etags.clear();
     _kept = const {};
     _paused = false;
     _loadedMonths.clear();
@@ -827,6 +947,39 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
     _resetState();
     super.dispose();
   }
+}
+
+/// An index and month bodies read beside the shown ones; see
+/// [PhotosLibraryMonthLoader.stageLook].
+final class PhotosLibraryStagedLook {
+  PhotosLibraryStagedLook._(
+    this._generation,
+    this._refreshGeneration,
+    this._buckets,
+    this._bodies,
+  );
+
+  final int _generation;
+  final int _refreshGeneration;
+  final _Buckets _buckets;
+  final Map<String, List<PhotosTimelineBucketItem>> _bodies;
+}
+
+class _Buckets {
+  _Buckets.of(PhotosTimelineBucketList list) {
+    final buckets = (list.toJson()['buckets']! as List<dynamic>)
+        .cast<Map<String, dynamic>>();
+    for (final bucket in buckets) {
+      final key = bucket['key']! as String;
+      keys.add(key);
+      counts[key] = bucket['count']! as int;
+      etags[key] = bucket['etag']! as String;
+    }
+  }
+
+  final keys = <String>[];
+  final counts = <String, int>{};
+  final etags = <String, String>{};
 }
 
 /// A guarded reference to one accepted server month body.
