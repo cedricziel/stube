@@ -1402,6 +1402,7 @@
     {...exporting}
     onclose={() => {
       exporting = null;
+      movedFocus();
     }}
   />
 {/if}

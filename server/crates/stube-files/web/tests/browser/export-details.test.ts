@@ -50,7 +50,9 @@ it("exports a folder from Details", async () => {
   try {
     const ui = within(el);
     (await ui.findByRole("button", { name: "Details" })).click();
-    (await ui.findByRole("button", { name: "Export folder…" })).click();
+    const opener = await ui.findByRole("button", { name: "Export folder…" });
+    opener.focus();
+    opener.click();
     const dialog = within(await ui.findByRole("dialog"));
     expect(dialog.getByText(/including hidden files and folders/)).toBeTruthy();
     expect(pick).not.toHaveBeenCalled();
@@ -60,6 +62,9 @@ it("exports a folder from Details", async () => {
     expect(dialog.getByText("1 file verified")).toBeTruthy();
     expect(await axeViolations(ui.getByRole("dialog"))).toEqual([]);
     dialog.getByRole("button", { name: "Close" }).click();
+    await vi.waitFor(() => {
+      expect(document.activeElement).toBe(opener);
+    });
     expect(
       ctx.calls.api.every(
         (call) => call.startsWith("GET ") || !call.includes("/files/"),
@@ -118,7 +123,9 @@ it("can retry a blocked destination and stop an active export", async () => {
   try {
     const ui = within(el);
     (await ui.findByRole("button", { name: "Details" })).click();
-    (await ui.findByRole("button", { name: "Export folder…" })).click();
+    const opener = await ui.findByRole("button", { name: "Export folder…" });
+    opener.focus();
+    opener.click();
     const dialog = within(await ui.findByRole("dialog"));
     dialog.getByRole("button", { name: "Choose destination" }).click();
     await dialog.findByRole("alert");
@@ -129,6 +136,7 @@ it("can retry a blocked destination and stop an active export", async () => {
     dialog.getByRole("button", { name: "Stop" }).click();
     await vi.waitFor(() => {
       expect(cancel).toHaveBeenCalled();
+      expect(document.activeElement).toBe(el.querySelector(".files"));
     });
   } finally {
     await app.unmount();
