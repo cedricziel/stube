@@ -8,7 +8,7 @@ Lets a person sign out of Stube on all their devices at once, and lets a househo
 
 ### Requirement: Sign out everywhere
 
-An account SHALL be able to end all its browser sign-ins and refresh-token grants through `POST /api/v1/me/sign-out`. With `keep_current` true, the default, the grant the request was made with and the grants handed over from it or to it SHALL stay. Access tokens of an ended sign-in or grant SHALL be refused from the next request on.
+An account SHALL be able to end all its browser sign-ins and refresh-token grants through `POST /api/v1/me/sign-out`. With `keep_current` true, the default, the grant the request was made with and the grants handed over from it or to it SHALL stay. Only a first-party Stube app SHALL be able to make the request. Access tokens of an ended sign-in or grant SHALL be refused from the next request on.
 
 #### Scenario: Lost phone
 
@@ -29,6 +29,11 @@ An account SHALL be able to end all its browser sign-ins and refresh-token grant
 
 - **WHEN** an account signs out everywhere
 - **THEN** the sign-ins and grants of every other account keep working
+
+#### Scenario: Not a Stube app
+
+- **WHEN** a connected assistant, another OAuth client or a personal access token with `core:write` calls `POST /api/v1/me/sign-out`
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`, and no sign-in, grant, app password or token ends
 
 #### Scenario: Not signed in
 
@@ -88,6 +93,11 @@ A member with `manage_members` SHALL be able to sign out another member they may
 - **WHEN** the target is the caller
 - **THEN** the response is 409 with problem type `urn:stube:problem:conflict` and nothing ends
 
+#### Scenario: Service account
+
+- **WHEN** the target is a service account of the household
+- **THEN** the response is 409 with problem type `urn:stube:problem:conflict` and its tokens keep working
+
 #### Scenario: Retried request
 
 - **WHEN** the request is retried with the same `Idempotency-Key`
@@ -95,7 +105,7 @@ A member with `manage_members` SHALL be able to sign out another member they may
 
 ### Requirement: The household needs a new sign-in
 
-After an administrator signed a member out, the household SHALL accept only sign-ins of that member made later. This covers authorization requests, refreshes, token exchanges and access tokens.
+After an administrator signed a member out, the household SHALL accept only sign-ins of that member made later. This covers authorization requests, authorization codes, refreshes, token exchanges and access tokens. One without a recorded sign-in time SHALL count as made earlier. A refused token exchange SHALL leave the presented grant usable in the household it is bound to.
 
 #### Scenario: Browser still signed in
 
@@ -110,12 +120,36 @@ After an administrator signed a member out, the household SHALL accept only sign
 #### Scenario: Device switched to another household
 
 - **WHEN** a device that was bound to another household during the sign-out exchanges its token for this one
+- **THEN** the token endpoint answers `login_required`, and the device still works in the other household with the same token
+
+#### Scenario: Code from before
+
+- **WHEN** an authorization code for that household, issued from a sign-in before the action, is redeemed after it
 - **THEN** the token endpoint answers `invalid_grant`
+
+#### Scenario: Sign-in time not recorded
+
+- **WHEN** a grant or access token of the member for that household has no `auth_time`
+- **THEN** it is refused after the action, and accepted in a household that never signed the member out
 
 #### Scenario: New sign-in
 
 - **WHEN** the member signs in again
 - **THEN** the new grant works for that household
+
+### Requirement: A refused switch offers a new sign-in
+
+When a switch to a household is refused because the member was signed out of it, the web app and the Hub app SHALL offer to sign in again and SHALL keep the household that was open.
+
+#### Scenario: Hub app
+
+- **WHEN** the Hub app, open in household B, switches to household A which signed the member out
+- **THEN** it stays signed in to B and offers to sign in for A
+
+#### Scenario: Web app
+
+- **WHEN** the web app switches to that household
+- **THEN** the sign-in window opens, and after signing in the switch succeeds
 
 ### Requirement: Other households are not affected
 

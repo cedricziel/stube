@@ -20,7 +20,7 @@ This belongs in the core: sessions, grants and tokens are identity's, and every 
 - Ending sessions automatically when a provider is turned off or an identity is unlinked.
 - Signing out a whole household, or an instance administrator signing out any account. Neither is needed for a lost phone.
 - Erasing data already on a device. A phone keeps what it has downloaded.
-- A screen in the mobile apps. The web app covers the lost phone.
+- A screen for signing out everywhere in the mobile apps. The web app covers the lost phone.
 - A notice to the person that an administrator signed them out.
 
 ## Capabilities
@@ -39,4 +39,5 @@ None. The requirements on `/api/v1/me/sessions` in the `identity` change stay as
 - **MCP:** none. The `identity` change keeps credential and token operations off MCP, and the other member actions (role, removal) have no tools either. The administrator's action also needs a first-party app and a recent sign-in, which an agent's token cannot show.
 - **Standards:** RFC 9457 problems, RFC 9470 step-up, OpenID Connect `auth_time`.
 - **Schema:** one nullable column on `core.memberships`.
-- **Clients:** web app, and the regenerated Dart client. `docs/sign-in-providers.md` is updated.
+- **Token endpoint:** an exchange into a household that signed the member out answers `login_required`.
+- **Clients:** web app, the Hub app's household switch, and the regenerated Dart client. `docs/sign-in-providers.md` is updated.
