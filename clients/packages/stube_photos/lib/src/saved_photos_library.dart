@@ -116,7 +116,10 @@ class SavedPhotosLibrary {
       final generation = _client.refreshGeneration();
       final saved = await _read(() => _savedMonth(key));
       _check(generation);
-      if (saved != null) return _remember(key, saved.$2);
+      if (saved != null) {
+        tagPhotosTimelineBucket(saved.$2, saved.$1);
+        return _remember(key, saved.$2);
+      }
     }
     final etag = _etags[key];
     final generation = _client.refreshGeneration();
@@ -135,8 +138,12 @@ class SavedPhotosLibrary {
       _check(generation);
       if (saved == null || saved.$1 != etag) rethrow;
       _offline.value = true;
+      tagPhotosTimelineBucket(saved.$2, saved.$1);
       return _remember(key, saved.$2);
     }
+    // Saved under the body's own tag, so that a body newer than the index is
+    // not taken for the one the index names.
+    final bodyEtag = photosTimelineBucketEtag(contents) ?? etag;
     if (etag != null) {
       _write(() async {
         // A newer index may have replaced this month since.
@@ -144,7 +151,9 @@ class SavedPhotosLibrary {
         await _add(
           key,
           _monthFile(key),
-          utf8.encode(jsonEncode({'etag': etag, 'body': contents.toJson()})),
+          utf8.encode(
+            jsonEncode({'etag': bodyEtag, 'body': contents.toJson()}),
+          ),
         );
       });
     }

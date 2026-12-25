@@ -938,7 +938,9 @@ void main() {
         readBuckets: () async => _bucketListFor(keys),
         readMonth: (key) async {
           calls.add(key);
-          return _month(key);
+          final month = _month(key);
+          tagPhotosTimelineBucket(month, '"etag-$key"');
+          return month;
         },
       );
       addTearDown(loader.dispose);
@@ -973,6 +975,34 @@ void main() {
     await loader.loadLatest();
 
     expect(loader.applyLook(look!), isFalse);
+  });
+
+  test('photos_library_quiet_look_reads_a_body_again_that_was_newer_than_the_index', () async {
+    // The month changed between the index and its read: the body has a photo
+    // the index did not count yet. It is revoked, and the index reads as before.
+    var revoked = false;
+    var reads = 0;
+    final loader = _loader(
+      readBuckets: () async => _bucketListFor(['2026-07']),
+      readMonth: (key) async {
+        reads++;
+        final month = _monthWithIds(key, [
+          'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-000000000001',
+          if (!revoked)
+            'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-000000000002',
+        ]);
+        tagPhotosTimelineBucket(month, revoked ? 'etag-$key' : 'newer');
+        return month;
+      },
+    );
+    addTearDown(loader.dispose);
+    await loader.loadLatest();
+    revoked = true;
+
+    expect(loader.applyLook((await loader.stageLook())!), isTrue);
+
+    expect(reads, 2);
+    expect(loader.loadedMonths['2026-07'], hasLength(1));
   });
 }
 

@@ -7,6 +7,7 @@ import 'package:stube_api/stube_api.dart';
 
 import 'account_session_auth_handler.dart';
 import 'account_sessions.dart';
+import 'photos_bucket_etag.dart';
 
 /// Opens a backing file only if [current] still holds after checking access.
 /// Returns false when the host cannot show the file.
@@ -556,10 +557,12 @@ class OwnerAlbumContentsClient {
   }) async {
     await _prepareReadForPolicy(isFresh: isFresh);
     try {
+      final transport = _EtagTransport(_guardedTransport(isFresh));
       final result = await PhotosApi(
-        _client(isFresh: isFresh, transport: _guardedTransport(isFresh)),
+        _client(isFresh: isFresh, transport: transport),
       ).getTimelineBucket(key: key);
       _checkCurrent(isFresh: isFresh);
+      tagPhotosTimelineBucket(result, transport.etag);
       return result;
     } on Object {
       _checkCurrent(isFresh: isFresh);
@@ -1000,4 +1003,19 @@ class _OwnerAlbumThumbnailSendGuard extends http.BaseClient {
 
   @override
   void close() {}
+}
+
+/// Keeps the `ETag` of the last response, which the generated client drops.
+class _EtagTransport extends http.BaseClient {
+  _EtagTransport(this._inner);
+
+  final http.Client _inner;
+  String? etag;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final response = await _inner.send(request);
+    etag = response.headers['etag'];
+    return response;
+  }
 }

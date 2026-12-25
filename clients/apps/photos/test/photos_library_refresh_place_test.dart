@@ -354,12 +354,14 @@ class _Server {
       });
     }
     await _held?.future;
-    return _json({
+    final month = _json({
       'items': [
         for (var i = 0; i < newer; i++) _wire(1000 + i, '2026-07-20'),
         for (var i = 0; i < older; i++) _wire(i, '2026-07-03'),
       ],
     });
+    month.headers['etag'] = '"$newer"';
+    return month;
   }
 }
 
