@@ -35,13 +35,6 @@ object ShareWork {
         enqueue(context, anyNetwork, policyFor(before, anyNetwork))
     }
 
-    // The app was swiped away while a share went: the work there is may be sitting out a backoff.
-    fun runSoon(context: Context) {
-        val saved = preferences(context)
-        if (!saved.contains(ANY_NETWORK)) return
-        enqueue(context, saved.getBoolean(ANY_NETWORK, false), ExistingWorkPolicy.REPLACE)
-    }
-
     private fun enqueue(context: Context, anyNetwork: Boolean, policy: ExistingWorkPolicy) {
         WorkManager.getInstance(context)
             .enqueueUniqueWork(
