@@ -42,6 +42,7 @@
     toProblem,
   } from "./api.ts";
   import ActionSheet from "./ActionSheet.svelte";
+  import FolderDownload from "./FolderDownload.svelte";
   import Details from "./Details.svelte";
   import PreviousSave from "./PreviousSave.svelte";
   import {
@@ -1352,6 +1353,13 @@
         {#key item.id}
           <CopyLink {ctx} node={item} label={labelOf(item)} />
         {/key}
+      {/snippet}
+      {#snippet archive(item: FileNode)}
+        {#if item.kind === "folder" && item.available && item.origin === "managed" && !ctx.objects.save && typeof Reflect.get(window, "showDirectoryPicker") !== "function"}
+          {#key item.id}
+            <FolderDownload {ctx} folder={item} label={labelOf(item)} action="Download ZIP" />
+          {/key}
+        {/if}
       {/snippet}
       {#snippet sharing(object: string)}
         {#key object}

@@ -87,6 +87,7 @@ stube-jobs = { path = "server/crates/stube-jobs" }
 stube-mcp = { path = "server/crates/stube-mcp" }
 stube-ml-proto = { path = "server/crates/stube-ml-proto" }
 stube-music = { path = "server/crates/stube-music" }
+stube-tasks = { path = "server/crates/stube-tasks" }
 stube-photos = { path = "server/crates/stube-photos" }
 stube-sdk = { path = "server/crates/stube-sdk" }
 stube-search = { path = "server/crates/stube-search" }
