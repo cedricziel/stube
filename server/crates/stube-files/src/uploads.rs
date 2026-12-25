@@ -7,6 +7,8 @@
 //! reference has committed: the row is written with size zero and completed in a second
 //! transaction within the same request. An SDK `Blobs::meta` would make it one write.
 
+mod submissions;
+
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
@@ -1035,6 +1037,7 @@ pub fn routes() -> Vec<RouteSpec> {
     let create_meta = RouteMeta::rest(&Method::POST).with_extra_scope("core:write");
     let replace_meta = RouteMeta::rest(&Method::PUT).with_extra_scope("core:write");
     vec![
+        submissions::route(),
         RouteSpec::new(
             1,
             Method::POST,
