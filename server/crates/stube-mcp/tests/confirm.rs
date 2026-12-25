@@ -83,7 +83,11 @@ impl Dispatch for Module {
 
 fn spec(action: &str, title: &str, exposure: Exposure) -> ToolSpec {
     let mut tool = ToolSpec::builder(action, title, "Does a demo thing")
-        .input_schema(json!({"type": "object", "additionalProperties": true}))
+        .input_schema(json!({
+            "type": "object",
+            "properties": {"photos": {"type": "array", "title": "photos"}},
+            "additionalProperties": true,
+        }))
         .output_schema(json!({"type": "object"}))
         .annotations(ToolAnnotations::new(false, true, true, false))
         .build()
@@ -308,10 +312,7 @@ async fn destructive_call_asks_first() {
     state(&result);
     let question = &result["inputRequests"]["confirm"]["params"];
     assert_eq!(question["mode"], "form");
-    assert_eq!(
-        question["message"],
-        format!("Delete item: 1 object: {ITEM}")
-    );
+    assert_eq!(question["message"], format!("Delete item: item {ITEM}"));
     assert_eq!(
         question["requestedSchema"]["properties"]["confirm"]["type"],
         "boolean"
@@ -489,8 +490,59 @@ async fn message_contains_no_user_text() {
         .unwrap();
     assert_eq!(
         message,
-        format!("Delete item: 2 objects: {ITEM}, {OTHER_ITEM}")
+        format!("Delete item: items (2): {ITEM}, {OTHER_ITEM}")
     );
+}
+
+/// The question names every single object and says how many a list holds, whatever comes
+/// first in the arguments.
+#[tokio::test]
+async fn message_names_single_objects_and_counts_lists() {
+    const ALBUM: &str = "stube:photos:album:0190aa00-0000-7000-8000-000000000003";
+    let harness = Harness::new().await;
+    let photo = |n: usize| format!("stube:photos:asset:0190aa00-0000-7000-8000-{n:012}");
+    let photos = |count| (1..=count).map(photo).collect::<Vec<_>>();
+    let ten = photos(10).join(", ");
+    // JSON object fields arrive in their sorted order here, so "zz" follows the list.
+    for (args, expected) in [
+        (
+            json!({"id": ALBUM, "photos": photos(10)}),
+            format!("album {ALBUM}; photos (10): {ten}"),
+        ),
+        (
+            json!({"id": ALBUM, "photos": photos(11)}),
+            format!("album {ALBUM}; photos (11): {ten}, and 1 more"),
+        ),
+        (
+            json!({"photos": photos(37), "zz": ALBUM}),
+            format!("album {ALBUM}; photos (37): {ten}, and 27 more"),
+        ),
+        (
+            json!({"photos": photos(11), "to": {"id": ALBUM}, "zz": ITEM}),
+            format!("album {ALBUM}; item {ITEM}; photos (11): {ten}, and 1 more"),
+        ),
+        // Repeats count once, also when the list names a single object again.
+        (
+            json!({"id": photo(1), "photos": [photo(1), photo(2), photo(2)]}),
+            format!("asset {}; photos (2): {}, {}", photo(1), photo(1), photo(2)),
+        ),
+        // A list without a name of its own.
+        (
+            json!({"targets": [ALBUM, {"id": ITEM}]}),
+            format!("objects (2): {ALBUM}, {ITEM}"),
+        ),
+    ] {
+        let result = harness
+            .send(Call {
+                args,
+                ..harness.delete()
+            })
+            .await;
+        assert_eq!(
+            result["inputRequests"]["confirm"]["params"]["message"],
+            format!("Delete item: {expected}")
+        );
+    }
 }
 
 #[tokio::test]
