@@ -59,7 +59,7 @@ utoipa = { workspace = true, default-features = false, features = ["macros"] }
 uuid = { workspace = true, features = ["v7"] }
 
 [features]
-default = ["files", "music", "photos"]
+default = ["files", "music", "photos", "tasks"]
 contacts = ["dep:stube-contacts"]
 # The Files module (files design D1).
 files = ["dep:stube-files"]
@@ -73,6 +73,7 @@ photos = ["dep:stube-photos"]
 workspace = true
 
 [dev-dependencies]
+stube-contacts.workspace = true
 base64.workspace = true
 blake3 = { workspace = true }
 sha2.workspace = true

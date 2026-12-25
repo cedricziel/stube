@@ -13,8 +13,8 @@ Unblocks group 2.
 
 ## 2. Sign yourself out everywhere: web app
 
-- [ ] 2.1 The action and its dialog under Sessions and devices; prove with `sessions.test.ts` cases for the defaults, both choices, a refusal and an axe check
-- [ ] 2.2 Say it in `docs/sign-in-providers.md`, with the lost phone as the example
+- [x] 2.1 The action and its dialog under Sessions and devices; prove with `sessions.test.ts` cases for the defaults, both choices, a refusal and an axe check
+- [x] 2.2 Say it in `docs/sign-in-providers.md`, with the lost phone as the example
 
 ## 3. Sign a member out of the household: server
 
