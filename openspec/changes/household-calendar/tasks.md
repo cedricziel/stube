@@ -24,6 +24,6 @@
 
 ## 7. Move one pickup from a phone
 
-- [ ] 7.1 Start with `phone_put_moves_one_occurrence`. Support conditional DAV writes. Test retries, scope denial and a second client's refresh against the portable series.
+- [x] 7.1 Start with `phone_put_moves_one_occurrence`. Support conditional DAV writes. Test retries, scope denial and a second client's refresh against the portable series.
 - [ ] 7.2 Run the two-phone drill with separate synthetic accounts, record app versions and results including private control and reimport. Keep #1609 open until demonstrated.
 - [ ] 7.3 Run focused local checks, make check across areas and the verify skill. Require applicable CI and independent review on each PR.

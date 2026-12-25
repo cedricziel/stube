@@ -982,6 +982,19 @@ class ChorePage {
   };
 }
 
+class CompleteChore {
+  const CompleteChore({required this.dueOn, required this.takeOver});
+
+  factory CompleteChore.fromJson(Map<String, dynamic> json) => CompleteChore(
+    dueOn: json['due_on'] as String,
+    takeOver: json['take_over'] as bool,
+  );
+
+  final String dueOn;
+  final bool takeOver;
+  Map<String, dynamic> toJson() => {'due_on': dueOn, 'take_over': takeOver};
+}
+
 /// The body of `POST /exports`.
 class CreateExport {
   const CreateExport({required this.scope});

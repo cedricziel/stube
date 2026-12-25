@@ -185,3 +185,176 @@ async fn guest_cannot_read_or_assign() {
         403
     );
 }
+
+#[tokio::test]
+async fn complete_once_across_new_year() {
+    let (db, a, _) = fixture().await;
+    let ctx = context(&db);
+    let sam = member(&db, &a, "member").await;
+    let key = bins(&ctx, &a, sam).await.uuid();
+    let caller = shopper(&a, Role::Member).with_account_id(AccountId::from_uuid(sam).unwrap());
+    let mut service = Chores::open(&ctx, &caller).await.unwrap();
+    let updated = service
+        .complete(&ctx, key, "2026-12-29", false)
+        .await
+        .unwrap();
+    assert_eq!(updated.due_on, "2027-01-05");
+    assert_eq!(updated.assignee.unwrap().uuid(), sam);
+    service.into_transaction().commit().await.unwrap();
+    assert_eq!(
+        list(&ctx, &caller, &PageRequest::default())
+            .await
+            .unwrap()
+            .items,
+        [updated]
+    );
+}
+
+#[tokio::test]
+async fn stale_completion_conflicts() {
+    let (db, a, _) = fixture().await;
+    let ctx = context(&db);
+    let sam = member(&db, &a, "member").await;
+    let key = bins(&ctx, &a, sam).await.uuid();
+    let caller = shopper(&a, Role::Member).with_account_id(AccountId::from_uuid(sam).unwrap());
+    let mut first = Chores::open(&ctx, &caller).await.unwrap();
+    let mut second = Chores::open(&ctx, &caller).await.unwrap();
+    first
+        .complete(&ctx, key, "2026-12-29", false)
+        .await
+        .unwrap();
+    first.into_transaction().commit().await.unwrap();
+    assert_eq!(
+        second
+            .complete(&ctx, key, "2026-12-29", false)
+            .await
+            .unwrap_err()
+            .status()
+            .as_u16(),
+        409
+    );
+    let last = second.add(&ctx, "Last", "9999-12-31", sam).await.unwrap();
+    assert_eq!(
+        second
+            .complete(&ctx, last.id, &last.due_on, false)
+            .await
+            .unwrap_err()
+            .status()
+            .as_u16(),
+        400
+    );
+}
+
+#[tokio::test]
+async fn take_over_unassigned() {
+    let (db, a, _) = fixture().await;
+    let ctx = context(&db);
+    let sam = member(&db, &a, "member").await;
+    let alex = member(&db, &a, "member").await;
+    let caller = shopper(&a, Role::Member).with_account_id(AccountId::from_uuid(alex).unwrap());
+    let key = bins(&ctx, &a, sam).await.uuid();
+    let mut tx = db.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.memberships SET role='guest' WHERE account_id=$1 AND household_id=$2")
+        .bind(sam)
+        .bind(a.household())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(
+        list(&ctx, &caller, &PageRequest::default())
+            .await
+            .unwrap()
+            .items[0]
+            .assignee,
+        None
+    );
+    let mut service = Chores::open(&ctx, &caller).await.unwrap();
+    assert_eq!(
+        service
+            .complete(&ctx, key, "2026-12-29", false)
+            .await
+            .unwrap_err()
+            .status()
+            .as_u16(),
+        409
+    );
+    let next = service
+        .complete(&ctx, key, "2026-12-29", true)
+        .await
+        .unwrap();
+    assert_eq!(next.assignee.unwrap().uuid(), alex);
+    assert_eq!(next.due_on, "2027-01-05");
+}
+
+#[tokio::test]
+async fn guest_and_foreign_completion_denied() {
+    let (db, a, b) = fixture().await;
+    let ctx = context(&db);
+    let key = bins(&ctx, &a, member(&db, &a, "owner").await).await.uuid();
+    assert_eq!(
+        Chores::open(&ctx, &shopper(&a, Role::Guest))
+            .await
+            .err()
+            .unwrap()
+            .status()
+            .as_u16(),
+        403
+    );
+    let other = member(&db, &b, "member").await;
+    let mut service = Chores::open(
+        &ctx,
+        &shopper(&b, Role::Member).with_account_id(AccountId::from_uuid(other).unwrap()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        service
+            .complete(&ctx, key, "2026-12-29", false)
+            .await
+            .unwrap_err()
+            .status()
+            .as_u16(),
+        404
+    );
+}
+
+#[tokio::test]
+async fn demoted_caller_cannot_complete_after_open() {
+    let (db, a, _) = fixture().await;
+    let ctx = context(&db);
+    let sam = member(&db, &a, "member").await;
+    let alex = member(&db, &a, "member").await;
+    let caller = shopper(&a, Role::Member).with_account_id(AccountId::from_uuid(alex).unwrap());
+    let key = bins(&ctx, &a, sam).await.uuid();
+    let mut service = Chores::open(&ctx, &caller).await.unwrap();
+    let mut tx = db.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.memberships SET role='guest' WHERE account_id=$1 AND household_id=$2")
+        .bind(alex)
+        .bind(a.household())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    for id in [key, Uuid::now_v7()] {
+        assert_eq!(
+            service
+                .complete(&ctx, id, "2026-12-29", false)
+                .await
+                .unwrap_err()
+                .status()
+                .as_u16(),
+            403
+        );
+    }
+    service.into_transaction().commit().await.unwrap();
+    let other = shopper(&a, Role::Member).with_account_id(AccountId::from_uuid(sam).unwrap());
+    assert_eq!(
+        list(&ctx, &other, &PageRequest::default())
+            .await
+            .unwrap()
+            .items[0]
+            .due_on,
+        "2026-12-29"
+    );
+}

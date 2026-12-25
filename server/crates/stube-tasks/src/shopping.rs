@@ -23,7 +23,7 @@ pub struct Item {
 
 /// A transaction authorized for the shared list.
 #[derive(Debug)]
-pub struct Shopping(HouseholdTx);
+pub struct Shopping(HouseholdTx, pub(super) stube_sdk::AccountId);
 
 impl Shopping {
     /// Checks live access before any read, mutation or replay.
@@ -34,15 +34,17 @@ impl Shopping {
         let scope = TxScope::from_principal(principal)?;
         let household = ObjectRef::new("core/household", scope.household().uuid());
         let mut tx = ctx.begin(&scope).await?;
-        if principal.account_id().is_none()
-            || !ctx
-                .authz()?
-                .check(&mut tx, principal, "edit", &household)
-                .await?
+        let caller = principal
+            .account_id()
+            .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
+        if !ctx
+            .authz()?
+            .check(&mut tx, principal, "edit", &household)
+            .await?
         {
             return Err(Problem::core(CoreProblem::Forbidden));
         }
-        Ok(Self(tx))
+        Ok(Self(tx, caller))
     }
 
     /// Adds an unchecked item. The caller commits the reply with the write.

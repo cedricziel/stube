@@ -17,13 +17,13 @@ Use the same SDK 1.17 transactional replay as shopping group 3, including author
 
 ## 3. Complete one occurrence
 
-- [ ] 3.1 `complete_once_across_new_year`, `stale_completion_conflicts`, `take_over_unassigned` and `guest_and_foreign_completion_denied` prove the atomic service update.
+- [x] 3.1 `complete_once_across_new_year`, `stale_completion_conflicts`, `take_over_unassigned`, `demoted_caller_cannot_complete_after_open` and `guest_and_foreign_completion_denied` prove the atomic service update.
 
 ## 4. Expose completion over REST and MCP
 
-- [ ] 4.1 `completion_parity_and_retry` covers both interfaces and denied replay. Regenerate clients and check affected apps.
+- [x] 4.1 `completion_parity_and_retry` covers both interfaces and denied replay. Regenerate clients and check affected apps.
 
 ## 5. Show the next person and date
 
-- [ ] 5.1 `weekly_chore_on_two_phones` and `denied_chore_clears_names` prove the mobile view, picker, completion and refresh. Update UI guidance and user instructions.
+- [x] 5.1 `weekly_chore_on_two_phones` and `denied_chore_clears_names` prove the mobile view, picker, completion and refresh. Update UI guidance and user instructions.
 - [ ] 5.2 Run the synthetic two-phone proof across a date boundary, focused tests, web checks, make check, verify and all applicable required CI checks.
