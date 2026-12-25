@@ -660,3 +660,21 @@ TrueNAS and its catalog: `github.com/truenas/apps` README and `CONTRIBUTIONS.md`
 Containers and release: Compose Specification (`healthcheck`, `depends_on` conditions, `read_only`, `cap_drop`, `security_opt`, volumes long syntax with `create_host_path`); Docker docs "Multi-platform image with GitHub Actions" and "Build attestations"; GitHub docs "Use artifact attestations" and "Working with the Container registry"; `sigstore/cosign` releases (3.1.x bundle default); `googleapis/release-please-action` README (outputs; `GITHUB_TOKEN` events do not trigger workflows); `aquasecurity/trivy-action`; `rust-secure-code/cargo-auditable`; `docker/metadata-action`.
 
 Database: `pgvector/pgvector` README and `vector.control` (no `trusted`; `CREATE EXTENSION` per database, `ALTER EXTENSION UPDATE`); Docker Hub tags `pgvector/pgvector` (`pg17`, `pg18`, trixie variants, amd64 and arm64); docker-library `postgres` README (init scripts only on an empty data directory; version-specific `PGDATA` from 18); PostgreSQL documentation "File System Level Backup" (snapshot looks like a crash; data and WAL in one snapshot) and `pg_dump` (`--snapshot`, `--exclude-extension`).
+
+### Compose recovery staging for #1593 and #1594
+
+Until group 3 replaces provision.sh, provision the D4 reader there. A separate
+volume mounted at /backups on upgrade and /keys on backup uses directories
+already owned by the image user. Sharing the server keys volume would give
+the scheduler the master key and a writable database login, and the server
+the BYPASSRLS credential. This volume contains only regenerable credentials.
+
+The Compose recovery slice uses the D3 command names and environment
+settings before the general configuration and upgrade commands land.
+On PostgreSQL 16 as well as newer clients select core and m_* schemas
+explicitly instead of --exclude-extension (vector lives in public).
+Use the exporting transaction itself for the object list. Record each
+household UUID, hash and size alongside row counts in the manifest for
+offline verification. The portable workflow requires --with-blobs and
+a separately saved key. Database-only exports and opt-in key inclusion
+remain separate group 4 work. Only local filesystem blobs are supported.

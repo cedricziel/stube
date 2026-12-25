@@ -15,6 +15,7 @@ mod jobs;
 pub mod mounts;
 pub mod names;
 pub mod nodes;
+mod path_ids;
 pub mod purge;
 pub mod resolvers;
 pub mod scan;
@@ -113,48 +114,48 @@ impl Module for Files {
             contributions.add(def);
         }
         for route in spaces::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         for route in folders::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         for route in nodes::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         for route in copy::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         contributions.add::<Box<dyn stube_sdk::ContentSource>>(Box::new(download::FileContent));
         for route in download::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         for route in archive::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         for route in mounts::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         for protocol in dav::protocols() {
             contributions.add(protocol);
         }
         contributions.add(mounts::instance_settings_schema());
         for route in trash::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         for route in purge::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         for route in uploads::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         for route in changes::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         for route in scan::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         for route in search::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolvers::FileResolver));
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolvers::FolderResolver));

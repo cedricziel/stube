@@ -45,18 +45,27 @@ class _Roles implements AlbumSharing {
     required AlbumRole role,
   }) async {
     sent.add('share $subject ${role.api}');
-    list.add((id: 'share-${list.length}', subject: subject, role: role));
+    list.add((
+      id: 'share-${list.length}',
+      subject: subject,
+      role: role,
+      etag: null,
+    ));
   }
 
   @override
-  Future<bool> setRole(String album, AlbumShare share, AlbumRole role) async {
+  Future<RoleChange> setRole(
+    String album,
+    AlbumShare share,
+    AlbumRole role,
+  ) async {
     sent.add('role ${share.id} ${role.api}');
     await hold?.future;
     if (failure case final error?) throw error;
     final at = list.indexWhere((other) => other.id == share.id);
-    if (at < 0) return false;
-    list[at] = (id: share.id, subject: share.subject, role: role);
-    return true;
+    if (at < 0) return RoleChange.removed;
+    list[at] = (id: share.id, subject: share.subject, role: role, etag: null);
+    return RoleChange.done;
   }
 
   @override
@@ -111,6 +120,71 @@ http.Client _server({
     'audience': ?audience,
   });
 });
+
+/// A server that changes a share by its id and version, with one share of Bea's.
+class _Versioned {
+  final requests = <http.Request>[];
+
+  /// What a `PATCH` answers instead of changing the share.
+  int? refuses;
+
+  /// The role the share has by then, when a `PATCH` is refused.
+  String roleByThen = 'viewer';
+
+  String? role = 'viewer';
+  int version = 1;
+
+  Map<String, Object?> get share => {
+    'id': 'b',
+    'etag': '"v$version"',
+    'object': {
+      'id': _album,
+      'type': 'photos/album',
+      'title': 'Hillside',
+      'icon': 'album',
+      'updated_at': '2026-01-01T00:00:00Z',
+      'deep_link': '/photos/albums/x',
+    },
+    'subject': _bea,
+    'role': role,
+    'created_at': '2026-01-01T00:00:00Z',
+  };
+
+  late final http.Client client = MockClient((request) async {
+    final path = request.url.path;
+    if (path.startsWith('/api/v1/shares') && request.method != 'GET') {
+      requests.add(request);
+      if (refuses case final status?) {
+        version++;
+        role = status == 404 ? null : roleByThen;
+        return http.Response(
+          jsonEncode({
+            'type': status == 404
+                ? 'urn:stube:problem:not-found'
+                : 'urn:stube:problem:precondition-failed',
+            'title': 'problem',
+            'status': status,
+          }),
+          status,
+          headers: {'content-type': 'application/problem+json'},
+        );
+      }
+      role = (jsonDecode(request.body) as Map)['role'] as String;
+      version++;
+      return _json(share);
+    }
+    if (path == '/api/v1/shares') {
+      return _json({
+        'items': [if (role != null) share],
+        'next_cursor': null,
+      });
+    }
+    final base = _server(audience: {'everyone': false, 'accounts': <String>[]});
+    return http.Response.fromStream(
+      await base.send(http.Request(request.method, request.url)),
+    );
+  });
+}
 
 void main() {
   late Directory locks;
@@ -233,8 +307,8 @@ void main() {
   testWidgets('says_when_the_household_gives_more', (tester) async {
     const note = 'Can view and add through “Everyone in the household”';
     roles.list.addAll([
-      (id: 'h', subject: _household, role: AlbumRole.add),
-      (id: 'b', subject: _bea, role: AlbumRole.view),
+      (id: 'h', subject: _household, role: AlbumRole.add, etag: null),
+      (id: 'b', subject: _bea, role: AlbumRole.view, etag: null),
     ]);
     await open(tester, sharing: roles);
     // In Bea's row: below her name, above the next one.
@@ -261,8 +335,8 @@ void main() {
       roles
         ..offersAdding = false
         ..list.addAll([
-          (id: 'h', subject: _household, role: AlbumRole.view),
-          (id: 'b', subject: _bea, role: AlbumRole.view),
+          (id: 'h', subject: _household, role: AlbumRole.view, etag: null),
+          (id: 'b', subject: _bea, role: AlbumRole.view, etag: null),
         ]);
       await open(
         tester,
@@ -275,15 +349,20 @@ void main() {
   }
 
   for (final (covered, notice) in [
-    (false, 'The album is no longer shared with Bea.'),
-    (true, 'Bea can still see this album through “$_everyone”.'),
+    (false, 'Access for Bea was removed meanwhile, so it was not changed.'),
+    (
+      true,
+      'Access for Bea was removed meanwhile, so it was not changed. '
+          'Bea can still see this album through “$_everyone”.',
+    ),
   ]) {
     testWidgets('a_role_change_for_an_ended_share_covered_$covered', (
       tester,
     ) async {
       roles.list.addAll([
-        if (covered) (id: 'h', subject: _household, role: AlbumRole.view),
-        (id: 'b', subject: _bea, role: AlbumRole.view),
+        if (covered)
+          (id: 'h', subject: _household, role: AlbumRole.view, etag: null),
+        (id: 'b', subject: _bea, role: AlbumRole.view, etag: null),
       ]);
       await open(tester, sharing: roles);
       roles.list.removeWhere((share) => share.id == 'b');
@@ -295,7 +374,12 @@ void main() {
   }
 
   testWidgets('a_person_can_add_while_everyone_only_views', (tester) async {
-    roles.list.add((id: 'h', subject: _household, role: AlbumRole.view));
+    roles.list.add((
+      id: 'h',
+      subject: _household,
+      role: AlbumRole.view,
+      etag: null,
+    ));
     await open(tester, sharing: roles);
     await choose(tester, 'Bea', AlbumRole.view, AlbumRole.add);
     await tap(tester, find.bySemanticsLabel('Share: Bea'));
@@ -306,8 +390,8 @@ void main() {
     roles
       ..offersAdding = false
       ..list.addAll([
-        (id: 'h', subject: _household, role: AlbumRole.add),
-        (id: 'b', subject: _bea, role: AlbumRole.view),
+        (id: 'h', subject: _household, role: AlbumRole.add, etag: null),
+        (id: 'b', subject: _bea, role: AlbumRole.view, etag: null),
       ]);
     await open(tester, sharing: roles);
     expect(find.textContaining('Can view'), findsNothing);
@@ -334,6 +418,70 @@ void main() {
     );
     expect(find.textContaining('Can view'), findsWidgets);
     expect(find.textContaining('cannot add, change'), findsNothing);
+  });
+
+  testWidgets('a_role_change_names_the_version_it_read', (tester) async {
+    final server = _Versioned();
+    await open(tester, client: server.client);
+    await choose(tester, 'Bea', AlbumRole.view, AlbumRole.add);
+    await choose(tester, 'Bea', AlbumRole.add, AlbumRole.view);
+    expect(
+      [
+        for (final request in server.requests)
+          (
+            request.method,
+            request.url.path,
+            request.headers['if-match'],
+            jsonDecode(request.body),
+          ).toString(),
+      ],
+      [
+        (
+          'PATCH',
+          '/api/v1/shares/b',
+          '"v1"',
+          {'role': 'contributor'},
+        ).toString(),
+        ('PATCH', '/api/v1/shares/b', '"v2"', {'role': 'viewer'}).toString(),
+      ],
+    );
+    expect(find.text('Bea is set to “Can view”.'), findsOneWidget);
+  });
+
+  testWidgets('a_role_change_for_a_removed_share_brings_nothing_back', (
+    tester,
+  ) async {
+    final server = _Versioned()..refuses = 404;
+    await open(tester, client: server.client);
+    await choose(tester, 'Bea', AlbumRole.view, AlbumRole.add);
+    expect(server.requests.map((r) => r.method), ['PATCH']);
+    expect(
+      find.text('Access for Bea was removed meanwhile, so it was not changed.'),
+      findsOneWidget,
+    );
+    expect(find.bySemanticsLabel('Remove: Bea'), findsNothing);
+  });
+
+  testWidgets('a_role_change_over_another_asks_to_choose_again', (
+    tester,
+  ) async {
+    final server = _Versioned()
+      ..refuses = 412
+      ..roleByThen = 'contributor';
+    await open(tester, client: server.client);
+    await choose(tester, 'Bea', AlbumRole.view, AlbumRole.add);
+    expect(server.requests.map((r) => r.method), ['PATCH']);
+    expect(
+      find.text(
+        'Access for Bea was changed meanwhile. Check it and choose again.',
+      ),
+      findsOneWidget,
+    );
+    expect(role('Bea', AlbumRole.add), findsOneWidget);
+
+    server.refuses = null;
+    await choose(tester, 'Bea', AlbumRole.add, AlbumRole.view);
+    expect(server.requests.last.headers['if-match'], '"v2"');
   });
 
   testWidgets('without_roles_the_screen_is_as_today', (tester) async {
@@ -373,8 +521,8 @@ void main() {
     addTearDown(tester.view.reset);
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     roles.list.addAll([
-      (id: 'h', subject: _household, role: AlbumRole.add),
-      (id: 'b', subject: _bea, role: AlbumRole.view),
+      (id: 'h', subject: _household, role: AlbumRole.add, etag: null),
+      (id: 'b', subject: _bea, role: AlbumRole.view, etag: null),
     ]);
     await open(tester, sharing: roles);
     for (final (name, current) in [
@@ -444,7 +592,12 @@ void main() {
         onAuthenticationFailure: (_) async {},
       ),
     );
-    const share = (id: 'h', subject: _household, role: AlbumRole.view);
+    const share = (
+      id: 'h',
+      subject: _household,
+      role: AlbumRole.view,
+      etag: null,
+    );
 
     Future<Object?> change() => tester.runAsync<Object?>(() async {
       try {
@@ -464,7 +617,7 @@ void main() {
     });
 
     live.clear();
-    expect(await change(), isFalse);
+    expect(await change(), RoleChange.removed);
     expect(posted, hasLength(1));
   });
 }

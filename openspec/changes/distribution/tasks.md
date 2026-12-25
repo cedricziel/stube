@@ -87,7 +87,7 @@ Requires: photo-intelligence group 24 ("Container image")
 ## 13. Compose stack
 - [x] 13.1 Write `compose.yaml`, `.env.example` and `init.sh`; prove with `scripts/tests/test_check_deploy.py::test_compose_config_lists_seven_services`, `::test_init_creates_env_and_secret_once` and `::test_missing_public_url_fails_before_start`
 - [x] 13.2 Add start order, health checks, networks and hardening; prove with `scripts/tests/test_check_deploy.py::test_depends_on_conditions`, `::test_every_stube_service_is_hardened`, `::test_only_stube_publishes_a_port`, `::test_db_ml_and_fetchers_are_networked_correctly` and `::test_forbidden_options_are_rejected`
-- [x] 13.3 Add volumes, secrets and the loopback default; prove with `scripts/tests/test_check_deploy.py::test_five_named_volumes_and_modes`, `::test_no_password_in_config_output` and `::test_published_port_binds_loopback_by_default`
+- [x] 13.3 Add volumes, secrets and the loopback default; prove with `scripts/tests/test_check_deploy.py::test_named_volumes_and_modes`, `::test_no_password_in_config_output` and `::test_published_port_binds_loopback_by_default`
 - [ ] 13.4 (Services `ml`, `ml-models` and `geo-data` are declared under the Compose profiles `ml` and `geo-data`, off by default, since group 13; this task wires `STUBE_ML_PROFILE` to them, the token and the geo-data one-shot once photo-intelligence group 24 and task 12.4 land; `geo-data` needs `photos/` to exist in `data` before its subpath mount works.) Add the ML switch and the geo-data one-shot (D16); prove with `scripts/tests/test_check_deploy.py::test_off_profile_starts_no_ml_service`, `::test_ml_mounts_only_the_ml_token_subpath`, `::test_stube_and_ml_read_the_same_token_file`, `::test_geo_data_mounts_only_data_photos_and_has_no_credential` and `::test_stube_does_not_depend_on_ml_or_geo_data`
 
 ## 14. TLS overlay and external mounts
@@ -158,3 +158,11 @@ Requires: api-gateway group 13 ("OpenAPI document (scope `server`)"); api-gatewa
 ## 24. Verification
 
 - [ ] 24.1 Run `make check` (including `make deploy-check`), `make smoke` with both tiers and the project `verify` skill in stack mode; all pass
+
+## 25. Compose backup credential isolation (D4, group 3 prerequisite for #1593)
+
+- [x] 25.1 Prove with `deploy/tests/backup_role.sh` (two forced-RLS rows, denied write, denied app access, repeat provisioning) and `test_backup_credential_is_isolated` that the interim Compose provisioner supplies only the read-only backup credential to the scheduler.
+
+## 26. Portable Compose snapshot (D7, first slice of group 4)
+
+- [x] 26.1 Exercise `deploy/tests/recovery.sh` against local PostgreSQL. Reject the application URL, capture all household rows and original bytes, reject a missing object, keep the key separate and publish only complete sets. Exercise child credential isolation with `pg::tests::passfile_is_private_and_ephemeral`.

@@ -76,3 +76,54 @@ fn module_toggle_documents_its_refusals() {
         );
     }
 }
+
+/// Path parameters that name something other than an object: a module, a month, a
+/// configuration key, a content hash.
+const NOT_AN_ID: [(&str, &str); 9] = [
+    ("/api/photos/v1/assets/{id}/thumbnail/{variant}", "variant"),
+    ("/api/photos/v1/timeline/buckets/{key}", "key"),
+    ("/api/v1/admin/files/mounts/{id}/households", "id"),
+    ("/api/v1/blobs/{blake3}", "blake3"),
+    ("/api/v1/household/modules/{id}", "id"),
+    ("/api/v1/household/modules/{id}/data", "id"),
+    ("/api/v1/settings/{module}", "module"),
+    ("/api/v1/settings/{module}/account", "module"),
+    ("/api/v1/settings/{module}/household", "module"),
+];
+
+/// A client that sends the UUID where the full ID is expected gets a 404 that looks like
+/// a missing object, so every path says which form it takes.
+#[test]
+fn every_path_id_states_its_form() {
+    let output = Command::new(env!("CARGO_BIN_EXE_stube"))
+        .arg("openapi")
+        .env_clear()
+        .output()
+        .unwrap();
+    let document: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let mut unclear = Vec::new();
+    for (path, item) in document["paths"].as_object().unwrap() {
+        let names = path
+            .split('/')
+            .filter_map(|part| part.strip_prefix('{')?.strip_suffix('}'));
+        for name in names {
+            for (method, operation) in item.as_object().unwrap() {
+                let description = operation["parameters"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|parameter| parameter["in"] == "path" && parameter["name"] == name)
+                    .and_then(|parameter| parameter["description"].as_str());
+                let clear = description.is_some_and(|text| {
+                    NOT_AN_ID.contains(&(path.as_str(), name))
+                        || name == "upload_id"
+                        || text.contains("UUID")
+                });
+                if !clear {
+                    unclear.push(format!("{method} {path} {{{name}}}: {description:?}"));
+                }
+            }
+        }
+    }
+    assert!(unclear.is_empty(), "{unclear:#?}");
+}
