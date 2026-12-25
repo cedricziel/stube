@@ -159,8 +159,8 @@ Future<List<RestoreMarker>?> Function() serverRestores({
   ];
 }
 
-/// [checkRestore] of the device in [ledger] against the server of [session], for what is backed
-/// up: [includeVideos], [since], [albums] and [sharedAlbums]. The caller holds the account's
+/// [checkRestore] of the device in [ledger] against the server of [session]; [phone] lists what
+/// the phone holds and is asked only when something is lost. The caller holds the account's
 /// backup lock.
 Future<void> checkRestoreOf({
   required AccountSession session,
@@ -172,11 +172,7 @@ Future<void> checkRestoreOf({
   required BackupLedger ledger,
   required String deviceId,
   required Directory durable,
-  required LibrarySource source,
-  required bool includeVideos,
-  DateTime? since,
-  Set<String>? albums,
-  Set<String>? sharedAlbums,
+  required Future<PhoneContents> Function() phone,
 }) async {
   final devices = await ledger.devices();
   final check = RestoreCheck.of(durable, ledger: ledger, deviceId: deviceId);
@@ -198,12 +194,6 @@ Future<void> checkRestoreOf({
         onAuthenticationFailure: onAuthenticationFailure,
       ),
     ),
-    phone: () => readPhoneContents(
-      source,
-      includeVideos: includeVideos,
-      since: since,
-      albums: albums,
-      sharedAlbums: sharedAlbums,
-    ),
+    phone: phone,
   );
 }

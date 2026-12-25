@@ -880,11 +880,13 @@ base class PhotosBackup {
           ledger: ledger,
           deviceId: deviceId,
           durable: _durable,
-          source: _source,
-          includeVideos: setup.policy.includeVideos,
-          since: setup.since,
-          albums: setup.albums,
-          sharedAlbums: setup.sharedAlbums,
+          phone: () => readPhoneContents(
+            _source,
+            includeVideos: setup.policy.includeVideos,
+            since: setup.since,
+            albums: setup.albums,
+            sharedAlbums: setup.sharedAlbums,
+          ),
         );
       } finally {
         await lock.finish();

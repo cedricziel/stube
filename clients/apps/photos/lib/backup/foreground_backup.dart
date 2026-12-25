@@ -601,11 +601,13 @@ final class ForegroundBackup {
       ledger: ledger,
       deviceId: deviceId,
       durable: durable,
-      source: source,
-      includeVideos: policy().includeVideos,
-      since: since(),
-      albums: albums(),
-      sharedAlbums: sharedAlbums(),
+      phone: () => readPhoneContents(
+        source,
+        includeVideos: policy().includeVideos,
+        since: since(),
+        albums: albums(),
+        sharedAlbums: sharedAlbums(),
+      ),
     );
   }
 
