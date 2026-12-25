@@ -64,7 +64,19 @@ export const FAMILY = folderId(90);
 
 export const SPACES_PATH = "GET /api/files/v1/spaces";
 
+export const NO_CHANGES = {
+  created: [],
+  updated: [],
+  destroyed: [],
+  new_state: "s1",
+  has_more: false,
+};
+
 export const SPACES = {
+  "GET /api/files/v1/spaces/sp_home/changes?since=s1&max_changes=500":
+    NO_CHANGES,
+  "GET /api/files/v1/spaces/sp_family/changes?since=s1&max_changes=500":
+    NO_CHANGES,
   [SPACES_PATH]: {
     items: [
       { id: "sp_home", kind: "home", name: null, root: HOME, state: "s1" },

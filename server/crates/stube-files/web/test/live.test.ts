@@ -5,6 +5,7 @@ import { mount } from "../src/index.ts";
 import { collectionOf, followSpace } from "../src/live.ts";
 import {
   HOME,
+  NO_CHANGES,
   SPACES,
   childrenPath,
   fileId,
@@ -27,13 +28,6 @@ const changed = (state: string): CollectionEvent => ({
   kind: "changed",
   changed: { [COLLECTION]: { [HOUSEHOLD]: state } },
 });
-const NO_CHANGES = {
-  created: [],
-  updated: [],
-  destroyed: [],
-  new_state: "s1",
-  has_more: false,
-};
 /** Documents' children: one listing per call, counted in `listed`. */
 function children(pages: (call: number) => readonly unknown[]) {
   const counter = {
@@ -62,7 +56,7 @@ function open(route: string, api: Record<string, unknown>, role = "member") {
   document.body.append(el);
   const base = filesContext({
     route,
-    api: { ...SPACES, [changesPath("s1")]: NO_CHANGES, ...api },
+    api: { ...SPACES, ...api },
     session: { role },
   });
   const listeners: {
@@ -153,6 +147,30 @@ describe("Files live updates", () => {
     document.dispatchEvent(new Event("visibilitychange"));
     await vi.advanceTimersByTimeAsync(30000);
     expect(base.calls.api).toHaveLength(2);
+  });
+
+  it("temporary_listing_failure_recovers_in_place", async () => {
+    vi.useFakeTimers();
+    cleanup.push(() => {
+      vi.useRealTimers();
+    });
+    let calls = 0;
+    const { el } = open(`/folder/${DOCS.id}`, {
+      ...folder(DOCS, [], [HOME_ROOT]),
+      [childrenPath(DOCS.id)]: () =>
+        ++calls === 2
+          ? problem(503, "urn:stube:problem:unavailable")
+          : Response.json({
+              items: calls === 1 ? [] : [node(fileId(8), "family.jpg")],
+              next_cursor: null,
+              state: "s1",
+            }),
+      [changesPath("s1")]: { ...NO_CHANGES, created: [fileId(8)] },
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toBe(2);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(names(el)).toEqual(["family.jpg"]);
   });
 
   it("revoked_space_rechecks_folder_access", async () => {

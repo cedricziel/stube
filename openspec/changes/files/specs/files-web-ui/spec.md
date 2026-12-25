@@ -45,6 +45,11 @@ The window SHALL keep folders with 10 000 or more items responsive by virtualisi
 
 Until event delivery is available, a visible tab SHALL also check the space ten seconds after each successful check and on return to the tab, stopping on folder exit.
 
+#### Scenario: Temporary interruption while refreshing
+
+- **WHEN** a shared upload triggers a listing and the server temporarily returns 503
+- **THEN** the window retries and displays the upload when the server recovers
+
 #### Scenario: Private upload during a shared folder visit
 
 - **WHEN** another member uploads to their private home while the caller views a shared space
