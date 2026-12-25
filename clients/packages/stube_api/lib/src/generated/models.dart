@@ -3220,18 +3220,27 @@ class RedeemRequest {
 
 /// The access token a redeemed link returns.
 class RedeemedToken {
-  const RedeemedToken({required this.accessToken, required this.expiresAt});
+  const RedeemedToken({
+    required this.accessToken,
+    required this.expiresAt,
+    this.submissionUrl,
+  });
 
   factory RedeemedToken.fromJson(Map<String, dynamic> json) => RedeemedToken(
     accessToken: json['access_token'] as String,
     expiresAt: json['expires_at'] as String,
+    submissionUrl: json['submission_url'] == null
+        ? null
+        : json['submission_url'] as String,
   );
 
   final String accessToken;
   final String expiresAt;
+  final String? submissionUrl;
   Map<String, dynamic> toJson() => {
     'access_token': accessToken,
     'expires_at': expiresAt,
+    if (submissionUrl != null) 'submission_url': submissionUrl!,
   };
 }
 
