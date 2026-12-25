@@ -1967,7 +1967,17 @@ async fn photos_remove_from_album_denied_variants_match_rest() {
             rest: f.rest(&rest_token, "POST", &path, Some(json!({"assets": assets}))),
             mcp: f.mcp_call(&agent, "photos_remove_from_album", &args),
         };
-        assert_both_not_found(&surfaces, role);
+        if role == "guest" {
+            // An approval's unattended writes do not count for a guest, so `/mcp` stops before
+            // the album is looked up; this client cannot ask.
+            assert_eq!(surfaces.rest.status, 404, "{}", surfaces.rest.text);
+            assert_eq!(
+                surfaces.mcp.tool_problem()["type"],
+                "urn:stube:problem:mcp:confirmation-required"
+            );
+        } else {
+            assert_both_not_found(&surfaces, role);
+        }
     }
     // The same account in the other household, where the album is not. Its agent approval is
     // the home household's, so `/mcp` there is refused before any tool runs.

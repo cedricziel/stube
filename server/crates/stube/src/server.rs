@@ -1180,7 +1180,7 @@ pub async fn serve(
     if let Some((identity, _)) = &identity {
         authz_http.set(
             stube_authz::http::Api::new(Arc::clone(&services.authz_engine))
-                .with_objects(Arc::new(ShareCatalog(services.objects.clone())))
+                .with_objects(Arc::new(ObjectCatalog(services.objects.clone())))
                 .with_events(Arc::new(ModuleEvents::new(
                     stube_sdk::CORE_ID,
                     Arc::clone(&services.event_types),
@@ -1234,10 +1234,20 @@ pub async fn serve(
     outcome
 }
 
-/// The object resolver service the share routes show and validate objects with.
-struct ShareCatalog(crate::objects::Api);
+/// The object resolver service for the share routes and the questions of the MCP host.
+struct ObjectCatalog(crate::objects::Api);
 
-impl stube_authz::shares::ShareObjects for ShareCatalog {
+impl stube_mcp::confirm::Names for ObjectCatalog {
+    fn resolve<'a>(
+        &'a self,
+        principal: &'a stube_sdk::Principal,
+        ids: &'a [stube_sdk::GlobalId],
+    ) -> stube_sdk::BoxFuture<'a, Result<Vec<stube_sdk::ObjectSummary>, stube_sdk::Problem>> {
+        stube_authz::shares::ShareObjects::resolve(self, principal, ids)
+    }
+}
+
+impl stube_authz::shares::ShareObjects for ObjectCatalog {
     fn resolve<'a>(
         &'a self,
         principal: &'a stube_sdk::Principal,
@@ -1390,6 +1400,29 @@ async fn register_recurring_jobs(
     Ok(())
 }
 
+/// The audit of tool calls, with its background flusher running.
+fn tool_audit(services: &SharedServices) -> Arc<stube_mcp::audit::Audit> {
+    let audit = Arc::new(stube_mcp::audit::Audit::new(
+        Arc::new(stube_mcp::audit::PgAuditStore::new(services.db.clone())),
+        services.sealer.as_ref(),
+    ));
+    // Throttled and scope-denied calls become rows once their minute closes.
+    stube_mcp::audit::Audit::spawn_flusher(&audit);
+    audit
+}
+
+/// Asks the person before a destructive tool runs, and cleans up used answers.
+fn tool_confirmation(services: &SharedServices) -> Arc<stube_mcp::confirm::Confirm> {
+    let confirm = Arc::new(stube_mcp::confirm::Confirm::new(
+        Arc::clone(&services.sealer),
+        Arc::new(stube_mcp::confirm::PgNonces::new(services.db.clone())),
+        Arc::new(stube_mcp::approvals::PgApprovals::new(services.db.clone())),
+        Arc::new(ObjectCatalog(services.objects.clone())),
+    ));
+    stube_mcp::confirm::Confirm::spawn_sweeper(&confirm, services.db.clone());
+    confirm
+}
+
 /// Starts identity, then the modules of `order` (recording each in
 /// `started`), registers the declared recurring jobs, and checks that module metric names are unique; `Some`
 /// identity and the web session sweeper, which the caller keeps until
@@ -1493,12 +1526,7 @@ async fn start_identity_and_modules<'a>(
                 stube_mcp::approvals::PgApprovals::new(services.db.clone()),
             ))),
         );
-        let audit = Arc::new(stube_mcp::audit::Audit::new(
-            Arc::new(stube_mcp::audit::PgAuditStore::new(services.db.clone())),
-            services.sealer.as_ref(),
-        ));
-        // Throttled and scope-denied calls become rows once their minute closes.
-        stube_mcp::audit::Audit::spawn_flusher(&audit);
+        let audit = tool_audit(services);
         // The gateway's per-IP limits first: they must run before any credential work.
         late.set(stube_gateway::ip_limited(
             stube_mcp::auth::with_auth(
@@ -1512,7 +1540,8 @@ async fn start_identity_and_modules<'a>(
                     Arc::new(crate::mcp_dispatch::McpDispatch::new(order.handles())),
                     Arc::clone(&audit),
                 )
-                .layer(axum::Extension(idempotency)),
+                .layer(axum::Extension(idempotency))
+                .layer(axum::Extension(tool_confirmation(services))),
                 state,
             ),
             limits.clone(),

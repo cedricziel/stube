@@ -274,6 +274,14 @@ final class BackupLedger {
     return requeued;
   });
 
+  /// Forgets the Files folder [lost] of [deviceId], which the server no longer has, so that the
+  /// next run makes one. A device that names another folder by now is left alone.
+  Future<void> forgetRootFolder(String deviceId, String lost) => _tx(() async {
+    await (_db.update(_db.devices)
+          ..where((d) => d.id.equals(deviceId) & d.rootFolderId.equals(lost)))
+        .write(const DevicesCompanion(rootFolderId: Value(null)));
+  });
+
   /// Every resource of [deviceId] that has a Files link, in any state.
   Future<List<AssetRow>> linkedRows(String deviceId) => _read(() async {
     await _requireDevice(deviceId);

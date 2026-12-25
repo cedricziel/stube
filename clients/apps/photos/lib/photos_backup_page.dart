@@ -13,6 +13,7 @@ import 'backup/backup_start.dart';
 import 'backup/first_run_launcher.dart';
 import 'backup/foreground_run.dart';
 import 'backup/pending_continue.dart';
+import 'backup/restore_check.dart';
 import 'backup/screen_awake.dart';
 import 'photos_backup_automatic_tile.dart';
 import 'photos_backup_composition.dart';
@@ -79,6 +80,11 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
   var _counting = false;
   var _countRead = 0;
   String? _deviceId;
+  RestoreStatus? _restore;
+  List<String?> _heldUp = const [];
+  var _checkingRestore = false;
+  // Completes when the check no longer reads the ledger.
+  Future<void>? _restoreCheck;
   var _keptOn = false;
   PhotosBackupStatusController? _controller;
   BackupLedger? _ledger;
@@ -203,7 +209,95 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
       // Turning it off stopped the run; the screen already says it is off.
       if (off) _notice = null;
     });
+    // A run that ended may have checked.
+    await _readRestore();
     unawaited(_count());
+  }
+
+  /// Reads where the check after a restore of the server stands.
+  Future<void> _readRestore() async {
+    final generation = _generation;
+    final backup = widget.backup;
+    final ledger = _ledger;
+    final deviceId = _deviceId;
+    if (backup == null || ledger == null || deviceId == null) return;
+    final RestoreStatus status;
+    final List<String?> heldUp;
+    try {
+      status = await backup.restoreCheck(ledger, deviceId).status();
+      heldUp = status.heldUpBy.isEmpty
+          ? const []
+          : await backup.sharedAlbumNames(status.heldUpBy);
+    } on Object {
+      return;
+    }
+    if (!mounted || generation != _generation) return;
+    setState(() {
+      _restore = status;
+      _heldUp = heldUp;
+    });
+  }
+
+  /// Asks the server whether it was restored, and checks what it still has.
+  Future<void> _checkRestore() async {
+    final generation = _generation;
+    final backup = widget.backup;
+    final ledger = _ledger;
+    final deviceId = _deviceId;
+    if (backup == null || ledger == null || deviceId == null) return;
+    // A Continue that is not finished sends into a folder that was not chosen yet.
+    if (_pending != null) return;
+    var checked = false;
+    await backup.checkRestore(
+      ledger,
+      deviceId,
+      noted: (status) {
+        checked = true;
+        if (!mounted || generation != _generation) return;
+        setState(() {
+          _restore = status;
+          _checkingRestore = true;
+        });
+      },
+    );
+    if (!mounted || generation != _generation) return;
+    setState(() => _checkingRestore = false);
+    await _readRestore();
+    if (!checked || !mounted || generation != _generation) return;
+    // What the check found lost is waiting again.
+    await _controller?.refresh();
+    unawaited(_count());
+  }
+
+  Future<void> _dismissRestore() async {
+    final backup = widget.backup;
+    final ledger = _ledger;
+    final deviceId = _deviceId;
+    if (backup == null || ledger == null || deviceId == null) return;
+    try {
+      await backup.restoreCheck(ledger, deviceId).dismiss();
+    } on Object {
+      return;
+    }
+    await _readRestore();
+  }
+
+  // Once what was sent again has arrived, there is nothing more to say about it.
+  Future<void> _noteResentDone() async {
+    final restore = _restore;
+    final backup = widget.backup;
+    final ledger = _ledger;
+    final deviceId = _deviceId;
+    final status = _controller?.status.value;
+    if (backup == null || ledger == null || deviceId == null) return;
+    if (restore == null || !restore.report || restore.resent == 0) return;
+    if (status == null || !status.isClean || _notRecorded != 0) return;
+    try {
+      await backup.restoreCheck(ledger, deviceId).resentDone();
+    } on Object {
+      return;
+    }
+    await _readRestore();
   }
 
   /// Counts what no run has looked at. Nothing is claimed while it does.
@@ -228,6 +322,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
       _notRecorded = count;
       _counting = false;
     });
+    await _noteResentDone();
   }
 
   Future<void> _look() async {
@@ -275,6 +370,15 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
       controller.showStart(widget.backup?.startWait.value);
       unawaited(controller.refresh());
     }
+    _restore = null;
+    _heldUp = const [];
+    _checkingRestore = false;
+    // Read before anything is shown, so that a pending check is never missed.
+    await _readRestore();
+    if (!mounted || generation != _generation) {
+      await _close(old);
+      return;
+    }
     setState(() {
       _found = found;
       _pending = pending;
@@ -285,6 +389,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
       if (off) _notice = null;
     });
     unawaited(_count());
+    _restoreCheck = _checkRestore();
     await _close(old);
   }
 
@@ -315,7 +420,14 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     _settings = null;
     final ledger = _ledger;
     _ledger = null;
-    return ledger;
+    final checking = _restoreCheck;
+    _restoreCheck = null;
+    if (checking == null || ledger == null) return ledger;
+    // The check reads it: it is closed after, and by the check's end rather than the caller.
+    unawaited(
+      checking.then((_) => _close(ledger), onError: (_) => _close(ledger)),
+    );
+    return null;
   }
 
   static Future<void> _close(BackupLedger? ledger) async {
@@ -495,6 +607,16 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
         selection: _selection,
         notRecorded: _notRecorded,
         counting: _counting,
+        restore: switch (_restore) {
+          final restore? => RestoreNotice(
+            status: restore,
+            checking: _checkingRestore,
+            heldUp: _heldUp,
+            off: _off,
+            onDismiss: _dismissRestore,
+          ),
+          null => null,
+        },
         automatic: _automaticOn && (_pending?.isConfirmed ?? true),
         bottom: backup == null
             ? null

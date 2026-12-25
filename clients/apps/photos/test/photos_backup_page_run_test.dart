@@ -1294,6 +1294,77 @@ void main() {
       expect(tester.widget<FilledButton>(_backUpNow).onPressed, isNotNull);
     });
 
+    pageTest('opening it after a restore sends the lost items again', (
+      tester,
+    ) async {
+      final backup = await enrolled(tester);
+      await tester.tap(_backUpNow);
+      await until(
+        tester,
+        () => w.filed().length == 2 && !backup.busy,
+        'the first backup',
+      );
+      await tester.pumpWidget(const SizedBox());
+      w.files.loseFiles();
+      w.restores = [
+        {'id': 'r1', 'backup_taken_at': '2020-01-01T00:00:00Z'},
+      ];
+      await show(tester, backup);
+
+      await untilShown(
+        tester,
+        find.text(
+          'The server was restored. 2 items were missing and will be sent '
+          'again.',
+        ),
+        'what the check found',
+      );
+      expect(find.text('Backup is up to date'), findsNothing);
+
+      await tester.tap(_backUpNow);
+      await until(
+        tester,
+        () => find.textContaining('restored').evaluate().isEmpty,
+        'the words about the restore to go',
+      );
+    });
+
+    pageTest('a press while the restore is checked waits and then sends', (
+      tester,
+    ) async {
+      final backup = await enrolled(tester);
+      await tester.tap(_backUpNow);
+      await until(
+        tester,
+        () => w.filed().length == 2 && !backup.busy,
+        'the first backup',
+      );
+      await tester.pumpWidget(const SizedBox());
+      w.files.loseFiles();
+      w.restores = [
+        {'id': 'r1', 'backup_taken_at': '2020-01-01T00:00:00Z'},
+      ];
+      w.holdExists = Completer<void>();
+      await show(tester, backup);
+      await untilShown(
+        tester,
+        find.textContaining('Checking that your photos are still there'),
+        'the check',
+      );
+      expect(find.text('Backup is up to date'), findsNothing);
+
+      await tester.tap(_backUpNow);
+      await tester.pump();
+      w.holdExists!.complete();
+      await until(
+        tester,
+        () => w.filed().length == 2 && !backup.busy,
+        'the lost items to be sent again',
+      );
+
+      expect(find.textContaining('already running'), findsNothing);
+    });
+
     pageTest('failed items put back after the page went away start no run', (
       tester,
     ) async {

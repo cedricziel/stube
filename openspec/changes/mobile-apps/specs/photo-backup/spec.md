@@ -574,7 +574,7 @@ A setting, "Create my phone albums in Stube", SHALL be on by default with "Selec
 
 ### Requirement: A restored server is checked before anything is called backed up
 
-When `/me/households` lists a restore this account and device have not seen, the app SHALL ask about every linked file made after that backup, less 24 hours, before it uploads or says anything is backed up. A lost file SHALL lose its link and be sent again if it can be; the phone and the server SHALL lose nothing. An answer that is missing or not told SHALL never count as lost.
+When `/me/households` lists a restore this account and device have not seen, the app SHALL ask about every linked file made after that backup, less 24 hours, at the start of a run before it uploads, and SHALL not say anything is backed up until it was answered for. A lost file SHALL lose its link and be sent again if it can be; the phone and the server SHALL lose nothing. An answer that is missing or not told SHALL never count as lost.
 
 #### Scenario: A lost file
 
@@ -589,12 +589,37 @@ When `/me/households` lists a restore this account and device have not seen, the
 #### Scenario: No full answer
 
 - **WHEN** a question fails, is refused or leaves a file untold
-- **THEN** the restore stays unchecked, and the app does not say the items are backed up
+- **THEN** the restore stays unchecked, the backup still sends what is new, and the app does not say the items are backed up
+
+#### Scenario: A shared album that cannot be read
+
+- **WHEN** a ticked shared album cannot be read
+- **THEN** the person's own lost items are sent again, those that may be in that album wait, and none of them is counted as not on the phone
+
+#### Scenario: A run that ends early
+
+- **WHEN** the run ends before every file was asked about
+- **THEN** the next run goes on where it stopped
 
 #### Scenario: What cannot be sent again
 
 - **WHEN** a lost item is not on the phone, or is not part of what is backed up now
 - **THEN** it is counted as such until the person dismisses the count
+
+#### Scenario: Opening the Backup screen
+
+- **WHEN** the Backup screen opens after a restore and no run is going
+- **THEN** the check runs there, the screen says the server was restored and that it is checking, and a press on Back up now waits for it
+
+#### Scenario: What the check found
+
+- **WHEN** the check is finished
+- **THEN** the screen says how many items were missing and will be sent again, whether they wait or run, or are lost, until they have arrived or the person dismisses it
+
+#### Scenario: What holds the check up
+
+- **WHEN** the server does not answer for some files, or a ticked shared album cannot be read
+- **THEN** the screen says which of the two it is, names the album where the phone still knows its name, and says that unticking it finishes the check
 
 #### Scenario: An older server
 

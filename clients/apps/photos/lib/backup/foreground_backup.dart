@@ -28,6 +28,7 @@ import 'photo_kit_content.dart';
 import 'photo_manager_library_source.dart';
 import 'photo_manager_platform.dart';
 import 'quiesced_uploader.dart';
+import 'restore_run.dart';
 import 'run_progress.dart';
 import 'staged_copies.dart';
 import 'staging_space.dart';
@@ -484,7 +485,11 @@ final class ForegroundBackup {
         reserve: handoff != null ? nativeChunkReserveBytes : chunkReserveBytes,
       ),
       observer: observer,
-      lockSteps: _thenPhoneAlbums(ledger, deviceId),
+      lockSteps: _thenPhoneAlbums(
+        ledger,
+        deviceId,
+        () => _checkRestore(ledger, deviceId, files),
+      ),
       clock: clock,
       sleep: sleep,
     ).run(origin: origin, cancel: cancel, accountSwitched: ended.future);
@@ -493,7 +498,11 @@ final class ForegroundBackup {
   // Once a run has taken everything there was, the phone's albums follow what is backed up, still
   // under the run's lock so that one run at a time writes their record. What fails is tried
   // again after a later run; the backup itself does not depend on it.
-  RunLockSteps _thenPhoneAlbums(BackupLedger ledger, String deviceId) {
+  RunLockSteps _thenPhoneAlbums(
+    BackupLedger ledger,
+    String deviceId,
+    Future<void> Function() checkRestore,
+  ) {
     // What was backed up before this run: only what it sent itself is worth waiting for.
     Set<String>? earlier;
     _lookAgain = null;
@@ -514,6 +523,8 @@ final class ForegroundBackup {
     return RunLockSteps(
       before: () async {
         await lockSteps?.before?.call();
+        // Before the run reads the ledger: what a restore lost is waiting again when it does.
+        await checkRestore();
         try {
           earlier = (await ledger.uploadedHashes(deviceId)).keys.toSet();
         } on Object {
@@ -569,6 +580,34 @@ final class ForegroundBackup {
           // Said nowhere: the next run goes on where this one got to.
         }
       },
+    );
+  }
+
+  // Under the run's lock, so one check of the account runs at a time.
+  Future<void> _checkRestore(
+    BackupLedger ledger,
+    String deviceId,
+    FilesBackupClient files,
+  ) async {
+    // A continued backup reads the chosen folder itself and sends into no other; the check
+    // comes with the first ordinary run.
+    if (continuing != null) return;
+    await checkRestoreOf(
+      session: session,
+      httpClient: httpClient,
+      isCurrent: isCurrent,
+      onAuthenticationFailure: onAuthenticationFailure,
+      files: files,
+      ledger: ledger,
+      deviceId: deviceId,
+      durable: durable,
+      phone: () => readPhoneContents(
+        source,
+        includeVideos: policy().includeVideos,
+        since: since(),
+        albums: albums(),
+        sharedAlbums: sharedAlbums(),
+      ),
     );
   }
 
