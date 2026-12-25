@@ -470,6 +470,23 @@ async fn own_account_and_service_accounts_are_a_conflict() {
         .await
         .unwrap();
     tx.commit().await.unwrap();
+    // The list says which one it is, so a client need not offer it.
+    let list = home
+        .api
+        .send(&owner, Method::GET, "/household/members", None, &[])
+        .await;
+    let list: Value = serde_json::from_str(&list.text).unwrap();
+    let kinds: Vec<_> = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| (m["username"].as_str().unwrap(), m["kind"].as_str()))
+        .collect();
+    let (person, service_kind) = (Some("person"), Some("service"));
+    assert_eq!(
+        kinds,
+        [("alice", person), ("olga", person), ("robot", service_kind)]
+    );
     for target in [owner.account_id().unwrap(), service] {
         let refused = home.sign_member_out(&owner, target, json!({})).await;
         assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.text);

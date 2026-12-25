@@ -1546,6 +1546,7 @@ class HouseholdMember {
     required this.displayName,
     required this.email,
     required this.id,
+    this.kind,
     required this.role,
     required this.username,
   });
@@ -1555,6 +1556,7 @@ class HouseholdMember {
         displayName: json['display_name'] as String,
         email: json['email'] == null ? null : json['email'] as String,
         id: json['id'] as String,
+        kind: json['kind'] == null ? null : json['kind'] as String,
         role: json['role'] as String,
         username: json['username'] as String,
       );
@@ -1562,12 +1564,14 @@ class HouseholdMember {
   final String displayName;
   final String? email;
   final String id;
+  final String? kind;
   final String role;
   final String username;
   Map<String, dynamic> toJson() => {
     'display_name': displayName,
     'email': email == null ? null : email,
     'id': id,
+    if (kind != null) 'kind': kind!,
     'role': role,
     'username': username,
   };

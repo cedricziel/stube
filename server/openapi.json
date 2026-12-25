@@ -1637,6 +1637,9 @@
           "id": {
             "type": "string"
           },
+          "kind": {
+            "type": "string"
+          },
           "role": {
             "type": "string"
           },

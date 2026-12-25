@@ -98,6 +98,11 @@ A member with `manage_members` SHALL be able to sign out another member they may
 - **WHEN** the target is a service account of the household
 - **THEN** the response is 409 with problem type `urn:stube:problem:conflict` and its tokens keep working
 
+#### Scenario: Members list names service accounts
+
+- **WHEN** a client lists the household's members through `GET /api/v1/household/members`
+- **THEN** each item's `kind` is `person` or `service`
+
 #### Scenario: Retried request
 
 - **WHEN** the request is retried with the same `Idempotency-Key`
