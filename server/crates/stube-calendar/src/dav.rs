@@ -41,10 +41,12 @@ async fn handle(
     if principal.kind() != PrincipalKind::User {
         return Status::FORBIDDEN.into_response();
     }
-    let Ok(bytes) = to_bytes(body, 4096).await else {
+    let write = method == Method::PUT;
+    let limit = if write { stube_ical::MAX_BYTES } else { 4096 };
+    let Ok(bytes) = to_bytes(body, limit).await else {
         return Status::PAYLOAD_TOO_LARGE.into_response();
     };
-    let mut store = match Store::open(&ctx, &principal, false).await {
+    let mut store = match Store::open(&ctx, &principal, write).await {
         Ok(s) => s,
         Err(e) => return e.status().into_response(),
     };
@@ -53,12 +55,13 @@ async fn handle(
             Status::NO_CONTENT,
             [
                 ("dav", "1, calendar-access"),
-                ("allow", "OPTIONS, PROPFIND, REPORT, GET, HEAD"),
+                ("allow", "OPTIONS, PROPFIND, REPORT, GET, HEAD, PUT"),
             ],
         )
             .into_response()),
         "PROPFIND" => find(&mut store, uri.path(), &headers, &bytes).await,
         "REPORT" if uri.path() == COLLECTION => report::report(&mut store, &bytes).await,
+        "PUT" => upload(&mut store, uri.path(), &headers, matching, &bytes).await,
         "GET" | "HEAD" => {
             download(
                 &mut store,
@@ -263,4 +266,55 @@ async fn download(
         if head { String::new() } else { source },
     )
         .into_response())
+}
+
+async fn upload(
+    store: &mut Store,
+    path: &str,
+    headers: &HeaderMap,
+    matching: IfMatch,
+    bytes: &[u8],
+) -> Result<Response, Status> {
+    use http::header::{IF_MATCH, IF_NONE_MATCH};
+    let href = resource(path).ok_or(Status::NOT_FOUND)?;
+    let media = headers
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    let mut parts = media.split(';').map(str::trim);
+    if !parts
+        .next()
+        .is_some_and(|v| v.eq_ignore_ascii_case("text/calendar"))
+        || !parts.all(|v| {
+            v.eq_ignore_ascii_case("charset=utf-8") || v.eq_ignore_ascii_case("charset=\"utf-8\"")
+        })
+    {
+        return Err(Status::UNSUPPORTED_MEDIA_TYPE);
+    }
+    let mut edits = headers.get_all(IF_MATCH).iter();
+    let mut creates = headers.get_all(IF_NONE_MATCH).iter();
+    let (id, expected, status) = match (edits.next(), creates.next()) {
+        (None, Some(v)) if v == "*" && creates.next().is_none() => {
+            (Uuid::now_v7(), None, Status::CREATED)
+        }
+        (Some(v), None) if ETag::parse(v).is_some() && edits.next().is_none() => {
+            let (id, tag, _) = store
+                .lookup(href)
+                .await?
+                .ok_or(Status::PRECONDITION_FAILED)?;
+            let current = ETag::new(tag.to_string()).ok_or(Status::INTERNAL_SERVER_ERROR)?;
+            matching.check(&current).map_err(|e| e.status())?;
+            (id, Some(tag), Status::NO_CONTENT)
+        }
+        _ => return Err(Status::PRECONDITION_REQUIRED),
+    };
+    let source = std::str::from_utf8(bytes).map_err(|_| Status::BAD_REQUEST)?;
+    match store.put_named(id, href, expected, source).await {
+        Ok(tag) => Ok((status, ETag::new(tag.to_string()).ok_or(Status::INTERNAL_SERVER_ERROR)?, ()).into_response()),
+        Err(e) if matches!(e.status(), Status::BAD_REQUEST | Status::CONFLICT) => {
+            Ok((Status::FORBIDDEN, [(CONTENT_TYPE,"application/xml; charset=utf-8")],
+                r#"<D:error xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><C:valid-calendar-object-resource/></D:error>"#).into_response())
+        }
+        Err(e) => Err(e.status()),
+    }
 }
