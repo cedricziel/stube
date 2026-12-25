@@ -16,7 +16,7 @@ use super::{Error, Object, Result, checksum, finish, pg, setting};
 pub(super) struct Manifest {
     format: u32,
     status: String,
-    stube_version: String,
+    pub(super) stube_version: String,
     postgres_major: u32,
     applied_set_digest: String,
     pub kind: String,

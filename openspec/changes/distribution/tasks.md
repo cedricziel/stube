@@ -197,3 +197,7 @@ Requires: api-gateway group 13 ("OpenAPI document (scope `server`)"); api-gatewa
 - [x] 33.1 Add `core.next_version(n)` and the floor a restore records and a start applies. Prove with `stube-db/tests/versions.rs`, `a_start_raises_the_version_floor_a_restore_recorded` and the restore finish test.
 - [x] 33.2 Raise the Files node versions and photo album revisions with `core.next_version`, new nodes and timeline bucket tags included. Prove with `a_tag_from_before_a_restore_matches_nothing_written_after_it`, `a_revision_from_before_a_restore_is_412_after_new_edits`, `bucket_etags_from_before_a_restore_match_nothing_after_it` and `deploy/tests/recovery.sh`.
 - [x] 33.3 Raise the remaining client-sent counters with it: shopping list, account, household settings, web desktop. Prove with `a_revision_from_before_a_restore_conflicts` and the three `..._from_before_a_restore_is_412_after_it` tests.
+
+## 34. Refuse a set from a newer server
+
+- [x] 34.1 Refuse, before changing anything, a set whose dump records a migration this server does not have. Prove with `newer::tests::only_a_migration_this_server_lacks_is_newer` and `deploy/tests/recovery.sh`.

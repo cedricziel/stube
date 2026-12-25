@@ -87,6 +87,36 @@ pub(super) async fn list(path: &std::path::Path) -> Result<()> {
     execute(cmd, Error::Integrity).await
 }
 
+/// The dump's rows of `core.schema_migrations`, as the script that would load them.
+pub(super) async fn migration_records(path: &std::path::Path) -> Result<String> {
+    let mut cmd = Command::new("pg_restore");
+    cmd.env_clear()
+        .args([
+            "--data-only",
+            "--schema=core",
+            "--table=schema_migrations",
+            "--file=-",
+            "--",
+        ])
+        .arg(path)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    for key in ["PATH", "LD_LIBRARY_PATH"] {
+        if let Some(value) = std::env::var_os(key) {
+            cmd.env(key, value);
+        }
+    }
+    let output = tokio::time::timeout(time::Duration::HOUR.unsigned_abs(), cmd.output())
+        .await
+        .map_err(|_| Error::Integrity)?
+        .map_err(|_| Error::Integrity)?;
+    if !output.status.success() {
+        return Err(Error::Integrity);
+    }
+    String::from_utf8(output.stdout).map_err(|_| Error::Integrity)
+}
+
 pub(super) async fn restore(url: &Url, path: &std::path::Path) -> Result<()> {
     let (mut cmd, _file) = client("pg_restore", url)?;
     cmd.args([
