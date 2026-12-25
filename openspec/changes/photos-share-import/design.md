@@ -367,7 +367,7 @@ A shared item is only an address. The provider behind it (another app, a cloud l
 | Unreadable URI | "Couldn't read this item" | Item marked unreadable |
 | Phone storage full | "Not enough space on this phone" | Item refused, rest continue |
 | One part of a Live Photo failed | "1 of 2 parts uploaded" | Retry resumes only the missing part |
-| OS kills background work | "If you leave Photos, this continues when you open it again" | Resume from the server's offset |
+| OS kills background work | iPhone: "If you leave Photos, this continues when you open it again"; Android: "This goes on when you leave Photos." | Resume from the server's offset |
 | Waiting longer than 7 days | "This didn't finish. Retry or discard?" | `held`; staging kept until the person chooses |
 | 429 | "Server is busy" | Wait `Retry-After` |
 | Asset never appears | "Added to Stube, not to the album" | After 24 h, item stays a file |
