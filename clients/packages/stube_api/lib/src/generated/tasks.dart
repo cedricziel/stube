@@ -27,6 +27,16 @@ class TasksApi {
         decode: (json) => ShoppingItem.fromJson(json as Map<String, dynamic>),
       );
 
+  /// completeChore
+  Future<WeeklyChore> completeChore({
+    required String id,
+    required CompleteChore body,
+  }) => _client.post<WeeklyChore>(
+    '/api/tasks/v1/chores/${id}/complete',
+    body: body.toJson(),
+    decode: (json) => WeeklyChore.fromJson(json as Map<String, dynamic>),
+  );
+
   /// listChores
   Future<ChorePage> listChores({String? cursor, int? limit}) =>
       _client.get<ChorePage>(

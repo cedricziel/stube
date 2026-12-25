@@ -357,3 +357,65 @@ async fn retry_chore_creation_once() {
     );
     f.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn completion_parity_and_retry() {
+    let f = setup().await;
+    let user = f.token("user", SCOPES, "/api", f.home);
+    let agent = f.token("agent", SCOPES, "/mcp", f.home);
+    let sam = f.new_member().await;
+    let second = f.token_for(sam, "user", SCOPES, "/api");
+    let mut assignment = bins(&f);
+    assignment["assignee"] = json!(sam);
+    let first = f.rest(&user, "POST", CHORES, Some(assignment));
+    let id = first.body["id"].as_str().unwrap();
+    let path = format!("{CHORES}/{id}/complete");
+    let body = json!({"due_on":"2026-12-29","take_over":false});
+    let done = || f.rest_with_idempotency(&second, "POST", &path, Some(body.clone()), "first-week");
+    let jan = done();
+    assert_eq!(jan.status, 200, "{}", jan.text);
+    assert_eq!(jan.body["due_on"], "2027-01-05");
+    assert_eq!(jan.body["assignee"], json!(sam));
+    assert_eq!(
+        &jan.body,
+        &f.mcp_call(&agent, "tasks_list_chores", &json!({}))
+            .structured()["items"][0]
+    );
+    assert_eq!(f.rest(&user, "POST", &path, Some(body.clone())).status, 409);
+    let tool = || {
+        f.mcp_call(&agent,"tasks_complete_chore",&json!({"id":id,"due_on":"2027-01-05","take_over":false,"idempotency_key":"second-week"}))
+    };
+    let next = tool();
+    assert_eq!(next.structured()["due_on"], "2027-01-12", "{}", next.text);
+    assert_eq!(tool().structured(), next.structured());
+    assert_eq!(done().body, jan.body);
+    assert_eq!(
+        &f.rest(&user, "GET", CHORES, None).body["items"][0],
+        next.structured()
+    );
+    f.join_other().await;
+    assert_eq!(
+        f.rest(
+            &f.token("user", SCOPES, "/api", f.other),
+            "POST",
+            &path,
+            Some(body.clone())
+        )
+        .status,
+        404
+    );
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "UPDATE core.memberships SET role='guest' WHERE household_id=$1 AND account_id IN ($2,$3)",
+    )
+    .bind(f.home)
+    .bind(f.account)
+    .bind(sam)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(done().status, 403);
+    assert_eq!(tool().tool_problem()["status"], 403);
+    f.stop().await;
+}
