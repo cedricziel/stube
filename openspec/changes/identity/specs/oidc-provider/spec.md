@@ -127,7 +127,7 @@ The server SHALL preregister the public client `stube-app` (Flutter apps) with t
 
 ### Requirement: Redirect URI rules
 
-Registered redirect URIs SHALL be `https` URLs, private-use scheme URIs in reverse-domain form, or `http` loopback URIs on `127.0.0.1` or `[::1]`, without fragments. At authorization the `redirect_uri` SHALL match a registered value by exact string comparison, except that the port of a loopback URI MAY differ (RFC 8252 §7.3).
+Registered redirect URIs SHALL be `https` URLs, private-use scheme URIs in reverse-domain form, or `http` loopback URIs on `127.0.0.1`, `[::1]` or `localhost`, without fragments. At authorization the `redirect_uri` SHALL match a registered value by exact string comparison, except that the port of a loopback URI MAY differ (RFC 8252 §7.3).
 
 #### Scenario: Exact match required
 
@@ -136,7 +136,7 @@ Registered redirect URIs SHALL be `https` URLs, private-use scheme URIs in rever
 
 #### Scenario: Loopback port differs
 
-- **WHEN** a client registered `http://127.0.0.1/cb` sends `http://127.0.0.1:51234/cb`
+- **WHEN** a client registered `http://127.0.0.1/cb` sends `http://127.0.0.1:51234/cb`, or registered `http://localhost/cb` and sends `http://localhost:51234/cb`
 - **THEN** the request proceeds
 
 #### Scenario: Plain http rejected at registration
@@ -146,12 +146,17 @@ Registered redirect URIs SHALL be `https` URLs, private-use scheme URIs in rever
 
 ### Requirement: Client ID Metadata Documents
 
-When `client_id` is an `https` URL, the server SHALL fetch it as a Client ID Metadata Document and accept it only if its `client_id` equals the URL. Fetches SHALL bypass proxies, use port 443, no redirects, a 5 s timeout and a 5 KB limit, refuse non-global addresses (including 0/8, 100.64/10, IPv4-mapped and NAT64 forms), and be limited to 20 per IP per hour. Documents are cached 5 minutes to 24 hours; at most 1000 are stored, least recently used evicted.
+When `client_id` is an `https` URL, the server SHALL fetch it as a Client ID Metadata Document and accept it only if its `client_id` equals the URL. Grants in the document that the server does not offer SHALL be left out of the stored client. Fetches SHALL bypass proxies, use port 443, no redirects, a 5 s timeout and a 5 KB limit, refuse non-global addresses (including 0/8, 100.64/10, IPv4-mapped and NAT64 forms), and be limited to 20 per IP per hour. Documents are cached 5 minutes to 24 hours; at most 1000 are stored, least recently used evicted.
 
 #### Scenario: Valid document
 
 - **WHEN** `client_id=https://tool.example/client.json` serves a document with matching `client_id` and redirect URIs
 - **THEN** the authorization request proceeds to consent labelled with the document's `client_name` and the redirect host
+
+#### Scenario: Document lists a grant Stube does not offer
+
+- **WHEN** a document lists `authorization_code`, `refresh_token` and `urn:ietf:params:oauth:grant-type:jwt-bearer`
+- **THEN** the authorization request proceeds and the client is stored with `authorization_code` and `refresh_token` only
 
 #### Scenario: SSRF attempt
 
