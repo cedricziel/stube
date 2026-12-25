@@ -213,6 +213,22 @@ impl Blobs for ModuleBlobs {
         })
     }
 
+    fn retain<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        p: &'a Principal,
+        hash: &'a BlobHash,
+        source: &'a GlobalId,
+        owner: &'a GlobalId,
+        account: stube_sdk::AccountId,
+    ) -> BoxFuture<'a, Result<BlobMeta, BlobError>> {
+        Box::pin(async move {
+            self.own(source)?;
+            self.own(owner)?;
+            refs::retain(self, tx, p, hash, source, owner, account).await
+        })
+    }
+
     fn release<'a>(
         &'a self,
         tx: &'a mut HouseholdTx,
