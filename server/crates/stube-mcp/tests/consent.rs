@@ -75,7 +75,11 @@ async fn grant(
         .await
         .unwrap();
     consent
-        .on_granted(&mut tx, &req, &BTreeMap::new())
+        .on_granted(
+            &mut tx,
+            &req,
+            &BTreeMap::from([("unattended_writes".to_owned(), true)]),
+        )
         .await
         .unwrap();
     tx.commit().await.unwrap();
@@ -105,6 +109,8 @@ async fn granting_again_replaces_the_active_approval() {
         .unwrap()
         .unwrap();
     assert_eq!(stored.tool_snapshot, ["core_whoami"]);
+    // The page offers no such choice, so a posted one is not recorded.
+    assert!(!stored.unattended_writes);
 
     let mut tx = ModuleTxSource::core(db.clone())
         .begin(&TxScope::for_job(home, "mcp.consent.test"))

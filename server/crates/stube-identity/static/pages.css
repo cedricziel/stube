@@ -89,5 +89,7 @@ button:disabled { opacity: var(--opacity-disabled); cursor: not-allowed; }
 }
 .scopes { padding-left: var(--space-6); }
 fieldset { margin: var(--space-4) 0; padding: 0; border: 0; }
-fieldset label { display: flex; gap: var(--space-2); align-items: center; font-weight: 400; }
+/* The whole row is the target, so the box itself keeps its normal size. */
+.choice { display: flex; gap: var(--space-3); align-items: center; min-height: var(--touch-target); margin: 0; font-weight: 400; cursor: pointer; }
+.choice input { flex: none; width: var(--icon-md); height: var(--icon-md); min-height: 0; margin: 0; padding: 0; accent-color: var(--accent); color-scheme: light dark; }
 form button + button { width: 100%; margin-top: var(--space-2); }

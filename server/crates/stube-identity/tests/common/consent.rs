@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use stube_mcp::approvals::PgApprovals;
 use stube_mcp::consent::{Consent, ConsentTool, ToolAccess};
-use stube_sdk::mcp::{ConsentExtension, ConsentRequest, ConsentSection};
+use stube_sdk::mcp::{ConsentChoice, ConsentExtension, ConsentRequest, ConsentSection};
 use stube_sdk::{AccountId, BoxFuture, ClientId, HouseholdId, HouseholdTx, Problem};
 
 use super::Fixture;
@@ -28,7 +28,12 @@ pub const WRITE_TOOL: &str = "files_delete";
 /// Its title.
 pub const WRITE_TITLE: &str = "Delete file";
 
-/// The real extension, counting its calls.
+/// A choice the spy adds to the real extension's sections.
+pub const CHOICE: &str = "extra";
+/// Its label.
+pub const CHOICE_LABEL: &str = "Allow the extra";
+
+/// The real extension with one choice added, counting its calls.
 #[derive(Debug)]
 pub struct Spy {
     inner: Consent,
@@ -36,6 +41,8 @@ pub struct Spy {
     pub needs: AtomicUsize,
     /// Calls of `on_granted`.
     pub granted: AtomicUsize,
+    /// The choices the last `on_granted` was given.
+    pub choices: std::sync::Mutex<BTreeMap<String, bool>>,
     /// Fails `on_granted` after the approval was inserted, as a late error would.
     pub fail_after_insert: AtomicBool,
 }
@@ -67,6 +74,7 @@ impl Spy {
             inner: Consent::new(tools, Arc::new(PgApprovals::new(fx.db().clone()))),
             needs: AtomicUsize::new(0),
             granted: AtomicUsize::new(0),
+            choices: std::sync::Mutex::default(),
             fail_after_insert: AtomicBool::new(false),
         });
         fx.consent.set(vec![spy.clone()]);
@@ -100,7 +108,15 @@ impl ConsentExtension for Spy {
     }
 
     fn sections(&self, req: &ConsentRequest<'_>) -> Vec<ConsentSection> {
-        self.inner.sections(req)
+        let mut sections = self.inner.sections(req);
+        sections.push(
+            ConsentSection::new("Extras", Vec::new()).with_choices(vec![ConsentChoice::new(
+                CHOICE,
+                CHOICE_LABEL,
+                false,
+            )]),
+        );
+        sections
     }
 
     fn on_granted<'a>(
@@ -110,6 +126,7 @@ impl ConsentExtension for Spy {
         choices: &'a BTreeMap<String, bool>,
     ) -> BoxFuture<'a, Result<(), Problem>> {
         self.granted.fetch_add(1, Ordering::SeqCst);
+        self.choices.lock().unwrap().clone_from(choices);
         Box::pin(async move {
             self.inner.on_granted(tx, req, choices).await?;
             if self.fail_after_insert.load(Ordering::SeqCst) {
