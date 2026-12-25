@@ -812,3 +812,44 @@ async fn only_an_owner_lists_former_members() {
         assert_eq!(refused.problem(), "urn:stube:problem:forbidden");
     }
 }
+
+/// The backup may hold a settings row or none yet; either way an old tag stays stale.
+#[tokio::test]
+async fn a_household_tag_from_before_a_restore_is_412_after_it() {
+    for restored in [
+        "DELETE FROM core.household_settings",
+        "UPDATE core.household_settings SET version = 1",
+    ] {
+        let f = Fixture::new().await;
+        let api = f.api().await;
+        let home = Home::new(&f).await;
+        let owner = home.as_(&f, home.owner, Role::Owner);
+        let rename = async |tag: &str, name: &str| {
+            let body = Some(json!({"name": name}));
+            api.send(
+                &owner,
+                Method::PATCH,
+                "/household",
+                body,
+                &[("if-match", tag)],
+            )
+            .await
+        };
+        let held = rename("\"1\"", "After the backup").await.headers["etag"]
+            .to_str()
+            .unwrap()
+            .to_owned();
+
+        let admin = sqlx::PgPool::connect(f.test_db.admin_url()).await.unwrap();
+        let mut admin = admin.acquire().await.unwrap();
+        sqlx::query(restored).execute(&mut *admin).await.unwrap();
+        stube_db::versions::record_floor(&mut admin).await.unwrap();
+        stube_db::versions::raise_floor(f.test_db.db())
+            .await
+            .unwrap();
+
+        assert_eq!(rename("\"1\"", "Since").await.status, StatusCode::OK);
+        let stale = rename(&held, "Old client").await;
+        assert_eq!(stale.status, StatusCode::PRECONDITION_FAILED, "{restored}");
+    }
+}

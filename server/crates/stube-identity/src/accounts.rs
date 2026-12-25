@@ -372,7 +372,7 @@ impl Accounts {
         let mut tx = self.db.instance_tx().await?;
         let updated = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "UPDATE core.accounts SET display_name = coalesce($3, display_name), \
-               username = coalesce($4, username), version = version + 1 \
+               username = coalesce($4, username), version = core.next_version(version) \
              WHERE id = $1 AND version = $2 \
              RETURNING {ACCOUNT_COLUMNS}"
         )))
@@ -702,7 +702,7 @@ impl Accounts {
         let mut tx = self.db.instance_tx().await?;
         lock_for_admin_change(&mut tx, account, status != AccountStatus::Active).await?;
         sqlx::query(
-            "UPDATE core.accounts SET status = $2, version = version + 1 \
+            "UPDATE core.accounts SET status = $2, version = core.next_version(version) \
              WHERE id = $1 AND status <> $2",
         )
         .bind(account)
@@ -727,7 +727,7 @@ impl Accounts {
         let mut tx = self.db.instance_tx().await?;
         lock_for_admin_change(&mut tx, account, !instance_admin).await?;
         sqlx::query(
-            "UPDATE core.accounts SET instance_admin = $2, version = version + 1 \
+            "UPDATE core.accounts SET instance_admin = $2, version = core.next_version(version) \
              WHERE id = $1 AND instance_admin <> $2",
         )
         .bind(account)

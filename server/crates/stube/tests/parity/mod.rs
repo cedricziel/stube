@@ -375,6 +375,10 @@ impl Fixture {
 
     /// The database.
     #[must_use]
+    pub fn admin_url(&self) -> &str {
+        self.db.admin_url()
+    }
+
     pub fn db(&self) -> &Db {
         self.db.db()
     }

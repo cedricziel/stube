@@ -158,9 +158,11 @@ async fn replace(
         None => if_match.check_missing()?,
     }
     let version: i64 = sqlx::query_scalar(
-        "INSERT INTO core.web_desktops (household_id, account_id, state) VALUES ($1, $2, $3) \
+        "INSERT INTO core.web_desktops (household_id, account_id, state, version) \
+         VALUES ($1, $2, $3, core.next_version(0)) \
          ON CONFLICT (household_id, account_id) DO UPDATE \
-           SET state = EXCLUDED.state, version = web_desktops.version + 1, updated_at = now() \
+           SET state = EXCLUDED.state, version = core.next_version(web_desktops.version), \
+               updated_at = now() \
          RETURNING version",
     )
     .bind(household)

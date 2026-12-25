@@ -679,3 +679,36 @@ async fn only_a_stube_app_ends_a_session() {
     let ended = api.send(&me, Method::DELETE, &path, None, &[]).await;
     assert_eq!(ended.status, StatusCode::NO_CONTENT, "{}", ended.text);
 }
+
+#[tokio::test]
+async fn an_account_tag_from_before_a_restore_is_412_after_it() {
+    let f = Fixture::new().await;
+    let api = f.api().await;
+    let alice = f.account("alice").await;
+    let me = f.principal(alice, None, &["openid", "core:read", "core:write"]);
+    let rename = async |tag: &str, name: &str| {
+        let body = Some(json!({"display_name": name}));
+        api.send(&me, Method::PATCH, "/me", body, &[("if-match", tag)])
+            .await
+    };
+    let held = rename("\"1\"", "After the backup").await.headers["etag"]
+        .to_str()
+        .unwrap()
+        .to_owned();
+
+    // The restore: the account is back at the backup, and the floor is raised.
+    let admin = sqlx::PgPool::connect(f.test_db.admin_url()).await.unwrap();
+    let mut admin = admin.acquire().await.unwrap();
+    sqlx::query("UPDATE core.accounts SET version = 1")
+        .execute(&mut *admin)
+        .await
+        .unwrap();
+    stube_db::versions::record_floor(&mut admin).await.unwrap();
+    stube_db::versions::raise_floor(f.test_db.db())
+        .await
+        .unwrap();
+
+    assert_eq!(rename("\"1\"", "Since").await.status, StatusCode::OK);
+    let stale = rename(&held, "Old client").await;
+    assert_eq!(stale.status, StatusCode::PRECONDITION_FAILED);
+}
