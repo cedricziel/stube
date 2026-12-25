@@ -43,6 +43,13 @@ The Files window SHALL show a sidebar (Home, shared spaces, Shared with me, Tras
 
 The window SHALL keep folders with 10 000 or more items responsive by virtualising rows and loading pages by cursor, hide names starting with `.` unless the account setting `show_hidden` is on, and refresh the displayed folder from `/changes` when the shell reports a state change for its space.
 
+Until event delivery is available, a visible tab SHALL also check the space ten seconds after each successful check and on return to the tab, stopping on folder exit.
+
+#### Scenario: Private upload during a shared folder visit
+
+- **WHEN** another member uploads to their private home while the caller views a shared space
+- **THEN** the private file does not appear and the empty delta does not reload the folder
+
 #### Scenario: Hidden files
 
 - **WHEN** a folder contains `.DS_Store` and `notes.txt` and `show_hidden` is off

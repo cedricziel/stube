@@ -328,3 +328,9 @@ Requires: files group 12 ("Events and snapshot source"), files group 7 ("Listing
 - [x] 38.4a Use the global ID in file and folder resolver routes so Hub can open copied links. Prove with `resolve_pdf_returns_title_mime_and_deep_link`, `resolve_folder_matches_copied_link` and `resolve_trashed_node_is_not_found`.
 - [ ] 38.4b Set resolver `web_url` to `<public_url>/app<deep_link>`; prove with `web_url_uses_app_path`
 - [ ] 38.5 Regenerate `server/openapi.json` and the Dart client for the new fields and routes, then run `make check` and the `verify` skill; prove with `make api-check` passing
+
+## 41. Keep a visible space current without a shell event stream
+
+Requires: files group 28 ("Web UI: bundle, views and live updates").
+
+- [x] 41.1 Check for authorized changes while the Files tab is visible and catch up on return. Prove with `shared_upload_without_a_shell_event`, `hidden_or_closed_window_stops_polling` and `revoked_space_rechecks_folder_access`. Check with two members in the embedded shell that a shared upload appears and a private upload stays private.
