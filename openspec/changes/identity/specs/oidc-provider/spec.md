@@ -146,17 +146,12 @@ Registered redirect URIs SHALL be `https` URLs, private-use scheme URIs in rever
 
 ### Requirement: Client ID Metadata Documents
 
-When `client_id` is an `https` URL, the server SHALL fetch it as a Client ID Metadata Document and accept it only if its `client_id` equals the URL. Grants in the document that the server does not offer SHALL be left out of the stored client. Fetches SHALL bypass proxies, use port 443, no redirects, a 5 s timeout and a 5 KB limit, refuse non-global addresses (including 0/8, 100.64/10, IPv4-mapped and NAT64 forms), and be limited to 20 per IP per hour. Documents are cached 5 minutes to 24 hours; at most 1000 are stored, least recently used evicted.
+When `client_id` is an `https` URL, the server SHALL fetch it as a Client ID Metadata Document and accept it only if its `client_id` equals the URL. Fetches SHALL bypass proxies, use port 443, no redirects, a 5 s timeout and a 5 KB limit, refuse non-global addresses (including 0/8, 100.64/10, IPv4-mapped and NAT64 forms), and be limited to 20 per IP per hour. Documents are cached 5 minutes to 24 hours; at most 1000 are stored, least recently used evicted.
 
 #### Scenario: Valid document
 
 - **WHEN** `client_id=https://tool.example/client.json` serves a document with matching `client_id` and redirect URIs
 - **THEN** the authorization request proceeds to consent labelled with the document's `client_name` and the redirect host
-
-#### Scenario: Document lists a grant Stube does not offer
-
-- **WHEN** a document lists `authorization_code`, `refresh_token` and `urn:ietf:params:oauth:grant-type:jwt-bearer`
-- **THEN** the authorization request proceeds and the client is stored with `authorization_code` and `refresh_token` only
 
 #### Scenario: SSRF attempt
 
@@ -167,6 +162,15 @@ When `client_id` is an `https` URL, the server SHALL fetch it as a Client ID Met
 
 - **WHEN** the fetched document's `client_id` differs from the URL
 - **THEN** the request fails with `invalid_client`
+
+### Requirement: Grants in a metadata document
+
+Grants in a Client ID Metadata Document that the server does not offer SHALL be left out of the stored client.
+
+#### Scenario: Document lists a grant Stube does not offer
+
+- **WHEN** a document lists `authorization_code`, `refresh_token` and `urn:ietf:params:oauth:grant-type:jwt-bearer`
+- **THEN** the authorization request proceeds and the client is stored with `authorization_code` and `refresh_token` only
 
 ### Requirement: Authorization code flow with PKCE
 
