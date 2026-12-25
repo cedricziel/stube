@@ -614,7 +614,7 @@ When `/me/households` lists a restore this account and device have not seen, the
 #### Scenario: What the check found
 
 - **WHEN** the check is finished
-- **THEN** the screen says how many items are sent again or are lost, until they have arrived or the person dismisses it
+- **THEN** the screen says how many items were missing and will be sent again, whether they wait or run, or are lost, until they have arrived or the person dismisses it
 
 #### Scenario: What holds the check up
 

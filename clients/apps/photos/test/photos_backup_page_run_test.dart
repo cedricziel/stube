@@ -1314,7 +1314,8 @@ void main() {
       await untilShown(
         tester,
         find.text(
-          'The server was restored. 2 items are being backed up again.',
+          'The server was restored. 2 items were missing and will be sent '
+          'again.',
         ),
         'what the check found',
       );

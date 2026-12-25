@@ -126,7 +126,7 @@ If your server is restored from an older backup, some of what your phone sent ma
 
 Photos also counts what it cannot send again: items that are no longer on your phone, and items that are not part of what you back up now. These counts stay until you press **Dismiss**. If Photos may read only some of your photos, it says that it cannot see all of them. Photos cannot send again what you shared to Stube from another app, so share those items again. A server must support this check; with an older server nothing changes.
 
-![Backup screen after the server was restored, saying that two items are being backed up again](images/photos-getting-started/backup-restored.png)
+![Backup screen after the server was restored, saying that two items were missing and will be sent again](images/photos-getting-started/backup-restored.png)
 
 The image is a real widget render with sample data. Regenerate it with the command under [Regenerate the sample renders](#regenerate-the-sample-renders) and `PHOTOS_SCREEN=backup-restored`.
 

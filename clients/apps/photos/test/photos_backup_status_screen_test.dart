@@ -153,7 +153,8 @@ void main() {
 
       expect(
         find.text(
-          'The server was restored. 12 items are being backed up again.',
+          'The server was restored. 12 items were missing and will be sent '
+          'again.',
         ),
         findsOneWidget,
       );
@@ -166,8 +167,8 @@ void main() {
 
       expect(
         find.text(
-          'The server was restored. 1 item is backed up again once backup is '
-          'on.',
+          'The server was restored. 1 item was missing and will be sent again '
+          'once backup is on.',
         ),
         findsOneWidget,
       );

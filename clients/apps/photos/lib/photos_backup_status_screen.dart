@@ -532,13 +532,11 @@ class _Restored extends StatelessWidget {
   String? get _lead {
     final status = restore.status;
     final resent = status.resent;
+    // True whether they wait, for Wi-Fi say, or are going out.
     final sending = resent == 0
         ? null
-        : restore.off
-        ? '${_items(resent)} ${resent == 1 ? 'is' : 'are'} backed up again '
-              'once backup is on.'
-        : '${_items(resent)} ${resent == 1 ? 'is' : 'are'} being backed up '
-              'again.';
+        : '${_items(resent)} ${resent == 1 ? 'was' : 'were'} missing and will '
+              'be sent again${restore.off ? ' once backup is on' : ''}.';
     if (status.pending) {
       final held = restore.heldUp.firstOrNull;
       final why = restore.checking
