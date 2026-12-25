@@ -25,6 +25,13 @@ LibraryAsset _asset(String id) => LibraryAsset(
   modifiedAt: _t0,
 );
 
+LibraryAsset _video(String id) => LibraryAsset(
+  localId: id,
+  kind: LibraryKind.video,
+  originalName: '$id.mov',
+  modifiedAt: _t0,
+);
+
 final class _Library implements LibraryAlbumSource, SharedAlbumSource {
   var own = [_asset('own')];
   var trip = [_asset('s')];
@@ -33,6 +40,12 @@ final class _Library implements LibraryAlbumSource, SharedAlbumSource {
   /// What opening or naming an id does instead of working.
   final openFails = <String, Object>{};
   final hangs = <String>{};
+
+  /// Ids that report progress this many times, 60 ms apart, before their bytes come.
+  final moving = <String, int>{};
+
+  /// Ids that give their bytes only after this long, reporting nothing.
+  final slow = <String, Duration>{};
   final unnamed = <String>{};
   var listingFails = false;
   final opened = <String>[];
@@ -64,6 +77,11 @@ final class _Library implements LibraryAlbumSource, SharedAlbumSource {
   Stream<List<int>> open(String localId, String resource) async* {
     opened.add(localId);
     if (hangs.contains(localId)) await Completer<void>().future;
+    for (var i = 0; i < (moving[localId] ?? 0); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      yield const [];
+    }
+    await Future<void>.delayed(slow[localId] ?? Duration.zero);
     final failure = openFails[localId];
     if (failure != null) throw failure;
     yield Uint8List.fromList(localId.codeUnits);
@@ -89,7 +107,7 @@ final class _Library implements LibraryAlbumSource, SharedAlbumSource {
         localId: a.localId,
         kind: a.kind,
         modifiedAt: a.modifiedAt,
-        resources: const ['photo'],
+        resources: [a.kind == LibraryKind.video ? 'video' : 'photo'],
       );
     }
   }
@@ -139,6 +157,7 @@ void main() {
       retrySharedNow: backUpNow,
       clock: () => now,
       sharedReadTimeout: const Duration(milliseconds: 100),
+      sharedVideoReadTimeout: const Duration(seconds: 2),
     );
     expect(unlisted, library.listingFails);
     return (outcome as StageFinished).counts;
@@ -225,6 +244,30 @@ void main() {
     expect(counts.waitingForShared, 1);
     expect(handed, ['own']);
     expect(staging.listSync().length, 1, reason: 'only the own copy');
+  });
+
+  test('a_slow_download_that_moves_gets_through', () async {
+    // 300 ms in all, three times the limit, but never 100 ms without a word.
+    library.moving['s'] = 5;
+
+    final counts = await run();
+
+    expect(counts.waitingForShared, 0);
+    expect(handed, containsAll(['own', 's']));
+  });
+
+  test('a_video_has_a_longer_limit_than_a_photo', () async {
+    library.trip = [_asset('s'), _video('v')];
+    library.slow.addAll({
+      's': const Duration(milliseconds: 300),
+      'v': const Duration(milliseconds: 300),
+    });
+
+    final counts = await run();
+
+    expect(counts.waitingForShared, 1);
+    expect(handed, containsAll(['own', 'v']));
+    expect(handed, isNot(contains('s')));
   });
 
   test('an_item_removed_from_the_album_stops_waiting', () async {

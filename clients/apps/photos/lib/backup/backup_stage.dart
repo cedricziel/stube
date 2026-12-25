@@ -206,6 +206,7 @@ Future<StagePassOutcome> stageBackup({
   bool retrySharedNow = false,
   DateTime Function() clock = DateTime.now,
   Duration sharedReadTimeout = const Duration(minutes: 2),
+  Duration sharedVideoReadTimeout = const Duration(minutes: 15),
 }) async {
   final signal = _CancelSignal(cancel);
   var counts = const StageCounts();
@@ -299,7 +300,15 @@ Future<StagePassOutcome> stageBackup({
           result = await stageResource(
             open: () {
               final bytes = source.open(asset.localId, resource.resource);
-              return asset.shared ? _givingUp(bytes, sharedReadTimeout) : bytes;
+              if (!asset.shared) return bytes;
+              // A download reports as it goes, but that is not proven for every item,
+              // and without it a video is one long silence.
+              return _givingUp(
+                bytes,
+                kind == 'video' || kind == 'paired_video'
+                    ? sharedVideoReadTimeout
+                    : sharedReadTimeout,
+              );
             },
             directory: directory,
             freeBytes: freeBytes,
