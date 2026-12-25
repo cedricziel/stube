@@ -5213,6 +5213,7 @@ dependencies = [
  "sha2 0.11.3",
  "stube-authz",
  "stube-blobs",
+ "stube-contacts",
  "stube-db",
  "stube-files",
  "stube-gateway",
@@ -5312,6 +5313,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "http",
+ "quick-xml 0.43.0",
  "sqlx",
  "stube-authz",
  "stube-dav",

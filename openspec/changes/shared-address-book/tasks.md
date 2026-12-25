@@ -19,8 +19,8 @@
 
 ## 5. Refresh a second phone
 
-- [ ] 5.1 Start with `second_member_multiget` and `revoked_member_multiget`. Return requested cards and missing statuses with bounded XML parsing and escaped output.
-- [ ] 5.2 Start with `contacts_discovery_when_enabled`. Register the module and well-known claim behind the server feature, and update module guidance.
+- [x] 5.1 Start with `second_member_multiget` and `revoked_member_multiget`. Return requested cards and missing statuses with bounded XML parsing and escaped output.
+- [x] 5.2 Start with `contacts_discovery_when_enabled`. Register the module and well-known claim behind the server feature, and update module guidance.
 
 ## 6. Demonstrate the household outcome
 

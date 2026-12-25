@@ -15,7 +15,7 @@ pub(super) fn options() -> Response {
         Status::NO_CONTENT,
         [
             ("dav", "1, addressbook"),
-            ("allow", "OPTIONS, PROPFIND, GET, HEAD, PUT, DELETE"),
+            ("allow", "OPTIONS, PROPFIND, REPORT, GET, HEAD, PUT, DELETE"),
         ],
     )
         .into_response()
@@ -52,6 +52,7 @@ fn collection(path: &str) -> Vec<Property> {
         ),
     ];
     if path == BOOK {
+        props.push(Property::xml(PropName::dav("supported-report-set"), r#"<D:supported-report><D:report><C:addressbook-multiget xmlns:C="urn:ietf:params:xml:ns:carddav"/></D:report></D:supported-report>"#));
         props.push(Property::xml(PropName::new(CARD,"supported-address-data"),r#"<C:address-data-type xmlns:C="urn:ietf:params:xml:ns:carddav" content-type="text/vcard" version="3.0"/>"#));
         props.push(Property::text(
             PropName::new(CARD, "max-resource-size"),
