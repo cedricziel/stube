@@ -88,6 +88,9 @@ final class FilesNode {
     required this.hasParent,
     required this.parent,
     required this.blake3,
+    required this.managed,
+    required this.contentVersion,
+    required this.size,
   });
 
   /// Reads a node answered by [operation]; [FilesAnswerMalformed] when it is not one.
@@ -114,6 +117,9 @@ final class FilesNode {
       hasParent: json.containsKey('parent'),
       parent: parent as String?,
       blake3: blake3 as String?,
+      managed: json['origin'] == 'managed',
+      contentVersion: json['content_version'] as int?,
+      size: json['size'] as int?,
     );
   }
 
@@ -134,6 +140,15 @@ final class FilesNode {
 
   /// The BLAKE3 in hex of a file, when the server told.
   final String? blake3;
+
+  /// Whether this node is explicitly in managed storage.
+  final bool managed;
+
+  /// Content validator for replacement, independent of metadata edits.
+  final int? contentVersion;
+
+  /// Content length for regular files, if known.
+  final int? size;
 }
 
 /// One page of a folder's children, as `GET /folders/{id}/children` lists them: folders first,

@@ -24,6 +24,8 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 pub struct Backend {
     store: Arc<dyn ObjectStore>,
     staging_dir: PathBuf,
+    /// The local backend's root; `None` for any other.
+    local_root: Option<PathBuf>,
     /// Free bytes on the staging volume when it was opened; tests override it.
     staging_available: u64,
 }
@@ -74,6 +76,7 @@ impl Backend {
         data_dir: &Path,
         timeout: Duration,
     ) -> Result<Self, BackendError> {
+        let mut local_root = None;
         let (store, key): (Arc<dyn ObjectStore>, _) = match config.backend {
             BackendKind::S3 => (s3(config.s3.as_ref())?, "blobs.s3"),
             BackendKind::Local => {
@@ -83,6 +86,7 @@ impl Backend {
                     .map_err(|e| BackendError::new("blobs.path", e))?;
                 let local = LocalFileSystem::new_with_prefix(&path)
                     .map_err(|e| BackendError::new("blobs.path", e))?;
+                local_root = Some(path);
                 (Arc::new(local), "blobs.path")
             }
         };
@@ -98,6 +102,7 @@ impl Backend {
         Ok(Self {
             store,
             staging_dir,
+            local_root,
             staging_available,
         })
     }
@@ -110,6 +115,7 @@ impl Backend {
         Self {
             store,
             staging_dir,
+            local_root: None,
             // A wrapped store in a test has no real volume behind it.
             staging_available: u64::MAX,
         }
@@ -141,6 +147,11 @@ impl Backend {
     #[must_use]
     pub fn store(&self) -> &Arc<dyn ObjectStore> {
         &self.store
+    }
+
+    /// The directory the local backend keeps its objects in.
+    pub(crate) fn local_root(&self) -> Option<&Path> {
+        self.local_root.as_deref()
     }
 
     /// The local staging directory.
@@ -380,6 +391,7 @@ mod tests {
         let backend = Backend {
             store: Arc::new(object_store::memory::InMemory::new()),
             staging_dir: PathBuf::from("/s"),
+            local_root: None,
             staging_available: u64::MAX,
         };
 

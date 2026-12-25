@@ -5220,6 +5220,7 @@ dependencies = [
  "stube-jobs",
  "stube-mcp",
  "stube-music",
+ "stube-ops",
  "stube-photos",
  "stube-sdk",
  "stube-search",
@@ -5381,6 +5382,7 @@ dependencies = [
  "stube-db",
  "stube-gateway",
  "stube-identity",
+ "stube-mcp",
  "stube-sdk",
  "stube-web",
  "stube-web-embed",
@@ -5423,6 +5425,13 @@ dependencies = [
  "tower-http 0.7.1",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "stube-ical"
+version = "0.1.0"
+dependencies = [
+ "chrono",
 ]
 
 [[package]]
@@ -5579,6 +5588,7 @@ dependencies = [
  "stube-gateway",
  "stube-identity",
  "stube-jobs",
+ "stube-mcp",
  "stube-sdk",
  "stube-search",
  "stube-web",
@@ -5596,6 +5606,23 @@ dependencies = [
  "serde",
  "serde_json",
  "utoipa",
+]
+
+[[package]]
+name = "stube-ops"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "sqlx",
+ "tempfile",
+ "time",
+ "tokio",
+ "url",
+ "uuid",
 ]
 
 [[package]]

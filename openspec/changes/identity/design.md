@@ -64,7 +64,7 @@ All async trait methods return `BoxFuture` (no `async_trait`). `TokenVerifier` t
 | password hashing   | `argon2` (RustCrypto), Argon2id m=19456 KiB, t=2, p=1                                      | OWASP baseline. bcrypt rejected (72-byte limit). App passwords are 256-bit random, so SHA-256 suffices for them.                         |
 | TOTP               | `totp-rs` with `otpauth`, `qr` (SVG)                                                       | RFC 6238 plus provisioning URI and QR in one crate.                                                                                                 |
 | JWT                | `jsonwebtoken` 9 (EdDSA, RS256), `ed25519-dalek` 2 and `rsa` 0.9 for keygen and JWK export | Small, maintained. `josekit` pulls OpenSSL. RS256 exists only because OIDC Discovery requires it for ID tokens.                                     |
-| upstream OIDC      | `openidconnect` 4                                                                          | Full RP validation (nonce, at_hash, discovery, JWKS).                                                                                               |
+| upstream OIDC      | `p256`, `rsa`, `ed25519-dalek`, already in the tree | Discovery, code exchange and ID-token checks (signature, `iss`, `aud`, `exp`, `nonce`) are small and share the provider's JWS code. `openidconnect` 4 pins `rsa` 0.9, which has RUSTSEC-2023-0071. |
 | HTTP egress        | `reqwest` (rustls, `no_proxy()`) with a custom `Resolve` that drops non-global IPs         | One SSRF guard for CIMD and upstream discovery.                                                                                                     |
 | templates          | `askama`                                                                                   | Compile-time checked, auto-escaping.                                                                                                                |
 | at-rest encryption | core-foundation's `Sealer`                                                                 | One key-versioned AEAD for the instance (R27); identity keeps no key of its own.                                                                    |
@@ -168,11 +168,16 @@ CREATE TABLE core.app_passwords (id uuid PRIMARY KEY, token_hash bytea NOT NULL 
 
 -- federation
 CREATE TABLE core.identity_providers (id uuid PRIMARY KEY, slug text NOT NULL UNIQUE, display_name text NOT NULL,
-  issuer text NOT NULL, client_id text NOT NULL, client_secret_sealed bytea, scopes text[] NOT NULL,
+  issuer text NOT NULL UNIQUE, client_id text NOT NULL, client_secret_sealed bytea, scopes text[] NOT NULL,
   enabled boolean NOT NULL, allow_account_creation boolean NOT NULL, trusted_for_auto_join boolean NOT NULL);
 CREATE TABLE core.federated_identities (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES core.accounts
   ON DELETE CASCADE, provider_id uuid NOT NULL REFERENCES core.identity_providers, iss text NOT NULL,
   sub text NOT NULL, email text, linked_at timestamptz NOT NULL, UNIQUE (iss, sub));
+CREATE TABLE core.federated_flows (state_hash bytea PRIMARY KEY, browser_hash bytea NOT NULL,
+  provider_id uuid NOT NULL REFERENCES core.identity_providers ON DELETE CASCADE,
+  session_id uuid REFERENCES core.sessions ON DELETE CASCADE, nonce text NOT NULL, code_verifier text NOT NULL,
+  next text NOT NULL, fresh boolean NOT NULL, created_at timestamptz NOT NULL);
+-- no cascade from the provider: deleting one that people sign in through is a conflict
 CREATE TABLE core.household_join_rules (id uuid PRIMARY KEY,
   household_id uuid NOT NULL REFERENCES core.households ON DELETE CASCADE,
   provider_id uuid NOT NULL REFERENCES core.identity_providers ON DELETE CASCADE,

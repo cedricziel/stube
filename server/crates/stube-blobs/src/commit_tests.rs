@@ -147,7 +147,7 @@ impl Fixture {
     }
 
     /// Sends `body` as the last append of the empty upload `id`; the answer's status.
-    async fn finish_upload(&self, id: Uuid, body: Body) -> StatusCode {
+    pub(crate) async fn finish_upload(&self, id: Uuid, body: Body) -> StatusCode {
         crate::append::append(
             Extension(self.handle.clone()),
             self.principal().await,
@@ -176,7 +176,7 @@ impl Fixture {
         id
     }
 
-    async fn sql(&self, statement: &'static str) {
+    pub(crate) async fn sql(&self, statement: &'static str) {
         let mut tx = self.tx(self.household).await;
         sqlx::raw_sql(statement).execute(tx.conn()).await.unwrap();
         tx.commit().await.unwrap();
@@ -243,6 +243,34 @@ async fn a_failed_publish_keeps_the_pending_row_of_another_upload_of_the_same_co
     assert_eq!(fx.state(fx.household, lost).await, "committing");
     assert!(fx.staged(fx.household, lost).exists());
     assert_eq!(fx.reserved(fx.household).await, [6, 6]);
+}
+
+#[tokio::test]
+async fn content_sent_again_starts_its_grace_again() {
+    let fx = Fixture::new().await;
+    let first = fx.open(fx.household, 6, b"").await;
+    assert_eq!(
+        fx.finish_upload(first, Body::from("photo!")).await,
+        StatusCode::CREATED
+    );
+    // Nothing refers to it, and has not for longer than any grace.
+    fx.sql("UPDATE core.blobs SET unreferenced_since = now() - interval '30 days'")
+        .await;
+
+    let again = fx.open(fx.household, 6, b"").await;
+    assert_eq!(
+        fx.finish_upload(again, Body::from("photo!")).await,
+        StatusCode::CREATED
+    );
+
+    // Whoever sent it has yet to refer to it: a collection must not take it first.
+    let mut tx = fx.tx(fx.household).await;
+    let fresh: bool =
+        sqlx::query_scalar("SELECT unreferenced_since > now() - interval '1 hour' FROM core.blobs")
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+    assert!(fresh);
 }
 
 #[tokio::test]

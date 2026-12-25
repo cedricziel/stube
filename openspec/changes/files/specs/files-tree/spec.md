@@ -173,6 +173,12 @@ Live managed siblings SHALL be unique by NFC case-folded name. A colliding creat
 
 `POST /api/files/v1/folders {parent, name}` SHALL create a folder when the caller holds `edit` on the parent, and `{space, path, ensure: true}` SHALL create every missing folder of a `/`-separated path below the space root (like `mkdir -p`) and return the last one, reusing existing folders. `files_create_folder` SHALL behave the same.
 
+#### Scenario: Guard a fresh private creation
+
+- **WHEN** a caller sets `private_home_only: true` on POST /folders and files_create_folder
+- **THEN** creation requires a fresh name in their own Home with only that account able to view the parent through direct, inherited, group or link access, serialized with authorization changes until commit
+- **AND** a shared destination returns 403 `urn:stube:problem:forbidden` without creating anything and an identical retry of a successful keyed request replays the original item
+
 #### Scenario: Create a folder
 
 - **WHEN** a member creates `Taxes` in their home root

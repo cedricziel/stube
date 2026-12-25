@@ -100,9 +100,9 @@ Every Stube service (`upgrade`, `stube`, `ml-models`, `ml`, `backup`, `geo-data`
 - **WHEN** `docker compose stop stube` runs while a request is in flight and `server.shutdown_timeout` is 30 seconds
 - **THEN** the container exits with status 0 and not 137
 
-### Requirement: State lives in five named volumes
+### Requirement: State and backup credentials live in separate named volumes
 
-The stack SHALL declare the volumes `db` (`/var/lib/postgresql/data`), `data` (`/data`: blob tree, staging, scratch, setup token), `keys` (`/keys`: `master.key` and the generated credentials under `/keys/db`), `backups` (`/backups`) and `models` (`/models`). `server.data_dir` SHALL be `/data`, `blobs.path` `/data/blobs` and `blobs.staging_dir` `/data/staging` (one file system, as blob-storage requires for atomic publish), and `server.master_key_file` `/keys/master.key`.
+The stack SHALL declare the volumes `db` (`/var/lib/postgresql/data`), `data` (`/data`: blob tree, staging, scratch, setup token), `keys` (`/keys`: `master.key` and application login in `/keys/db`), `backups` (`/backups`), `models` (`/models`) and `backup_keys`. `server.data_dir` SHALL be `/data`, `blobs.path` `/data/blobs` and `blobs.staging_dir` `/data/staging` (one file system, as blob-storage requires for atomic publish), and `server.master_key_file` `/keys/master.key`.
 
 #### Scenario: Volume ownership from the image
 
@@ -126,7 +126,7 @@ The stack SHALL declare the volumes `db` (`/var/lib/postgresql/data`), `data` (`
 
 ### Requirement: Volumes are mounted with the least access each service needs
 
-`ml` SHALL mount `models` read-only. `backup` SHALL mount `data` and `keys` read-only. `stube` SHALL mount `backups` read-only so it can read backup manifests for the upgrade guard and the admin status, and SHALL be unable to write there.
+`ml` SHALL mount `models` read-only. `backup` SHALL mount `data` and `backup_keys` read-only. Only upgrade and backup SHALL mount `backup_keys`. The scheduler SHALL NOT mount `keys`. `stube` SHALL mount `backups` read-only so it can read backup manifests for the upgrade guard and the admin status, and SHALL be unable to write there.
 
 #### Scenario: Model volume read-only for the worker
 
