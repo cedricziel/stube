@@ -40,10 +40,12 @@ pub fn types() -> [AuthzTypeDef; 4] {
             .visibility("view")
             .share_role("viewer", "view")
             .share_role("editor", "edit"),
-        // Only a restore transaction binds this object to the authorized account.
+        // A restore temporarily places the save beside the file. Only the
+        // Home owner can view it, at the same depth as the live file.
         AuthzTypeDef::new("history")
-            .relation("owner", [S::ACCOUNT])
-            .permission("view", ["owner"])
+            .relation("parent", [S::type_("files/folder")])
+            .structural_relation("parent")
+            .permission("view", ["parent->own"])
             .visibility("view"),
         AuthzTypeDef::new("mount")
             .relation("folder", [S::type_("files/folder")])

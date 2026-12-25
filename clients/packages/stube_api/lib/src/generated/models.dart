@@ -1176,17 +1176,19 @@ class FailedIndex {
 }
 
 class FileVersions {
-  const FileVersions({required this.contentEtag, this.previous});
+  const FileVersions({required this.contentEtag, this.previous, this.etag});
 
   factory FileVersions.fromJson(Map<String, dynamic> json) => FileVersions(
     contentEtag: json['content_etag'] as String,
     previous: json['previous'] == null
         ? null
         : PreviousSave.fromJson(json['previous'] as Map<String, dynamic>),
+    etag: json['etag'] == null ? null : json['etag'] as String,
   );
 
   final String contentEtag;
   final PreviousSave? previous;
+  final String? etag;
   Map<String, dynamic> toJson() => {
     'content_etag': contentEtag,
     if (previous != null) 'previous': previous!.toJson(),

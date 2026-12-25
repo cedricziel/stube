@@ -162,8 +162,7 @@ impl Module for Files {
         for route in purge::routes() {
             contributions.add(path_ids::describe(route));
         }
-        contributions.add(versions::route());
-        contributions.add(versions::tool().map_err(|error| ModuleError(error.to_string()))?);
+        add_history(contributions)?;
         for route in uploads::routes() {
             contributions.add(path_ids::describe(route));
         }
@@ -238,7 +237,9 @@ impl Module for Files {
                 .get()
                 .ok_or_else(|| stube_sdk::Problem::core(stube_sdk::CoreProblem::Internal))?;
             match action {
-                "versions" => versions::call(module, ctx.principal(), action, args).await,
+                "versions" | "restore_version" => {
+                    versions::call(module, ctx.principal(), action, args).await
+                }
                 _ => mcp::call(module, ctx, action, args).await,
             }
         })
@@ -272,6 +273,14 @@ impl Module for Files {
         self.install_job_context(&ctx);
         Ok(())
     }
+}
+
+fn add_history(contributions: &mut Contributions) -> Result<(), ModuleError> {
+    contributions.add(versions::route());
+    contributions.add(versions::restore_route_spec());
+    contributions.add(versions::restore_tool().map_err(|error| ModuleError(error.to_string()))?);
+    contributions.add(versions::tool().map_err(|error| ModuleError(error.to_string()))?);
+    Ok(())
 }
 
 fn add_mount_jobs(contributions: &mut Contributions) {

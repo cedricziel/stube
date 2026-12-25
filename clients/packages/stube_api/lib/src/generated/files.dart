@@ -127,6 +127,17 @@ class FilesApi {
     decode: (json) => RescanAccepted.fromJson(json as Map<String, dynamic>),
   );
 
+  /// restoreFileVersion
+  Future<FileVersions> restoreFileVersion({
+    required String id,
+    required String version,
+    String? ifMatch,
+  }) => _client.post<FileVersions>(
+    '/api/files/v1/files/${id}/versions/${version}/restore',
+    ifMatch: ifMatch,
+    decode: (json) => FileVersions.fromJson(json as Map<String, dynamic>),
+  );
+
   /// restoreNode
   Future<void> restoreNode({required String id}) =>
       _client.post<void>('/api/files/v1/trash/${id}/restore');

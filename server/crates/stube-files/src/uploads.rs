@@ -690,19 +690,19 @@ async fn check_write_lock(
 }
 
 /// An existing file a content write replaces.
-struct Writable {
+pub(crate) struct Writable {
     /// `managed` or `external`.
     origin: String,
     /// The content version the `If-Match` is checked against.
     content_version: i64,
     /// The blob the file holds now.
-    previous: Option<BlobHash>,
+    pub(crate) previous: Option<BlobHash>,
     /// The reference hint of the file's current location.
-    hint: String,
+    pub(crate) hint: String,
 }
 
 /// The file `id` a content write may replace, checked for liveness and `edit`.
-async fn writable_file(
+pub(crate) async fn writable_file(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     principal: &Principal,
@@ -839,7 +839,7 @@ async fn insert_file(
     clippy::too_many_arguments,
     reason = "one call site each for create, replace, write and the replace-on-create path"
 )]
-async fn attach(
+pub(crate) async fn attach(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     principal: &Principal,
@@ -924,7 +924,7 @@ pub async fn settle(
 
 /// Publishes a file's event for `verb` and records it in its space's changes: content that
 /// committed in the same transaction as its change and event (files design D7, D10).
-async fn published(
+pub(crate) async fn published(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     principal: &Principal,
@@ -1110,7 +1110,7 @@ async fn hint(tx: &mut HouseholdTx, chain: &Chain, name: &str) -> Result<String,
 }
 
 /// The 32 bytes of a stored `blob_hash` column.
-fn blake3_of(bytes: &[u8]) -> Option<BlobHash> {
+pub(crate) fn blake3_of(bytes: &[u8]) -> Option<BlobHash> {
     <[u8; 32]>::try_from(bytes).ok().map(BlobHash::from_bytes)
 }
 
