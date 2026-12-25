@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use super::{
     Failure, Granted, Issued, TokenEndpoint, insert_refresh, invalid_grant, mark_used, may_use,
-    standing,
+    standing_since,
 };
 use crate::oauth::clients::{APP_CLIENT_ID, Client, GRANT_TOKEN_EXCHANGE};
 
@@ -86,7 +86,9 @@ impl TokenEndpoint {
                 scopes.push(scope.clone());
             }
         }
-        let Some(standing) = standing(&mut tx, account, Some(household)).await? else {
+        let Some(standing) =
+            standing_since(&mut tx, account, Some(household), Some(held.auth_time)).await?
+        else {
             return Err(invalid_grant("the account may no longer use this grant"));
         };
         let scopes = standing.allowed(scopes);

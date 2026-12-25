@@ -35,7 +35,7 @@ None. The requirements on `/api/v1/me/sessions` in the `identity` change stay as
 
 ## Impact
 
-- **REST:** `POST /api/v1/me/sign-out` and `POST /api/v1/household/members/{account}/sign-out`.
+- **REST:** `POST /api/v1/me/sign-out` and `POST /api/v1/household/members/{id}/sign-out`.
 - **MCP:** none. The `identity` change keeps credential and token operations off MCP, and the other member actions (role, removal) have no tools either. The administrator's action also needs a first-party app and a recent sign-in, which an agent's token cannot show.
 - **Standards:** RFC 9457 problems, RFC 9470 step-up, OpenID Connect `auth_time`.
 - **Schema:** one nullable column on `core.memberships`.
