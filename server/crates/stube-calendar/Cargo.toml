@@ -15,12 +15,18 @@ kind = "module"
 workspace = true
 
 [dependencies]
+axum = { workspace = true, default-features = false, features = ["json"] }
+http.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+utoipa = { workspace = true, default-features = false, features = ["macros"] }
 stube-ical.workspace = true
 stube-sdk.workspace = true
 sqlx = { workspace = true, features = ["postgres", "uuid"] }
 uuid = { workspace = true, features = ["v7"] }
 
 [dev-dependencies]
+tower = { workspace = true, features = ["util"] }
 stube-identity.workspace = true
 stube-authz.workspace = true
 stube-db = { workspace = true, features = ["testing"] }

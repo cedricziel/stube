@@ -12,7 +12,7 @@
 
 ## 4. Import and export a resource
 
-- [ ] 4.1 Start with `calendar_import_export_parity` and `calendar_retry_after_revocation`. Wire REST and MCP to the service, test denial and replay, run make api-client and update affected apps.
+- [x] 4.1 Start with `calendar_import_export_parity` and `calendar_retry_after_revocation`. Wire REST and MCP to the service, test denial and replay, run make api-client and update affected apps.
 
 ## 5. Find the shared calendar on a phone
 

@@ -14,7 +14,7 @@ const EXIT_CONFIG: u8 = 2;
 fn modules() -> Vec<Box<dyn Module>> {
     vec![
         #[cfg(feature = "calendar")]
-        Box::new(stube_calendar::Calendar),
+        Box::new(stube_calendar::Calendar::default()),
         #[cfg(feature = "contacts")]
         Box::new(stube_contacts::Contacts),
         #[cfg(feature = "files")]
