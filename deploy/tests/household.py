@@ -107,6 +107,21 @@ def scalar(query):
     return subprocess.check_output([*prefix, "-XAt", "-v", "ON_ERROR_STOP=1", "-c", query], text=True).strip()
 
 
+def home_space(browser):
+    return next(s for s in browser.api("/api/files/v1/spaces")["items"] if s["kind"] == "home")
+
+
+def sync_state(browser):
+    root = home_space(browser)["root"].split(":")[-1]
+    return browser.api(f"/api/files/v1/folders/{root}/children")["state"]
+
+
+def write(password, name, content):
+    basic = base64.b64encode(("alice:" + password).encode()).decode()
+    Browser().request("/dav/files/home/" + name, "PUT", content,
+                      {"Authorization": "Basic " + basic, "Content-Type": "text/plain"}, (201, 204))
+
+
 originals = {"shared.txt": b"Picnic at noon\n", "private.txt": b"Private journal entry\n", "lake.png": png()}
 proof = Path("client.json")
 if phase == "create":
@@ -116,6 +131,7 @@ if phase == "create":
     bob = member.enrol(urlsplit(invitation["url"]).path, "bob")
     credential = owner.api("/api/v1/me/app-passwords", {"name": "drill", "scopes": ["files:read", "files:write"]})
     basic = base64.b64encode(("alice:" + credential["password"]).encode()).decode()
+    dav_password = credential["password"]
     files = {}
     for name, content in originals.items():
         Browser().request("/dav/files/home/" + name, "PUT", content,
@@ -134,9 +150,25 @@ if phase == "create":
     assert asset_id, "uploaded photo never entered Photos"
     asset = "stube:photos:asset:" + asset_id
     owner.api(f"/api/photos/v1/albums/{album}/assets", {"assets": [asset]})
-    proof.write_text(json.dumps([owner.login, member.login, files, album, asset]))
+    files["bob"] = bob
+    states = {"before the backup": sync_state(owner)}
+    proof.write_text(json.dumps([owner.login, member.login, files, album, asset, dav_password, states]))
+elif phase == "diverge":
+    # What the old server goes on to do after the backup: clients keep what it told them.
+    owner_login, member_login, files, album, asset, dav_password, states = json.loads(proof.read_text())
+    owner = Browser()
+    owner.sign_in(*owner_login)
+    write(dav_password, "private.txt", b"Written after the backup\n")
+    states["after the backup"] = sync_state(owner)
+    owner.api("/api/v1/shares", {"object": "stube:files:file:" + files["private.txt"],
+                                 "subject": "stube:core:account:" + files["bob"], "role": "viewer"})
+    states["after a new share"] = sync_state(owner)
+    owner_login[3] = int(time.time()) // 30
+    proof.write_text(json.dumps([owner_login, member_login, files, album, asset, dav_password, states]))
+    print("old server moved on after the backup")
+    sys.exit()
 else:
-    owner_login, member_login, files, album, asset = json.loads(proof.read_text())
+    owner_login, member_login, files, album, asset, dav_password, states = json.loads(proof.read_text())
     owner, member = Browser(), Browser()
     owner.request("/setup", expected=(404,))
     owner.sign_in(*owner_login)
@@ -152,4 +184,12 @@ for name, content in originals.items():
 album_path = f"/api/photos/v1/albums/{album}"
 assert owner.api(album_path)["title"] == "At the lake"
 assert [item["id"] for item in owner.api(album_path + "/assets")["items"]] == [asset]
+if phase == "restored":
+    # More changes than the old server made, so no state is refused just for being ahead.
+    for number in range(8):
+        write(dav_password, "private.txt", f"Written after the restore {number}\n".encode())
+    space = home_space(owner)["id"].split(":")[-1]
+    for when, state in states.items():
+        owner.request(f"/api/files/v1/spaces/{space}/changes?since={state}", expected=(410,))
+    print("sync states from", ", ".join(states), "are refused")
 print(phase, "originals, invited member share, private denials and album membership passed")

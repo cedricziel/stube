@@ -207,6 +207,20 @@ After its preconditions pass, `stube restore` SHALL provision, restore the dump 
 - **WHEN** a restore completed
 - **THEN** every table in `core` and `m_*` is owned by `stube`, row-level security is enabled and forced, and the server's startup role and policy checks pass
 
+### Requirement: A restore invalidates every earlier sync position
+
+Before `stube restore` reports success it SHALL give every household an ACL epoch that no server can have issued before, so that every sync state issued before the restore answers 410 and the client reads again from the restored server. A restore SHALL mark the database before it loads data and remove the mark in the same transaction; the server SHALL refuse to start on a marked database.
+
+#### Scenario: States from before the restore
+
+- **WHEN** a client presents a state issued before the backup, after it, or after a permission change on the old server
+- **THEN** the answer is 410, also once the restored server has made more changes than the old one
+
+#### Scenario: A restore that stopped
+
+- **WHEN** a restore stops after loading data and before its last step
+- **THEN** the server refuses to start and says to begin again with empty volumes
+
 ### Requirement: Backup and restore tools use no command-line secrets
 
 `pg_dump`, `pg_restore` and `pg_isready` SHALL receive credentials through a temporary `PGPASSFILE` with mode `0600` that is removed on exit, never on the command line or in the environment of the child process, and their output SHALL be scrubbed of any connection URL before logging.

@@ -87,7 +87,7 @@ pub(super) async fn restore(path: &str, key_file: Option<&str>) -> Result<PathBu
         }
     }
     empty(&mut conn).await?;
-    verify::load(set, &manifest, &app, &mut conn).await?;
+    verify::load(set, &manifest, &app, &admin).await?;
     fs::rename(stage.path(), &blobs)?;
     if key_file.is_some() {
         let mut file = private(&target)?;

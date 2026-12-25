@@ -76,6 +76,41 @@ fn refused_connection_error_hides_password() {
     assert!(!logs.contains("hunter2"), "{logs}");
 }
 
+/// A restore that stopped before its last step still accepts old sync states.
+#[test]
+fn an_unfinished_restore_refuses_to_start() {
+    let addr = format!("127.0.0.1:{}", closed_port());
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let test_db = runtime.block_on(stube_db::testing::TestDb::new()).unwrap();
+    runtime
+        .block_on(async {
+            stube_sdk::db::sqlx::query("CREATE SCHEMA stube_restore_incomplete")
+                .execute(test_db.db().pool())
+                .await
+        })
+        .unwrap();
+
+    let Output {
+        status,
+        stdout,
+        stderr,
+    } = server(&addr, Some(test_db.url()), "30s")
+        .0
+        .output()
+        .unwrap();
+
+    assert!(!status.success(), "{status:?}");
+    let logs = format!(
+        "{}{}",
+        String::from_utf8_lossy(&stdout),
+        String::from_utf8_lossy(&stderr)
+    );
+    assert!(
+        logs.contains("restore into this database did not finish"),
+        "{logs}"
+    );
+}
+
 /// The transcode cache lives in the module's scratch directory, so a cache above its
 /// quota aborts startup naming the key (music design D17).
 #[test]
