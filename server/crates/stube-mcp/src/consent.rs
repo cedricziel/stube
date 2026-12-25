@@ -6,8 +6,7 @@ use std::sync::Arc;
 
 use stube_sdk::events::{Events, NewEvent};
 use stube_sdk::mcp::{
-    ConsentChoice, ConsentExtension, ConsentItem, ConsentRequest, ConsentSection, Exposure,
-    ToolAnnotations,
+    ConsentChoice, ConsentExtension, ConsentItem, ConsentRequest, ConsentSection, ToolAnnotations,
 };
 use stube_sdk::{
     AccountId, BoxFuture, ClientId, GlobalId, HouseholdId, HouseholdTx, Problem, Role,
@@ -15,6 +14,7 @@ use stube_sdk::{
 
 use crate::approvals::Approvals;
 use crate::catalog::satisfies;
+use crate::confirm::{deletes, exposes};
 
 /// The event emitted when an approval is granted.
 pub const APPROVAL_CREATED: &str = "dev.stube.core.mcp-approval.created";
@@ -184,7 +184,7 @@ impl Consent {
 
     /// The screen over every tool of `catalog`, with the scopes each call needs and what its
     /// contribution says it may do; a tool without a contribution is shown as one that
-    /// changes data.
+    /// can delete.
     #[must_use]
     pub fn for_catalog(catalog: &crate::catalog::Catalog, approvals: Arc<dyn Approvals>) -> Self {
         let tools = catalog
@@ -195,12 +195,12 @@ impl Consent {
                     name: entry.name().to_owned(),
                     title: tool.map_or_else(|| entry.name().to_owned(), |tool| tool.title.clone()),
                     scopes: entry.scopes().to_vec(),
-                    access: tool
-                        .map_or(ToolAccess::Change, |tool| ToolAccess::of(tool.annotations)),
-                    outside: tool.is_some_and(|tool| {
-                        tool.annotations.open_world
-                            || tool.exposure == Exposure::ExposesOutsideHousehold
-                    }),
+                    // Without a contribution nothing is known, so assume the most.
+                    access: match tool {
+                        Some(tool) if !deletes(tool) => ToolAccess::of(tool.annotations),
+                        _ => ToolAccess::Delete,
+                    },
+                    outside: tool.is_some_and(exposes),
                 }
             })
             .collect();

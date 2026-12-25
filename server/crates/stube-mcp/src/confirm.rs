@@ -217,14 +217,20 @@ fn lists(approval: &Approval, name: &str) -> bool {
 
 /// Whether a call of `tool` can put data outside the household; no standing approval
 /// covers that.
-fn exposes(tool: &ToolSpec) -> bool {
+pub(crate) fn exposes(tool: &ToolSpec) -> bool {
     tool.annotations.open_world || tool.exposure == Exposure::ExposesOutsideHousehold
+}
+
+/// Whether a call of `tool` can delete or overwrite data. Either way a contribution can say
+/// so is enough: when the two disagree, asking once too often is the safe side.
+pub(crate) fn deletes(tool: &ToolSpec) -> bool {
+    tool.annotations.destructive || tool.exposure == Exposure::DeletesData
 }
 
 /// Whether a call of `tool` needs the person's agreement, standing or for this call.
 #[must_use]
 pub fn needs_confirmation(tool: &ToolSpec) -> bool {
-    tool.annotations.destructive || exposes(tool)
+    deletes(tool) || exposes(tool)
 }
 
 /// The refusal for a client that cannot ask, in words the person can act on. A guest is
