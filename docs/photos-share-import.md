@@ -42,7 +42,9 @@ A share you added shows in the Imports list and in the tray above the navigation
 - **Left out** and **Too large** mean the file was not added, and say why.
 - **Needs you** is a held item: it stopped and waits for your decision, for example "This didn't finish. Retry or discard?", a sign-in that has to be renewed, or "Confirm who can see the album." Nothing is deleted while it waits; you retry it or discard it.
 
-The upload runs while Photos is open. If you close the app, a share you confirmed is taken up again the next time you open Photos, and files already added are not sent twice.
+On Android the upload goes on when you switch to another app or turn the screen off, and a notification, **Adding shared photos**, shows how far it is. If a backup runs at the same time, one notification shows both. A share that waits for Wi-Fi or for you does not keep the notification up.
+
+If you swipe Photos away from the recent apps, or Android stops it, a share you confirmed is taken up again the next time you open Photos, and files already added are not sent twice.
 
 ## On an iPhone
 
