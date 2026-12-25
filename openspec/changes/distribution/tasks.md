@@ -183,3 +183,7 @@ Requires: api-gateway group 13 ("OpenAPI document (scope `server`)"); api-gatewa
 ## 30. Household proof on a new cluster (group 19.3)
 
 - [x] 30.1 Run `deploy/tests/recovery.sh` with `household.py` against disposable local clusters. Sign up, invite another member, upload originals, share one file, make an album, restore the scheduled set after source removal and repeat authorized and denied reads.
+
+## 31. Operator recovery guide (group 22)
+
+- [x] 31.1 Prove the recovery overlay mounts only the selected destination read-only at /recovery and writes to the replacement data volume with `test_recovery_overlay`. Document key custody, exclusions, retry and the clean restore drill.
