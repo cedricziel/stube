@@ -1,5 +1,6 @@
 //! A single shared calendar in each participating household.
 mod api;
+mod dav;
 use stube_ical::Series;
 use stube_sdk::{
     Capability, CoreProblem, HouseholdTx, Manifest, Migration, Module, ModuleCtx, Principal,
@@ -19,9 +20,14 @@ impl Module for Calendar {
         Manifest::new("calendar", env!("CARGO_PKG_VERSION"))
             .contract("^1.14")
             .default_enabled(false)
+            .protocols(&["caldav"])
             .capabilities(&[Capability::Db, Capability::Authz, Capability::Mcp])
     }
     fn contribute(&self, c: &mut stube_sdk::Contributions) -> Result<(), stube_sdk::ModuleError> {
+        c.add(stube_sdk::WellKnownClaim::new("caldav", "/dav/calendar/"));
+        for route in dav::routes() {
+            c.add(route);
+        }
         for r in api::routes() {
             c.add(r);
         }

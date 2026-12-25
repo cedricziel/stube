@@ -398,6 +398,15 @@ class _Headline extends StatelessWidget {
               style: style.bodyMedium,
             ),
           ],
+          if (status.unreadSharedCount > 0 &&
+              status.phase != PhotosBackupPhase.backingUp) ...<Widget>[
+            SizedBox(height: tokens.space1),
+            Text(
+              '${_items(status.unreadSharedCount)} couldn’t be read from '
+              'iCloud. Stube tries again later.',
+              style: style.bodyMedium,
+            ),
+          ],
           if (counting && status.phase == PhotosBackupPhase.idle) ...<Widget>[
             SizedBox(height: tokens.space1),
             Text('Checking for new photos…', style: style.bodyMedium),

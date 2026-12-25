@@ -1,0 +1,242 @@
+//! Household weekly assignments.
+use crate::shopping::Shopping;
+use futures_util::TryStreamExt as _;
+use serde::Serialize;
+use serde_json::json;
+use std::collections::BTreeSet;
+use stube_sdk::{
+    BoxFuture, FieldError, GlobalId, HouseholdTx, ModuleCtx, ObjectResolver, ObjectSummary, Page,
+    PageRequest, Principal, Problem, TxScope,
+    authz::{AuthzTypeDef, ObjectRef},
+    db::sqlx,
+    exports::ExportSink,
+    query_fingerprint,
+    time::{Date, OffsetDateTime},
+};
+use uuid::Uuid;
+
+pub(super) fn chore_type() -> AuthzTypeDef {
+    AuthzTypeDef::new("chore")
+        .permission("view", ["household:edit"])
+        .permission("edit", ["household:edit"])
+        .visibility("view")
+}
+
+/// One weekly household commitment.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Chore {
+    /// Local chore ID.
+    pub id: Uuid,
+    /// Member-entered description.
+    pub title: String,
+    /// Next occurrence as a calendar date.
+    pub due_on: String,
+    /// Only present while the assignee can edit the household.
+    pub assignee: Option<stube_sdk::AccountId>,
+}
+
+async fn editors(ctx: &ModuleCtx, tx: &mut HouseholdTx) -> Result<BTreeSet<Uuid>, Problem> {
+    let home = ObjectRef::new("core/household", tx.household().uuid());
+    Ok(ctx
+        .authz()?
+        .list_subjects(tx, &home, "edit")
+        .await?
+        .into_iter()
+        .filter(|s| s.type_name == "core/account" && s.relation.is_none())
+        .map(|s| s.id)
+        .collect())
+}
+
+fn invalid(path: &str) -> Problem {
+    Problem::validation([FieldError::new(path, "Enter a valid weekly assignment.")])
+}
+
+fn date(value: &str) -> Result<Date, Problem> {
+    use stube_sdk::time::format_description::parse_borrowed;
+    let fmt = parse_borrowed::<2>("[year]-[month]-[day]").map_err(|e| Problem::internal(&e))?;
+    Date::parse(value, &fmt)
+        .ok()
+        .filter(|d| d.year() > 0 && value.len() == 10 && d.to_string() == value)
+        .ok_or_else(|| invalid("/due_on"))
+}
+
+/// A transaction authorized for household chores.
+#[derive(Debug)]
+pub struct Chores(HouseholdTx);
+impl From<Shopping> for Chores {
+    fn from(shop: Shopping) -> Self {
+        Self(shop.into_transaction())
+    }
+}
+impl Chores {
+    /// Checks current household access, including before replay.
+    ///
+    /// # Errors
+    /// Returns forbidden without household edit.
+    pub async fn open(ctx: &ModuleCtx, p: &Principal) -> Result<Self, Problem> {
+        Shopping::open(ctx, p).await.map(Self::from)
+    }
+    /// Assign a weekly chore to a current editor.
+    ///
+    /// # Errors
+    /// Invalid dates, titles or assignments fail validation.
+    pub async fn add(
+        &mut self,
+        ctx: &ModuleCtx,
+        title: &str,
+        due_on: &str,
+        assignee: Uuid,
+    ) -> Result<Chore, Problem> {
+        let title = title.trim();
+        if title.is_empty() || title.contains('\0') || title.chars().count() > 200 {
+            return Err(invalid("/title"));
+        }
+        let due = date(due_on)?;
+        if !editors(ctx, &mut self.0).await?.contains(&assignee) {
+            return Err(invalid("/assignee"));
+        }
+        let id = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO chores(household_id,id,title,due_on,assignee) VALUES($1,$2,$3,$4,$5)",
+        )
+        .bind(self.0.household())
+        .bind(id)
+        .bind(title)
+        .bind(due)
+        .bind(assignee)
+        .execute(self.0.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+        Ok(Chore {
+            id,
+            title: title.to_owned(),
+            due_on: due_on.to_owned(),
+            assignee: Some(
+                stube_sdk::AccountId::from_uuid(assignee).map_err(|e| Problem::internal(&e))?,
+            ),
+        })
+    }
+    /// Returns the transaction for atomic reply storage and commit.
+    #[must_use]
+    pub fn into_transaction(self) -> HouseholdTx {
+        self.0
+    }
+}
+
+/// Read assignments, hiding assignees who can no longer edit.
+///
+/// # Errors
+/// Returns forbidden without edit or validation for a bad cursor.
+pub async fn list(
+    ctx: &ModuleCtx,
+    p: &Principal,
+    request: &PageRequest,
+) -> Result<Page<Chore>, Problem> {
+    const OP: &str = "tasks_list_chores";
+    let mut tx = Chores::open(ctx, p).await?.into_transaction();
+    let fp = query_fingerprint(request)?;
+    let after = match &request.cursor {
+        None => Uuid::nil(),
+        Some(cursor) => serde_json::from_value(ctx.cursors().open(p, OP, fp, cursor)?)
+            .map_err(|e| Problem::internal(&e))?,
+    };
+    let limit = request.limit();
+    let mut rows: Vec<(Uuid, String, Date, Uuid)> = sqlx::query_as(
+        "SELECT id,title,due_on,assignee FROM chores WHERE id>$1 ORDER BY id LIMIT $2",
+    )
+    .bind(after)
+    .bind(i64::from(limit) + 1)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    let allowed = editors(ctx, &mut tx).await?;
+    tx.commit().await?;
+    let next_cursor = if rows.len() > limit as usize {
+        rows.pop();
+        rows.last()
+            .map(|row| ctx.cursors().seal(p, OP, fp, &json!(row.0)))
+            .transpose()?
+    } else {
+        None
+    };
+    let items = rows
+        .into_iter()
+        .map(|(id, title, due, account)| Chore {
+            id,
+            title,
+            due_on: due.to_string(),
+            assignee: allowed
+                .get(&account)
+                .and_then(|id| stube_sdk::AccountId::from_uuid(*id).ok()),
+        })
+        .collect();
+    Ok(Page { items, next_cursor })
+}
+
+pub(super) struct Resolver;
+impl ObjectResolver for Resolver {
+    fn object_type(&self) -> &'static str {
+        "tasks/chore"
+    }
+    fn resolve<'a>(
+        &'a self,
+        ctx: &'a ModuleCtx,
+        scope: &'a TxScope,
+        ids: &'a [GlobalId],
+    ) -> BoxFuture<'a, Result<Vec<ObjectSummary>, Problem>> {
+        Box::pin(async move {
+            let ids: Vec<_> = ids
+                .iter()
+                .filter(|id| id.module() == "tasks" && id.type_name() == "chore")
+                .map(GlobalId::uuid)
+                .collect();
+            let mut tx = ctx.begin(scope).await?;
+            let rows: Vec<(Uuid, String, OffsetDateTime)> =
+                sqlx::query_as("SELECT id,title,updated_at FROM chores WHERE id=ANY($1)")
+                    .bind(ids)
+                    .fetch_all(tx.conn())
+                    .await
+                    .map_err(|e| Problem::internal(&e))?;
+            tx.commit().await?;
+            rows.into_iter()
+                .map(|(id, title, updated)| {
+                    let id = GlobalId::from_parts("tasks", "chore", id)
+                        .map_err(|e| Problem::internal(&e))?;
+                    Ok(ObjectSummary::new(
+                        id,
+                        self.object_type(),
+                        title,
+                        "list",
+                        updated,
+                        "/tasks/chores",
+                    ))
+                })
+                .collect()
+        })
+    }
+}
+
+pub(super) async fn export(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    out: &mut dyn ExportSink,
+) -> Result<(), Problem> {
+    let allowed: Vec<_> = editors(ctx, tx).await?.into_iter().collect();
+    let mut file = out.file("tasks/chores.json").await?;
+    file.write_all(b"[")?;
+    let mut rows = sqlx::query_scalar::<_, String>(
+        "SELECT json_build_object('id',id,'title',title,'due_on',due_on,'frequency','weekly',
+ 'assignee',CASE WHEN assignee = ANY($1) THEN assignee END)::text FROM chores ORDER BY id",
+    )
+    .bind(allowed)
+    .fetch(tx.conn());
+    let mut first = true;
+    while let Some(row) = rows.try_next().await.map_err(|e| Problem::internal(&e))? {
+        if !first {
+            file.write_all(b",")?;
+        }
+        file.write_all(row.as_bytes())?;
+        first = false;
+    }
+    file.write_all(b"]")
+}

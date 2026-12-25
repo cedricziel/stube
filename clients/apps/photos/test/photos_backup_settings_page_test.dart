@@ -30,7 +30,7 @@ void main() {
     Set<String>? saved,
     List<LibraryAlbum> albums = const [_camera, _trips],
     bool knowsEmpty = true,
-    Future<bool> Function()? shared,
+    List<LibraryAlbum>? shared,
     Future<bool> Function(PhotosBackupChoices)? save,
     bool? phoneAlbums,
     ScheduleFailure? scheduleFailure,
@@ -48,7 +48,7 @@ void main() {
                 list: () async => albums,
                 cover: (_) async => null,
                 knowsEmpty: knowsEmpty,
-                mayHaveSharedAlbums: shared,
+                shared: shared == null ? null : () async => shared,
               ),
               read: () async =>
                   PhotosBackupChoices(albums: saved, phoneAlbums: phoneAlbums),
@@ -103,9 +103,7 @@ void main() {
     expect(switchedOn(tester), isFalse);
   });
 
-  testWidgets('automatic groups come after the own albums, under a heading', (
-    tester,
-  ) async {
+  testWidgets('automatic groups have a segment of their own', (tester) async {
     await show(
       tester,
       saved: {'camera'},
@@ -114,10 +112,13 @@ void main() {
         _camera,
       ],
     );
+    expect(find.text('Videos'), findsNothing);
 
-    double top(String words) => tester.getTopLeft(find.text(words)).dy;
-    expect(top('Camera'), lessThan(top('Automatic groups')));
-    expect(top('Automatic groups'), lessThan(top('Videos')));
+    await tester.tap(find.text('Automatic'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Videos'), findsOneWidget);
+    expect(find.text('Camera'), findsNothing);
   });
 
   testWidgets('without automatic groups there is no heading for them', (
@@ -128,20 +129,22 @@ void main() {
     expect(find.text('Automatic groups'), findsNothing);
   });
 
-  testWidgets('settings_say_that_icloud_shared_albums_are_left_out', (
+  testWidgets('a ticked shared album is saved beside all photos', (
     tester,
   ) async {
-    await show(tester, shared: () async => true);
-    await tester.tap(find.text('Selected albums'));
+    await show(
+      tester,
+      shared: const [LibraryAlbum(id: 'party', name: 'Party', count: 2)],
+    );
+    expect(saveAction(tester), isNull, reason: 'never ticked for the person');
+
+    await tester.tap(find.text('Party'));
+    await tester.pump();
+    await tester.tap(_save);
     await tester.pumpAndSettle();
 
-    expect(
-      find.text(
-        'iCloud Shared Albums aren’t backed up. To keep a photo from one, save '
-        'it to your library first.',
-      ),
-      findsOneWidget,
-    );
+    expect(choices.single.albums, isNull);
+    expect(choices.single.sharedAlbums, {'party'});
   });
 
   testWidgets('settings_change_the_selection', (tester) async {

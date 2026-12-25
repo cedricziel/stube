@@ -837,7 +837,10 @@ async fn a_restore_asks_first_and_runs_once_confirmed() {
     );
 
     // What the refusal tells the person to do: approve again with the box on the page.
-    let label = page.body.find("Let it delete without asking me").unwrap();
+    let label = page
+        .body
+        .find("Let it delete or overwrite without asking me")
+        .unwrap();
     let start = page.body[..label].rfind("name=\"choice.").unwrap() + "name=\"".len();
     let box_name = page.body[start..].split('"').next().unwrap();
     let (_, access) = approve(&[(box_name, "on")]);

@@ -16,11 +16,11 @@
 
 ## 5. Find the shared calendar on a phone
 
-- [ ] 5.1 Start with `calendar_discovery_requires_bound_member`. Add the well-known claim, principal and home discovery, scoped collection properties, protocol exemption and setup instructions.
+- [x] 5.1 Start with `calendar_discovery_requires_bound_member`. Add the well-known claim, principal and home discovery, scoped collection properties, protocol exemption and setup instructions.
 
 ## 6. Refresh a series on another phone
 
-- [ ] 6.1 Start with `calendar_report_hides_revoked_series`. Serve authorized calendar-query, multiget, GET and HEAD with ETags. Check denied reports, foreign hrefs and private controls.
+- [x] 6.1 Start with `calendar_report_hides_revoked_series`. Serve authorized calendar-query, multiget, GET and HEAD with ETags. Check denied reports, foreign hrefs and private controls.
 
 ## 7. Move one pickup from a phone
 

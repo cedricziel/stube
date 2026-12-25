@@ -53,6 +53,13 @@ class ImageRulesTest(unittest.TestCase):
             }.issubset(packages)
         )
 
+    def test_database_healthcheck_waits_for_tcp(self) -> None:
+        # The image's first-run server listens on the socket only, so a socket check
+        # reports healthy before `upgrade` can connect.
+        compose = (check_deploy.ROOT / "deploy/compose/compose.yaml").read_text()
+
+        self.assertRegex(compose, r"pg_isready -h 127\.0\.0\.1 ")
+
     def test_unpinned_from_is_reported(self) -> None:
         dockerfile = "FROM rust:1-trixie AS build\nFROM build AS again\n" + DOCKERFILE
         errors = image_errors(dockerfile)

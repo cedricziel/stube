@@ -15,6 +15,9 @@ kind = "module"
 workspace = true
 
 [dependencies]
+stube-dav.workspace = true
+quick-xml.workspace = true
+futures-util = { workspace = true, default-features = false, features = ["std"] }
 axum = { workspace = true, default-features = false, features = ["json"] }
 http.workspace = true
 serde.workspace = true

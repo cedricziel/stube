@@ -23,7 +23,7 @@ pub const APPROVAL_CREATED: &str = "dev.stube.core.mcp-approval.created";
 const UNATTENDED: &str = "unattended_writes";
 
 /// The words beside that choice; a refused call tells the person to tick them.
-pub const UNATTENDED_LABEL: &str = "Let it delete without asking me";
+pub const UNATTENDED_LABEL: &str = "Let it delete or overwrite without asking me";
 
 /// One tool as the consent screen shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,8 +116,8 @@ fn changes(exposed: &[&ConsentTool], role: Role) -> Option<ConsentSection> {
     let mut items = Vec::new();
     if deletes {
         items.push(ConsentItem::note(
-            "It asks you before it uses a tool that can delete. If the app cannot ask, Stube \
-             refuses.",
+            "It asks you before it uses a tool that can delete or overwrite. If the app cannot \
+             ask, Stube refuses.",
             false,
         ));
     }
@@ -503,7 +503,7 @@ mod tests {
                 "# Photos tools",
                 "Publish album: can see, change and delete, and send data outside your household",
                 "# Changes",
-                ": It asks you before it uses a tool that can delete. If the app cannot ask, \
+                ": It asks you before it uses a tool that can delete or overwrite. If the app cannot ask, \
                  Stube refuses.",
                 ": It can make other changes without asking you each time.",
                 ": Tools that send data outside your household always ask, whatever you choose \

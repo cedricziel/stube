@@ -17,9 +17,11 @@ import 'package:photos/backup/backup_ledger.dart';
 import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/backup/backup_problem.dart' show StorageScope;
 import 'package:photos/backup/backup_run.dart';
+import 'package:photos/backup/covered_library.dart';
 import 'package:photos/backup/existing_device_folders.dart';
 import 'package:photos/backup/files_target.dart';
 import 'package:photos/backup/foreground_run.dart';
+import 'package:photos/backup/library_scan.dart';
 import 'package:photos/backup/library_source.dart';
 import 'package:photos/backup/media_store_content.dart';
 import 'package:photos/backup/run_progress.dart';
@@ -699,6 +701,73 @@ void main() {
           },
         );
       }
+
+      test('a_shared_live_photo_is_its_still_alone_with_videos_off', () async {
+        policy = const BackupPolicy(includeVideos: false);
+        library.assetList = [photo(1, paired: 'IMG_1.MOV')];
+        library.shared = {
+          'trip': [photo(9, paired: 'IMG_9.MOV')],
+        };
+
+        final ended = await runOnce(with_: runner(sharedAlbums: {'trip'}));
+
+        expect((ended.uploaded, ended.stopReason), (2, null));
+        expect(linkedNames().toSet(), {'IMG_1.jpg', 'IMG_9.jpg'});
+        expect(await ledger.asset(key('p9', 'paired_video')), isNull);
+        expect(await ledger.unreadSharedIds('dev-1'), isEmpty);
+        // Nothing is left that the Backup screen would call not backed up.
+        expect(
+          await countNotRecorded(
+            coveredLibrary(library, sharedAlbums: {'trip'}),
+            ledger,
+            'dev-1',
+            includeVideos: false,
+          ),
+          0,
+        );
+
+        // Videos turned on later: both paired videos, the own and the shared, wait again.
+        policy = const BackupPolicy();
+        Future<int?> count() => countNotRecorded(
+          coveredLibrary(library, sharedAlbums: {'trip'}),
+          ledger,
+          'dev-1',
+          includeVideos: true,
+        );
+        expect(await count(), 2);
+
+        final later = await runOnce(with_: runner(sharedAlbums: {'trip'}));
+
+        expect((later.uploaded, later.stopReason), (2, null));
+        expect(await status('p1', 'paired_video'), 'done');
+        expect(await status('p9', 'paired_video'), 'done');
+        expect(await count(), 0);
+      });
+
+      test('nothing_of_an_unticked_shared_album_is_sent', () async {
+        library.assetList = [];
+        library.shared = {
+          'trip': [photo(9), photo(8)],
+        };
+        library.onOpen = (n) {
+          if (n >= 2) now = _offline;
+        };
+        await runOnce(with_: runner(sharedAlbums: {'trip'}, stagedAhead: 8));
+        library.onOpen = null;
+        now = _wifi;
+        library.opened.clear();
+        linker.requests.clear();
+        // Unticked, and its rows could not be dropped when that was saved.
+        library.shared = {};
+
+        final ended = await runOnce(with_: runner());
+
+        expect((ended.uploaded, ended.stopReason), (0, null));
+        expect(linker.requests, isEmpty);
+        expect(await ledger.asset(key('p9')), isNull);
+        expect(await ledger.asset(key('p8')), isNull);
+        expect(stagedFiles(), 0);
+      });
 
       test('a_leftover_upload_outside_them_is_not_sent', () async {
         library.assetList = [photo(4), photo(1)];

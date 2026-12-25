@@ -438,6 +438,20 @@ The albums offered on an iPhone SHALL be grouped as "My albums", "Shared" and "A
 - **WHEN** a group has no album
 - **THEN** it has no segment
 
+### Requirement: An unticked shared album is left out at once
+
+Taking a shared album out of the choice SHALL stop what waits for it, under "All photos" and "Selected albums", also when the phone cannot list the album. Nothing of it SHALL be sent afterwards. An item also in a still-ticked shared album SHALL stay. What the server already holds SHALL stay.
+
+#### Scenario: Unticked while it cannot be listed
+
+- **WHEN** the person unticks a shared album that is gone, cannot be listed or is hidden by limited access
+- **THEN** its items that were not sent yet are dropped, and none of them is sent
+
+#### Scenario: Its rows could not be dropped
+
+- **WHEN** the choice is saved while a run holds the backup, or the app is closed before the rows are dropped
+- **THEN** nothing of the album is sent, and the next run drops what waited
+
 ### Requirement: A shared item that cannot be read is said so
 
 An item of a shared album that cannot be read from iCloud SHALL be counted and named as "couldn't be read from iCloud", SHALL be tried again later with a wait that grows to at most one day, and SHALL count as not backed up until it is. "Back up now" SHALL try each waiting item once without waiting. It SHALL neither stop nor delay the backup of other items.

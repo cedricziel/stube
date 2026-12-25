@@ -15,6 +15,7 @@ use stube_sdk::{
 use uuid::Uuid;
 
 mod api;
+pub mod chores;
 pub mod shopping;
 
 #[cfg(test)]
@@ -62,23 +63,33 @@ impl Module for Tasks {
     }
 
     fn migrations(&self) -> &'static [Migration] {
-        &[Migration {
-            version: 1,
-            name: "shopping",
-            sql: include_str!("../migrations/0001_shopping.sql"),
-        }]
+        &[
+            Migration {
+                version: 1,
+                name: "shopping",
+                sql: include_str!("../migrations/0001_shopping.sql"),
+            },
+            Migration {
+                version: 2,
+                name: "chores",
+                sql: include_str!("../migrations/0002_chores.sql"),
+            },
+        ]
     }
 
     fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
         api::contribute(contributions)?;
         contributions.add(item_type());
+        contributions.add(chores::chore_type());
+        contributions.add::<Box<dyn ObjectResolver>>(Box::new(chores::Resolver));
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(Self::default()));
         contributions.add::<Box<dyn Exporter>>(Box::new(Self::default()));
         contributions.add(stube_web_embed::bundle!("web/dist"));
         contributions.add(
             ClientSurface::new()
                 .nav("Tasks", "list")
-                .route("/tasks/shopping"),
+                .route("/tasks/shopping")
+                .route("/tasks/chores"),
         );
         let empty = json!({"type":"object","properties":{},"additionalProperties":false});
         contributions.add(SettingsSchema::new(empty.clone(), empty));
@@ -167,6 +178,7 @@ impl Exporter for Tasks {
             }
             drop(rows);
             file.write_all(b"]")?;
+            chores::export(ctx, &mut tx, out).await?;
             tx.commit().await
         })
     }
