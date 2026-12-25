@@ -1457,9 +1457,13 @@ async fn start_identity_and_modules<'a>(
     let (identity, bff) =
         start_identity(services, core, identity_config, identity_pages, modules).await?;
     identity_api.set(identity.api_services());
+    let approvals = Arc::new(stube_mcp::approvals::Cache::new(Arc::new(
+        stube_mcp::approvals::PgApprovals::new(services.db.clone()),
+    )));
     if let Some((_, _, _, catalog)) = mcp {
         // Without it no consent grant records an approval, and `/mcp` answers every
-        // token with 401. Approvals are read live, never through the request path's cache.
+        // token with 401. Approvals are read live, never through the request path's cache,
+        // which only learns that one changed.
         identity.set_consent_extensions(vec![Arc::new(
             stube_mcp::consent::Consent::for_catalog(
                 catalog,
@@ -1468,7 +1472,8 @@ async fn start_identity_and_modules<'a>(
             .with_events(Arc::new(ModuleEvents::new(
                 stube_sdk::CORE_ID,
                 Arc::clone(&services.event_types),
-            ))),
+            )))
+            .with_cache(Arc::clone(&approvals)),
         )]);
     }
     let sweeper = stube_web::WebSessionSweeper::spawn(&bff);
@@ -1522,9 +1527,7 @@ async fn start_identity_and_modules<'a>(
                 config.rate_limit.requests_per_minute,
                 config.rate_limit.tool_call_burst,
             )),
-            Arc::new(stube_mcp::approvals::Cache::new(Arc::new(
-                stube_mcp::approvals::PgApprovals::new(services.db.clone()),
-            ))),
+            approvals,
         );
         let audit = tool_audit(services);
         // The gateway's per-IP limits first: they must run before any credential work.

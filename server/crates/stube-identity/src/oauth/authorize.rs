@@ -846,24 +846,28 @@ impl Authorizer {
             )
             .await?;
         }
-        if request.resource == self.mcp_resource() {
-            let client = ClientId::new(request.client.id.clone());
-            let consent = ConsentRequest::new(
+        let client = ClientId::new(request.client.id.clone());
+        let consent = (request.resource == self.mcp_resource()).then(|| {
+            ConsentRequest::new(
                 MCP_RESOURCE,
                 household,
                 account,
                 &client,
                 approval.scopes,
                 approval.role,
-            );
+            )
+        });
+        if let Some(consent) = &consent {
             self.consent
-                .mcp_granted(&mut tx, &consent, approval.choices)
+                .mcp_granted(&mut tx, consent, approval.choices)
                 .await
                 .map_err(AuthorizeError::Consent)?;
         }
-        tx.commit()
-            .await
-            .map_err(|p| AuthorizeError::Household(format!("{p:?}")))
+        let committed = tx.commit().await;
+        if let Some(consent) = &consent {
+            self.consent.mcp_after_grant(consent);
+        }
+        committed.map_err(|p| AuthorizeError::Household(format!("{p:?}")))
     }
 
     /// A household transaction as `account` consenting in `household`.

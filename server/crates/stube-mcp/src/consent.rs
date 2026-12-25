@@ -12,7 +12,7 @@ use stube_sdk::{
     AccountId, BoxFuture, ClientId, GlobalId, HouseholdId, HouseholdTx, Problem, Role,
 };
 
-use crate::approvals::Approvals;
+use crate::approvals::{Approvals, Cache};
 use crate::catalog::satisfies;
 use crate::confirm::{deletes, exposes};
 
@@ -161,6 +161,7 @@ pub struct Consent {
     tools: Vec<ConsentTool>,
     approvals: Arc<dyn Approvals>,
     events: Option<Arc<dyn Events>>,
+    cache: Option<Arc<Cache>>,
 }
 
 impl std::fmt::Debug for Consent {
@@ -179,6 +180,7 @@ impl Consent {
             tools,
             approvals,
             events: None,
+            cache: None,
         }
     }
 
@@ -211,6 +213,13 @@ impl Consent {
     #[must_use]
     pub fn with_events(mut self, events: Arc<dyn Events>) -> Self {
         self.events = Some(events);
+        self
+    }
+
+    /// The same screen, dropping a changed approval from `cache`, which `/mcp` reads.
+    #[must_use]
+    pub fn with_cache(mut self, cache: Arc<Cache>) -> Self {
+        self.cache = Some(cache);
         self
     }
 
@@ -265,6 +274,12 @@ impl ConsentExtension for Consent {
             .collect();
         sections.extend(changes);
         sections
+    }
+
+    fn after_grant(&self, req: &ConsentRequest<'_>) {
+        if let Some(cache) = &self.cache {
+            cache.forget(req.household, req.account, req.client);
+        }
     }
 
     fn on_granted<'a>(
