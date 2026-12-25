@@ -26,7 +26,7 @@ A backup set SHALL be a directory `<backups>/<kind>/<UTC timestamp>-<version>/` 
 
 ### Requirement: The database dump is consistent and bypasses row-level security safely
 
-`stube backup create` SHALL connect as the read-only role `stube_backup` (first-run-setup), SHALL hold one transaction open that exports a snapshot, and SHALL run `pg_dump --format=custom --no-owner --no-privileges --exclude-extension=vector --snapshot=<id>` so the dump and the blob list read the same instant. The dump SHALL include every `core` and `m_*` table. The server's application role SHALL NOT be used, because forced row-level security would make it dump zero rows.
+`stube backup create` SHALL connect as the read-only role `stube_backup` (first-run-setup), SHALL hold one transaction open that exports a snapshot, and SHALL run `pg_dump --format=custom --no-owner --no-privileges --schema=core --schema=m_* --snapshot=<id>` so the dump and the blob list read the same instant. The dump SHALL include every `core` and `m_*` table. The server's application role SHALL NOT be used, because forced row-level security would make it dump zero rows.
 
 #### Scenario: Complete dump
 

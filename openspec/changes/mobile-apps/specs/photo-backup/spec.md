@@ -266,6 +266,18 @@ The Photos app SHALL show the backup state (up to date, backing up with item and
 - **WHEN** three items failed because the platform could not read them
 - **THEN** the backup screen lists them with their names and the reason, and "Retry failed" requeues them
 
+#### Scenario: Automatic backup has not finished for a day
+
+- **WHEN** automatic backup has been on for at least 24 hours without a completed run in the last 24 hours
+- **THEN** Backup shows how long it has been since the later of enabling it and the last completion, with the latest stop reason since then if known
+- **AND** Library shows the same warning unless that stop only waits for the phone's network or power conditions
+- **AND** handing off as many uploads as the system accepts does not restart the clock, even across repeated partial runs
+
+#### Scenario: Automatic backup is off
+
+- **WHEN** the person has disabled automatic backup
+- **THEN** the app shows no overdue warning and does not open the ledger to check for one
+
 #### Scenario: Signed out in the background
 
 - **WHEN** the refresh token was rejected during a background run a day ago

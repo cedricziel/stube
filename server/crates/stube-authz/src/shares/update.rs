@@ -23,8 +23,8 @@ use uuid::Uuid;
 
 use super::{
     Audience, ShareItem, ShareRow, ShareSubject, audience, described, guard_object_writes,
-    is_share, module_enabled, parse_expiry, parse_share_id, reference, refuse_link, share_item,
-    share_role, validate_subject,
+    is_share, member_role, module_enabled, parse_expiry, parse_share_id, reference, refuse_link,
+    share_item, validate_subject,
 };
 use crate::http::Api;
 use crate::{events, write};
@@ -193,7 +193,7 @@ pub async fn update(
     let before = stored(&mut tx, api, household, id).await?;
     if_match.check(&before.etag())?;
     let after = changed(&before, household, change)?;
-    let role = share_role(api.engine(), &object, &after.key.relation)?;
+    let role = member_role(api.engine(), &object, &after.key.relation)?;
     if !api
         .engine()
         .check(&mut tx, principal, &role.implies, &object)
