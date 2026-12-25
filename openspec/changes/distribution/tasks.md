@@ -191,3 +191,9 @@ Requires: api-gateway group 13 ("OpenAPI document (scope `server`)"); api-gatewa
 ## 32. Image recovery drill (group 19.3)
 
 - [x] 32.1 Run `deploy/tests/compose_recovery.sh` in the image job against stube:ci. Use a unique project, a separate tmpfs destination and fresh volumes after teardown. Verify the scheduled copy, missing marker refusal, invitation, restored bytes and authorization.
+
+## 33. Version numbers after a restore
+
+- [x] 33.1 Add `core.next_version(n)` and the floor a restore records and a start applies. Prove with `stube-db/tests/versions.rs`, `a_start_raises_the_version_floor_a_restore_recorded` and the restore finish test.
+- [ ] 33.2 Raise the Files node versions and photo album revisions with `core.next_version`, inserts of existing keys included.
+- [ ] 33.3 Raise the remaining client-sent counters with it: shopping list, account, household settings, web desktop.

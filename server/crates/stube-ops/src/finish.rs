@@ -9,7 +9,7 @@ use std::path::Path;
 
 use sqlx::{Connection, Executor, PgConnection};
 use stube_db::invariants::RESTORE_MARKER;
-use stube_db::restores;
+use stube_db::{restores, versions};
 use url::Url;
 
 use super::{Error, Result, private};
@@ -63,7 +63,8 @@ fn sync_parent(path: &Path) -> Result<()> {
 }
 
 /// Gives every household an ACL epoch no server has issued, so every sync state from
-/// before answers 410, records the restore and removes the marker, in one transaction.
+/// before answers 410, records the restore and the floor of the version numbers, and
+/// removes the marker, in one transaction.
 ///
 /// The dump rewinds the revision sequence to the backup, and the old server went on
 /// issuing from there. It counts up, so the sequence first jumps to the time of this
@@ -85,6 +86,7 @@ pub(super) async fn finish(admin: &Url, backup_taken_at: &str) -> Result<()> {
     )
     .await?;
     restores::record(&mut tx, backup_taken_at).await?;
+    versions::record_floor(&mut tx).await?;
     tx.execute(sqlx::AssertSqlSafe(format!("DROP SCHEMA {RESTORE_MARKER}")))
         .await?;
     tx.commit().await?;
@@ -227,6 +229,12 @@ mod tests {
         assert_eq!(restores.as_array().map(Vec::len), Some(2), "{restores}");
         assert_eq!(restores[0]["backup_taken_at"], "2026-01-02T03:04:05Z");
         assert_ne!(restores[0]["id"], restores[1]["id"]);
+        // What a server start raises `core.next_version` to.
+        versions::raise_floor(db.db()).await?;
+        let floor: i64 = sqlx::query_scalar("SELECT core.next_version(0)")
+            .fetch_one(&mut conn)
+            .await?;
+        assert!(floor > 1_700_000_000_000_000, "{floor}");
         let second = epochs(&mut conn).await.map_err(|_| "epochs")?;
         assert!(second.iter().min() > first.iter().max(), "{second:?}");
         Ok(())

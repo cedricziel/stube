@@ -241,6 +241,20 @@ Each restore SHALL add an entry with a new id and the time the restored backup w
 - **WHEN** a household-scoped transaction or the settings store addresses the list
 - **THEN** it can neither read it as a setting nor change it
 
+### Requirement: A restore never gives a version number twice
+
+A version number that a client sends back as a precondition SHALL be raised with `core.next_version(n)`: `n + 1`, or the floor when that is higher. The floor SHALL be 0 until a restore records its time in microseconds, in the same transaction as the ACL epochs. Every process SHALL raise the floor to the recorded one before it serves or runs a job, SHALL NOT lower it, and SHALL NOT start when it cannot. Restored numbers SHALL stay as they are.
+
+#### Scenario: A change after a restore
+
+- **WHEN** a counter is raised after a restore
+- **THEN** the new number is above any number the instance gave before the restore
+
+#### Scenario: Never restored
+
+- **WHEN** a counter is raised on an instance that was never restored
+- **THEN** the new number is one more than the old
+
 ### Requirement: Backup and restore tools use no command-line secrets
 
 `pg_dump`, `pg_restore` and `pg_isready` SHALL receive credentials through a temporary `PGPASSFILE` with mode `0600` that is removed on exit, never on the command line or in the environment of the child process, and their output SHALL be scrubbed of any connection URL before logging.
