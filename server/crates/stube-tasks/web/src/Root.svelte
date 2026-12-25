@@ -176,7 +176,7 @@
       </Button>
     </form>
     <div role="status">
-      {#if retry}Couldn’t confirm the change. <Button
+      {#if retry && !saving}Couldn’t confirm the change. <Button
           onclick={() => {
             if (retry) void save(retry);
           }}
