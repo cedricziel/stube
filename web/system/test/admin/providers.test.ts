@@ -146,26 +146,45 @@ describe("Admin: sign-in providers", () => {
     });
   });
 
-  it("provider_in_use_stays", async () => {
+  it("removal_is_confirmed_and_a_provider_in_use_stays", async () => {
     const user = userEvent.setup();
+    let deletes = 0;
     openAdmin({
       route: "/sign-in",
       api: {
         ...api(),
-        [`DELETE ${PATH}/${id}`]: () =>
-          problem(409, "urn:stube:problem:conflict", "Conflict", {
-            detail: "accounts are linked to this provider",
-          }),
+        [`DELETE ${PATH}/${id}`]: () => {
+          deletes += 1;
+          return deletes === 1
+            ? problem(409, "urn:stube:problem:conflict", "Conflict", {
+                detail: "accounts are linked to this provider",
+              })
+            : new Response(null, { status: 204 });
+        },
       },
     });
     await manage(user);
-    await user.click(
-      await screen.findByRole("button", { name: "Edit Kanidm" }),
-    );
-    await user.click(screen.getByRole("button", { name: "Remove provider" }));
+    const remove = async () => {
+      await user.click(
+        await screen.findByRole("button", { name: "Edit Kanidm" }),
+      );
+      await user.click(screen.getByRole("button", { name: "Remove provider" }));
+      return within(
+        await screen.findByRole("dialog", { name: "Remove Kanidm?" }),
+      );
+    };
+    const ask = await remove();
+    expect(ask.getByText(/join rules that use it/)).toBeTruthy();
+    await user.click(ask.getByRole("button", { name: "Cancel" }));
+    expect(deletes).toBe(0);
+    const again = await remove();
+    await user.click(again.getByRole("button", { name: "Remove provider" }));
     expect(
       await screen.findByText("accounts are linked to this provider"),
     ).toBeTruthy();
+    const last = await remove();
+    await user.click(last.getByRole("button", { name: "Remove provider" }));
+    expect(await screen.findByText("No providers yet.")).toBeTruthy();
   });
 
   it("axe_clean", async () => {

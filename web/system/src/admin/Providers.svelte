@@ -33,6 +33,8 @@
   let open = $state(false);
   /** The provider the form changes; null while adding one. */
   let editing = $state<IdentityProvider | null>(null);
+  /** The provider whose removal waits for confirmation. */
+  let confirming = $state<IdentityProvider | null>(null);
   let name = $state("");
   let slug = $state("");
   let issuer = $state("");
@@ -156,12 +158,16 @@
     });
   };
 
-  const remove = (provider: IdentityProvider): Promise<void> =>
-    submit(async () => {
+  async function remove(provider: IdentityProvider): Promise<void> {
+    failure = null;
+    try {
       await call(ctx.api, "DELETE", pathOf(provider), { signal: ctx.signal });
       providers = providers.filter((p) => p.id !== provider.id);
-      return "Provider removed.";
-    });
+      ctx.toast(`${provider.display_name} was removed.`);
+    } catch (error) {
+      failure = explain(error);
+    }
+  }
 
   async function toggle(
     provider: IdentityProvider,
@@ -330,7 +336,10 @@
       <Button
         variant="danger"
         disabled={busy}
-        onclick={() => void remove(provider)}
+        onclick={() => {
+          open = false;
+          confirming = provider;
+        }}
       >
         Remove provider
       </Button>
@@ -349,6 +358,37 @@
       loading={busy}
     >
       {editing ? "Save" : "Add provider"}
+    </Button>
+  {/snippet}
+</Dialog>
+
+<Dialog
+  bind:open={
+    () => confirming !== null,
+    (open) => {
+      if (!open) confirming = null;
+    }
+  }
+  title="Remove {confirming?.display_name ?? ''}?"
+  description="Nobody can sign in with it any more, and join rules that use it are removed too."
+>
+  {#snippet actions()}
+    <Button
+      onclick={() => {
+        confirming = null;
+      }}
+    >
+      Cancel
+    </Button>
+    <Button
+      variant="danger"
+      onclick={() => {
+        const provider = confirming;
+        confirming = null;
+        if (provider) void remove(provider);
+      }}
+    >
+      Remove provider
     </Button>
   {/snippet}
 </Dialog>

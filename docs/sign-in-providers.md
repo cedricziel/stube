@@ -60,6 +60,6 @@ To stop everyone signing in through a provider, turn off its switch under **Sign
 
 | What you see | What to do |
 | --- | --- |
-| **No Stube account is linked** | Sign in to Stube another way, then [link the account](#3-link-your-account). |
+| "No Stube account is linked to …" on the sign-in page | Sign in to Stube another way, then [link the account](#3-link-your-account). |
 | "That sign-in did not work" | Try again, in the same browser and within 10 minutes. If it keeps failing, check the client secret and that the person is allowed to use Stube at the provider. The server log gives the reason under `upstream sign-in failed`. |
 | The issuer URL is refused when you add the provider | Check the [requirements](#before-you-start). The URL must match the `issuer` in the provider's `/.well-known/openid-configuration` exactly, including any trailing slash. |
