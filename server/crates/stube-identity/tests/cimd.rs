@@ -93,6 +93,33 @@ async fn valid_document_becomes_a_cimd_client() {
 }
 
 #[tokio::test]
+async fn grants_stube_does_not_offer_are_left_out() {
+    let fx = Fixture::new().await;
+    let docs = Arc::new(Documents::default());
+    let mut doc = document(URL);
+    doc["grant_types"] = json!([
+        "authorization_code",
+        "refresh_token",
+        "urn:ietf:params:oauth:grant-type:jwt-bearer",
+    ]);
+    docs.serve(URL, doc, None);
+    let client = cimd(&fx, &docs).resolve(URL, ip()).await.unwrap();
+    assert_eq!(client.grant_types, ["authorization_code", "refresh_token"]);
+}
+
+#[tokio::test]
+async fn localhost_redirect_works_on_any_port() {
+    let fx = Fixture::new().await;
+    let docs = Arc::new(Documents::default());
+    let mut doc = document(URL);
+    doc["redirect_uris"] = json!(["http://localhost/callback", "http://127.0.0.1/callback"]);
+    docs.serve(URL, doc, None);
+    let client = cimd(&fx, &docs).resolve(URL, ip()).await.unwrap();
+    assert!(client.redirect_matches("http://localhost:51234/callback"));
+    assert!(!client.redirect_matches("http://localhost.evil.example:51234/callback"));
+}
+
+#[tokio::test]
 async fn mismatched_client_id_is_invalid_client() {
     let fx = Fixture::new().await;
     let docs = Arc::new(Documents::default());
