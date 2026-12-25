@@ -792,23 +792,26 @@ async fn reserve_attempt(
 ) -> Result<Reservation, Problem> {
     // Reserve the attempt before any verification, so concurrent guesses cannot
     // exceed the window's limit (D13). A missing password is no guess: the page asks
-    // for one after its first try.
+    // for one after its first try. It still clears a window that has ended, or a
+    // locked link would stay locked for a page that only shows the password field
+    // when asked.
     let mut tx = db
         .instance_tx()
         .await
         .map_err(|error| Problem::internal(&error))?;
     let reservation: Option<Reservation> = sqlx::query_as(
         "UPDATE core.share_links \
-            SET failed_attempts = CASE WHEN $3 AND password_hash IS NOT NULL \
-                   THEN failed_attempts \
+            SET failed_attempts = CASE \
                    WHEN window_started_at IS NULL \
                      OR window_started_at < now() - make_interval(secs => $2) \
-                   THEN 1 ELSE failed_attempts + 1 END, \
-                window_started_at = CASE WHEN $3 AND password_hash IS NOT NULL \
-                   THEN window_started_at \
+                   THEN CASE WHEN $3 AND password_hash IS NOT NULL THEN 0 ELSE 1 END \
+                   WHEN $3 AND password_hash IS NOT NULL THEN failed_attempts \
+                   ELSE failed_attempts + 1 END, \
+                window_started_at = CASE \
                    WHEN window_started_at IS NULL \
                      OR window_started_at < now() - make_interval(secs => $2) \
-                   THEN now() ELSE window_started_at END \
+                   THEN CASE WHEN $3 AND password_hash IS NOT NULL THEN NULL ELSE now() END \
+                   ELSE window_started_at END \
           WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now() \
          RETURNING id, household_id, object_type, object_id, relation, expires_at, \
                    password_hash, failed_attempts, window_started_at",
@@ -2233,6 +2236,59 @@ mod tests {
 
         opening.password = Some("correct horse battery".to_owned());
         redeem(&ctx, api.get().unwrap(), &opening).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_locked_link_opens_again_once_the_window_ends() {
+        let _password_guard = PASSWORD_TEST_LOCK.lock().await;
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let f = folder();
+        let owner = owner(&fx, h, &f).await;
+        let issuer = Arc::new(FakeIssuer::default());
+        let api = redeem_handle(&fx, catalog(&[&f]), engine(), issuer);
+        let ctx = context(&fx, &[]);
+        let mut request = link_request(&f, "viewer");
+        request.password = Some("correct horse battery".to_owned());
+        let created = create(&ctx, api.get().unwrap(), &owner, &request)
+            .await
+            .unwrap();
+        let opening = redeem_request(&created.token);
+        let mut wrong = redeem_request(&created.token);
+        wrong.password = Some("wrong password!!".to_owned());
+        for _ in 0..=super::MAX_ATTEMPTS {
+            redeem(&ctx, api.get().unwrap(), &wrong).await.unwrap_err();
+        }
+        let window = async || -> (i32, Option<OffsetDateTime>) {
+            let mut tx = fx.tx(h).await;
+            sqlx::query_as("SELECT failed_attempts, window_started_at FROM core.share_links")
+                .fetch_one(tx.conn())
+                .await
+                .unwrap()
+        };
+        let locked_since = window().await;
+
+        let limited = redeem(&ctx, api.get().unwrap(), &opening)
+            .await
+            .unwrap_err();
+        assert_eq!(limited.type_uri(), CoreProblem::RateLimited.type_uri());
+        assert_eq!(window().await, locked_since);
+
+        let mut tx = fx.tx(h).await;
+        sqlx::query(
+            "UPDATE core.share_links SET window_started_at = now() - interval '16 minutes'",
+        )
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let asked = redeem(&ctx, api.get().unwrap(), &opening)
+            .await
+            .unwrap_err();
+        assert_eq!(asked.type_uri(), CoreProblem::Unauthenticated.type_uri());
+        assert_eq!(window().await, (0, None));
+        wrong.password = Some("correct horse battery".to_owned());
+        redeem(&ctx, api.get().unwrap(), &wrong).await.unwrap();
     }
 
     #[tokio::test]

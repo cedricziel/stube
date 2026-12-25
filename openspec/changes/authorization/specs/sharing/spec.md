@@ -279,6 +279,12 @@ A link with a password SHALL redeem only with the correct password; a redemption
 - **WHEN** a password-protected link is opened more than 5 times without a password and then with the correct one
 - **THEN** it redeems
 
+#### Scenario: A locked link after the window
+
+- **WHEN** a link locked by wrong passwords is opened without a password after the window has ended
+- **THEN** it asks for the password, and the correct one redeems
+- **AND** the same opening inside the window returns 429 and does not extend it
+
 #### Scenario: Missing or wrong password
 
 - **WHEN** a client redeems a password-protected link without or with a wrong password
