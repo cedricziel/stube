@@ -1,7 +1,8 @@
 //! Redirect URI rules (RFC 8252, the `oidc-provider` spec): registered
 //! redirects are `https` URLs, private-use scheme URIs in reverse-domain
-//! form, or `http` loopback URIs on `127.0.0.1` or `[::1]`, never with a
-//! fragment. At authorization a redirect must equal a registered one
+//! form, or `http` loopback URIs on `127.0.0.1`, `[::1]` or `localhost`,
+//! never with a fragment. `localhost` is what MCP clients register; PKCE
+//! makes a code that ends up elsewhere useless. At authorization a redirect must equal a registered one
 //! exactly, except that a loopback redirect's port may differ (RFC 8252
 //! §7.3).
 
@@ -17,9 +18,8 @@ pub enum InvalidRedirect {
     /// It has a fragment.
     #[error("a redirect URI cannot have a fragment")]
     Fragment,
-    /// `http` on a host other than `127.0.0.1` or `[::1]` (including
-    /// `localhost`, which can resolve elsewhere).
-    #[error("http redirect URIs must use 127.0.0.1 or [::1]")]
+    /// `http` on a host other than `127.0.0.1`, `[::1]` or `localhost`.
+    #[error("http redirect URIs must use 127.0.0.1, [::1] or localhost")]
     PlainHttp,
     /// A loopback URI not in the canonical form (such as `/a/../cb`).
     #[error("loopback redirect URIs must be in canonical form")]
@@ -82,10 +82,11 @@ fn is_canonical(url: &Url, uri: &str) -> bool {
 }
 
 fn is_loopback_host(url: &Url) -> bool {
-    url.scheme() == "http" && matches!(url.host_str(), Some("127.0.0.1" | "[::1]"))
+    url.scheme() == "http" && matches!(url.host_str(), Some("127.0.0.1" | "[::1]" | "localhost"))
 }
 
-/// Whether `uri` is an `http` loopback URI on `127.0.0.1` or `[::1]`.
+/// Whether `uri` is an `http` loopback URI on `127.0.0.1`, `[::1]` or
+/// `localhost`.
 #[must_use]
 pub fn is_loopback(uri: &str) -> bool {
     Url::parse(uri).is_ok_and(|url| is_loopback_host(&url))
@@ -156,6 +157,8 @@ mod tests {
             "http://127.0.0.1:51234/cb"
         ));
         assert!(matches("http://[::1]/cb", "http://[::1]:4000/cb"));
+        assert!(matches("http://localhost/cb", "http://localhost:4000/cb"));
+        assert!(!matches("http://localhost/cb", "http://127.0.0.1:4000/cb"));
         assert!(matches("http://127.0.0.1:33418", "http://127.0.0.1:5000"));
         assert!(!matches("http://127.0.0.1:33418", "http://127.0.0.1:5000/"));
         // The query of a root redirect is kept whole.
@@ -197,6 +200,7 @@ mod tests {
             "http://127.0.0.1:33418/cb",
             "http://[::1]:8000/cb",
             "http://127.0.0.1:33418",
+            "http://localhost:8000/cb",
             "com.example.app:/oauth/callback",
             "dev.stube.app:/oauth/callback",
         ] {
@@ -204,7 +208,7 @@ mod tests {
         }
         for (bad, why) in [
             ("http://app.example/cb", InvalidRedirect::PlainHttp),
-            ("http://localhost:8000/cb", InvalidRedirect::PlainHttp),
+            ("http://localhost.example/cb", InvalidRedirect::PlainHttp),
             ("https://app.example/cb#frag", InvalidRedirect::Fragment),
             ("/relative/cb", InvalidRedirect::NotAbsolute),
             ("myapp:/cb", InvalidRedirect::Scheme),
