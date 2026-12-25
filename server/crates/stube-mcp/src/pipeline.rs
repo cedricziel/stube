@@ -213,6 +213,7 @@ async fn admit(
         Decision::Confirmed(nonce) => Ok(Some(nonce)),
         Decision::Ask(question) => Err(PipelineError::Ask(question)),
         Decision::Refuse(problem) => Err(PipelineError::Problem(problem)),
+        Decision::Unapproved => Err(PipelineError::Unknown(entry.name().to_owned())),
     }
 }
 

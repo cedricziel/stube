@@ -31,6 +31,7 @@ use stube_sdk::mcp::{Exposure, ToolAnnotations, ToolCallCtx, ToolSpec};
 use stube_sdk::principal::{Jti, Scopes};
 use stube_sdk::{
     AccountId, BoxFuture, ClientId, CoreProblem, HouseholdId, Principal, PrincipalKind, Problem,
+    Role,
 };
 use tower::ServiceExt as _;
 
@@ -122,7 +123,7 @@ impl Approvals for Stored {
 
 fn approval(unattended_writes: bool) -> Approval {
     Approval {
-        tool_snapshot: Vec::new(),
+        tool_snapshot: vec!["demo_delete".to_owned(), "demo_publish".to_owned()],
         scopes: vec!["demo:write".to_owned()],
         unattended_writes,
         version: 1,
@@ -136,6 +137,7 @@ struct Call<'a> {
     client: &'a str,
     household: HouseholdId,
     unattended: bool,
+    role: Option<Role>,
     capabilities: Value,
     answer: Option<(&'a str, Value)>,
 }
@@ -205,6 +207,7 @@ impl Harness {
             client: "agent",
             household: self.household,
             unattended: false,
+            role: Some(Role::Member),
             capabilities: json!({"elicitation": {}}),
             answer: None,
         }
@@ -238,16 +241,18 @@ impl Harness {
                     .to_string(),
             ))
             .unwrap();
-        request.extensions_mut().insert(
-            Principal::mint(
-                PrincipalKind::Agent,
-                Jti::new("t"),
-                Scopes::from_iter(["demo:write"]),
-            )
-            .with_household_id(call.household)
-            .with_account_id(self.account)
-            .with_client_id(ClientId::new(call.client)),
-        );
+        let mut principal = Principal::mint(
+            PrincipalKind::Agent,
+            Jti::new("t"),
+            Scopes::from_iter(["demo:write"]),
+        )
+        .with_household_id(call.household)
+        .with_account_id(self.account)
+        .with_client_id(ClientId::new(call.client));
+        if let Some(role) = call.role {
+            principal = principal.with_membership_role(role);
+        }
+        request.extensions_mut().insert(principal);
         request.extensions_mut().insert(Approved(Arc::new(Approval {
             tool_snapshot: vec![call.tool.to_owned()],
             // The opposite of what is stored, as after the choice changed: never used.
@@ -509,6 +514,54 @@ async fn unattended_approval_skips_question() {
     assert_eq!(harness.runs(), 2);
 }
 
+/// The box is not for guests, also when they ticked it before they became one.
+#[tokio::test]
+async fn unattended_approval_does_not_outlive_the_role() {
+    for role in [Some(Role::Guest), None] {
+        let harness = Harness::new().await;
+        let call = |capabilities| Call {
+            unattended: true,
+            role,
+            capabilities,
+            ..harness.delete()
+        };
+
+        state(&harness.send(call(json!({"elicitation": {}}))).await);
+        let refused = harness.send(call(json!({}))).await;
+
+        assert_eq!(
+            problem(&refused)["type"],
+            "urn:stube:problem:mcp:confirmation-required"
+        );
+        assert_eq!(harness.runs(), 0);
+    }
+}
+
+/// The request was let in on an older approval; the one stored now lists other tools.
+#[tokio::test]
+async fn tool_missing_from_the_stored_approval_does_not_run() {
+    let harness = Harness::new().await;
+    harness
+        .stored
+        .0
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .tool_snapshot = vec!["demo_publish".to_owned()];
+
+    for unattended in [true, false] {
+        let result = harness
+            .send(Call {
+                unattended,
+                ..harness.delete()
+            })
+            .await;
+        assert_eq!(result["code"], -32602, "{result}");
+    }
+    assert_eq!(harness.runs(), 0);
+}
+
 #[tokio::test]
 async fn revoked_approval_runs_nothing_destructive() {
     let harness = Harness::new().await;
@@ -601,8 +654,8 @@ fn a_guest_is_not_sent_to_a_choice_they_cannot_make() {
         let problem = stube_mcp::confirm::required(&tool, Some(role));
         problem.detail().unwrap().to_owned()
     };
-    assert!(detail(stube_sdk::Role::Member).contains("tick"));
-    assert!(detail(stube_sdk::Role::Guest).ends_with("It needs an app that can ask."));
+    assert!(detail(Role::Member).contains("tick"));
+    assert!(detail(Role::Guest).ends_with("It needs an app that can ask."));
 }
 
 #[tokio::test]
@@ -720,8 +773,12 @@ async fn next_message(body: &mut BodyDataStream) -> Value {
 }
 
 /// What the call of `demo_delete` returns in a 2025-11-25 session whose person answers
-/// with `answer`; the approval is revoked first when `revoke` is set.
-async fn legacy_call(harness: &Harness, answer: Value, revoke: bool) -> Value {
+/// with `answer`; `meanwhile` changes the stored approval while the question is open.
+async fn legacy_call(
+    harness: &Harness,
+    answer: Value,
+    meanwhile: impl FnOnce(&mut Option<Approval>),
+) -> Value {
     let (session, _) = legacy(
         harness,
         None,
@@ -748,19 +805,18 @@ async fn legacy_call(harness: &Harness, answer: Value, revoke: bool) -> Value {
         format!("Delete item: 1 object: {ITEM}")
     );
     assert_eq!(harness.runs(), 0);
-    if revoke {
-        *harness.stored.0.lock().unwrap() = None;
-    }
+    meanwhile(&mut harness.stored.0.lock().unwrap());
     let reply = json!({"jsonrpc": "2.0", "id": question["id"], "result": answer});
     drop(legacy(harness, Some(&session), reply).await);
-    next_message(&mut stream).await["result"].clone()
+    let reply = next_message(&mut stream).await;
+    reply.get("result").unwrap_or(&reply["error"]).clone()
 }
 
 #[tokio::test]
 async fn legacy_session_elicits_inline() {
     let accept = json!({"action": "accept", "content": {"confirm": true}});
     let harness = Harness::new().await;
-    let result = legacy_call(&harness, accept.clone(), false).await;
+    let result = legacy_call(&harness, accept.clone(), |_| {}).await;
     assert_ne!(result["isError"], true, "{result}");
     assert_eq!(harness.runs(), 1);
 
@@ -770,7 +826,7 @@ async fn legacy_session_elicits_inline() {
         json!({"action": "accept", "content": {"confirm": false}}),
     ] {
         let harness = Harness::new().await;
-        let result = legacy_call(&harness, answer, false).await;
+        let result = legacy_call(&harness, answer, |_| {}).await;
         assert_eq!(
             problem(&result)["type"],
             "urn:stube:problem:mcp:confirmation-declined"
@@ -780,11 +836,20 @@ async fn legacy_session_elicits_inline() {
 
     // Revoked while the question was open.
     let harness = Harness::new().await;
-    let result = legacy_call(&harness, accept, true).await;
+    let result = legacy_call(&harness, accept.clone(), |stored| *stored = None).await;
     assert_eq!(
         problem(&result)["type"],
         "urn:stube:problem:unauthenticated"
     );
+    assert_eq!(harness.runs(), 0);
+
+    // Approved again without the tool while the question was open.
+    let harness = Harness::new().await;
+    let result = legacy_call(&harness, accept, |stored| {
+        stored.as_mut().unwrap().tool_snapshot.clear();
+    })
+    .await;
+    assert_eq!(result["code"], -32602, "{result}");
     assert_eq!(harness.runs(), 0);
 }
 
