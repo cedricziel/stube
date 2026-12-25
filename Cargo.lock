@@ -5213,6 +5213,7 @@ dependencies = [
  "sha2 0.11.3",
  "stube-authz",
  "stube-blobs",
+ "stube-contacts",
  "stube-db",
  "stube-files",
  "stube-gateway",
@@ -5303,6 +5304,25 @@ dependencies = [
  "tower",
  "tracing",
  "utoipa",
+ "uuid",
+]
+
+[[package]]
+name = "stube-contacts"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "http",
+ "quick-xml 0.43.0",
+ "sqlx",
+ "stube-authz",
+ "stube-dav",
+ "stube-db",
+ "stube-identity",
+ "stube-sdk",
+ "stube-testkit",
+ "tokio",
+ "tower",
  "uuid",
 ]
 
@@ -5601,6 +5621,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "sqlx",
+ "stube-db",
  "tempfile",
  "time",
  "tokio",
@@ -5712,9 +5733,11 @@ name = "stube-tasks"
 version = "0.1.0"
 dependencies = [
  "futures-util",
+ "serde",
  "serde_json",
  "stube-authz",
  "stube-db",
+ "stube-gateway",
  "stube-identity",
  "stube-sdk",
  "stube-testkit",

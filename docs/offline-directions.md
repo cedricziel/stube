@@ -27,3 +27,18 @@ and a text editor that can save UTF-8 Markdown. Try this before leaving coverage
 These are independent copies. Signing out or losing access to the folder
 won't erase them. Delete the ZIP and extracted files when you no longer
 need them.
+
+## Bring your edit back
+
+1. Reconnect and open **Trip** in the same household. Check the latest note
+   in case another traveler changed the route.
+2. Choose **Upload → Upload files** and select just your edited
+   `directions.md`. Leave `map.png` in place so both notes refer to it.
+3. When that name is taken, Files keeps the existing note and tells you
+   the new name, for example `directions (1).md`. This also happens when the
+   original is unchanged. Check both texts and agree on the route together.
+   Uploading again by hand can create another copy.
+
+If the upload fails, keep your local edit. Check your connection and use
+**Retry** in Uploads. If you lost access, ask the folder owner before
+trying again. Nothing uploads automatically.

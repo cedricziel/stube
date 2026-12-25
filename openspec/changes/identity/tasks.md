@@ -72,6 +72,7 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 
 - [x] 11.1 SSRF-safe egress client (`no_proxy()`, non-global IPs incl. 0/8, 100.64/10, IPv4-mapped, NAT64 dropped after DNS; port 443; no redirects; 5 s; 5 KB); prove with `egress::tests::private_address_is_refused_before_connect` and `egress::tests::ipv4_mapped_and_cgnat_refused`
 - [x] 11.2 CIMD fetch, `client_id` equality, cache 5 min–24 h, 1000-document LRU cap, 20 fetches/h per IP; prove with `tests/cimd.rs::mismatched_client_id_is_invalid_client`, `tests/cimd.rs::cache_respects_max_age_bounds` and `tests/cimd.rs::store_is_capped`
+- [x] 11.3 Claude connects: leave out grants a document lists and Stube does not offer, and accept `http://localhost` redirects; prove with `tests/cimd.rs::grants_stube_does_not_offer_are_left_out` and `tests/cimd.rs::localhost_redirect_works_on_any_port`
 
 ## 12. Authorization endpoint, prompt and consent
 
@@ -120,6 +121,7 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 - [x] 18.1 Migration `0014_federated_identities`; provider service with discovery validation through the egress client and sealed client secret; prove with `tests/federation_providers.rs::issuer_mismatch_rejected` and `tests/federation_providers.rs::client_secret_is_sealed_and_only_replaced_on_request` against a mock OP
 - [x] 18.2 Migration `0015_federated_flows`; `/login/federated/{slug}` + callback with PKCE, nonce, `state` bound to the `__Host-stube_fed` cookie and the provider's `auth_time`; prove with `tests/federation.rs::state_mismatch_fails`, `tests/federation.rs::callback_in_other_browser_fails` and `tests/federation.rs::step_up_needs_a_new_upstream_authentication`
 - [x] 18.3 `/account/link/{slug}` with step-up and confirmation page; linking only by (`iss`, `sub`); prove with `tests/federation.rs::same_email_does_not_link`, `tests/federation.rs::confirmed_identity_is_linked_and_signs_in`, `tests/federation.rs::link_requires_recent_auth` and `tests/federation.rs::link_csrf_creates_nothing`
+- [x] 18.4 Upstream starts count in their own `federated_start:ip` bucket, only once the slug names an enabled provider, and only a navigation starts one; prove with `tests/federation.rs::start_at_no_provider_counts_nothing`, `tests/federation.rs::upstream_starts_are_limited_apart_from_passkeys` and `tests/federation.rs::only_a_navigation_starts_a_sign_in`
 
 ## 19. Join rules and auto-join offers
 

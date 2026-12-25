@@ -255,7 +255,7 @@ impl Blobs for ModuleBlobs {
         hash: &'a BlobHash,
         source: &'a GlobalId,
         owner: &'a GlobalId,
-        account: stube_sdk::AccountId,
+        account: AccountId,
     ) -> BoxFuture<'a, Result<BlobMeta, BlobError>> {
         Box::pin(async move {
             self.own(source)?;

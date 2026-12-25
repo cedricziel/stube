@@ -14,6 +14,8 @@ use stube_sdk::{
 };
 use uuid::Uuid;
 
+pub mod shopping;
+
 #[cfg(test)]
 mod tests;
 
