@@ -104,3 +104,7 @@ Answer in order; stop at the first match.
 - **`make spec-check` rejects a `Requires:` line:** `scripts/check-requires.py` names the mismatch; copy the exact group number and title from the target `tasks.md`.
 - **Database tests:** they read `STUBE_TEST_DATABASE_URL` and create and drop their own database, or start a container per test through `testcontainers` when it is unset (Docker socket or `DOCKER_HOST`). On the cloud host run `~/opt/bin/pg-stube-ensure` first (see `~/opt/README-stube-test-env.md`).
 - **A feature "missing" after deploy:** compare the deployed image digest and build version with the run for the merge SHA; do not debug code that was never shipped.
+
+## Linux Files pilot
+
+From `clients/apps/desktop`, run `dart run bin/stube.dart https://your-server` with a desktop browser and xdg-open. Run `dart test` there. The command uses browser PKCE and keeps tokens in memory. Use the managed flag on FilesNode to exclude external storage.

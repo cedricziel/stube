@@ -60,6 +60,10 @@ For user-visible history, declare `activity` and call `ctx.activity()?.record(&m
 11. **Sync collections with `/changes`.** A module declaring `db` gets `ctx.changes()`, bound to its own collections (`<module>/<type>:<uuid>` or `<module>/<name>`). In each write transaction, `record` what was created, updated or destroyed (several collections in sorted order). List responses carry `state(tx, principal, collection)`, taken before reading the rows. `GET …/changes?since=&max_changes=` checks `view` on the collection (404 otherwise) and returns `since(tx, principal, collection, state, max, &AuthzChangeFilter::new(ctx.authz()?))`, or the module's own `ChangeFilter` when its deletes keep tuples. Commit the transaction that took a state or delta, even on a read, and in writes do tuple writes and `state` before `record`, recording last. Record only ids of authz types the module declares. States are opaque: clients never compare them and resync on 410.
 12. **Errors** are `Problem`s: core slugs, or `Problem::module("<module>", "<slug>", status, title)`, which renders as `urn:stube:problem:<module>:<slug>`.
 
+For blind submissions, declare a link-only relation implying `submit` and use
+`ScopeLevel::Submit` on a bearer-only route. Check the link principal and the
+exact destination in the service. Never grant view or edit to the link.
+
 ## Tests a module change needs
 
 The spec rules in `openspec/config.yaml` turn into tests: a denied-authorization variant for every read or write of user data, REST/MCP parity for each capability exposed both ways, the problem `type` and status for each error, and a retry with the same `Idempotency-Key` for each mutation. Write each test first and watch it fail.

@@ -24,6 +24,7 @@ use time::Duration;
 
 use crate::api::BlobsApiHandle;
 use crate::config::Quota;
+use crate::declare::path_parameter;
 use crate::usage::DefaultQuotas;
 
 /// How recent `auth_time` must be for an instance-admin quota change (RFC 9470).
@@ -88,7 +89,18 @@ pub fn routes(handle: &BlobsApiHandle) -> Vec<RouteSpec> {
         OperationBuilder::new()
             .operation_id(Some(id))
             .tag("storage")
-            .build()
+    };
+    let account = || {
+        path_parameter(
+            "account_id",
+            "The member's full ID, `stube:core:account:<uuid>`; the UUID alone is not found",
+        )
+    };
+    let household = || {
+        path_parameter(
+            "household_id",
+            "The household's full ID, `stube:core:household:<uuid>`; the UUID alone is not found",
+        )
     };
     vec![
         RouteSpec::new(
@@ -96,7 +108,7 @@ pub fn routes(handle: &BlobsApiHandle) -> Vec<RouteSpec> {
             Method::GET,
             "/storage/usage",
             get(usage_route).layer(Extension(handle.clone())),
-            op("getStorageUsage"),
+            op("getStorageUsage").build(),
         )
         .with_meta(RouteMeta::rest(&Method::GET)),
         RouteSpec::new(
@@ -104,7 +116,7 @@ pub fn routes(handle: &BlobsApiHandle) -> Vec<RouteSpec> {
             Method::GET,
             "/storage/quotas",
             get(quotas_route).layer(Extension(handle.clone())),
-            op("listStorageQuotas"),
+            op("listStorageQuotas").build(),
         )
         .with_meta(RouteMeta::rest(&Method::GET).with_extra_scope("core:admin")),
         RouteSpec::new(
@@ -112,7 +124,7 @@ pub fn routes(handle: &BlobsApiHandle) -> Vec<RouteSpec> {
             Method::PUT,
             "/storage/quotas/accounts/{account_id}",
             put(set_account_quota_route).layer(Extension(handle.clone())),
-            op("setAccountQuota"),
+            op("setAccountQuota").parameter(account()).build(),
         )
         .with_meta(RouteMeta::rest(&Method::PUT).with_extra_scope("core:admin")),
         RouteSpec::new(
@@ -120,7 +132,7 @@ pub fn routes(handle: &BlobsApiHandle) -> Vec<RouteSpec> {
             Method::DELETE,
             "/storage/quotas/accounts/{account_id}",
             axum::routing::delete(delete_account_quota_route).layer(Extension(handle.clone())),
-            op("deleteAccountQuota"),
+            op("deleteAccountQuota").parameter(account()).build(),
         )
         .with_meta(RouteMeta::rest(&Method::DELETE).with_extra_scope("core:admin")),
         RouteSpec::new(
@@ -128,7 +140,7 @@ pub fn routes(handle: &BlobsApiHandle) -> Vec<RouteSpec> {
             Method::PUT,
             "/admin/households/{household_id}/quota",
             put(set_household_quota_route).layer(Extension(handle.clone())),
-            op("setHouseholdQuota"),
+            op("setHouseholdQuota").parameter(household()).build(),
         )
         .with_meta(
             RouteMeta::rest(&Method::PUT)
@@ -140,7 +152,7 @@ pub fn routes(handle: &BlobsApiHandle) -> Vec<RouteSpec> {
             Method::DELETE,
             "/admin/households/{household_id}/quota",
             axum::routing::delete(delete_household_quota_route).layer(Extension(handle.clone())),
-            op("deleteHouseholdQuota"),
+            op("deleteHouseholdQuota").parameter(household()).build(),
         )
         .with_meta(
             RouteMeta::rest(&Method::DELETE)

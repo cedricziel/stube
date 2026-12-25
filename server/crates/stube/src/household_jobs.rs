@@ -1031,6 +1031,7 @@ async fn admin_cancel_route(
 pub fn routes() -> Vec<RouteSpec> {
     let mut id = stube_sdk::openapi::openapi::path::Parameter::new("id");
     id.parameter_in = stube_sdk::openapi::openapi::path::ParameterIn::Path;
+    id.description = Some("The job's UUID".to_owned());
     id.schema = Some(
         Schema::Object(
             ObjectBuilder::new()
@@ -1119,6 +1120,7 @@ pub fn routes() -> Vec<RouteSpec> {
 fn admin_routes(handle: &InstanceApiHandle) -> Vec<RouteSpec> {
     let mut id = stube_sdk::openapi::openapi::path::Parameter::new("id");
     id.parameter_in = stube_sdk::openapi::openapi::path::ParameterIn::Path;
+    id.description = Some("The job's UUID".to_owned());
     id.schema = Some(
         Schema::Object(
             ObjectBuilder::new()

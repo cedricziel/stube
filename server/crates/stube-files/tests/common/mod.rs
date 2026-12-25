@@ -849,6 +849,8 @@ impl Storage {
                 upload_expiry: std::time::Duration::from_secs(86_400),
                 staging_available: u64::MAX,
                 quotas,
+                gc_grace: std::time::Duration::from_secs(7 * 86_400),
+                gc_delete: false,
             },
         );
         Self {
