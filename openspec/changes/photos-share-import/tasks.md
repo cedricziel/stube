@@ -114,7 +114,7 @@ Starts only after the scheduling groups exist; it extends them and does not dupl
 - [ ] 7.4 Android: an unfinished share is taken up by automatic backup's background work (WorkManager and its headless engine, under its own work name) after Photos was swiped away or when the network it waits for returns, over Wi-Fi unless the share allows mobile data, never roaming, and only for the account it was made for; works with backup off or never set up and never starts a backup; failing tests `background_run_takes_up_an_unfinished_share`, `a_share_without_mobile_data_waits_for_wifi`, `turning_backup_off_keeps_the_share_work`.
 - [ ] 7.5 Android: the notification when a file is held for the 7-day prompt (design A27: until then the prompt shows only in the Imports screen and when the app starts), once per share and removed when the person has decided; failing tests `a_held_share_is_told_once`, `the_notice_goes_when_the_person_decided`.
 - [ ] 7.2 iOS: continue the queue through the background `URLSession` and `BGProcessingTask`; failing tests `background_session_completes_a_staged_upload`, `expired_task_leaves_items_resumable`, `low_data_mode_waits_for_the_user`.
-- [ ] 7.3 Replace the "If you leave Photos, this continues when you open it again" note with the real state on both platforms; failing widget test `status_note_reflects_background_availability`.
+- [ ] 7.3 Replace the "If you leave Photos, this continues when you open it again" note with the real state on both platforms; failing widget test `status_note_reflects_background_availability`. Done for a share that runs on Android (`status_note_reflects_background_availability`); waits, a closed app and iPhone are still open.
 
 ## 8. Guide and final verification (scopes `app-photos`, `openspec`)
 

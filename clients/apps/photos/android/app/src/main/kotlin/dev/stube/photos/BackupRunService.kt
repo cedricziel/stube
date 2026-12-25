@@ -69,8 +69,8 @@ class BackupRunService : Service() {
         private val wanted = mutableSetOf<String>()
         private var foreground = false
 
-        // What each owner last said: how far it is, of how many when it knows.
-        private val progress = mutableMapOf<String, Pair<Int, Int?>>()
+        // What each owner last said.
+        private val progress = mutableMapOf<String, RunNotification.Reading>()
         var onLost: (() -> Unit)? = null
 
         // Only allowed while the app is in front; false when Android refuses.
@@ -96,8 +96,8 @@ class BackupRunService : Service() {
             }
         }
 
-        fun show(context: Context, owner: String, done: Int, total: Int?) {
-            progress[owner] = done to total
+        fun show(context: Context, owner: String, reading: RunNotification.Reading) {
+            progress[owner] = reading
             if (foreground && owner in wanted) manager(context).notify(ID, notification(context))
         }
 
@@ -142,33 +142,21 @@ class BackupRunService : Service() {
                     context.packageManager.getLaunchIntentForPackage(context.packageName)!!,
                     PendingIntent.FLAG_IMMUTABLE,
                 )
-            val title =
-                when {
-                    backup && share -> "Backing up and adding shared photos"
-                    share -> "Adding shared photos"
-                    else -> "Backing up your photos"
-                }
-            val owner = if (alone) SHARE else BACKUP
-            val done = progress[owner]?.first ?: 0
-            val count = progress[owner]?.second
             val text =
-                if (backup && share) "Backup: ${counted(BACKUP)} · Shared: ${counted(SHARE)}"
-                else counted(owner)
+                RunNotification.text(
+                    wanted.associateWith { progress[it] ?: RunNotification.Reading(0, null) },
+                )
             return Notification.Builder(context, channel)
                 .setSmallIcon(android.R.drawable.stat_sys_upload)
-                .setContentTitle(title)
-                .setContentText(text)
-                // Two runs have no one bar.
-                .setProgress(count ?: 0, done, count == null || (backup && share))
+                .setContentTitle(text.title)
+                // Beside the title, so it shows collapsed too.
+                .setSubText(text.count)
+                .setProgress(text.bar?.max ?: 0, text.bar?.progress ?: 0, text.bar == null)
                 .setContentIntent(open)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .build()
         }
 
-        private fun counted(owner: String): String {
-            val done = progress[owner]?.first ?: 0
-            return progress[owner]?.second?.let { "$done of $it" } ?: "$done done so far"
-        }
     }
 }

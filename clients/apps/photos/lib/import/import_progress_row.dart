@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -541,7 +543,11 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
             Padding(
               padding: EdgeInsets.symmetric(horizontal: tokens?.space4 ?? 0),
               child: Text(
-                'If you leave Photos, this continues when you open it again.',
+                // Android keeps a share that runs going (7.1); a wait is not held on to.
+                defaultTargetPlatform == TargetPlatform.android &&
+                        p.phase != ImportPhase.paused
+                    ? 'This goes on when you leave Photos.'
+                    : 'If you leave Photos, this continues when you open it again.',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ),
