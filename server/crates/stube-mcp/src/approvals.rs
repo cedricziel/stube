@@ -7,6 +7,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use stube_db::ModuleTxSource;
+use stube_sdk::events::{DeliveryTx, EventEnvelope, EventHandler, EventSubscriber};
+use stube_sdk::jobs::ErrorCode;
 use stube_sdk::scope::{TxScope, TxSource as _};
 use stube_sdk::{AccountId, BoxFuture, ClientId, HouseholdId, Problem};
 
@@ -148,6 +150,56 @@ impl Approvals for PgApprovals {
                     version: u64::try_from(version).unwrap_or(0),
                 },
             ))
+        })
+    }
+}
+
+/// A member's role changed.
+const MEMBERSHIP_UPDATED: &str = "dev.stube.core.membership.updated";
+/// A membership ended.
+const MEMBERSHIP_REMOVED: &str = "dev.stube.core.membership.removed";
+
+/// The subscriber that ends the unattended choice with the membership it was made in.
+#[must_use]
+pub fn choice_subscriber() -> EventSubscriber {
+    EventSubscriber::new(
+        "core.mcp-unattended-choice",
+        [MEMBERSHIP_UPDATED, MEMBERSHIP_REMOVED],
+        Arc::new(ClearChoice),
+    )
+}
+
+/// Clears the unattended choice of an account that became a guest or left, so a later
+/// promotion or return does not bring it back. Calls meanwhile are held by the live role.
+#[derive(Debug)]
+struct ClearChoice;
+
+impl EventHandler for ClearChoice {
+    fn handle<'a>(
+        &'a self,
+        tx: &'a mut DeliveryTx,
+        event: &'a EventEnvelope,
+    ) -> BoxFuture<'a, Result<(), ErrorCode>> {
+        Box::pin(async move {
+            // Judged by the event: the person may already be a member again.
+            let guest = event.data.get("role").and_then(|role| role.as_str()) == Some("guest");
+            if event.type_ != MEMBERSHIP_REMOVED && !guest {
+                return Ok(());
+            }
+            sqlx::query(
+                "UPDATE core.mcp_approvals SET unattended_writes = false \
+                 WHERE household_id = $1 AND account_id = $2 AND unattended_writes \
+                   AND revoked_at IS NULL",
+            )
+            .bind(event.household.uuid())
+            .bind(event.subject.uuid())
+            .execute(tx.conn())
+            .await
+            .map_err(|error| {
+                tracing::error!(%error, "could not clear the unattended choice");
+                ErrorCode::new("mcp-approvals").unwrap_or(ErrorCode::PANICKED)
+            })?;
+            Ok(())
         })
     }
 }
