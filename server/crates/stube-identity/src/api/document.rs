@@ -62,6 +62,9 @@ pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) ->
                 "RecoveryAudit",
             ),
         ),
+        ("POST", "/me/sign-out") => operation
+            .request_body(Some(body("SignOutRequest")))
+            .response("204", Response::new("The other sign-ins have ended")),
         ("GET", "/identity-providers") => {
             operation.response("200", json("The sign-in providers", "IdentityProviders"))
         }
@@ -84,7 +87,8 @@ pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) ->
 /// Whether the route documents bodies or responses of its own.
 #[must_use]
 pub(super) fn documents(method: &str, path: &str) -> bool {
-    const ROUTES: [(&str, &str); 15] = [
+    const ROUTES: [(&str, &str); 16] = [
+        ("POST", "/me/sign-out"),
         ("GET", "/me/households"),
         ("GET", "/household/members"),
         ("GET", "/household/former-members"),
@@ -123,6 +127,7 @@ pub(super) fn components() -> Components {
         ("HouseholdMembers", household_members()),
         ("FormerHouseholdMember", former_member()),
         ("FormerHouseholdMembers", former_members()),
+        ("SignOutRequest", sign_out_request()),
         ("MyHousehold", my_household()),
         ("MyHouseholds", my_households()),
         ("IdentityProvider", identity_provider()),
@@ -447,6 +452,18 @@ fn identity_provider_change() -> Schema {
             "allow_account_creation",
             "trusted_for_auto_join",
         ],
+    )
+}
+
+/// The sign-out body: which device stays, and whether app passwords and
+/// personal access tokens go too.
+fn sign_out_request() -> Schema {
+    object(
+        &[
+            ("keep_current", inline(flag())),
+            ("revoke_app_credentials", inline(flag())),
+        ],
+        &[],
     )
 }
 

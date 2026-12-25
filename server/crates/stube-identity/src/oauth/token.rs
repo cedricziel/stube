@@ -315,6 +315,7 @@ struct CodeRow {
     used_at: Option<OffsetDateTime>,
     family_id: Option<Uuid>,
     amr: Vec<String>,
+    session_id: Uuid,
 }
 
 #[derive(sqlx::FromRow)]
@@ -566,7 +567,7 @@ impl TokenEndpoint {
         let mut tx = self.0.db.instance_tx().await?;
         let row: Option<CodeRow> = sqlx::query_as(
             "SELECT client_id, account_id, household_id, redirect_uri, code_challenge, resource, \
-               scopes, nonce, auth_time, expires_at, used_at, family_id, amr \
+               scopes, nonce, auth_time, expires_at, used_at, family_id, amr, session_id \
              FROM core.authorization_codes WHERE code_hash = $1 FOR UPDATE",
         )
         .bind(hash.as_bytes().as_slice())
@@ -588,6 +589,12 @@ impl TokenEndpoint {
         if row.client_id != client.id {
             return Err(invalid_grant("the code is not valid"));
         }
+        // Locks the sign-in, so ending it waits for the family begun here.
+        let signed_in: Option<Uuid> =
+            sqlx::query_scalar("SELECT id FROM core.sessions WHERE id = $1 FOR KEY SHARE")
+                .bind(row.session_id)
+                .fetch_optional(tx.conn())
+                .await?;
         let standing = standing(&mut tx, row.account_id, row.household_id).await?;
         let refused = if row.expires_at <= now {
             Some(invalid_grant("the code has expired"))
@@ -597,6 +604,8 @@ impl TokenEndpoint {
             Some(invalid_grant("code_verifier does not match"))
         } else if standing.is_none() {
             Some(invalid_grant("the account may no longer use this grant"))
+        } else if signed_in.is_none() {
+            Some(invalid_grant("the sign-in behind the code has ended"))
         } else if caller == Caller::Web && row.resource != self.api_resource() {
             Some(invalid_grant("the code is not for the API"))
         } else {

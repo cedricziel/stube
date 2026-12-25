@@ -11,6 +11,7 @@ mod invitations;
 mod join_rules;
 mod me;
 mod service_accounts;
+mod sign_out;
 mod tokens;
 
 use std::sync::{Arc, OnceLock};
@@ -148,6 +149,20 @@ impl ApiServices {
     /// The caller's account, after checking RFC 9470 step-up: a first-party
     /// client's token whose `auth_time` is at most [`STEP_UP_MAX_AGE`] old.
     async fn stepped_up(&self, principal: &Principal) -> Result<AccountId, Problem> {
+        let account = self.first_party(principal).await?;
+        match principal.auth_time() {
+            Some(at) if self.clock.now() - at <= STEP_UP_MAX_AGE => Ok(account),
+            _ => Err(Problem::core(CoreProblem::StepUpRequired).with_header(
+                http::header::WWW_AUTHENTICATE,
+                HeaderValue::from_static(
+                    "Bearer error=\"insufficient_user_authentication\", max_age=600",
+                ),
+            )),
+        }
+    }
+
+    /// The caller's account, when a first-party Stube app makes the request.
+    async fn first_party(&self, principal: &Principal) -> Result<AccountId, Problem> {
         let account = account_of(principal)?;
         let first_party = match principal.client_id() {
             Some(client) => {
@@ -167,15 +182,7 @@ impl ApiServices {
             return Err(Problem::core(CoreProblem::Forbidden)
                 .with_detail("only a first-party Stube app may make this change"));
         }
-        match principal.auth_time() {
-            Some(at) if self.clock.now() - at <= STEP_UP_MAX_AGE => Ok(account),
-            _ => Err(Problem::core(CoreProblem::StepUpRequired).with_header(
-                http::header::WWW_AUTHENTICATE,
-                HeaderValue::from_static(
-                    "Bearer error=\"insufficient_user_authentication\", max_age=600",
-                ),
-            )),
-        }
+        Ok(account)
     }
 }
 
@@ -236,6 +243,7 @@ pub fn routes(handle: &ApiHandle) -> Vec<RouteSpec> {
         .chain(join_rules::routes())
         .chain(service_accounts::routes())
         .chain(tokens::routes())
+        .chain(sign_out::routes())
         .map(|route| spec(handle, route))
         .chain(admin)
         .collect()
