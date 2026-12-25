@@ -624,6 +624,10 @@ class CoreApi {
   /// setMyPassword
   Future<void> setMyPassword() => _client.put<void>('/api/v1/me/password');
 
+  /// signOutEverywhere
+  Future<void> signOutEverywhere({required SignOutRequest body}) =>
+      _client.post<void>('/api/v1/me/sign-out', body: body.toJson());
+
   /// startPasskeyRegistration
   Future<void> startPasskeyRegistration() =>
       _client.post<void>('/api/v1/me/passkeys/registration');

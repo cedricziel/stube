@@ -18,6 +18,7 @@ pub mod join_rules;
 pub mod oauth;
 pub mod pages;
 pub mod service_accounts;
+mod sign_out;
 pub mod tokens;
 pub mod web;
 

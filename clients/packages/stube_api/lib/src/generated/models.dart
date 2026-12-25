@@ -3923,6 +3923,27 @@ class ShoppingPage {
   };
 }
 
+class SignOutRequest {
+  const SignOutRequest({this.keepCurrent, this.revokeAppCredentials});
+
+  factory SignOutRequest.fromJson(Map<String, dynamic> json) => SignOutRequest(
+    keepCurrent: json['keep_current'] == null
+        ? null
+        : json['keep_current'] as bool,
+    revokeAppCredentials: json['revoke_app_credentials'] == null
+        ? null
+        : json['revoke_app_credentials'] as bool,
+  );
+
+  final bool? keepCurrent;
+  final bool? revokeAppCredentials;
+  Map<String, dynamic> toJson() => {
+    if (keepCurrent != null) 'keep_current': keepCurrent!,
+    if (revokeAppCredentials != null)
+      'revoke_app_credentials': revokeAppCredentials!,
+  };
+}
+
 /// One resolved object.
 class SummaryDto {
   const SummaryDto({

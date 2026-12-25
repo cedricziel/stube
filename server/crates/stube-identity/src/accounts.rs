@@ -732,20 +732,8 @@ impl Accounts {
         if let Some(household) = sole_owner {
             return Err(AccountError::LastOwner { household });
         }
-        // Access tokens stop at once, not at expiry: their `sid` is one of
-        // its refresh families or browser sessions.
-        sqlx::query(
-            "INSERT INTO core.revoked_sids (sid, revoked_at, expires_at) \
-             SELECT id, now(), absolute_expires_at FROM core.refresh_families \
-             WHERE account_id = $1 AND revoked_at IS NULL \
-             UNION ALL \
-             SELECT id, now(), created_at + $2 FROM core.sessions WHERE account_id = $1 \
-             ON CONFLICT (sid) DO NOTHING",
-        )
-        .bind(account)
-        .bind(crate::authn::session::ABSOLUTE_TIMEOUT)
-        .execute(tx.conn())
-        .await?;
+        // Access tokens stop at once, not at expiry.
+        crate::sign_out::end_sign_ins(&mut tx, account, None).await?;
         let memberships = memberships_of(&mut tx, account).await?;
         // Read before the deletion takes its join blocks with it.
         let households_known = households_of(&mut tx, account).await?;
