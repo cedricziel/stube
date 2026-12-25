@@ -184,7 +184,7 @@ async fn admit(
 ) -> Result<Option<uuid::Uuid>, PipelineError> {
     let Some(gate) = gate else {
         return if needs_confirmation(tool) {
-            Err(PipelineError::Problem(required(tool)))
+            Err(PipelineError::Problem(required(tool, None)))
         } else {
             Ok(None)
         };

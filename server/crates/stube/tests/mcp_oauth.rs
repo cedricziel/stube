@@ -323,6 +323,31 @@ fn authorize_page(addr: &str, cookie: &str, client: &str, scope: &str, resource:
 
 /// Answers `page` with `decision`.
 fn answer(addr: &str, cookie: &str, page: &Reply, decision: &str) -> Reply {
+    answer_with(addr, cookie, page, decision, &[])
+}
+
+/// [`answer`] with `extra` form fields.
+fn answer_with(
+    addr: &str,
+    cookie: &str,
+    page: &Reply,
+    decision: &str,
+    extra: &[(&str, &str)],
+) -> Reply {
+    let mut fields = vec![
+        ("csrf", page.field("csrf")),
+        ("request", page.field("request")),
+        ("decision", decision.to_owned()),
+    ];
+    fields.extend(
+        extra
+            .iter()
+            .map(|(name, value)| (*name, (*value).to_owned())),
+    );
+    let fields: Vec<_> = fields
+        .iter()
+        .map(|(name, value)| (*name, value.as_str()))
+        .collect();
     call(
         addr,
         "POST",
@@ -332,11 +357,7 @@ fn answer(addr: &str, cookie: &str, page: &Reply, decision: &str) -> Reply {
             ("Origin", &format!("http://{addr}")),
             ("Content-Type", "application/x-www-form-urlencoded"),
         ],
-        &form(&[
-            ("csrf", &page.field("csrf")),
-            ("request", &page.field("request")),
-            ("decision", decision),
-        ]),
+        &form(&fields),
     )
 }
 
@@ -765,21 +786,25 @@ async fn a_restore_asks_first_and_runs_once_confirmed() {
         start_with(&db, &dir, vec![Box::new(stube_files::Files::default())]).await;
     let cookie = format!("__Host-stube_session={}", signed_in_member(&db).await);
     let client = register(&addr);
-    let page = authorize_page(&addr, &cookie, &client, "files:write", "mcp");
-    let code = answer(&addr, &cookie, &page, "allow")
-        .location_param("code")
-        .unwrap();
-    let tokens = json(&token_request(
-        &addr,
-        &[
-            ("grant_type", "authorization_code"),
-            ("client_id", &client),
-            ("code", &code),
-            ("redirect_uri", REDIRECT),
-            ("code_verifier", VERIFIER),
-        ],
-    ));
-    let access = tokens["access_token"].as_str().unwrap();
+    let approve = |extra: &[(&str, &str)]| {
+        let page = authorize_page(&addr, &cookie, &client, "files:write", "mcp");
+        let code = answer_with(&addr, &cookie, &page, "allow", extra)
+            .location_param("code")
+            .unwrap();
+        let tokens = json(&token_request(
+            &addr,
+            &[
+                ("grant_type", "authorization_code"),
+                ("client_id", &client),
+                ("code", &code),
+                ("redirect_uri", REDIRECT),
+                ("code_verifier", VERIFIER),
+            ],
+        ));
+        (page, tokens["access_token"].as_str().unwrap().to_owned())
+    };
+    let (page, access) = approve(&[]);
+    let access = access.as_str();
     let file = "stube:files:file:0190aa00-0000-7000-8000-000000000001";
     let restore = serde_json::json!({
         "name": "files_restore_version",
@@ -801,11 +826,22 @@ async fn a_restore_asks_first_and_runs_once_confirmed() {
         .unwrap();
     assert!(message.contains(file), "{message}");
 
-    let mut confirmed = restore;
+    let mut confirmed = restore.clone();
     confirmed["requestState"] = asked["requestState"].clone();
     confirmed["inputResponses"] =
         serde_json::json!({"confirm": {"action": "accept", "content": {"confirm": true}}});
     let ran = run_tool(&addr, access, &forms, confirmed);
+    assert_eq!(
+        ran["_meta"]["dev.stube/problem"]["type"], "urn:stube:problem:not-found",
+        "{ran}"
+    );
+
+    // What the refusal tells the person to do: approve again with the box on the page.
+    let label = page.body.find("Let it delete without asking me").unwrap();
+    let start = page.body[..label].rfind("name=\"choice.").unwrap() + "name=\"".len();
+    let box_name = page.body[start..].split('"').next().unwrap();
+    let (_, access) = approve(&[(box_name, "on")]);
+    let ran = run_tool(&addr, &access, &serde_json::json!({}), restore);
     assert_eq!(
         ran["_meta"]["dev.stube/problem"]["type"], "urn:stube:problem:not-found",
         "{ran}"

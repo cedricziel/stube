@@ -18,10 +18,11 @@ use stube_db::ModuleTxSource;
 use stube_sdk::mcp::{Exposure, ToolSpec};
 use stube_sdk::scope::{TxScope, TxSource as _};
 use stube_sdk::sealer::Sealer;
-use stube_sdk::{BoxFuture, CoreProblem, GlobalId, HouseholdId, Principal, Problem};
+use stube_sdk::{BoxFuture, CoreProblem, GlobalId, HouseholdId, Principal, Problem, Role};
 use uuid::Uuid;
 
-use crate::approvals::Approval;
+use crate::approvals::Approvals;
+use crate::consent::UNATTENDED_LABEL;
 
 /// The purpose the confirmation state is sealed for.
 pub const STATE_PURPOSE: &str = "mcp/confirmation-state/v1";
@@ -135,6 +136,7 @@ struct State {
 pub struct Confirm {
     sealer: Arc<dyn Sealer>,
     nonces: Arc<dyn Nonces>,
+    approvals: Arc<dyn Approvals>,
 }
 
 impl std::fmt::Debug for Confirm {
@@ -158,13 +160,11 @@ pub struct Request<'a> {
     pub args_hmac: [u8; 32],
 }
 
-/// Who calls, what they approved, and what came back from an earlier question.
+/// Who calls, and what came back from an earlier question.
 #[derive(Debug, Clone, Copy)]
 pub struct Caller<'a> {
     /// The caller.
     pub principal: &'a Principal,
-    /// The approval the request runs under.
-    pub approval: &'a Approval,
     /// Whether the client can show the question and send the call again with its answer.
     pub can_ask: bool,
     /// The state the client returned.
@@ -198,13 +198,17 @@ pub fn needs_confirmation(tool: &ToolSpec) -> bool {
     tool.annotations.destructive || exposes(tool)
 }
 
-/// The refusal for a client that cannot ask, in words the person can act on.
+/// The refusal for a client that cannot ask, in words the person can act on. A guest is
+/// not offered the choice on the consent, so the refusal does not send them there.
 #[must_use]
-pub fn required(tool: &ToolSpec) -> Problem {
+pub fn required(tool: &ToolSpec, role: Option<Role>) -> Problem {
     let next = if exposes(tool) {
         "This tool can send data outside your household, so it needs an app that can ask."
+            .to_owned()
+    } else if role == Some(Role::Guest) {
+        "It needs an app that can ask.".to_owned()
     } else {
-        "To allow it, connect the app to Stube again and tick \"Allow unattended writes\"."
+        format!("To allow it, connect the app to Stube again and tick \"{UNATTENDED_LABEL}\".")
     };
     Problem::module(
         "mcp",
@@ -287,18 +291,28 @@ fn answer(responses: Option<&InputResponses>) -> Option<bool> {
 }
 
 impl Confirm {
-    /// Confirmations sealed by `sealer` and used up in `nonces`.
+    /// Confirmations sealed by `sealer` and used up in `nonces`. `approvals` is read for
+    /// every decision, not through the request cache: a person who just changed the choice
+    /// on the consent sees it applied to the next call.
     #[must_use]
-    pub fn new(sealer: Arc<dyn Sealer>, nonces: Arc<dyn Nonces>) -> Self {
-        Self { sealer, nonces }
+    pub fn new(
+        sealer: Arc<dyn Sealer>,
+        nonces: Arc<dyn Nonces>,
+        approvals: Arc<dyn Approvals>,
+    ) -> Self {
+        Self {
+            sealer,
+            nonces,
+            approvals,
+        }
     }
 
     /// Decides a call at `now`.
     ///
     /// # Errors
     ///
-    /// `internal` when the caller has no household, account or client, or the state cannot
-    /// be sealed or recorded.
+    /// `unauthenticated` when the approval was revoked, and `internal` when the caller has
+    /// no household, account or client, or the state cannot be sealed or recorded.
     pub async fn decide(
         &self,
         request: Request<'_>,
@@ -309,18 +323,6 @@ impl Confirm {
         if !needs_confirmation(tool) {
             return Ok(Decision::Run);
         }
-        if !exposes(tool)
-            && caller.approval.unattended_writes
-            && caller
-                .principal
-                .scopes()
-                .has(&format!("{}:write", request.owner))
-        {
-            return Ok(Decision::Run);
-        }
-        if !caller.can_ask {
-            return Ok(Decision::Refuse(required(tool)));
-        }
         let internal = || Problem::core(CoreProblem::Internal);
         let (Some(household), Some(account), Some(client)) = (
             caller.principal.household_id(),
@@ -329,6 +331,24 @@ impl Confirm {
         ) else {
             return Err(internal());
         };
+        let Some(approval) = self.approvals.lookup(household, account, client).await? else {
+            return Err(Problem::core(CoreProblem::Unauthenticated));
+        };
+        if !exposes(tool)
+            && approval.unattended_writes
+            && caller
+                .principal
+                .scopes()
+                .has(&format!("{}:write", request.owner))
+        {
+            return Ok(Decision::Run);
+        }
+        if !caller.can_ask {
+            return Ok(Decision::Refuse(required(
+                tool,
+                caller.principal.membership_role(),
+            )));
+        }
         let now = now
             .duration_since(UNIX_EPOCH)
             .map_err(|_| internal())?

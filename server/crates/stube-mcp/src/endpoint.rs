@@ -142,7 +142,7 @@ impl ServerHandler for StubeMcp {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        let (principal, approval) = request_parts(&context)?;
+        let (principal, _) = request_parts(&context)?;
         let household = principal
             .household_id()
             .ok_or_else(|| ErrorData::internal_error("the request has no household", None))?;
@@ -184,7 +184,6 @@ impl ServerHandler for StubeMcp {
                 confirm,
                 caller: Caller {
                     principal,
-                    approval: &approval.0,
                     can_ask: can_ask(&context),
                     state: request.request_state.as_deref(),
                     responses: request.input_responses.as_ref(),

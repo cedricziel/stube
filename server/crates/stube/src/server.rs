@@ -1406,6 +1406,7 @@ fn tool_confirmation(services: &SharedServices) -> Arc<stube_mcp::confirm::Confi
     Arc::new(stube_mcp::confirm::Confirm::new(
         Arc::clone(&services.sealer),
         Arc::new(stube_mcp::confirm::PgNonces::new(services.db.clone())),
+        Arc::new(stube_mcp::approvals::PgApprovals::new(services.db.clone())),
     ))
 }
 

@@ -4,8 +4,8 @@
 
 #![expect(clippy::unwrap_used, reason = "tests fail by panicking")]
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use axum::body::Body;
@@ -15,7 +15,7 @@ use stube_db::households::Households;
 use stube_db::migrate::migrate;
 use stube_db::sealer::{KeyRing, PgSealer};
 use stube_db::testing::TestDb;
-use stube_mcp::approvals::Approval;
+use stube_mcp::approvals::{Approval, Approvals};
 use stube_mcp::audit::{Audit, Memory, Outcome};
 use stube_mcp::auth::Approved;
 use stube_mcp::catalog::{Catalog, Enablement};
@@ -98,8 +98,33 @@ struct Harness {
     module: Arc<Module>,
     rows: Arc<Memory>,
     confirm: Confirm,
+    stored: Arc<Stored>,
     household: HouseholdId,
     account: AccountId,
+}
+
+/// The approval as the database has it now; the one on the request may be older.
+struct Stored(Mutex<Option<Approval>>);
+
+impl Approvals for Stored {
+    fn lookup(
+        &self,
+        _: HouseholdId,
+        _: AccountId,
+        _: &ClientId,
+    ) -> BoxFuture<'_, Result<Option<Approval>, Problem>> {
+        let approval = self.0.lock().unwrap().clone();
+        Box::pin(async move { Ok(approval) })
+    }
+}
+
+fn approval(unattended_writes: bool) -> Approval {
+    Approval {
+        tool_snapshot: Vec::new(),
+        scopes: vec!["demo:write".to_owned()],
+        unattended_writes,
+        version: 1,
+    }
 }
 
 /// One call; the defaults are a client that can ask, without standing agreement.
@@ -134,9 +159,11 @@ impl Harness {
         let sealer = PgSealer::new(KeyRing::generate(1).unwrap().0);
         let rows = Arc::new(Memory::default());
         let audit = Arc::new(Audit::new(rows.clone(), &sealer));
+        let stored = Arc::new(Stored(Mutex::new(Some(approval(false)))));
         let confirm = Confirm::new(
             Arc::new(sealer),
             Arc::new(PgNonces::new(test_db.db().clone())),
+            stored.clone(),
         );
         let module = Arc::new(Module::default());
         let app = endpoint::router(
@@ -163,6 +190,7 @@ impl Harness {
             module,
             rows,
             confirm,
+            stored,
             household,
             account: AccountId::new(),
         }
@@ -181,6 +209,9 @@ impl Harness {
     }
 
     async fn send(&self, call: Call<'_>) -> Value {
+        if let Some(stored) = self.stored.0.lock().unwrap().as_mut() {
+            stored.unattended_writes = call.unattended;
+        }
         let mut params = json!({
             "name": call.tool,
             "arguments": call.args,
@@ -217,9 +248,8 @@ impl Harness {
         );
         request.extensions_mut().insert(Approved(Arc::new(Approval {
             tool_snapshot: vec![call.tool.to_owned()],
-            scopes: vec!["demo:write".to_owned()],
-            unattended_writes: call.unattended,
-            version: 1,
+            // The opposite of what is stored, as after the choice changed: never used.
+            ..approval(!call.unattended)
         })));
         let response = self.app.clone().oneshot(request).await.unwrap();
         let body = axum::body::to_bytes(response.into_body(), 1 << 20)
@@ -457,6 +487,20 @@ async fn unattended_approval_skips_question() {
 }
 
 #[tokio::test]
+async fn revoked_approval_runs_nothing_destructive() {
+    let harness = Harness::new().await;
+    *harness.stored.0.lock().unwrap() = None;
+
+    let result = harness.send(harness.delete()).await;
+
+    assert_eq!(
+        problem(&result)["type"],
+        "urn:stube:problem:unauthenticated"
+    );
+    assert_eq!(harness.runs(), 0);
+}
+
+#[tokio::test]
 async fn unattended_approval_does_not_skip_exposing_tool() {
     let harness = Harness::new().await;
     let publish = |capabilities| Call {
@@ -476,7 +520,7 @@ async fn unattended_approval_does_not_skip_exposing_tool() {
     );
     // Ticking the box would not help here, so the refusal does not suggest it.
     let detail = problem["detail"].as_str().unwrap();
-    assert!(!detail.contains("unattended"), "{detail}");
+    assert!(!detail.contains("tick"), "{detail}");
     assert_eq!(harness.runs(), 0);
 }
 
@@ -502,8 +546,8 @@ async fn client_without_elicitation_gets_confirmation_required() {
         assert_eq!(
             result["content"][0]["text"],
             "Stube did not run \"Delete item\", because this app cannot show you a question \
-             first. To allow it, connect the app to Stube again and tick \"Allow unattended \
-             writes\"."
+             first. To allow it, connect the app to Stube again and tick \"Let it delete \
+             without asking me\"."
         );
         assert_eq!(
             harness.outcomes().last(),
@@ -511,6 +555,18 @@ async fn client_without_elicitation_gets_confirmation_required() {
         );
     }
     assert_eq!(harness.runs(), 0);
+}
+
+/// A guest never gets the box, so the refusal does not tell them to tick it.
+#[test]
+fn a_guest_is_not_sent_to_a_choice_they_cannot_make() {
+    let tool = spec("delete", "Delete item", Exposure::DeletesData);
+    let detail = |role| {
+        let problem = stube_mcp::confirm::required(&tool, Some(role));
+        problem.detail().unwrap().to_owned()
+    };
+    assert!(detail(stube_sdk::Role::Member).contains("tick"));
+    assert!(detail(stube_sdk::Role::Guest).ends_with("It needs an app that can ask."));
 }
 
 #[tokio::test]
@@ -521,12 +577,6 @@ async fn expired_state_reasks() {
         .with_household_id(harness.household)
         .with_account_id(harness.account)
         .with_client_id(ClientId::new("agent"));
-    let approval = Approval {
-        tool_snapshot: Vec::new(),
-        scopes: Vec::new(),
-        unattended_writes: false,
-        version: 1,
-    };
     let args = json!({"id": ITEM});
     let request = stube_mcp::confirm::Request {
         name: "demo_delete",
@@ -537,7 +587,6 @@ async fn expired_state_reasks() {
     };
     let caller = Caller {
         principal: &principal,
-        approval: &approval,
         can_ask: true,
         state: None,
         responses: None,
