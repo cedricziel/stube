@@ -269,17 +269,30 @@ class _AlbumShareViewState extends State<AlbumShareView> {
     final current = share.role!;
     final role = await _chooseRole(name, current);
     if (!_current || role == null || role == current) return;
-    var ended = false;
+    var outcome = RoleChange.done;
     await _run(
       () async {
-        ended = !await _repository.setRole(widget.album.id, share, role);
+        outcome = await _repository.setRole(widget.album.id, share, role);
       },
       failure: 'The access for $name could not be changed.',
-      done: () => ended
-          ? _removed(share.subject, name)
-          : '$name is set to “${role.label}”.',
+      done: () => switch (outcome) {
+        RoleChange.done => '$name is set to “${role.label}”.',
+        RoleChange.removed => [
+          'Access for $name was removed meanwhile, so it was not changed.',
+          if (_stillCovered(share.subject)) _removed(share.subject, name),
+        ].join(' '),
+        RoleChange.changed =>
+          'Access for $name was changed meanwhile. Check it and choose again.',
+      },
       row: share.id,
     );
+    // Said at the person's row, where the choice is made again.
+    if (mounted && outcome == RoleChange.changed && _notice != null) {
+      setState(() {
+        _failed = true;
+        _failedRow = share.id;
+      });
+    }
   }
 
   Future<void> _pickRole(String subject, String name) async {

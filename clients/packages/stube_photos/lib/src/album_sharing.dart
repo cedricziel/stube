@@ -21,8 +21,27 @@ enum AlbumRole {
       values.where((role) => role.api == api).firstOrNull;
 }
 
-/// One share of an album. [role] is null when it was not read or is not one albums offer.
-typedef AlbumShare = ({String id, String subject, AlbumRole? role});
+/// One share of an album. [role] is null when it was not read or is not one albums offer,
+/// [etag] when the server cannot change a share in place.
+typedef AlbumShare = ({
+  String id,
+  String subject,
+  AlbumRole? role,
+  String? etag,
+});
+
+/// What came of choosing another role for a share. Only [done] changed anything: the share
+/// was [removed] or [changed] by someone else meanwhile.
+enum RoleChange {
+  /// The share has the role now.
+  done,
+
+  /// The share was ended meanwhile.
+  removed,
+
+  /// The share was changed meanwhile.
+  changed,
+}
 
 /// What the owner's album read tells the share screen. [offersAdding] is whether it names an
 /// `audience`, which only a server that lets others add sends.
@@ -43,9 +62,8 @@ abstract interface class AlbumSharing {
     required AlbumRole role,
   });
 
-  /// Gives [share] another role without removing it. False, with nothing changed, when the
-  /// share has ended meanwhile.
-  Future<bool> setRole(String album, AlbumShare share, AlbumRole role);
+  /// Gives [share] another role without removing it, or says why nothing was changed.
+  Future<RoleChange> setRole(String album, AlbumShare share, AlbumRole role);
 
   /// Ends the share [id].
   Future<void> end(String id);
@@ -78,6 +96,7 @@ final class CoreAlbumSharing implements AlbumSharing {
         id: share.id,
         subject: share.subject,
         role: AlbumRole.fromApi(share.role),
+        etag: share.etag,
       ),
   ];
 
@@ -89,12 +108,26 @@ final class CoreAlbumSharing implements AlbumSharing {
   }) => client.share(album, subject: subject, role: role.api);
 
   @override
-  Future<bool> setRole(String album, AlbumShare share, AlbumRole role) async {
-    // Read now: posting for a share that has ended since would bring it back.
+  Future<RoleChange> setRole(
+    String album,
+    AlbumShare share,
+    AlbumRole role,
+  ) async {
+    if (share.etag case final etag?) {
+      try {
+        await client.changeRole(share.id, etag: etag, role: role.api);
+        return RoleChange.done;
+      } on StubeProblem catch (problem) {
+        if (problem.status == 404) return RoleChange.removed;
+        if (problem.status == 412) return RoleChange.changed;
+        rethrow;
+      }
+    }
+    // An older server can only share again. Read now: posting for a share that has ended since would bring it back.
     final current = (await client.shares(album))
         .where((other) => other.id == share.id)
         .firstOrNull;
-    if (current == null) return false;
+    if (current == null) return RoleChange.removed;
     await client.share(
       album,
       subject: current.subject,
@@ -102,7 +135,7 @@ final class CoreAlbumSharing implements AlbumSharing {
       expiresAt: current.expiresAt,
       audience: current.audience,
     );
-    return true;
+    return RoleChange.done;
   }
 
   @override

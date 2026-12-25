@@ -756,7 +756,11 @@ pub async fn redeem(
             _ => return Err(password_required()),
         }
     }
-    let scopes = link_scopes(api, &reservation.object_type, &reservation.relation);
+    let scopes = link_scopes(
+        api.engine().schema(),
+        &reservation.object_type,
+        &reservation.relation,
+    );
     let link_id = GlobalId::from_parts("core", "link", reservation.id)
         .map_err(|error| Problem::internal(&error))?;
     let principal = Principal::mint_link(
@@ -801,14 +805,14 @@ pub async fn redeem(
     })
 }
 
-/// The scopes a link's role grants: `<module>:read`, plus `<module>:write` when the
-/// role implies `edit` (D13).
-fn link_scopes(api: &Api, object_type: &str, relation: &str) -> stube_sdk::principal::Scopes {
+/// Issuance and live verification must agree, including for links without read access.
+fn link_scopes(
+    schema: &crate::CompiledSchema,
+    object_type: &str,
+    relation: &str,
+) -> stube_sdk::principal::Scopes {
     let module = object_type.split_once('/').map_or("", |(module, _)| module);
-    let mut scopes = vec![format!("{module}:read")];
-    let edits = api
-        .engine()
-        .schema()
+    let permission = schema
         .get(object_type)
         .and_then(|ty| {
             ty.def()
@@ -816,11 +820,17 @@ fn link_scopes(api: &Api, object_type: &str, relation: &str) -> stube_sdk::princ
                 .iter()
                 .find(|role| role.relation == relation)
         })
-        .is_some_and(|role| role.implies == "edit");
-    if edits {
-        scopes.push(format!("{module}:write"));
-    }
-    scopes.into_iter().collect()
+        .map(|role| role.implies.as_str());
+    let levels: &[&str] = match permission {
+        Some("submit") => &["submit"],
+        Some("edit") => &["read", "write"],
+        Some(_) => &["read"],
+        None => &[],
+    };
+    levels
+        .iter()
+        .map(|level| format!("{module}:{level}"))
+        .collect()
 }
 
 /// The link-password challenge.
@@ -900,7 +910,7 @@ impl LinkLookup for LinkStore {
                         household_id,
                         revoked_at.is_some(),
                         Some(expires_at),
-                        self.scopes(&object_type, &relation),
+                        link_scopes(&self.schema, &object_type, &relation),
                     )
                 },
             ))
@@ -920,25 +930,6 @@ impl LinkStore {
     #[must_use]
     pub fn new(db: stube_db::Db, schema: Arc<crate::schema::CompiledSchema>) -> Self {
         Self { db, schema }
-    }
-
-    fn scopes(&self, object_type: &str, relation: &str) -> stube_sdk::principal::Scopes {
-        let module = object_type.split_once('/').map_or("", |(module, _)| module);
-        let mut scopes = vec![format!("{module}:read")];
-        let edits = self
-            .schema
-            .get(object_type)
-            .and_then(|ty| {
-                ty.def()
-                    .share_roles
-                    .iter()
-                    .find(|role| role.relation == relation)
-            })
-            .is_some_and(|role| role.implies == "edit");
-        if edits {
-            scopes.push(format!("{module}:write"));
-        }
-        scopes.into_iter().collect()
     }
 }
 
@@ -982,15 +973,10 @@ pub fn routes(handle: &crate::http::ApiHandle) -> Vec<RouteSpec> {
         .parameter(query_parameter("limit", "The page size", Type::Integer))
         .response("200", described("The live links", "LinksPage"))
         .build();
-    let mut id = Parameter::new("id");
-    id.parameter_in = ParameterIn::Path;
-    id.required = Required::True;
-    id.description = Some("The link id".to_owned());
-    id.schema = Some(Schema::Object(ObjectBuilder::new().schema_type(Type::String).build()).into());
     let revoke_op = OperationBuilder::new()
         .operation_id(Some("revokeShareLink"))
         .tag("shares")
-        .parameter(id)
+        .parameter(crate::http::id_parameter("link"))
         .response(
             "204",
             stube_sdk::openapi::openapi::response::Response::new("The link is revoked"),
@@ -1743,6 +1729,69 @@ mod tests {
                 .unwrap()
         );
         tx.rollback().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn submission_issuer_needs_edit() {
+        let fx = Fixture::new().await;
+        let h = fx.household("Home").await;
+        let f = folder();
+        let admin = fx.member(h, "admin").await;
+        grant(&fx, h, &admin, &admin, &f, "viewer").await;
+        let ctx = context(&fx, &[]);
+        let api = handle(catalog(&[&f]));
+        let problem = create(
+            &ctx,
+            api.get().unwrap(),
+            &admin,
+            &link_request(&f, "uploader"),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(problem.type_uri(), CoreProblem::Forbidden.type_uri());
+    }
+
+    #[tokio::test]
+    async fn submission_link_has_only_submit_scope() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let f = folder();
+        let owner = owner(&fx, h, &f).await;
+        let issuer = Arc::new(FakeIssuer::default());
+        let engine = engine();
+        let api = redeem_handle(&fx, catalog(&[&f]), engine.clone(), issuer.clone());
+        let ctx = context(&fx, &[]);
+        let created = create(
+            &ctx,
+            api.get().unwrap(),
+            &owner,
+            &link_request(&f, "uploader"),
+        )
+        .await
+        .unwrap();
+        redeem(&ctx, api.get().unwrap(), &redeem_request(&created.token))
+            .await
+            .unwrap();
+        let scopes = issuer.scopes.lock().unwrap()[0].clone();
+        assert_eq!(scopes.iter().collect::<Vec<_>>(), ["files:submit"]);
+        let lookup = LinkStore::new(fx.db().clone(), engine.schema_arc());
+        let live = lookup.lookup(&link_id(&created)).await.unwrap().unwrap();
+        assert_eq!(live.scopes.iter().collect::<Vec<_>>(), ["files:submit"]);
+        let guest = link_principal(link_id(&created), h, scopes);
+        let mut tx = fx.tx(h).await;
+        assert!(engine.check(&mut tx, &guest, "submit", &f).await.unwrap());
+        for permission in ["view", "edit", "delete", "share"] {
+            assert!(
+                !engine.check(&mut tx, &guest, permission, &f).await.unwrap(),
+                "{permission}"
+            );
+        }
+        assert!(
+            !engine
+                .check(&mut tx, &guest, "submit", &folder())
+                .await
+                .unwrap()
+        );
     }
 
     #[tokio::test]

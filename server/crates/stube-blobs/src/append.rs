@@ -1036,6 +1036,8 @@ mod tests {
                 max_size: 1 << 30,
                 claim_ttl: std::time::Duration::from_secs(86_400),
                 upload_expiry: std::time::Duration::from_secs(86_400),
+                gc_grace: std::time::Duration::from_secs(7 * 86_400),
+                gc_delete: false,
                 staging_available: u64::MAX,
                 quotas: DefaultQuotas {
                     household: crate::config::Quota::Unlimited,

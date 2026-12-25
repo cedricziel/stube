@@ -166,6 +166,7 @@ pub(crate) fn shared_services(
         Arc::clone(&authz),
         db.clone(),
     );
+    blobs.register_metrics(&metrics);
     let content = ContentService::new(
         Arc::clone(&contributions),
         &registry.manifests(),
