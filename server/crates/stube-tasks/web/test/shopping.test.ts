@@ -134,7 +134,7 @@ test("shell focus refreshes purchases and discards revoked access", async () => 
       api: { ...ctx.api, fetch },
       window: {
         ...ctx.window,
-        onStateChange(cb) {
+        onStateChange(cb: typeof change) {
           change = cb;
           return () => undefined;
         },
