@@ -123,6 +123,22 @@ The `backups` directory, every set directory and every file in a set SHALL be cr
 
 `stube backup verify <set>` SHALL check the manifest, the dump checksum, that `pg_restore --list` reads the dump, and (when blobs are included) that every listed object exists with the recorded size. `--deep` SHALL additionally create a scratch database with the administrator credential, restore the set into it, run the server's invariant check and row-count comparison against the manifest, and drop the scratch database even on failure.
 
+#### Scenario: Provisioning loses a response
+
+- **WHEN** the administrator connection drops during database or role creation
+- **THEN** cleanup waits for that session to finish before checking for scratch resources, or reports incomplete cleanup on timeout
+
+#### Scenario: Verification cannot finish
+
+- **WHEN** the archive utility cannot start or times out
+- **THEN** verification reports an operational failure separately from an unreadable archive
+- **AND** if scratch cleanup fails, the operator sees the scratch name alongside any verification error
+
+#### Scenario: Isolate the instance login
+
+- **WHEN** a deep verification restores a dump and compares its inventory
+- **THEN** it uses a unique disposable login without membership in the application role and removes it on success or failure
+
 #### Scenario: Shallow verify detects corruption
 
 - **WHEN** one byte of `database.dump` is changed
@@ -169,7 +185,7 @@ The `backups` directory, every set directory and every file in a set SHALL be cr
 
 ### Requirement: Restore rebuilds the database and blobs and verifies them
 
-After its preconditions pass, `stube restore` SHALL provision, restore the dump with `pg_restore --role=stube --no-owner --exit-on-error --single-transaction` as the administrator, copy `blobs/` back unless `--no-blobs`, run the startup invariant check and verify every `present` blob row has an object of the recorded size. It SHALL exit 0 only when every step passed, and 3 when blob verification found gaps.
+After its preconditions pass, `stube restore` SHALL provision, restore the dump with `pg_restore --no-owner --exit-on-error --single-transaction` as the provisioned application role, copy `blobs/` back unless `--no-blobs`, run the startup invariant check and verify every `present` blob row has an object of the recorded size. It SHALL exit 0 only when every step passed, and 3 when blob verification found gaps.
 
 #### Scenario: Restore into a new instance
 

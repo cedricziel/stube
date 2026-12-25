@@ -60,6 +60,7 @@ async fn objects(conn: &mut PgConnection, set: &Path) -> Result<Value> {
         bytes += obj.size;
         list.push(obj);
     }
+    let mut metadata = std::collections::BTreeMap::new();
     let homes: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM core.households")
         .fetch_all(&mut *conn)
         .await?;
@@ -67,13 +68,17 @@ async fn objects(conn: &mut PgConnection, set: &Path) -> Result<Value> {
         for name in ["household.json", "manifest.jsonl"] {
             let path = Path::new("v1").join(home.to_string()).join(name);
             if data().join(&path).try_exists()? {
-                copy(&data().join(&path), &blobs.join(path))?;
+                copy(&data().join(&path), &blobs.join(&path))?;
+                metadata.insert(path.clone(), checksum(&blobs.join(path))?);
             }
         }
     }
     let readme = "v1/README.txt";
     copy(&data().join(readme), &blobs.join(readme))?;
-    Ok(json!({"mode":"included","count":list.len(),"bytes":bytes,"objects":list}))
+    metadata.insert(PathBuf::from(readme), checksum(&blobs.join(readme))?);
+    Ok(
+        json!({"metadata":metadata,"mode":"included","count":list.len(),"bytes":bytes,"objects":list}),
+    )
 }
 
 pub(super) async fn create(kind: &str) -> Result<PathBuf> {
@@ -113,6 +118,7 @@ pub(super) async fn create(kind: &str) -> Result<PathBuf> {
         .map(|(v, f)| json!({"version":v,"fingerprint":format!("v{v}:{f}")}))
         .collect();
     let digest: String = sqlx::query_scalar("SELECT encode(sha256(convert_to(string_agg(source || ':' || version || ':' || encode(checksum,'hex'), E'\\n' ORDER BY source,version),'UTF8')),'hex') FROM core.schema_migrations").fetch_one(&mut *tx).await?;
+    let rows = super::verify::counts(&mut tx).await?;
     let blobs = objects(&mut tx, &set).await?;
     tx.commit().await?;
     let manifest = json!({
@@ -120,7 +126,7 @@ pub(super) async fn create(kind: &str) -> Result<PathBuf> {
         "created_at":now.format(&Rfc3339).map_err(|_|Error::Config)?,
         "postgres_major":major,"applied_set_digest":digest,
         "database":{"file":"database.dump","bytes":output.metadata()?.len(),"sha256":checksum(&dump)?},
-        "blobs":blobs,"key":{"versions":versions}
+        "rows":rows,"blobs":blobs,"key":{"versions":versions}
     });
     let tmp = set.join(".manifest");
     let mut file = private(&tmp)?;
