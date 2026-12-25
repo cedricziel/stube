@@ -22,7 +22,7 @@
 
 ## 3. Manage requests
 
-- [ ] 3.1 Start with `creator_lists_only_own_links`, `creator_can_stop_request_after_losing_share` and `owner_link_parity`. Support paged creator review via REST and MCP and retain authenticated REST revocation. Regenerate clients.
+- [x] 3.1 Start with `creator_lists_only_own_links`, `creator_can_stop_request_after_losing_share` and `owner_link_parity`. Support paged creator review via REST and MCP and retain authenticated REST revocation. Regenerate clients.
 
 ## 4. Submit from a browser
 

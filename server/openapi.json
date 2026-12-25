@@ -15089,6 +15089,15 @@
         "operationId": "listShareLinks",
         "parameters": [
           {
+            "description": "Only links created by the caller",
+            "in": "query",
+            "name": "mine",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "description": "Only live links of this object",
             "in": "query",
             "name": "object",
