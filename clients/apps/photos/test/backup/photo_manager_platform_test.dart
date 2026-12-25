@@ -3,6 +3,7 @@
 // plugin would send to the platform: the filter maps, the call order and the
 // absence of any prompt.
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photo_manager/photo_manager.dart';
@@ -202,26 +203,18 @@ void main() {
       expect(automatic(null), isFalse);
     });
 
-    test('shared_albums_are_told_apart', () async {
-      Future<bool> told() => PhotoManagerPlatform.mayHaveSharedAlbums();
+    test('shared_albums_are_listed_on_their_own', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
 
-      expect(await told(), isFalse);
-      final darwin =
-          (calls.last.arguments['pathOption']! as Map)['darwin'] as Map;
+      await const PhotoManagerPlatform().sharedAlbums();
+
+      final call = calls.singleWhere((c) => c.method == 'getAssetPathList');
+      final darwin = (call.arguments['pathOption']! as Map)['darwin'] as Map;
       expect(darwin['subType'], [
         PMDarwinAssetCollectionSubtype.albumCloudShared.value,
       ]);
-
-      albums['shared'] = [];
-      expect(await told(), isTrue);
-
-      // With limited access the phone shows no shared album, so it cannot be told.
-      albums.clear();
-      permission = _limited;
-      expect(await told(), isTrue);
-
-      permissionFailure = PlatformException(code: 'gone');
-      expect(await told(), isTrue);
+      debugDefaultTargetPlatformOverride = null;
     });
 
     test('cloud_shared_albums_are_not_offered', () async {

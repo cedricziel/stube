@@ -566,6 +566,7 @@ base class PhotosBackup {
         return PhotosBackupChoices(
           phoneAlbums: phoneAlbums,
           albums: saved.albums,
+          sharedAlbums: saved.sharedAlbums ?? const {},
           cellular: saved.policy.cellular,
           onlyWhileCharging: saved.policy.onlyWhileCharging,
           off: saved.off,
@@ -577,7 +578,8 @@ base class PhotosBackup {
         final running = await endRun();
         final before = await setup();
         var tidied = true;
-        if (!setEquals(before.albums, choices.albums)) {
+        if (!setEquals(before.albums, choices.albums) ||
+            !setEquals(before.sharedAlbums ?? const {}, choices.sharedAlbums)) {
           final copies = StagedCopies(
             backupStagingDirectory(durable, deviceId),
             deviceId: deviceId,
@@ -586,7 +588,7 @@ base class PhotosBackup {
             durable: durable,
             scope: scope,
             albums: choices.albums,
-            sharedAlbums: before.sharedAlbums,
+            sharedAlbums: choices.sharedAlbums,
             ledger: ledger,
             assetsOfAlbums: (ids) => assetsOfAlbums(_source, ids),
             assetsOfSharedAlbums: (ids) => assetsOfSharedAlbums(_source, ids),
