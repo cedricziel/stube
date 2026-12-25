@@ -49,6 +49,10 @@ final class ShareWorkSchedule {
     });
   }
 
+  /// Whether a share of this engine runs, or waits for something that ends by itself.
+  bool get unfinished =>
+      _readings().any((p) => shareGoes(p) || p.goesOnByItself);
+
   /// Follows the engine no more. What was asked for stays asked for.
   void dispose() => unawaited(_sub.cancel());
 }

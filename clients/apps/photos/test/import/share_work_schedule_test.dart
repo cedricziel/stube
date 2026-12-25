@@ -94,4 +94,13 @@ void main() {
 
     expect(asked, [false]);
   });
+
+  test('says whether anything is unfinished', () async {
+    final schedule = follow();
+    expect(schedule.unfinished, isFalse);
+    await tell(at(ImportPhase.sending));
+    expect(schedule.unfinished, isTrue);
+    await tell(at(ImportPhase.paused));
+    expect(schedule.unfinished, isFalse);
+  });
 }

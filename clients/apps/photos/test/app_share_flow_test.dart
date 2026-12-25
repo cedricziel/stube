@@ -515,6 +515,21 @@ void main() {
       await until(tester, () => asked.isNotEmpty, 'the work to be asked for');
 
       expect(asked.first, {'anyNetwork': false});
+
+      // Android's work asks the live app whether it is still needed.
+      Future<Object?> unfinished() async {
+        const codec = StandardMethodCodec();
+        final reply = Completer<ByteData?>();
+        await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+          'dev.stube.photos/share_work',
+          codec.encodeMethodCall(const MethodCall('unfinished')),
+          reply.complete,
+        );
+        return codec.decodeEnvelope((await reply.future)!);
+      }
+
+      // Two accounts are signed in here, so the other's share is not known.
+      expect(await unfinished(), isTrue);
     });
 
     testWidgets(

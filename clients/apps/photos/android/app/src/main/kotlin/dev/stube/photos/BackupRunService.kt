@@ -42,8 +42,12 @@ class BackupRunService : Service() {
         return START_NOT_STICKY
     }
 
-    // Swiped away from the recent apps: the run goes with the app.
-    override fun onTaskRemoved(rootIntent: Intent?) = stopSelf()
+    // Swiped away from the recent apps: the run goes with the app. A share is taken up by its
+    // work, asked to run now.
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (SHARE in wanted) ShareWork.runSoon(applicationContext)
+        stopSelf()
+    }
 
     // Android 15 ends a dataSync service after 6 hours in a day.
     override fun onTimeout(startId: Int, fgsType: Int) = lose()
