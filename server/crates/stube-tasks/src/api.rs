@@ -37,7 +37,14 @@ struct Assignment {
     assignee: stube_sdk::AccountId,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Completion {
+    due_on: String,
+    take_over: bool,
+}
 enum Write {
+    Complete(Uuid, Completion),
     Assign(Assignment),
     Add(Add),
     Check(Uuid, Check),
@@ -50,6 +57,13 @@ impl Write {
         mut shop: Shopping,
     ) -> Result<(Value, stube_sdk::HouseholdTx), Problem> {
         let result = match self {
+            Self::Complete(id, input) => {
+                let mut service = Chores::from(shop);
+                let chore = service
+                    .complete(ctx, id, &input.due_on, input.take_over)
+                    .await?;
+                return Ok((json!(chore), service.into_transaction()));
+            }
             Self::Assign(input) => {
                 let mut service = Chores::from(shop);
                 let chore = service
@@ -130,7 +144,7 @@ async fn write(
     }
     let status = match input {
         Write::Add(_) | Write::Assign(_) => StatusCode::CREATED,
-        Write::Check(..) => StatusCode::OK,
+        Write::Check(..) | Write::Complete(..) => StatusCode::OK,
     };
     let (item, mut tx) = input.apply(&ctx, shop).await?;
     if let Some(Extension(ticket)) = completion {
@@ -163,7 +177,7 @@ pub(super) async fn call(
             let page: PageRequest = serde_json::from_value(args).map_err(|e| invalid(&e))?;
             Ok(json!(chores::list(ctx, p, &page).await?))
         }
-        "add_item" | "set_checked" | "add_chore" => {
+        "add_item" | "set_checked" | "add_chore" | "complete_chore" => {
             let input = if action == "add_chore" {
                 Write::Assign(serde_json::from_value(args).map_err(|e| invalid(&e))?)
             } else if action == "add_item" {
@@ -175,7 +189,11 @@ pub(super) async fn call(
                     .and_then(|obj| obj.remove("id"))
                     .and_then(|v| serde_json::from_value(v).ok())
                     .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
-                Write::Check(id, serde_json::from_value(args).map_err(|e| invalid(&e))?)
+                if action == "complete_chore" {
+                    Write::Complete(id, serde_json::from_value(args).map_err(|e| invalid(&e))?)
+                } else {
+                    Write::Check(id, serde_json::from_value(args).map_err(|e| invalid(&e))?)
+                }
             };
             let shop = Shopping::open(ctx, p).await?;
             if let Some(ToolReplay::Stored(value)) = call.replay() {
@@ -305,6 +323,7 @@ fn chore_routes(out: &mut Contributions, query: &Value) -> Result<(), ModuleErro
     item["required"] = json!(["id", "title", "due_on", "assignee"]);
     item["properties"]["id"] = json!({"type":"string","format":"uuid"});
     item["properties"]["assignee"]["type"] = json!(["string", "null"]);
+    completion_routes(out, &item)?;
     let page = json!({"type":"object","required":["items","next_cursor"],"properties":{"items":{"type":"array","items":item},"next_cursor":{"type":["string","null"]}}});
     let mut schema = page.clone();
     schema["properties"]["items"]["items"] = json!({"$ref":"#/components/schemas/WeeklyChore"});
@@ -348,5 +367,44 @@ fn chore_routes(out: &mut Contributions, query: &Value) -> Result<(), ModuleErro
         .build()
         .map_err(|e| ModuleError(e.to_string()))?,
     );
+    Ok(())
+}
+
+async fn complete(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+    path: Result<Path<Uuid>, axum::extract::rejection::PathRejection>,
+    completion: Option<Extension<IdempotencyCompletion>>,
+    saved: Option<Extension<StoredResponse>>,
+    Json(input): Json<Completion>,
+) -> Result<Response, Problem> {
+    let Path(id) = path.map_err(|_| Problem::core(CoreProblem::NotFound))?;
+    write(ctx, p, completion, saved, Write::Complete(id, input)).await
+}
+
+fn completion_routes(out: &mut Contributions, item: &Value) -> Result<(), ModuleError> {
+    const COMPLETE: &str = "/chores/{id}/complete";
+    let mut input = json!({"type":"object","additionalProperties":false,"required":["due_on","take_over"],"properties":{
+ "due_on":{"type":"string","format":"date"},"take_over":{"type":"boolean","description":"Explicitly accept next week when unassigned."}}});
+    let components: Components = serde_json::from_value(json!({"schemas":{"CompleteChore":input}}))
+        .map_err(|e| ModuleError(e.to_string()))?;
+    let op = operation(json!({"operationId":"completeChore","tags":["tasks"],
+ "parameters":[{"in":"path","name":"id","description":"Module-local chore UUID.","required":true,"schema":{"type":"string","format":"uuid"}}],
+ "requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/CompleteChore"}}}},
+ "responses":{"200":{"description":"Next occurrence","content":{"application/json":{"schema":{"$ref":"#/components/schemas/WeeklyChore"}}}},
+ "404":{"description":"Unknown chore"},"409":{"description":"Refresh the date and assignee before completing"}}}))?;
+    out.add(
+        RouteSpec::new(1, Method::POST, COMPLETE, post(complete), op)
+            .with_components(components)
+            .with_meta(
+                RouteMeta::rest(&Method::POST).with_idempotency(IdempotencyMode::ReplayAuthorized),
+            ),
+    );
+    input["properties"]["id"] = json!({"type":"string","format":"uuid"});
+    input["required"] = json!(["id", "due_on", "take_over"]);
+    out.add(ToolSpec::builder("complete_chore","Complete a weekly chore","Advance the listed due date by one week. Set take_over only to accept an unassigned chore.")
+ .input_schema(input).output_schema(item.clone()).output_trust(OutputTrust::UserControlled).transactional_replay()
+ .annotations(ToolAnnotations::new(false,false,false,false)).rest_counterpart("POST",COMPLETE)
+ .build().map_err(|e|ModuleError(e.to_string()))?);
     Ok(())
 }

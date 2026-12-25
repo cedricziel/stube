@@ -21,7 +21,7 @@ Use the same SDK 1.17 transactional replay as shopping group 3, including author
 
 ## 4. Expose completion over REST and MCP
 
-- [ ] 4.1 `completion_parity_and_retry` covers both interfaces and denied replay. Regenerate clients and check affected apps.
+- [x] 4.1 `completion_parity_and_retry` covers both interfaces and denied replay. Regenerate clients and check affected apps.
 
 ## 5. Show the next person and date
 
