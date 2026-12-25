@@ -52,7 +52,11 @@ final class PhoneContents {
     required this.present,
     required this.covered,
     required this.includeVideos,
+    this.tickedShared,
   });
+
+  /// The ticked shared albums. What came only from others is not looked for on the phone.
+  final Set<String>? tickedShared;
 
   /// Every item of the library and the ticked shared albums.
   final Set<String> present;
@@ -173,15 +177,19 @@ final class RestoreCheck {
         if (answers[row.fileId] == ServerFile.gone) row,
     ];
     final contents = gone.isEmpty ? null : await phone();
+    // The folder is made again only if it was made after the backup itself.
+    await _forgetLostFolder(files, cutoff + restoreMargin.inMilliseconds);
     final lost = <LostLink>[];
     final resent = <String>{};
     final notOnPhone = <String>{};
     final notCovered = <String>{};
     for (final row in gone) {
-      final onPhone = contents!.present.contains(row.localId);
+      final unticked = fromUntickedAlbum(row, contents!.tickedShared);
+      final onPhone = unticked || contents.present.contains(row.localId);
       final video = row.resource == 'video' || row.resource == 'paired_video';
       final sendable =
           onPhone &&
+          !unticked &&
           contents.covered.contains(row.localId) &&
           (contents.includeVideos || !video);
       (sendable
@@ -215,6 +223,25 @@ final class RestoreCheck {
       state.pending.removeAll(before.pending);
       if (state.pending.isEmpty) state.cutoff = null;
     });
+  }
+
+  // The device's folder, if it was made since the backup and is gone, would otherwise read
+  // as deleted by the person; one that was in the backup was. Asked by itself, and a failure
+  // changes nothing: the run then says the folder is gone and offers to make it again.
+  Future<void> _forgetLostFolder(RestoredFiles files, int backupTaken) async {
+    final devices = await ledger.devices();
+    final folder = devices
+        .where((d) => d.id == deviceId)
+        .firstOrNull
+        ?.rootFolderId;
+    if (folder == null || !_madeAfter(folder, backupTaken)) return;
+    try {
+      if ((await files.states([folder]))[folder] == ServerFile.gone) {
+        await ledger.forgetRootFolder(deviceId, folder);
+      }
+    } on Object {
+      return;
+    }
   }
 
   /// Puts away the counts of what is lost for good.

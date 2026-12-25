@@ -76,9 +76,15 @@ void main() {
     String local,
     String file, {
     String resource = 'photo',
+    Set<String> shared = const {},
   }) async {
     await ledger.recordScan(_device, [
-      ScannedResource(localId: local, resource: resource, modifiedAt: _before),
+      ScannedResource(
+        localId: local,
+        resource: resource,
+        modifiedAt: _before,
+        sharedAlbums: shared,
+      ),
     ]);
     final at = key(local, resource);
     await ledger.markHashing(at);
@@ -91,11 +97,13 @@ void main() {
     Set<String> present = const {'p1', 'p2', 'p3'},
     Set<String>? covered,
     bool includeVideos = true,
+    Set<String>? tickedShared,
   }) =>
       () async => PhoneContents(
         present: present,
         covered: covered ?? present,
         includeVideos: includeVideos,
+        tickedShared: tickedShared,
       );
 
   test('only_files_made_after_the_backup_less_a_day_are_checked', () async {
@@ -239,6 +247,42 @@ void main() {
 
     final row = (await ledger.asset(key('p1')))!;
     expect((row.status, row.fileId, row.fileBlake3), ('pending', null, null));
+  });
+
+  test('a_lost_device_folder_is_forgotten_so_it_is_made_again', () async {
+    final folder = fileId(_after, 7).replaceFirst(':file:', ':folder:');
+    await ledger.bindRootFolder(_device, folder);
+    await check.note([_marker]);
+
+    await check.run(_Server(), phone());
+
+    expect((await ledger.devices()).single.rootFolderId, isNull);
+  });
+
+  test('a_folder_that_was_in_the_backup_is_not_asked_about', () async {
+    // Within the margin, but made before the backup: gone means someone deleted it.
+    final folder = fileId(
+      _backup.subtract(const Duration(hours: 1)),
+      7,
+    ).replaceFirst(':file:', ':folder:');
+    await ledger.bindRootFolder(_device, folder);
+    await check.note([_marker]);
+
+    await check.run(_Server(), phone());
+
+    expect((await ledger.devices()).single.rootFolderId, folder);
+  });
+
+  test('an_unticked_shared_item_is_not_called_missing', () async {
+    await backedUp('s1', fileId(_after, 8), shared: {'trip'});
+    await check.note([_marker]);
+
+    final status = await check.run(
+      _Server(),
+      phone(present: {}, tickedShared: {'other'}),
+    );
+
+    expect((status.notCovered, status.notOnPhone), (1, 0));
   });
 
   test('what_cannot_be_sent_again_is_counted_until_dismissed', () async {

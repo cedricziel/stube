@@ -72,6 +72,32 @@ void main() {
     onAuthenticationFailure: (_) async {},
   );
 
+  Future<List<ServerRestore>?> restoresOf(Map<String, Object?> extra) => client(
+    MockClient(
+      (_) async => _json({
+        'items': [
+          {..._household(_first, 'Home', current: true), ...extra},
+        ],
+        'next_cursor': null,
+      }),
+    ),
+  ).listRestores();
+
+  test('restores_are_read_from_the_households', () async {
+    final found = await restoresOf({
+      'restores': [
+        {'id': 'r1', 'backup_taken_at': '2026-06-10T12:00:00Z'},
+      ],
+    });
+
+    expect(found, [(id: 'r1', backupTakenAt: DateTime.utc(2026, 6, 10, 12))]);
+    expect(await restoresOf({'restores': null}), isEmpty);
+  });
+
+  test('an_older_server_lists_no_restores', () async {
+    expect(await restoresOf({}), isNull);
+  });
+
   test(
     'households_are_read_for_the_active_account_with_the_current_one',
     () async {

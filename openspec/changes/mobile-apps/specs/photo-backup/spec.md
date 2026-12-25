@@ -574,7 +574,7 @@ A setting, "Create my phone albums in Stube", SHALL be on by default with "Selec
 
 ### Requirement: A restored server is checked before anything is called backed up
 
-When `/me/households` lists a restore this account and device have not seen, the app SHALL ask about every linked file made after that backup, less 24 hours, before it uploads or says anything is backed up. A lost file SHALL lose its link and be sent again if it can be; the phone and the server SHALL lose nothing. An answer that is missing or not told SHALL never count as lost.
+When `/me/households` lists a restore this account and device have not seen, the app SHALL ask about every linked file made after that backup, less 24 hours, at the start of a run before it uploads, and SHALL not say anything is backed up until it was answered for. A lost file SHALL lose its link and be sent again if it can be; the phone and the server SHALL lose nothing. An answer that is missing or not told SHALL never count as lost.
 
 #### Scenario: A lost file
 
@@ -589,7 +589,7 @@ When `/me/households` lists a restore this account and device have not seen, the
 #### Scenario: No full answer
 
 - **WHEN** a question fails, is refused or leaves a file untold
-- **THEN** the restore stays unchecked, and the app does not say the items are backed up
+- **THEN** the restore stays unchecked, the backup still sends what is new, and the app does not say the items are backed up
 
 #### Scenario: What cannot be sent again
 

@@ -4,6 +4,9 @@ import 'package:stube_api/stube_api.dart';
 import 'account_session_auth_handler.dart';
 import 'account_sessions.dart';
 
+/// A restore of the server from a backup taken at [backupTakenAt].
+typedef ServerRestore = ({String id, DateTime backupTakenAt});
+
 /// Reads the households the signed-in account belongs to (`GET /api/v1/me/households`).
 ///
 /// Exactly one entry has `current` set: the household the account's token is bound to.
@@ -32,15 +35,35 @@ class MyHouseholdsClient {
   ///
   /// A token without `core:read` (403) and every other server answer reach the caller as a
   /// [StubeProblem].
-  Future<List<MyHousehold>> listHouseholds() => CoreApi(
-    StubeClient(
-      baseUrl: session.server.origin,
-      httpClient: httpClient,
-      auth: AccountSessionAuthHandler(
-        session,
-        isCurrent: isCurrent,
-        onAuthenticationFailure: onAuthenticationFailure,
-      ),
+  Future<List<MyHousehold>> listHouseholds() =>
+      CoreApi(_client()).listMyHouseholdsAll().toList();
+
+  /// The restores of the server, oldest first; every household lists the same ones. Empty if
+  /// it never was restored, and `null` from a server that does not say.
+  Future<List<ServerRestore>?> listRestores() async {
+    final body = await _client().get<Object?>('/api/v1/me/households');
+    if (body case {'items': [final Map<String, Object?> first, ...]}
+        when first.containsKey('restores')) {
+      return [
+        for (final restore in first['restores'] as List<Object?>? ?? const [])
+          if (restore case {
+            'id': final String id,
+            'backup_taken_at': final String taken,
+          })
+            if (DateTime.tryParse(taken) case final at?)
+              (id: id, backupTakenAt: at.toUtc()),
+      ];
+    }
+    return null;
+  }
+
+  StubeClient _client() => StubeClient(
+    baseUrl: session.server.origin,
+    httpClient: httpClient,
+    auth: AccountSessionAuthHandler(
+      session,
+      isCurrent: isCurrent,
+      onAuthenticationFailure: onAuthenticationFailure,
     ),
-  ).listMyHouseholdsAll().toList();
+  );
 }
