@@ -90,6 +90,38 @@ describe("shell services", () => {
     expect(ctx.session.scopes).toContain("music:read");
   });
 
+  it("looking_back_from_the_sign_in_window_offers_to_cancel", async () => {
+    const { shell, opened, focus } = shellWith(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({ type: "urn:stube:problem:step-up-required" }),
+          {
+            status: 401,
+            headers: { "content-type": "application/problem+json" },
+          },
+        ),
+      ),
+    );
+    const response = filesContext(shell).api.fetch("/api/v1/me/password", {
+      method: "POST",
+    });
+    await vi.waitFor(() => {
+      expect(shell.reauthRequest()?.purpose).toBe("step_up");
+    });
+    shell.reauthRequest()?.answer(true);
+    await vi.waitFor(() => {
+      expect(focus.size).toBe(1);
+    });
+    opened.closed = true;
+    for (const cb of focus) cb();
+    await vi.waitFor(() => {
+      expect(shell.reauthRequest()?.waiting).toBe(true);
+    });
+    shell.reauthRequest()?.answer(false);
+    expect((await response).status).toBe(401);
+    expect(shell.reauthRequest()).toBeNull();
+  });
+
   it("questions_for_different_purposes_wait_in_line", async () => {
     const { shell } = shellWith((path) =>
       Promise.resolve(
