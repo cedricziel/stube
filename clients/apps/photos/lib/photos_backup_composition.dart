@@ -530,8 +530,14 @@ base class PhotosBackup {
       session.record.server,
       session.record.accountId,
     );
-    Future<bool> wanted(String itemKey) =>
-        ForegroundBackup.stillUploading(ledger, deviceId, itemKey);
+    Future<bool> wanted(String itemKey) async =>
+        ForegroundBackup.stillUploading(
+          ledger,
+          deviceId,
+          itemKey,
+          // As saved now: what was just unticked is not wanted.
+          (await readBackupSetup(durable, scope))?.sharedAlbums,
+        );
     void requireCurrent() {
       if (_closed || !_isCurrent()) throw const OnboardingSessionChanged();
     }
