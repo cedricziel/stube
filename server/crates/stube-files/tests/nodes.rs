@@ -216,7 +216,10 @@ async fn exists(app: axum::Router, ids: &[String]) -> (StatusCode, serde_json::V
     .await
 }
 
-#[expect(clippy::unwrap_used, reason = "a failed setup statement fails the test")]
+#[expect(
+    clippy::unwrap_used,
+    reason = "a failed setup statement fails the test"
+)]
 async fn run(tx: &mut HouseholdTx, sql: &'static str, node: Uuid) {
     sqlx::query(sql)
         .bind(node)
