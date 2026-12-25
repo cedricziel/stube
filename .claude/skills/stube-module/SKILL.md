@@ -93,3 +93,12 @@ The server must repeat the check in the create transaction. An empty
 `Authz::write` batch takes the household revision lock before reading the
 Home root and expanding `view` subjects. Keep the lock through commit.
 A successful preflight alone cannot protect a write racing a share.
+
+### Retrying MCP writes
+
+Opt in with `ToolSpecBuilder::transactional_replay()` only when the mutation
+can save its structured output in the same transaction. The host strips
+`idempotency_key` and prefers `_meta["dev.stube/idempotencyKey"]`.
+On `ToolReplay::Execute`, call `replay.complete(&mut tx, &value).await?`
+before commit. On `ToolReplay::Stored(value)`, recheck current object access
+and any privacy conditions before returning the result without writing.
