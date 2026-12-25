@@ -1,0 +1,25 @@
+# Design
+
+## Context
+
+Files maps /dav/files/home/ to the authenticated account. Its root can be shared. New children inherit access. WebDAV app passwords work without adding a login flow or changing REST permissions.
+
+## Goals / Non-Goals
+
+Support one clear English image on a trusted Linux laptop. Keep search terms out of URLs. Exclude multi-page capture, persistent local caches and large collections.
+
+## Decisions
+
+Read one bounded snapshot and feed those bytes to installed Tesseract on stdin. Show a terminal-safe preview, prompt for correction and explicit confirmation. Use Python's standard HTTPS client with certificate verification, no redirects and a prompted app password. Never log credentials, image bytes or transcripts.
+
+Create a random Bill-<hex> folder with MKCOL. Never reuse an existing folder that might be shared. Encrypt each file with age before any write. PUT original.jpg.age or original.png.age then bill.txt.age with If-None-Match: *. Files owns its usual m_files rows, blobs, authorization and file events. The client owns no tables, emits and consumes no CloudEvents and changes no SDK. Download with Files and decrypt with the member’s age identity.
+
+Use Depth 1 PROPFIND on Home and accept only exact bill folder names. Construct requests locally, never follow server hrefs. Fetch bounded encrypted transcripts, reject short reads, decrypt locally and compare whitespace-normalized text locally. No new search service or shared search UI.
+
+## Risks / Trade-offs
+
+Two writes are not atomic. Report the folder on failure so the member can inspect and remove partial data. Retrying creates a separate copy. Home viewers can see folder names, formats, sizes and timing. Their access to ciphertext does not include the local key. Losing that key makes recovery impossible. Back it up separately. Search costs one read per bill and targets small collections only.
+
+## Migration Plan
+
+No migration. Remove the client to roll back. Standard age files remain readable with the key outside Stube.

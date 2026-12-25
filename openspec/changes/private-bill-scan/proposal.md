@@ -1,0 +1,24 @@
+# Find a camera scan by the words on the bill
+
+## Why
+
+A member remembers “meter service charge” but cannot identify the right camera filename. With one English bill photographed on a phone and copied to Linux, they can correct the supplier, find that phrase and download and decrypt the unchanged image. A second member without the key cannot read the image or transcript or find the printed phrase. An existing Home viewer may download ciphertext and see file metadata.
+
+## What Changes
+
+- Offer a small Linux client of Files. Review local OCR before sending anything to the member's Stube server.
+- Encrypt the original and reviewed text locally with a personal age identity before putting them in a fresh Home folder. Search those transcripts locally and show which folder to open in Files.
+
+## Capabilities
+
+### New Capabilities
+
+- `private-bill-scan` covers review, private filing and retrieval for [#1614](https://github.com/cedricziel/stube/issues/1614).
+
+### Modified Capabilities
+
+None. Files already supports Home, WebDAV and download.
+
+## Impact
+
+Use existing RFC 4918 WebDAV and RFC 9110 conditional writes. No core, REST endpoint, MCP tool or resource changes. No cloud OCR, camera control, PDF processing, shared search integration (#1615), assistant or reminders (#1616), bulk library or compatibility server.
