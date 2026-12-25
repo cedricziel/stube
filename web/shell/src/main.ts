@@ -3,22 +3,30 @@ import "./shell.css";
 import { mount } from "svelte";
 import BootFailed from "./BootFailed.svelte";
 import { reflectTheme, shellTheme } from "./context/services.ts";
-import { boot } from "./boot/boot.ts";
 import { browserSupported } from "./unsupported.ts";
 
 async function start(target: HTMLElement): Promise<void> {
   // Before boot, so the boot error page follows the system settings too.
   const theme = shellTheme((query) => window.matchMedia(query));
   reflectTheme(theme.state, document.documentElement);
+  if (location.pathname === "/s/") {
+    const secret = location.hash.slice(1);
+    history.replaceState(null, "", "/s/");
+    const { default: GuestPage } = await import("./GuestPage.svelte");
+    mount(GuestPage, { target, props: { initial: secret } });
+    return;
+  }
   try {
     const [booted, { startDesktop }] = await Promise.all([
-      boot({
-        fetch: (input, init) => fetch(input, init),
-        location,
-        storage: sessionStorage,
-        windowStorage: sessionStorage,
-        now: Date.now,
-      }),
+      import("./boot/boot.ts").then(({ boot }) =>
+        boot({
+          fetch: (input, init) => fetch(input, init),
+          location,
+          storage: sessionStorage,
+          windowStorage: sessionStorage,
+          now: Date.now,
+        }),
+      ),
       import("./desktop.ts"),
     ]);
     if (booted) await startDesktop(target, booted, theme);

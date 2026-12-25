@@ -725,7 +725,7 @@ pub fn routes(handle: &ApiHandle) -> Vec<RouteSpec> {
     let mut id = stube_sdk::openapi::openapi::path::Parameter::new("id");
     id.parameter_in = stube_sdk::openapi::openapi::path::ParameterIn::Path;
     id.required = stube_sdk::openapi::openapi::Required::True;
-    id.description = Some("The export id".to_owned());
+    id.description = Some("The export's UUID".to_owned());
     id.schema = Some(
         stube_sdk::openapi::openapi::schema::Schema::Object(
             stube_sdk::openapi::openapi::schema::ObjectBuilder::new()

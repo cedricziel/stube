@@ -221,6 +221,7 @@
   {/if}
 </div>
 <Launcher
+  {shell}
   bind:open={launcher}
   {apps}
   onopen={openApp}

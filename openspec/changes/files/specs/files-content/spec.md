@@ -10,6 +10,12 @@ Puts bytes into Files through blob storage's resumable uploads or MCP and gets t
 
 `POST /api/files/v1/files {parent, name, blob, media_type?, on_conflict?, modified_at?}` SHALL create a managed file referencing the blob with BLAKE3 hash `blob` when the caller holds `edit` on the parent, has scopes `files:write` and `core:write`, and its account holds an unexpired claim on the blob from a completed upload; without a claim it SHALL answer 404 with problem type `urn:stube:problem:not-found`.
 
+#### Scenario: Guard a fresh private creation
+
+- **WHEN** a caller sets `private_home_only: true` on POST /files and files_write
+- **THEN** creation requires a fresh name in their own Home with only that account able to view the parent through direct, inherited, group or link access, serialized with authorization changes until commit
+- **AND** a shared destination returns 403 `urn:stube:problem:forbidden` without creating anything and an identical retry of a successful keyed request replays the original item
+
 #### Scenario: Upload and create
 
 - **WHEN** a member completes a resumable upload of a 3 GiB video and posts its hash with parent `Videos` and name `trip.mp4`
@@ -62,6 +68,7 @@ A new file's media type SHALL be the request's `media_type`, else the upload's m
 
 - **WHEN** a member replaces a file's content with `If-Match` equal to its ETag
 - **THEN** the response is 200 with a higher `version` and `content_version`, and the old blob is no longer referenced by the file
+- **AND** a distinct overwrite in Home retains the old blob separately for the Home owner
 
 #### Scenario: Replace without edit
 

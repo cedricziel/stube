@@ -177,6 +177,7 @@ async fn lock_null(
             media_type: None,
             on_conflict: crate::tree::OnConflict::Fail,
             if_match: Some(&conditions.if_match),
+            private_home_only: false,
             if_none_match: Some(&conditions.if_none_match),
         };
         let (status, _) = uploads::write_dav(

@@ -6,6 +6,7 @@
 mod credentials;
 mod document;
 mod household;
+mod identity_providers;
 mod invitations;
 mod join_rules;
 mod me;
@@ -37,6 +38,7 @@ use crate::authn::password::Passwords;
 use crate::authn::recovery::RecoveryCodes;
 use crate::clock::Clock;
 use crate::config::HouseholdCreation;
+use crate::federation::flow::Federation;
 use crate::household::HouseholdStore;
 use crate::invitations::Invitations;
 use crate::join_rules::JoinRules;
@@ -63,6 +65,7 @@ pub struct ApiServices {
     personal_access_tokens: PersonalAccessTokens,
     app_passwords: AppPasswords,
     household_creation: HouseholdCreation,
+    federation: Option<Federation>,
 }
 
 impl std::fmt::Debug for ApiServices {
@@ -109,6 +112,7 @@ impl ApiServices {
             personal_access_tokens: PersonalAccessTokens::new(db.clone(), clock.clone()),
             app_passwords: AppPasswords::new(db.clone(), clock.clone()),
             household_creation: HouseholdCreation::default(),
+            federation: None,
             db,
             clock,
         }
@@ -117,6 +121,21 @@ impl ApiServices {
     /// The invitations service, shared with the `/invite/{token}` page.
     pub(crate) fn invitations(&self) -> Invitations {
         self.invitations.clone()
+    }
+
+    /// The services managing the sign-in providers of `federation`; without it
+    /// those routes answer `not-ready`.
+    #[must_use]
+    pub fn with_federation(mut self, federation: Federation) -> Self {
+        self.federation = Some(federation);
+        self
+    }
+
+    /// Upstream sign-in, or `not-ready` without it.
+    fn federation(&self) -> Result<&Federation, Problem> {
+        self.federation
+            .as_ref()
+            .ok_or_else(|| Problem::core(CoreProblem::NotReady))
     }
 
     /// The services with `identity.household_creation` set to `creation`.
@@ -202,9 +221,13 @@ impl ApiHandle {
     }
 }
 
-/// Identity's `/api/v1` routes, served by the services `handle` holds.
+/// Identity's `/api/v1` routes, served by the services `handle` holds; those
+/// of `identity_providers` are instance-admin routes below `/api/v1/admin`.
 #[must_use]
 pub fn routes(handle: &ApiHandle) -> Vec<RouteSpec> {
+    let admin = identity_providers::routes()
+        .into_iter()
+        .map(|route| spec(handle, route).with_instance_admin());
     me::routes()
         .into_iter()
         .chain(credentials::routes())
@@ -213,36 +236,40 @@ pub fn routes(handle: &ApiHandle) -> Vec<RouteSpec> {
         .chain(join_rules::routes())
         .chain(service_accounts::routes())
         .chain(tokens::routes())
-        .map(|(method, path, id, handler)| {
-            let op = document::describe(
-                OperationBuilder::new()
-                    .operation_id(Some(id))
-                    .tag("identity"),
-                method.as_str(),
-                path,
-            )
-            .build();
-            let mut meta = RouteMeta::rest(&method);
-            if SEALED.contains(&(method.as_str(), path)) {
-                meta = meta.with_idempotency(IdempotencyMode::ReplaySealed);
-            }
-            if OWN_SCOPE_CHECK.contains(&(method.as_str(), path)) {
-                meta = meta.with_scope(ScopeLevel::ExtraOnly);
-            }
-            let mut spec = RouteSpec::new(
-                1,
-                method.clone(),
-                path,
-                handler.layer(Extension(handle.clone())),
-                op,
-            )
-            .with_meta(meta);
-            if document::documents(method.as_str(), path) {
-                spec = spec.with_components(document::components());
-            }
-            spec
-        })
+        .map(|route| spec(handle, route))
+        .chain(admin)
         .collect()
+}
+
+/// The contribution of one route.
+fn spec(handle: &ApiHandle, (method, path, id, handler): Route) -> RouteSpec {
+    let op = document::describe(
+        OperationBuilder::new()
+            .operation_id(Some(id))
+            .tag("identity"),
+        method.as_str(),
+        path,
+    )
+    .build();
+    let mut meta = RouteMeta::rest(&method);
+    if SEALED.contains(&(method.as_str(), path)) {
+        meta = meta.with_idempotency(IdempotencyMode::ReplaySealed);
+    }
+    if OWN_SCOPE_CHECK.contains(&(method.as_str(), path)) {
+        meta = meta.with_scope(ScopeLevel::ExtraOnly);
+    }
+    let mut spec = RouteSpec::new(
+        1,
+        method.clone(),
+        path,
+        handler.layer(Extension(handle.clone())),
+        op,
+    )
+    .with_meta(meta);
+    if document::documents(method.as_str(), path) {
+        spec = spec.with_components(document::components());
+    }
+    spec
 }
 
 /// Routes whose response carries a secret: a retry replays it from a sealed
