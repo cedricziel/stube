@@ -591,6 +591,16 @@ When `/me/households` lists a restore this account and device have not seen, the
 - **WHEN** a question fails, is refused or leaves a file untold
 - **THEN** the restore stays unchecked, the backup still sends what is new, and the app does not say the items are backed up
 
+#### Scenario: A shared album that cannot be read
+
+- **WHEN** a ticked shared album cannot be read
+- **THEN** the person's own lost items are sent again, those that may be in that album wait, and none of them is counted as not on the phone
+
+#### Scenario: A run that ends early
+
+- **WHEN** the run ends before every file was asked about
+- **THEN** the next run goes on where it stopped
+
 #### Scenario: What cannot be sent again
 
 - **WHEN** a lost item is not on the phone, or is not part of what is backed up now

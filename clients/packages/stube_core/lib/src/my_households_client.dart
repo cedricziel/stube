@@ -39,22 +39,31 @@ class MyHouseholdsClient {
       CoreApi(_client()).listMyHouseholdsAll().toList();
 
   /// The restores of the server, oldest first; every household lists the same ones. Empty if
-  /// it never was restored, and `null` from a server that does not say.
+  /// it never was restored, and `null` from a server that does not say. A list that cannot be
+  /// read is a [FormatException]: it must not pass for no restore.
   Future<List<ServerRestore>?> listRestores() async {
     final body = await _client().get<Object?>('/api/v1/me/households');
     if (body case {'items': [final Map<String, Object?> first, ...]}
         when first.containsKey('restores')) {
-      return [
-        for (final restore in first['restores'] as List<Object?>? ?? const [])
-          if (restore case {
-            'id': final String id,
-            'backup_taken_at': final String taken,
-          })
-            if (DateTime.tryParse(taken) case final at?)
-              (id: id, backupTakenAt: at.toUtc()),
-      ];
+      return switch (first['restores']) {
+        null => const [],
+        final List<Object?> restores => [
+          for (final restore in restores) _restore(restore),
+        ],
+        _ => throw const FormatException('restores'),
+      };
     }
     return null;
+  }
+
+  static ServerRestore _restore(Object? json) {
+    if (json case {
+      'id': final String id,
+      'backup_taken_at': final String taken,
+    }) {
+      return (id: id, backupTakenAt: DateTime.parse(taken).toUtc());
+    }
+    throw const FormatException('restores');
   }
 
   StubeClient _client() => StubeClient(

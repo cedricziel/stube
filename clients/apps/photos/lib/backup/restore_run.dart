@@ -51,8 +51,9 @@ final class ServerRestoredFiles implements RestoredFiles {
   }
 }
 
-/// What the phone holds and what of it is backed up. It throws rather than answer with less:
-/// an item left out would be taken for one that is no longer on the phone.
+/// What the phone holds and what of it is backed up. A library that cannot be read throws
+/// rather than answer with less: an item left out would be taken for one that is no longer on
+/// the phone. A shared album that cannot be read only leaves its own items undecided.
 Future<PhoneContents> readPhoneContents(
   LibrarySource source, {
   required bool includeVideos,
@@ -64,28 +65,41 @@ Future<PhoneContents> readPhoneContents(
   if (access != LibraryAccess.full && access != LibraryAccess.limited) {
     throw const LibraryPlatformFailed('NoLibraryAccess');
   }
+  final ticked = sharedAlbums ?? const <String>{};
+  final shared = <String>{};
+  final unread = <String>{};
+  for (final album in ticked) {
+    try {
+      shared.addAll(await assetsOfSharedAlbums(source, {album}));
+    } on LibraryPlatformFailed {
+      unread.add(album);
+    } on LibraryAlbumsUnsupported {
+      unread.add(album);
+    }
+  }
   var unlisted = false;
   final present = {
     await for (final asset in source.listing()) asset.localId,
-    if (sharedAlbums != null && sharedAlbums.isNotEmpty)
-      ...await assetsOfSharedAlbums(source, sharedAlbums),
+    ...shared,
   };
   final covered = {
     await for (final asset in coveredLibrary(
       source,
       since: since,
       albums: albums,
-      sharedAlbums: sharedAlbums,
+      sharedAlbums: ticked.difference(unread),
       onSharedUnlisted: () => unlisted = true,
     ).listing())
       asset.localId,
   };
-  if (unlisted) throw const LibraryPlatformFailed('SharedAlbumsUnreadable');
+  // An album that failed only now: which one is not said, so all of them wait.
+  if (unlisted) unread.addAll(ticked);
   return PhoneContents(
     present: present,
     covered: covered,
     includeVideos: includeVideos,
     tickedShared: sharedAlbums,
+    unreadShared: unread,
   );
 }
 

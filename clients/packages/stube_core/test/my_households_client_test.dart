@@ -94,6 +94,23 @@ void main() {
     expect(await restoresOf({'restores': null}), isEmpty);
   });
 
+  test('a_restore_that_cannot_be_read_is_not_taken_for_none', () async {
+    for (final restores in <Object>[
+      'soon',
+      [
+        {'id': 'r1'},
+      ],
+      [
+        {'id': 'r1', 'backup_taken_at': 'yesterday'},
+      ],
+    ]) {
+      await expectLater(
+        restoresOf({'restores': restores}),
+        throwsA(isA<FormatException>()),
+      );
+    }
+  });
+
   test('an_older_server_lists_no_restores', () async {
     expect(await restoresOf({}), isNull);
   });

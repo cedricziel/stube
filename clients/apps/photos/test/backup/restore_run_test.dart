@@ -6,7 +6,7 @@ import 'package:photos/backup/restore_run.dart';
 const _file = 'stube:files:file:00000000-0000-7000-8000-000000000001';
 const _other = 'stube:files:file:00000000-0000-7000-8000-000000000002';
 
-final class _Library implements LibrarySource {
+base class _Library implements LibrarySource {
   _Library(this.granted);
 
   final LibraryAccess granted;
@@ -31,7 +31,34 @@ final class _Library implements LibrarySource {
       const Stream.empty();
 }
 
+/// A library with one ticked shared album, of which [albums] says what the phone lists.
+final class _Sharing extends _Library implements SharedAlbumSource {
+  _Sharing(super.granted, {required this.albums});
+
+  final List<LibraryAlbum> albums;
+
+  @override
+  Future<List<LibraryAlbum>> sharedAlbums() async => albums;
+
+  @override
+  Stream<LibraryListing> sharedListing(Set<String> albumIds) => albums.isEmpty
+      ? const Stream.empty()
+      : Stream.value(
+          LibraryListing.of(
+            LibraryAsset(
+              localId: 's1',
+              kind: LibraryKind.photo,
+              originalName: 'IMG_S1.jpg',
+              modifiedAt: DateTime.utc(2026, 1, 9),
+              takenAt: DateTime.utc(2026, 1, 9),
+            ),
+          ),
+        );
+}
+
 void main() {
+  const trip = LibraryAlbum(id: 'trip', name: 'Trip', count: 1);
+
   ServerRestoredFiles server({
     String? household = 'h1',
     List<List<String>>? asked,
@@ -76,6 +103,35 @@ void main() {
 
     expect(contents.present, {'p1', 'p9'});
     expect(contents.covered, {'p9'});
+  });
+
+  test('a_shared_album_that_cannot_be_read_leaves_own_photos_known', () async {
+    for (final library in [
+      _Sharing(LibraryAccess.limited, albums: [trip]),
+      _Sharing(LibraryAccess.full, albums: []),
+    ]) {
+      final contents = await readPhoneContents(
+        library,
+        sharedAlbums: {'trip'},
+        includeVideos: true,
+      );
+
+      expect(contents.present, {'p1', 'p9'});
+      expect(contents.covered, {'p1', 'p9'});
+      expect(contents.unreadShared, {'trip'});
+    }
+  });
+
+  test('a_readable_shared_album_is_on_the_phone_and_covered', () async {
+    final contents = await readPhoneContents(
+      _Sharing(LibraryAccess.full, albums: [trip]),
+      sharedAlbums: {'trip'},
+      includeVideos: true,
+    );
+
+    expect(contents.present, {'p1', 'p9', 's1'});
+    expect(contents.covered, {'p1', 'p9', 's1'});
+    expect(contents.unreadShared, isEmpty);
   });
 
   test('without_access_nothing_is_said_to_be_missing', () async {

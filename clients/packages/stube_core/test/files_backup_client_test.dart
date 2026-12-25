@@ -65,7 +65,8 @@ void main() {
 
     final told = await client().existingNodes([_file, other]);
 
-    expect((told.exists, told.gone), ({_file}, {other}));
+    expect(told.exists, {_file});
+    expect(told.gone, {other});
     expect(seen.single.url.path, '/api/files/v1/nodes/exists');
     expect(jsonDecode(seen.single.body), {
       'ids': [_file, other],

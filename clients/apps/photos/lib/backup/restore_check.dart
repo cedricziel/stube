@@ -53,7 +53,12 @@ final class PhoneContents {
     required this.covered,
     required this.includeVideos,
     this.tickedShared,
+    this.unreadShared = const {},
   });
+
+  /// The ticked shared albums that could not be read: what may be in one of them is not
+  /// decided.
+  final Set<String> unreadShared;
 
   /// The ticked shared albums. What came only from others is not looked for on the phone.
   final Set<String>? tickedShared;
@@ -138,6 +143,9 @@ final class RestoreCheck {
               marker,
         ];
         if (unseen.isEmpty) return;
+        // What was answered before this restore says nothing about it.
+        state.askedUpTo = null;
+        state.waiting.clear();
         // Counts of what is sent again belong to one check.
         if (state.pending.isEmpty) state.resent.clear();
         for (final marker in unseen) {
@@ -150,8 +158,9 @@ final class RestoreCheck {
       });
 
   /// Asks [files] about every file made since the backup and drops the links to the lost ones;
-  /// [phone] is asked only when something is lost. A question that fails throws with nothing
-  /// changed. The check is done once every file was answered for.
+  /// [phone] is asked only when something is lost. Each answered batch is kept, so a run that
+  /// ends early goes on from there. A question that fails throws. The check is done once every
+  /// file was answered for and what it lost could be told.
   Future<RestoreStatus> run(
     RestoredFiles files,
     Future<PhoneContents> Function() phone,
@@ -159,39 +168,89 @@ final class RestoreCheck {
     final before = _read();
     final cutoff = before.cutoff;
     if (before.pending.isEmpty || cutoff == null) return before.status;
-    final rows = [
-      for (final row in await ledger.linkedRows(deviceId))
-        if (_madeAfter(row.fileId!, cutoff)) row,
+    // The folder is made again only if it was made after the backup itself.
+    await _forgetLostFolder(files, cutoff + restoreMargin.inMilliseconds);
+    final rows = <String, List<AssetRow>>{};
+    for (final row in await ledger.linkedRows(deviceId)) {
+      if (_madeAfter(row.fileId!, cutoff)) (rows[row.fileId!] ??= []).add(row);
+    }
+    // Ids are in the order they were made, so the last one asked stands for all before it.
+    final ids = [
+      for (final id in rows.keys.toList()..sort())
+        if (before.waiting.contains(id) ||
+            id.compareTo(before.askedUpTo ?? '') > 0)
+          id,
     ];
-    final ids = {for (final row in rows) row.fileId!}.toList();
-    final answers = <String, ServerFile>{};
+    final waiting = {
+      for (final id in before.waiting)
+        if (rows.containsKey(id)) id,
+    };
+    PhoneContents? contents;
     for (var at = 0; at < ids.length; at += _batch) {
       final asked = ids.sublist(at, min(at + _batch, ids.length));
       final told = await files.states(asked);
+      final gone = <AssetRow>[];
       for (final id in asked) {
-        answers[id] = told[id] ?? ServerFile.unknown;
+        waiting.remove(id);
+        switch (told[id] ?? ServerFile.unknown) {
+          case ServerFile.unknown:
+            waiting.add(id);
+          case ServerFile.gone:
+            gone.addAll(rows[id]!);
+          case ServerFile.exists:
+        }
       }
+      if (gone.isNotEmpty) {
+        contents ??= await phone();
+        waiting.addAll(await _lose(gone, contents));
+      }
+      final upTo = asked.last;
+      _change((state) {
+        // A restore noted since starts the questions over.
+        if (!_same(state.pending, before.pending)) return;
+        if (upTo.compareTo(state.askedUpTo ?? '') > 0) state.askedUpTo = upTo;
+        state.waiting
+          ..clear()
+          ..addAll(waiting);
+      });
     }
-    final gone = [
-      for (final row in rows)
-        if (answers[row.fileId] == ServerFile.gone) row,
-    ];
-    final contents = gone.isEmpty ? null : await phone();
-    // The folder is made again only if it was made after the backup itself.
-    await _forgetLostFolder(files, cutoff + restoreMargin.inMilliseconds);
+    // Only what was known when the files were asked about: a restore noted since stays
+    // pending, and keeps how far back to look.
+    return _change((state) {
+      if (waiting.isNotEmpty) return;
+      state.seen.addAll(before.pending);
+      state.pending.removeAll(before.pending);
+      if (state.pending.isEmpty) {
+        state.cutoff = null;
+        state.askedUpTo = null;
+        state.waiting.clear();
+      }
+    });
+  }
+
+  // Counts and unlinks the rows of lost files; returns the files of those that cannot be
+  // decided because a shared album they are in could not be read.
+  Future<Set<String>> _lose(List<AssetRow> gone, PhoneContents contents) async {
+    final undecided = <String>{};
     final lost = <LostLink>[];
     final resent = <String>{};
     final notOnPhone = <String>{};
     final notCovered = <String>{};
     for (final row in gone) {
-      final unticked = fromUntickedAlbum(row, contents!.tickedShared);
+      final unticked = fromUntickedAlbum(row, contents.tickedShared);
+      final covered = contents.covered.contains(row.localId);
+      if (!unticked &&
+          !covered &&
+          !fromUntickedAlbum(row, contents.unreadShared) &&
+          row.sharedAlbumIds != null &&
+          contents.unreadShared.isNotEmpty) {
+        undecided.add(row.fileId!);
+        continue;
+      }
       final onPhone = unticked || contents.present.contains(row.localId);
       final video = row.resource == 'video' || row.resource == 'paired_video';
       final sendable =
-          onPhone &&
-          !unticked &&
-          contents.covered.contains(row.localId) &&
-          (contents.includeVideos || !video);
+          onPhone && !unticked && covered && (contents.includeVideos || !video);
       (sendable
               ? resent
               : onPhone
@@ -215,15 +274,17 @@ final class RestoreCheck {
       state.notCovered.addAll(notCovered);
     });
     await ledger.dropLostLinks(lost);
-    if (answers.containsValue(ServerFile.unknown)) return _read().status;
-    // Only what was known when the files were asked about: a restore noted since stays
-    // pending, and keeps how far back to look.
-    return _change((state) {
-      state.seen.addAll(before.pending);
-      state.pending.removeAll(before.pending);
-      if (state.pending.isEmpty) state.cutoff = null;
-    });
+    return undecided;
   }
+
+  static bool _same(Set<String> a, Set<String> b) =>
+      a.length == b.length && a.containsAll(b);
+
+  /// Puts away the counts of what is lost for good.
+  Future<void> dismissGone() async => _change((state) {
+    state.notOnPhone.clear();
+    state.notCovered.clear();
+  });
 
   // The device's folder, if it was made since the backup and is gone, would otherwise read
   // as deleted by the person; one that was in the backup was. Asked by itself, and a failure
@@ -243,12 +304,6 @@ final class RestoreCheck {
       return;
     }
   }
-
-  /// Puts away the counts of what is lost for good.
-  Future<void> dismissGone() async => _change((state) {
-    state.notOnPhone.clear();
-    state.notCovered.clear();
-  });
 
   // A Files id is a UUIDv7: its first 48 bits are when the server made it. One that is not is
   // checked rather than trusted.
@@ -306,7 +361,10 @@ final class _State {
     Set<String>? resent,
     Set<String>? notOnPhone,
     Set<String>? notCovered,
-  }) : seen = seen ?? {},
+    this.askedUpTo,
+    Set<String>? waiting,
+  }) : waiting = waiting ?? {},
+       seen = seen ?? {},
        pending = pending ?? {},
        resent = resent ?? {},
        notOnPhone = notOnPhone ?? {},
@@ -328,6 +386,11 @@ final class _State {
       resent: strings('resent'),
       notOnPhone: strings('notOnPhone'),
       notCovered: strings('notCovered'),
+      askedUpTo: switch (json['askedUpTo']) {
+        final String id => id,
+        _ => null,
+      },
+      waiting: strings('waiting'),
     );
   }
 
@@ -337,6 +400,11 @@ final class _State {
   final Set<String> resent;
   final Set<String> notOnPhone;
   final Set<String> notCovered;
+
+  /// The last file of the pending check that was asked about, and those up to it that still
+  /// wait for an answer.
+  String? askedUpTo;
+  final Set<String> waiting;
 
   RestoreStatus get status => RestoreStatus(
     pending: pending.isNotEmpty,
@@ -353,5 +421,7 @@ final class _State {
     'resent': resent.toList(),
     'notOnPhone': notOnPhone.toList(),
     'notCovered': notCovered.toList(),
+    'askedUpTo': askedUpTo,
+    'waiting': waiting.toList(),
   };
 }
