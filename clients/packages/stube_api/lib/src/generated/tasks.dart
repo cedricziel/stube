@@ -11,12 +11,36 @@ class TasksApi {
 
   final StubeClient _client;
 
+  /// addChore
+  Future<WeeklyChore> addChore({required AddChore body}) =>
+      _client.post<WeeklyChore>(
+        '/api/tasks/v1/chores',
+        body: body.toJson(),
+        decode: (json) => WeeklyChore.fromJson(json as Map<String, dynamic>),
+      );
+
   /// addShoppingItem
   Future<ShoppingItem> addShoppingItem({required AddShoppingItem body}) =>
       _client.post<ShoppingItem>(
         '/api/tasks/v1/shopping',
         body: body.toJson(),
         decode: (json) => ShoppingItem.fromJson(json as Map<String, dynamic>),
+      );
+
+  /// listChores
+  Future<ChorePage> listChores({String? cursor, int? limit}) =>
+      _client.get<ChorePage>(
+        '/api/tasks/v1/chores',
+        query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+        decode: (json) => ChorePage.fromJson(json as Map<String, dynamic>),
+      );
+
+  /// listChores, all pages.
+  Stream<WeeklyChore> listChoresAll({String? cursor, int? limit}) =>
+      _client.pages(
+        '/api/tasks/v1/chores',
+        query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+        item: (json) => WeeklyChore.fromJson(json as Map<String, dynamic>),
       );
 
   /// listShopping

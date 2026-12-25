@@ -262,6 +262,28 @@
         ],
         "type": "object"
       },
+      "AddChore": {
+        "additionalProperties": false,
+        "properties": {
+          "assignee": {
+            "description": "Global account ID from the household member list.",
+            "type": "string"
+          },
+          "due_on": {
+            "format": "date",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "due_on",
+          "assignee"
+        ],
+        "type": "object"
+      },
       "AddShoppingItem": {
         "additionalProperties": false,
         "properties": {
@@ -1039,6 +1061,27 @@
         },
         "required": [
           "allowed"
+        ],
+        "type": "object"
+      },
+      "ChorePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/WeeklyChore"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
         ],
         "type": "object"
       },
@@ -4387,6 +4430,36 @@
           "mime",
           "size",
           "artists"
+        ],
+        "type": "object"
+      },
+      "WeeklyChore": {
+        "additionalProperties": false,
+        "properties": {
+          "assignee": {
+            "description": "Global account ID from the household member list.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "due_on": {
+            "format": "date",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "due_on",
+          "assignee"
         ],
         "type": "object"
       }
@@ -9574,6 +9647,168 @@
         ],
         "tags": [
           "photos"
+        ]
+      }
+    },
+    "/api/tasks/v1/chores": {
+      "get": {
+        "operationId": "listChores",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChorePage"
+                }
+              }
+            },
+            "description": "Weekly chores"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "tasks:read"
+            ]
+          }
+        ],
+        "tags": [
+          "tasks"
+        ]
+      },
+      "post": {
+        "operationId": "addChore",
+        "parameters": [
+          {
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 without the stored response.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddChore"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WeeklyChore"
+                }
+              }
+            },
+            "description": "Weekly assignment"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "tasks:write"
+            ]
+          }
+        ],
+        "tags": [
+          "tasks"
         ]
       }
     },

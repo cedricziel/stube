@@ -276,3 +276,84 @@ async fn stale_check_conflicts() {
     assert_eq!(stale.tool_problem()["status"], 409);
     f.stop().await;
 }
+
+const CHORES: &str = "/api/tasks/v1/chores";
+
+fn bins(f: &Fixture) -> serde_json::Value {
+    json!({"title":"Bins","due_on":"2026-12-29","assignee":f.account})
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn add_and_list_chores_parity() {
+    let f = setup().await;
+    let user = f.token("user", SCOPES, "/api", f.home);
+    let agent = f.token("agent", SCOPES, "/mcp", f.home);
+    let first = f.rest(&user, "POST", CHORES, Some(bins(&f)));
+    assert_eq!(first.status, 201, "{}", first.text);
+    assert_eq!(first.body["assignee"], bins(&f)["assignee"]);
+    let other = f.other_member_token(SCOPES, "/api").await;
+    let list = f.rest(&other, "GET", CHORES, None);
+    assert_eq!(list.body["items"], json!([first.body]));
+    assert_eq!(
+        f.mcp_call(&agent, "tasks_list_chores", &json!({}))
+            .structured(),
+        &list.body
+    );
+    for bad in [
+        json!({"due_on":"2026-02-29"}),
+        json!({"assignee":stube_sdk::AccountId::new()}),
+    ] {
+        let mut input = bins(&f);
+        input
+            .as_object_mut()
+            .unwrap()
+            .extend(bad.as_object().unwrap().clone());
+        assert_eq!(
+            f.rest(&user, "POST", CHORES, Some(input.clone())).status,
+            400
+        );
+        assert_eq!(
+            f.mcp_call(&agent, "tasks_add_chore", &input).tool_problem()["status"],
+            400
+        );
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn retry_chore_creation_once() {
+    let f = setup().await;
+    let user = f.token("user", SCOPES, "/api", f.home);
+    let agent = f.token("agent", SCOPES, "/mcp", f.home);
+    let rest = || f.rest_with_idempotency(&user, "POST", CHORES, Some(bins(&f)), "rest-bins");
+    let mut args = bins(&f);
+    args["idempotency_key"] = json!("tool-bins");
+    let tool = || f.mcp_call(&agent, "tasks_add_chore", &args);
+    let first = rest();
+    assert_eq!(first.status, 201);
+    assert_eq!(first.body, rest().body);
+    let second = tool();
+    assert_eq!(second.structured()["title"], "Bins");
+    assert_eq!(second.structured(), tool().structured());
+    assert_eq!(
+        f.rest(&user, "GET", CHORES, None).body["items"],
+        json!([first.body, second.structured()])
+    );
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.memberships SET role='guest' WHERE household_id=$1 AND account_id=$2")
+        .bind(f.home)
+        .bind(f.account)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(rest().status, 403);
+    assert_eq!(tool().tool_problem()["status"], 403);
+    assert_eq!(f.rest(&user, "GET", CHORES, None).status, 403);
+    assert_eq!(
+        f.mcp_call(&agent, "tasks_list_chores", &json!({}))
+            .tool_problem()["status"],
+        403
+    );
+    f.stop().await;
+}

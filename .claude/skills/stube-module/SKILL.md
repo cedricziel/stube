@@ -74,6 +74,7 @@ Mark or correct purchases with PUT `/api/tasks/v1/shopping/{id}/checked` or `tas
 
 Tasks uses the SDK default purge for its household tables. Its shared shopping data goes only in owner-authorized household exports under `tasks/shopping.json`. Account exports must omit it, including for members who can edit the list. The host checks `view` before object resolution and the module queries only the supplied IDs under forced RLS.
 Weekly chores use the same edit check. Resolve `tasks/chore` only after host authorization. List eligible accounts through household edit, hide former assignees and export `tasks/chores.json` only for the household.
+Pair GET and POST `/api/tasks/v1/chores` with `tasks_list_chores` and `tasks_add_chore`. Supply the global account ID from the household member list and a YYYY-MM-DD date. Both writes use authorized transactional replay.
 
 ## Tests a module change needs
 

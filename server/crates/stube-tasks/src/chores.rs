@@ -32,7 +32,7 @@ pub struct Chore {
     /// Next occurrence as a calendar date.
     pub due_on: String,
     /// Only present while the assignee can edit the household.
-    pub assignee: Option<Uuid>,
+    pub assignee: Option<stube_sdk::AccountId>,
 }
 
 async fn editors(ctx: &ModuleCtx, tx: &mut HouseholdTx) -> Result<BTreeSet<Uuid>, Problem> {
@@ -63,13 +63,18 @@ fn date(value: &str) -> Result<Date, Problem> {
 /// A transaction authorized for household chores.
 #[derive(Debug)]
 pub struct Chores(HouseholdTx);
+impl From<Shopping> for Chores {
+    fn from(shop: Shopping) -> Self {
+        Self(shop.into_transaction())
+    }
+}
 impl Chores {
     /// Checks current household access, including before replay.
     ///
     /// # Errors
     /// Returns forbidden without household edit.
     pub async fn open(ctx: &ModuleCtx, p: &Principal) -> Result<Self, Problem> {
-        Ok(Self(Shopping::open(ctx, p).await?.into_transaction()))
+        Shopping::open(ctx, p).await.map(Self::from)
     }
     /// Assign a weekly chore to a current editor.
     ///
@@ -106,7 +111,9 @@ impl Chores {
             id,
             title: title.to_owned(),
             due_on: due_on.to_owned(),
-            assignee: Some(assignee),
+            assignee: Some(
+                stube_sdk::AccountId::from_uuid(assignee).map_err(|e| Problem::internal(&e))?,
+            ),
         })
     }
     /// Returns the transaction for atomic reply storage and commit.
@@ -158,7 +165,9 @@ pub async fn list(
             id,
             title,
             due_on: due.to_string(),
-            assignee: allowed.get(&account).copied(),
+            assignee: allowed
+                .get(&account)
+                .and_then(|id| stube_sdk::AccountId::from_uuid(*id).ok()),
         })
         .collect();
     Ok(Page { items, next_cursor })

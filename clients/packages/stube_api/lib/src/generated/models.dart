@@ -255,6 +255,29 @@ class ActivitySummary {
   };
 }
 
+class AddChore {
+  const AddChore({
+    required this.assignee,
+    required this.dueOn,
+    required this.title,
+  });
+
+  factory AddChore.fromJson(Map<String, dynamic> json) => AddChore(
+    assignee: json['assignee'] as String,
+    dueOn: json['due_on'] as String,
+    title: json['title'] as String,
+  );
+
+  final String assignee;
+  final String dueOn;
+  final String title;
+  Map<String, dynamic> toJson() => {
+    'assignee': assignee,
+    'due_on': dueOn,
+    'title': title,
+  };
+}
+
 class AddShoppingItem {
   const AddShoppingItem({required this.label});
 
@@ -936,6 +959,26 @@ class CheckResponse {
   Map<String, dynamic> toJson() => {
     'allowed': allowed,
     if (tree != null) 'tree': tree!.map((key, item) => MapEntry(key, item)),
+  };
+}
+
+class ChorePage {
+  const ChorePage({required this.items, required this.nextCursor});
+
+  factory ChorePage.fromJson(Map<String, dynamic> json) => ChorePage(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => WeeklyChore.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    nextCursor: json['next_cursor'] == null
+        ? null
+        : json['next_cursor'] as String,
+  );
+
+  final List<WeeklyChore> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    'next_cursor': nextCursor == null ? null : nextCursor,
   };
 }
 
@@ -4149,6 +4192,33 @@ class TrackSummary {
     'id': id,
     'mime': mime,
     'size': size,
+    'title': title,
+  };
+}
+
+class WeeklyChore {
+  const WeeklyChore({
+    required this.assignee,
+    required this.dueOn,
+    required this.id,
+    required this.title,
+  });
+
+  factory WeeklyChore.fromJson(Map<String, dynamic> json) => WeeklyChore(
+    assignee: json['assignee'] == null ? null : json['assignee'] as String,
+    dueOn: json['due_on'] as String,
+    id: json['id'] as String,
+    title: json['title'] as String,
+  );
+
+  final String? assignee;
+  final String dueOn;
+  final String id;
+  final String title;
+  Map<String, dynamic> toJson() => {
+    'assignee': assignee == null ? null : assignee,
+    'due_on': dueOn,
+    'id': id,
     'title': title,
   };
 }
