@@ -128,3 +128,14 @@ impl Book {
         self.0.commit().await
     }
 }
+
+impl Book {
+    pub(crate) async fn href_for_uid(&mut self, uid: &str) -> Result<Option<String>, Problem> {
+        sqlx::query_scalar("SELECT href FROM cards WHERE household_id=$1 AND uid=$2")
+            .bind(self.0.household().uuid())
+            .bind(uid)
+            .fetch_optional(self.0.conn())
+            .await
+            .map_err(database_error)
+    }
+}

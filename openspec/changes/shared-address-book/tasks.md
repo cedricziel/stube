@@ -11,7 +11,7 @@
 
 ## 3. Transfer individual cards
 
-- [ ] 3.1 Start with `conditional_card_transfer` and `denied_card_transfer`. Serve GET, HEAD, PUT and DELETE through SDK protocol routes so a client can import and export a card.
+- [x] 3.1 Start with `conditional_card_transfer` and `denied_card_transfer`. Serve GET, HEAD, PUT and DELETE through SDK protocol routes so a client can import and export a card.
 
 ## 4. Discover the shared book
 

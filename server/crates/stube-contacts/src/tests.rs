@@ -212,3 +212,123 @@ async fn stale_phone_cannot_overwrite() {
     );
     second.commit().await.unwrap();
 }
+
+use axum::{
+    Extension, Router,
+    body::{Body, to_bytes},
+    response::Response,
+};
+use http::{
+    Request,
+    header::{ETAG, IF_MATCH, IF_NONE_MATCH},
+};
+use tower::ServiceExt;
+
+fn app(ctx: &ModuleCtx, principal: Principal) -> Router {
+    let mut router = Router::new();
+    for spec in crate::dav::routes() {
+        router = router.route(spec.path, spec.handler);
+    }
+    router.layer(Extension(principal)).with_state(ctx.clone())
+}
+
+const SHOP: &str = "/dav/contacts/household/shop.vcf";
+
+async fn send(
+    app: &Router,
+    method: &str,
+    path: &str,
+    condition: Option<(http::HeaderName, &str)>,
+    body: &str,
+) -> Response {
+    let mut request = Request::builder().method(method).uri(path);
+    if let Some((header, value)) = condition {
+        request = request.header(header, value);
+    }
+    app.clone()
+        .oneshot(request.body(Body::from(body.to_owned())).unwrap())
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn conditional_card_transfer() {
+    let (db, ctx) = setup().await;
+    let h = Households::new(db.db().clone())
+        .create("Home")
+        .await
+        .unwrap()
+        .id;
+    let phone = app(&ctx, user(h, Role::Member));
+    let created = send(&phone, "PUT", SHOP, Some((IF_NONE_MATCH, "*")), CARD).await;
+    assert_eq!(created.status(), 201);
+    let duplicate = send(
+        &phone,
+        "PUT",
+        "/dav/contacts/household/other.vcf",
+        Some((IF_NONE_MATCH, "*")),
+        CARD,
+    )
+    .await;
+    assert_eq!(duplicate.status(), 403);
+    let xml = to_bytes(duplicate.into_body(), 65536).await.unwrap();
+    assert!(std::str::from_utf8(&xml).unwrap().contains(SHOP));
+    let tag = created.headers()[ETAG].to_str().unwrap();
+    let get = send(&phone, "GET", SHOP, None, "").await;
+    assert_eq!(get.headers()[ETAG], tag);
+    assert_eq!(to_bytes(get.into_body(), 65536).await.unwrap(), CARD);
+    assert_eq!(
+        send(&phone, "GET", SHOP, Some((IF_NONE_MATCH, tag)), "")
+            .await
+            .status(),
+        304
+    );
+    for condition in [None, Some((IF_MATCH, "*"))] {
+        assert_eq!(
+            send(&phone, "DELETE", SHOP, condition, "").await.status(),
+            428
+        );
+    }
+    let edited = send(
+        &phone,
+        "PUT",
+        SHOP,
+        Some((IF_MATCH, tag)),
+        &CARD.replace("0100", "0101"),
+    )
+    .await;
+    assert_eq!(edited.status(), 204);
+    assert_eq!(
+        send(&phone, "DELETE", SHOP, Some((IF_MATCH, tag)), "")
+            .await
+            .status(),
+        412
+    );
+    assert_eq!(
+        send(
+            &phone,
+            "DELETE",
+            SHOP,
+            Some((IF_MATCH, edited.headers()[ETAG].to_str().unwrap())),
+            ""
+        )
+        .await
+        .status(),
+        204
+    );
+    assert_eq!(send(&phone, "GET", SHOP, None, "").await.status(), 404);
+}
+
+#[tokio::test]
+async fn denied_card_transfer() {
+    let (db, ctx) = setup().await;
+    let h = Households::new(db.db().clone())
+        .create("Home")
+        .await
+        .unwrap()
+        .id;
+    let guest = app(&ctx, user(h, Role::Guest));
+    for method in ["PUT", "DELETE", "HEAD", "GET"] {
+        assert_eq!(send(&guest, method, SHOP, None, CARD).await.status(), 403);
+    }
+}
