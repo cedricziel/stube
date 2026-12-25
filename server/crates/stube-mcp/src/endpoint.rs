@@ -26,7 +26,8 @@ use stube_sdk::{CoreProblem, Principal, Problem};
 use crate::audit::{Audit, Entry};
 use crate::catalog::{Catalog, Enablement, TTL_MS, View};
 use crate::config::McpConfig;
-use crate::pipeline::{CallCtx, Dispatch, Pipeline};
+use crate::confirm::{Caller, Confirm};
+use crate::pipeline::{CallCtx, Dispatch, Gate, Pipeline};
 
 /// The server's `name` in `initialize`, which `Mcp-Name` must echo.
 pub const SERVER_NAME: &str = "stube";
@@ -141,7 +142,7 @@ impl ServerHandler for StubeMcp {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        let (principal, _) = request_parts(&context)?;
+        let (principal, approval) = request_parts(&context)?;
         let household = principal
             .household_id()
             .ok_or_else(|| ErrorData::internal_error("the request has no household", None))?;
@@ -174,6 +175,22 @@ impl ServerHandler for StubeMcp {
             serde_json::Value::Object,
         );
         let arguments_hmac = self.audit.arguments_hmac(&args);
+        // Without the extension there is no gate, and nothing destructive runs.
+        let gate = context
+            .extensions
+            .get::<http::request::Parts>()
+            .and_then(|parts| parts.extensions.get::<Arc<Confirm>>())
+            .map(|confirm| Gate {
+                confirm,
+                caller: Caller {
+                    principal,
+                    approval: &approval.0,
+                    can_ask: can_ask(&context),
+                    state: request.request_state.as_deref(),
+                    responses: request.input_responses.as_ref(),
+                },
+                audit: &self.audit,
+            });
         let started = Instant::now();
         let (result, verdict) = crate::replay::Call {
             pipeline: &self.pipeline,
@@ -181,6 +198,7 @@ impl ServerHandler for StubeMcp {
             view: &view,
             ctx: &ctx,
             audit: &self.audit,
+            gate,
             request: &context,
         }
         .run(args)
@@ -202,8 +220,18 @@ impl ServerHandler for StubeMcp {
                 })
                 .await;
         }
-        Ok(result?.into())
+        result
     }
+}
+
+/// Whether the client can show a form and send the call again with its answer: the
+/// 2026-07-28 rules, and the form mode of `elicitation` (an empty capability means forms).
+fn can_ask(context: &RequestContext<RoleServer>) -> bool {
+    protocol_version(context).as_str() >= ProtocolVersion::V_2026_07_28.as_str()
+        && context
+            .client_capabilities()
+            .and_then(|capabilities| capabilities.elicitation)
+            .is_some_and(|elicitation| elicitation.form.is_some() || elicitation.url.is_none())
 }
 
 /// The revision the request speaks: its `MCP-Protocol-Version` header, else the version

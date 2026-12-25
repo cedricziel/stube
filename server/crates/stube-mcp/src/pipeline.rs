@@ -8,10 +8,11 @@ use std::sync::Arc;
 
 use futures_util::FutureExt as _;
 use rmcp::model::{
-    Annotations, CallToolResult, ContentBlock, ErrorData, MetaObject, Role, TextContent,
+    Annotations, CallToolResponse, CallToolResult, ContentBlock, ErrorData, MetaObject, Role,
+    TextContent,
 };
 use serde_json::Value;
-use stube_sdk::mcp::{OutputTrust, ToolCallCtx};
+use stube_sdk::mcp::{OutputTrust, ToolCallCtx, ToolReplay};
 use stube_sdk::{BoxFuture, CoreProblem, FieldError, Principal, Problem, TxScope};
 
 /// The `_meta` key of the RFC 9457 problem a failed call carries.
@@ -22,6 +23,7 @@ pub const PROVENANCE_META: &str = "dev.stube/provenance";
 
 use crate::audit::Verdict;
 use crate::catalog::{Catalog, View};
+use crate::confirm::{Caller, Confirm, Decision, Request, needs_confirmation, required};
 
 /// What a tool returned: the structured value, and the same value as the mirrored text
 /// block MCP requires next to `structuredContent`.
@@ -56,6 +58,19 @@ pub enum PipelineError {
     Problem(Problem),
     /// The dispatch or the output schema failed; the detail is logged, never sent.
     Internal,
+    /// The person has to confirm first; nothing ran.
+    Ask(Box<rmcp::model::InputRequiredResult>),
+}
+
+/// What decides whether a call needs the person's confirmation.
+#[derive(Debug, Clone, Copy)]
+pub struct Gate<'a> {
+    /// Seals questions and checks answers.
+    pub confirm: &'a Confirm,
+    /// Who calls and what they answered.
+    pub caller: Caller<'a>,
+    /// Hashes the arguments a confirmation is bound to.
+    pub audit: &'a crate::audit::Audit,
 }
 
 impl std::fmt::Display for PipelineError {
@@ -64,6 +79,7 @@ impl std::fmt::Display for PipelineError {
             Self::Unknown(name) => write!(f, "unknown tool `{name}`"),
             Self::Problem(problem) => f.write_str(problem.type_uri()),
             Self::Internal => f.write_str("internal error"),
+            Self::Ask(_) => f.write_str("confirmation needed"),
         }
     }
 }
@@ -91,18 +107,21 @@ impl Pipeline {
     }
 
     /// Calls the tool `name` for `view`, after validating `args` against its input schema
-    /// and its result against the output schema.
+    /// and its result against the output schema. `gate` decides whether a destructive tool
+    /// may run; without one it never does. A stored replay runs nothing, so it passes.
     ///
     /// # Errors
     ///
     /// [`PipelineError::Unknown`] when `view` may not see the tool,
     /// [`PipelineError::Problem`] with the tool's own problem (or the argument validation),
-    /// and [`PipelineError::Internal`] when the output does not match its schema.
+    /// [`PipelineError::Ask`] when the person has to confirm first, and
+    /// [`PipelineError::Internal`] when the output does not match its schema.
     pub async fn call(
         &self,
         name: &str,
         view: &View,
         ctx: &dyn ToolCallCtx,
+        gate: Option<Gate<'_>>,
         args: Value,
     ) -> Result<Output, PipelineError> {
         let entry = self
@@ -124,11 +143,21 @@ impl Pipeline {
                 return Err(PipelineError::Problem(Problem::validation(errors)));
             }
         }
-        let structured = self
+        let confirmed = match ctx.replay() {
+            Some(ToolReplay::Stored(_)) => None,
+            _ => admit(entry, tool, gate, &args).await?,
+        };
+        let result = self
             .dispatch
             .call(entry.owner(), &tool.action, ctx, args)
-            .await
-            .map_err(PipelineError::Problem)?;
+            .await;
+        if result.is_err()
+            && let (Some(nonce), Some(gate)) = (confirmed, gate)
+            && let Some(household) = ctx.principal().household_id()
+        {
+            gate.confirm.release(household, nonce).await;
+        }
+        let structured = result.map_err(PipelineError::Problem)?;
         let Some(validator) = entry.output() else {
             return Err(PipelineError::Internal);
         };
@@ -146,11 +175,48 @@ impl Pipeline {
     }
 }
 
+/// Passes a call that may run, with the confirmation it used up, if any.
+async fn admit(
+    entry: &crate::catalog::Entry,
+    tool: &stube_sdk::mcp::ToolSpec,
+    gate: Option<Gate<'_>>,
+    args: &Value,
+) -> Result<Option<uuid::Uuid>, PipelineError> {
+    let Some(gate) = gate else {
+        return if needs_confirmation(tool) {
+            Err(PipelineError::Problem(required(tool)))
+        } else {
+            Ok(None)
+        };
+    };
+    let request = Request {
+        name: entry.name(),
+        owner: entry.owner(),
+        tool,
+        args,
+        args_hmac: gate
+            .audit
+            .arguments_hmac(args)
+            .ok_or(PipelineError::Internal)?,
+    };
+    match gate
+        .confirm
+        .decide(request, gate.caller, std::time::SystemTime::now())
+        .await
+        .map_err(PipelineError::Problem)?
+    {
+        Decision::Run => Ok(None),
+        Decision::Confirmed(nonce) => Ok(Some(nonce)),
+        Decision::Ask(question) => Err(PipelineError::Ask(question)),
+        Decision::Refuse(problem) => Err(PipelineError::Problem(problem)),
+    }
+}
+
 /// The call context the host hands a module: its principal, the transaction scope the
 /// call runs in, and the request's cancellation token.
 #[derive(Debug, Clone)]
 pub struct CallCtx {
-    pub(crate) replay: Option<stube_sdk::mcp::ToolReplay>,
+    pub(crate) replay: Option<ToolReplay>,
     principal: Principal,
     scope: TxScope,
     cancelled: tokio_util::sync::CancellationToken,
@@ -174,7 +240,7 @@ impl CallCtx {
 }
 
 impl ToolCallCtx for CallCtx {
-    fn replay(&self) -> Option<&stube_sdk::mcp::ToolReplay> {
+    fn replay(&self) -> Option<&ToolReplay> {
         self.replay.as_ref()
     }
     fn principal(&self) -> &Principal {
@@ -250,7 +316,7 @@ pub fn jsonrpc_error(error: &PipelineError) -> Option<ErrorData> {
         PipelineError::Problem(problem) if !is_tool_problem(problem) => {
             Some(ErrorData::internal_error("Internal error", None))
         }
-        PipelineError::Problem(_) => None,
+        PipelineError::Problem(_) | PipelineError::Ask(_) => None,
     }
 }
 
@@ -263,15 +329,16 @@ pub fn jsonrpc_error(error: &PipelineError) -> Option<ErrorData> {
 /// not see.
 pub async fn settle(
     call: impl Future<Output = Result<Output, PipelineError>>,
-) -> (Result<CallToolResult, ErrorData>, Option<Verdict>) {
+) -> (Result<CallToolResponse, ErrorData>, Option<Verdict>) {
     match AssertUnwindSafe(call).catch_unwind().await {
         Ok(result) => {
             let verdict = Verdict::of(&result);
             let mapped = match result {
-                Ok(output) => Ok(success(&output)),
+                Ok(output) => Ok(success(&output).into()),
                 Err(PipelineError::Problem(problem)) if is_tool_problem(&problem) => {
-                    Ok(failure(&problem))
+                    Ok(failure(&problem).into())
                 }
+                Err(PipelineError::Ask(question)) => Ok((*question).into()),
                 Err(error) => Err(jsonrpc_error(&error)
                     .unwrap_or_else(|| ErrorData::internal_error("Internal error", None))),
             };
@@ -461,7 +528,13 @@ mod tests {
             pipeline(serde_json::json!({"id": "stube:demo:item:x", "name": "Box"}));
 
         let error = pipeline
-            .call("demo_create", &view(), &Ctx::new(), serde_json::json!({}))
+            .call(
+                "demo_create",
+                &view(),
+                &Ctx::new(),
+                None,
+                serde_json::json!({}),
+            )
             .await
             .unwrap_err();
 
@@ -487,6 +560,7 @@ mod tests {
                 "demo_create",
                 &view(),
                 &Ctx::new(),
+                None,
                 serde_json::json!({"name": "Box"}),
             )
             .await
@@ -505,6 +579,7 @@ mod tests {
                 "demo_create",
                 &view(),
                 &Ctx::new(),
+                None,
                 serde_json::json!({"name": "Box"}),
             )
             .await
@@ -583,7 +658,9 @@ mod tests {
         let settled = |problem| settle(async { Err(PipelineError::Problem(problem)) });
 
         let (result, verdict) = settled(Problem::core(CoreProblem::NotReady)).await;
-        let result = result.expect("a tool result");
+        let Ok(CallToolResponse::Complete(result)) = result else {
+            panic!("not a tool result: {result:?}");
+        };
         assert_eq!(result.is_error, Some(true));
         assert_eq!(problem_meta(&result)["type"], "urn:stube:problem:not-ready");
         assert_eq!(verdict.unwrap().outcome, crate::audit::Outcome::ToolError);

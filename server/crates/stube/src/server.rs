@@ -1390,6 +1390,25 @@ async fn register_recurring_jobs(
     Ok(())
 }
 
+/// The audit of tool calls, with its background flusher running.
+fn tool_audit(services: &SharedServices) -> Arc<stube_mcp::audit::Audit> {
+    let audit = Arc::new(stube_mcp::audit::Audit::new(
+        Arc::new(stube_mcp::audit::PgAuditStore::new(services.db.clone())),
+        services.sealer.as_ref(),
+    ));
+    // Throttled and scope-denied calls become rows once their minute closes.
+    stube_mcp::audit::Audit::spawn_flusher(&audit);
+    audit
+}
+
+/// Asks the person before a destructive tool runs.
+fn tool_confirmation(services: &SharedServices) -> Arc<stube_mcp::confirm::Confirm> {
+    Arc::new(stube_mcp::confirm::Confirm::new(
+        Arc::clone(&services.sealer),
+        Arc::new(stube_mcp::confirm::PgNonces::new(services.db.clone())),
+    ))
+}
+
 /// Starts identity, then the modules of `order` (recording each in
 /// `started`), registers the declared recurring jobs, and checks that module metric names are unique; `Some`
 /// identity and the web session sweeper, which the caller keeps until
@@ -1493,12 +1512,7 @@ async fn start_identity_and_modules<'a>(
                 stube_mcp::approvals::PgApprovals::new(services.db.clone()),
             ))),
         );
-        let audit = Arc::new(stube_mcp::audit::Audit::new(
-            Arc::new(stube_mcp::audit::PgAuditStore::new(services.db.clone())),
-            services.sealer.as_ref(),
-        ));
-        // Throttled and scope-denied calls become rows once their minute closes.
-        stube_mcp::audit::Audit::spawn_flusher(&audit);
+        let audit = tool_audit(services);
         // The gateway's per-IP limits first: they must run before any credential work.
         late.set(stube_gateway::ip_limited(
             stube_mcp::auth::with_auth(
@@ -1512,7 +1526,8 @@ async fn start_identity_and_modules<'a>(
                     Arc::new(crate::mcp_dispatch::McpDispatch::new(order.handles())),
                     Arc::clone(&audit),
                 )
-                .layer(axum::Extension(idempotency)),
+                .layer(axum::Extension(idempotency))
+                .layer(axum::Extension(tool_confirmation(services))),
                 state,
             ),
             limits.clone(),

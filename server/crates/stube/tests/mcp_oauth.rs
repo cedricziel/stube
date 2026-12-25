@@ -141,11 +141,20 @@ fn form(pairs: &[(&str, &str)]) -> String {
 
 /// Starts a server with `[mcp]` enabled and returns its address and handle.
 async fn start(db: &TestDb, dir: &TempDir) -> (String, inprocess::Running) {
+    start_with(db, dir, Vec::new()).await
+}
+
+/// [`start`] with `modules`.
+async fn start_with(
+    db: &TestDb,
+    dir: &TempDir,
+    modules: Vec<Box<dyn stube_sdk::Module>>,
+) -> (String, inprocess::Running) {
     let addr = format!("127.0.0.1:{}", net::closed_port());
     let mut env = base_env(db, &addr);
     env.push(("STUBE_MCP__ENABLED", "true".to_owned()));
     env.push(("STUBE_SERVER__PUBLIC_URL", format!("http://{addr}")));
-    let loaded = server::load(&sources(&env, dir), Vec::new()).unwrap();
+    let loaded = server::load(&sources(&env, dir), modules).unwrap();
     let running = serve(loaded, Router::new());
     running.wait_ready(&addr).await;
     (addr, running)
@@ -256,6 +265,39 @@ fn rpc_post(addr: &str, token: &str, session: Option<&str>, body: &serde_json::V
         headers.push(("Mcp-Session-Id", session));
     }
     call(addr, "POST", "/mcp", &headers, &body)
+}
+
+/// The result of `tools/call` with `params` from a 2026-07-28 client with `capabilities`.
+fn run_tool(
+    addr: &str,
+    access: &str,
+    capabilities: &serde_json::Value,
+    mut params: serde_json::Value,
+) -> serde_json::Value {
+    let name = params["name"].as_str().unwrap().to_owned();
+    params["_meta"] = serde_json::json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": capabilities,
+    });
+    let called = call(
+        addr,
+        "POST",
+        "/mcp",
+        &[
+            ("Authorization", &format!("Bearer {access}")),
+            ("Content-Type", "application/json"),
+            ("Accept", "application/json, text/event-stream"),
+            ("MCP-Protocol-Version", "2026-07-28"),
+            ("Mcp-Method", "tools/call"),
+            ("Mcp-Name", &name),
+        ],
+        &serde_json::json!({
+            "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": params,
+        })
+        .to_string(),
+    );
+    assert_eq!(called.status, 200, "{}", outcome(&called));
+    called.rpc()["result"].clone()
 }
 
 /// The authorization page of `client` for `scope` at `resource` (`api` or `mcp`).
@@ -703,32 +745,69 @@ async fn a_write_scope_lists_and_runs_the_read_tools_of_its_area() {
         "{names:?}"
     );
 
-    let called = call(
+    let result = run_tool(
         &addr,
-        "POST",
-        "/mcp",
-        &[
-            ("Authorization", &format!("Bearer {access}")),
-            ("Content-Type", "application/json"),
-            ("Accept", "application/json, text/event-stream"),
-            ("MCP-Protocol-Version", "2026-07-28"),
-            ("Mcp-Method", "tools/call"),
-            ("Mcp-Name", "core_activity"),
-        ],
-        &serde_json::json!({
-            "jsonrpc": "2.0", "id": 3, "method": "tools/call",
-            "params": {
-                "name": "core_activity",
-                "arguments": {},
-                "_meta": {
-                    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                    "io.modelcontextprotocol/clientCapabilities": {},
-                },
-            },
-        })
-        .to_string(),
+        access,
+        &serde_json::json!({}),
+        serde_json::json!({"name": "core_activity", "arguments": {}}),
     );
-    assert_eq!(called.status, 200, "{}", outcome(&called));
-    let result = &called.rpc()["result"];
     assert_eq!(result["isError"], false, "{result}");
+}
+
+/// An approval from the page asks before a tool overwrites a file; an app that cannot show
+/// the question gets a refusal. The file does not exist, so the tool's own "not found"
+/// shows that the confirmed call reached Files.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restore_asks_first_and_runs_once_confirmed() {
+    let db = TestDb::new().await.unwrap();
+    let dir = TempDir::new().unwrap();
+    let (addr, _running) =
+        start_with(&db, &dir, vec![Box::new(stube_files::Files::default())]).await;
+    let cookie = format!("__Host-stube_session={}", signed_in_member(&db).await);
+    let client = register(&addr);
+    let page = authorize_page(&addr, &cookie, &client, "files:write", "mcp");
+    let code = answer(&addr, &cookie, &page, "allow")
+        .location_param("code")
+        .unwrap();
+    let tokens = json(&token_request(
+        &addr,
+        &[
+            ("grant_type", "authorization_code"),
+            ("client_id", &client),
+            ("code", &code),
+            ("redirect_uri", REDIRECT),
+            ("code_verifier", VERIFIER),
+        ],
+    ));
+    let access = tokens["access_token"].as_str().unwrap();
+    let file = "stube:files:file:0190aa00-0000-7000-8000-000000000001";
+    let restore = serde_json::json!({
+        "name": "files_restore_version",
+        "arguments": {"id": file, "version": 1, "if_match": "\"x\"", "idempotency_key": "k1"},
+    });
+    let forms = serde_json::json!({"elicitation": {"form": {}}});
+
+    let refused = run_tool(&addr, access, &serde_json::json!({}), restore.clone());
+    let problem = &refused["_meta"]["dev.stube/problem"];
+    assert_eq!(
+        problem["type"], "urn:stube:problem:mcp:confirmation-required",
+        "{refused}"
+    );
+
+    let asked = run_tool(&addr, access, &forms, restore.clone());
+    assert_eq!(asked["resultType"], "input_required", "{asked}");
+    let message = asked["inputRequests"]["confirm"]["params"]["message"]
+        .as_str()
+        .unwrap();
+    assert!(message.contains(file), "{message}");
+
+    let mut confirmed = restore;
+    confirmed["requestState"] = asked["requestState"].clone();
+    confirmed["inputResponses"] =
+        serde_json::json!({"confirm": {"action": "accept", "content": {"confirm": true}}});
+    let ran = run_tool(&addr, access, &forms, confirmed);
+    assert_eq!(
+        ran["_meta"]["dev.stube/problem"]["type"], "urn:stube:problem:not-found",
+        "{ran}"
+    );
 }

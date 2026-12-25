@@ -1,0 +1,408 @@
+//! Confirmation of destructive tools (mcp-host design D5): whether a call may run, must ask
+//! the person first, or is refused, and the sealed single-use state that ties an answer to
+//! the call it was given for.
+
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use http::StatusCode;
+use rmcp::model::{
+    ElicitRequest, ElicitRequestParams, ElicitResult, ElicitationAction, ElicitationSchema,
+    InputRequest, InputRequiredResult, InputResponses,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use stube_db::ModuleTxSource;
+use stube_sdk::mcp::{Exposure, ToolSpec};
+use stube_sdk::scope::{TxScope, TxSource as _};
+use stube_sdk::sealer::Sealer;
+use stube_sdk::{BoxFuture, CoreProblem, GlobalId, HouseholdId, Principal, Problem};
+use uuid::Uuid;
+
+use crate::approvals::Approval;
+
+/// The purpose the confirmation state is sealed for.
+pub const STATE_PURPOSE: &str = "mcp/confirmation-state/v1";
+
+/// How long a question can be answered.
+pub const STATE_TTL: Duration = Duration::from_secs(5 * 60);
+
+/// The type URI of a refusal because the client cannot ask.
+pub const REQUIRED: &str = "urn:stube:problem:mcp:confirmation-required";
+
+/// The type URI of a refusal by the person.
+pub const DECLINED: &str = "urn:stube:problem:mcp:confirmation-declined";
+
+/// The key of the one question in `inputRequests` and of its answer.
+const QUESTION: &str = "confirm";
+
+/// The most global IDs a question names; the rest are counted.
+const MAX_IDS: usize = 10;
+
+/// Which confirmations were used.
+pub trait Nonces: Send + Sync {
+    /// Marks `nonce` as used until `expires`; `false` when it already was.
+    fn claim(
+        &self,
+        household: HouseholdId,
+        nonce: Uuid,
+        expires: u64,
+    ) -> BoxFuture<'_, Result<bool, Problem>>;
+
+    /// Forgets `nonce`, after the call it was claimed for failed.
+    fn release(&self, household: HouseholdId, nonce: Uuid) -> BoxFuture<'_, Result<(), Problem>>;
+}
+
+/// The used confirmations in `core.mcp_confirmations`.
+#[derive(Debug, Clone)]
+pub struct PgNonces {
+    source: ModuleTxSource,
+}
+
+impl PgNonces {
+    /// The store over `db`.
+    #[must_use]
+    pub fn new(db: stube_db::Db) -> Self {
+        Self {
+            source: ModuleTxSource::core(db),
+        }
+    }
+}
+
+fn store_error(error: &sqlx::Error) -> Problem {
+    tracing::error!(%error, "could not record an MCP confirmation");
+    Problem::core(CoreProblem::Internal)
+}
+
+impl Nonces for PgNonces {
+    fn claim(
+        &self,
+        household: HouseholdId,
+        nonce: Uuid,
+        expires: u64,
+    ) -> BoxFuture<'_, Result<bool, Problem>> {
+        Box::pin(async move {
+            let scope = TxScope::for_job(household, "core.mcp.confirm");
+            let mut tx = self.source.begin(&scope).await?;
+            let claimed = sqlx::query(
+                "INSERT INTO core.mcp_confirmations (nonce, household_id, expires_at) \
+                 VALUES ($1, $2, to_timestamp($3::bigint)) ON CONFLICT (nonce) DO NOTHING",
+            )
+            .bind(nonce)
+            .bind(household.uuid())
+            .bind(i64::try_from(expires).unwrap_or(i64::MAX))
+            .execute(tx.conn())
+            .await
+            .map_err(|error| store_error(&error))?
+            .rows_affected()
+                == 1;
+            tx.commit().await?;
+            Ok(claimed)
+        })
+    }
+
+    fn release(&self, household: HouseholdId, nonce: Uuid) -> BoxFuture<'_, Result<(), Problem>> {
+        Box::pin(async move {
+            let scope = TxScope::for_job(household, "core.mcp.confirm");
+            let mut tx = self.source.begin(&scope).await?;
+            sqlx::query("DELETE FROM core.mcp_confirmations WHERE nonce = $1")
+                .bind(nonce)
+                .execute(tx.conn())
+                .await
+                .map_err(|error| store_error(&error))?;
+            tx.commit().await?;
+            Ok(())
+        })
+    }
+}
+
+/// What an answer is only good for: this call, by this client, until `exp`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct State {
+    nonce: Uuid,
+    account: String,
+    client: String,
+    household: String,
+    tool: String,
+    args: [u8; 32],
+    exp: u64,
+}
+
+/// Seals questions and checks their answers.
+#[derive(Clone)]
+pub struct Confirm {
+    sealer: Arc<dyn Sealer>,
+    nonces: Arc<dyn Nonces>,
+}
+
+impl std::fmt::Debug for Confirm {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Confirm").finish_non_exhaustive()
+    }
+}
+
+/// The call being decided.
+#[derive(Debug, Clone, Copy)]
+pub struct Request<'a> {
+    /// The tool's full name.
+    pub name: &'a str,
+    /// The module that owns it.
+    pub owner: &'a str,
+    /// Its contribution.
+    pub tool: &'a ToolSpec,
+    /// The arguments, without the idempotency key.
+    pub args: &'a Value,
+    /// Their keyed hash.
+    pub args_hmac: [u8; 32],
+}
+
+/// Who calls, what they approved, and what came back from an earlier question.
+#[derive(Debug, Clone, Copy)]
+pub struct Caller<'a> {
+    /// The caller.
+    pub principal: &'a Principal,
+    /// The approval the request runs under.
+    pub approval: &'a Approval,
+    /// Whether the client can show the question and send the call again with its answer.
+    pub can_ask: bool,
+    /// The state the client returned.
+    pub state: Option<&'a str>,
+    /// The answers it returned.
+    pub responses: Option<&'a InputResponses>,
+}
+
+/// What to do with a call.
+#[derive(Debug, Clone)]
+pub enum Decision {
+    /// Run it.
+    Run,
+    /// Run it on this confirmation, now used; release it if the call fails.
+    Confirmed(Uuid),
+    /// Ask first.
+    Ask(Box<InputRequiredResult>),
+    /// Do not run it.
+    Refuse(Problem),
+}
+
+/// Whether a call of `tool` can put data outside the household; no standing approval
+/// covers that.
+fn exposes(tool: &ToolSpec) -> bool {
+    tool.annotations.open_world || tool.exposure == Exposure::ExposesOutsideHousehold
+}
+
+/// Whether a call of `tool` needs the person's agreement, standing or for this call.
+#[must_use]
+pub fn needs_confirmation(tool: &ToolSpec) -> bool {
+    tool.annotations.destructive || exposes(tool)
+}
+
+/// The refusal for a client that cannot ask, in words the person can act on.
+#[must_use]
+pub fn required(tool: &ToolSpec) -> Problem {
+    let next = if exposes(tool) {
+        "This tool can send data outside your household, so it needs an app that can ask."
+    } else {
+        "To allow it, connect the app to Stube again and tick \"Allow unattended writes\"."
+    };
+    Problem::module(
+        "mcp",
+        "confirmation-required",
+        StatusCode::FORBIDDEN,
+        "Confirmation required",
+    )
+    .with_detail(format!(
+        "Stube did not run \"{}\", because this app cannot show you a question first. {next}",
+        tool.title
+    ))
+}
+
+fn declined(tool: &ToolSpec) -> Problem {
+    Problem::module(
+        "mcp",
+        "confirmation-declined",
+        StatusCode::CONFLICT,
+        "Confirmation declined",
+    )
+    .with_detail(format!(
+        "\"{}\" did not run, because it was not confirmed.",
+        tool.title
+    ))
+}
+
+/// Every global ID among the strings of `value`, once each, in order.
+fn global_ids(value: &Value, found: &mut Vec<String>) {
+    match value {
+        Value::String(text) => {
+            if let Ok(id) = text.parse::<GlobalId>() {
+                let id = id.to_string();
+                if !found.contains(&id) {
+                    found.push(id);
+                }
+            }
+        }
+        Value::Array(items) => items.iter().for_each(|item| global_ids(item, found)),
+        Value::Object(map) => map.values().for_each(|item| global_ids(item, found)),
+        _ => {}
+    }
+}
+
+/// The question: the tool's title, how many objects and their IDs. Never a name, a title
+/// or other text a person or an outside party wrote, which could talk them into agreeing.
+fn message(tool: &ToolSpec, args: &Value) -> String {
+    let mut ids = Vec::new();
+    global_ids(args, &mut ids);
+    if ids.is_empty() {
+        return format!("{}?", tool.title);
+    }
+    let noun = if ids.len() == 1 { "object" } else { "objects" };
+    let more = ids.len().saturating_sub(MAX_IDS);
+    let rest = if more == 0 {
+        String::new()
+    } else {
+        format!(" and {more} more")
+    };
+    format!(
+        "{}: {} {noun}: {}{rest}",
+        tool.title,
+        ids.len(),
+        ids.iter()
+            .take(MAX_IDS)
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
+}
+
+/// The person's answer: `None` when there is none that can be read.
+fn answer(responses: Option<&InputResponses>) -> Option<bool> {
+    let result: ElicitResult = serde_json::from_value(responses?.get(QUESTION)?.clone()).ok()?;
+    let confirmed = result
+        .content
+        .as_ref()
+        .and_then(|content| content.get(QUESTION))
+        .and_then(Value::as_bool);
+    Some(result.action == ElicitationAction::Accept && confirmed == Some(true))
+}
+
+impl Confirm {
+    /// Confirmations sealed by `sealer` and used up in `nonces`.
+    #[must_use]
+    pub fn new(sealer: Arc<dyn Sealer>, nonces: Arc<dyn Nonces>) -> Self {
+        Self { sealer, nonces }
+    }
+
+    /// Decides a call at `now`.
+    ///
+    /// # Errors
+    ///
+    /// `internal` when the caller has no household, account or client, or the state cannot
+    /// be sealed or recorded.
+    pub async fn decide(
+        &self,
+        request: Request<'_>,
+        caller: Caller<'_>,
+        now: SystemTime,
+    ) -> Result<Decision, Problem> {
+        let tool = request.tool;
+        if !needs_confirmation(tool) {
+            return Ok(Decision::Run);
+        }
+        if !exposes(tool)
+            && caller.approval.unattended_writes
+            && caller
+                .principal
+                .scopes()
+                .has(&format!("{}:write", request.owner))
+        {
+            return Ok(Decision::Run);
+        }
+        if !caller.can_ask {
+            return Ok(Decision::Refuse(required(tool)));
+        }
+        let internal = || Problem::core(CoreProblem::Internal);
+        let (Some(household), Some(account), Some(client)) = (
+            caller.principal.household_id(),
+            caller.principal.account_id(),
+            caller.principal.client_id(),
+        ) else {
+            return Err(internal());
+        };
+        let now = now
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| internal())?
+            .as_secs();
+        let fresh = State {
+            nonce: Uuid::now_v7(),
+            account: account.to_string(),
+            client: client.as_str().to_owned(),
+            household: household.to_string(),
+            tool: request.name.to_owned(),
+            args: request.args_hmac,
+            exp: now + STATE_TTL.as_secs(),
+        };
+        if let Some(asked) = caller.state.and_then(|state| self.open(household, state))
+            && asked.exp > now
+            && asked
+                == (State {
+                    nonce: asked.nonce,
+                    exp: asked.exp,
+                    ..fresh.clone()
+                })
+        {
+            match answer(caller.responses) {
+                Some(false) => return Ok(Decision::Refuse(declined(tool))),
+                Some(true) if self.nonces.claim(household, asked.nonce, asked.exp).await? => {
+                    return Ok(Decision::Confirmed(asked.nonce));
+                }
+                Some(true) | None => {}
+            }
+        }
+        let schema = ElicitationSchema::builder()
+            .required_bool(QUESTION)
+            .build()
+            .map_err(|_| internal())?;
+        let question = InputRequest::Elicitation(ElicitRequest::new(
+            ElicitRequestParams::FormElicitationParams {
+                meta: None,
+                message: message(tool, request.args),
+                requested_schema: schema,
+            },
+        ));
+        Ok(Decision::Ask(Box::new(InputRequiredResult::new(
+            Some([(QUESTION.to_owned(), question)].into_iter().collect()),
+            Some(self.seal(household, &fresh)?),
+        ))))
+    }
+
+    /// Gives a confirmation back after its call failed, so the person need not be asked
+    /// again. A failure is logged: the next try then asks.
+    pub async fn release(&self, household: HouseholdId, nonce: Uuid) {
+        if let Err(problem) = self.nonces.release(household, nonce).await {
+            tracing::warn!(
+                problem = problem.type_uri(),
+                "an MCP confirmation was not released"
+            );
+        }
+    }
+
+    fn seal(&self, household: HouseholdId, state: &State) -> Result<String, Problem> {
+        let plain = serde_json::to_vec(state).map_err(|error| Problem::internal(&error))?;
+        self.sealer
+            .derive(STATE_PURPOSE, household.uuid().as_bytes())
+            .seal(&[], &plain)
+            .map(|sealed| URL_SAFE_NO_PAD.encode(sealed))
+            .map_err(|error| Problem::internal(&error))
+    }
+
+    fn open(&self, household: HouseholdId, state: &str) -> Option<State> {
+        let sealed = URL_SAFE_NO_PAD.decode(state).ok()?;
+        let plain = self
+            .sealer
+            .derive(STATE_PURPOSE, household.uuid().as_bytes())
+            .open(&[], &sealed)
+            .ok()?;
+        serde_json::from_slice(&plain).ok()
+    }
+}

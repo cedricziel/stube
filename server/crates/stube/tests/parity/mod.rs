@@ -385,7 +385,8 @@ impl Fixture {
         &self.dir
     }
 
-    /// Records the approval every MCP call in these tests runs under.
+    /// Records the approval every MCP call in these tests runs under. It allows unattended
+    /// writes: REST has no question to compare a confirmation with.
     async fn approve(&self) {
         self.approve_account(self.account).await;
     }
@@ -398,8 +399,9 @@ impl Fixture {
             .unwrap();
         sqlx::query(
             "INSERT INTO core.mcp_approvals \
-               (id, household_id, account_id, client_id, scopes, tool_snapshot) \
-             VALUES ($1, $2, $3, $4, $5, $6)",
+               (id, household_id, account_id, client_id, scopes, tool_snapshot, \
+                unattended_writes) \
+             VALUES ($1, $2, $3, $4, $5, $6, true)",
         )
         .bind(Uuid::now_v7())
         .bind(self.home)
