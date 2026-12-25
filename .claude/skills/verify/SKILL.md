@@ -184,6 +184,7 @@ curl -s -o "$work/federated" -w '%{http_code}' "http://127.0.0.1:$port/login/fed
 grep -q 'Continue with password' "$work/federated"
 curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/login/federated/idp/callback?state=x&code=y" | grep -q '^401$'
 curl -s -o /dev/null -w '%{http_code}' -H 'Sec-Fetch-Mode: no-cors' "http://127.0.0.1:$port/login/federated/idp" | grep -q '^403$'
+curl -s -o /dev/null -w '%{http_code}' -H 'Sec-Fetch-Mode: navigate' -H 'Sec-Fetch-Dest: iframe' "http://127.0.0.1:$port/login/federated/idp" | grep -q '^403$'
 curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/login/federated/unknown" | grep -q '^404$'
 curl -s -D "$work/h" -o /dev/null "http://127.0.0.1:$port/account/link/idp"
 grep -qi '^location: /login' "$work/h"

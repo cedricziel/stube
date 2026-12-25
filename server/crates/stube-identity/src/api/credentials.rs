@@ -196,7 +196,7 @@ async fn end_session(
     Path(id): Path<String>,
 ) -> Result<StatusCode, Problem> {
     let services = handle.get()?;
-    let account = account_of(&principal)?;
+    let account = services.first_party(&principal).await?;
     let id = uuid_path(&id)?;
     let mut tx = services.db.instance_tx().await.map_err(internal)?;
     let now = services.clock.now();
