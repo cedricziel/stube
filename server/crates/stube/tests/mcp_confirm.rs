@@ -329,7 +329,7 @@ impl Home {
     fn check_question(&self, params: &Value) {
         assert_eq!(
             params["message"],
-            format!("Restore previous save: file {}", self.file)
+            format!("Restore previous save: file \"Budget.txt\" ({})", self.file)
         );
     }
 }

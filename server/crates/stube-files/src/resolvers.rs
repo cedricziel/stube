@@ -1,6 +1,8 @@
 //! Object resolvers (files task 16.1, design D17): files, folders and mounts as the
 //! shell, search and activity render them.
 
+use std::collections::HashSet;
+
 use stube_sdk::authz::ObjectRef;
 use stube_sdk::db::sqlx;
 use stube_sdk::time::OffsetDateTime;
@@ -78,6 +80,7 @@ async fn resolve_nodes(
     kind: Kind,
 ) -> Result<Vec<ObjectSummary>, Problem> {
     let mut tx = ctx.begin(scope).await?;
+    let by_others = by_others(&mut tx, scope, ids).await?;
     let mut summaries = Vec::with_capacity(ids.len());
     for id in ids {
         let Ok(node) = crate::nodes::row(&mut tx, id.uuid()).await else {
@@ -93,17 +96,40 @@ async fn resolve_nodes(
             continue;
         }
         let space = space_name(ctx, &mut tx, node.2, scope).await?;
-        summaries.push(summary(
-            kind,
-            id.uuid(),
-            &node.4,
-            node.6.as_deref(),
-            node.8,
-            space,
-        )?);
+        summaries.push(
+            summary(kind, id.uuid(), &node.4, node.6.as_deref(), node.8, space)?
+                .with_by_others(by_others.contains(&id.uuid())),
+        );
     }
     tx.commit().await?;
     Ok(summaries)
+}
+
+/// Which of `ids` somebody other than the caller added or last changed. A managed node
+/// without a creator came from someone without an account, such as through a file request;
+/// nobody knows who named a node on a mount.
+async fn by_others(
+    tx: &mut stube_sdk::HouseholdTx,
+    scope: &TxScope,
+    ids: &[GlobalId],
+) -> Result<HashSet<Uuid>, Problem> {
+    let Actor::Principal(principal) = scope.actor() else {
+        return Ok(HashSet::new());
+    };
+    let Some(account) = principal.account_id() else {
+        return Ok(HashSet::new());
+    };
+    let found: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM m_files.nodes \
+         WHERE household_id = core.current_household() AND id = ANY($1) \
+           AND origin = 'managed' AND (created_by IS DISTINCT FROM $2 OR modified_by <> $2)",
+    )
+    .bind(ids.iter().map(GlobalId::uuid).collect::<Vec<_>>())
+    .bind(account.uuid())
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    Ok(found.into_iter().collect())
 }
 
 /// The summaries of mount `ids`, each rendered through its folder.

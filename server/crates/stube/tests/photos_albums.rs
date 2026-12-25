@@ -1351,3 +1351,47 @@ async fn contributor_cannot_rename_delete_or_share() {
     );
     f.stop().await;
 }
+
+/// Before photos leave an album, the question names the album, and tells a contributor
+/// that it is someone else's.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_question_before_a_removal_names_the_album() {
+    let f = fixture().await;
+    let album = create_album(&f);
+    let photo = format!("stube:photos:asset:{}", Uuid::now_v7());
+    let contributor = member(&f, "member").await;
+    share_as(&f, &album, &account_gid(contributor), "contributor", "add");
+    f.approve_account(contributor).await;
+    let scope = TxScope::for_job(f.home, "test.approval");
+    let mut tx = ModuleTxSource::core(f.db().clone())
+        .begin(&scope)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE core.mcp_approvals SET unattended_writes = false")
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    for (account, by) in [
+        (f.account, ""),
+        (contributor, " (added or changed by someone else)"),
+    ] {
+        let asked = f.mcp_call_as(
+            &f.token_for(account, "agent", SCOPES, "/mcp"),
+            "photos_remove_from_album",
+            &json!({"id": album["id"], "assets": [photo]}),
+            &json!({"elicitation": {"form": {}}}),
+        );
+        assert_eq!(
+            asked.body["result"]["inputRequests"]["confirm"]["params"]["message"],
+            format!(
+                "Remove photos from an album: album{by} \"Private\" ({})\nphotos (1): {photo}",
+                global(&album)
+            ),
+            "{}",
+            asked.text
+        );
+    }
+    f.stop().await;
+}
