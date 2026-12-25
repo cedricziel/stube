@@ -297,9 +297,18 @@ async fn exists_refuses_other_ids_and_more_than_100() {
     let h = household(db.db(), "A").await;
     let alice = member(db.db(), h, "member").await;
     let many: Vec<String> = (0..101).map(|_| fid(Uuid::now_v7())).collect();
+    let node = Uuid::now_v7();
     for ids in [
         vec![fid(Uuid::now_v7()), "nonsense".to_owned()],
         vec![format!("stube:photos:asset:{}", Uuid::now_v7())],
+        // Another spelling of a node's UUID is refused, never answered `gone`.
+        vec![fid(node).to_uppercase()],
+        vec![format!(
+            "stube:files:file:{}",
+            node.to_string().to_uppercase()
+        )],
+        vec![format!("stube:files:file:{}", node.simple())],
+        vec![format!("stube:files:file:{}", node.braced())],
         many,
     ] {
         let app = app(&db, context(db.db()), alice.clone(), "test");
