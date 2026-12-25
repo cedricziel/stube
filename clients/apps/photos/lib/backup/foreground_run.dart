@@ -183,6 +183,7 @@ final class ForegroundRun {
     required this.policy,
     this.since,
     this.albums,
+    this.sharedAlbums,
     this.stillChosen = _yes,
     this.savedPolicy,
     required this.conditions,
@@ -248,6 +249,9 @@ final class ForegroundRun {
 
   /// The ids of the albums this backup covers, or `null` for all photos.
   final Set<String>? albums;
+
+  /// The ids of the ticked iCloud Shared Albums this backup covers, or `null` for none.
+  final Set<String>? sharedAlbums;
 
   /// Whether what is saved still asks for [albums]; asked before anything new starts.
   final Future<bool> Function() stillChosen;
@@ -525,6 +529,7 @@ final class _Session {
       // Nothing reaches Files, the library or the network before the conditions allow it and
       // no signal has come: the conditions first, then the folder, each followed by a look at
       // the signals.
+      await _dropUnticked();
       if (!_halted) await _gate();
       if (!_halted) await _storagePause();
       if (!_halted) await _verify();
@@ -716,6 +721,27 @@ final class _Session {
     _paused = true;
   }
 
+  // What waits for a shared album that is no longer ticked goes before anything else happens,
+  // also when the choice was saved and its rows could not be dropped then.
+  Future<void> _dropUnticked() async {
+    final dropped = await run.ledger.dropUnticked(
+      run.deviceId,
+      ticked: run.sharedAlbums,
+    );
+    for (final row in dropped) {
+      final blake3 = row.blake3;
+      if (blake3 == null) continue;
+      await run.copies.discard(
+        AssetKey(
+          deviceId: run.deviceId,
+          localId: row.localId,
+          resource: row.resource,
+        ),
+        blake3,
+      );
+    }
+  }
+
   // The rows an earlier run left. One the server asked to wait for is not sent before its time,
   // however many runs came between; the others go on. A wait too long to sit out is left for a
   // later run and reported.
@@ -726,7 +752,11 @@ final class _Session {
     try {
       picked = run.albums == null || rows.isEmpty
           ? null
-          : await assetsOfAlbums(run.source, run.albums!);
+          : await assetsOfAlbums(
+              run.source,
+              run.albums!,
+              sharedAlbums: run.sharedAlbums,
+            );
     } on LibraryPlatformFailed {
       return _stopWith('library-scan-failed');
     }
@@ -735,6 +765,8 @@ final class _Session {
       final dated = row.takenAt ?? row.modifiedAt;
       if (!isOnOrAfter(run.since, dated)) continue;
       if (picked != null && !picked.contains(row.localId)) continue;
+      // One with a Files link is kept as a row, and not sent either.
+      if (fromUntickedAlbum(row, run.sharedAlbums)) continue;
       final item = _Item(row);
       final at = row.retryNotBefore;
       final deadline = at == null
@@ -896,11 +928,15 @@ final class _Session {
   ContinuedFolder? _continued;
 
   Future<void> _produce() async {
+    final shared = run.sharedAlbums;
+    var sharedUnlisted = false;
     try {
       final ranged = coveredLibrary(
         run.source,
         since: run.since,
         albums: run.albums,
+        sharedAlbums: shared,
+        onSharedUnlisted: () => sharedUnlisted = true,
       );
       final outcome = await stageBackup(
         source: _CheckedBeforeOpen(
@@ -913,6 +949,12 @@ final class _Session {
         freeBytes: run.freeBytes,
         cancel: _halt.future,
         continued: _continued,
+        sharedStillThere: shared == null
+            ? null
+            : () => assetsStillShared(run.source, shared),
+        // "Back up now" does not sit out a shared item's wait.
+        retrySharedNow: origin == RunOrigin.explicit,
+        clock: run.clock,
         onStaged: (item) async {
           await _room();
           await run.copies.accept(item);
@@ -946,6 +988,8 @@ final class _Session {
         case StageFinished(:final counts):
           _already += counts.alreadyBackedUp + counts.adopted;
           _discovered = true;
+          // An album that could not be listed is not backed up either.
+          if (sharedUnlisted) _stageReason ??= 'waiting-for-original';
           if (counts.waitingForOriginal > 0) {
             // Pressing again never helps a missing permission, so it has its own words.
             _stageReason ??=

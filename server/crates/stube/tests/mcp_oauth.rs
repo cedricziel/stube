@@ -315,7 +315,10 @@ async fn declining_the_mcp_consent_records_no_approval_and_no_code() {
     let cookie = format!("__Host-stube_session={}", signed_in_member(&db).await);
     let client = register(&addr);
     let page = authorize_page(&addr, &cookie, &client, "core:read", "mcp");
-    assert!(page.body.contains("core_whoami"), "{}", page.body);
+    assert!(page.body.contains("Who am I"), "{}", page.body);
+    // `core:read` only reads, so the real tools promise nothing more.
+    assert!(page.body.contains("can see"), "{}", page.body);
+    assert!(!page.body.contains("change"), "{}", page.body);
 
     let declined = answer(&addr, &cookie, &page, "deny");
 
@@ -336,7 +339,7 @@ async fn api_consent_lists_no_agent_tools_and_records_no_approval() {
     let client = register(&addr);
     let page = authorize_page(&addr, &cookie, &client, "core:read", "api");
     assert_eq!(page.status, 200, "{}", page.body);
-    assert!(!page.body.contains("core_whoami"), "{}", page.body);
+    assert!(!page.body.contains("Who am I"), "{}", page.body);
 
     let granted = answer(&addr, &cookie, &page, "allow");
 
@@ -360,7 +363,7 @@ async fn with_mcp_disabled_consent_shows_no_tools_and_mcp_is_not_served() {
     let page = authorize_page(&addr, &cookie, &client, "core:read", "mcp");
 
     assert_eq!(page.status, 200, "{}", page.body);
-    assert!(!page.body.contains("core_whoami"), "{}", page.body);
+    assert!(!page.body.contains("Who am I"), "{}", page.body);
     assert_eq!(
         call(
             &addr,
@@ -385,8 +388,12 @@ async fn consent_then_token_opens_an_mcp_session_with_its_tools() {
     // The client asks for the MCP audience; the person sees what the agent may do.
     let page = authorize_page(&addr, &cookie, &client, "core:read", "mcp");
     assert_eq!(page.status, 200, "{}", page.body);
-    assert!(page.body.contains("core_whoami"), "{}", page.body);
-    assert!(page.body.contains("The agent may use"), "{}", page.body);
+    assert!(page.body.contains("Who am I"), "{}", page.body);
+    assert!(
+        page.body.contains("Account and household tools"),
+        "{}",
+        page.body
+    );
 
     // Until the person answers, no approval exists; answering records it with the grant.
     assert_eq!(approvals(&db).await, 0);
@@ -571,7 +578,7 @@ async fn discovered_public_client_with_offline_access_refreshes_and_lists_tools(
     let scope = format!("{challenged_scope} offline_access");
     let page = authorize_page(&addr, &cookie, &client, &scope, "mcp");
     assert_eq!(page.status, 200, "status {}", page.status);
-    assert!(page.body.contains("core_whoami"));
+    assert!(page.body.contains("Who am I"));
     assert_eq!(approvals(&db).await, 0);
     let granted = answer(&addr, &cookie, &page, "allow");
     assert_eq!(granted.status, 303, "status {}", granted.status);
@@ -653,8 +660,75 @@ async fn discovered_public_client_with_offline_access_refreshes_and_lists_tools(
     // `/api` as its own page, not the MCP one.
     let again = authorize_page(&addr, &cookie, &client, &scope, "mcp");
     assert_eq!(again.status, 200, "status {}", again.status);
-    assert!(again.body.contains("The agent may use"));
+    assert!(again.body.contains("Account and household tools"));
     let api_page = authorize_page(&addr, &cookie, &client, &scope, "api");
     assert_eq!(api_page.status, 200, "status {}", api_page.status);
-    assert!(!api_page.body.contains("The agent may use"));
+    assert!(!api_page.body.contains("Account and household tools"));
+}
+
+/// With only `core:write` a client sees and runs the core's read tools: the page, the list
+/// and the real services behind the call agree.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_write_scope_lists_and_runs_the_read_tools_of_its_area() {
+    let db = TestDb::new().await.unwrap();
+    let dir = TempDir::new().unwrap();
+    let (addr, _running) = start(&db, &dir).await;
+    let cookie = format!("__Host-stube_session={}", signed_in_member(&db).await);
+    let client = register(&addr);
+
+    let page = authorize_page(&addr, &cookie, &client, "core:write", "mcp");
+    assert!(page.body.contains("Activity feed"), "{}", page.body);
+    assert!(!page.body.contains("Files tools"), "{}", page.body);
+    let code = answer(&addr, &cookie, &page, "allow")
+        .location_param("code")
+        .unwrap();
+    let tokens = token_request(
+        &addr,
+        &[
+            ("grant_type", "authorization_code"),
+            ("client_id", &client),
+            ("code", &code),
+            ("redirect_uri", REDIRECT),
+            ("code_verifier", VERIFIER),
+        ],
+    );
+    let tokens = json(&tokens);
+    let access = tokens["access_token"].as_str().unwrap();
+    // The grant itself stays what the client asked for.
+    assert_eq!(tokens["scope"], "core:write");
+    let names = listed_tools(&addr, access);
+    assert!(names.contains(&"core_activity".to_owned()), "{names:?}");
+    assert!(
+        names.iter().all(|name| name.starts_with("core_")),
+        "{names:?}"
+    );
+
+    let called = call(
+        &addr,
+        "POST",
+        "/mcp",
+        &[
+            ("Authorization", &format!("Bearer {access}")),
+            ("Content-Type", "application/json"),
+            ("Accept", "application/json, text/event-stream"),
+            ("MCP-Protocol-Version", "2026-07-28"),
+            ("Mcp-Method", "tools/call"),
+            ("Mcp-Name", "core_activity"),
+        ],
+        &serde_json::json!({
+            "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+            "params": {
+                "name": "core_activity",
+                "arguments": {},
+                "_meta": {
+                    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                    "io.modelcontextprotocol/clientCapabilities": {},
+                },
+            },
+        })
+        .to_string(),
+    );
+    assert_eq!(called.status, 200, "{}", outcome(&called));
+    let result = &called.rpc()["result"];
+    assert_eq!(result["isError"], false, "{result}");
 }

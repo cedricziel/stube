@@ -8,7 +8,7 @@ use stube_db::{Db, InstanceTx};
 use stube_sdk::{AccountId, HouseholdId, Role};
 use time::OffsetDateTime;
 
-use crate::accounts::{AccountError, parse_role};
+use crate::accounts::{AccountError, AccountKind, parse_role};
 use crate::oauth::token::REVOKED_SID_KEEP;
 
 /// A household that is not deleted.
@@ -31,6 +31,8 @@ pub struct HouseholdInfo {
 pub struct Member {
     /// The account.
     pub id: AccountId,
+    /// Person or service.
+    pub kind: AccountKind,
     /// Its username.
     pub username: String,
     /// Its display name.
@@ -233,8 +235,8 @@ impl HouseholdStore {
         account: Option<AccountId>,
     ) -> Result<Vec<Member>, AccountError> {
         let mut tx = self.db.instance_tx().await?;
-        let rows: Vec<(AccountId, String, String, Option<String>, String)> = sqlx::query_as(
-            "SELECT a.id, a.username, a.display_name, a.email, m.role \
+        let rows: Vec<(AccountId, bool, String, String, Option<String>, String)> = sqlx::query_as(
+            "SELECT a.id, a.kind = 'service', a.username, a.display_name, a.email, m.role \
              FROM core.memberships m JOIN core.accounts a ON a.id = m.account_id \
              WHERE m.household_id = $1 AND ($2::uuid IS NULL OR m.account_id = $2) \
              ORDER BY lower(a.display_name), a.id",
@@ -245,9 +247,14 @@ impl HouseholdStore {
         .await?;
         tx.commit().await?;
         rows.into_iter()
-            .map(|(id, username, display_name, email, role)| {
+            .map(|(id, service, username, display_name, email, role)| {
                 Ok(Member {
                     id,
+                    kind: if service {
+                        AccountKind::Service
+                    } else {
+                        AccountKind::Person
+                    },
                     username,
                     display_name,
                     email,

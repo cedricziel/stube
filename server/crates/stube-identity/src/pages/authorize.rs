@@ -81,6 +81,18 @@ fn sign_in_then_resume(authorizer: &Authorizer, query: &str) -> String {
     format!("/login?{next}")
 }
 
+/// The answer to a request whose sign-in is missing or too old.
+fn sign_in_first(authorizer: &Authorizer, req: &AuthorizeRequest, query: &str) -> Response {
+    if req.prompt.none {
+        return oauth_error(&req.error(
+            authorizer.issuer(),
+            "login_required",
+            "the person must sign in",
+        ));
+    }
+    Redirect::to(&sign_in_then_resume(authorizer, query)).into_response()
+}
+
 /// `GET /oauth/authorize`.
 pub(super) async fn authorize(State(pages): State<Pages>, request: Request) -> Response {
     let Some(authorizer) = pages.0.authorizer.clone() else {
@@ -115,14 +127,7 @@ pub(super) async fn authorize(State(pages): State<Pages>, request: Request) -> R
         None => None,
     };
     let Some((session, resumed)) = session else {
-        if req.prompt.none {
-            return oauth_error(&req.error(
-                authorizer.issuer(),
-                "login_required",
-                "the person must sign in",
-            ));
-        }
-        return Redirect::to(&sign_in_then_resume(&authorizer, &query)).into_response();
+        return sign_in_first(&authorizer, &req, &query);
     };
     proceed(&pages, &authorizer, &req, &session, (&query, resumed)).await
 }
@@ -183,6 +188,10 @@ async fn proceed(
         Ok(subject) => subject,
         Err(refused) => return refused,
     };
+    // Every household on offer signed the person out since this sign-in.
+    if !req.instance_admin() && !memberships.iter().any(|m| m.accepts(session.auth_time)) {
+        return sign_in_first(authorizer, req, query);
+    }
     let first_party = req.client.kind == ClientKind::FirstParty;
     // A third-party client within an existing grant needs no page. Grants
     // say nothing about `/mcp`, whose approval the MCP consent extension
@@ -411,23 +420,39 @@ struct AuthorizePage {
     consent: Vec<ConsentBlock>,
 }
 
-/// What the person is told a scope grants.
-fn describe(scope: &str) -> String {
-    match scope {
-        "openid" => "Confirm who you are".into(),
-        "profile" => "See your name and username".into(),
-        "email" => "See your email address".into(),
-        "offline_access" => "Stay signed in when you are not using it".into(),
-        "core:read" => "See your household and its members".into(),
-        "core:write" => "Change your household's settings".into(),
-        CORE_ADMIN => "Administer your household (core:admin)".into(),
-        INSTANCE_ADMIN => "Administer this Stube (instance:admin)".into(),
-        other => match other.rsplit_once(':') {
-            Some((module, "read")) => format!("See your {module}"),
-            Some((module, "write")) => format!("Change your {module}"),
-            _ => other.into(),
-        },
+/// What the person is told `scopes` grant: one line per scope, but one per area for
+/// `<area>:read` and `<area>:write`. A write scope is said to see as well, because `/mcp`
+/// lets it read.
+fn describe(scopes: &[String]) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for scope in scopes {
+        let line = match (scope.as_str(), scope.rsplit_once(':')) {
+            ("openid", _) => "Confirm who you are".to_owned(),
+            ("profile", _) => "See your name and username".to_owned(),
+            ("email", _) => "See your email address".to_owned(),
+            ("offline_access", _) => "Stay signed in when you are not using it".to_owned(),
+            (CORE_ADMIN, _) => "Administer your household (core:admin)".to_owned(),
+            (INSTANCE_ADMIN, _) => "Administer this Stube (instance:admin)".to_owned(),
+            (_, Some((area, "read" | "write"))) => {
+                let writes = scopes.iter().any(|s| {
+                    s.strip_suffix(":write")
+                        .is_some_and(|written| written == area)
+                });
+                let verb = if writes { "See and change" } else { "See" };
+                let what = if area == stube_sdk::CORE_ID {
+                    "account and household, such as members, activity and sharing"
+                } else {
+                    area
+                };
+                format!("{verb} your {what}")
+            }
+            (other, _) => other.to_owned(),
+        };
+        if !lines.contains(&line) {
+            lines.push(line);
+        }
     }
+    lines
 }
 
 fn is_admin(role: Role) -> bool {
@@ -500,10 +525,7 @@ fn authorization_page(
         unverified: matches!(req.client.kind, ClientKind::Dynamic | ClientKind::Cimd),
         display_name: account.display_name.clone(),
         username: account.username.clone(),
-        scopes: shown_scopes(req, memberships)
-            .iter()
-            .map(|s| describe(s))
-            .collect(),
+        scopes: describe(&shown_scopes(req, memberships)),
         admin_notes,
         households: memberships
             .iter()
@@ -720,6 +742,9 @@ async fn approve(
         );
         return (oauth_error(&error), false);
     };
+    if !membership.accepts(session.auth_time) {
+        return (sign_in_first(authorizer, req, answer.query), false);
+    }
     let scopes = req.scopes_for(Some(membership.role));
     // A role gained since the page was shown would issue a scope the page
     // did not name: show it again.

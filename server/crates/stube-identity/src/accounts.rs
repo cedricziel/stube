@@ -184,6 +184,9 @@ pub enum AccountError {
     /// The change would leave the instance without an active instance admin.
     #[error("the instance would have no active instance admin left")]
     LastInstanceAdmin,
+    /// The account is a service account, so signing it out would lock it out.
+    #[error("a service account never signs in, so it cannot be signed out")]
+    NeverSignsIn,
     /// The event of the change could not be written, so the change did not commit.
     #[error("the event of the change could not be written")]
     Event(#[source] stube_sdk::events::EventError),
@@ -645,6 +648,46 @@ impl Accounts {
         Ok(())
     }
 
+    /// Ends `target`'s access to `household` until they sign in again: only
+    /// sign-ins after `at` count there. The membership stays, and so do app
+    /// passwords and personal access tokens unless `app_credentials`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::change_role`], and [`AccountError::NeverSignsIn`] for a
+    /// service account.
+    pub async fn sign_out_member(
+        &self,
+        household: HouseholdId,
+        actor: AccountId,
+        target: AccountId,
+        app_credentials: bool,
+        at: OffsetDateTime,
+    ) -> Result<(), AccountError> {
+        let mut tx = self.db.instance_tx().await?;
+        lock_household(&mut tx, household).await?;
+        managed_roles(&mut tx, household, actor, target).await?;
+        let updated = sqlx::query(
+            "UPDATE core.memberships m SET signed_out_at = $3 FROM core.accounts a \
+             WHERE m.household_id = $1 AND m.account_id = $2 \
+               AND a.id = m.account_id AND a.kind = 'person'",
+        )
+        .bind(household)
+        .bind(target)
+        .bind(at)
+        .execute(tx.conn())
+        .await?;
+        if updated.rows_affected() == 0 {
+            return Err(AccountError::NeverSignsIn);
+        }
+        crate::household::revoke_families(&mut tx, household, Some(target)).await?;
+        if app_credentials {
+            crate::sign_out::revoke_app_credentials(&mut tx, target, Some(household)).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
     /// Sets `account`'s status.
     ///
     /// # Errors
@@ -732,20 +775,8 @@ impl Accounts {
         if let Some(household) = sole_owner {
             return Err(AccountError::LastOwner { household });
         }
-        // Access tokens stop at once, not at expiry: their `sid` is one of
-        // its refresh families or browser sessions.
-        sqlx::query(
-            "INSERT INTO core.revoked_sids (sid, revoked_at, expires_at) \
-             SELECT id, now(), absolute_expires_at FROM core.refresh_families \
-             WHERE account_id = $1 AND revoked_at IS NULL \
-             UNION ALL \
-             SELECT id, now(), created_at + $2 FROM core.sessions WHERE account_id = $1 \
-             ON CONFLICT (sid) DO NOTHING",
-        )
-        .bind(account)
-        .bind(crate::authn::session::ABSOLUTE_TIMEOUT)
-        .execute(tx.conn())
-        .await?;
+        // Access tokens stop at once, not at expiry.
+        crate::sign_out::end_sign_ins(&mut tx, account, None).await?;
         let memberships = memberships_of(&mut tx, account).await?;
         // Read before the deletion takes its join blocks with it.
         let households_known = households_of(&mut tx, account).await?;

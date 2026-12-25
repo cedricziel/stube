@@ -29,6 +29,7 @@ final class BackupRegistrationRequest {
     required this.policy,
     required this.since,
     this.albums,
+    this.sharedAlbums,
   });
 
   /// The account the device is set up for.
@@ -45,6 +46,9 @@ final class BackupRegistrationRequest {
 
   /// The ids of the picked albums, or `null` for all photos.
   final Set<String>? albums;
+
+  /// The ids of the ticked iCloud Shared Albums, or `null` for none.
+  final Set<String>? sharedAlbums;
 }
 
 /// Why a registration did not finish. Nothing here carries a name, path or server message.
@@ -166,6 +170,7 @@ final class BackupContinueRequest {
     required this.since,
     required this.access,
     this.albums,
+    this.sharedAlbums,
   });
 
   /// The account the device is set up for.
@@ -185,6 +190,9 @@ final class BackupContinueRequest {
 
   /// The ids of the picked albums, or `null` for all photos.
   final Set<String>? albums;
+
+  /// The ids of the ticked iCloud Shared Albums, or `null` for none.
+  final Set<String>? sharedAlbums;
 }
 
 /// A device that is bound to the folder the person chose, and whose setup is still pending: the
@@ -239,6 +247,7 @@ final class BackupSetup {
     this.continueFolder,
     this.confirmedAccess,
     this.albums,
+    this.sharedAlbums,
     this.off = false,
     this.resumeAutomatic = false,
   });
@@ -288,8 +297,13 @@ final class BackupSetup {
   /// When the person's latest confirmation was taken.
   final DateTime confirmedAt;
 
-  /// The ids of the albums to back up, or `null` for all photos (mobile-apps A36). Never empty.
+  /// The ids of the albums to back up, or `null` for all photos (mobile-apps A36). Empty only
+  /// with [sharedAlbums]: then nothing of the person's own library is backed up.
   final Set<String>? albums;
+
+  /// The ids of the ticked iCloud Shared Albums (mobile-apps A37), or `null` for none. Never
+  /// empty.
+  final Set<String>? sharedAlbums;
 
   /// Whether [other] is the same record in every field: state, device, household, policy, start
   /// day, confirmation time and chosen folder (id and name).
@@ -304,6 +318,7 @@ final class BackupSetup {
       policy.includeVideos == other.policy.includeVideos &&
       since == other.since &&
       _sameAlbums(albums, other.albums) &&
+      _sameAlbums(sharedAlbums, other.sharedAlbums) &&
       off == other.off &&
       resumeAutomatic == other.resumeAutomatic &&
       confirmedAt == other.confirmedAt &&
@@ -432,14 +447,24 @@ BackupSetup _parseSetup(Object? json, AccountScope scope) {
   if (!isDeviceId(deviceId) || !isDeviceFolderName(deviceName)) {
     throw const BackupSetupUnreadable();
   }
+  Set<String> ids(String key) {
+    final picked = field<List<Object?>>(key);
+    if (picked.any((a) => a is! String || a.trim().isEmpty)) {
+      throw const BackupSetupUnreadable();
+    }
+    return picked.cast<String>().toSet();
+  }
+
+  Set<String>? shared;
+  if (json.containsKey('sharedAlbums')) {
+    shared = ids('sharedAlbums');
+    if (shared.isEmpty) throw const BackupSetupUnreadable();
+  }
   Set<String>? albums;
   final off = version == _offSetupVersion;
   if (version == _albumsSetupVersion || (off && json.containsKey('albums'))) {
-    final picked = field<List<Object?>>('albums');
-    if (picked.isEmpty || picked.any((a) => a is! String || a.trim().isEmpty)) {
-      throw const BackupSetupUnreadable();
-    }
-    albums = picked.cast<String>().toSet();
+    albums = ids('albums');
+    if (albums.isEmpty && shared == null) throw const BackupSetupUnreadable();
   } else if (json.containsKey('albums')) {
     throw const BackupSetupUnreadable();
   }
@@ -476,6 +501,7 @@ BackupSetup _parseSetup(Object? json, AccountScope scope) {
     off: off,
     resumeAutomatic: off && json['resumeAutomatic'] == true,
     albums: albums,
+    sharedAlbums: shared,
     confirmedAccess: confirmed,
     continueFolder: target,
     state: state,
@@ -774,6 +800,7 @@ final class BackupRegistrar {
         policy: request.policy,
         since: request.since,
         albums: request.albums,
+        sharedAlbums: request.sharedAlbums,
         requireActive: requireActive,
       );
       requireActive();
@@ -832,6 +859,7 @@ final class BackupRegistrar {
         policy: request.policy,
         since: request.since,
         albums: request.albums,
+        sharedAlbums: request.sharedAlbums,
         requireActive: requireActive,
       );
       return BackupRegistered(
@@ -943,6 +971,7 @@ final class BackupRegistrar {
         policy: request.policy,
         since: request.since,
         albums: request.albums,
+        sharedAlbums: request.sharedAlbums,
         continueFolder: folder,
         confirmedAccess: request.access,
         requireActive: requireActive,
@@ -1174,6 +1203,7 @@ final class BackupRegistrar {
     ExistingDeviceFolder? continueFolder,
     BackupAccess? confirmedAccess,
     Set<String>? albums,
+    Set<String>? sharedAlbums,
   }) async {
     final path = '${durable.path}/$backupSetupFileName';
     final record = _setupRecord(
@@ -1188,6 +1218,7 @@ final class BackupRegistrar {
       continueFolder: continueFolder,
       confirmedAccess: confirmedAccess,
       albums: albums,
+      sharedAlbums: sharedAlbums,
     );
     await _replaceSetupFile(path, record, temporaryToken(), requireActive);
   }
@@ -1217,6 +1248,7 @@ Map<String, Object?> _setupRecord(
   required ExistingDeviceFolder? continueFolder,
   BackupAccess? confirmedAccess,
   Set<String>? albums,
+  Set<String>? sharedAlbums,
   bool off = false,
   bool resumeAutomatic = false,
 }) => <String, Object?>{
@@ -1228,6 +1260,7 @@ Map<String, Object?> _setupRecord(
       ? _setupVersion
       : _continueSetupVersion,
   if (albums != null) 'albums': albums.toList()..sort(),
+  if (sharedAlbums != null) 'sharedAlbums': sharedAlbums.toList()..sort(),
   if (off && resumeAutomatic) 'resumeAutomatic': true,
   if (continueFolder != null) ...{
     'mode': _continueMode,
@@ -1293,17 +1326,23 @@ Future<void> _replaceSetupFile(
   }
 }
 
-/// Saves which [albums] are backed up (`null`: all photos) in the record that is there and
-/// returns the record as it is now. Everything else stays as it was. Throws
+/// Saves which [albums] are backed up (`null`: all photos) and which [sharedAlbums] are ticked
+/// beside them, in the record that is there, and returns the record as it is now. Everything else
+/// stays as it was. An older build ignores the ticked shared albums, and cannot read a choice
+/// with no album of the person's own, so it never backs up more than was chosen. Throws
 /// [BackupSetupChanged] when there is no record and [BackupSetupUnreadable] when it cannot be
 /// read.
 Future<BackupSetup> writeAlbumChoice(
   Directory durable,
   AccountScope scope,
   Set<String>? albums, {
+  Set<String>? sharedAlbums,
   String Function()? temporaryToken,
 }) async {
-  if (albums != null && albums.isEmpty) {
+  final shared = sharedAlbums == null || sharedAlbums.isEmpty
+      ? null
+      : sharedAlbums;
+  if (albums != null && albums.isEmpty && shared == null) {
     throw ArgumentError('a choice of albums holds at least one');
   }
   return _changeSetup(
@@ -1311,6 +1350,7 @@ Future<BackupSetup> writeAlbumChoice(
     scope,
     (setup) => (
       albums: albums,
+      sharedAlbums: shared,
       policy: setup.policy,
       off: setup.off,
       resumeAutomatic: setup.resumeAutomatic,
@@ -1330,6 +1370,7 @@ Future<BackupSetup> writeBackupRules(
   scope,
   (setup) => (
     albums: setup.albums,
+    sharedAlbums: setup.sharedAlbums,
     policy: BackupPolicy(
       cellular: cellular,
       pauseOnBatterySaver: setup.policy.pauseOnBatterySaver,
@@ -1352,6 +1393,7 @@ Future<BackupSetup> writeBackupOff(
   scope,
   (setup) => (
     albums: setup.albums,
+    sharedAlbums: setup.sharedAlbums,
     policy: setup.policy,
     off: off,
     resumeAutomatic: off && resumeAutomatic,
@@ -1360,6 +1402,7 @@ Future<BackupSetup> writeBackupOff(
 
 typedef _Choices = ({
   Set<String>? albums,
+  Set<String>? sharedAlbums,
   BackupPolicy policy,
   bool off,
   bool resumeAutomatic,
@@ -1388,6 +1431,7 @@ Future<BackupSetup> _changeSetup(
       continueFolder: setup.continueFolder,
       confirmedAccess: setup.confirmedAccess,
       albums: changed.albums,
+      sharedAlbums: changed.sharedAlbums,
       off: changed.off,
       resumeAutomatic: changed.resumeAutomatic,
     ),
@@ -1435,6 +1479,7 @@ Future<void> finishContinueSetup(
     continueFolder: folder,
     confirmedAccess: expected.confirmedAccess,
     albums: expected.albums,
+    sharedAlbums: expected.sharedAlbums,
     off: expected.off,
     resumeAutomatic: expected.resumeAutomatic,
   );

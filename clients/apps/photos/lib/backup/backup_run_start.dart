@@ -96,6 +96,7 @@ final class ContinueBinding {
     required this.since,
     required this.household,
     this.albums,
+    this.sharedAlbums,
   });
 
   /// The account and server.
@@ -116,6 +117,9 @@ final class ContinueBinding {
   /// The confirmed albums, or `null` for all photos.
   final Set<String>? albums;
 
+  /// The confirmed ticks of iCloud Shared Albums, or `null` for none.
+  final Set<String>? sharedAlbums;
+
   bool _matches(AccountScope actual, BackupSetup setup) {
     final chosen = setup.continueFolder;
     final other = setup.since;
@@ -125,6 +129,7 @@ final class ContinueBinding {
         chosen.id == folder.id &&
         chosen.name == folder.name &&
         setEquals(albums, setup.albums) &&
+        setEquals(sharedAlbums, setup.sharedAlbums) &&
         policy.cellular == setup.policy.cellular &&
         policy.pauseOnBatterySaver == setup.policy.pauseOnBatterySaver &&
         policy.onlyWhileCharging == setup.policy.onlyWhileCharging &&
@@ -453,12 +458,15 @@ final class BackupRunStart {
             savedPolicy: () => savedBackupPolicy(durable, scope),
             since: () => setup!.since,
             albums: () => setup!.albums,
+            sharedAlbums: () => setup!.sharedAlbums,
             savedChoiceHolds: (albums) async {
               try {
                 final saved = await readBackupSetup(durable, scope);
                 // Turned off: nothing more is to be sent.
                 return saved == null ||
-                    (!saved.off && setEquals(saved.albums, albums));
+                    (!saved.off &&
+                        setEquals(saved.albums, albums) &&
+                        setEquals(saved.sharedAlbums, setup!.sharedAlbums));
               } on BackupSetupUnreadable {
                 // No new choice can be read: the run keeps the one it was prepared with.
                 return true;
@@ -489,6 +497,8 @@ final class BackupRunStart {
                     recorder: recorder,
                     temporaryToken: temporaryToken,
                     assetsOfAlbums: (albums) => assetsOfAlbums(source, albums),
+                    assetsOfSharedAlbums: (albums) =>
+                        assetsOfSharedAlbums(source, albums),
                     before: () async {
                       if (!active()) {
                         throw const BackupRunRefused(

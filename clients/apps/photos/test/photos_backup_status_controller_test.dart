@@ -124,6 +124,16 @@ void main() {
   }
 
   group('what the ledger says', () {
+    test('an_unread_shared_item_does_not_blame_the_server', () async {
+      await scan(['A']);
+      await ledger.holdShared(_key('A'), now: DateTime.now().toUtc());
+
+      final status = await read();
+
+      expect(status.unreadSharedCount, 1);
+      expect(status.waiting.single.hold, PhotosBackupHold.unreadableShared);
+    });
+
     test('a ledger that never scanned is unknown, not up to date', () async {
       final status = await read();
 

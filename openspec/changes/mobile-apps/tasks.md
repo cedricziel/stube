@@ -549,8 +549,17 @@ Requires: mobile-apps group 37.
 
 Group 46 builds on group 44 and, like it, has no group-level `Requires:` line because the repository checker expresses only whole-group dependencies.
 
-- [ ] 46.1 Save the ticked shared albums and list them after the library; failing tests `no_shared_album_ticked_changes_nothing`, `shared_items_follow_the_library`, `an_older_reader_never_backs_up_more`.
-- [ ] 46.2 Shared items that cannot be read wait with a delay that grows to at most one day, never stop the run, are counted, and are tried once at once by "Back up now"; one that a successful listing no longer has stops waiting; failing tests `an_unreadable_shared_item_does_not_stop_the_run`, `a_shared_item_waits_longer_each_time`, `a_shared_item_not_found_is_not_skipped`, `a_read_that_does_not_end_is_given_up`, `back_up_now_tries_waiting_items_once`, `an_item_removed_from_the_album_stops_waiting`, `a_failed_listing_drops_nothing`.
-- [ ] 46.3 Pick shared albums in setup and backup settings, with the segmented control and the count of ticked albums, and replace the "aren't backed up" note; failing widget tests `shared_albums_are_unticked_under_all_photos`, `ticks_survive_switching_the_choice`, `a_single_group_has_no_control`, `the_count_covers_hidden_segments`, `segments_fit_large_text`. Update the guide.
+- [x] 46.1 Save the ticked shared albums and list them after the library; failing tests `no_shared_album_ticked_changes_nothing`, `shared_items_follow_the_library`, `an_older_reader_never_backs_up_more`.
+- [x] 46.2 Shared items that cannot be read wait with a delay that grows to at most one day, never stop the run, are counted, and are tried once at once by "Back up now"; one that a successful listing no longer has stops waiting; failing tests `an_unreadable_shared_item_does_not_stop_the_run`, `a_shared_item_waits_longer_each_time`, `a_shared_item_not_found_is_not_skipped`, `a_read_that_does_not_end_is_given_up`, `back_up_now_tries_waiting_items_once`, `an_item_removed_from_the_album_stops_waiting`, `a_failed_listing_drops_nothing`.
+- [x] 46.3 Pick shared albums in setup and backup settings, with the segmented control and the count of ticked albums, and replace the "aren't backed up" note; failing widget tests `shared_albums_are_unticked_under_all_photos`, `ticks_survive_switching_the_choice`, `a_single_group_has_no_control`, `the_count_covers_hidden_segments`, `segments_fit_large_text`. Update the guide.
+- [x] 46.3a An unticked shared album is left out without listing it (ledger schema 3); failing tests `unticking_stops_waiting_items_without_listing`, `a_locked_ledger_still_says_an_unticked_item_is_not_wanted`, `nothing_of_an_unticked_shared_album_is_sent`.
 - [ ] 46.4 Run the focused checks and the `verify` skill; all required CI checks pass. Try it on an iPhone from a TestFlight build and record what PhotoKit gave.
 
+## 47. Photos app: the backup after a restore (scope `app-photos`)
+
+Group 47 builds on group 44 and, like it, has no group-level `Requires:` line.
+
+- [x] 47.1 Check the ledger's links against the server after a restore, keep what is pending and what is lost for good (design A38); failing tests `only_files_made_after_the_backup_less_a_day_are_checked`, `a_file_the_server_has_is_left_alone`, `a_checked_restore_is_not_checked_again`, `the_earliest_unseen_backup_time_decides`, `a_server_without_the_field_changes_nothing`, `a_failed_batch_changes_nothing_and_stays_pending`, `an_answer_that_is_not_told_is_never_gone`, `a_waiting_edit_loses_the_link_to_a_lost_file`, `what_cannot_be_sent_again_is_counted_until_dismissed`, `a_restore_noted_during_a_check_is_checked_too`.
+- [ ] 47.2 Run the check before every run and when the Backup screen opens, against the server's restores and file question; say what it does; make a lost device folder again; guide.
+- [ ] 47.3 Phone albums made after the backup are made again, and re-sent photos are added again.
+- [ ] 47.4 Run the focused checks and the `verify` skill; all required CI checks pass.

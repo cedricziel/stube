@@ -546,3 +546,75 @@ async fn call_tool_is_structured_and_mirrored() {
         serde_json::json!(["assistant"])
     );
 }
+
+/// A dispatcher that answers with the scopes the module is handed.
+struct ScopeDispatch;
+
+impl stube_mcp::pipeline::Dispatch for ScopeDispatch {
+    fn call<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a str,
+        ctx: &'a dyn stube_sdk::mcp::ToolCallCtx,
+        _: serde_json::Value,
+    ) -> stube_sdk::BoxFuture<'a, Result<serde_json::Value, stube_sdk::Problem>> {
+        let scopes: Vec<String> = ctx.principal().scopes().iter().map(str::to_owned).collect();
+        Box::pin(async move { Ok(serde_json::json!({"id": "x", "name": scopes.join(" ")})) })
+    }
+}
+
+/// Calls the read tool `demo_get` as an agent holding `scopes`, approved for `snapshot`.
+async fn call_read_tool(scopes: &[&str], snapshot: &[&str]) -> (StatusCode, serde_json::Value) {
+    let app = endpoint::router(
+        &McpConfig::default(),
+        ORIGIN,
+        std::sync::Arc::new(Catalog::new([(
+            "demo_get".to_owned(),
+            demo_tool("get", true),
+        )])),
+        std::sync::Arc::new(Enablement::new(std::sync::Arc::new(DemoOn))),
+        std::sync::Arc::new(ScopeDispatch),
+        audit(),
+    );
+    let mut request = tool_call("demo_get");
+    request
+        .extensions_mut()
+        .insert(agent(stube_sdk::HouseholdId::new(), scopes));
+    request.extensions_mut().insert(approval(snapshot));
+    let response = app.oneshot(request).await.unwrap();
+    let status = response.status();
+    let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    (status, body_json(&body))
+}
+
+#[tokio::test]
+async fn write_scope_runs_the_read_tool_with_the_read_scope_it_declares() {
+    let (status, document) = call_read_tool(&["demo:write", "files:write"], &["demo_get"]).await;
+
+    assert_eq!(status, StatusCode::OK, "{document}");
+    // The module checks scopes itself, so it is handed `demo:read`; `files:read` is not
+    // what this tool declares and stays out.
+    assert_eq!(
+        document["result"]["structuredContent"]["name"], "demo:read demo:write files:write",
+        "{document}"
+    );
+}
+
+#[tokio::test]
+async fn another_areas_write_or_an_admin_scope_does_not_run_a_read_tool() {
+    for scope in ["files:write", "core:write", "core:admin", "instance:admin"] {
+        let (status, document) = call_read_tool(&[scope], &["demo_get"]).await;
+
+        assert_eq!(status, StatusCode::FORBIDDEN, "{scope}: {document}");
+    }
+}
+
+#[tokio::test]
+async fn an_older_approval_does_not_gain_the_read_tool() {
+    let (status, document) = call_read_tool(&["demo:write"], &["demo_create"]).await;
+
+    assert_eq!(status, StatusCode::OK, "{document}");
+    assert_eq!(document["error"]["code"], -32602, "{document}");
+}

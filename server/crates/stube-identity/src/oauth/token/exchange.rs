@@ -91,6 +91,7 @@ struct Held {
     household: Option<HouseholdId>,
     resource: String,
     scopes: Vec<String>,
+    auth_time: OffsetDateTime,
 }
 
 impl TokenEndpoint {
@@ -145,6 +146,7 @@ impl TokenEndpoint {
             household: checked.household,
             resource: claims.aud.clone(),
             scopes: checked.scopes(),
+            auth_time,
         };
         let now = self.0.clock.now();
         let mut tx = self.0.db.instance_tx().await?;
@@ -210,6 +212,7 @@ impl TokenEndpoint {
             household: family.household_id,
             resource: family.resource.clone(),
             scopes: family.scopes.clone(),
+            auth_time: family.auth_time,
         };
         let (household, scopes, standing) = decide(
             &mut tx,
@@ -313,6 +316,11 @@ async fn decide(
             "the account is not a member of the household",
         ));
     };
+    // Not `invalid_grant`: an app takes that as the end of its grant, which
+    // still works in the household it is bound to.
+    if !standing.accepts(Some(held.auth_time)) {
+        return Err(oauth("login_required", "the household needs a new sign-in"));
+    }
     // An `/mcp` token carries the approval of the household it was issued
     // for; moving it to another one needs the consent step.
     if held.resource == mcp && household != held.household {

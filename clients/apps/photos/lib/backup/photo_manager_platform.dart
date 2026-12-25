@@ -37,7 +37,10 @@ import 'photo_library_platform.dart';
 ///   fetch excludes them (`includeHiddenAssets` is the plugin's switch). Hidden
 ///   photos are therefore not backed up until a product decision is made.
 final class PhotoManagerPlatform
-    implements ListingPhotoLibraryPlatform, AlbumPhotoLibraryPlatform {
+    implements
+        ListingPhotoLibraryPlatform,
+        AlbumPhotoLibraryPlatform,
+        SharedAlbumPhotoLibraryPlatform {
   /// The system photo library.
   const PhotoManagerPlatform({this.titleLookup, this.kit = const PhotoKit()});
 
@@ -106,28 +109,43 @@ final class PhotoManagerPlatform
     ),
   );
 
-  /// Whether the iPhone has an iCloud Shared Album, which [albums] leaves out. True when it
-  /// cannot be told: with access to selected photos only the phone shows none.
-  static Future<bool> mayHaveSharedAlbums() async {
-    try {
-      final state = await PhotoManager.getPermissionState(
-        requestOption: _permission,
-      );
-      if (state != PermissionState.authorized) return true;
-      final shared = await PhotoManager.getAssetPathList(
+  static const _sharedPaths = PMPathFilter(
+    darwin: PMDarwinPathFilter(
+      type: [PMDarwinAssetCollectionType.album],
+      subType: [PMDarwinAssetCollectionSubtype.albumCloudShared],
+    ),
+  );
+
+  static Future<List<AssetPathEntity>> _sharedPathList(PMFilter filterOption) =>
+      PhotoManager.getAssetPathList(
         hasAll: false,
         type: RequestType.common,
-        pathFilterOption: const PMPathFilter(
-          darwin: PMDarwinPathFilter(
-            type: [PMDarwinAssetCollectionType.album],
-            subType: [PMDarwinAssetCollectionSubtype.albumCloudShared],
-          ),
-        ),
+        filterOption: filterOption,
+        pathFilterOption: _sharedPaths,
       );
-      return shared.isNotEmpty;
-    } on Object {
-      return true;
-    }
+
+  // Only an iPhone has them; Android would answer every folder.
+  Future<List<AssetPathEntity>> _sharedAlbumPaths() async =>
+      defaultTargetPlatform == TargetPlatform.iOS
+      ? _sharedPathList(_filter(titles: false))
+      : const [];
+
+  @override
+  Future<List<LibraryAlbum>> sharedAlbums() async =>
+      _libraryAlbums(await _sharedAlbumPaths());
+
+  @override
+  Future<List<PlatformAsset>> sharedAlbumPage(
+    String albumId, {
+    required int page,
+    required int size,
+  }) async {
+    final path = (await _sharedAlbumPaths())
+        .where((p) => p.id == albumId)
+        .firstOrNull;
+    if (path == null) return const [];
+    final entities = await path.getAssetListPaged(page: page, size: size);
+    return [for (final entity in entities) await _asset(entity, named: false)];
   }
 
   Future<List<AssetPathEntity>> _albumPathList() =>
@@ -144,9 +162,12 @@ final class PhotoManagerPlatform
       path.albumTypeEx?.darwin?.type == PMDarwinAssetCollectionType.smartAlbum;
 
   @override
-  Future<List<LibraryAlbum>> albums() async {
+  Future<List<LibraryAlbum>> albums() async =>
+      _libraryAlbums(await _albumPathList());
+
+  Future<List<LibraryAlbum>> _libraryAlbums(List<AssetPathEntity> paths) async {
     final albums = <LibraryAlbum>[];
-    for (final path in await _albumPathList()) {
+    for (final path in paths) {
       final count = await path.assetCountAsync;
       final cover = count == 0
           ? const <AssetEntity>[]

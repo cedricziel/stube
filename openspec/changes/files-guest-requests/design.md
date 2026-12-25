@@ -39,8 +39,14 @@ No ModuleCtx or web contract change.
    submit links handles POST /api/{module}/v1/submissions/{id}. The shell
    rejects redirects and destinations outside this route family.
 
+6. A guest has no account quota, so m_files.link_budgets counts what each link
+   received (500 files, 500 MiB, 60 a minute; constants). Check it, the folder's
+   lock and the name before the bytes are stored, and check and count again in the
+   publishing transaction under the row lock. Files received before this migration
+   are not counted.
+
 ## Risks / Trade-offs
 
-Limit body size and apply existing rate limits. No caller-supplied hash, overwrite
+Limit body size, apply existing rate limits and bound each link (decision 6). No caller-supplied hash, overwrite
 mode or conflict details. Failed submissions may leave unreferenced bytes for
 normal garbage collection. Expiry or revocation before commit must prevent publication.

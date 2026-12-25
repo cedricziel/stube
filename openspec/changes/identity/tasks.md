@@ -72,13 +72,14 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 
 - [x] 11.1 SSRF-safe egress client (`no_proxy()`, non-global IPs incl. 0/8, 100.64/10, IPv4-mapped, NAT64 dropped after DNS; port 443; no redirects; 5 s; 5 KB); prove with `egress::tests::private_address_is_refused_before_connect` and `egress::tests::ipv4_mapped_and_cgnat_refused`
 - [x] 11.2 CIMD fetch, `client_id` equality, cache 5 min–24 h, 1000-document LRU cap, 20 fetches/h per IP; prove with `tests/cimd.rs::mismatched_client_id_is_invalid_client`, `tests/cimd.rs::cache_respects_max_age_bounds` and `tests/cimd.rs::store_is_capped`
+- [x] 11.3 Claude connects: leave out grants a document lists and Stube does not offer, and accept `http://localhost` redirects; prove with `tests/cimd.rs::grants_stube_does_not_offer_are_left_out` and `tests/cimd.rs::localhost_redirect_works_on_any_port`
 
 ## 12. Authorization endpoint, prompt and consent
 
 - [x] 12.1 `/oauth/authorize` validation (response_type, PKCE S256 only, error page before redirect validation, `iss` in response); prove with `tests/authorize.rs::plain_pkce_is_invalid_request` and `tests/authorize.rs::unknown_client_renders_error_page`
 - [x] 12.2 Household selection, `instance:admin` requests without household, `resource` validation; prove with `tests/authorize.rs::non_member_household_is_access_denied`, `tests/authorize.rs::instance_admin_token_has_no_hh` (asserted on the authorization code; group 13 mints the token) and `tests/authorize.rs::unknown_resource_is_invalid_target`
 - [x] 12.3 `prompt=none|login|consent` and `max_age`; first-party "Continue as" interaction; prove with `tests/authorize.rs::max_age_zero_forces_reauth_and_new_auth_time` (the code's `auth_time`), `tests/authorize.rs::first_party_prompt_none_is_interaction_required`
-- [x] 12.4 Consent page and grants (grant written in a `HouseholdTx` of the bound household), scope rules (`core:read|write|admin`, `instance:admin` first-party only, module scopes); prove with `tests/consent.rs::scope_beyond_grant_prompts_again`, `tests/consent.rs::deny_redirects_access_denied` and `tests/authorize.rs::dcr_client_cannot_get_instance_admin`
+- [x] 12.4 Consent page and grants (grant written in a `HouseholdTx` of the bound household), scope rules (`core:read|write|admin`, `instance:admin` first-party only, module scopes); prove with `tests/consent.rs::scope_beyond_grant_prompts_again`, `tests/consent.rs::deny_redirects_access_denied` and `tests/authorize.rs::dcr_client_cannot_get_instance_admin` (amended: the page says per area "See" or "See and change", and which account and household the client acts for; `tests/consent.rs::page_says_what_each_area_allows_and_whom_it_acts_for`, `tests/consent.rs::page_for_two_households_says_the_choice_decides`)
 - [x] 12.5 `instance:admin` only for a first-party client redirecting to the instance's own `public_url` origin, never `stube-app`, and the "Continue as" page names `instance:admin` and `core:admin` and issues them only after confirmation; prove with failing tests `tests/authorize.rs::stube_app_instance_admin_is_invalid_scope_on_every_redirect`, `tests/authorize.rs::continue_as_names_core_admin_before_issuing` and `tests/authorize.rs::cancelled_admin_confirmation_is_access_denied`
 
 ## 13. Token endpoint: code, refresh, ID token
@@ -105,7 +106,7 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 ## 16. Device authorization grant
 
 - [ ] 16.1 `POST /oauth/device_authorization` with user code alphabet and format; prove with `oauth::device::tests::user_code_uses_restricted_alphabet`
-- [ ] 16.2 Polling with `authorization_pending`, `slow_down` (+5 s), `access_denied`, `expired_token`; prove with `tests/device.rs::fast_poll_gets_slow_down`
+- [ ] 16.2 Polling with `authorization_pending`, `slow_down` (+5 s), `access_denied`, `expired_token`; prove with `tests/device.rs::fast_poll_gets_slow_down`. Redemption checks the membership with `standing_since`, and a sign-out (`sign_out::end_sign_ins`, `Accounts::sign_out_member`) ends pending device codes
 - [ ] 16.3 `/device` page with household choice, consent and 10/15 min guess limit; prove with `tests/device.rs::approved_code_yields_household_bound_tokens` and `tests/device.rs::eleventh_wrong_code_rate_limited`
 
 ## 17. Token exchange and service accounts
@@ -118,9 +119,11 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 ## 18. Federation login and linking
 
 - [x] 18.1 Migration `0014_federated_identities`; provider service with discovery validation through the egress client and sealed client secret; prove with `tests/federation_providers.rs::issuer_mismatch_rejected` and `tests/federation_providers.rs::client_secret_is_sealed_and_only_replaced_on_request` against a mock OP
-- [x] 18.2 Migration `0015_federated_flows`; `/login/federated/{slug}` + callback with PKCE, nonce, `state` bound to the `__Host-stube_fed` cookie and the provider's `auth_time`; prove with `tests/federation.rs::state_mismatch_fails`, `tests/federation.rs::callback_in_other_browser_fails` and `tests/federation.rs::step_up_needs_a_new_upstream_authentication`
+- [x] 18.2 Migration `0015_federated_flows`; `/login/federated/{slug}` + callback with PKCE, nonce, `state` bound to a `__Host-stube_fed` cookie and the provider's `auth_time`; prove with `tests/federation.rs::state_mismatch_fails`, `tests/federation.rs::callback_in_other_browser_fails` and `tests/federation.rs::step_up_needs_a_new_upstream_authentication`
 - [x] 18.3 `/account/link/{slug}` with step-up and confirmation page; linking only by (`iss`, `sub`); prove with `tests/federation.rs::same_email_does_not_link`, `tests/federation.rs::confirmed_identity_is_linked_and_signs_in`, `tests/federation.rs::link_requires_recent_auth` and `tests/federation.rs::link_csrf_creates_nothing`
 - [x] 18.4 Upstream starts count in their own `federated_start:ip` bucket, only once the slug names an enabled provider, and only a navigation starts one; prove with `tests/federation.rs::start_at_no_provider_counts_nothing`, `tests/federation.rs::upstream_starts_are_limited_apart_from_passkeys` and `tests/federation.rs::only_a_navigation_starts_a_sign_in`
+- [x] 18.5 One cookie per upstream sign-in, cleared only by its own callback and at most five per browser; prove with `tests/federation.rs::two_tabs_sign_in_side_by_side`, `tests/federation.rs::callback_of_no_sign_in_leaves_the_others_alone` and `tests/federation.rs::browser_keeps_only_the_latest_sign_ins`
+- [x] 18.6 A frame starts no upstream sign-in; prove with `tests/federation.rs::frame_starts_no_sign_in`
 
 ## 19. Join rules and auto-join offers
 
@@ -139,6 +142,7 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 - [ ] 21.3 `/me/tokens` and `/me/app-passwords` registered with `ReplaySealed`, and app passwords added to `GET /me/export` (needs group 15); prove with `tests/api_me.rs::pat_replay_body_is_sealed` and `tests/api_me.rs::retried_app_password_create_returns_same_value`
 - [x] 21.4 Document the `GET /me/households` response (`MyHouseholds`, `MyHousehold`) so the generated Dart client decodes `id`, `name`, `role` and `current` instead of `void`; additive schema correction, wire shape, authorization and `core_list_households` parity unchanged; prove with `tests/api_me.rs::households_openapi_matches_wire`, `tests/api_me.rs::households_listing_is_refused_without_core_read` and `clients/packages/stube_api/test/my_households_test.dart`
 - [x] 21.5 `/me/federated-identities` list and unlink, on `/account/security` too, and linked identities in `GET /me/export` (needs group 18); prove with `tests/api_me.rs::unlinking_only_sign_in_conflicts` and `tests/federation.rs::only_sign_in_cannot_be_unlinked`
+- [x] 21.6 Only a first-party Stube app ends a session; prove with `tests/api_me.rs::only_a_stube_app_ends_a_session`
 
 ## 22. `/api/v1/household`: household, members, invitations
 

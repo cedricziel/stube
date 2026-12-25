@@ -2,7 +2,8 @@
 //! that is an `https` URL names a JSON document describing the client. The
 //! server fetches it through the guarded [`Egress`] client, accepts it only
 //! when its `client_id` equals the URL and its metadata passes the dynamic
-//! registration rules, and stores it as a `cimd` client.
+//! registration rules, and stores it as a `cimd` client. Grants the server
+//! does not offer are left out, since one document serves every server.
 //!
 //! Documents are cached for their `max-age`, clamped to 5 minutes–24 hours.
 //! Fetches count towards `cimd:ip` (20 per client IP per hour); cached
@@ -194,6 +195,7 @@ impl Cimd {
                 )));
             }
         }
+        metadata.drop_unsupported_grants();
         let new = register::validate(metadata).map_err(|refusal| {
             CimdError::InvalidClient(format!("{client_id}: {}", refusal.description()))
         })?;

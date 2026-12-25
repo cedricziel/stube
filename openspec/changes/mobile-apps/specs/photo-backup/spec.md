@@ -438,6 +438,20 @@ The albums offered on an iPhone SHALL be grouped as "My albums", "Shared" and "A
 - **WHEN** a group has no album
 - **THEN** it has no segment
 
+### Requirement: An unticked shared album is left out at once
+
+Taking a shared album out of the choice SHALL stop what waits for it, under "All photos" and "Selected albums", also when the phone cannot list the album. Nothing of it SHALL be sent afterwards. An item also in a still-ticked shared album SHALL stay. What the server already holds SHALL stay.
+
+#### Scenario: Unticked while it cannot be listed
+
+- **WHEN** the person unticks a shared album that is gone, cannot be listed or is hidden by limited access
+- **THEN** its items that were not sent yet are dropped, and none of them is sent
+
+#### Scenario: Its rows could not be dropped
+
+- **WHEN** the choice is saved while a run holds the backup, or the app is closed before the rows are dropped
+- **THEN** nothing of the album is sent, and the next run drops what waited
+
 ### Requirement: A shared item that cannot be read is said so
 
 An item of a shared album that cannot be read from iCloud SHALL be counted and named as "couldn't be read from iCloud", SHALL be tried again later with a wait that grows to at most one day, and SHALL count as not backed up until it is. "Back up now" SHALL try each waiting item once without waiting. It SHALL neither stop nor delay the backup of other items.
@@ -558,3 +572,31 @@ A setting, "Create my phone albums in Stube", SHALL be on by default with "Selec
 - **WHEN** an uploaded photo is not yet in the Stube library
 - **THEN** a later run adds it, and the backup of the file does not wait for this
 
+### Requirement: A restored server is checked before anything is called backed up
+
+When `/me/households` lists a restore this account and device have not seen, the app SHALL ask about every linked file made after that backup, less 24 hours, before it uploads or says anything is backed up. A lost file SHALL lose its link and be sent again if it can be; the phone and the server SHALL lose nothing. An answer that is missing or not told SHALL never count as lost.
+
+#### Scenario: A lost file
+
+- **WHEN** a file made after the backup is gone and its item is on the phone and covered
+- **THEN** the item waits to be sent again, under the usual network, power and storage rules
+
+#### Scenario: A file in the trash
+
+- **WHEN** the file is in the trash
+- **THEN** nothing is sent again
+
+#### Scenario: No full answer
+
+- **WHEN** a question fails, is refused or leaves a file untold
+- **THEN** the restore stays unchecked, and the app does not say the items are backed up
+
+#### Scenario: What cannot be sent again
+
+- **WHEN** a lost item is not on the phone, or is not part of what is backed up now
+- **THEN** it is counted as such until the person dismisses the count
+
+#### Scenario: An older server
+
+- **WHEN** the server lists no restores field
+- **THEN** nothing changes

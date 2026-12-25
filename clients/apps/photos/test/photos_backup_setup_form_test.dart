@@ -1046,10 +1046,10 @@ void main() {
       List<LibraryAlbum> albums, {
       List<String>? covers,
       Future<List<LibraryAlbum>> Function()? list,
-      Future<bool> Function()? shared,
+      List<LibraryAlbum>? shared,
     }) => BackupSetupAlbums(
       list: list ?? () async => albums,
-      mayHaveSharedAlbums: shared,
+      shared: shared == null ? null : () async => shared,
       cover: (localId) async {
         covers?.add(localId);
         return null;
@@ -1087,35 +1087,29 @@ void main() {
       expect(caller.submits.single.albums, isNull);
     });
 
-    const leftOut =
-        'iCloud Shared Albums aren’t backed up. To keep a photo from one, save '
-        'it to your library first.';
-
-    testWidgets('says_that_icloud_shared_albums_are_left_out', (tester) async {
-      await open(tester, phone([camera], shared: () async => true));
-      expect(find.text(leftOut), findsNothing);
+    testWidgets('only_a_shared_album_is_a_choice', (tester) async {
+      await open(
+        tester,
+        phone(
+          [camera],
+          shared: const [LibraryAlbum(id: 'party', name: 'Party', count: 2)],
+        ),
+      );
       await tester.tap(selected);
       await tester.pumpAndSettle();
+      expect(tester.widget<FilledButton>(_submit).onPressed, isNull);
 
-      expect(
-        tester.getTopLeft(find.text(leftOut)).dy,
-        greaterThan(tester.getBottomLeft(find.text('Camera')).dy),
-      );
+      await tester.tap(find.text('Shared'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Party'));
+      await tester.pumpAndSettle();
+      await tester.tap(_submit);
+      await tester.pump();
+
+      expect(caller.counts.last.sharedAlbums, {'party'});
+      expect(caller.submits.single.albums, isEmpty);
+      expect(caller.submits.single.sharedAlbums, {'party'});
     });
-
-    for (final (name, shared) in [
-      ('a_phone_without_shared_albums', () async => false),
-      ('android', null),
-    ]) {
-      testWidgets('says_nothing_of_shared_albums_on_$name', (tester) async {
-        await open(tester, phone([camera], shared: shared));
-        await tester.tap(selected);
-        await tester.pumpAndSettle();
-
-        expect(find.text('Camera'), findsOneWidget);
-        expect(find.textContaining('iCloud'), findsNothing);
-      });
-    }
 
     testWidgets('no_album_cannot_be_saved', (tester) async {
       await open(tester, phone([camera]));

@@ -75,6 +75,10 @@ pub enum WebTokenError {
     /// The account is not a member of the household a switch names.
     #[error("the account is not a member of the household")]
     NotAMember,
+    /// The household a switch names signed the member out: only a new sign-in
+    /// opens it. The presented token is unspent.
+    #[error("the household needs a new sign-in")]
+    SignInRequired,
     /// The server failed; logged where it happened.
     #[error("the token service failed")]
     Unavailable,
@@ -93,6 +97,10 @@ impl From<Failure> for WebTokenError {
                 error: "invalid_target",
                 ..
             } => Self::NotAMember,
+            Failure::OAuth {
+                error: "login_required",
+                ..
+            } => Self::SignInRequired,
             Failure::OAuth { error, .. } => {
                 tracing::error!(error, "stube-web token request refused");
                 Self::Unavailable

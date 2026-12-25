@@ -174,12 +174,17 @@ The server SHALL refresh a web session's tokens at most once at a time per sessi
 
 ### Requirement: Step-up and instance-admin sign-in keep the desktop
 
-A `step-up-required` problem, an admin request without an instance-admin sign-in, or a missing module scope SHALL make the shell offer re-authentication in a popup (`max_age=0` for step-up and admin) and retry the original request once after success; without a popup it SHALL redirect.
+A `step-up-required` problem, an admin request without an instance-admin sign-in, or a missing module scope SHALL make the shell offer re-authentication in a popup (`max_age=0` for step-up and admin) and retry the original request once after success; without a popup it SHALL redirect. The shell SHALL wait for the popup until it answers or the person cancels.
 
 #### Scenario: Step-up for an app password
 
 - **WHEN** a member whose sign-in is 30 minutes old creates an app password and confirms in the popup with a passkey
 - **THEN** the request is retried, the app password is shown, and the open windows were never reloaded
+
+#### Scenario: Back at the desktop before the sign-in is finished
+
+- **WHEN** the person returns to the shell's window while a sign-in popup that looks closed has not answered
+- **THEN** a dialog says that Stube is waiting and offers Cancel; a success that arrives later still retries the request, and Cancel leaves it refused
 
 #### Scenario: Admin family by path
 

@@ -108,6 +108,21 @@ The server SHALL accept tokens for MCP clients identified either by a Client ID 
 - **WHEN** a token with scopes `core:read files:read` calls `tools/list` on an instance whose `files` module contributes `files_search` (read-only) and `files_delete` (destructive)
 - **THEN** the list contains `core_whoami` and `files_search` and not `files_delete`
 
+#### Scenario: Write lists and runs the read tools of its area
+
+- **WHEN** a client is approved for `files:write` only and calls `files_list`
+- **THEN** the consent lists `files_list`, `tools/list` returns it, and the call runs with `files:read` added for this call only
+
+#### Scenario: Write does not reach another area or administration
+
+- **WHEN** a token holds only `files:write`, or only `core:admin` or `instance:admin`
+- **THEN** a tool that requires `core:read` or `photos:read` is not listed, and calling it is answered with `403`
+
+#### Scenario: Earlier approval gains nothing
+
+- **WHEN** an approval for `files:write` was recorded without `files_list`
+- **THEN** `files_list` stays hidden and unknown to that client, and its next authorization asks for consent again
+
 #### Scenario: Write implies read
 
 - **WHEN** a token with scopes `core:read files:write` calls `tools/list`
@@ -148,17 +163,26 @@ For resource `<public_url>/mcp`, consent SHALL be requested whenever the (househ
 
 ### Requirement: Consent lists agent abilities per household
 
-The MCP consent SHALL require choosing one household where the user is a member. It SHALL list every tool the requested scopes would expose, with its title and whether it is read-only or destructive. It SHALL record an approval for (household, account, client) with the granted scopes and the names of the tools shown.
+The MCP consent SHALL require choosing one household where the user is a member. It SHALL list every tool the requested scopes would expose by its title, grouped by the module that owns it. It SHALL record an approval for (household, account, client) with the granted scopes and the names of the tools shown.
 
 #### Scenario: Consent lists tools for the requested scopes
 
 - **WHEN** a client requests `core:read files:write` for `<public_url>/mcp` and the user reaches consent
-- **THEN** the consent lists `core_whoami`, `files_search` and `files_delete`, marks `files_delete` destructive, and asks for one household
+- **THEN** the consent lists `core_whoami`, `files_search` and `files_delete`, says that `files_delete` can see, change and delete, and asks for one household
 
 #### Scenario: Declined consent issues nothing
 
 - **WHEN** the user declines the consent
 - **THEN** no approval is recorded and the client receives `error=access_denied` at its redirect URI
+
+### Requirement: Consent says what each tool may do
+
+For each tool the MCP consent SHALL say, from the tool's annotations and exposure, whether it can see, can see and change, or can see, change and delete, and whether it can send data outside the household. It SHALL NOT say less than the tool may do.
+
+#### Scenario: Read-only tool
+
+- **WHEN** a client requests only `core:read` for `<public_url>/mcp` and the user reaches consent
+- **THEN** every tool is listed as "can see", and nothing on the page says that the client can change data
 
 ### Requirement: Tools added after approval stay hidden
 
@@ -169,9 +193,18 @@ Tools that were not in an approval's tool snapshot SHALL NOT be listed or callab
 - **WHEN** an upgrade adds `files_purge` and an agent approved before the upgrade calls `tools/list` and then `files_purge`
 - **THEN** `files_purge` is not listed, and the call returns JSON-RPC error `-32602`
 
+### Requirement: Consent says that nothing asks first
+
+Until destructive tools ask for confirmation, the consent SHALL NOT offer the unattended-writes choice, and new approvals SHALL store `unattended_writes` false. When the requested scopes expose a tool that can change data, the consent SHALL say that the client can make these changes without asking each time, and name deletions if a listed tool can delete.
+
+#### Scenario: Write tools without confirmation
+
+- **WHEN** a member reaches consent for `files:read files:write` and approves
+- **THEN** the page says "It can make these changes and deletions without asking you each time." and offers no unattended-writes choice, and the approval has `unattended_writes` false
+
 ### Requirement: Unattended write approval
 
-The consent SHALL offer a separate, default-off choice to approve the client for unattended writes, and SHALL store that choice on the approval. Only a member with role `owner`, `admin` or `member` SHALL be able to enable it. A `guest` SHALL NOT be offered the choice. The consent SHALL state that tools which expose data outside the household always ask.
+Once destructive tools ask for confirmation (tasks 9.1 and 9.2), and when the requested scopes expose a tool that can change data, the consent SHALL offer a separate, default-off choice to approve the client for unattended writes, and SHALL store that choice on the approval. Only a member with role `owner`, `admin` or `member` SHALL be able to enable it. A `guest` SHALL NOT be offered the choice. The consent SHALL state that tools which expose data outside the household always ask.
 
 #### Scenario: Unattended writes recorded
 

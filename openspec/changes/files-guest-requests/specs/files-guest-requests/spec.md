@@ -47,6 +47,16 @@ SHALL preserve both submissions under distinct names and return no node metadata
 - **WHEN** a guest submits to a different folder or household
 - **THEN** return 404 urn:stube:problem:not-found without creating a file
 
+### Requirement: A live request stays revocable
+
+The creator's list SHALL keep an upload request whose folder they cannot see,
+including one in the trash, titled "Unavailable folder" without the folder's name.
+
+#### Scenario: Folder out of sight
+
+- **WHEN** the creator lists active requests and the folder of one no longer resolves for them
+- **THEN** the request is listed as Unavailable folder and can be revoked
+
 ### Requirement: Stop collection
 
 The owner SHALL be able to review live requests across folders and revoke one
@@ -82,3 +92,42 @@ without disclosing secrets, deleting files or needing household administration.
 - **WHEN** the creator loses share permission and revokes their request by id
 - **THEN** return 204 without disclosing the folder or its contents
 - **AND** a different viewer without share receives 403 urn:stube:problem:forbidden
+
+### Requirement: Bounded requests
+
+Each upload link SHALL accept at most 500 files, 500 MiB and 60 files a minute,
+links that already exist included. The count SHALL be checked and recorded in the
+transaction that publishes the file. A full link SHALL answer 507 without saying
+how much it took, and a refusal SHALL NOT be replayed to a retry.
+
+#### Scenario: Uploads at the edge of the budget
+
+- **WHEN** a link has room for one file and four are submitted at once
+- **THEN** one is stored and the others return 507 urn:stube:problem:insufficient-storage
+
+#### Scenario: Refused upload
+
+- **WHEN** a submission is refused because the link is full or the folder is locked
+- **THEN** no blob is stored for it
+
+#### Scenario: Another link
+
+- **WHEN** one link is full and a second link exists for the same folder
+- **THEN** the second still accepts files
+- **AND** a revoked or expired link answers as closed, full or not
+
+### Requirement: A refusal that passes is not kept
+
+A submission refused with 409 SHALL NOT be replayed to a retry with the same
+Idempotency-Key. A submission SHALL get a name with a random label once the
+numbered names are taken.
+
+#### Scenario: Locked folder
+
+- **WHEN** a submission is refused because the folder is locked and is retried with the same key after the lock ends
+- **THEN** it is accepted
+
+#### Scenario: Numbered names taken
+
+- **WHEN** form.pdf and form (1).pdf to form (1000).pdf exist and a guest submits form.pdf
+- **THEN** return 204 and keep the file under another name

@@ -276,7 +276,10 @@ function reauthEnv(overrides: Partial<ReauthEnv> = {}) {
     order.push(`popup ${url}`);
     return popup;
   });
+  const hidden = vi.fn();
+  const waiting = vi.fn<ReauthEnv["waiting"]>(() => hidden);
   const env: ReauthEnv = {
+    waiting,
     confirm: () => Promise.resolve(true),
     openPopup,
     channel: (name) => new FakeChannel(name),
@@ -293,7 +296,7 @@ function reauthEnv(overrides: Partial<ReauthEnv> = {}) {
     graceMs: 5,
     ...overrides,
   };
-  return { env, order, popup, openPopup, focus };
+  return { env, order, popup, openPopup, focus, waiting, hidden };
 }
 
 describe("re-authentication", () => {
@@ -319,16 +322,45 @@ describe("re-authentication", () => {
     expect(order).toEqual([]);
   });
 
-  it("closed_popup_resolves_false_once_the_person_is_back", async () => {
-    const { env, popup, focus } = reauthEnv();
+  it("closed_popup_asks_the_person_who_is_back_whether_to_cancel", async () => {
+    const { env, popup, focus, waiting, hidden } = reauthEnv({ graceMs: 1 });
     const done = createReauth(env)("step_up");
     await vi.waitFor(() => {
       expect(focus.size).toBe(1);
     });
+    for (const cb of focus) cb();
     popup.closed = true;
     for (const cb of focus) cb();
+    for (const cb of focus) cb();
+    await vi.waitFor(() => {
+      expect(waiting).toHaveBeenCalledTimes(1);
+    });
+    expect(waiting.mock.calls[0]?.[0]).toBe("step_up");
+    waiting.mock.calls[0]?.[2]();
     await expect(done).resolves.toBe(false);
+    expect(hidden).toHaveBeenCalledTimes(1);
     expect(focus.size).toBe(0);
+  });
+
+  it("popup_cut_off_by_an_opener_policy_still_answers_after_a_look_back", async () => {
+    FakeChannel.all.length = 0;
+    const { env, popup, focus, waiting, hidden } = reauthEnv({ graceMs: 1 });
+    popup.closed = true;
+    const done = createReauth(env)("admin");
+    await vi.waitFor(() => {
+      expect(focus.size).toBe(1);
+    });
+    for (const cb of focus) cb();
+    await vi.waitFor(() => {
+      expect(waiting).toHaveBeenCalledTimes(1);
+    });
+    FakeChannel.all[0]?.deliver({
+      type: "stube-bff",
+      purpose: "admin",
+      ok: true,
+    });
+    await expect(done).resolves.toBe(true);
+    expect(hidden).toHaveBeenCalledTimes(1);
   });
 
   it("popup_cut_off_by_an_opener_policy_still_answers", async () => {

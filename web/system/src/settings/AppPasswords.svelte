@@ -21,6 +21,7 @@
   let passwords: AppPassword[] = $state([]);
   /** Apps that serve a client protocol under `/dav/`, the only place app passwords work. */
   let apps: readonly string[] = $state([]);
+  let calendarHomes: readonly string[] = $state([]);
   let publicUrl = $state("");
   let username = $state("");
   let failure: string | null = $state(null);
@@ -46,7 +47,7 @@
   const appsOf = (scopes: readonly string[]) =>
     scopeApps(scopes).map(appName).join(", ");
   const serverUrl = (app: string) =>
-    `${publicUrl}/dav/${encodeURIComponent(app)}`;
+    `${publicUrl}/dav/${encodeURIComponent(app)}${calendarHomes.includes(app) ? "/" : ""}`;
 
   async function load(): Promise<void> {
     const [items, discovery, me] = await Promise.all([
@@ -57,6 +58,9 @@
     passwords = items;
     apps = (discovery.modules ?? [])
       .filter((m) => m.protocols.length > 0)
+      .map((m) => m.id);
+    calendarHomes = (discovery.modules ?? [])
+      .filter((m) => m.protocols.includes("caldav"))
       .map((m) => m.id);
     publicUrl = (discovery.public_url ?? location.origin).replace(/\/+$/, "");
     username = me.data.username;
