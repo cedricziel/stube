@@ -22,8 +22,11 @@ pub enum Bucket {
     /// Failed app-password sign-ins per submitted username: 5 per 15 minutes.
     /// Counted after the lookup, so no bucket blocks a valid app password.
     AppPasswordUsername,
-    /// Passkey and upstream sign-ins started per client IP: 60 per 15 minutes.
+    /// Passkey sign-ins started per client IP: 60 per 15 minutes.
     PasskeyStartIp,
+    /// Upstream sign-ins started per client IP: 60 per 15 minutes. Apart from
+    /// passkeys, because any website can make a browser start one.
+    FederatedStartIp,
     /// Failed `/setup` attempts per client IP: 5 per 15 minutes.
     SetupIp,
     /// Failed `/invite/{token}` attempts per client IP: 20 per 15 minutes.
@@ -41,11 +44,12 @@ pub enum Bucket {
 
 impl Bucket {
     /// Every bucket.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::LoginUsername,
         Self::LoginIp,
         Self::AppPasswordUsername,
         Self::PasskeyStartIp,
+        Self::FederatedStartIp,
         Self::SetupIp,
         Self::InviteIp,
         Self::DcrIp,
@@ -62,6 +66,7 @@ impl Bucket {
             Self::LoginIp => "login:ip",
             Self::AppPasswordUsername => "app_password:username",
             Self::PasskeyStartIp => "passkey_start:ip",
+            Self::FederatedStartIp => "federated_start:ip",
             Self::SetupIp => "setup:ip",
             Self::InviteIp => "invite:ip",
             Self::DcrIp => "dcr:ip",
@@ -79,7 +84,7 @@ impl Bucket {
             Self::DcrIp | Self::ClientAuth | Self::WebHandoff => 10,
             Self::CimdIp | Self::InviteIp => 20,
             Self::LoginIp => 30,
-            Self::PasskeyStartIp => 60,
+            Self::PasskeyStartIp | Self::FederatedStartIp => 60,
         }
     }
 
@@ -91,6 +96,7 @@ impl Bucket {
             | Self::LoginIp
             | Self::AppPasswordUsername
             | Self::PasskeyStartIp
+            | Self::FederatedStartIp
             | Self::SetupIp
             | Self::InviteIp => Duration::minutes(15),
             Self::DcrIp | Self::CimdIp => Duration::hours(1),
