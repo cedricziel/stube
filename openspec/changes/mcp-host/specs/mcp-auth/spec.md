@@ -193,18 +193,18 @@ Tools that were not in an approval's tool snapshot SHALL NOT be listed or callab
 - **WHEN** an upgrade adds `files_purge` and an agent approved before the upgrade calls `tools/list` and then `files_purge`
 - **THEN** `files_purge` is not listed, and the call returns JSON-RPC error `-32602`
 
-### Requirement: Consent says that nothing asks first
+### Requirement: Consent says what asks first
 
-Until destructive tools ask for confirmation, the consent SHALL NOT offer the unattended-writes choice, and new approvals SHALL store `unattended_writes` false. When the requested scopes expose a tool that can change data, the consent SHALL say that the client can make these changes without asking each time, and name deletions if a listed tool can delete.
+The consent SHALL say, for the listed tools: that the client asks before it uses a tool that can delete, that other changes happen without asking each time, and that tools which expose data outside the household always ask. It SHALL leave out each sentence that applies to no listed tool.
 
-#### Scenario: Write tools without confirmation
+#### Scenario: Client that only adds data
 
-- **WHEN** a member reaches consent for `files:read files:write` and approves
-- **THEN** the page says "It can make these changes and deletions without asking you each time." and offers no unattended-writes choice, and the approval has `unattended_writes` false
+- **WHEN** a member reaches consent for a scope whose tools can change but not delete
+- **THEN** the page says "It can make these changes without asking you each time." and offers no unattended-writes choice
 
 ### Requirement: Unattended write approval
 
-Once destructive tools ask for confirmation (tasks 9.1 and 9.2), and when the requested scopes expose a tool that can change data, the consent SHALL offer a separate, default-off choice to approve the client for unattended writes, and SHALL store that choice on the approval. Only a member with role `owner`, `admin` or `member` SHALL be able to enable it. A `guest` SHALL NOT be offered the choice. The consent SHALL state that tools which expose data outside the household always ask.
+When a listed tool is destructive and keeps data inside the household, the consent SHALL offer a separate, default-off choice to let the client use such tools without asking, and SHALL store it on the approval. Only a member with role `owner`, `admin` or `member` SHALL be able to enable it; a `guest` SHALL NOT be offered it.
 
 #### Scenario: Unattended writes recorded
 
@@ -215,6 +215,15 @@ Once destructive tools ask for confirmation (tasks 9.1 and 9.2), and when the re
 
 - **WHEN** a guest of the household reaches consent for `files:write`
 - **THEN** the unattended-writes choice is absent and the approval has `unattended_writes` false
+
+### Requirement: A changed choice applies to the next call
+
+The server SHALL decide whether a destructive tool may run from the stored approval, not from the request-path approval cache.
+
+#### Scenario: Refused client is approved again
+
+- **WHEN** a destructive call was refused because the client cannot ask, and the member approves the client again with the choice ticked
+- **THEN** the same call runs at once
 
 ### Requirement: Approval required on every request
 

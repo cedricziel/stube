@@ -109,7 +109,7 @@ async fn granting_again_replaces_the_active_approval() {
         .unwrap()
         .unwrap();
     assert_eq!(stored.tool_snapshot, ["core_whoami"]);
-    // The page offers no such choice, so a posted one is not recorded.
+    // These tools only read, so the page offers no choice and a posted one is not recorded.
     assert!(!stored.unattended_writes);
 
     let mut tx = ModuleTxSource::core(db.clone())
