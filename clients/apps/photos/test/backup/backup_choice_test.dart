@@ -158,4 +158,23 @@ void main() {
     // The one with a Files link stays: it is the evidence of an earlier backup.
     expect(await rows(), {'kept', 'linked'});
   });
+
+  test('shared_albums_that_cannot_be_read_drop_nothing', () async {
+    final done = await saveAlbumChoice(
+      durable: dir,
+      scope: _scope,
+      albums: {'camera'},
+      sharedAlbums: {'trip'},
+      ledger: ledger,
+      assetsOfAlbums: (_) async => {'kept'},
+      assetsOfSharedAlbums: (_) async =>
+          throw const LibraryPlatformFailed('SharedAlbumsUnreadable'),
+      discard: (row) async => discarded.add(row.localId),
+      wait: Duration.zero,
+    );
+
+    expect(done, isFalse);
+    expect(await rows(), {'kept', 'out', 'linked'});
+    expect(discarded, isEmpty);
+  });
 }

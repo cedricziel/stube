@@ -20,14 +20,16 @@ LibraryAsset _asset(String id, [DateTime? takenAt]) => LibraryAsset(
 );
 
 final class _Library implements LibraryAlbumSource, SharedAlbumSource {
-  _Library({this.shared = const {}});
+  _Library({this.shared = const {}, this.level = LibraryAccess.full});
+
+  final LibraryAccess level;
 
   final library = [_asset('b'), _asset('a')];
   final Map<String, List<LibraryAsset>> shared;
   int sharedAsked = 0;
 
   @override
-  Future<LibraryAccess> access() async => LibraryAccess.full;
+  Future<LibraryAccess> access() async => level;
 
   @override
   Stream<LibraryAsset> assets() => Stream.fromIterable(library);
@@ -202,6 +204,29 @@ void main() {
     // Other changes keep the ticks.
     final off = await writeBackupOff(dir, _scope, off: true);
     expect(off.sharedAlbums, {'trip'});
+  });
+
+  test('shared_albums_that_cannot_be_read_are_not_empty', () async {
+    final trip = {
+      'trip': [_asset('s')],
+    };
+    for (final library in [
+      _Library(shared: trip, level: LibraryAccess.denied),
+      _Library(shared: trip, level: LibraryAccess.limited),
+      // The phone answers with no shared album at all.
+      _Library(),
+    ]) {
+      await expectLater(
+        assetsOfSharedAlbums(library, {'trip'}),
+        throwsA(isA<LibraryPlatformFailed>()),
+      );
+      // What is only left out of a run is not an error.
+      expect(await assetsOfAlbums(library, {}, sharedAlbums: {'x'}), isEmpty);
+    }
+    // One of two is gone and the other answers: that is a listing.
+    expect(await assetsOfSharedAlbums(_Library(shared: trip), {'trip', 'x'}), {
+      's',
+    });
   });
 
   test('a_choice_of_nothing_is_refused', () async {

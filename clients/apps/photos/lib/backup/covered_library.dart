@@ -21,7 +21,8 @@ LibrarySource coveredLibrary(
   return since == null ? picked : SinceLibrarySource(picked, since);
 }
 
-/// The local ids of the assets of [albums] and of [sharedAlbums] in [source].
+/// The local ids of the assets of [albums] and of [sharedAlbums] in [source]: what a run may
+/// send. A shared album that cannot be read adds nothing, so its items wait.
 Future<Set<String>> assetsOfAlbums(
   LibrarySource source,
   Set<String> albums, {
@@ -29,16 +30,29 @@ Future<Set<String>> assetsOfAlbums(
 }) async => {
   if (albums.isNotEmpty) ...await _albumSource(source).assetsInAlbums(albums),
   if (sharedAlbums != null && sharedAlbums.isNotEmpty)
-    ...await assetsOfSharedAlbums(source, sharedAlbums),
+    ...await _sharedAssets(_sharedSource(source), sharedAlbums),
 };
 
-/// The local ids of the assets of [sharedAlbums] in [source].
+/// The local ids of the assets of [sharedAlbums] in [source], for a caller that drops what is
+/// not among them. Where they cannot be told (no full access, or the phone answers with no
+/// shared album at all) this is [LibraryPlatformFailed], never an empty set.
 Future<Set<String>> assetsOfSharedAlbums(
   LibrarySource source,
   Set<String> sharedAlbums,
+) async {
+  final shared = _sharedSource(source);
+  if (await shared.access() != LibraryAccess.full ||
+      (await shared.sharedAlbums()).isEmpty) {
+    throw const LibraryPlatformFailed('SharedAlbumsUnreadable');
+  }
+  return _sharedAssets(shared, sharedAlbums);
+}
+
+Future<Set<String>> _sharedAssets(
+  SharedAlbumSource source,
+  Set<String> albumIds,
 ) async => {
-  await for (final listed in _sharedSource(source).sharedListing(sharedAlbums))
-    listed.localId,
+  await for (final listed in source.sharedListing(albumIds)) listed.localId,
 };
 
 LibraryAlbumSource _albumSource(LibrarySource source) =>

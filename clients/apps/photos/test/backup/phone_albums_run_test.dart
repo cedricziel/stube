@@ -42,6 +42,9 @@ final class _Library implements LibraryAlbumSource, SharedAlbumSource {
   };
 
   @override
+  Future<LibraryAccess> access() async => LibraryAccess.full;
+
+  @override
   Future<List<LibraryAlbum>> sharedAlbums() async => const [
     LibraryAlbum(id: 'party', name: 'party', count: 1),
     LibraryAlbum(id: 'other', name: 'other', count: 1),
