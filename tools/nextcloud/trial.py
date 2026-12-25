@@ -1,8 +1,8 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["defusedxml==0.7.1"]
+# dependencies = ["defusedxml==0.7.1", "blake3==1.0.12"]
 # ///
-"""Preview one Nextcloud WebDAV folder from the member's computer."""
+"""Preview one Nextcloud WebDAV folder and verify a private copy from the member's computer."""
 
 import base64
 import json
@@ -11,13 +11,17 @@ import sys
 import unicodedata
 import warnings
 from collections import Counter, deque
+from contextlib import closing
 from dataclasses import dataclass
+from datetime import datetime
 from email.utils import parsedate_to_datetime
 from getpass import GetPassWarning, getpass
-from http.client import HTTPSConnection, HTTPException
+from http.client import HTTPException, HTTPSConnection
 from urllib.parse import quote, unquote, urlsplit
+from uuid import uuid4
 from xml.etree.ElementTree import ParseError
 
+from blake3 import blake3
 from defusedxml.ElementTree import fromstring
 
 
@@ -74,9 +78,9 @@ class Entry:
 
 def entry(response, path):
     props = {}
-    for stat in response.findall('{DAV:}propstat'):
-        if stat.findtext('{DAV:}status', '').split()[1:2] == ['200']:
-            for prop in stat.find('{DAV:}prop'):
+    for propstat in response.findall('{DAV:}propstat'):
+        if propstat.findtext('{DAV:}status', '').split()[1:2] == ['200']:
+            for prop in propstat.findall('{DAV:}prop/*'):
                 props[prop.tag] = prop
     kind = props.get('{DAV:}resourcetype')
     if kind is None or any(c.tag != '{DAV:}collection' for c in kind):
@@ -142,7 +146,7 @@ class Source:
             seen = set()
             prefix = self.root + parent.path
             doc = fromstring(data, forbid_dtd=True)
-            if doc.tag != '{DAV:}multistatus':
+            if doc.tag != '{DAV:}multistatus' or doc.find('{DAV:}error') is not None:
                 raise Stop('Incomplete Nextcloud listing.')
             for response in doc.findall('{DAV:}response'):
                 if len(response.findall('{DAV:}href')) != 1:
@@ -177,6 +181,39 @@ class Source:
         return rows
 
 
+    def read(self, row, digest):
+        target = '/' + '/'.join(map(quote, self.root + row.path))
+        conn = HTTPSConnection(self.host, timeout=60)
+        headers = {'Authorization': self.auth}
+        if row.etag and re.fullmatch(r'"[!#-~]*"', row.etag):
+            headers['If-Match'] = row.etag
+        try:
+            conn.request('GET', target, headers=headers)
+            response = conn.getresponse()
+            if response.status != 200:
+                raise Stop(f'Nextcloud {response.status}. Sign in or preview again.')
+            if 'If-Match' in headers and response.headers.get('ETag') != row.etag:
+                raise Stop('Nextcloud validator changed. Preview again.')
+            total = 0
+            while chunk := response.read(256 * 1024):
+                total += len(chunk)
+                if row.size is not None and total > row.size:
+                    raise Stop('Nextcloud file grew. Preview again.')
+                digest.update(chunk)
+                yield chunk
+            if (row.size is not None and total != row.size) or getattr(response, 'length', 0):
+                raise Stop('Incomplete Nextcloud read. Preview again.')
+        finally:
+            conn.close()
+
+    def verify(self, row, expected):
+        digest = blake3()
+        for _ in self.read(row, digest):
+            pass
+        if digest.hexdigest() != expected:
+            raise Stop('Source changed. Keep both copies and preview again.')
+
+
 class Stube:
     def __init__(self, url, token):
         self.host, path = location(url)
@@ -184,16 +221,124 @@ class Stube:
             raise Stop('Enter the Stube server origin only.')
         self.auth = 'Bearer ' + token
 
-    def get(self, path):
-        conn = HTTPSConnection(self.host, timeout=30)
+    def request(self, method, path, body=None, headers=None, private=False):
+        conn = HTTPSConnection(self.host, timeout=60)
         try:
-            conn.request('GET', '/api/v1/' + path, headers={'Authorization': self.auth})
+            conn.request(method, '/api/' + path, body=body,
+                         headers={'Authorization': self.auth, **(headers or {})})
             response = conn.getresponse()
-            if response.status != 200:
-                raise Stop(f'Stube {response.status}. Check scopes and sign in again.')
+            if response.status not in (200, 201):
+                action = {409: 'Name taken or operation pending. Check Files before retrying.',
+                          507: 'Free space before another trial.',
+                          403: 'Check scopes and sharing. Earlier copies may now be visible. '
+                               'Sign in again or choose a fresh private destination.',
+                          404: 'Check access and saved paths before another trial.'}
+                raise Stop(f'Stube {response.status}. ' +
+                           action.get(response.status, 'Check access and sign in again.'))
+            if private and response.headers.get('Stube-Private-Home') != 'true':
+                raise Stop('No privacy confirmation. Upgrade Stube before copying.')
             return json.load(response)
         finally:
             conn.close()
+
+    def get(self, path):
+        return self.request('GET', 'v1/' + path)
+
+    def home(self):
+        homes = [s['root'] for s in self.request('GET', 'files/v1/spaces')['items']
+                 if s['kind'] == 'home']
+        if len(homes) != 1:
+            raise Stop('Stube Home unavailable. Check your account.')
+        return homes[0]
+
+    def private(self, node):
+        local = node.rsplit(':', 1)[-1]
+        item = self.request('GET', f'files/v1/nodes/{local}?private_home_only=true', private=True)
+        if item['id'] != node:
+            raise Stop('Destination identity changed. Check Files.')
+        return item
+
+    def listed(self, parent, node):
+        local = parent.rsplit(':', 1)[-1]
+        path = f'files/v1/folders/{local}/children'
+        url = path
+        while True:
+            page = self.request('GET', url)
+            for item in page['items']:
+                if item['id'] == node:
+                    return item
+            if not (cursor := page.get('next_cursor')):
+                raise Stop('Copy missing from listing. Check Files.')
+            url = path + '?cursor=' + quote(cursor, safe='')
+
+    def upload(self, source, row):
+        digest = blake3()
+        headers = {'Upload-Complete': '?1'}
+        if row.size is not None:
+            headers['Upload-Length'] = headers['Content-Length'] = str(row.size)
+        with closing(source.read(row, digest)) as chunks:
+            result = self.request('POST', 'v1/uploads', chunks, headers)
+        if result['blake3'] != digest.hexdigest():
+            raise Stop('Upload hash mismatch. Preview again.')
+        source.verify(row, result['blake3'])
+        return result['blake3']
+
+    def create(self, row, parent, name, op, blob):
+        data = {'parent': parent, 'name': name, 'private_home_only': True}
+        if not row.folder:
+            data.update(blob=blob, modified_at=row.date, on_conflict='fail')
+        path = 'files/v1/' + ('folders' if row.folder else 'files')
+        reply = self.request('POST', path, json.dumps(data).encode(), {
+            'Content-Type': 'application/json', 'Idempotency-Key': f'"{op}"'})
+        node = reply.get('id') if isinstance(reply, dict) else None
+        kind = 'folder' if row.folder else 'file'
+        uuid = r'[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'
+        if not isinstance(node, str) or not re.fullmatch(f'stube:files:{kind}:' + uuid, node):
+            raise Stop('Invalid creation identity. Check Files.')
+        return node
+
+
+def check(item, row, parent, name, blob):
+    if (item['parent'] != parent or item['name'] != normalized(name)
+            or item['kind'] != ('folder' if row.folder else 'file')
+            or not row.folder and (item['blake3'] != blob or not item['available']
+                or row.size is not None and item['size'] != row.size
+                or row.date and datetime.fromisoformat(item['modified_at']) != datetime.fromisoformat(row.date))):
+        raise Stop('Path, date or content mismatch. Keep both copies and preview again.')
+
+
+def transfer(source, dest, rows, name):
+    home = dest.home()
+    done = {}
+    for index, row in enumerate(rows):
+        if row.gap:
+            print('Skipped', ascii(row.path), row.gap)
+            continue
+        try:
+            dest.private(home)
+            for depth in range(len(row.path)):
+                ancestor = done[row.path[:depth]]
+                check(dest.private(ancestor[0]), *ancestor[1:])
+            parent = done[row.path[:-1]][0] if row.path else home
+            leaf = row.path[-1] if row.path else name
+            blob = None if row.folder else dest.upload(source, row)
+            node = dest.create(row, parent, leaf, uuid4().hex, blob)
+            expected = (row, parent, leaf, blob)
+            check(dest.private(node), *expected)
+            check(dest.listed(parent, node), *expected)
+            done[row.path] = (node, *expected)
+            print('Verified', ascii(row.path or name))
+        except (Stop, OSError, HTTPException, ValueError, KeyError, TypeError):
+            print('Failed', ascii(row.path or name), 'Check Files before another trial.')
+            if () in done:
+                print(f'https://{dest.host}/app/files/folder/{done[()][0]}')
+            for pending in rows[index+1:]:
+                print('Remaining', ascii(pending.path))
+            raise
+    partial = len(done) != len(rows) or any(
+        not row.folder and (not row.date or row.size is None) for row in rows)
+    print('Partial copy. Review gaps and unknown metadata.' if partial else 'Verified copy')
+    print(f'https://{dest.host}/app/files/folder/{done[()][0]}')
 
 
 def preview(rows, name, usage):
@@ -221,11 +366,18 @@ def run(source, server, token, name):
     session = stube.get('me/session')
     if not session['account_id'] or not session['household_id']:
         raise Stop('Sign in to a Stube household.')
+    if not {'core:read', 'core:write', 'files:read', 'files:write'} <= set(session['scopes']):
+        raise Stop('Stube access insufficient. Sign in with core:read, core:write, files:read and files:write.')
     rows = source.scan()
     print('Nextcloud', ascii((source.host, source.user, source.root)))
     print('Stube', ascii((stube.host, session['account_id'], session['household_id'])))
     preview(rows, name, stube.get('storage/usage'))
-    print('Preview only. Nothing copied.')
+    if input('Type COPY to start or Enter to cancel > ') == 'COPY':
+        if source.scan() != rows:
+            raise Stop('Nextcloud changed after preview. Preview again.')
+        transfer(source, stube, rows, name)
+    else:
+        print('Cancelled. Nothing copied.')
 
 
 if __name__ == '__main__':
