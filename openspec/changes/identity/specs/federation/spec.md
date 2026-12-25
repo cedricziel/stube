@@ -73,6 +73,25 @@ The slug and issuer of a provider SHALL NOT change after creation, because the r
 - **WHEN** someone opens `/login/federated/{slug}` for a disabled provider
 - **THEN** the response is 404
 
+### Requirement: Upstream starts are limited apart from passkeys
+
+Starts SHALL be limited to 60 per client IP in 15 minutes, counted apart from passkey sign-in. A start at an unknown or disabled provider SHALL NOT count and SHALL NOT make an outbound request. A start, to sign in or to link, whose `Sec-Fetch-Mode` is present and not `navigate` SHALL be refused.
+
+#### Scenario: Another website asks for sign-ins
+
+- **WHEN** a page makes a visitor's browser request `/login/federated/{slug}` more than 60 times in 15 minutes, for a provider that exists or not
+- **THEN** starting a passkey sign-in from the same IP still works
+
+#### Scenario: Start limit reached
+
+- **WHEN** an IP starts a 61st upstream sign-in within 15 minutes
+- **THEN** the response is 429 and the provider is not asked
+
+#### Scenario: Embedded start
+
+- **WHEN** a browser requests `/login/federated/{slug}` with `Sec-Fetch-Mode: no-cors`, as for an image
+- **THEN** the response is 403, nothing is counted and no sign-in is started
+
 ### Requirement: Upstream sign-in is only as recent as the provider says
 
 A session from an upstream sign-in SHALL carry the ID token's `auth_time`, and one without it SHALL NOT count as recent. When the browser already holds a Stube session, or the authorization request asks for a new sign-in, the server sends `max_age=0` and SHALL refuse an ID token whose `auth_time` is missing or more than 60 seconds (clock difference) before the flow started. A refused upstream sign-in SHALL offer the other ways to sign in without losing where it was going.

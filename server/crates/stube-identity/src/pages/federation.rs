@@ -103,6 +103,19 @@ fn asks_for_new_sign_in(next: &str) -> bool {
     })
 }
 
+/// The refusal of a start that no person is behind: a browser that says it is
+/// loading an image, a script or data for a page. Older browsers say nothing.
+fn not_a_navigation(headers: &HeaderMap) -> Option<Response> {
+    let mode = headers.get("sec-fetch-mode")?;
+    (mode != "navigate").then(|| {
+        message(
+            StatusCode::FORBIDDEN,
+            "Request refused",
+            "Open this address in the browser to sign in.",
+        )
+    })
+}
+
 /// `GET /login/federated/{slug}`.
 pub(super) async fn start(
     State(pages): State<Pages>,
@@ -113,6 +126,9 @@ pub(super) async fn start(
     let Some(federation) = pages.0.federation.clone() else {
         return page_not_found().await;
     };
+    if let Some(refused) = not_a_navigation(request.headers()) {
+        return refused;
+    }
     let next = query_next(query);
     let Some(ip) = pages.request_ip(&request) else {
         return unavailable();
@@ -132,7 +148,8 @@ pub(super) async fn start(
     begin(&pages, &federation, &slug, purpose, ip).await
 }
 
-/// Sends the browser to the provider `slug` for `purpose`.
+/// Sends the browser to the provider `slug` for `purpose`. A slug nobody can
+/// sign in through is not counted.
 pub(super) async fn begin(
     pages: &Pages,
     federation: &Federation,
@@ -140,6 +157,11 @@ pub(super) async fn begin(
     purpose: Purpose,
     ip: IpAddr,
 ) -> Response {
+    let next = purpose.next.clone();
+    let provider = match federation.provider(slug).await {
+        Ok(provider) => provider,
+        Err(error) => return failed(pages, slug, &error, next).await,
+    };
     match pages.0.login.federated_start(ip).await {
         Ok(()) => {}
         Err(LoginError::RateLimited(limited)) => return rate_limited(&limited),
@@ -148,8 +170,7 @@ pub(super) async fn begin(
             return unavailable();
         }
     }
-    let next = purpose.next.clone();
-    match federation.start(slug, purpose).await {
+    match federation.start(&provider, purpose).await {
         Ok(started) => match flow_cookie(started.browser.expose()) {
             Some(cookie) => (
                 [(header::SET_COOKIE, cookie)],
@@ -295,6 +316,9 @@ pub(super) async fn link(
     let Some(federation) = pages.0.federation.clone() else {
         return page_not_found().await;
     };
+    if let Some(refused) = not_a_navigation(request.headers()) {
+        return refused;
+    }
     let Some(ip) = pages.request_ip(&request) else {
         return unavailable();
     };

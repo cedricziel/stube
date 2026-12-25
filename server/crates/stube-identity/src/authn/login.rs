@@ -230,15 +230,19 @@ impl Login {
         Ok(())
     }
 
-    /// Counts the start of an upstream sign-in from client `ip`, like that of
-    /// a passkey ceremony and in the same bucket: each one stores a flow and
-    /// makes the server fetch the provider's discovery document.
+    /// Counts the start of an upstream sign-in from client `ip`: each one
+    /// stores a flow and makes the server fetch the provider's discovery
+    /// document.
     ///
     /// # Errors
     ///
     /// [`LoginError::RateLimited`] while the IP has started too many.
     pub async fn federated_start(&self, ip: IpAddr) -> Result<(), LoginError> {
-        self.passkey_start(ip).await
+        let _counted = self
+            .throttle
+            .reserve(Bucket::FederatedStartIp, &ip_key(ip), self.clock.now())
+            .await?;
+        Ok(())
     }
 
     /// Reserves a passkey attempt from client `ip` in the IP's bucket only,
