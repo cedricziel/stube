@@ -9,20 +9,25 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use http::StatusCode;
+use rmcp::RoleServer;
 use rmcp::model::{
     ElicitRequest, ElicitRequestParams, ElicitResult, ElicitationAction, ElicitationSchema,
     InputRequest, InputRequiredResult, InputResponses,
 };
+use rmcp::service::RequestContext;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use stube_db::ModuleTxSource;
+use stube_db::{Db, DbError, ModuleTxSource};
 use stube_sdk::mcp::{Exposure, ToolSpec};
+use stube_sdk::principal::Scopes;
 use stube_sdk::scope::{TxScope, TxSource as _};
 use stube_sdk::sealer::Sealer;
 use stube_sdk::{BoxFuture, CoreProblem, GlobalId, HouseholdId, Principal, Problem, Role};
 use uuid::Uuid;
 
-use crate::approvals::Approvals;
+use crate::approvals::{Approval, Approvals};
+use crate::auth::Recheck;
+use crate::catalog::satisfies;
 use crate::consent::UNATTENDED_LABEL;
 
 /// The purpose the confirmation state is sealed for.
@@ -30,6 +35,9 @@ pub const STATE_PURPOSE: &str = "mcp/confirmation-state/v1";
 
 /// How long a question can be answered.
 pub const STATE_TTL: Duration = Duration::from_secs(5 * 60);
+
+/// How often used confirmations are cleaned up.
+const SWEEP_EVERY: Duration = Duration::from_secs(60 * 60);
 
 /// The type URI of a refusal because the client cannot ask.
 pub const REQUIRED: &str = "urn:stube:problem:mcp:confirmation-required";
@@ -66,7 +74,7 @@ pub struct PgNonces {
 impl PgNonces {
     /// The store over `db`.
     #[must_use]
-    pub fn new(db: stube_db::Db) -> Self {
+    pub fn new(db: Db) -> Self {
         Self {
             source: ModuleTxSource::core(db),
         }
@@ -153,6 +161,8 @@ pub struct Request<'a> {
     pub name: &'a str,
     /// The module that owns it.
     pub owner: &'a str,
+    /// The scopes it requires.
+    pub scopes: &'a [String],
     /// Its contribution.
     pub tool: &'a ToolSpec,
     /// The arguments, without the idempotency key.
@@ -161,13 +171,24 @@ pub struct Request<'a> {
     pub args_hmac: [u8; 32],
 }
 
+/// How a client can show a question.
+#[derive(Debug, Clone, Copy)]
+pub enum Asking<'a> {
+    /// It cannot.
+    Never,
+    /// It gets the question as the result and sends the call again with the answer.
+    Again,
+    /// It answers while the call waits, as sessions before 2026-07-28 do.
+    Waiting(&'a RequestContext<RoleServer>),
+}
+
 /// Who calls, and what came back from an earlier question.
 #[derive(Debug, Clone, Copy)]
 pub struct Caller<'a> {
     /// The caller.
     pub principal: &'a Principal,
-    /// Whether the client can show the question and send the call again with its answer.
-    pub can_ask: bool,
+    /// How the client can be asked.
+    pub asking: Asking<'a>,
     /// The state the client returned.
     pub state: Option<&'a str>,
     /// The answers it returned.
@@ -187,6 +208,11 @@ pub enum Decision {
     Refuse(Problem),
     /// The approval stored now does not list the tool.
     Unapproved,
+}
+
+/// Whether `approval` covers the tool called `name`.
+fn lists(approval: &Approval, name: &str) -> bool {
+    approval.tool_snapshot.iter().any(|tool| tool == name)
 }
 
 /// Whether a call of `tool` can put data outside the household; no standing approval
@@ -328,15 +354,76 @@ fn message(tool: &ToolSpec, args: &Value) -> String {
     format!("{}: {}", tool.title, parts.join("; "))
 }
 
+/// The form that asks for a call of `tool` with `args`.
+fn question(tool: &ToolSpec, args: &Value) -> Result<ElicitRequestParams, Problem> {
+    let schema = ElicitationSchema::builder()
+        .required_bool(QUESTION)
+        .build()
+        .map_err(|_| Problem::core(CoreProblem::Internal))?;
+    Ok(ElicitRequestParams::FormElicitationParams {
+        meta: None,
+        message: message(tool, args),
+        requested_schema: schema,
+    })
+}
+
+/// Whether the person agreed, not just closed or sent the form.
+fn agreed(result: &ElicitResult) -> bool {
+    result.action == ElicitationAction::Accept
+        && result
+            .content
+            .as_ref()
+            .and_then(|content| content.get(QUESTION))
+            .and_then(Value::as_bool)
+            == Some(true)
+}
+
 /// The person's answer: `None` when there is none that can be read.
 fn answer(responses: Option<&InputResponses>) -> Option<bool> {
-    let result: ElicitResult = serde_json::from_value(responses?.get(QUESTION)?.clone()).ok()?;
-    let confirmed = result
-        .content
-        .as_ref()
-        .and_then(|content| content.get(QUESTION))
-        .and_then(Value::as_bool);
-    Some(result.action == ElicitationAction::Accept && confirmed == Some(true))
+    let result = serde_json::from_value(responses?.get(QUESTION)?.clone()).ok()?;
+    Some(agreed(&result))
+}
+
+/// Asks while the call waits. No answer within [`STATE_TTL`], a lost connection and a
+/// cancelled call all count as "no".
+async fn ask_waiting(
+    context: &RequestContext<RoleServer>,
+    tool: &ToolSpec,
+    args: &Value,
+) -> Result<bool, Problem> {
+    let asked = context
+        .peer
+        .create_elicitation_with_timeout(question(tool, args)?, Some(STATE_TTL));
+    let answered = tokio::select! {
+        () = context.ct.cancelled() => return Ok(false),
+        answered = asked => answered,
+    };
+    Ok(match answered {
+        Ok(result) => agreed(&result),
+        Err(error) => {
+            tracing::debug!(%error, "an MCP confirmation was not answered");
+            false
+        }
+    })
+}
+
+/// Deletes the used confirmations whose question expired over an hour ago, in every
+/// household; returns how many. The hour covers a database clock ahead of the server's: a
+/// used answer must never be forgotten while the server still accepts it.
+///
+/// # Errors
+///
+/// When the database fails.
+pub async fn sweep_expired(db: &Db) -> Result<u64, DbError> {
+    let mut tx = db.instance_tx().await?;
+    let deleted = sqlx::query(
+        "DELETE FROM core.mcp_confirmations WHERE expires_at < now() - interval '1 hour'",
+    )
+    .execute(tx.conn())
+    .await?
+    .rows_affected();
+    tx.commit().await?;
+    Ok(deleted)
 }
 
 impl Confirm {
@@ -354,6 +441,23 @@ impl Confirm {
             nonces,
             approvals,
         }
+    }
+
+    /// Runs [`sweep_expired`] on `db` now and every hour, until `confirm` is dropped.
+    pub fn spawn_sweeper(confirm: &Arc<Self>, db: Db) {
+        let confirm = Arc::downgrade(confirm);
+        tokio::spawn(async move {
+            let mut ticks = tokio::time::interval(SWEEP_EVERY);
+            loop {
+                ticks.tick().await;
+                if confirm.strong_count() == 0 {
+                    return;
+                }
+                if let Err(error) = sweep_expired(&db).await {
+                    tracing::warn!(%error, "could not sweep used MCP confirmations");
+                }
+            }
+        });
     }
 
     /// Decides a call at `now`.
@@ -384,11 +488,7 @@ impl Confirm {
             return Err(Problem::core(CoreProblem::Unauthenticated));
         };
         // The request was let in on a cached approval; the stored one decides as a whole.
-        if !approval
-            .tool_snapshot
-            .iter()
-            .any(|name| name == request.name)
-        {
+        if !lists(&approval, request.name) {
             return Ok(Decision::Unapproved);
         }
         let write = format!("{}:write", request.owner);
@@ -405,11 +505,19 @@ impl Confirm {
         {
             return Ok(Decision::Run);
         }
-        if !caller.can_ask {
+        if matches!(caller.asking, Asking::Never) {
             return Ok(Decision::Refuse(required(
                 tool,
                 caller.principal.membership_role(),
             )));
+        }
+        if let Asking::Waiting(context) = caller.asking {
+            if !ask_waiting(context, tool, request.args).await? {
+                return Ok(Decision::Refuse(declined(tool)));
+            }
+            return self
+                .still_admitted(context, request, caller.principal)
+                .await;
         }
         let now = now
             .duration_since(UNIX_EPOCH)
@@ -441,21 +549,53 @@ impl Confirm {
                 Some(true) | None => {}
             }
         }
-        let schema = ElicitationSchema::builder()
-            .required_bool(QUESTION)
-            .build()
-            .map_err(|_| internal())?;
-        let question = InputRequest::Elicitation(ElicitRequest::new(
-            ElicitRequestParams::FormElicitationParams {
-                meta: None,
-                message: message(tool, request.args),
-                requested_schema: schema,
-            },
-        ));
+        let question = InputRequest::Elicitation(ElicitRequest::new(question(tool, request.args)?));
         Ok(Decision::Ask(Box::new(InputRequiredResult::new(
             Some([(QUESTION.to_owned(), question)].into_iter().collect()),
             Some(self.seal(household, &fresh)?),
         ))))
+    }
+
+    /// Whether a call would still be let in after its person said yes, which may be minutes
+    /// after the token, the membership and the approval were checked.
+    async fn still_admitted(
+        &self,
+        context: &RequestContext<RoleServer>,
+        request: Request<'_>,
+        before: &Principal,
+    ) -> Result<Decision, Problem> {
+        let recheck = context
+            .extensions
+            .get::<http::request::Parts>()
+            .and_then(|parts| parts.extensions.get::<Recheck>())
+            .ok_or_else(|| Problem::core(CoreProblem::Internal))?;
+        let now = recheck.principal().await?;
+        let covered = |scopes: &Scopes| request.scopes.iter().all(|scope| satisfies(scopes, scope));
+        // The tool runs as the caller it came in with, so that has to be who they still are.
+        if now.membership_role() != before.membership_role() || !covered(now.scopes()) {
+            return Ok(Decision::Refuse(
+                Problem::core(CoreProblem::Forbidden).with_detail(format!(
+                    "\"{}\" did not run, because your access changed while the question was \
+                     open. Try again.",
+                    request.tool.title
+                )),
+            ));
+        }
+        let (Some(household), Some(account), Some(client)) =
+            (now.household_id(), now.account_id(), now.client_id())
+        else {
+            return Err(Problem::core(CoreProblem::Internal));
+        };
+        match self.approvals.lookup(household, account, client).await? {
+            Some(approval)
+                if lists(&approval, request.name)
+                    && covered(&approval.scopes.iter().map(String::as_str).collect()) =>
+            {
+                Ok(Decision::Run)
+            }
+            Some(_) => Ok(Decision::Unapproved),
+            None => Err(Problem::core(CoreProblem::Unauthenticated)),
+        }
     }
 
     /// Gives a confirmation back after the tool refused the call and changed nothing, so

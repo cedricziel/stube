@@ -26,8 +26,9 @@ use stube_sdk::{CoreProblem, Principal, Problem};
 use crate::audit::{Audit, Entry};
 use crate::catalog::{Catalog, Enablement, TTL_MS, View};
 use crate::config::McpConfig;
-use crate::confirm::{Caller, Confirm};
+use crate::confirm::{Asking, Caller, Confirm};
 use crate::pipeline::{CallCtx, Dispatch, Gate, Pipeline};
+use crate::sessions::{Sessions, own_session};
 
 /// The server's `name` in `initialize`, which `Mcp-Name` must echo.
 pub const SERVER_NAME: &str = "stube";
@@ -184,7 +185,7 @@ impl ServerHandler for StubeMcp {
                 confirm,
                 caller: Caller {
                     principal,
-                    can_ask: can_ask(&context),
+                    asking: asking(&context),
                     state: request.request_state.as_deref(),
                     responses: request.input_responses.as_ref(),
                 },
@@ -223,14 +224,20 @@ impl ServerHandler for StubeMcp {
     }
 }
 
-/// Whether the client can show a form and send the call again with its answer: the
-/// 2026-07-28 rules, and the form mode of `elicitation` (an empty capability means forms).
-fn can_ask(context: &RequestContext<RoleServer>) -> bool {
-    protocol_version(context).as_str() >= ProtocolVersion::V_2026_07_28.as_str()
-        && context
-            .client_capabilities()
-            .and_then(|capabilities| capabilities.elicitation)
-            .is_some_and(|elicitation| elicitation.form.is_some() || elicitation.url.is_none())
+/// How the client can be asked: with the form mode of `elicitation` (an empty capability
+/// means forms), by the rules of the revision it speaks.
+fn asking(context: &RequestContext<RoleServer>) -> Asking<'_> {
+    let forms = context
+        .client_capabilities()
+        .and_then(|capabilities| capabilities.elicitation)
+        .is_some_and(|elicitation| elicitation.form.is_some() || elicitation.url.is_none());
+    if !forms {
+        Asking::Never
+    } else if protocol_version(context).as_str() >= ProtocolVersion::V_2026_07_28.as_str() {
+        Asking::Again
+    } else {
+        Asking::Waiting(context)
+    }
 }
 
 /// The revision the request speaks: its `MCP-Protocol-Version` header, else the version
@@ -327,6 +334,8 @@ pub fn router(
     }));
     let catalog_for_service = Arc::clone(&catalog);
     let audit_for_service = Arc::clone(&audit);
+    let manager = Arc::new(LocalSessionManager::default());
+    let sessions = Arc::new(Sessions::new(Arc::clone(&manager)));
     let server = StreamableHttpService::new(
         move || {
             Ok(StubeMcp::new(
@@ -336,7 +345,7 @@ pub fn router(
                 Arc::clone(&audit_for_service),
             ))
         },
-        Arc::new(LocalSessionManager::default()),
+        manager,
         StreamableHttpServerConfig::default()
             .with_legacy_session_mode(true)
             .with_json_response(true)
@@ -365,6 +374,7 @@ pub fn router(
             headers,
             crate::peek::check_headers,
         ))
+        .layer(middleware::from_fn_with_state(sessions, own_session))
         .layer(middleware::from_fn(guard))
         .with_state(())
 }
