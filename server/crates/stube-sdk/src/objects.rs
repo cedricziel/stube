@@ -39,6 +39,10 @@ pub struct ObjectSummary {
     pub deep_link: String,
     /// An absolute URL to the object in the web client, when one exists.
     pub web_url: Option<String>,
+    /// Whether someone other than the caller is known to have added or last changed the
+    /// object, so its title may not be the caller's own words. `false` also when the
+    /// module does not know.
+    pub by_others: bool,
 }
 
 impl ObjectSummary {
@@ -63,6 +67,7 @@ impl ObjectSummary {
             updated_at,
             deep_link: deep_link.into(),
             web_url: None,
+            by_others: false,
         }
     }
 
@@ -77,6 +82,13 @@ impl ObjectSummary {
     #[must_use]
     pub fn with_mime(mut self, mime: impl Into<String>) -> Self {
         self.mime = Some(mime.into());
+        self
+    }
+
+    /// Sets whether someone else added or last changed the object.
+    #[must_use]
+    pub fn with_by_others(mut self, by_others: bool) -> Self {
+        self.by_others = by_others;
         self
     }
 

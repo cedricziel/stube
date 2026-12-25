@@ -154,6 +154,7 @@ mv good.json "$set_path/manifest.json"
 export STUBE_SERVER__MASTER_KEY_FILE="$work/keys/master.key"
 restore() { "$bin" restore --from "$set_path" "$@"; }
 reject 2 restore
+python3 "$household" "$addr" diverge
 kill "$pid"; wait "$pid"; pid=
 reject 2 restore
 cp keys/master.key offline.key

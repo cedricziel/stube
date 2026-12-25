@@ -22,10 +22,11 @@ use inprocess::{base_env, serve, sources};
 use stube::server;
 use stube_db::households::Households;
 use stube_db::testing::TestDb;
+use stube_identity::accounts::Accounts;
 use stube_identity::authn::session::{Amr, NewSession, Sessions};
 use stube_identity::clock::{Clock as _, SystemClock};
-use stube_sdk::AccountId;
 use stube_sdk::db::sqlx;
+use stube_sdk::{AccountId, HouseholdId, Role};
 use tempfile::TempDir;
 
 /// The PKCE verifier and its S256 challenge.
@@ -141,11 +142,20 @@ fn form(pairs: &[(&str, &str)]) -> String {
 
 /// Starts a server with `[mcp]` enabled and returns its address and handle.
 async fn start(db: &TestDb, dir: &TempDir) -> (String, inprocess::Running) {
+    start_with(db, dir, Vec::new()).await
+}
+
+/// [`start`] with `modules`.
+async fn start_with(
+    db: &TestDb,
+    dir: &TempDir,
+    modules: Vec<Box<dyn stube_sdk::Module>>,
+) -> (String, inprocess::Running) {
     let addr = format!("127.0.0.1:{}", net::closed_port());
     let mut env = base_env(db, &addr);
     env.push(("STUBE_MCP__ENABLED", "true".to_owned()));
     env.push(("STUBE_SERVER__PUBLIC_URL", format!("http://{addr}")));
-    let loaded = server::load(&sources(&env, dir), Vec::new()).unwrap();
+    let loaded = server::load(&sources(&env, dir), modules).unwrap();
     let running = serve(loaded, Router::new());
     running.wait_ready(&addr).await;
     (addr, running)
@@ -258,6 +268,39 @@ fn rpc_post(addr: &str, token: &str, session: Option<&str>, body: &serde_json::V
     call(addr, "POST", "/mcp", &headers, &body)
 }
 
+/// The result of `tools/call` with `params` from a 2026-07-28 client with `capabilities`.
+fn run_tool(
+    addr: &str,
+    access: &str,
+    capabilities: &serde_json::Value,
+    mut params: serde_json::Value,
+) -> serde_json::Value {
+    let name = params["name"].as_str().unwrap().to_owned();
+    params["_meta"] = serde_json::json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": capabilities,
+    });
+    let called = call(
+        addr,
+        "POST",
+        "/mcp",
+        &[
+            ("Authorization", &format!("Bearer {access}")),
+            ("Content-Type", "application/json"),
+            ("Accept", "application/json, text/event-stream"),
+            ("MCP-Protocol-Version", "2026-07-28"),
+            ("Mcp-Method", "tools/call"),
+            ("Mcp-Name", &name),
+        ],
+        &serde_json::json!({
+            "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": params,
+        })
+        .to_string(),
+    );
+    assert_eq!(called.status, 200, "{}", outcome(&called));
+    called.rpc()["result"].clone()
+}
+
 /// The authorization page of `client` for `scope` at `resource` (`api` or `mcp`).
 fn authorize_page(addr: &str, cookie: &str, client: &str, scope: &str, resource: &str) -> Reply {
     let query = form(&[
@@ -281,6 +324,31 @@ fn authorize_page(addr: &str, cookie: &str, client: &str, scope: &str, resource:
 
 /// Answers `page` with `decision`.
 fn answer(addr: &str, cookie: &str, page: &Reply, decision: &str) -> Reply {
+    answer_with(addr, cookie, page, decision, &[])
+}
+
+/// [`answer`] with `extra` form fields.
+fn answer_with(
+    addr: &str,
+    cookie: &str,
+    page: &Reply,
+    decision: &str,
+    extra: &[(&str, &str)],
+) -> Reply {
+    let mut fields = vec![
+        ("csrf", page.field("csrf")),
+        ("request", page.field("request")),
+        ("decision", decision.to_owned()),
+    ];
+    fields.extend(
+        extra
+            .iter()
+            .map(|(name, value)| (*name, (*value).to_owned())),
+    );
+    let fields: Vec<_> = fields
+        .iter()
+        .map(|(name, value)| (*name, value.as_str()))
+        .collect();
     call(
         addr,
         "POST",
@@ -290,12 +358,61 @@ fn answer(addr: &str, cookie: &str, page: &Reply, decision: &str) -> Reply {
             ("Origin", &format!("http://{addr}")),
             ("Content-Type", "application/x-www-form-urlencoded"),
         ],
-        &form(&[
-            ("csrf", &page.field("csrf")),
-            ("request", &page.field("request")),
-            ("decision", decision),
-        ]),
+        &form(&fields),
     )
+}
+
+/// Makes `alice` a guest, waits until no approval has the unattended choice, and makes
+/// them a member again.
+async fn demote_and_promote(db: &TestDb) {
+    let pool = sqlx::PgPool::connect(db.admin_url()).await.unwrap();
+    let (household, alice): (HouseholdId, AccountId) =
+        sqlx::query_as("SELECT household_id, account_id FROM core.memberships")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let owner = AccountId::new();
+    sqlx::query(
+        "INSERT INTO core.accounts (id, kind, username, display_name, created_at) \
+         VALUES ($1, 'person', 'olga', 'olga', now())",
+    )
+    .bind(owner)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core.memberships (household_id, account_id, role, created_at) \
+         VALUES ($1, $2, 'owner', now())",
+    )
+    .bind(household)
+    .bind(owner)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let accounts = Accounts::new(db.db().clone());
+    accounts
+        .change_role(household, owner, alice, Role::Guest)
+        .await
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM core.mcp_approvals WHERE unattended_writes \
+         AND revoked_at IS NULL)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap()
+    {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the choice outlived the demotion"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    accounts
+        .change_role(household, owner, alice, Role::Member)
+        .await
+        .unwrap();
 }
 
 /// The number of active MCP approvals.
@@ -703,32 +820,97 @@ async fn a_write_scope_lists_and_runs_the_read_tools_of_its_area() {
         "{names:?}"
     );
 
-    let called = call(
+    let result = run_tool(
         &addr,
-        "POST",
-        "/mcp",
-        &[
-            ("Authorization", &format!("Bearer {access}")),
-            ("Content-Type", "application/json"),
-            ("Accept", "application/json, text/event-stream"),
-            ("MCP-Protocol-Version", "2026-07-28"),
-            ("Mcp-Method", "tools/call"),
-            ("Mcp-Name", "core_activity"),
-        ],
-        &serde_json::json!({
-            "jsonrpc": "2.0", "id": 3, "method": "tools/call",
-            "params": {
-                "name": "core_activity",
-                "arguments": {},
-                "_meta": {
-                    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                    "io.modelcontextprotocol/clientCapabilities": {},
-                },
-            },
-        })
-        .to_string(),
+        access,
+        &serde_json::json!({}),
+        serde_json::json!({"name": "core_activity", "arguments": {}}),
     );
-    assert_eq!(called.status, 200, "{}", outcome(&called));
-    let result = &called.rpc()["result"];
     assert_eq!(result["isError"], false, "{result}");
+}
+
+/// An approval from the page asks before a tool overwrites a file; an app that cannot show
+/// the question gets a refusal. The file does not exist, so the tool's own "not found"
+/// shows that the confirmed call reached Files.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restore_asks_first_and_runs_once_confirmed() {
+    let db = TestDb::new().await.unwrap();
+    let dir = TempDir::new().unwrap();
+    let (addr, _running) =
+        start_with(&db, &dir, vec![Box::new(stube_files::Files::default())]).await;
+    let cookie = format!("__Host-stube_session={}", signed_in_member(&db).await);
+    let client = register(&addr);
+    let approve = |extra: &[(&str, &str)]| {
+        let page = authorize_page(&addr, &cookie, &client, "files:write", "mcp");
+        let code = answer_with(&addr, &cookie, &page, "allow", extra)
+            .location_param("code")
+            .unwrap();
+        let tokens = json(&token_request(
+            &addr,
+            &[
+                ("grant_type", "authorization_code"),
+                ("client_id", &client),
+                ("code", &code),
+                ("redirect_uri", REDIRECT),
+                ("code_verifier", VERIFIER),
+            ],
+        ));
+        (page, tokens["access_token"].as_str().unwrap().to_owned())
+    };
+    let (page, access) = approve(&[]);
+    let access = access.as_str();
+    let file = "stube:files:file:0190aa00-0000-7000-8000-000000000001";
+    let restore = serde_json::json!({
+        "name": "files_restore_version",
+        "arguments": {"id": file, "version": 1, "if_match": "\"x\"", "idempotency_key": "k1"},
+    });
+    let forms = serde_json::json!({"elicitation": {"form": {}}});
+
+    let refused = run_tool(&addr, access, &serde_json::json!({}), restore.clone());
+    let problem = &refused["_meta"]["dev.stube/problem"];
+    assert_eq!(
+        problem["type"], "urn:stube:problem:mcp:confirmation-required",
+        "{refused}"
+    );
+
+    let asked = run_tool(&addr, access, &forms, restore.clone());
+    assert_eq!(asked["resultType"], "input_required", "{asked}");
+    let message = asked["inputRequests"]["confirm"]["params"]["message"]
+        .as_str()
+        .unwrap();
+    assert!(message.contains(file), "{message}");
+
+    let mut confirmed = restore.clone();
+    confirmed["requestState"] = asked["requestState"].clone();
+    confirmed["inputResponses"] =
+        serde_json::json!({"confirm": {"action": "accept", "content": {"confirm": true}}});
+    let ran = run_tool(&addr, access, &forms, confirmed);
+    assert_eq!(
+        ran["_meta"]["dev.stube/problem"]["type"], "urn:stube:problem:not-found",
+        "{ran}"
+    );
+
+    // What the refusal tells the person to do: approve again with the box on the page.
+    let label = page
+        .body
+        .find("Let it delete or overwrite without asking me")
+        .unwrap();
+    let start = page.body[..label].rfind("name=\"choice.").unwrap() + "name=\"".len();
+    let box_name = page.body[start..].split('"').next().unwrap();
+    let (_, access) = approve(&[(box_name, "on")]);
+    let ran = run_tool(&addr, &access, &serde_json::json!({}), restore.clone());
+    assert_eq!(
+        ran["_meta"]["dev.stube/problem"]["type"], "urn:stube:problem:not-found",
+        "{ran}"
+    );
+
+    // The choice ends with the membership it was made in, and a promotion does not bring
+    // it back.
+    demote_and_promote(&db).await;
+    let refused = run_tool(&addr, &access, &serde_json::json!({}), restore);
+    assert_eq!(
+        refused["_meta"]["dev.stube/problem"]["type"],
+        "urn:stube:problem:mcp:confirmation-required",
+        "{refused}"
+    );
 }

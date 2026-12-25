@@ -4281,6 +4281,7 @@ dependencies = [
  "tracing",
  "unicode-general-category",
  "unicode-normalization",
+ "url",
  "uuid",
 ]
 
@@ -5646,7 +5647,9 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "sqlx",
+ "stube-authz",
  "stube-db",
+ "stube-identity",
  "tempfile",
  "time",
  "tokio",
