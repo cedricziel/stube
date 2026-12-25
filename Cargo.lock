@@ -5220,6 +5220,7 @@ dependencies = [
  "stube-jobs",
  "stube-mcp",
  "stube-music",
+ "stube-ops",
  "stube-photos",
  "stube-sdk",
  "stube-search",
@@ -5578,6 +5579,23 @@ dependencies = [
  "serde",
  "serde_json",
  "utoipa",
+]
+
+[[package]]
+name = "stube-ops"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "sqlx",
+ "tempfile",
+ "time",
+ "tokio",
+ "url",
+ "uuid",
 ]
 
 [[package]]

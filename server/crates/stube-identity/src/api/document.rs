@@ -14,6 +14,10 @@ use stube_sdk::openapi::openapi::{Components, Ref, RefOr, Required};
 
 /// Adds the documented bodies and responses of the routes `documents` lists.
 pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) -> OperationBuilder {
+    let operation = match path_id(path) {
+        Some(description) => operation.parameter(id_parameter(description)),
+        None => operation,
+    };
     match (method, path) {
         ("GET", "/me/households") => operation.response(
             "200",
@@ -33,9 +37,9 @@ pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) ->
         ("POST", "/household/join-rules") => operation
             .request_body(Some(body("JoinRuleRequest")))
             .response("201", json("The pending rule", "JoinRule")),
-        ("DELETE", "/household/join-rules/{id}") => operation
-            .parameter(path_id())
-            .response("204", Response::new("The rule is gone")),
+        ("DELETE", "/household/join-rules/{id}") => {
+            operation.response("204", Response::new("The rule is gone"))
+        }
         ("POST", "/household/service-accounts") => operation
             .request_body(Some(body("ServiceAccountRequest")))
             .response(
@@ -45,12 +49,12 @@ pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) ->
                     "CreatedServiceAccount",
                 ),
             ),
-        ("POST", "/household/service-accounts/{id}/secret") => operation
-            .parameter(path_id())
-            .response("200", json("The new secret", "RotatedSecret")),
-        ("DELETE", "/household/service-accounts/{id}") => operation
-            .parameter(path_id())
-            .response("204", Response::new("The account is gone")),
+        ("POST", "/household/service-accounts/{id}/secret") => {
+            operation.response("200", json("The new secret", "RotatedSecret"))
+        }
+        ("DELETE", "/household/service-accounts/{id}") => {
+            operation.response("204", Response::new("The account is gone"))
+        }
         ("GET", "/household/audit/recoveries") => operation.response(
             "200",
             json(
@@ -363,10 +367,32 @@ fn json(description: &str, name: &str) -> Response {
     response
 }
 
+/// What the `{id}` in `path` is. Accounts are named by their full ID and everything else
+/// by its UUID, and the wrong form is refused.
+fn path_id(path: &str) -> Option<&'static str> {
+    let (collection, _) = path.split_once("/{id}")?;
+    Some(match collection {
+        "/household/members" => {
+            "The member's full ID, `stube:core:account:<uuid>`; the UUID alone is not found"
+        }
+        "/household/service-accounts" => {
+            "The service account's full ID, `stube:core:account:<uuid>`; the UUID alone is refused"
+        }
+        "/household/invitations" => "The invitation's UUID",
+        "/household/join-rules" => "The rule's UUID",
+        "/me/app-passwords" => "The app password's UUID",
+        "/me/passkeys" => "The passkey's UUID",
+        "/me/sessions" => "The session's UUID",
+        "/me/tokens" => "The token's UUID",
+        _ => return None,
+    })
+}
+
 /// The `{id}` path parameter.
-fn path_id() -> Parameter {
+fn id_parameter(description: &str) -> Parameter {
     let mut parameter = Parameter::new("id");
     parameter.parameter_in = ParameterIn::Path;
+    parameter.description = Some(description.to_owned());
     parameter.schema = Some(text().into());
     parameter
 }

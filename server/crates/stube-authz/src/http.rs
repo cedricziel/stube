@@ -731,6 +731,18 @@ pub fn routes(handle: &ApiHandle) -> Vec<RouteSpec> {
     ]
 }
 
+/// The `{id}` of a path that names a core object of this `kind`.
+pub(crate) fn id_parameter(kind: &str) -> Parameter {
+    let mut id = Parameter::new("id");
+    id.parameter_in = ParameterIn::Path;
+    id.required = Required::True;
+    id.description = Some(format!(
+        "The {kind}'s full ID, `stube:core:{kind}:<uuid>`; the UUID alone is not found"
+    ));
+    id.schema = Some(Schema::Object(ObjectBuilder::new().schema_type(Type::String).build()).into());
+    id
+}
+
 /// An optional query parameter.
 fn query_parameter(name: &str, description: &str, ty: Type) -> Parameter {
     let mut parameter = Parameter::new(name);
