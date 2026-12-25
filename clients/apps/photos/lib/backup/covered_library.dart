@@ -11,12 +11,18 @@ LibrarySource coveredLibrary(
   DateTime? since,
   Set<String>? albums,
   Set<String>? sharedAlbums,
+  void Function()? onSharedUnlisted,
 }) {
   var picked = albums == null
       ? source
       : SelectedAlbumsSource(_albumSource(source), albums);
   if (sharedAlbums != null && sharedAlbums.isNotEmpty) {
-    picked = SharedAlbumsSource(picked, _sharedSource(source), sharedAlbums);
+    picked = SharedAlbumsSource(
+      picked,
+      _sharedSource(source),
+      sharedAlbums,
+      onUnlisted: onSharedUnlisted,
+    );
   }
   return since == null ? picked : SinceLibrarySource(picked, since);
 }
@@ -46,6 +52,22 @@ Future<Set<String>> assetsOfSharedAlbums(
     throw const LibraryPlatformFailed('SharedAlbumsUnreadable');
   }
   return _sharedAssets(shared, sharedAlbums);
+}
+
+/// The local ids [sharedAlbums] hold now, for dropping items that wait and are gone: empty when
+/// the albums are gone or left, and null when that cannot be told (no full access, or a listing
+/// that failed), so nothing is dropped.
+Future<Set<String>?> assetsStillShared(
+  LibrarySource source,
+  Set<String> sharedAlbums,
+) async {
+  final shared = _sharedSource(source);
+  try {
+    if (await shared.access() != LibraryAccess.full) return null;
+    return await _sharedAssets(shared, sharedAlbums);
+  } on LibraryPlatformFailed {
+    return null;
+  }
 }
 
 Future<Set<String>> _sharedAssets(
