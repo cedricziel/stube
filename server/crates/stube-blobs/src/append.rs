@@ -333,7 +333,12 @@ pub(crate) async fn append(
     if expired(store, &upload) {
         return Err(not_found());
     }
-    if upload.state != "open" {
+    if upload.state != "open"
+        || store
+            .drop_if_staging_lost(&scope, account, &upload)
+            .await
+            .map_err(Problem::from)?
+    {
         return Err(not_found());
     }
     if let Some(idem) = &replay
