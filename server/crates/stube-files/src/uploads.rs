@@ -178,8 +178,7 @@ async fn create_with_ticket(
     if request.private_home_only {
         let marker = PrivateFile::record(&mut tx, id, version, ticket).await?;
         tx.commit().await?;
-        let item = marker.finish(ctx, principal, &request).await?;
-        return Ok((status, item));
+        return Ok((status, marker.finish(ctx, principal, &request).await?));
     }
     tx.commit().await?;
     let item = settle(
