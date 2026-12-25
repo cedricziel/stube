@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use rmcp::RoleServer;
-use rmcp::model::{CallToolResult, ErrorData};
+use rmcp::model::{CallToolResponse, ErrorData};
 use rmcp::service::RequestContext;
 use serde_json::{Value, json};
 use stube_sdk::mcp::{ToolCallCtx as _, ToolReplay};
@@ -11,9 +11,9 @@ use stube_sdk::{FieldError, IdemBegin, IdemKey, Idempotency, IdempotencyCompleti
 
 use crate::audit::{Audit, Verdict};
 use crate::catalog::View;
-use crate::pipeline::{CallCtx, Pipeline, PipelineError, settle};
+use crate::pipeline::{CallCtx, Gate, Pipeline, PipelineError, settle};
 
-type Answer = (Result<CallToolResult, ErrorData>, Option<Verdict>);
+type Answer = (Result<CallToolResponse, ErrorData>, Option<Verdict>);
 
 pub(super) struct Call<'a> {
     pub(super) pipeline: &'a Pipeline,
@@ -21,6 +21,7 @@ pub(super) struct Call<'a> {
     pub(super) view: &'a View,
     pub(super) ctx: &'a CallCtx,
     pub(super) audit: &'a Audit,
+    pub(super) gate: Option<Gate<'a>>,
     pub(super) request: &'a RequestContext<RoleServer>,
 }
 
@@ -32,7 +33,11 @@ impl Call<'_> {
             .resolve(self.name, self.view)
             .and_then(crate::catalog::Entry::tool);
         let Some(tool) = tool.filter(|t| t.transactional_replay && !t.annotations.read_only) else {
-            return settle(self.pipeline.call(self.name, self.view, self.ctx, args)).await;
+            return settle(
+                self.pipeline
+                    .call(self.name, self.view, self.ctx, self.gate, args),
+            )
+            .await;
         };
         let argument = args
             .as_object_mut()
@@ -43,7 +48,11 @@ impl Call<'_> {
             .get("dev.stube/idempotencyKey")
             .or(argument.as_ref());
         if key.is_none() && !tool.annotations.destructive {
-            return settle(self.pipeline.call(self.name, self.view, self.ctx, args)).await;
+            return settle(
+                self.pipeline
+                    .call(self.name, self.view, self.ctx, self.gate, args),
+            )
+            .await;
         }
         let Some(key) = key
             .and_then(Value::as_str)
@@ -88,8 +97,14 @@ impl Call<'_> {
             }
             _ => return internal().await,
         });
-        let answer = settle(self.pipeline.call(self.name, self.view, &ctx, args)).await;
-        let success = answer.0.as_ref().is_ok_and(|r| r.is_error != Some(true));
+        let answer = settle(
+            self.pipeline
+                .call(self.name, self.view, &ctx, self.gate, args),
+        )
+        .await;
+        let success = answer.0.as_ref().is_ok_and(
+            |r| matches!(r, CallToolResponse::Complete(result) if result.is_error != Some(true)),
+        );
         if let Some(ToolReplay::Execute(completion)) = ctx.replay()
             && (!success || !completion.is_completed())
         {
