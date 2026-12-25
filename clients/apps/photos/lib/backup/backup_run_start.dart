@@ -453,12 +453,15 @@ final class BackupRunStart {
             savedPolicy: () => savedBackupPolicy(durable, scope),
             since: () => setup!.since,
             albums: () => setup!.albums,
+            sharedAlbums: () => setup!.sharedAlbums,
             savedChoiceHolds: (albums) async {
               try {
                 final saved = await readBackupSetup(durable, scope);
                 // Turned off: nothing more is to be sent.
                 return saved == null ||
-                    (!saved.off && setEquals(saved.albums, albums));
+                    (!saved.off &&
+                        setEquals(saved.albums, albums) &&
+                        setEquals(saved.sharedAlbums, setup!.sharedAlbums));
               } on BackupSetupUnreadable {
                 // No new choice can be read: the run keeps the one it was prepared with.
                 return true;
@@ -489,6 +492,8 @@ final class BackupRunStart {
                     recorder: recorder,
                     temporaryToken: temporaryToken,
                     assetsOfAlbums: (albums) => assetsOfAlbums(source, albums),
+                    assetsOfSharedAlbums: (albums) =>
+                        assetsOfSharedAlbums(source, albums),
                     before: () async {
                       if (!active()) {
                         throw const BackupRunRefused(

@@ -122,3 +122,7 @@ Guarded REST creation uses `ReplayAuthorized`. Complete the key on the
 transaction creating the node. When file settlement needs a committed blob
 reference, save the exact node and content version first. Recheck privacy
 on the locked path before publishing metadata, including on retries.
+
+For a single member-only collection, Calendar's `Store::open` checks
+`core/household#edit` even on reads. The household view audience includes
+guests. Keep the token scope check separate and reauthorize before replay.

@@ -32,6 +32,7 @@ serde_ignored = { workspace = true }
 serde_json.workspace = true
 stube-authz.workspace = true
 stube-blobs.workspace = true
+stube-calendar = { workspace = true, optional = true }
 stube-contacts = { workspace = true, optional = true }
 stube-db.workspace = true
 stube-ops.workspace = true
@@ -60,6 +61,7 @@ uuid = { workspace = true, features = ["v7"] }
 
 [features]
 default = ["files", "music", "photos", "tasks"]
+calendar = ["dep:stube-calendar"]
 contacts = ["dep:stube-contacts"]
 # The Files module (files design D1).
 files = ["dep:stube-files"]
@@ -73,6 +75,7 @@ photos = ["dep:stube-photos"]
 workspace = true
 
 [dev-dependencies]
+stube-contacts.workspace = true
 base64.workspace = true
 blake3 = { workspace = true }
 sha2.workspace = true

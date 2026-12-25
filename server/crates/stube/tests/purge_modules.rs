@@ -44,6 +44,9 @@ VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-00
 INSERT INTO copy_nodes (household_id, target_root, source_id, target_id)
 VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000002',
         '00000000-0000-7000-8000-000000000003', '00000000-0000-7000-8000-000000000003');
+INSERT INTO link_budgets (household_id, link_id)
+VALUES (current_setting('stube.household_id')::uuid,
+        'stube:core:link:00000000-0000-7000-8000-000000000007');
 ";
 
 /// One row in every table of Photos: a still with its motion clip, in an album. The

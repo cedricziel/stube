@@ -127,9 +127,24 @@ pub struct Purpose {
     pub fresh: bool,
 }
 
+/// The name a browser may keep the sign-in with `state` under: of no use to
+/// find the sign-in or to answer it. `None` when `state` is malformed.
+#[must_use]
+pub fn flow_id(state: &str) -> Option<String> {
+    OpaqueToken::parse(OpaqueKind::Bare, state).map(|state| id_of(&state))
+}
+
+fn id_of(state: &OpaqueToken) -> String {
+    let mut id = [0; 8];
+    id.copy_from_slice(&state.hash().as_bytes()[..8]);
+    format!("{:016x}", u64::from_be_bytes(id))
+}
+
 /// A started sign-in.
 #[derive(Debug)]
 pub struct Started {
+    /// Its [`flow_id`].
+    pub id: String,
     /// Where to send the browser.
     pub location: Url,
     /// The value of the cookie binding the flow to the browser.
@@ -300,7 +315,11 @@ impl Federation {
         if purpose.fresh {
             location.query_pairs_mut().append_pair("max_age", "0");
         }
-        Ok(Started { location, browser })
+        Ok(Started {
+            id: id_of(&state),
+            location,
+            browser,
+        })
     }
 
     /// Finishes the sign-in `callback` answers, for the browser holding the

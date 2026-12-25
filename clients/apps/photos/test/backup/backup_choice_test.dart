@@ -135,4 +135,46 @@ void main() {
     expect((await readBackupSetup(dir, _scope))!.albums, {'camera'});
     expect(await rows(), {'kept', 'out', 'linked'});
   });
+
+  test('unticking_a_shared_album_drops_what_it_left', () async {
+    Future<bool> tick(Set<String>? shared) => saveAlbumChoice(
+      durable: dir,
+      scope: _scope,
+      albums: null,
+      sharedAlbums: shared,
+      ledger: ledger,
+      assetsOfAlbums: (_) async => {},
+      assetsOfSharedAlbums: (ids) async => {
+        if (ids.contains('trip')) ...{'out', 'linked'},
+      },
+      discard: (row) async => discarded.add(row.localId),
+      wait: Duration.zero,
+    );
+    await tick({'trip'});
+    expect(await rows(), {'kept', 'out', 'linked'});
+
+    expect(await tick(null), isTrue);
+
+    // The one with a Files link stays: it is the evidence of an earlier backup.
+    expect(await rows(), {'kept', 'linked'});
+  });
+
+  test('shared_albums_that_cannot_be_read_drop_nothing', () async {
+    final done = await saveAlbumChoice(
+      durable: dir,
+      scope: _scope,
+      albums: {'camera'},
+      sharedAlbums: {'trip'},
+      ledger: ledger,
+      assetsOfAlbums: (_) async => {'kept'},
+      assetsOfSharedAlbums: (_) async =>
+          throw const LibraryPlatformFailed('SharedAlbumsUnreadable'),
+      discard: (row) async => discarded.add(row.localId),
+      wait: Duration.zero,
+    );
+
+    expect(done, isFalse);
+    expect(await rows(), {'kept', 'out', 'linked'});
+    expect(discarded, isEmpty);
+  });
 }

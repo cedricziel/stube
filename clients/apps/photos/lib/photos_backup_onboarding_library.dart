@@ -163,15 +163,27 @@ final class PhotosBackupOnboardingLibrary {
     final census = await _censusFor(scope);
     _requireCurrent(scope);
     final albums = request.albums;
+    final shared = request.sharedAlbums;
     final picked = albums == null
         ? null
         : await assetsOfAlbums(_source, albums);
+    final alsoShared = shared == null
+        ? null
+        : await coveredLibrary(
+            _source,
+            since: request.since,
+            albums: const {},
+            sharedAlbums: shared,
+          ).listing().where((a) {
+            return request.includeVideos || a.kind != LibraryKind.video;
+          }).length;
     _requireCurrent(scope);
     return census.count(
-      since: request.since,
-      videos: request.includeVideos,
-      picked: picked,
-    );
+          since: request.since,
+          videos: request.includeVideos,
+          picked: picked,
+        ) +
+        (alsoShared ?? 0);
   }
 
   Future<_Census> _censusFor(AccountScope scope) {
