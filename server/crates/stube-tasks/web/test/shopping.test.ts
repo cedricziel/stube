@@ -29,6 +29,8 @@ test("shopping_phone_shows_confirmed_state", async () => {
     .fn<typeof window.fetch>()
     .mockResolvedValueOnce(page([milk]))
     .mockRejectedValueOnce(new Error("lost"))
+    .mockResolvedValueOnce(new Response(null, { status: 409 }))
+    .mockResolvedValueOnce(page([milk]))
     .mockResolvedValueOnce(Response.json(milk))
     .mockResolvedValueOnce(page([{ ...milk, checked: true, revision: 1 }]));
   const view = phone(fetch);
@@ -37,11 +39,13 @@ test("shopping_phone_shows_confirmed_state", async () => {
   const retry = await view.findByText("Retry");
   expect(view.queryByText("Bought")).toBeNull();
   await fireEvent.click(retry);
+  await fireEvent.click(await view.findByText("Retry"));
   await view.findByText("Bought");
   const key = (i: number) =>
     new Headers(fetch.mock.calls[i]?.[1]?.headers).get("Idempotency-Key");
   expect(key(1)).toBeTruthy();
   expect(key(2)).toBe(key(1));
+  expect(key(4)).toBe(key(1));
 });
 
 test("denial_discards_late_response", async () => {

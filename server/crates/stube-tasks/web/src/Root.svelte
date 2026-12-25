@@ -13,6 +13,7 @@
   interface Write {
     path: string;
     init: RequestInit;
+    item: Item | undefined;
   }
   const base = "/api/tasks/v1/shopping";
   let rows = $state<Item[]>();
@@ -70,6 +71,7 @@
   function submit(item?: Item) {
     if (blocked) return;
     void save({
+      item,
       path: item ? base + "/" + item.id + "/checked" : base,
       init: {
         method: item ? "PUT" : "POST",
@@ -101,7 +103,23 @@
         retry = write;
         return;
       }
-      conflict = true;
+      // A keyed request still in flight and a stale revision both return 409.
+      retry = write;
+      await refresh();
+      const original = write.item;
+      if (
+        !denied &&
+        !stale &&
+        !reading &&
+        original &&
+        rows?.some(
+          (row) => row.id === original.id && row.revision !== original.revision,
+        )
+      ) {
+        retry = undefined;
+        conflict = true;
+      }
+      return;
     } finally {
       saving = false;
     }
@@ -166,8 +184,8 @@
           Retry
         </Button>
       {:else if saving}Saving…{:else if reading}Refreshing…
-      {:else if conflict}Someone changed this item. Check the latest list before
-        trying again.
+      {:else if conflict}This item changed. Check the latest list before trying
+        again.
       {:else if rows?.length === 0}Your list is empty.{/if}
     </div>
     {#if stale}<p role="alert">
