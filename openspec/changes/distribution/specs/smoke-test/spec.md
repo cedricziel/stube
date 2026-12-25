@@ -177,3 +177,14 @@ CI SHALL run the quick tier on every pull request selected for an image build by
 
 - **WHEN** the verify skill's stack mode is followed on a clean checkout with Docker
 - **THEN** it ends with `smoke: ok` and no container, network or volume with the run label remains
+
+### Requirement: A household can recover after losing the source machine
+
+The portable drill SHALL remove the disposable source database, data and
+keys before provision on the replacement, retaining the scheduled set and
+a separate key copy. The drill SHALL use only synthetic data.
+
+#### Scenario: An invited member still sees only shared originals
+
+- **WHEN** the administrator restores a household with two members, a shared file, a private file and a photo album
+- **THEN** the owner can download identical originals and see the same album contents, and the invited member can read the shared file but receives 404 for the private one

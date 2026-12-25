@@ -212,3 +212,289 @@ async fn stale_phone_cannot_overwrite() {
     );
     second.commit().await.unwrap();
 }
+
+use axum::{
+    Extension, Router,
+    body::{Body, to_bytes},
+    response::Response,
+};
+use http::{
+    Request,
+    header::{ETAG, IF_MATCH, IF_NONE_MATCH},
+};
+use tower::ServiceExt;
+
+fn app(ctx: &ModuleCtx, principal: Principal) -> Router {
+    let mut router = Router::new();
+    for spec in crate::dav::routes() {
+        router = router.route(spec.path, spec.handler);
+    }
+    router.layer(Extension(principal)).with_state(ctx.clone())
+}
+
+const SHOP: &str = "/dav/contacts/household/shop.vcf";
+
+async fn send(
+    app: &Router,
+    method: &str,
+    path: &str,
+    condition: Option<(http::HeaderName, &str)>,
+    body: &str,
+) -> Response {
+    let mut request = Request::builder().method(method).uri(path);
+    if let Some((header, value)) = condition {
+        request = request.header(header, value);
+    }
+    app.clone()
+        .oneshot(request.body(Body::from(body.to_owned())).unwrap())
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn conditional_card_transfer() {
+    let (db, ctx) = setup().await;
+    let h = Households::new(db.db().clone())
+        .create("Home")
+        .await
+        .unwrap()
+        .id;
+    let phone = app(&ctx, user(h, Role::Member));
+    let created = send(&phone, "PUT", SHOP, Some((IF_NONE_MATCH, "*")), CARD).await;
+    assert_eq!(created.status(), 201);
+    let duplicate = send(
+        &phone,
+        "PUT",
+        "/dav/contacts/household/other.vcf",
+        Some((IF_NONE_MATCH, "*")),
+        CARD,
+    )
+    .await;
+    assert_eq!(duplicate.status(), 403);
+    let xml = to_bytes(duplicate.into_body(), 65536).await.unwrap();
+    assert!(std::str::from_utf8(&xml).unwrap().contains(SHOP));
+    let tag = created.headers()[ETAG].to_str().unwrap();
+    let get = send(&phone, "GET", SHOP, None, "").await;
+    assert_eq!(get.headers()[ETAG], tag);
+    assert_eq!(to_bytes(get.into_body(), 65536).await.unwrap(), CARD);
+    assert_eq!(
+        send(&phone, "GET", SHOP, Some((IF_NONE_MATCH, tag)), "")
+            .await
+            .status(),
+        304
+    );
+    for condition in [None, Some((IF_MATCH, "*"))] {
+        assert_eq!(
+            send(&phone, "DELETE", SHOP, condition, "").await.status(),
+            428
+        );
+    }
+    let edited = send(
+        &phone,
+        "PUT",
+        SHOP,
+        Some((IF_MATCH, tag)),
+        &CARD.replace("0100", "0101"),
+    )
+    .await;
+    assert_eq!(edited.status(), 204);
+    assert_eq!(
+        send(&phone, "DELETE", SHOP, Some((IF_MATCH, tag)), "")
+            .await
+            .status(),
+        412
+    );
+    assert_eq!(
+        send(
+            &phone,
+            "DELETE",
+            SHOP,
+            Some((IF_MATCH, edited.headers()[ETAG].to_str().unwrap())),
+            ""
+        )
+        .await
+        .status(),
+        204
+    );
+    assert_eq!(send(&phone, "GET", SHOP, None, "").await.status(), 404);
+}
+
+#[tokio::test]
+async fn denied_card_transfer() {
+    let (db, ctx) = setup().await;
+    let h = Households::new(db.db().clone())
+        .create("Home")
+        .await
+        .unwrap()
+        .id;
+    let guest = app(&ctx, user(h, Role::Guest));
+    for method in ["PUT", "DELETE", "HEAD", "GET"] {
+        assert_eq!(send(&guest, method, SHOP, None, CARD).await.status(), 403);
+    }
+}
+
+async fn discover(phone: &Router, path: &str) -> String {
+    let request = Request::builder()
+        .method("PROPFIND")
+        .uri(path)
+        .header("depth", "1")
+        .body(Body::empty())
+        .unwrap();
+    let response = phone.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), 207);
+    String::from_utf8(
+        to_bytes(response.into_body(), 65536)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn discover_household_book() {
+    let (db, ctx) = setup().await;
+    let h = Households::new(db.db().clone())
+        .create("Home")
+        .await
+        .unwrap()
+        .id;
+    let a = app(&ctx, user(h, Role::Member));
+    let b = app(&ctx, user(h, Role::Member));
+    assert_eq!(
+        send(&a, "PUT", SHOP, Some((IF_NONE_MATCH, "*")), CARD)
+            .await
+            .status(),
+        201
+    );
+    let home = discover(&b, "/dav/contacts/").await;
+    assert!(home.contains("current-user-principal"));
+    assert!(home.contains("/dav/contacts/household/"));
+    assert!(home.contains("addressbook"));
+    let principal = discover(&b, "/dav/contacts/me/").await;
+    assert!(principal.contains("addressbook-home-set"));
+    let listing = discover(&b, "/dav/contacts/household/").await;
+    assert!(listing.contains(SHOP));
+    assert!(listing.contains("getetag"));
+    assert!(!listing.contains("15550100"));
+}
+
+#[tokio::test]
+async fn guest_cannot_discover() {
+    let (db, ctx) = setup().await;
+    let h = Households::new(db.db().clone())
+        .create("Home")
+        .await
+        .unwrap()
+        .id;
+    let guest = app(&ctx, user(h, Role::Guest));
+    for method in ["PROPFIND", "OPTIONS"] {
+        assert_eq!(
+            send(&guest, method, "/dav/contacts/", None, "")
+                .await
+                .status(),
+            403
+        );
+    }
+}
+
+#[tokio::test]
+async fn capacity_preserves_export() {
+    let (db, ctx) = setup().await;
+    let h = Households::new(db.db().clone())
+        .create("Home")
+        .await
+        .unwrap()
+        .id;
+    let mut book = Book::open(&ctx, &user(h, Role::Member)).await.unwrap();
+    sqlx::query("INSERT INTO cards SELECT $1, i::text, i::text, gen_random_uuid(), $2 FROM generate_series(1,2000) AS i")
+        .bind(h.uuid()).bind(CARD).execute(book.0.conn()).await.unwrap();
+    assert_eq!(
+        book.create("shop.vcf", &Card::parse(CARD).unwrap())
+            .await
+            .unwrap_err()
+            .status()
+            .as_u16(),
+        507
+    );
+    assert_eq!(book.listing().await.unwrap().len(), 2000);
+}
+const MULTIGET: &str = r#"<C:addressbook-multiget xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:carddav">
+<D:prop><D:getetag/><C:address-data/></D:prop>
+<D:href>/dav/contacts/household/shop.vcf</D:href>
+<D:href>/dav/contacts/household/missing.vcf</D:href>
+</C:addressbook-multiget>"#;
+
+#[tokio::test]
+async fn second_member_multiget() {
+    let (db, ctx) = setup().await;
+    let h = Households::new(db.db().clone())
+        .create("Home")
+        .await
+        .unwrap()
+        .id;
+    let a = app(&ctx, user(h, Role::Member));
+    let b = app(&ctx, user(h, Role::Member));
+    let created = send(&a, "PUT", SHOP, Some((IF_NONE_MATCH, "*")), CARD).await;
+    let tag = created.headers()[ETAG].to_str().unwrap();
+    let edited = CARD.replace("0100", "0101").replace("Café", "Café & Co.");
+    assert_eq!(
+        send(&a, "PUT", SHOP, Some((IF_MATCH, tag)), &edited)
+            .await
+            .status(),
+        204
+    );
+    let response = send(&b, "REPORT", "/dav/contacts/household/", None, MULTIGET).await;
+    assert_eq!(response.status(), 207);
+    let xml = String::from_utf8(
+        to_bytes(response.into_body(), 65536)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(xml.contains("Café &amp; Co."));
+    assert!(xml.contains("+15550101"));
+    assert!(!xml.contains("+15550100"));
+    assert!(xml.contains("404 Not Found"));
+    let exported = send(&b, "GET", SHOP, None, "").await;
+    assert_eq!(
+        to_bytes(exported.into_body(), 65536)
+            .await
+            .unwrap()
+            .as_ref(),
+        edited.as_bytes()
+    );
+    for bad in [
+        MULTIGET.replace("shop.vcf", "../private.vcf"),
+        format!("<!DOCTYPE x>{MULTIGET}"),
+        MULTIGET.repeat(2),
+    ] {
+        assert_eq!(
+            send(&b, "REPORT", "/dav/contacts/household/", None, &bad)
+                .await
+                .status(),
+            400
+        );
+    }
+}
+
+#[tokio::test]
+async fn revoked_member_multiget() {
+    let (db, ctx) = setup().await;
+    let h = Households::new(db.db().clone())
+        .create("Home")
+        .await
+        .unwrap()
+        .id;
+    let former = user(h, Role::Member).with_membership_role(Role::Guest);
+    let response = send(
+        &app(&ctx, former),
+        "REPORT",
+        "/dav/contacts/household/",
+        None,
+        MULTIGET,
+    )
+    .await;
+    assert_eq!(response.status(), 403);
+}
