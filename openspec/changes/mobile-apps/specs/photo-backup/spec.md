@@ -621,6 +621,11 @@ When `/me/households` lists a restore this account and device have not seen, the
 - **WHEN** the server does not answer for some files, or a ticked shared album cannot be read
 - **THEN** the screen says which of the two it is, names the album where the phone still knows its name, and says that unticking it finishes the check
 
+#### Scenario: Phone albums
+
+- **WHEN** an album the app made after the backup is gone, or a photo of an album is sent again, at once or once it is covered again
+- **THEN** a later run makes the album again and puts the photo back, and albums the server still has or that are older than the backup are left as they are
+
 #### Scenario: An older server
 
 - **WHEN** the server lists no restores field

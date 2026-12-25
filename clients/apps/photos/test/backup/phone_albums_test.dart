@@ -22,6 +22,9 @@ final class _Stube implements PhoneAlbumRemote {
   final keys = <String>[];
 
   @override
+  Future<Set<String>> ownedIds() async => {...albums.keys};
+
+  @override
   Future<Set<String>> ownedTitles() async => {
     for (final album in albums.values) album.title,
   };
@@ -322,6 +325,66 @@ void main() {
       ]),
       throwsA(isA<PhoneAlbumsUnreadable>()),
     );
+
+    expect(stube.created, isEmpty);
+  });
+
+  test('what_is_sent_again_is_added_again', () async {
+    final albums = [
+      _camera({'l1', 'l2'}),
+    ];
+    await sync(albums);
+    stube.albums['album-1']!.assets.clear();
+    stube.held['h1'] = 'a9';
+
+    await record().unsent({'l1'});
+    await sync(albums);
+
+    expect(stube.albums['album-1']!.assets, {'a9'});
+  });
+
+  test('an_album_made_after_the_backup_and_lost_is_made_again', () async {
+    final albums = [
+      _camera({'l1'}),
+    ];
+    await sync(albums);
+    stube.albums.clear();
+
+    await record().forgetLost(DateTime.utc(2026), stube.ownedIds);
+    await sync(albums);
+
+    expect(stube.created, ['Camera', 'Camera']);
+    expect(stube.albums.values.single.assets, {'a1'});
+  });
+
+  test('an_album_the_server_still_has_is_kept', () async {
+    final albums = [
+      _camera({'l1'}),
+    ];
+    await sync(albums);
+
+    await record().forgetLost(DateTime.utc(2026), stube.ownedIds);
+    await sync(albums);
+
+    expect(stube.created, ['Camera']);
+    expect(stube.adds, 1);
+  });
+
+  test('an_album_from_before_the_backup_is_not_asked_about', () async {
+    // Made in 2025: what is gone of it was deleted by the person.
+    const old = 'stube:photos:album:019463bd-4000-7000-8000-000000000001';
+    File('${dir.path}/phone-albums.json').writeAsStringSync(
+      '{"version":1,"albums":{"p-camera":{"key":"k","title":"Camera",'
+      '"album":"$old","gone":true,"added":[],"assets":[]}}}',
+    );
+
+    await record().forgetLost(
+      DateTime.utc(2026),
+      () => fail('nothing was made since the backup'),
+    );
+    await sync([
+      _camera({'l1'}),
+    ]);
 
     expect(stube.created, isEmpty);
   });

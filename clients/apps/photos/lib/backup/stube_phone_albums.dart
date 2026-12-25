@@ -56,6 +56,11 @@ final class StubePhoneAlbumRemote implements PhoneAlbumRemote {
   final HttpLibraryLookup _lookup;
 
   @override
+  Future<Set<String>> ownedIds() async => {
+    for (final album in await _list.list()) album.id,
+  };
+
+  @override
   Future<Set<String>> ownedTitles() async => {
     for (final album in await _list.list()) ?album.name,
   };

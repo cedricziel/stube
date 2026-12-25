@@ -293,6 +293,18 @@ final class BackupWorld {
   static String _albumId(int n) =>
       'stube:photos:album:01a26f42-61de-7532-a567-${'$n'.padLeft(12, '0')}';
 
+  static Map<String, Object?> _album(int n, String title) => {
+    'id': _albumId(n),
+    'title': title,
+    'description': '',
+    'cover': null,
+    'sort': 'taken_desc',
+    'revision': 1,
+    'role': 'owner',
+    'created_at': '2026-04-01T12:00:00Z',
+    'updated_at': '2026-04-01T12:00:00Z',
+  };
+
   http.StreamedResponse _photos(http.BaseRequest request, List<int> body) {
     final path = request.url.path;
     final sent = body.isEmpty
@@ -314,7 +326,12 @@ final class BackupWorld {
       };
       if (unprocessed > 0) unprocessed--;
     } else if (path == '/api/photos/v1/albums' && request.method == 'GET') {
-      answer = {'items': <Object?>[], 'next_cursor': null};
+      answer = {
+        'items': [
+          for (final (i, title) in albums.keys.indexed) _album(i + 1, title),
+        ],
+        'next_cursor': null,
+      };
     } else if (path == '/api/photos/v1/albums') {
       final title = sent['title']! as String;
       albums[title] = {};
@@ -322,17 +339,7 @@ final class BackupWorld {
       final id = _albumId(albums.length);
       status = 201;
       headers['location'] = '/api/photos/v1/albums/${id.split(':').last}';
-      answer = {
-        'id': id,
-        'title': title,
-        'description': '',
-        'cover': null,
-        'sort': 'taken_desc',
-        'revision': 1,
-        'role': 'owner',
-        'created_at': '2026-04-01T12:00:00Z',
-        'updated_at': '2026-04-01T12:00:00Z',
-      };
+      answer = _album(albums.length, title);
     } else {
       final n = int.parse(path.split('/')[5].split('-').last);
       final assets = [for (final a in sent['assets']! as List<Object?>) '$a'];

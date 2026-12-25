@@ -74,6 +74,9 @@ final class _Stube implements PhoneAlbumRemote {
   var unprocessed = 0;
 
   @override
+  Future<Set<String>> ownedIds() async => {...albums.keys};
+
+  @override
   Future<Set<String>> ownedTitles() async {
     requests++;
     return albums.keys.toSet();
