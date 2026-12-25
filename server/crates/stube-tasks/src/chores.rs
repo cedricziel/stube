@@ -5,8 +5,8 @@ use serde::Serialize;
 use serde_json::json;
 use std::collections::BTreeSet;
 use stube_sdk::{
-    BoxFuture, FieldError, GlobalId, HouseholdTx, ModuleCtx, ObjectResolver, ObjectSummary, Page,
-    PageRequest, Principal, Problem, TxScope,
+    BoxFuture, CoreProblem, FieldError, GlobalId, HouseholdTx, ModuleCtx, ObjectResolver,
+    ObjectSummary, Page, PageRequest, Principal, Problem, TxScope,
     authz::{AuthzTypeDef, ObjectRef},
     db::sqlx,
     exports::ExportSink,
@@ -62,10 +62,11 @@ fn date(value: &str) -> Result<Date, Problem> {
 
 /// A transaction authorized for household chores.
 #[derive(Debug)]
-pub struct Chores(HouseholdTx);
+pub struct Chores(HouseholdTx, stube_sdk::AccountId);
 impl From<Shopping> for Chores {
     fn from(shop: Shopping) -> Self {
-        Self(shop.into_transaction())
+        let caller = shop.1;
+        Self(shop.into_transaction(), caller)
     }
 }
 impl Chores {
@@ -114,6 +115,57 @@ impl Chores {
             assignee: Some(
                 stube_sdk::AccountId::from_uuid(assignee).map_err(|e| Problem::internal(&e))?,
             ),
+        })
+    }
+    /// Advance the occurrence shown to the caller by exactly one week.
+    ///
+    /// # Errors
+    /// A stale date or a changed assignment needs a fresh read. Taking over
+    /// is explicit and applies only when the former assignee is ineligible.
+    pub async fn complete(
+        &mut self,
+        ctx: &ModuleCtx,
+        id: Uuid,
+        due_on: &str,
+        take_over: bool,
+    ) -> Result<Chore, Problem> {
+        let expected = date(due_on)?;
+        let (title, current, account): (String, Date, Uuid) =
+            sqlx::query_as("SELECT title,due_on,assignee FROM chores WHERE id=$1 FOR UPDATE")
+                .bind(id)
+                .fetch_optional(self.0.conn())
+                .await
+                .map_err(|e| Problem::internal(&e))?
+                .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+        let allowed = editors(ctx, &mut self.0).await?;
+        let needs_takeover = !allowed.contains(&account);
+        if expected != current || take_over != needs_takeover {
+            return Err(Problem::core(CoreProblem::Conflict));
+        }
+        let assignee = if take_over {
+            if !allowed.contains(&self.1.uuid()) {
+                return Err(Problem::core(CoreProblem::Forbidden));
+            }
+            self.1
+        } else {
+            stube_sdk::AccountId::from_uuid(account).map_err(|e| Problem::internal(&e))?
+        };
+        let next = current
+            .checked_add(stube_sdk::time::Duration::days(7))
+            .filter(|d| d.year() <= 9999)
+            .ok_or_else(|| invalid("/due_on"))?;
+        sqlx::query("UPDATE chores SET due_on=$2,assignee=$3,updated_at=now() WHERE id=$1")
+            .bind(id)
+            .bind(next)
+            .bind(assignee.uuid())
+            .execute(self.0.conn())
+            .await
+            .map_err(|e| Problem::internal(&e))?;
+        Ok(Chore {
+            id,
+            title,
+            due_on: next.to_string(),
+            assignee: Some(assignee),
         })
     }
     /// Returns the transaction for atomic reply storage and commit.
