@@ -481,7 +481,7 @@ mod tests {
     }
 
     #[test]
-    fn transactional_idempotency_policy_is_additive_for_module_contracts() {
+    fn transactional_tool_replay_is_additive_for_module_contracts() {
         assert_eq!(MODULE_CONTRACT_VERSION, semver::Version::new(1, 17, 0));
 
         assert_eq!(

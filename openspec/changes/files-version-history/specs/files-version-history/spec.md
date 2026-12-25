@@ -53,3 +53,13 @@ Files SHALL offer confirmation explaining that current recipients will see the r
 
 - **WHEN** the owner loses edit rights before confirming a previously listed version
 - **THEN** restore returns 404 `urn:stube:problem:not-found` and leaves both versions intact
+
+### Requirement: Keep private claims with the owner
+
+The blob service SHALL retain a source reference for a module only with the writer’s view permission and the beneficiary’s live own and view permissions. It SHALL charge the beneficiary under normal quota and return the source metadata within the transaction.
+
+#### Scenario: An editor cannot renew the owner's claim
+
+- **WHEN** a shared editor replaces a Home file and later loses access
+- **THEN** its history reference lets only the Home account renew a claim
+- **AND** a missing reference or either denied permission yields the same not-found error without a charge

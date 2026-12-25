@@ -1,5 +1,9 @@
 # Tasks
 
+## 0. Keep private storage claims with the owner
+
+- [ ] 0.1 Start with `retention_charges_only_the_authorized_owner`. Add owner-checked retention and its WIT mapping so an editor cannot reclaim private history. Verify the SDK and blob service.
+
 ## 1. Keep a recoverable copy for the Home owner
 
 - [ ] 1.1 Start with `home_overwrite_survives_gc_across_writers`. Add the reversible schema and owner-only history object, retaining the previous distinct bytes through REST, MCP and WebDAV. Amend the active Files scope and replacement scenarios in the same PR.
