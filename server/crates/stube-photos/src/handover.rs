@@ -404,7 +404,7 @@ async fn announce(
         return Ok(());
     }
     let revisions: Vec<(Uuid, i64)> = sqlx::query_as(
-        "UPDATE albums SET revision = revision + 1 WHERE household_id = $1 AND id = ANY($2) \
+        "UPDATE albums SET revision = core.next_version(revision) WHERE household_id = $1 AND id = ANY($2) \
          RETURNING id, revision",
     )
     .bind(tx.household())

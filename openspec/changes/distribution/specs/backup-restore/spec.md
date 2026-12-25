@@ -15,6 +15,20 @@ A backup set SHALL be a directory `<backups>/<kind>/<UTC timestamp>-<version>/` 
 - **WHEN** a backup is killed after the dump was written and before the manifest rename
 - **THEN** the directory has no `manifest.json`, `stube backup list` shows it as `incomplete`, and retention pruning removes it at the next run
 
+#### Scenario: A run that fails
+
+- **WHEN** a backup fails, for instance on a full destination
+- **THEN** the run removes the set directory it made and no other
+
+### Requirement: A damaged set is named
+
+When a set or a restore does not match what the manifest records, the command SHALL exit 3 and name the file or table that differs.
+
+#### Scenario: Changed dump
+
+- **WHEN** `database.dump` no longer has the recorded checksum
+- **THEN** the message names `database.dump`
+
 ### Requirement: The manifest records what a restore needs to know
 
 `manifest.json` SHALL contain `format: 1`, `kind`, `status`, `stube_version`, `created_at`, `postgres_major`, `applied_set_digest`, the dump's size and SHA-256, a blob section and the key fingerprints, and SHALL NOT contain key bytes or credentials. Without `--with-blobs` the blob section says `mode: "referenced"` and `valid_for_restore_until` equals `created_at` plus `blobs.gc_grace`.
@@ -183,6 +197,24 @@ The `backups` directory, every set directory and every file in a set SHALL be cr
 - **WHEN** `--replace-existing --confirm wrong` is given
 - **THEN** `stube restore` exits 2 and changes nothing
 
+### Requirement: A second restore says what is in the way
+
+When a key file exists, `--key-file` is given and the database or the blob tree holds data, `stube restore` SHALL exit 2 without changing anything, saying that the server already holds data, that the saved key is not the problem and how to start over.
+
+#### Scenario: A second try
+
+- **WHEN** `stube restore --key-file` runs again after a try that wrote the key
+- **THEN** it exits 2 saying the server already holds data, not that the key is wrong, and nothing changes
+
+### Requirement: Restore refuses a set from a newer server
+
+`stube restore` SHALL refuse, with exit status 2 and before connecting to the database, a set whose dump records a migration, or a module, that the server does not have. It SHALL read this from the dump, so that sets of every age are covered. It SHALL name the version that made the set and the server's own when they differ, and otherwise say that a newer build made the set.
+
+#### Scenario: Set from a newer server
+
+- **WHEN** the set's database records a migration, or a module, that this server does not have
+- **THEN** `stube restore` exits 2 saying the backup is from a newer server and to update this one, and the database, key and data directory are untouched
+
 ### Requirement: Restore rebuilds the database and blobs and verifies them
 
 After its preconditions pass, `stube restore` SHALL provision, restore the dump with `pg_restore --no-owner --exit-on-error --single-transaction` as the provisioned application role, copy `blobs/` back unless `--no-blobs`, run the startup invariant check and verify every `present` blob row has an object of the recorded size. It SHALL exit 0 only when every step passed, and 3 when blob verification found gaps.
@@ -249,6 +281,11 @@ A version number that a client sends back as a precondition SHALL be raised with
 
 - **WHEN** a counter is raised after a restore
 - **THEN** the new number is above any number the instance gave before the restore
+
+#### Scenario: A client's copy from before the restore
+
+- **WHEN** a client sends the `ETag` it got after the backup was taken, for a file, a path or an album that has since been written again
+- **THEN** the write is refused with `precondition-failed`
 
 #### Scenario: Never restored
 

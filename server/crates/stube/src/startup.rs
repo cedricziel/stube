@@ -339,6 +339,21 @@ fn core_migration_sources() -> Vec<migrate::MigrationSource> {
     ]
 }
 
+/// The newest migration this binary has of each source: what `stube restore` can serve.
+#[must_use]
+pub fn known_migrations(
+    module_sources: Vec<migrate::MigrationSource>,
+) -> std::collections::BTreeMap<String, u32> {
+    core_migration_sources()
+        .into_iter()
+        .chain(module_sources)
+        .map(|source| {
+            let (key, version) = source.latest();
+            (key.to_owned(), version)
+        })
+        .collect()
+}
+
 /// Connects to the database and checks that its schema is current, without migrating it:
 /// the server owns migrations, so a process that does not, such as `stube worker`,
 /// refuses to start while a migration is behind (Migration Plan).

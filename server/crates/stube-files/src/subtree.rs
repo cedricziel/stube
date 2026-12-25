@@ -117,7 +117,7 @@ pub async fn step(
     // The versions the pump committed, not `row.version + 1`: a concurrent writer may have
     // bumped the row between the batch's `SELECT` and this `UPDATE`.
     let bumped: Vec<(Uuid, i64)> = sqlx::query_as(
-        "UPDATE m_files.nodes SET version = version + 1 \
+        "UPDATE m_files.nodes SET version = core.next_version(version) \
           WHERE household_id = core.current_household() AND id = ANY($1) \
           RETURNING id, version",
     )

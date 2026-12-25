@@ -1,11 +1,13 @@
 //! Offline Compose operations. No HTTP or MCP surface.
 mod finish;
+mod newer;
 mod pg;
 mod restore;
 mod schedule;
 mod snapshot;
 mod verify;
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -19,6 +21,9 @@ use uuid::Uuid;
 
 type Result<T> = std::result::Result<T, Error>;
 
+/// The newest migration a server has of each source, by the source's tracking key.
+pub type KnownMigrations = BTreeMap<String, u32>;
+
 #[derive(Debug)]
 enum Error {
     Config,
@@ -28,7 +33,17 @@ enum Error {
     Occupied,
     Database,
     Storage(io::Error),
-    Integrity,
+    /// Names the file, table or record that is wrong.
+    Integrity(String),
+    Newer {
+        made_by: String,
+        migration: String,
+    },
+}
+
+/// The file that is missing, unreadable or not what the set records.
+fn damaged(path: &Path) -> Error {
+    Error::Integrity(path.display().to_string())
 }
 
 impl From<io::Error> for Error {
@@ -43,7 +58,7 @@ impl From<sqlx::Error> for Error {
 }
 
 /// Dispatch the offline command, keeping database errors and secrets out of logs.
-pub async fn run(args: &[OsString]) -> ExitCode {
+pub async fn run(args: &[OsString], known: &KnownMigrations) -> ExitCode {
     let args: Vec<_> = args
         .iter()
         .map(|a| a.to_str().unwrap_or_default())
@@ -52,8 +67,10 @@ pub async fn run(args: &[OsString]) -> ExitCode {
         ["backup", "schedule"] => schedule::run(false).await,
         ["backup", "schedule", "--once"] => schedule::run(true).await,
         ["backup", "healthcheck"] => schedule::health(),
-        ["restore", "--from", set] => restore::restore(set, None).await,
-        ["restore", "--from", set, "--key-file", file] => restore::restore(set, Some(file)).await,
+        ["restore", "--from", set] => restore::restore(set, None, known).await,
+        ["restore", "--from", set, "--key-file", file] => {
+            restore::restore(set, Some(file), known).await
+        }
         ["backup", "verify", set] => verify::verify(set, false).await,
         ["backup", "verify", set, "--deep"] => verify::verify(set, true).await,
         ["backup", "create", "--with-blobs"] => snapshot::create("manual", None).await,
@@ -69,7 +86,13 @@ pub async fn run(args: &[OsString]) -> ExitCode {
                 Error::Destination => (1,"reconnect the backup destination with its .stube-backup marker and restart backup".into()),
                 Error::Key => (2, "server.master_key_file missing or mismatched; supply the matching separate key with --key-file only on an empty target".into()),
                 Error::Busy(n) => (2,format!("stop Stube and its workers before restore ({n} application sessions)")),
-                Error::Occupied => (2,"restore requires an empty database and a fresh data volume".into()),
+                Error::Occupied => (
+                    2,
+                    "this server already holds data, from an earlier restore try or because it \
+                     is in use, so nothing was restored; your saved key is not the problem. To \
+                     start over, restore onto new empty volumes; the backup is not changed"
+                        .to_owned(),
+                ),
                 Error::Config if args.starts_with(&["backup", "verify"]) => (
                     2,
                     "check backup verify arguments and deep verification provisioning credentials, database host and port".to_owned(),
@@ -79,14 +102,24 @@ pub async fn run(args: &[OsString]) -> ExitCode {
                     "check command and credentials: backup create --with-blobs needs a read-only BYPASSRLS login, deep verification and restore need provisioning credentials"
                         .to_owned(),
                 ),
+                Error::Database if args.starts_with(&["backup", "create"]) => (
+                    1,
+                    "database operation failed; check PostgreSQL tools, credentials and the free \
+                     space at the backup destination"
+                        .to_owned(),
+                ),
                 Error::Database => (
                     1,
                     "database operation failed; check PostgreSQL tools and credentials".to_owned(),
                 ),
                 Error::Storage(e) => (1, format!("storage unavailable: {e}")),
-                Error::Integrity => (
+                Error::Newer { made_by, migration } => (
+                    2,
+                    newer::message(&made_by, env!("CARGO_PKG_VERSION"), &migration),
+                ),
+                Error::Integrity(what) => (
                     3,
-                    "missing data, checksum mismatch or inconsistent restore".to_owned(),
+                    format!("missing data, checksum mismatch or inconsistent restore: {what}"),
                 ),
             };
             let _ = writeln!(io::stderr(), "stube: {message}");
@@ -154,7 +187,9 @@ struct Object {
 impl Object {
     fn path(&self) -> Result<PathBuf> {
         if self.hash.len() != 64 || !self.hash.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(Error::Integrity);
+            return Err(Error::Integrity(
+                "an object hash in manifest.json".to_owned(),
+            ));
         }
         Ok(Path::new("v1")
             .join(self.household.to_string())
@@ -167,7 +202,7 @@ impl Object {
         let mut hash = blake3::Hasher::new();
         let size = io::copy(&mut regular(path)?, &mut hash)?;
         if size != self.size || hash.finalize().to_hex().as_str() != self.hash {
-            return Err(Error::Integrity);
+            return Err(damaged(path));
         }
         Ok(())
     }
@@ -182,7 +217,7 @@ fn regular(path: &Path) -> Result<File> {
         let name = match part {
             Component::Normal(name) => name,
             Component::RootDir | Component::CurDir => continue,
-            _ => return Err(Error::Integrity),
+            _ => return Err(damaged(path)),
         };
         file = openat(
             &file,
@@ -190,11 +225,11 @@ fn regular(path: &Path) -> Result<File> {
             OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
             Mode::empty(),
         )
-        .map_err(|_| Error::Integrity)?
+        .map_err(|_| damaged(path))?
         .into();
     }
     if !file.metadata()?.is_file() {
-        return Err(Error::Integrity);
+        return Err(damaged(path));
     }
     Ok(file)
 }

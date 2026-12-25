@@ -61,7 +61,8 @@ psql -v ON_ERROR_STOP=1 -c "INSERT INTO core.blobs(household_id,hash,size,sha256
 status=0
 "$bin" backup create --with-blobs || status=$?
 test "$status" = 3
-test -z "$(find offsite -name manifest.json)"
+# A run that fails, as on a full destination, leaves nothing of its own behind.
+test -z "$(ls -A offsite/manual)"
 mkdir -p "data/blobs/v1/$house/af/13"
 touch "data/blobs/v1/$house/af/13/$hash"
 set_path=$("$bin" backup create --with-blobs)
@@ -75,9 +76,11 @@ grep -q 'TABLE DATA m_files ' toc
 grep -q 'TABLE DATA m_photos ' toc
 mv data/blobs/v1/README.txt readme
 ln -s "$work/reader/db/backup.url" data/blobs/v1/README.txt
+sets=$(ls offsite/manual)
 status=0
 "$bin" backup create --with-blobs || status=$?
 test "$status" = 3
+test "$(ls offsite/manual)" = "$sets"
 if grep -R -F -q -f "$work/reader/db/backup.url" offsite; then exit 1; fi
 mv -f readme data/blobs/v1/README.txt
 reject() {
@@ -86,13 +89,20 @@ reject() {
     "$@" || status=$?
     test "$status" = "$expected"
 }
+# A set from a newer server: its database records a migration this one does not have.
+psql -v ON_ERROR_STOP=1 -c "INSERT INTO core.schema_migrations(source,version,name,checksum)
+    VALUES ('core/db',999,'from_a_newer_server',sha256(''::bytea))"
+newer_set=$("$bin" backup create --with-blobs)
+psql -v ON_ERROR_STOP=1 -c "DELETE FROM core.schema_migrations WHERE version=999"
 "$bin" backup verify "$set_path"
 mv "$set_path/blobs" saved
-reject 3 "$bin" backup verify "$set_path"
+reject 3 "$bin" backup verify "$set_path" 2>error
+grep -q "$set_path/blobs/v1/" error
 mv saved "$set_path/blobs"
 cp "$set_path/database.dump" good.dump
 printf X >>"$set_path/database.dump"
-reject 3 "$bin" backup verify "$set_path"
+reject 3 "$bin" backup verify "$set_path" 2>error
+grep -q 'database.dump' error
 mv good.dump "$set_path/database.dump"
 reject 1 "$bin" backup schedule --once 2>failure
 grep -q 'reconnect' failure
@@ -172,12 +182,19 @@ cp "$set_path/database.dump" good.dump
 printf X >>"$set_path/database.dump"
 reject 3 restore --key-file offline.key
 mv good.dump "$set_path/database.dump"
+reject 2 "$bin" restore --from "$newer_set" --key-file offline.key 2>error
+grep -q 'newer build of Stube than this server' error
+test ! -e data/blobs
 test ! -e keys/master.key
 test "$(psql -Atc "SELECT count(*) FROM pg_namespace WHERE nspname='core'")" = 0
 restore --key-file offline.key
 test "$(stat -c %a keys/master.key)" = 600
 cmp offline.key keys/master.key
 test -f "data/blobs/v1/$house/af/13/$hash"
+# The same command again, as after a try that got as far as writing the key.
+reject 2 restore --key-file offline.key 2>error
+grep -q 'already holds data' error
+cmp offline.key keys/master.key
 start
 python3 "$household" "$addr" restored
 test ! -f data/setup-token

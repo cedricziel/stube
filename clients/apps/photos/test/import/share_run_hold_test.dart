@@ -13,6 +13,7 @@ import 'package:photos/import/share_run_hold.dart';
 final class _Keeper implements RunKeeper {
   final calls = <String>[];
   bool allows = true;
+  final sizes = <int?>[];
   VoidCallback? lost;
 
   @override
@@ -27,7 +28,10 @@ final class _Keeper implements RunKeeper {
     required int? total,
     int bytes = 0,
     int? bytesTotal,
-  }) async => calls.add('show $done of $total');
+  }) async {
+    calls.add('show $done of $total');
+    sizes.add(bytesTotal);
+  }
 
   @override
   Future<void> release() async => calls.add('release');
@@ -43,14 +47,15 @@ ImportProgress at(
   String batch = 'b1',
   String? pausedFor,
   bool goesOnByItself = false,
+  (int, int) bytes = (0, 0),
 }) => ImportProgress(
   batchId: batch,
   phase: phase,
   total: total,
   settled: settled,
   leftOut: 0,
-  bytesDone: 0,
-  bytesTotal: 0,
+  bytesDone: bytes.$1,
+  bytesTotal: bytes.$2,
   pausedFor: pausedFor,
   goesOnByItself: goesOnByItself,
 );
@@ -190,6 +195,23 @@ void main() {
     await tester.pump();
 
     expect(keeper.calls, ['hold', 'show 0 of 3']);
+  });
+
+  testWidgets('the bytes are said only while every share knows its size', (
+    tester,
+  ) async {
+    hold();
+    events.add(at(ImportPhase.sending, batch: 'b1', bytes: (40, 40)));
+    await tester.pump();
+    // The second waits its turn: its size is not known, so the bytes would look done.
+    events.add(at(ImportPhase.queued, batch: 'b2'));
+    await tester.pump();
+
+    expect(keeper.sizes, [40, null]);
+
+    events.add(at(ImportPhase.sending, batch: 'b2', bytes: (0, 60)));
+    await tester.pump();
+    expect(keeper.sizes.last, 100);
   });
 
   testWidgets('a disposed hold lets go', (tester) async {

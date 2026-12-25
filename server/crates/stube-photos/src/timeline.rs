@@ -221,6 +221,7 @@ async fn aggregate_buckets(
     record_aggregate(tx.household().uuid());
     sqlx::query_as::<_, (String, i64, String)>(
         "SELECT to_char(a.taken_local, 'YYYY-MM'), count(*)::bigint, \
+         concat((SELECT core.next_version(0))::text, ':', \
          string_agg(concat(a.id::text, ':', a.revision::text, ':', \
            COALESCE(s.version, 0)::text, ':', \
            visible.favourite::int::text, visible.archived::int::text, \
@@ -235,7 +236,7 @@ async fn aggregate_buckets(
                       AND cs.account_id = $2 \
                      WHERE v.household_id = a.household_id AND v.motion_of = a.id \
                        AND v.id = ANY($1::uuid[])), '')), \
-           ';' ORDER BY a.id) \
+           ';' ORDER BY a.id)) \
          FROM unnest($5::uuid[], $6::bool[], $7::bool[], $8::bool[]) \
            AS visible(id, favourite, archived, hidden) \
          JOIN m_photos.assets a ON a.id = visible.id \
@@ -989,6 +990,40 @@ mod tests {
             shown(&mut tx, &alice, TimelineView::Favourites).await,
             vec![(first, true, true)]
         );
+    }
+
+    /// A restored asset holds numbers an old client may already have seen with other values.
+    #[tokio::test]
+    async fn bucket_etags_from_before_a_restore_match_nothing_after_it() {
+        let db = migrated().await;
+        let home = household(db.db(), "A").await;
+        let alice = member(db.db(), home, "owner").await;
+        let mut tx = begin(db.db(), home).await;
+        asset(&mut tx, &alice, Uuid::now_v7(), "2026-07-01 10:00:00").await;
+        let before = buckets(&mut tx, &alice, TimelineView::Timeline, 1000)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        let mut admin = sqlx::PgPool::connect(db.admin_url())
+            .await
+            .unwrap()
+            .acquire()
+            .await
+            .unwrap();
+        stube_db::versions::record_floor(&mut admin).await.unwrap();
+        stube_db::versions::raise_floor(db.db()).await.unwrap();
+
+        let mut tx = begin(db.db(), home).await;
+        // Only to pass the cache of this process, which a restart clears.
+        sqlx::query("UPDATE m_photos.assets SET taken_local = taken_local")
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        let after = buckets(&mut tx, &alice, TimelineView::Timeline, 1000)
+            .await
+            .unwrap();
+        assert_ne!(before.buckets[0].etag, after.buckets[0].etag);
     }
 
     #[test]

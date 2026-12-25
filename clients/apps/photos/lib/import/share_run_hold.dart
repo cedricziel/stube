@@ -70,13 +70,18 @@ final class ShareRunHold {
   void _show() {
     if (!_held) return;
     var done = 0, total = 0, bytes = 0, bytesTotal = 0;
+    // A share whose size is not known yet (one that waits its turn) would make the bytes of the
+    // others look like all of them.
+    var sized = true;
     for (final id in _run) {
       final p = _by[id]!;
       done += p.settled;
       total += p.total;
       bytes += p.bytesDone;
       bytesTotal += p.bytesTotal;
+      sized = sized && p.bytesTotal > 0;
     }
+    if (!sized) bytes = bytesTotal = 0;
     final now = (done, total, bytes, bytesTotal);
     if (now == _shown) return;
     _shown = now;

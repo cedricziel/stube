@@ -5,7 +5,9 @@ use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection};
 use stube_db::sealer::KeyRing;
 
-use super::{Error, Result, copy, data, directory, finish, setting, verify};
+use super::{
+    Error, KnownMigrations, Result, copy, data, directory, finish, newer, setting, verify,
+};
 
 fn check_key(manifest: &verify::Manifest, key: &str) -> Result<()> {
     let ring = KeyRing::parse(key).map_err(|_| Error::Key)?;
@@ -51,14 +53,29 @@ async fn empty(conn: &mut PgConnection) -> Result<()> {
     Ok(())
 }
 
-pub(super) async fn restore(path: &str, key_file: Option<&str>) -> Result<PathBuf> {
+pub(super) async fn restore(
+    path: &str,
+    key_file: Option<&str>,
+    known: &KnownMigrations,
+) -> Result<PathBuf> {
     let set = Path::new(path);
     let manifest = verify::inspect(set).await?;
+    newer::check(set, &manifest.stube_version, known).await?;
     let target = setting("STUBE_SERVER__MASTER_KEY_FILE", "/keys/master.key");
     let source = match (target.try_exists()?, key_file) {
         (true, None) => target.as_path(),
         (false, Some(file)) => Path::new(file),
-        _ => return Err(Error::Key),
+        // An earlier try may have written this key, and then the key is not what is wrong.
+        (true, Some(_)) => {
+            let (_, admin) = verify::credentials()?;
+            empty(&mut PgConnection::connect(admin.as_str()).await?).await?;
+            return Err(if data().try_exists()? {
+                Error::Occupied
+            } else {
+                Error::Key
+            });
+        }
+        (false, None) => return Err(Error::Key),
     };
     let key = fs::read_to_string(source).map_err(|_| Error::Key)?;
     check_key(&manifest, &key)?;
@@ -82,7 +99,7 @@ pub(super) async fn restore(path: &str, key_file: Option<&str>) -> Result<PathBu
         let dest = stage.path().join(name);
         copy(&set.join("blobs").join(name), &dest)?;
         if super::checksum(&dest)? != *hash {
-            return Err(Error::Integrity);
+            return Err(super::damaged(&set.join("blobs").join(name)));
         }
     }
     empty(&mut conn).await?;

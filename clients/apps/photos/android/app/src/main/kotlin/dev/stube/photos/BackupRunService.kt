@@ -155,6 +155,7 @@ class BackupRunService : Service() {
                 .setContentTitle(text.title)
                 // Beside the title, so it shows collapsed too.
                 .setSubText(text.count)
+                .setContentText(text.detail)
                 .setProgress(text.bar?.max ?: 0, text.bar?.progress ?: 0, text.bar == null)
                 .setContentIntent(open)
                 .setOngoing(true)
