@@ -16,9 +16,9 @@ const List<String> ledgerStatuses = <String>[
   'failed',
 ];
 
-/// Schema version this build writes. It also reads version 1 and upgrades it in place: the
-/// rows stay, the new columns start empty (no wait, no pause).
-const int ledgerSchemaVersion = 2;
+/// Schema version this build writes. It also reads versions 1 and 2 and upgrades them in place:
+/// the rows stay, the new columns start empty (no wait, no pause, no shared album).
+const int ledgerSchemaVersion = 3;
 
 /// A device the account backs up from. Times are Unix milliseconds (UTC).
 @DataClassName('DeviceRow')
@@ -133,6 +133,10 @@ class Assets extends Table {
   /// new generation never inherits it. Added in schema 2.
   IntColumn get retryNotBefore => integer().nullable()();
 
+  /// The ids of the iCloud Shared Albums the item was listed from, as a JSON list; empty for an
+  /// item of the library itself. Added in schema 3.
+  TextColumn get sharedAlbumIds => text().nullable()();
+
   @override
   Set<Column<Object>> get primaryKey => {deviceId, localId, resource};
 }
@@ -204,13 +208,15 @@ class LedgerDatabase extends _$LedgerDatabase {
     // Drift routes every version change here, downgrades included.
     onUpgrade: (m, from, to) async {
       if (from > to) throw LedgerSchemaTooNew(found: from, supported: to);
-      if (from == 1 && to == 2) {
-        // Nullable columns only: every row is kept as it is, with no wait and no pause. All
-        // or nothing, and a column an earlier attempt already made is not made twice.
+      if ((from == 1 || from == 2) && to == 3) {
+        // Nullable columns only: every row is kept as it is, with no wait, no pause and no
+        // shared album. All or nothing, and a column an earlier attempt already made is not
+        // made twice.
         await transaction(() async {
           await _addColumnOnce(m, devices, devices.storageScope);
           await _addColumnOnce(m, devices, devices.storageRecheckAt);
           await _addColumnOnce(m, assets, assets.retryNotBefore);
+          await _addColumnOnce(m, assets, assets.sharedAlbumIds);
         });
         return;
       }

@@ -105,6 +105,7 @@ Future<ScanOutcome> scanLibrary(
               resource: r,
               modifiedAt: asset.modifiedAt,
               takenAt: asset.takenAt,
+              sharedAlbums: asset.sharedAlbums,
             ),
           );
         }

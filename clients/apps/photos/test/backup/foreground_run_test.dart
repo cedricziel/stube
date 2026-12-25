@@ -700,6 +700,31 @@ void main() {
         );
       }
 
+      test('nothing_of_an_unticked_shared_album_is_sent', () async {
+        library.assetList = [];
+        library.shared = {
+          'trip': [photo(9), photo(8)],
+        };
+        library.onOpen = (n) {
+          if (n >= 2) now = _offline;
+        };
+        await runOnce(with_: runner(sharedAlbums: {'trip'}, stagedAhead: 8));
+        library.onOpen = null;
+        now = _wifi;
+        library.opened.clear();
+        linker.requests.clear();
+        // Unticked, and its rows could not be dropped when that was saved.
+        library.shared = {};
+
+        final ended = await runOnce(with_: runner());
+
+        expect((ended.uploaded, ended.stopReason), (0, null));
+        expect(linker.requests, isEmpty);
+        expect(await ledger.asset(key('p9')), isNull);
+        expect(await ledger.asset(key('p8')), isNull);
+        expect(stagedFiles(), 0);
+      });
+
       test('a_leftover_upload_outside_them_is_not_sent', () async {
         library.assetList = [photo(4), photo(1)];
         var seen = 0;
