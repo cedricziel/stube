@@ -14,14 +14,15 @@ use stube_sdk::{
 };
 use uuid::Uuid;
 
+mod api;
 pub mod shopping;
 
 #[cfg(test)]
 mod tests;
 
 /// The household Tasks module.
-#[derive(Debug, Clone, Copy)]
-pub struct Tasks;
+#[derive(Debug, Default)]
+pub struct Tasks(std::sync::OnceLock<ModuleCtx>);
 
 fn item_type() -> AuthzTypeDef {
     AuthzTypeDef::new("item")
@@ -33,8 +34,31 @@ fn item_type() -> AuthzTypeDef {
 impl Module for Tasks {
     fn manifest(&self) -> Manifest {
         Manifest::new("tasks", env!("CARGO_PKG_VERSION"))
-            .contract("^1.7")
-            .capabilities(&[Capability::Db, Capability::Authz])
+            .contract("^1.17")
+            .capabilities(&[Capability::Db, Capability::Authz, Capability::Mcp])
+    }
+
+    fn start(&self, ctx: ModuleCtx) -> BoxFuture<'_, Result<(), ModuleError>> {
+        Box::pin(async move {
+            self.0
+                .set(ctx)
+                .map_err(|_| ModuleError("Tasks already started".into()))
+        })
+    }
+
+    fn call_tool<'a>(
+        &'a self,
+        call: &'a dyn stube_sdk::mcp::ToolCallCtx,
+        action: &'a str,
+        args: serde_json::Value,
+    ) -> BoxFuture<'a, Result<serde_json::Value, Problem>> {
+        Box::pin(async move {
+            let ctx = self
+                .0
+                .get()
+                .ok_or_else(|| Problem::core(stube_sdk::CoreProblem::Internal))?;
+            api::call(ctx, call, action, args).await
+        })
     }
 
     fn migrations(&self) -> &'static [Migration] {
@@ -46,9 +70,10 @@ impl Module for Tasks {
     }
 
     fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
+        api::contribute(contributions)?;
         contributions.add(item_type());
-        contributions.add::<Box<dyn ObjectResolver>>(Box::new(Self));
-        contributions.add::<Box<dyn Exporter>>(Box::new(Self));
+        contributions.add::<Box<dyn ObjectResolver>>(Box::new(Self::default()));
+        contributions.add::<Box<dyn Exporter>>(Box::new(Self::default()));
         contributions.add(ClientSurface::new().route("/tasks/shopping"));
         let empty = json!({"type":"object","properties":{},"additionalProperties":false});
         contributions.add(SettingsSchema::new(empty.clone(), empty));

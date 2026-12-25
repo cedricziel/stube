@@ -24,5 +24,5 @@
 
 ## 6. Demonstrate the household outcome
 
-- [ ] 6.1 Start with `two_accounts_share_one_number`. Exercise authenticated import, edit, refresh, export and denied access through the gateway. Document setup and the synthetic two-phone drill, including a private sentinel and independent export inspection.
+- [x] 6.1 Start with `two_accounts_share_one_number`. Exercise authenticated import, edit, refresh, export and denied access through the gateway. Document setup and the synthetic two-phone drill, including a private sentinel and independent export inspection.
 - [ ] 6.2 Record the two-phone result before closing #1610. Run focused checks, verify and applicable required CI on every PR.
