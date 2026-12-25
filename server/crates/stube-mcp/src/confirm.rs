@@ -52,7 +52,7 @@ pub trait Nonces: Send + Sync {
         expires: u64,
     ) -> BoxFuture<'_, Result<bool, Problem>>;
 
-    /// Forgets `nonce`, after the call it was claimed for failed.
+    /// Forgets `nonce`, after the tool refused the call it was claimed for.
     fn release(&self, household: HouseholdId, nonce: Uuid) -> BoxFuture<'_, Result<(), Problem>>;
 }
 
@@ -178,7 +178,7 @@ pub struct Caller<'a> {
 pub enum Decision {
     /// Run it.
     Run,
-    /// Run it on this confirmation, now used; release it if the call fails.
+    /// Run it on this confirmation, now used; release it if the tool refuses.
     Confirmed(Uuid),
     /// Ask first.
     Ask(Box<InputRequiredResult>),
@@ -396,8 +396,8 @@ impl Confirm {
         ))))
     }
 
-    /// Gives a confirmation back after its call failed, so the person need not be asked
-    /// again. A failure is logged: the next try then asks.
+    /// Gives a confirmation back after the tool refused the call and changed nothing, so
+    /// the person need not be asked again. A failure is logged: the next try then asks.
     pub async fn release(&self, household: HouseholdId, nonce: Uuid) {
         if let Err(problem) = self.nonces.release(household, nonce).await {
             tracing::warn!(

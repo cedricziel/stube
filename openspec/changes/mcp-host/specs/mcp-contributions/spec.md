@@ -217,7 +217,7 @@ The confirmation message SHALL be built only from the tool's title, the number o
 
 ### Requirement: Confirmation state is single-use and tamper-proof
 
-The `requestState` SHALL be authenticated-encrypted, bound to account, client, household, tool name and arguments hash, and expire after 5 minutes. Each SHALL be consumed by its first successful use; a use whose tool fails SHALL NOT consume it. A missing, altered, expired, mismatched or consumed state SHALL produce a fresh confirmation request, not a run.
+The `requestState` SHALL be authenticated-encrypted, bound to account, client, household, tool name and arguments hash, and expire after 5 minutes. Each SHALL be consumed by its first successful use; a use whose tool refuses the call (a 4xx problem) SHALL NOT consume it, and one whose tool fails in any other way SHALL. A missing, altered, expired, mismatched or consumed state SHALL produce a fresh confirmation request, not a run.
 
 #### Scenario: State replayed with other arguments
 
@@ -233,6 +233,11 @@ The `requestState` SHALL be authenticated-encrypted, bound to account, client, h
 
 - **WHEN** a client confirms `photos_empty_trash` and then sends the same accepted retry again with a new idempotency key
 - **THEN** the second call returns a new `input_required` result and does not run
+
+#### Scenario: Tool breaks after a confirmation
+
+- **WHEN** a confirmed destructive call ends in an internal error and the client sends the same accepted retry again
+- **THEN** the server returns a new `input_required` result and does not run the tool
 
 ### Requirement: Fallback without elicitation
 
