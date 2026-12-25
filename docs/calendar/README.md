@@ -45,3 +45,22 @@ household on the two phones. Keep the display zones above.
 4. Record the server revision, phone OS and app versions, zones and pass or
    failure per step. Omit credentials and calendar contents. Remove the test
    calendars and revoke the test app passwords.
+
+## Check a file before sharing
+
+Run the local format check from the repository root with Rust installed.
+
+```sh
+cargo run --quiet -p stube-ical --example check-series < docs/calendar/pickup-moved.ics
+```
+
+The check reads standard input, leaves the file untouched and sends no event
+data to a server. A successful check means the file fits this first profile.
+Read the event details yourself before sharing. A title can still be private.
+
+The reader accepts UTF-8 with CRLF endings up to 1 MiB. Use the examples as
+templates. Include one time zone, a weekly event with a count of 1–520 and
+at most one moved occurrence in the same zone. Extra properties, alarms,
+attendees, private classifications and additional series are rejected. A
+calendar app may export a valid file outside this narrow profile. Keep the
+original and avoid deleting fields to force an import.

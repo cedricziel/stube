@@ -5410,6 +5410,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "stube-ical"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+]
+
+[[package]]
 name = "stube-identity"
 version = "0.1.0"
 dependencies = [

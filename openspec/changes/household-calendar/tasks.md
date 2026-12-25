@@ -4,7 +4,7 @@
 
 ## 2. Keep unrelated appointments out of an import
 
-- [ ] 2.1 Start with `rejects_mixed_calendar` and `preserves_pickup_bytes`. Build the bounded single-series reader for Calendar so importing a shared event cannot silently include another appointment. Preserve source bytes for export.
+- [x] 2.1 Start with `rejects_mixed_calendar` and `preserves_pickup_bytes`. Build the bounded single-series reader for Calendar so importing a shared event cannot silently include another appointment. Preserve source bytes for export.
 
 ## 3. Persist one household's series
 

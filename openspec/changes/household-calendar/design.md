@@ -47,3 +47,14 @@ writes. Keep the module off by default until the two-phone drill succeeds.
 Reject unsupported filters explicitly. Exercise the supported clients'
 actual requests before claiming compatibility. A member can keep an already
 downloaded copy after leaving. Revocation prevents future access.
+
+## Initial file profile
+
+The local check and import reader share the pure stube-ical helper. Start
+with the two drill files' explicit VTIMEZONE, zoned start and end, uppercase
+properties, weekly COUNT up to 520 (ten years of weekly occurrences) and at
+most one exception. Reject additional properties, including CLASS and alarms,
+rather than passing hidden data to another member. The local check reads
+stdin and never logs fields. It checks structure, not the accuracy of supplied
+zone rules or the sensitivity of text. Revisit the profile against actual
+phone exports before enabling CalDAV.
