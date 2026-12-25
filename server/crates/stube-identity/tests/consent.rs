@@ -235,9 +235,12 @@ async fn mcp_sections_rendered_and_granted_atomically() {
     assert!(page.body.contains(WRITE_TITLE), "{}", page.body);
     assert!(page.body.contains("can see, change and delete"));
     assert!(page.body.contains(
-        "<li class=\"warning\">It can make these changes and deletions without asking you each time.</li>"
+        "<li>It asks you before it uses a tool that can delete or overwrite. If the app cannot ask, Stube refuses.</li>"
     ));
-    assert!(!page.body.contains("unattended"), "{}", page.body);
+    assert!(
+        page.body
+            .contains("Let it delete or overwrite without asking me")
+    );
     assert!(page.body.contains(CHOICE_LABEL));
     assert_eq!(spy.granted_calls(), 0);
     assert_eq!(approvals(&fx).await.len(), 0);

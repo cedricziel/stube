@@ -22,10 +22,11 @@ use inprocess::{base_env, serve, sources};
 use stube::server;
 use stube_db::households::Households;
 use stube_db::testing::TestDb;
+use stube_identity::accounts::Accounts;
 use stube_identity::authn::session::{Amr, NewSession, Sessions};
 use stube_identity::clock::{Clock as _, SystemClock};
-use stube_sdk::AccountId;
 use stube_sdk::db::sqlx;
+use stube_sdk::{AccountId, HouseholdId, Role};
 use tempfile::TempDir;
 
 /// The PKCE verifier and its S256 challenge.
@@ -323,6 +324,31 @@ fn authorize_page(addr: &str, cookie: &str, client: &str, scope: &str, resource:
 
 /// Answers `page` with `decision`.
 fn answer(addr: &str, cookie: &str, page: &Reply, decision: &str) -> Reply {
+    answer_with(addr, cookie, page, decision, &[])
+}
+
+/// [`answer`] with `extra` form fields.
+fn answer_with(
+    addr: &str,
+    cookie: &str,
+    page: &Reply,
+    decision: &str,
+    extra: &[(&str, &str)],
+) -> Reply {
+    let mut fields = vec![
+        ("csrf", page.field("csrf")),
+        ("request", page.field("request")),
+        ("decision", decision.to_owned()),
+    ];
+    fields.extend(
+        extra
+            .iter()
+            .map(|(name, value)| (*name, (*value).to_owned())),
+    );
+    let fields: Vec<_> = fields
+        .iter()
+        .map(|(name, value)| (*name, value.as_str()))
+        .collect();
     call(
         addr,
         "POST",
@@ -332,12 +358,61 @@ fn answer(addr: &str, cookie: &str, page: &Reply, decision: &str) -> Reply {
             ("Origin", &format!("http://{addr}")),
             ("Content-Type", "application/x-www-form-urlencoded"),
         ],
-        &form(&[
-            ("csrf", &page.field("csrf")),
-            ("request", &page.field("request")),
-            ("decision", decision),
-        ]),
+        &form(&fields),
     )
+}
+
+/// Makes `alice` a guest, waits until no approval has the unattended choice, and makes
+/// them a member again.
+async fn demote_and_promote(db: &TestDb) {
+    let pool = sqlx::PgPool::connect(db.admin_url()).await.unwrap();
+    let (household, alice): (HouseholdId, AccountId) =
+        sqlx::query_as("SELECT household_id, account_id FROM core.memberships")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let owner = AccountId::new();
+    sqlx::query(
+        "INSERT INTO core.accounts (id, kind, username, display_name, created_at) \
+         VALUES ($1, 'person', 'olga', 'olga', now())",
+    )
+    .bind(owner)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core.memberships (household_id, account_id, role, created_at) \
+         VALUES ($1, $2, 'owner', now())",
+    )
+    .bind(household)
+    .bind(owner)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let accounts = Accounts::new(db.db().clone());
+    accounts
+        .change_role(household, owner, alice, Role::Guest)
+        .await
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM core.mcp_approvals WHERE unattended_writes \
+         AND revoked_at IS NULL)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap()
+    {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the choice outlived the demotion"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    accounts
+        .change_role(household, owner, alice, Role::Member)
+        .await
+        .unwrap();
 }
 
 /// The number of active MCP approvals.
@@ -765,21 +840,25 @@ async fn a_restore_asks_first_and_runs_once_confirmed() {
         start_with(&db, &dir, vec![Box::new(stube_files::Files::default())]).await;
     let cookie = format!("__Host-stube_session={}", signed_in_member(&db).await);
     let client = register(&addr);
-    let page = authorize_page(&addr, &cookie, &client, "files:write", "mcp");
-    let code = answer(&addr, &cookie, &page, "allow")
-        .location_param("code")
-        .unwrap();
-    let tokens = json(&token_request(
-        &addr,
-        &[
-            ("grant_type", "authorization_code"),
-            ("client_id", &client),
-            ("code", &code),
-            ("redirect_uri", REDIRECT),
-            ("code_verifier", VERIFIER),
-        ],
-    ));
-    let access = tokens["access_token"].as_str().unwrap();
+    let approve = |extra: &[(&str, &str)]| {
+        let page = authorize_page(&addr, &cookie, &client, "files:write", "mcp");
+        let code = answer_with(&addr, &cookie, &page, "allow", extra)
+            .location_param("code")
+            .unwrap();
+        let tokens = json(&token_request(
+            &addr,
+            &[
+                ("grant_type", "authorization_code"),
+                ("client_id", &client),
+                ("code", &code),
+                ("redirect_uri", REDIRECT),
+                ("code_verifier", VERIFIER),
+            ],
+        ));
+        (page, tokens["access_token"].as_str().unwrap().to_owned())
+    };
+    let (page, access) = approve(&[]);
+    let access = access.as_str();
     let file = "stube:files:file:0190aa00-0000-7000-8000-000000000001";
     let restore = serde_json::json!({
         "name": "files_restore_version",
@@ -801,7 +880,7 @@ async fn a_restore_asks_first_and_runs_once_confirmed() {
         .unwrap();
     assert!(message.contains(file), "{message}");
 
-    let mut confirmed = restore;
+    let mut confirmed = restore.clone();
     confirmed["requestState"] = asked["requestState"].clone();
     confirmed["inputResponses"] =
         serde_json::json!({"confirm": {"action": "accept", "content": {"confirm": true}}});
@@ -809,5 +888,29 @@ async fn a_restore_asks_first_and_runs_once_confirmed() {
     assert_eq!(
         ran["_meta"]["dev.stube/problem"]["type"], "urn:stube:problem:not-found",
         "{ran}"
+    );
+
+    // What the refusal tells the person to do: approve again with the box on the page.
+    let label = page
+        .body
+        .find("Let it delete or overwrite without asking me")
+        .unwrap();
+    let start = page.body[..label].rfind("name=\"choice.").unwrap() + "name=\"".len();
+    let box_name = page.body[start..].split('"').next().unwrap();
+    let (_, access) = approve(&[(box_name, "on")]);
+    let ran = run_tool(&addr, &access, &serde_json::json!({}), restore.clone());
+    assert_eq!(
+        ran["_meta"]["dev.stube/problem"]["type"], "urn:stube:problem:not-found",
+        "{ran}"
+    );
+
+    // The choice ends with the membership it was made in, and a promotion does not bring
+    // it back.
+    demote_and_promote(&db).await;
+    let refused = run_tool(&addr, &access, &serde_json::json!({}), restore);
+    assert_eq!(
+        refused["_meta"]["dev.stube/problem"]["type"],
+        "urn:stube:problem:mcp:confirmation-required",
+        "{refused}"
     );
 }

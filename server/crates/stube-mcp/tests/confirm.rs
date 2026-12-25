@@ -4,8 +4,8 @@
 
 #![expect(clippy::unwrap_used, reason = "tests fail by panicking")]
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use axum::body::Body;
@@ -15,7 +15,7 @@ use stube_db::households::Households;
 use stube_db::migrate::migrate;
 use stube_db::sealer::{KeyRing, PgSealer};
 use stube_db::testing::TestDb;
-use stube_mcp::approvals::Approval;
+use stube_mcp::approvals::{Approval, Approvals};
 use stube_mcp::audit::{Audit, Memory, Outcome};
 use stube_mcp::auth::Approved;
 use stube_mcp::catalog::{Catalog, Enablement};
@@ -28,6 +28,7 @@ use stube_sdk::mcp::{Exposure, ToolAnnotations, ToolCallCtx, ToolSpec};
 use stube_sdk::principal::{Jti, Scopes};
 use stube_sdk::{
     AccountId, BoxFuture, ClientId, CoreProblem, HouseholdId, Principal, PrincipalKind, Problem,
+    Role,
 };
 use tower::ServiceExt as _;
 
@@ -54,11 +55,11 @@ impl HouseholdModules for DemoOn {
     }
 }
 
-/// A module that counts its runs and fails while told to.
+/// A module that counts its runs and fails with what it is told to.
 #[derive(Default)]
 struct Module {
     runs: AtomicUsize,
-    fail: AtomicBool,
+    fail: Mutex<Option<CoreProblem>>,
 }
 
 impl Dispatch for Module {
@@ -70,12 +71,11 @@ impl Dispatch for Module {
         _: Value,
     ) -> BoxFuture<'a, Result<Value, Problem>> {
         self.runs.fetch_add(1, Ordering::SeqCst);
-        let failed = self.fail.load(Ordering::SeqCst);
+        let failed = *self.fail.lock().unwrap();
         Box::pin(async move {
-            if failed {
-                Err(Problem::core(CoreProblem::Conflict))
-            } else {
-                Ok(json!({"done": true}))
+            match failed {
+                Some(problem) => Err(Problem::core(problem)),
+                None => Ok(json!({"done": true})),
             }
         })
     }
@@ -83,7 +83,11 @@ impl Dispatch for Module {
 
 fn spec(action: &str, title: &str, exposure: Exposure) -> ToolSpec {
     let mut tool = ToolSpec::builder(action, title, "Does a demo thing")
-        .input_schema(json!({"type": "object", "additionalProperties": true}))
+        .input_schema(json!({
+            "type": "object",
+            "properties": {"photos": {"type": "array", "title": "photos"}},
+            "additionalProperties": true,
+        }))
         .output_schema(json!({"type": "object"}))
         .annotations(ToolAnnotations::new(false, true, true, false))
         .build()
@@ -98,8 +102,33 @@ struct Harness {
     module: Arc<Module>,
     rows: Arc<Memory>,
     confirm: Confirm,
+    stored: Arc<Stored>,
     household: HouseholdId,
     account: AccountId,
+}
+
+/// The approval as the database has it now; the one on the request may be older.
+struct Stored(Mutex<Option<Approval>>);
+
+impl Approvals for Stored {
+    fn lookup(
+        &self,
+        _: HouseholdId,
+        _: AccountId,
+        _: &ClientId,
+    ) -> BoxFuture<'_, Result<Option<Approval>, Problem>> {
+        let approval = self.0.lock().unwrap().clone();
+        Box::pin(async move { Ok(approval) })
+    }
+}
+
+fn approval(unattended_writes: bool) -> Approval {
+    Approval {
+        tool_snapshot: vec!["demo_delete".to_owned(), "demo_publish".to_owned()],
+        scopes: vec!["demo:write".to_owned()],
+        unattended_writes,
+        version: 1,
+    }
 }
 
 /// One call; the defaults are a client that can ask, without standing agreement.
@@ -109,6 +138,7 @@ struct Call<'a> {
     client: &'a str,
     household: HouseholdId,
     unattended: bool,
+    role: Option<Role>,
     capabilities: Value,
     answer: Option<(&'a str, Value)>,
 }
@@ -134,9 +164,11 @@ impl Harness {
         let sealer = PgSealer::new(KeyRing::generate(1).unwrap().0);
         let rows = Arc::new(Memory::default());
         let audit = Arc::new(Audit::new(rows.clone(), &sealer));
+        let stored = Arc::new(Stored(Mutex::new(Some(approval(false)))));
         let confirm = Confirm::new(
             Arc::new(sealer),
             Arc::new(PgNonces::new(test_db.db().clone())),
+            stored.clone(),
         );
         let module = Arc::new(Module::default());
         let app = endpoint::router(
@@ -163,6 +195,7 @@ impl Harness {
             module,
             rows,
             confirm,
+            stored,
             household,
             account: AccountId::new(),
         }
@@ -175,12 +208,16 @@ impl Harness {
             client: "agent",
             household: self.household,
             unattended: false,
+            role: Some(Role::Member),
             capabilities: json!({"elicitation": {}}),
             answer: None,
         }
     }
 
     async fn send(&self, call: Call<'_>) -> Value {
+        if let Some(stored) = self.stored.0.lock().unwrap().as_mut() {
+            stored.unattended_writes = call.unattended;
+        }
         let mut params = json!({
             "name": call.tool,
             "arguments": call.args,
@@ -205,29 +242,31 @@ impl Harness {
                     .to_string(),
             ))
             .unwrap();
-        request.extensions_mut().insert(
-            Principal::mint(
-                PrincipalKind::Agent,
-                Jti::new("t"),
-                Scopes::from_iter(["demo:write"]),
-            )
-            .with_household_id(call.household)
-            .with_account_id(self.account)
-            .with_client_id(ClientId::new(call.client)),
-        );
+        let mut principal = Principal::mint(
+            PrincipalKind::Agent,
+            Jti::new("t"),
+            Scopes::from_iter(["demo:write"]),
+        )
+        .with_household_id(call.household)
+        .with_account_id(self.account)
+        .with_client_id(ClientId::new(call.client));
+        if let Some(role) = call.role {
+            principal = principal.with_membership_role(role);
+        }
+        request.extensions_mut().insert(principal);
         request.extensions_mut().insert(Approved(Arc::new(Approval {
             tool_snapshot: vec![call.tool.to_owned()],
-            scopes: vec!["demo:write".to_owned()],
-            unattended_writes: call.unattended,
-            version: 1,
+            // The opposite of what is stored, as after the choice changed: never used.
+            ..approval(!call.unattended)
         })));
         let response = self.app.clone().oneshot(request).await.unwrap();
         let body = axum::body::to_bytes(response.into_body(), 1 << 20)
             .await
             .unwrap();
         let document: Value = serde_json::from_slice(&body).unwrap();
-        assert!(document["result"].is_object(), "{document}");
-        document["result"].clone()
+        // A broken tool is a JSON-RPC error instead of a result.
+        let result = document.get("result").or(document.get("error")).unwrap();
+        result.clone()
     }
 
     /// Asks for a deletion and returns the state of the question.
@@ -273,10 +312,7 @@ async fn destructive_call_asks_first() {
     state(&result);
     let question = &result["inputRequests"]["confirm"]["params"];
     assert_eq!(question["mode"], "form");
-    assert_eq!(
-        question["message"],
-        format!("Delete item: 1 object: {ITEM}")
-    );
+    assert_eq!(question["message"], format!("Delete item: item {ITEM}"));
     assert_eq!(
         question["requestedSchema"]["properties"]["confirm"]["type"],
         "boolean"
@@ -400,21 +436,41 @@ async fn state_used_twice_reasks() {
     assert_eq!(harness.runs(), 1);
 }
 
-#[tokio::test]
-async fn failed_run_gives_the_confirmation_back() {
-    let harness = Harness::new().await;
+/// The same answer sent again after a run that failed with `failure`.
+async fn answer_again_after(harness: &Harness, failure: CoreProblem) -> Value {
     let state = harness.asked().await;
     let retry = || Call {
         answer: Some((&state, accept())),
         ..harness.delete()
     };
-    harness.module.fail.store(true, Ordering::SeqCst);
-    assert_eq!(problem(&harness.send(retry()).await)["status"], 409);
-    harness.module.fail.store(false, Ordering::SeqCst);
+    *harness.module.fail.lock().unwrap() = Some(failure);
+    let failed = harness.send(retry()).await;
+    assert_ne!(failed["resultType"], "input_required", "{failed}");
+    *harness.module.fail.lock().unwrap() = None;
+    harness.send(retry()).await
+}
 
-    let result = harness.send(retry()).await;
+#[tokio::test]
+async fn refused_run_gives_the_confirmation_back() {
+    for refusal in [
+        CoreProblem::Conflict,
+        CoreProblem::NotFound,
+        CoreProblem::Validation,
+    ] {
+        let harness = Harness::new().await;
+        let result = answer_again_after(&harness, refusal).await;
+        assert_eq!(result["resultType"], "complete", "{refusal:?}: {result}");
+        assert_eq!(harness.runs(), 2);
+    }
+}
 
-    assert_eq!(result["resultType"], "complete", "{result}");
+/// The tool may have taken effect before it broke, so one "yes" must not run it again.
+#[tokio::test]
+async fn broken_run_keeps_the_confirmation_used() {
+    let harness = Harness::new().await;
+    let result = answer_again_after(&harness, CoreProblem::Internal).await;
+    state(&result);
+    assert_eq!(harness.runs(), 1);
 }
 
 #[tokio::test]
@@ -434,8 +490,59 @@ async fn message_contains_no_user_text() {
         .unwrap();
     assert_eq!(
         message,
-        format!("Delete item: 2 objects: {ITEM}, {OTHER_ITEM}")
+        format!("Delete item: items (2): {ITEM}, {OTHER_ITEM}")
     );
+}
+
+/// The question names every single object and says how many a list holds, whatever comes
+/// first in the arguments.
+#[tokio::test]
+async fn message_names_single_objects_and_counts_lists() {
+    const ALBUM: &str = "stube:photos:album:0190aa00-0000-7000-8000-000000000003";
+    let harness = Harness::new().await;
+    let photo = |n: usize| format!("stube:photos:asset:0190aa00-0000-7000-8000-{n:012}");
+    let photos = |count| (1..=count).map(photo).collect::<Vec<_>>();
+    let ten = photos(10).join(", ");
+    // JSON object fields arrive in their sorted order here, so "zz" follows the list.
+    for (args, expected) in [
+        (
+            json!({"id": ALBUM, "photos": photos(10)}),
+            format!("album {ALBUM}; photos (10): {ten}"),
+        ),
+        (
+            json!({"id": ALBUM, "photos": photos(11)}),
+            format!("album {ALBUM}; photos (11): {ten}, and 1 more"),
+        ),
+        (
+            json!({"photos": photos(37), "zz": ALBUM}),
+            format!("album {ALBUM}; photos (37): {ten}, and 27 more"),
+        ),
+        (
+            json!({"photos": photos(11), "to": {"id": ALBUM}, "zz": ITEM}),
+            format!("album {ALBUM}; item {ITEM}; photos (11): {ten}, and 1 more"),
+        ),
+        // Repeats count once, also when the list names a single object again.
+        (
+            json!({"id": photo(1), "photos": [photo(1), photo(2), photo(2)]}),
+            format!("asset {}; photos (2): {}, {}", photo(1), photo(1), photo(2)),
+        ),
+        // A list without a name of its own.
+        (
+            json!({"targets": [ALBUM, {"id": ITEM}]}),
+            format!("objects (2): {ALBUM}, {ITEM}"),
+        ),
+    ] {
+        let result = harness
+            .send(Call {
+                args,
+                ..harness.delete()
+            })
+            .await;
+        assert_eq!(
+            result["inputRequests"]["confirm"]["params"]["message"],
+            format!("Delete item: {expected}")
+        );
+    }
 }
 
 #[tokio::test]
@@ -454,6 +561,68 @@ async fn unattended_approval_skips_question() {
     }
 
     assert_eq!(harness.runs(), 2);
+}
+
+/// The box is not for guests, also when they ticked it before they became one.
+#[tokio::test]
+async fn unattended_approval_does_not_outlive_the_role() {
+    for role in [Some(Role::Guest), None] {
+        let harness = Harness::new().await;
+        let call = |capabilities| Call {
+            unattended: true,
+            role,
+            capabilities,
+            ..harness.delete()
+        };
+
+        state(&harness.send(call(json!({"elicitation": {}}))).await);
+        let refused = harness.send(call(json!({}))).await;
+
+        assert_eq!(
+            problem(&refused)["type"],
+            "urn:stube:problem:mcp:confirmation-required"
+        );
+        assert_eq!(harness.runs(), 0);
+    }
+}
+
+/// The request was let in on an older approval; the one stored now lists other tools.
+#[tokio::test]
+async fn tool_missing_from_the_stored_approval_does_not_run() {
+    let harness = Harness::new().await;
+    harness
+        .stored
+        .0
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .tool_snapshot = vec!["demo_publish".to_owned()];
+
+    for unattended in [true, false] {
+        let result = harness
+            .send(Call {
+                unattended,
+                ..harness.delete()
+            })
+            .await;
+        assert_eq!(result["code"], -32602, "{result}");
+    }
+    assert_eq!(harness.runs(), 0);
+}
+
+#[tokio::test]
+async fn revoked_approval_runs_nothing_destructive() {
+    let harness = Harness::new().await;
+    *harness.stored.0.lock().unwrap() = None;
+
+    let result = harness.send(harness.delete()).await;
+
+    assert_eq!(
+        problem(&result)["type"],
+        "urn:stube:problem:unauthenticated"
+    );
+    assert_eq!(harness.runs(), 0);
 }
 
 #[tokio::test]
@@ -476,7 +645,7 @@ async fn unattended_approval_does_not_skip_exposing_tool() {
     );
     // Ticking the box would not help here, so the refusal does not suggest it.
     let detail = problem["detail"].as_str().unwrap();
-    assert!(!detail.contains("unattended"), "{detail}");
+    assert!(!detail.contains("tick"), "{detail}");
     assert_eq!(harness.runs(), 0);
 }
 
@@ -502,8 +671,8 @@ async fn client_without_elicitation_gets_confirmation_required() {
         assert_eq!(
             result["content"][0]["text"],
             "Stube did not run \"Delete item\", because this app cannot show you a question \
-             first. To allow it, connect the app to Stube again and tick \"Allow unattended \
-             writes\"."
+             first. To allow it, connect the app to Stube again and tick \"Let it delete \
+             or overwrite without asking me\"."
         );
         assert_eq!(
             harness.outcomes().last(),
@@ -511,6 +680,18 @@ async fn client_without_elicitation_gets_confirmation_required() {
         );
     }
     assert_eq!(harness.runs(), 0);
+}
+
+/// A guest never gets the box, so the refusal does not tell them to tick it.
+#[test]
+fn a_guest_is_not_sent_to_a_choice_they_cannot_make() {
+    let tool = spec("delete", "Delete item", Exposure::DeletesData);
+    let detail = |role| {
+        let problem = stube_mcp::confirm::required(&tool, Some(role));
+        problem.detail().unwrap().to_owned()
+    };
+    assert!(detail(Role::Member).contains("tick"));
+    assert!(detail(Role::Guest).ends_with("It needs an app that can ask."));
 }
 
 #[tokio::test]
@@ -521,12 +702,6 @@ async fn expired_state_reasks() {
         .with_household_id(harness.household)
         .with_account_id(harness.account)
         .with_client_id(ClientId::new("agent"));
-    let approval = Approval {
-        tool_snapshot: Vec::new(),
-        scopes: Vec::new(),
-        unattended_writes: false,
-        version: 1,
-    };
     let args = json!({"id": ITEM});
     let request = stube_mcp::confirm::Request {
         name: "demo_delete",
@@ -537,7 +712,6 @@ async fn expired_state_reasks() {
     };
     let caller = Caller {
         principal: &principal,
-        approval: &approval,
         can_ask: true,
         state: None,
         responses: None,

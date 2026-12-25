@@ -42,6 +42,7 @@ pub fn migrations() -> MigrationSource {
 /// Never; the signature matches a `CoreModule` part.
 pub fn contribute(contributions: &mut Contributions) -> Result<(), ModuleError> {
     contributions.add(EventType::new(consent::APPROVAL_CREATED));
+    contributions.add(approvals::choice_subscriber());
     for tool in core_tools::tools().map_err(|error| ModuleError(error.to_string()))? {
         contributions.add(tool);
     }

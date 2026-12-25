@@ -2,6 +2,7 @@
 //! the person first, or is refused, and the sealed single-use state that ties an answer to
 //! the call it was given for.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -18,10 +19,11 @@ use stube_db::ModuleTxSource;
 use stube_sdk::mcp::{Exposure, ToolSpec};
 use stube_sdk::scope::{TxScope, TxSource as _};
 use stube_sdk::sealer::Sealer;
-use stube_sdk::{BoxFuture, CoreProblem, GlobalId, HouseholdId, Principal, Problem};
+use stube_sdk::{BoxFuture, CoreProblem, GlobalId, HouseholdId, Principal, Problem, Role};
 use uuid::Uuid;
 
-use crate::approvals::Approval;
+use crate::approvals::Approvals;
+use crate::consent::UNATTENDED_LABEL;
 
 /// The purpose the confirmation state is sealed for.
 pub const STATE_PURPOSE: &str = "mcp/confirmation-state/v1";
@@ -51,7 +53,7 @@ pub trait Nonces: Send + Sync {
         expires: u64,
     ) -> BoxFuture<'_, Result<bool, Problem>>;
 
-    /// Forgets `nonce`, after the call it was claimed for failed.
+    /// Forgets `nonce`, after the tool refused the call it was claimed for.
     fn release(&self, household: HouseholdId, nonce: Uuid) -> BoxFuture<'_, Result<(), Problem>>;
 }
 
@@ -135,6 +137,7 @@ struct State {
 pub struct Confirm {
     sealer: Arc<dyn Sealer>,
     nonces: Arc<dyn Nonces>,
+    approvals: Arc<dyn Approvals>,
 }
 
 impl std::fmt::Debug for Confirm {
@@ -158,13 +161,11 @@ pub struct Request<'a> {
     pub args_hmac: [u8; 32],
 }
 
-/// Who calls, what they approved, and what came back from an earlier question.
+/// Who calls, and what came back from an earlier question.
 #[derive(Debug, Clone, Copy)]
 pub struct Caller<'a> {
     /// The caller.
     pub principal: &'a Principal,
-    /// The approval the request runs under.
-    pub approval: &'a Approval,
     /// Whether the client can show the question and send the call again with its answer.
     pub can_ask: bool,
     /// The state the client returned.
@@ -178,12 +179,14 @@ pub struct Caller<'a> {
 pub enum Decision {
     /// Run it.
     Run,
-    /// Run it on this confirmation, now used; release it if the call fails.
+    /// Run it on this confirmation, now used; release it if the tool refuses.
     Confirmed(Uuid),
     /// Ask first.
     Ask(Box<InputRequiredResult>),
     /// Do not run it.
     Refuse(Problem),
+    /// The approval stored now does not list the tool.
+    Unapproved,
 }
 
 /// Whether a call of `tool` can put data outside the household; no standing approval
@@ -198,13 +201,17 @@ pub fn needs_confirmation(tool: &ToolSpec) -> bool {
     tool.annotations.destructive || exposes(tool)
 }
 
-/// The refusal for a client that cannot ask, in words the person can act on.
+/// The refusal for a client that cannot ask, in words the person can act on. A guest is
+/// not offered the choice on the consent, so the refusal does not send them there.
 #[must_use]
-pub fn required(tool: &ToolSpec) -> Problem {
+pub fn required(tool: &ToolSpec, role: Option<Role>) -> Problem {
     let next = if exposes(tool) {
         "This tool can send data outside your household, so it needs an app that can ask."
+            .to_owned()
+    } else if role == Some(Role::Guest) {
+        "It needs an app that can ask.".to_owned()
     } else {
-        "To allow it, connect the app to Stube again and tick \"Allow unattended writes\"."
+        format!("To allow it, connect the app to Stube again and tick \"{UNATTENDED_LABEL}\".")
     };
     Problem::module(
         "mcp",
@@ -231,48 +238,94 @@ fn declined(tool: &ToolSpec) -> Problem {
     ))
 }
 
-/// Every global ID among the strings of `value`, once each, in order.
-fn global_ids(value: &Value, found: &mut Vec<String>) {
-    match value {
-        Value::String(text) => {
-            if let Ok(id) = text.parse::<GlobalId>() {
-                let id = id.to_string();
-                if !found.contains(&id) {
+/// The objects a call names, told apart by where its arguments name them.
+#[derive(Default)]
+struct Targets {
+    /// Named on their own, such as the album of a call.
+    single: Vec<GlobalId>,
+    /// Named in a list: the argument it belongs to and its objects.
+    lists: Vec<(String, Vec<GlobalId>)>,
+}
+
+impl Targets {
+    fn of(args: &Value) -> Self {
+        let mut targets = Self::default();
+        for (field, value) in args.as_object().into_iter().flatten() {
+            let mut listed = Vec::new();
+            targets.collect(value, false, &mut listed);
+            once(&mut listed);
+            if !listed.is_empty() {
+                targets.lists.push((field.clone(), listed));
+            }
+        }
+        once(&mut targets.single);
+        targets
+    }
+
+    /// Finds every global ID in `value`; `listed` takes those within an array.
+    fn collect(&mut self, value: &Value, in_list: bool, listed: &mut Vec<GlobalId>) {
+        match value {
+            Value::String(text) => {
+                if let Ok(id) = text.parse::<GlobalId>() {
+                    let found = if in_list { listed } else { &mut self.single };
                     found.push(id);
                 }
             }
+            Value::Array(items) => {
+                for item in items {
+                    self.collect(item, true, listed);
+                }
+            }
+            Value::Object(map) => {
+                for item in map.values() {
+                    self.collect(item, in_list, listed);
+                }
+            }
+            _ => {}
         }
-        Value::Array(items) => items.iter().for_each(|item| global_ids(item, found)),
-        Value::Object(map) => map.values().for_each(|item| global_ids(item, found)),
-        _ => {}
     }
 }
 
-/// The question: the tool's title, how many objects and their IDs. Never a name, a title
-/// or other text a person or an outside party wrote, which could talk them into agreeing.
+/// Drops the repeats in `ids`.
+fn once(ids: &mut Vec<GlobalId>) {
+    let mut seen = HashSet::new();
+    ids.retain(|id| seen.insert(id.clone()));
+}
+
+/// What the objects `ids` of the list argument `field` are called: the `title` the tool
+/// gives the argument in its input schema, else their type.
+fn plural(tool: &ToolSpec, field: &str, ids: &[GlobalId]) -> String {
+    let title = tool.input_schema["properties"][field]["title"].as_str();
+    let kind = ids[0].type_name();
+    match title {
+        Some(title) => title.to_owned(),
+        None if ids.iter().all(|id| id.type_name() == kind) => format!("{kind}s"),
+        None => "objects".to_owned(),
+    }
+}
+
+/// The question: the tool's title, every object named on its own, then how many each list
+/// holds and its first [`MAX_IDS`]. Never a name, a title or other text a person or an
+/// outside party wrote, which could talk them into agreeing.
 fn message(tool: &ToolSpec, args: &Value) -> String {
-    let mut ids = Vec::new();
-    global_ids(args, &mut ids);
-    if ids.is_empty() {
+    let targets = Targets::of(args);
+    let mut parts: Vec<String> = targets
+        .single
+        .iter()
+        .map(|id| format!("{} {id}", id.type_name()))
+        .collect();
+    parts.extend(targets.lists.iter().map(|(field, ids)| {
+        let mut shown: Vec<String> = ids.iter().take(MAX_IDS).map(ToString::to_string).collect();
+        if let Some(more) = ids.len().checked_sub(MAX_IDS).filter(|more| *more > 0) {
+            shown.push(format!("and {more} more"));
+        }
+        let what = plural(tool, field, ids);
+        format!("{what} ({}): {}", ids.len(), shown.join(", "))
+    }));
+    if parts.is_empty() {
         return format!("{}?", tool.title);
     }
-    let noun = if ids.len() == 1 { "object" } else { "objects" };
-    let more = ids.len().saturating_sub(MAX_IDS);
-    let rest = if more == 0 {
-        String::new()
-    } else {
-        format!(" and {more} more")
-    };
-    format!(
-        "{}: {} {noun}: {}{rest}",
-        tool.title,
-        ids.len(),
-        ids.iter()
-            .take(MAX_IDS)
-            .map(String::as_str)
-            .collect::<Vec<_>>()
-            .join(", ")
-    )
+    format!("{}: {}", tool.title, parts.join("; "))
 }
 
 /// The person's answer: `None` when there is none that can be read.
@@ -287,18 +340,28 @@ fn answer(responses: Option<&InputResponses>) -> Option<bool> {
 }
 
 impl Confirm {
-    /// Confirmations sealed by `sealer` and used up in `nonces`.
+    /// Confirmations sealed by `sealer` and used up in `nonces`. `approvals` is read for
+    /// every decision, not through the request cache: a person who just changed the choice
+    /// on the consent sees it applied to the next call.
     #[must_use]
-    pub fn new(sealer: Arc<dyn Sealer>, nonces: Arc<dyn Nonces>) -> Self {
-        Self { sealer, nonces }
+    pub fn new(
+        sealer: Arc<dyn Sealer>,
+        nonces: Arc<dyn Nonces>,
+        approvals: Arc<dyn Approvals>,
+    ) -> Self {
+        Self {
+            sealer,
+            nonces,
+            approvals,
+        }
     }
 
     /// Decides a call at `now`.
     ///
     /// # Errors
     ///
-    /// `internal` when the caller has no household, account or client, or the state cannot
-    /// be sealed or recorded.
+    /// `unauthenticated` when the approval was revoked, and `internal` when the caller has
+    /// no household, account or client, or the state cannot be sealed or recorded.
     pub async fn decide(
         &self,
         request: Request<'_>,
@@ -309,18 +372,6 @@ impl Confirm {
         if !needs_confirmation(tool) {
             return Ok(Decision::Run);
         }
-        if !exposes(tool)
-            && caller.approval.unattended_writes
-            && caller
-                .principal
-                .scopes()
-                .has(&format!("{}:write", request.owner))
-        {
-            return Ok(Decision::Run);
-        }
-        if !caller.can_ask {
-            return Ok(Decision::Refuse(required(tool)));
-        }
         let internal = || Problem::core(CoreProblem::Internal);
         let (Some(household), Some(account), Some(client)) = (
             caller.principal.household_id(),
@@ -329,6 +380,37 @@ impl Confirm {
         ) else {
             return Err(internal());
         };
+        let Some(approval) = self.approvals.lookup(household, account, client).await? else {
+            return Err(Problem::core(CoreProblem::Unauthenticated));
+        };
+        // The request was let in on a cached approval; the stored one decides as a whole.
+        if !approval
+            .tool_snapshot
+            .iter()
+            .any(|name| name == request.name)
+        {
+            return Ok(Decision::Unapproved);
+        }
+        let write = format!("{}:write", request.owner);
+        // Guests are not offered the choice, so it stops counting when a member becomes one.
+        let may_leave_unwatched = caller
+            .principal
+            .membership_role()
+            .is_some_and(|role| role != Role::Guest);
+        if !exposes(tool)
+            && approval.unattended_writes
+            && may_leave_unwatched
+            && approval.scopes.contains(&write)
+            && caller.principal.scopes().has(&write)
+        {
+            return Ok(Decision::Run);
+        }
+        if !caller.can_ask {
+            return Ok(Decision::Refuse(required(
+                tool,
+                caller.principal.membership_role(),
+            )));
+        }
         let now = now
             .duration_since(UNIX_EPOCH)
             .map_err(|_| internal())?
@@ -376,8 +458,8 @@ impl Confirm {
         ))))
     }
 
-    /// Gives a confirmation back after its call failed, so the person need not be asked
-    /// again. A failure is logged: the next try then asks.
+    /// Gives a confirmation back after the tool refused the call and changed nothing, so
+    /// the person need not be asked again. A failure is logged: the next try then asks.
     pub async fn release(&self, household: HouseholdId, nonce: Uuid) {
         if let Err(problem) = self.nonces.release(household, nonce).await {
             tracing::warn!(

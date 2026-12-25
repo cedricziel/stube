@@ -6,15 +6,24 @@ use std::sync::Arc;
 
 use stube_sdk::events::{Events, NewEvent};
 use stube_sdk::mcp::{
-    ConsentExtension, ConsentItem, ConsentRequest, ConsentSection, Exposure, ToolAnnotations,
+    ConsentChoice, ConsentExtension, ConsentItem, ConsentRequest, ConsentSection, Exposure,
+    ToolAnnotations,
 };
-use stube_sdk::{AccountId, BoxFuture, ClientId, GlobalId, HouseholdId, HouseholdTx, Problem};
+use stube_sdk::{
+    AccountId, BoxFuture, ClientId, GlobalId, HouseholdId, HouseholdTx, Problem, Role,
+};
 
 use crate::approvals::Approvals;
 use crate::catalog::satisfies;
 
 /// The event emitted when an approval is granted.
 pub const APPROVAL_CREATED: &str = "dev.stube.core.mcp-approval.created";
+
+/// The name of the choice stored as `unattended_writes`.
+const UNATTENDED: &str = "unattended_writes";
+
+/// The words beside that choice; a refused call tells the person to tick them.
+pub const UNATTENDED_LABEL: &str = "Let it delete or overwrite without asking me";
 
 /// One tool as the consent screen shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,6 +102,58 @@ fn area_title(owner: &str) -> String {
         first.map_or_else(String::new, String::from),
         letters.as_str()
     )
+}
+
+/// When the agent asks before it changes something, and the choice to let it delete
+/// unasked. `None` when it only reads.
+fn changes(exposed: &[&ConsentTool], role: Role) -> Option<ConsentSection> {
+    let has = |access| {
+        exposed
+            .iter()
+            .any(|tool| tool.access == access && !tool.outside)
+    };
+    let deletes = has(ToolAccess::Delete);
+    let mut items = Vec::new();
+    if deletes {
+        items.push(ConsentItem::note(
+            "It asks you before it uses a tool that can delete or overwrite. If the app cannot \
+             ask, Stube refuses.",
+            false,
+        ));
+    }
+    if has(ToolAccess::Change) {
+        let what = if deletes { "other" } else { "these" };
+        items.push(ConsentItem::note(
+            format!("It can make {what} changes without asking you each time."),
+            true,
+        ));
+    }
+    if exposed.iter().any(|tool| tool.outside) {
+        let choice = if deletes && role != Role::Guest {
+            ", whatever you choose here"
+        } else {
+            ""
+        };
+        items.push(ConsentItem::note(
+            format!("Tools that send data outside your household always ask{choice}."),
+            false,
+        ));
+    }
+    if items.is_empty() {
+        return None;
+    }
+    let section = ConsentSection::new("Changes", items);
+    // Offered only where it changes something, and not to a guest, who cannot let an agent
+    // act on the household's data unwatched.
+    Some(if deletes && role != Role::Guest {
+        section.with_choices(vec![ConsentChoice::new(
+            UNATTENDED,
+            UNATTENDED_LABEL,
+            false,
+        )])
+    } else {
+        section
+    })
 }
 
 /// The person's approval surface for `/mcp`.
@@ -193,7 +254,7 @@ impl ConsentExtension for Consent {
 
     fn sections(&self, req: &ConsentRequest<'_>) -> Vec<ConsentSection> {
         let exposed = self.exposed(req.scopes);
-        let most = exposed.iter().map(|tool| tool.access).max();
+        let changes = changes(&exposed, req.role);
         let mut areas: BTreeMap<&str, Vec<ConsentItem>> = BTreeMap::new();
         for tool in exposed {
             areas.entry(tool.owner()).or_default().push(tool.item());
@@ -202,19 +263,7 @@ impl ConsentExtension for Consent {
             .into_iter()
             .map(|(owner, items)| ConsentSection::new(area_title(owner), items))
             .collect();
-        // Nothing asks before a tool runs yet (mcp-host task group 9), so the page says so
-        // instead of offering an unattended-writes choice that would change nothing.
-        let without_asking = match most {
-            Some(ToolAccess::Delete) => {
-                "It can make these changes and deletions without asking you each time."
-            }
-            Some(ToolAccess::Change) => "It can make these changes without asking you each time.",
-            Some(ToolAccess::See) | None => return sections,
-        };
-        sections.push(ConsentSection::new(
-            "Changes",
-            vec![ConsentItem::note(without_asking, true)],
-        ));
+        sections.extend(changes);
         sections
     }
 
@@ -222,11 +271,14 @@ impl ConsentExtension for Consent {
         &'a self,
         tx: &'a mut HouseholdTx,
         req: &'a ConsentRequest<'a>,
-        _choices: &'a BTreeMap<String, bool>,
+        choices: &'a BTreeMap<String, bool>,
     ) -> BoxFuture<'a, Result<(), Problem>> {
         Box::pin(async move {
-            let snapshot = self
-                .exposed(req.scopes)
+            let exposed = self.exposed(req.scopes);
+            // Only what the page offered counts, whatever was posted.
+            let unattended = choices.get(UNATTENDED) == Some(&true)
+                && changes(&exposed, req.role).is_some_and(|section| !section.choices.is_empty());
+            let snapshot = exposed
                 .into_iter()
                 .map(|tool| tool.name.clone())
                 .collect::<Vec<_>>();
@@ -258,8 +310,7 @@ impl ConsentExtension for Consent {
             .bind(req.client.as_str())
             .bind(req.scopes)
             .bind(&snapshot)
-            // The page offers no such choice, so nobody has agreed to it.
-            .bind(false)
+            .bind(unattended)
             .execute(tx.conn())
             .await
             .map_err(|error| {
@@ -452,7 +503,11 @@ mod tests {
                 "# Photos tools",
                 "Publish album: can see, change and delete, and send data outside your household",
                 "# Changes",
-                ": It can make these changes and deletions without asking you each time.",
+                ": It asks you before it uses a tool that can delete or overwrite. If the app cannot ask, \
+                 Stube refuses.",
+                ": It can make other changes without asking you each time.",
+                ": Tools that send data outside your household always ask, whatever you choose \
+                 here.",
             ]
         );
         // Nothing to write, so nothing to warn about.
@@ -562,26 +617,47 @@ mod tests {
     }
 
     #[test]
-    fn every_role_is_told_that_nothing_asks_first() {
-        let consent = Consent::new(
-            vec![tool(
-                "files_write",
-                "Create file",
-                "files:write",
-                ToolAccess::Change,
-            )],
-            Arc::new(Fixed(Mutex::new(None))),
-        );
-        let scopes = vec!["files:write".to_owned()];
-        for role in [Role::Owner, Role::Member, Role::Guest] {
-            let sections = consent.sections(&request(&scopes, role, &ClientId::new("agent")));
+    fn choice_is_offered_when_a_tool_can_delete_and_never_to_guests() {
+        let offered = |access, outside, role| {
+            let tools = vec![ConsentTool {
+                outside,
+                ..tool("files_x", "Do it", "files:write", access)
+            }];
+            let consent = Consent::new(tools, Arc::new(Fixed(Mutex::new(None))));
+            let scopes = vec!["files:write".to_owned()];
+            consent
+                .sections(&request(&scopes, role, &ClientId::new("agent")))
+                .into_iter()
+                .flat_map(|section| section.choices)
+                .collect::<Vec<_>>()
+        };
 
-            // No choice is offered: leaving it off would change nothing.
-            assert!(sections.iter().all(|section| section.choices.is_empty()));
+        for role in [Role::Owner, Role::Admin, Role::Member] {
+            let choices = offered(ToolAccess::Delete, false, role);
             assert_eq!(
-                sections.last().unwrap().items[0].detail,
-                "It can make these changes without asking you each time."
+                choices,
+                [ConsentChoice::new(UNATTENDED, UNATTENDED_LABEL, false)]
             );
         }
+        let none: [ConsentChoice; 0] = [];
+        assert_eq!(offered(ToolAccess::Delete, false, Role::Guest), none);
+        // Where the box would change nothing, there is none.
+        assert_eq!(offered(ToolAccess::Change, false, Role::Member), none);
+        assert_eq!(offered(ToolAccess::Delete, true, Role::Member), none);
+        assert_eq!(offered(ToolAccess::See, false, Role::Member), none);
+    }
+
+    #[test]
+    fn changes_that_never_ask_are_said_so() {
+        let write = vec![tool(
+            "files_write",
+            "Create file",
+            "files:write",
+            ToolAccess::Change,
+        )];
+        assert_eq!(
+            lines(write, &["files:write"]).last().unwrap(),
+            ": It can make these changes without asking you each time."
+        );
     }
 }

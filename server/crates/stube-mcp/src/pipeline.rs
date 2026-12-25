@@ -151,7 +151,11 @@ impl Pipeline {
             .dispatch
             .call(entry.owner(), &tool.action, ctx, args)
             .await;
-        if result.is_err()
+        // Only a refusal (not found, conflict, validation) says that nothing happened. After
+        // any other failure the tool may have taken effect, so the answer stays used and the
+        // next try asks again.
+        if let Err(problem) = &result
+            && problem.status().is_client_error()
             && let (Some(nonce), Some(gate)) = (confirmed, gate)
             && let Some(household) = ctx.principal().household_id()
         {
@@ -184,7 +188,7 @@ async fn admit(
 ) -> Result<Option<uuid::Uuid>, PipelineError> {
     let Some(gate) = gate else {
         return if needs_confirmation(tool) {
-            Err(PipelineError::Problem(required(tool)))
+            Err(PipelineError::Problem(required(tool, None)))
         } else {
             Ok(None)
         };
@@ -209,6 +213,7 @@ async fn admit(
         Decision::Confirmed(nonce) => Ok(Some(nonce)),
         Decision::Ask(question) => Err(PipelineError::Ask(question)),
         Decision::Refuse(problem) => Err(PipelineError::Problem(problem)),
+        Decision::Unapproved => Err(PipelineError::Unknown(entry.name().to_owned())),
     }
 }
 
