@@ -19,7 +19,7 @@ Use the transactional replay shipped in nextcloud-files-import task 2.1b (SDK 1.
 
 ## 4. Mark a purchase
 
-- [ ] 4.1 `check_and_correct_parity`, `guest_and_foreign_update_denied`, `stale_check_conflicts` and `retry_check_preserves_correction` cover conditional writes over REST and MCP. Regenerate clients and check affected apps.
+- [x] 4.1 `check_and_correct_parity`, `guest_and_foreign_update_denied`, `stale_check_conflicts` and `retry_check_preserves_correction` cover conditional writes over REST and MCP. Regenerate clients and check affected apps.
 
 ## 5. Shop from two phones
 

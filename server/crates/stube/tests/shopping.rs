@@ -128,3 +128,151 @@ async fn revoked_replay_denied() {
     }
     f.stop().await;
 }
+
+fn milk(f: &Fixture, user: &str) -> String {
+    f.rest(user, "POST", SHOPPING, Some(json!({"label":"Milk"})))
+        .body["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn check_and_correct_parity() {
+    let f = setup().await;
+    let user = f.token("user", SCOPES, "/api", f.home);
+    let agent = f.token("agent", SCOPES, "/mcp", f.home);
+    let id = milk(&f, &user);
+    let second = f.other_member_token(SCOPES, "/api").await;
+    let path = format!("{SHOPPING}/{id}/checked");
+    let checked = f.rest(
+        &second,
+        "PUT",
+        &path,
+        Some(json!({"checked":true,"revision":0})),
+    );
+    assert_eq!(checked.status, 200, "{}", checked.text);
+    assert_eq!(checked.body["revision"], 1);
+    assert_eq!(checked.body["checked"], true);
+    assert_eq!(
+        f.mcp_call(&agent, "tasks_list_shopping", &json!({}))
+            .structured()["items"][0],
+        checked.body
+    );
+    let corrected = f.mcp_call(
+        &agent,
+        "tasks_set_checked",
+        &json!({"id":id,"checked":false,"revision":1}),
+    );
+    assert_eq!(corrected.structured()["revision"], 2, "{}", corrected.text);
+    assert_eq!(corrected.structured()["checked"], false);
+    assert_eq!(
+        f.rest(&second, "GET", SHOPPING, None).body["items"][0],
+        *corrected.structured()
+    );
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn guest_and_foreign_update_denied() {
+    let f = setup().await;
+    let user = f.token("user", SCOPES, "/api", f.home);
+    let id = milk(&f, &user);
+    let path = format!("{SHOPPING}/{id}/checked");
+    let change = |token: &str| {
+        f.rest(
+            token,
+            "PUT",
+            &path,
+            Some(json!({"checked":true,"revision":0})),
+        )
+    };
+    f.join_other().await;
+    let missing = change(&f.token("user", SCOPES, "/api", f.other));
+    assert_eq!(missing.status, 404);
+    assert_eq!(missing.problem(), "urn:stube:problem:not-found");
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.memberships SET role='guest' WHERE household_id=$1 AND account_id=$2")
+        .bind(f.home)
+        .bind(f.account)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(change(&user).status, 403);
+    let agent = f.token("agent", SCOPES, "/mcp", f.home);
+    let denied = f.mcp_call(
+        &agent,
+        "tasks_set_checked",
+        &json!({"id":id,"checked":true,"revision":0}),
+    );
+    assert_eq!(denied.tool_problem()["status"], 403);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn retry_check_preserves_correction() {
+    let f = setup().await;
+    let user = f.token("user", SCOPES, "/api", f.home);
+    let agent = f.token("agent", SCOPES, "/mcp", f.home);
+    let id = milk(&f, &user);
+    let path = format!("{SHOPPING}/{id}/checked");
+    let check = || {
+        f.rest_with_idempotency(
+            &user,
+            "PUT",
+            &path,
+            Some(json!({"checked":true,"revision":0})),
+            "bought",
+        )
+    };
+    let correct = || {
+        f.mcp_call(
+            &agent,
+            "tasks_set_checked",
+            &json!({"id":id,"checked":false,"revision":1,"idempotency_key":"undo"}),
+        )
+    };
+    let first = check();
+    assert_eq!(first.status, 200);
+    let undo = correct();
+    assert_eq!(undo.structured()["revision"], 2);
+    let replay = check();
+    assert!(replay.idempotency_replayed());
+    assert_eq!(replay.body, first.body);
+    assert_eq!(correct().structured(), undo.structured());
+    assert_eq!(
+        f.rest(&user, "GET", SHOPPING, None).body["items"][0],
+        *undo.structured()
+    );
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stale_check_conflicts() {
+    let f = setup().await;
+    let user = f.token("user", SCOPES, "/api", f.home);
+    let agent = f.token("agent", SCOPES, "/mcp", f.home);
+    let id = milk(&f, &user);
+    let path = format!("{SHOPPING}/{id}/checked");
+    let set = |checked| {
+        f.rest(
+            &user,
+            "PUT",
+            &path,
+            Some(json!({"checked":checked,"revision":0})),
+        )
+    };
+    assert_eq!(set(false).body["revision"], 0);
+    assert_eq!(set(true).body["revision"], 1);
+    let stale = set(false);
+    assert_eq!(stale.status, 409);
+    assert_eq!(stale.problem(), "urn:stube:problem:conflict");
+    let stale = f.mcp_call(
+        &agent,
+        "tasks_set_checked",
+        &json!({"id":id,"checked":false,"revision":0}),
+    );
+    assert_eq!(stale.tool_problem()["status"], 409);
+    f.stop().await;
+}

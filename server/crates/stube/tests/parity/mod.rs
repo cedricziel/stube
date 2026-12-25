@@ -426,6 +426,7 @@ impl Fixture {
                     "files_list".to_owned(),
                     "tasks_list_shopping".to_owned(),
                     "tasks_add_item".to_owned(),
+                    "tasks_set_checked".to_owned(),
                     "files_create_folder".to_owned(),
                     "files_write".to_owned(),
                     "files_versions".to_owned(),

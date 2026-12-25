@@ -34,4 +34,14 @@ class TasksApi {
         query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
         item: (json) => ShoppingItem.fromJson(json as Map<String, dynamic>),
       );
+
+  /// setShoppingChecked
+  Future<ShoppingItem> setShoppingChecked({
+    required String id,
+    required SetShoppingChecked body,
+  }) => _client.put<ShoppingItem>(
+    '/api/tasks/v1/shopping/${id}/checked',
+    body: body.toJson(),
+    decode: (json) => ShoppingItem.fromJson(json as Map<String, dynamic>),
+  );
 }

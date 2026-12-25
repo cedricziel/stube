@@ -3691,6 +3691,20 @@ class ServiceAccountRequest {
   Map<String, dynamic> toJson() => {'role': role};
 }
 
+class SetShoppingChecked {
+  const SetShoppingChecked({required this.checked, required this.revision});
+
+  factory SetShoppingChecked.fromJson(Map<String, dynamic> json) =>
+      SetShoppingChecked(
+        checked: json['checked'] as bool,
+        revision: json['revision'] as int,
+      );
+
+  final bool checked;
+  final int revision;
+  Map<String, dynamic> toJson() => {'checked': checked, 'revision': revision};
+}
+
 /// The settings document of one module, as `GET /settings/{module}` returns it.
 class SettingsDocument {
   const SettingsDocument({required this.account, required this.household});
