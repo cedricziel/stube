@@ -7,6 +7,7 @@ pub mod audit;
 pub mod auth;
 pub mod catalog;
 pub mod config;
+pub mod confirm;
 pub mod consent;
 pub mod core_tools;
 pub mod endpoint;

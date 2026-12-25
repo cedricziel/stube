@@ -217,7 +217,7 @@ The confirmation message SHALL be built only from the tool's title, the number o
 
 ### Requirement: Confirmation state is single-use and tamper-proof
 
-The `requestState` SHALL be authenticated-encrypted, bound to account, client, household, tool name and arguments hash, and expire after 5 minutes. Each SHALL be consumed by its first successful use. A missing, altered, expired, mismatched or consumed state SHALL produce a fresh confirmation request, not a run.
+The `requestState` SHALL be authenticated-encrypted, bound to account, client, household, tool name and arguments hash, and expire after 5 minutes. Each SHALL be consumed by its first successful use; a use whose tool fails SHALL NOT consume it. A missing, altered, expired, mismatched or consumed state SHALL produce a fresh confirmation request, not a run.
 
 #### Scenario: State replayed with other arguments
 
@@ -236,7 +236,7 @@ The `requestState` SHALL be authenticated-encrypted, bound to account, client, h
 
 ### Requirement: Fallback without elicitation
 
-If a destructive call needs confirmation and the request does not declare the `elicitation` client capability, the server SHALL NOT run the tool. It SHALL return `isError` true with problem type `urn:stube:problem:mcp:confirmation-required`, status 403.
+If a destructive call needs confirmation and the request does not declare the `elicitation` client capability, the server SHALL NOT run the tool. It SHALL return `isError` true with problem type `urn:stube:problem:mcp:confirmation-required`, status 403. Its text SHALL name the tool and say how the person can allow it.
 
 #### Scenario: Client without elicitation
 
