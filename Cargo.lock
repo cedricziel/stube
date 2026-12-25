@@ -5307,6 +5307,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "stube-contacts"
+version = "0.1.0"
+
+[[package]]
 name = "stube-dav"
 version = "0.1.0"
 dependencies = [
