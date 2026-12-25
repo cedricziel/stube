@@ -220,6 +220,15 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
 
     final shared = sharedRead.data;
     if (sharedDone && widget.albums.shared != null) {
+      // Ticks of albums that cannot be listed stay in sight, to be taken out.
+      if (sharedRead.hasError || shared == null) {
+        if (widget.sharedPicked.isNotEmpty) {
+          groups[BackupAlbumSegment.shared] = [
+            for (final id in widget.sharedPicked)
+              _missing(id, tokens, shared: true, unlisted: true),
+          ];
+        }
+      }
       if (sharedRead.hasError) {
         notes.add(
           again(
@@ -381,7 +390,12 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
   }
 
   /// A picked album the phone no longer lists; it can only be taken out.
-  Widget _missing(String id, StubeTokens tokens, {bool shared = false}) {
+  Widget _missing(
+    String id,
+    StubeTokens tokens, {
+    bool shared = false,
+    bool unlisted = false,
+  }) {
     final (picked, changed) = _ticks(shared);
     return CheckboxListTile(
       key: ValueKey(('photos-backup-album', id)),
@@ -392,7 +406,9 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
       // Keeps its words in line with the albums above.
       secondary: ExcludeSemantics(child: _cover(null, tokens)),
       title: Text(
-        shared
+        unlisted
+            ? 'A shared album Stube can’t see now'
+            : shared
             ? 'A shared album no longer on this phone'
             : widget.albums.knowsEmpty
             ? 'An album no longer on this phone'

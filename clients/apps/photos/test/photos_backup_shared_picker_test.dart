@@ -183,4 +183,44 @@ void main() {
 
     expect(state.shared, isEmpty);
   });
+
+  for (final (name, list, message) in [
+    (
+      'with access to selected photos only',
+      () async => null,
+      'Shared albums aren’t listed while Stube can only see selected photos.',
+    ),
+    (
+      'when listing them fails',
+      () async => throw StateError('no list'),
+      'Your shared albums could not be listed.',
+    ),
+  ]) {
+    testWidgets('ticks stay in sight and can be removed $name', (tester) async {
+      final state = await pump(
+        tester,
+        _Choice(
+          BackupSetupAlbums(
+            list: () async => _mine,
+            cover: (_) async => null,
+            shared: list,
+          ),
+          picked: const {},
+          shared: const {'trip'},
+        ),
+      );
+      expect(find.text(message), findsOneWidget);
+      expect(find.text('1 album selected'), findsOneWidget);
+      await tester.tap(segment('Shared'));
+      await tester.pumpAndSettle();
+      expect(find.text('A shared album Stube can’t see now'), findsOneWidget);
+      expect(ticked(tester, 'trip'), isTrue);
+
+      await tester.tap(album('trip'));
+      await tester.pumpAndSettle();
+
+      expect(state.shared, isEmpty);
+      expect(find.text(message), findsOneWidget);
+    });
+  }
 }
