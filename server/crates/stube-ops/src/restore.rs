@@ -1,12 +1,11 @@
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection};
 use stube_db::sealer::KeyRing;
 
-use super::{Error, Result, copy, data, directory, private, setting, verify};
+use super::{Error, Result, copy, data, directory, finish, setting, verify};
 
 fn check_key(manifest: &verify::Manifest, key: &str) -> Result<()> {
     let ring = KeyRing::parse(key).map_err(|_| Error::Key)?;
@@ -88,11 +87,7 @@ pub(super) async fn restore(path: &str, key_file: Option<&str>) -> Result<PathBu
     }
     empty(&mut conn).await?;
     verify::load(set, &manifest, &app, &admin).await?;
-    fs::rename(stage.path(), &blobs)?;
-    if key_file.is_some() {
-        let mut file = private(&target)?;
-        file.write_all(key.as_bytes())?;
-        file.sync_all()?;
-    }
+    let new_key = key_file.map(|_| (target.as_path(), key.as_str()));
+    finish::install(&admin, stage.path(), &blobs, new_key).await?;
     Ok(set.to_owned())
 }

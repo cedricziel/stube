@@ -263,14 +263,14 @@ pub(super) async fn load(set: &Path, manifest: &Manifest, app: &Url, admin: &Url
     if rows != manifest.rows {
         return Err(Error::Integrity);
     }
-    // A fresh connection: the provisioning one may have expired while pg_restore ran.
-    finish::finish(admin).await
+    Ok(())
 }
 
 async fn scratch(set: &Path, m: &Manifest, app: &Url, admin: &Url) -> Result<()> {
     let mut conn = PgConnection::connect(admin.as_str()).await?;
     conn.execute("CREATE EXTENSION vector").await?;
-    load(set, m, app, admin).await
+    load(set, m, app, admin).await?;
+    finish::finish(admin).await
 }
 
 // A disconnected backend may still commit CREATE DATABASE. A session

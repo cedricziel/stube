@@ -209,7 +209,7 @@ After its preconditions pass, `stube restore` SHALL provision, restore the dump 
 
 ### Requirement: A restore invalidates every earlier sync position
 
-Before `stube restore` reports success it SHALL give every household an ACL epoch that no server can have issued before, so that every sync state issued before the restore answers 410 and the client reads again from the restored server. A restore SHALL mark the database before it loads data and remove the mark in the same transaction; the server SHALL refuse to start on a marked database.
+Before it reports success `stube restore` SHALL give every household an ACL epoch no server can have issued, so every earlier sync state answers 410. It SHALL mark the database before loading data and remove the mark as its very last step, with the new epochs, after the files and any new key are in place and synced; the server SHALL refuse to start on a marked database.
 
 #### Scenario: States from before the restore
 
@@ -218,7 +218,7 @@ Before `stube restore` reports success it SHALL give every household an ACL epoc
 
 #### Scenario: A restore that stopped
 
-- **WHEN** a restore stops after loading data and before its last step
+- **WHEN** a restore stops or fails after loading data and before its last step, such as while placing the files or writing the key
 - **THEN** the server refuses to start and says to begin again with empty volumes
 
 ### Requirement: Backup and restore tools use no command-line secrets

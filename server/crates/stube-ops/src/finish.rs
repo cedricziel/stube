@@ -3,11 +3,15 @@
 //! before the restore must stop working. A marker keeps the server from starting on a
 //! restore that stopped before this step.
 
+use std::fs::{self, File};
+use std::io::Write;
+use std::path::Path;
+
 use sqlx::{Connection, Executor, PgConnection};
 use stube_db::invariants::RESTORE_MARKER;
 use url::Url;
 
-use super::Result;
+use super::{Error, Result, private};
 
 /// Marks the database as holding a restore that has not finished.
 pub(super) async fn mark(admin: &Url) -> Result<()> {
@@ -16,6 +20,43 @@ pub(super) async fn mark(admin: &Url) -> Result<()> {
         "CREATE SCHEMA IF NOT EXISTS {RESTORE_MARKER}"
     )))
     .await?;
+    Ok(())
+}
+
+/// Puts the checked files and, for a new instance, the key in place, and only then
+/// finishes: a restore that fails or stops before that stays marked.
+pub(super) async fn install(
+    admin: &Url,
+    stage: &Path,
+    blobs: &Path,
+    key: Option<(&Path, &str)>,
+) -> Result<()> {
+    sync_directories(stage)?;
+    fs::rename(stage, blobs)?;
+    sync_parent(blobs)?;
+    if let Some((target, key)) = key {
+        let mut file = private(target)?;
+        file.write_all(key.as_bytes())?;
+        file.sync_all()?;
+        sync_parent(target)?;
+    }
+    finish(admin).await
+}
+
+/// Syncs the names in `path` and below; the files themselves were synced when copied.
+fn sync_directories(path: &Path) -> Result<()> {
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            sync_directories(&entry.path())?;
+        }
+    }
+    File::open(path)?.sync_all()?;
+    Ok(())
+}
+
+fn sync_parent(path: &Path) -> Result<()> {
+    File::open(path.parent().ok_or(Error::Config)?)?.sync_all()?;
     Ok(())
 }
 
@@ -68,6 +109,57 @@ mod tests {
                 .map(|row| row.get(0))
                 .collect(),
         )
+    }
+
+    #[tokio::test]
+    async fn a_restore_that_cannot_place_its_files_or_key_stays_marked()
+    -> std::result::Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let db = TestDb::new().await?;
+        stube_db::migrate::migrate(
+            db.db(),
+            &[
+                stube_db::core_migrations(),
+                stube_identity::migrations(),
+                stube_authz::migrations(),
+            ],
+        )
+        .await?;
+        let admin = Url::parse(db.admin_url())?;
+        let dir = tempfile::tempdir()?;
+        let stage = dir.path().join("stage");
+        fs::create_dir(&stage)?;
+        mark(&admin).await.map_err(|_| "mark")?;
+
+        // The rename fails: something with content stands where the files go.
+        let taken = dir.path().join("taken");
+        fs::create_dir(&taken)?;
+        fs::write(taken.join("file"), "")?;
+        assert!(install(&admin, &stage, &taken, None).await.is_err());
+        assert!(check_restore_finished(db.db()).await.is_err());
+
+        // The key fails: its directory is not there.
+        let blobs = dir.path().join("blobs");
+        let nowhere = dir.path().join("missing/master.key");
+        assert!(
+            install(&admin, &stage, &blobs, Some((&nowhere, "key")))
+                .await
+                .is_err()
+        );
+        assert!(check_restore_finished(db.db()).await.is_err());
+
+        fs::create_dir(&stage)?;
+        let key = dir.path().join("master.key");
+        install(
+            &admin,
+            &stage,
+            &dir.path().join("placed"),
+            Some((&key, "key")),
+        )
+        .await
+        .map_err(|_| "install")?;
+        check_restore_finished(db.db()).await?;
+        assert_eq!(fs::read_to_string(key)?, "key");
+        Ok(())
     }
 
     #[tokio::test]
