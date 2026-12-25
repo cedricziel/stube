@@ -408,7 +408,7 @@ async fn interrupted_private_settlement() {
 }
 
 #[tokio::test]
-async fn replacement_before_private_settlement_preserves_type_and_blocks_replay() {
+async fn only_the_private_retry_can_publish_before_replacement() {
     let db = migrated().await;
     let h = household(db.db(), "Trial").await;
     let owner = member(db.db(), h, "member").await;
@@ -449,16 +449,50 @@ async fn replacement_before_private_settlement_preserves_type_and_blocks_replay(
     .fetch_one(&admin)
     .await
     .unwrap();
-    let replacement = call(
-        router.clone(),
-        Method::PUT,
-        &format!("/api/files/v1/files/{id}/content"),
-        "token",
-        Some("\"replace\""),
-        Some(&json!({"blob":next.to_string()}).to_string()),
-    )
-    .await;
-    assert_eq!(replacement.0, StatusCode::OK, "{replacement:?}");
+    let path = format!("/api/files/v1/files/{id}/content");
+    let payload = json!({"blob":next.to_string()}).to_string();
+    let replace = || {
+        call(
+            router.clone(),
+            Method::PUT,
+            &path,
+            "token",
+            None,
+            Some(&payload),
+        )
+    };
+    assert_eq!(replace().await.0, StatusCode::NOT_FOUND);
+    let ordinary = json!({"parent":format!("stube:files:folder:{root}"),"name":"trial.txt",
+        "blob":next.to_string(),"on_conflict":"replace"})
+    .to_string();
+    assert_eq!(
+        call(
+            router.clone(),
+            Method::POST,
+            "/api/files/v1/files",
+            "token",
+            None,
+            Some(&ordinary)
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        common::send(
+            router.clone(),
+            Method::PUT,
+            "/dav/files/home/trial.txt",
+            "token",
+            &[],
+            Some(b"replacement")
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(create().await.0, StatusCode::CREATED);
+    assert_eq!(replace().await.0, StatusCode::OK);
     assert_eq!(create().await.0, StatusCode::CONFLICT);
     let previous: (i64, String) =
         sqlx::query_as("SELECT size,media_type FROM m_files.previous_versions WHERE file_id=$1")
