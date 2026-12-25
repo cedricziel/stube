@@ -1,0 +1,47 @@
+# Design
+
+## Context
+
+The gateway already authenticates protocol routes and supports well-known
+claims. The core-foundation Contacts example describes a future birthday
+index. This workflow needs only contacts chosen for sharing.
+
+## Goals / Non-Goals
+
+Support two independently authenticated members using a small shared book.
+Leave personal accounts and the default destination unchanged. No invitation
+roles, search index, shared calendar infrastructure or background imports.
+
+## Decisions
+
+- Register `carddav` at `/dav/contacts/` via WellKnownClaim. Use ProtocolSpec
+  and the existing DAV helper. Discover the current principal, home and
+  Household collection. Use complete ETag listings and addressbook-multiget
+  for refresh. This limited profile omits addressbook-query. Do not advertise incremental sync or issue sync tokens.
+- Require a household-bound user and check `core/household#edit` through
+  SDK authz on every operation, including discovery and reads. Guests must
+  never see the book. Use the principal's transaction scope. Recheck access
+  on every refresh. Existing membership changes own ACL epoch invalidation.
+- Store one bounded UTF-8 vCard 3.0 per resource in `m_contacts.cards`.
+  Preserve accepted bytes, including folded lines and unknown properties.
+  Require a single UID, formatted name and structured name. Reject multiple
+  cards per PUT. Import a selection as individual resources via the client.
+  Never log payloads. Treat embedded links as data and never fetch them.
+- Use forced household RLS and household-scoped uniqueness for both resource
+  name and UID. Use strong ETags and atomic conditional mutations. A stale
+  editor must fetch the latest copy before retrying. Protocol retries use
+  HTTP conditions, independent of any Idempotency-Key header.
+- Schema-only migration. Back up the database and export cards before
+  rollback. Disable the feature and retain the schema for recovery, or
+  restore the pre-migration backup to remove it. Standard .vcf downloads
+  are readable offline. No separate file tree, CloudEvents emitted or
+  consumed, SDK changes or module contract change.
+
+## Risks / Trade-offs
+
+Full refresh costs grow with the book. Bound requests and refuse oversized
+results explicitly instead of silently omitting cards. Client support for
+conditional writes and vCard versions varies. Record actual phone and client
+versions in the acceptance run. Protocol tests alone cannot establish that
+a phone imported the intended cards. Revocation prevents further reads but
+cannot erase copies already downloaded.

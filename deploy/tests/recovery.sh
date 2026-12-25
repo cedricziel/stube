@@ -1,7 +1,9 @@
 #!/bin/bash
 # Disposable local cluster. No external database, Docker project or real keys.
 set -euo pipefail
+umask 077
 bin=$(realpath "${1:-target/debug/stube}")
+household=$(realpath deploy/tests/household.py)
 work=$(mktemp -d)
 pid=
 cleanup() {
@@ -13,6 +15,7 @@ trap cleanup EXIT
 port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
 export PGHOST=127.0.0.1 PGPORT=$(port) PGUSER=stube_admin PGDATABASE=stube
 export STUBE_OPS__DB_HOST=$PGHOST STUBE_OPS__ADMIN_USER=$PGUSER
+export STUBE_OPS__DB_PORT=$PGPORT
 export STUBE_OPS__ADMIN_PASSWORD_FILE="$work/password"
 export STUBE_OPS__SECRETS_DIR="$work/reader/db" STUBE_BACKUP__DIR="$work/offsite"
 export STUBE_SERVER__DATA_DIR="$work/data"
@@ -36,7 +39,7 @@ cd "$work"
 addr=127.0.0.1:$(port)
 start() {
     env -u STUBE_OPS__SECRETS_DIR -u STUBE_BACKUP__DIR -u STUBE_OPS__ADMIN_PASSWORD_FILE \
-        -u STUBE_OPS__ADMIN_USER -u STUBE_OPS__DB_HOST -u PGPASSWORD -u STUBE_CONFIG \
+        -u STUBE_OPS__ADMIN_USER -u STUBE_OPS__DB_PORT -u STUBE_OPS__DB_HOST -u PGPASSWORD -u STUBE_CONFIG \
         STUBE_SERVER__LISTEN="$addr" STUBE_SERVER__PUBLIC_URL="http://$addr" \
         STUBE_SERVER__MASTER_KEY_FILE="$work/keys/master.key" STUBE_DATABASE__URL_FILE="$url" \
         STUBE_OBSERVABILITY__ADMIN_ENABLED=false "$bin" >server.log 2>&1 &
@@ -50,6 +53,7 @@ start() {
     exit 1
 }
 start
+python3 "$household" "$addr" create
 house=0190aa00-0000-7000-8000-000000000001
 hash=af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262
 psql -v ON_ERROR_STOP=1 -c "INSERT INTO core.blobs(household_id,hash,size,sha256,state)
@@ -76,3 +80,104 @@ status=0
 test "$status" = 3
 if grep -R -F -q -f "$work/reader/db/backup.url" offsite; then exit 1; fi
 mv -f readme data/blobs/v1/README.txt
+reject() {
+    local expected=$1 status=0
+    shift
+    "$@" || status=$?
+    test "$status" = "$expected"
+}
+"$bin" backup verify "$set_path"
+mv "$set_path/blobs" saved
+reject 3 "$bin" backup verify "$set_path"
+mv saved "$set_path/blobs"
+cp "$set_path/database.dump" good.dump
+printf X >>"$set_path/database.dump"
+reject 3 "$bin" backup verify "$set_path"
+mv good.dump "$set_path/database.dump"
+reject 1 "$bin" backup schedule --once 2>failure
+grep -q 'reconnect' failure
+touch offsite/.stube-backup
+"$bin" backup schedule --once
+set_path=$(realpath offsite/scheduled/*)
+test -f "$set_path/manifest.json"
+"$bin" backup schedule --once
+test "$(find offsite/scheduled -name manifest.json | wc -l)" = 1
+mv offsite disconnected
+mkdir offsite
+reject 1 "$bin" backup schedule --once
+test -z "$(ls -A offsite)"
+rmdir offsite
+mv disconnected offsite
+export STUBE_OPS__SECRETS_DIR="$work/keys/db"
+PATH="$work" reject 1 "$bin" backup verify "$set_path"
+STUBE_OPS__DB_HOST=wrong reject 2 "$bin" backup verify "$set_path" --deep 2>error
+grep -q 'provisioning' error
+ln -s "$(command -v pg_restore)" real-restore
+mkdir check-client
+cat >check-client/pg_restore <<'CHECK'
+#!/bin/sh
+if [ "$1" = --no-owner ]; then
+    case "$PGUSER" in stube_drill_*) ;; *) exit 1 ;; esac
+    test "$PGUSER" = "$PGDATABASE" || exit 1
+    if [ -f delay-restore ]; then
+        sleep 3
+    else
+        test "$(psql -XAtc "SELECT EXISTS (SELECT FROM pg_locks
+        WHERE locktype='advisory' AND granted AND database=(SELECT oid FROM pg_database WHERE datname='stube')
+        AND objid = (hashtextextended(current_database(), 0) & 4294967295)::oid)")" = t || exit 1
+    fi
+fi
+exec ./real-restore "$@"
+CHECK
+chmod +x check-client/pg_restore
+original_path=$PATH
+export PATH="$PWD/check-client:$PATH"
+"$bin" backup verify "$set_path" --deep
+test "$(psql -Atc "SELECT count(*) FROM pg_roles WHERE rolname LIKE 'stube_drill_%'")" = 0
+cp "$set_path/manifest.json" good.json
+python3 - "$set_path/manifest.json" <<'PY'
+import json, sys
+path = sys.argv[1]
+manifest = json.load(open(path))
+manifest['rows']['core.blobs'] += 1
+with open(path, 'w') as f:
+    json.dump(manifest, f)
+PY
+psql -v ON_ERROR_STOP=1 -c "ALTER ROLE stube_admin SET idle_session_timeout = '2s'"
+touch delay-restore
+reject 3 "$bin" backup verify "$set_path" --deep
+test "$(psql -Atc "SELECT count(*) FROM pg_database WHERE datname LIKE 'stube_drill_%'")" = 0
+test "$(psql -Atc "SELECT count(*) FROM pg_roles WHERE rolname LIKE 'stube_drill_%'")" = 0
+export PATH=$original_path
+psql -v ON_ERROR_STOP=1 -c "ALTER ROLE stube_admin RESET idle_session_timeout"
+mv good.json "$set_path/manifest.json"
+export STUBE_SERVER__MASTER_KEY_FILE="$work/keys/master.key"
+restore() { "$bin" restore --from "$set_path" "$@"; }
+reject 2 restore
+kill "$pid"; wait "$pid"; pid=
+reject 2 restore
+cp keys/master.key offline.key
+pg_ctl -D db -m fast stop
+rm -rf db data keys reader
+mkdir -m 700 keys reader
+initdb -D "$work/db" -U stube_admin --auth-host=scram-sha-256 --auth-local=trust --pwfile="$work/password" >/dev/null
+pg_ctl -D "$work/db" -o "-h 127.0.0.1 -k $work -p $PGPORT" -l "$work/log" start
+createdb stube
+sh provision
+reject 2 restore
+printf '1:%s\n' "$(openssl rand -base64 32)" >foreign.key
+reject 2 restore --key-file foreign.key
+cp "$set_path/database.dump" good.dump
+printf X >>"$set_path/database.dump"
+reject 3 restore --key-file offline.key
+mv good.dump "$set_path/database.dump"
+test ! -e keys/master.key
+test "$(psql -Atc "SELECT count(*) FROM pg_namespace WHERE nspname='core'")" = 0
+restore --key-file offline.key
+test "$(stat -c %a keys/master.key)" = 600
+cmp offline.key keys/master.key
+test -f "data/blobs/v1/$house/af/13/$hash"
+start
+python3 "$household" "$addr" restored
+test ! -f data/setup-token
+echo 'clean replacement ready'

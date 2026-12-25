@@ -13,6 +13,8 @@ const EXIT_CONFIG: u8 = 2;
 /// The modules compiled into this binary.
 fn modules() -> Vec<Box<dyn Module>> {
     vec![
+        #[cfg(feature = "contacts")]
+        Box::new(stube_contacts::Contacts),
         #[cfg(feature = "files")]
         Box::new(stube_files::Files::default()),
         #[cfg(feature = "music")]
@@ -29,7 +31,7 @@ async fn main() -> ExitCode {
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     match args.first().and_then(|arg| arg.to_str()) {
         Some("openapi") => return openapi(),
-        Some("backup") => return stube_ops::run(&args).await,
+        Some("backup" | "restore") => return stube_ops::run(&args).await,
         Some("worker") => return stube::worker::main(args[1..].to_vec(), modules()).await,
         _ => {}
     }
@@ -97,4 +99,22 @@ fn openapi() -> ExitCode {
 )]
 fn report_startup_error(error: &dyn std::fmt::Display) {
     eprintln!("stube: {error}");
+}
+
+#[cfg(all(test, feature = "contacts"))]
+#[test]
+fn contacts_discovery_when_enabled() {
+    let installed = modules();
+    assert!(installed.iter().any(|module| {
+        let manifest = module.manifest();
+        manifest.id == "contacts" && manifest.protocols == ["carddav"]
+    }));
+    let contributions = server::contributions_for(installed).unwrap();
+    assert!(
+        contributions
+            .get::<stube_sdk::WellKnownClaim>()
+            .any(|(id, claim)| id == "contacts"
+                && claim.name() == "carddav"
+                && claim.target() == "/dav/contacts/")
+    );
 }

@@ -16,12 +16,13 @@ rustix = { workspace = true, features = ["fs"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 sha2.workspace = true
+stube-db.workspace = true
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "uuid"] }
 tempfile.workspace = true
-time = { workspace = true, features = ["formatting", "macros"] }
+time = { workspace = true, features = ["formatting", "macros", "parsing", "parsing"] }
 tokio = { workspace = true, features = ["process", "time"] }
 url.workspace = true
-uuid = { workspace = true, features = ["serde"] }
+uuid = { workspace = true, features = ["serde", "v7"] }
 
 [lints]
 workspace = true
