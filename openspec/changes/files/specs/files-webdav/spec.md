@@ -88,6 +88,11 @@ Files SHALL serve WebDAV classes 1 and 2 under `/dav/files/` as a protocol mount
 - **WHEN** the body of a replacing `PUT` ends in an error before it is complete
 - **THEN** the file keeps its old contents
 
+#### Scenario: Stalled upload
+
+- **WHEN** a `PUT` receives no byte for 60 seconds, or is not complete within `blobs.upload_expiry`
+- **THEN** the response is 408, the file keeps its old contents, and the bytes set aside for the upload no longer count against a quota
+
 #### Scenario: Oversized XML
 
 - **WHEN** a `PROPFIND`, `PROPPATCH` or `LOCK` body exceeds 1 MiB

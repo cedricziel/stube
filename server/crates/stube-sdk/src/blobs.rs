@@ -364,6 +364,12 @@ impl From<BlobError> for Problem {
 
 /// The blob store, bound to the calling module; from [`crate::ModuleCtx::blobs`].
 pub trait Blobs: Send + Sync {
+    /// How long an upload has to finish: `blobs.upload_expiry`. A module that reads an
+    /// upload off a connection itself ends it then.
+    fn upload_expiry(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(24 * 60 * 60)
+    }
+
     /// Stores `body` in `scope`'s household through the same staged, hashed commit as
     /// uploads (for jobs, derivatives and exports). The receipt lets this handle
     /// [`reference`](Self::reference) the blob without another grant.

@@ -6,6 +6,7 @@ pub mod common;
 
 use std::fmt::Write as _;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::body::Bytes;
 use common::{Storage, app_with_tokens_and_passwords, context_with, household, member, migrated};
@@ -904,4 +905,56 @@ async fn a_tag_from_before_a_restore_matches_nothing_written_after_it() {
     let new = tag("/dav/files/home/again.txt").await;
     let number: i64 = new.trim_matches('"').parse().unwrap();
     assert!(number > 1_700_000_000_000_000, "{new}");
+}
+
+/// What accounts and the household have set aside for uploads in progress.
+async fn reserved(world: &World) -> i64 {
+    let mut tx = common::begin(world.db.db(), world.household).await;
+    sqlx::query_scalar(
+        "SELECT COALESCE(sum(reserved_bytes), 0)::bigint FROM core.storage_usage \
+         WHERE household_id = core.current_household()",
+    )
+    .fetch_one(tx.conn())
+    .await
+    .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_put_that_stalls_ends_frees_its_reservation_and_keeps_the_old_file() {
+    use futures_util::StreamExt as _;
+    use tower::ServiceExt as _;
+
+    let mut world = World::new(None).await;
+    world.storage = Storage::with_upload_expiry(world.db.db(), Duration::from_secs(2));
+    world.ctx = context_with(world.db.db(), world.storage.handle());
+    let path = "/dav/files/home/letter.txt";
+    let (status, ..) = common::send(
+        world.app(),
+        Method::PUT,
+        path,
+        OWNER,
+        &[],
+        Some(b"the old letter"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let before = reserved(&world).await;
+
+    // Some bytes arrive, then nothing, and the connection stays open.
+    let chunks = stream::iter([Ok::<_, std::io::Error>(Bytes::from(vec![1; 2 * MIB]))])
+        .chain(stream::pending());
+    let request = http::Request::put(path)
+        .header(http::header::AUTHORIZATION, format!("Bearer {OWNER}"))
+        .body(axum::body::Body::from_stream(chunks))
+        .unwrap();
+    let response = tokio::time::timeout(Duration::from_secs(30), world.app().oneshot(request))
+        .await
+        .expect("the stalled upload ends")
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::REQUEST_TIMEOUT);
+    assert_eq!(reserved(&world).await, before);
+    let (status, _, body) = common::send(world.app(), Method::GET, path, OWNER, &[], None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(&body[..], b"the old letter");
 }
