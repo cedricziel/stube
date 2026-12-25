@@ -114,13 +114,10 @@ and redo those changes before you let others in.
    occupied database, active application sessions or existing blob tree. On
    any failure keep the replacement offline.
 
-   If a restore fails after it has loaded the database, placed files or written
-   the key, you cannot simply run it again. The next try stops with `restore
-   requires an empty database and a fresh data volume`, or with
-   `server.master_key_file missing or mismatched; ...` because the first try
-   already wrote the key into the `keys` volume. The second message does not
-   mean your saved key is wrong. The backup set is untouched: restore only
-   reads it, through a read-only mount.
+   A restore that failed after it loaded the database, placed files or wrote the
+   key cannot simply be run again. The next try says that this server already
+   holds data; your saved key is not the problem. The backup set is untouched:
+   restore only reads it, through a read-only mount.
 
    To start over with empty volumes, run this in `deploy/compose` **on the
    replacement host only, never on the host that holds your live data**:

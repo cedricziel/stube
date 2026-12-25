@@ -65,7 +65,17 @@ pub(super) async fn restore(
     let source = match (target.try_exists()?, key_file) {
         (true, None) => target.as_path(),
         (false, Some(file)) => Path::new(file),
-        _ => return Err(Error::Key),
+        // An earlier try may have written this key, and then the key is not what is wrong.
+        (true, Some(_)) => {
+            let (_, admin) = verify::credentials()?;
+            empty(&mut PgConnection::connect(admin.as_str()).await?).await?;
+            return Err(if data().try_exists()? {
+                Error::Occupied
+            } else {
+                Error::Key
+            });
+        }
+        (false, None) => return Err(Error::Key),
     };
     let key = fs::read_to_string(source).map_err(|_| Error::Key)?;
     check_key(&manifest, &key)?;

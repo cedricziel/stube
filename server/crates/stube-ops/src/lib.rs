@@ -86,7 +86,13 @@ pub async fn run(args: &[OsString], known: &KnownMigrations) -> ExitCode {
                 Error::Destination => (1,"reconnect the backup destination with its .stube-backup marker and restart backup".into()),
                 Error::Key => (2, "server.master_key_file missing or mismatched; supply the matching separate key with --key-file only on an empty target".into()),
                 Error::Busy(n) => (2,format!("stop Stube and its workers before restore ({n} application sessions)")),
-                Error::Occupied => (2,"restore requires an empty database and a fresh data volume".into()),
+                Error::Occupied => (
+                    2,
+                    "this server already holds data, from an earlier restore try or because it \
+                     is in use, so nothing was restored; your saved key is not the problem. To \
+                     start over, restore onto new empty volumes; the backup is not changed"
+                        .to_owned(),
+                ),
                 Error::Config if args.starts_with(&["backup", "verify"]) => (
                     2,
                     "check backup verify arguments and deep verification provisioning credentials, database host and port".to_owned(),
