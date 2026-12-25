@@ -63,6 +63,7 @@ next_name=$(sudo -n ls -1 "$STUBE_BACKUP_PATH/scheduled")
 test -n "$next_name" && test "$next_name" != "$set_name" || exit 1
 set_name=$next_name
 copies exec -T backup stube backup verify "/backups/scheduled/$set_name"
+python3 "$drill" 127.0.0.1:18089 diverge --compose
 copies down --volumes --remove-orphans
 docker compose up -d --wait db
 docker compose run --rm --no-deps upgrade
