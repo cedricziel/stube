@@ -1,17 +1,23 @@
 <script lang="ts">
-  import type { ModuleContext } from "@stube/sdk";
-  import { Button } from "@stube/ui";
+  import { Button, Checkbox, Dialog } from "@stube/ui";
   import { asProblem, call, listAll } from "../api.ts";
   import { dateTime } from "../format.ts";
   import Loaded from "../Loaded.svelte";
   import type { SessionItem } from "./api.ts";
+  import type { SettingsContext } from "./appearance.ts";
 
-  let { ctx }: { ctx: ModuleContext } = $props();
+  let { ctx }: { ctx: SettingsContext } = $props();
 
   let sessions: SessionItem[] = $state([]);
   /** Ids of sessions being signed out. */
   let ending: ReadonlySet<string> = $state(new Set());
   let failure: string | null = $state(null);
+  /** The "Sign out everywhere" confirmation. */
+  let asking = $state(false);
+  let keepCurrent = $state(true);
+  let revokeCredentials = $state(false);
+  let busy = $state(false);
+  let refusal: string | null = $state(null);
 
   async function load(): Promise<void> {
     sessions = await listAll<SessionItem>(ctx.api, "/me/sessions", ctx.signal);
@@ -35,6 +41,38 @@
       ending = new Set([...ending].filter((id) => id !== session.id));
     }
   }
+
+  function ask(): void {
+    keepCurrent = true;
+    revokeCredentials = false;
+    refusal = null;
+    asking = true;
+  }
+
+  async function endAll(): Promise<void> {
+    busy = true;
+    refusal = null;
+    try {
+      await call(ctx.api, "POST", "/me/sign-out", {
+        body: {
+          keep_current: keepCurrent,
+          revoke_app_credentials: revokeCredentials,
+        },
+        signal: ctx.signal,
+      });
+      asking = false;
+      if (!keepCurrent) {
+        await ctx.account?.signOut();
+        return;
+      }
+      ctx.toast("Your other devices were signed out.");
+      sessions = sessions.filter((s) => s.current);
+    } catch (error) {
+      refusal = asProblem(error).title;
+    } finally {
+      busy = false;
+    }
+  }
 </script>
 
 <h2 class="type-title">Sessions and devices</h2>
@@ -42,6 +80,9 @@
   {#if failure}
     <p class="error" role="alert">{failure}</p>
   {/if}
+  <p class="everywhere">
+    <Button onclick={ask}>Sign out everywhere</Button>
+  </p>
   <ul class="list">
     {#each sessions as session (session.id)}
       <li class="row">
@@ -76,7 +117,46 @@
   </ul>
 </Loaded>
 
+<Dialog
+  bind:open={asking}
+  title="Sign out everywhere?"
+  description="Browsers, apps, phone backup and connected assistants have to sign in again."
+>
+  <div class="choices">
+    <Checkbox label="Keep this device signed in" bind:checked={keepCurrent} />
+    <Checkbox
+      label="Also revoke app passwords and access tokens"
+      description="Otherwise they keep working."
+      bind:checked={revokeCredentials}
+    />
+    {#if refusal}
+      <p class="error" role="alert">{refusal}</p>
+    {/if}
+  </div>
+  {#snippet actions()}
+    <Button
+      onclick={() => {
+        asking = false;
+      }}
+    >
+      Cancel
+    </Button>
+    <Button variant="danger" loading={busy} onclick={() => void endAll()}>
+      Sign out
+    </Button>
+  {/snippet}
+</Dialog>
+
 <style>
+  .everywhere {
+    margin: 0;
+  }
+
+  .choices {
+    display: grid;
+    gap: var(--space-3);
+  }
+
   .list {
     display: grid;
     margin: 0;
