@@ -13,6 +13,7 @@ pub mod endpoint;
 pub mod limits;
 pub mod peek;
 pub mod pipeline;
+mod replay;
 pub mod validate;
 
 use stube_db::migrate::MigrationSource;

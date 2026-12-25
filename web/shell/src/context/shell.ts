@@ -41,6 +41,7 @@ export interface ShellEnv {
   /** The system settings; the stored desktop preferences go on top once loaded. */
   readonly theme: ShellTheme;
   readonly openPopup: (url: string) => { readonly closed: boolean } | null;
+  readonly onFocus: (cb: () => void) => () => void;
   readonly channel: (name: string) => BroadcastChannel;
   readonly assign: (url: string) => void;
   readonly reload: () => void;
@@ -59,6 +60,8 @@ export interface ShellAppearance extends AppearanceAccess {
 }
 
 export interface Shell {
+  readonly api: ModuleContext["api"];
+  readonly objects: ModuleContext["objects"];
   readonly windows: Windows;
   readonly toasts: Toasts;
   /** The tasks modules report through `ctx.progress`. */
@@ -127,6 +130,7 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
         changed();
       }),
     openPopup: env.openPopup,
+    onFocus: env.onFocus,
     channel: env.channel,
     saveDesktop: () => persistence?.save() ?? Promise.resolve(),
     assign: env.assign,
@@ -200,6 +204,8 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
   });
 
   return {
+    api,
+    objects,
     windows,
     toasts,
     progress,

@@ -1,0 +1,164 @@
+//! Rebuild a private family share on a managed Home copy (Files task 32.1a).
+#![cfg(feature = "files")]
+#![expect(
+    clippy::unwrap_used,
+    reason = "unexpected response shapes fail the test"
+)]
+
+#[path = "common/inprocess.rs"]
+mod inprocess;
+#[path = "common/net.rs"]
+mod net;
+#[path = "parity/mod.rs"]
+mod parity;
+
+use parity::{Fixture, Reply};
+use serde_json::{Value, json};
+use stube_sdk::GlobalId;
+
+const SCOPES: &str = "core:read core:write files:read files:write";
+const SHARES: &str = "/api/v1/shares";
+
+fn id(item: &Value) -> GlobalId {
+    item["id"].as_str().unwrap().parse().unwrap()
+}
+
+fn upload(f: &Fixture, token: &str, text: &str) -> Value {
+    let reply = f.rest_with_headers(
+        token,
+        "POST",
+        "/api/v1/uploads",
+        &[
+            ("Upload-Complete", "?1".to_owned()),
+            ("Upload-Length", text.len().to_string()),
+            ("Content-Type", "text/plain".to_owned()),
+        ],
+        Some(text),
+    );
+    assert_eq!(reply.status, 201, "{}", reply.text);
+    json!({"blob": reply.body["blake3"]})
+}
+
+fn create(f: &Fixture, owner: &str, path: &str, body: Value, key: &str) -> GlobalId {
+    let reply = f.rest_with_idempotency(owner, "POST", path, Some(body), key);
+    assert_eq!(reply.status, 201, "{}", reply.text);
+    id(&reply.body)
+}
+
+fn received(f: &Fixture, token: &str) -> Value {
+    let reply = f.rest(token, "GET", "/api/v1/shares?subject=me", None);
+    assert_eq!(reply.status, 200, "{}", reply.text);
+    reply.body["items"].clone()
+}
+
+fn hidden(reply: &Reply) {
+    assert_eq!(reply.status, 404, "{}", reply.text);
+    assert_eq!(reply.body["type"], "urn:stube:problem:not-found");
+}
+
+fn contents(f: &Fixture, token: &str, path: &str, expected: &str) {
+    let reply = f.rest(token, "GET", path, None);
+    assert_eq!(reply.status, 200, "{}", reply.text);
+    assert_eq!(reply.text, expected);
+}
+
+fn home_copy(f: &Fixture, owner: &str) -> (GlobalId, GlobalId) {
+    let spaces = f.rest(owner, "GET", "/api/files/v1/spaces", None);
+    assert_eq!(spaces.status, 200, "{}", spaces.text);
+    let root = &spaces.body["items"][0]["root"];
+    let source = create(
+        f,
+        owner,
+        "/api/files/v1/folders",
+        json!({"parent": root, "name": "Original"}),
+        "original",
+    );
+    let mut file = upload(f, owner, "Sunday");
+    file["parent"] = json!(source.to_string());
+    file["name"] = json!("plans.txt");
+    let original = create(f, owner, "/api/files/v1/files", file, "plans");
+    let copy = create(
+        f,
+        owner,
+        &format!("/api/files/v1/nodes/{}/copy", source.uuid()),
+        json!({"parent": root, "name": "Trial"}),
+        "copy",
+    );
+    (copy, original)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn private_folder_editor_loses_access_on_revocation() {
+    let f = Fixture::with_modules(vec![Box::new(stube_files::Files::default())]).await;
+    let owner = f.token_for(f.account, "user", SCOPES, "/api");
+    let member = f.new_member().await;
+    let editor = f.token_for(member, "user", SCOPES, "/api");
+    let third = f.other_member_token(SCOPES, "/api").await;
+    let (copy, original) = home_copy(&f, &owner);
+    let children = format!("/api/files/v1/folders/{}/children", copy.uuid());
+    let source = format!("/api/files/v1/files/{}/content", original.uuid());
+    for token in [&editor, &third] {
+        hidden(&f.rest(token, "GET", &children, None));
+    }
+
+    let share = create(
+        &f,
+        &owner,
+        SHARES,
+        json!({
+            "object": copy.to_string(),
+            "subject": format!("stube:core:account:{}", member.uuid()),
+            "role": "editor",
+        }),
+        "invite",
+    );
+    assert_eq!(received(&f, &editor)[0]["object"]["id"], copy.to_string());
+    assert_eq!(received(&f, &third), json!([]));
+    let listing = f.rest(&editor, "GET", &children, None);
+    assert_eq!(listing.status, 200, "{}", listing.text);
+    let file = id(&listing.body["items"][0]);
+    assert_ne!(file, original);
+    let content = format!("/api/files/v1/files/{}/content", file.uuid());
+    contents(&f, &editor, &content, "Sunday");
+    hidden(&f.rest(&editor, "GET", &source, None));
+    hidden(&f.rest(&third, "GET", &children, None));
+    hidden(&f.rest(&third, "GET", &content, None));
+    let unrelated = upload(&f, &third, "Wednesday");
+    hidden(&f.rest(&third, "PUT", &content, Some(unrelated)));
+
+    let node = format!("/api/files/v1/nodes/{}", file.uuid());
+    let rename = |name: &str| f.rest(&editor, "PATCH", &node, Some(json!({"name": name})));
+    let renamed = rename("meeting.txt");
+    assert_eq!(renamed.status, 200, "{}", renamed.text);
+    assert_eq!(renamed.body["name"], "meeting.txt");
+
+    let edit = upload(&f, &editor, "Monday");
+    let saved = f.rest(&editor, "PUT", &content, Some(edit));
+    assert_eq!(saved.status, 200, "{}", saved.text);
+    contents(&f, &owner, &content, "Monday");
+
+    // A completed upload does not authorize attaching it after access ends.
+    let pending = upload(&f, &editor, "Tuesday");
+    let revoked = f.rest_with_idempotency(
+        &owner,
+        "DELETE",
+        &format!("{SHARES}/{share}"),
+        None,
+        "revoke",
+    );
+    assert_eq!(revoked.status, 204, "{}", revoked.text);
+    assert_eq!(received(&f, &editor), json!([]));
+    hidden(&f.rest(&editor, "GET", &children, None));
+    hidden(&f.rest(&editor, "GET", &content, None));
+    hidden(&rename("late.txt"));
+    hidden(&f.rest(&editor, "PUT", &content, Some(pending)));
+    contents(&f, &owner, &content, "Monday");
+    contents(&f, &owner, &source, "Sunday");
+    for (item, expected) in [(file, "meeting.txt"), (original, "plans.txt")] {
+        let path = format!("/api/files/v1/nodes/{}", item.uuid());
+        let reply = f.rest(&owner, "GET", &path, None);
+        assert_eq!(reply.status, 200, "{}", reply.text);
+        assert_eq!(reply.body["name"], expected);
+    }
+    f.stop().await;
+}

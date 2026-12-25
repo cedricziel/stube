@@ -2,28 +2,39 @@ import { flushSync, mount, unmount } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { userEvent } from "vitest/browser";
 import { launcherApps } from "../../src/launcher/apps.ts";
-import Launcher from "../../src/launcher/Launcher.svelte";
-import { manifestFixture } from "../fixtures.ts";
+import LauncherHost from "./LauncherHost.svelte";
+import "@stube/tokens/tokens.css";
+import { filesFixture, manifestFixture, shellFixture } from "../fixtures.ts";
 
 const views: ReturnType<typeof mount>[] = [];
 afterEach(async () => {
   for (const view of views.splice(0)) await unmount(view);
+  vi.useRealTimers();
   document.body.replaceChildren();
 });
 
-function showLauncher() {
+function showLauncher(
+  fetch: Parameters<typeof shellFixture>[0] = () =>
+    Promise.resolve(Response.json({ items: [] })),
+) {
+  const { shell } = shellFixture(fetch, {
+    manifest: {
+      ...manifestFixture,
+      modules: [filesFixture(), { ...filesFixture(), id: "photos" }],
+    },
+  });
   const onopen = vi.fn();
   const props = {
-    open: true,
+    shell,
     apps: launcherApps({
       ...manifestFixture,
       system_apps: ["search", "settings"],
     }),
     onopen,
   };
-  views.push(mount(Launcher, { target: document.body, props }));
+  views.push(mount(LauncherHost, { target: document.body, props }));
   flushSync();
-  return { onopen };
+  return { onopen, shell };
 }
 
 describe("launcher", () => {
@@ -87,9 +98,151 @@ describe("launcher", () => {
   it("says_when_nothing_matches", async () => {
     showLauncher();
     await userEvent.keyboard("zzz");
-    expect(document.body.textContent).toContain("No apps match");
+    await expect
+      .poll(() => document.body.textContent)
+      .toContain("No apps or results match");
     expect(
       document.querySelector("[role=combobox]")?.getAttribute("aria-expanded"),
     ).toBe("false");
+  });
+});
+
+const trip = [
+  {
+    id: "stube:files:file:0190aa00-0000-7000-8000-000000000003",
+    type: "files/file",
+    title: "Itinerary.md",
+    icon: "file-text",
+    snippet: "Meet at <b>Marienplatz</b>",
+  },
+  {
+    id: "stube:photos:asset:0190aa00-0000-7000-8000-000000000004",
+    type: "photos/asset",
+    title: "Marienplatz",
+    icon: "photos",
+    snippet: "Munich",
+  },
+].map((hit) => ({ ...hit, deep_link: `/${hit.type}/${hit.id}` }));
+
+function typeQuery(value: string) {
+  const input = document.querySelector<HTMLInputElement>("[role=combobox]");
+  if (!input) throw new Error("Missing launcher");
+  input.value = value;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  flushSync();
+}
+
+describe("launcher results", () => {
+  it("one_request_after_fast_typing", async () => {
+    vi.useFakeTimers();
+    const fetch = vi.fn<Parameters<typeof shellFixture>[0]>(() =>
+      Promise.resolve(Response.json({ items: trip })),
+    );
+    showLauncher(fetch);
+    typeQuery("m");
+    await vi.advanceTimersByTimeAsync(250);
+    typeQuery("ma");
+    await vi.advanceTimersByTimeAsync(150);
+    typeQuery("Marienplatz & train");
+    await vi.advanceTimersByTimeAsync(199);
+    expect(fetch).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      "/api/v1/search?query=Marienplatz+%26+train&limit=8",
+      expect.anything(),
+    );
+  });
+
+  it("aborts_previous_request", async () => {
+    vi.useFakeTimers();
+    let finish!: (response: Response) => void;
+    let signal: AbortSignal | null | undefined;
+    showLauncher((_, init) => {
+      signal = init?.signal;
+      return new Promise<Response>((resolve) => {
+        finish = resolve;
+      });
+    });
+    typeQuery("Marienplatz");
+    await vi.advanceTimersByTimeAsync(200);
+    typeQuery("M");
+    expect(signal?.aborted).toBe(true);
+    finish(Response.json({ items: trip }));
+    await vi.advanceTimersByTimeAsync(200);
+    expect(document.body.textContent).not.toContain("Itinerary.md");
+  });
+
+  it("snippet_markup_rendered_as_text", async () => {
+    const snippet = "<img src=x onerror=alert(1)>";
+    showLauncher(() =>
+      Promise.resolve(Response.json({ items: [{ ...trip[0], snippet }] })),
+    );
+    typeQuery("Marienplatz");
+    await expect.poll(() => document.body.textContent).toContain(snippet);
+    expect(document.querySelector("img")).toBeNull();
+  });
+
+  it("rate_limited_problem_keeps_apps_working", async () => {
+    const { onopen } = showLauncher(() =>
+      Promise.resolve(
+        Response.json(
+          {
+            type: "urn:stube:problem:rate-limited",
+            title: "Too many searches",
+            status: 429,
+          },
+          {
+            status: 429,
+            headers: { "Content-Type": "application/problem+json" },
+          },
+        ),
+      ),
+    );
+    typeQuery("files");
+    await expect
+      .poll(() => document.body.textContent)
+      .toContain("Too many searches");
+    await userEvent.keyboard("{Enter}");
+    expect(onopen).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "files" }),
+    );
+  });
+
+  it.each(trip)("opens_trip_results_by_deep_link $type", async (hit) => {
+    const { shell } = showLauncher(() =>
+      Promise.resolve(Response.json({ items: trip })),
+    );
+    typeQuery("Marienplatz");
+    await expect
+      .poll(() => document.querySelectorAll("[role=option]").length)
+      .toBe(2);
+    expect(document.body.textContent).toContain("Meet at Marienplatz");
+    if (hit.type === "photos/asset") await userEvent.keyboard("{ArrowDown}");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => shell.windows.deepLink())
+      .toBe("/app" + hit.deep_link);
+  });
+
+  it("reopening_drops_revoked_results", async () => {
+    const fetch = vi
+      .fn(() => Promise.resolve(Response.json({ items: trip.slice(1) })))
+      .mockResolvedValueOnce(Response.json({ items: trip }));
+    showLauncher(fetch);
+    typeQuery("Marienplatz");
+    await expect
+      .poll(() => document.body.textContent)
+      .toContain("Itinerary.md");
+    await userEvent.keyboard("{Escape}");
+    const button = document.querySelector("button");
+    if (!button) throw new Error("Missing launcher button");
+    await userEvent.click(button);
+    expect(
+      document.querySelector<HTMLInputElement>("[role=combobox]")?.value,
+    ).toBe("");
+    typeQuery("Marienplatz");
+    expect(document.body.textContent).not.toContain("Itinerary.md");
+    await expect.poll(() => document.body.textContent).toContain("Munich");
+    expect(document.body.textContent).not.toContain("Itinerary.md");
   });
 });

@@ -42,7 +42,9 @@
     toProblem,
   } from "./api.ts";
   import ActionSheet from "./ActionSheet.svelte";
+  import FolderDownload from "./FolderDownload.svelte";
   import Details from "./Details.svelte";
+  import PreviousSave from "./PreviousSave.svelte";
   import {
     Formats,
     type SortKey,
@@ -65,6 +67,7 @@
   import { openersFor } from "./open.ts";
   import MountBanner from "./MountBanner.svelte";
   import MoveDialog from "./MoveDialog.svelte";
+  import Requests from "./Requests.svelte";
   import NameDialog from "./NameDialog.svelte";
   import PlaceList from "./PlaceList.svelte";
   import {
@@ -582,6 +585,7 @@
 
   /** True while the New folder dialog is open. */
   let naming = $state(false);
+  let requests = $state(false);
 
   /** Creates `name` in the shown folder, lists it again in place and selects the new folder. */
   async function newFolder(name: string): Promise<void> {
@@ -1177,6 +1181,12 @@
                 pick(folderPicker);
               },
             },
+            {
+              id: "requests",
+              label: "File requests",
+              icon: "upload",
+              onselect: () => { requests = true; },
+            },
           ]}
         />
         {#if movable.length > 0}
@@ -1324,10 +1334,32 @@
         details = false;
       }}
     >
+      {#snippet history(item: FileNode)}
+        {#if item.kind === "file" && item.origin === "managed" && spaces.some((space) => space.kind === "home" && space.id === currentSpace)}
+          {#key item.id}
+            <PreviousSave
+              {ctx}
+              {formats}
+              id={item.id}
+              name={item.name}
+              refresh={() => {
+                if (shownFolder) refreshFolder(shownFolder);
+              }}
+            />
+          {/key}
+        {/if}
+      {/snippet}
       {#snippet link(item: FileNode)}
         {#key item.id}
           <CopyLink {ctx} node={item} label={labelOf(item)} />
         {/key}
+      {/snippet}
+      {#snippet archive(item: FileNode)}
+        {#if item.kind === "folder" && item.available && item.origin === "managed" && !ctx.objects.save && typeof Reflect.get(window, "showDirectoryPicker") !== "function"}
+          {#key item.id}
+            <FolderDownload {ctx} folder={item} label={labelOf(item)} action="Download ZIP" />
+          {/key}
+        {/if}
       {/snippet}
       {#snippet sharing(object: string)}
         {#key object}
@@ -1337,6 +1369,15 @@
     </Details>
   {/if}
 </div>
+{#if requests}
+  <Requests
+    {ctx}
+    folder={canCreate ? shownFolder : null}
+    label={dropLabel}
+    {formats}
+    onclose={() => { requests = false; }}
+  />
+{/if}
 {#if previewing}
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <section
