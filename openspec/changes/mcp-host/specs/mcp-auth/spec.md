@@ -148,17 +148,26 @@ For resource `<public_url>/mcp`, consent SHALL be requested whenever the (househ
 
 ### Requirement: Consent lists agent abilities per household
 
-The MCP consent SHALL require choosing one household where the user is a member. It SHALL list every tool the requested scopes would expose, with its title and whether it is read-only or destructive. It SHALL record an approval for (household, account, client) with the granted scopes and the names of the tools shown.
+The MCP consent SHALL require choosing one household where the user is a member. It SHALL list every tool the requested scopes would expose by its title, grouped by the module that owns it. It SHALL record an approval for (household, account, client) with the granted scopes and the names of the tools shown.
 
 #### Scenario: Consent lists tools for the requested scopes
 
 - **WHEN** a client requests `core:read files:write` for `<public_url>/mcp` and the user reaches consent
-- **THEN** the consent lists `core_whoami`, `files_search` and `files_delete`, marks `files_delete` destructive, and asks for one household
+- **THEN** the consent lists `core_whoami`, `files_search` and `files_delete`, says that `files_delete` can see, change and delete, and asks for one household
 
 #### Scenario: Declined consent issues nothing
 
 - **WHEN** the user declines the consent
 - **THEN** no approval is recorded and the client receives `error=access_denied` at its redirect URI
+
+### Requirement: Consent says what each tool may do
+
+For each tool the MCP consent SHALL say, from the tool's annotations and exposure, whether it can see, can see and change, or can see, change and delete, and whether it can send data outside the household. It SHALL NOT say less than the tool may do.
+
+#### Scenario: Read-only tool
+
+- **WHEN** a client requests only `core:read` for `<public_url>/mcp` and the user reaches consent
+- **THEN** every tool is listed as "can see", and nothing on the page says that the client can change data
 
 ### Requirement: Tools added after approval stay hidden
 
@@ -171,7 +180,7 @@ Tools that were not in an approval's tool snapshot SHALL NOT be listed or callab
 
 ### Requirement: Unattended write approval
 
-The consent SHALL offer a separate, default-off choice to approve the client for unattended writes, and SHALL store that choice on the approval. Only a member with role `owner`, `admin` or `member` SHALL be able to enable it. A `guest` SHALL NOT be offered the choice. The consent SHALL state that tools which expose data outside the household always ask.
+When the requested scopes expose a tool that can change data, the consent SHALL offer a separate, default-off choice to approve the client for unattended writes, and SHALL store that choice on the approval. Only a member with role `owner`, `admin` or `member` SHALL be able to enable it. A `guest` SHALL NOT be offered the choice. The consent SHALL state that tools which expose data outside the household always ask.
 
 #### Scenario: Unattended writes recorded
 

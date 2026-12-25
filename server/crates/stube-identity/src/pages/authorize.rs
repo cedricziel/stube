@@ -420,23 +420,39 @@ struct AuthorizePage {
     consent: Vec<ConsentBlock>,
 }
 
-/// What the person is told a scope grants.
-fn describe(scope: &str) -> String {
-    match scope {
-        "openid" => "Confirm who you are".into(),
-        "profile" => "See your name and username".into(),
-        "email" => "See your email address".into(),
-        "offline_access" => "Stay signed in when you are not using it".into(),
-        "core:read" => "See your household and its members".into(),
-        "core:write" => "Change your household's settings".into(),
-        CORE_ADMIN => "Administer your household (core:admin)".into(),
-        INSTANCE_ADMIN => "Administer this Stube (instance:admin)".into(),
-        other => match other.rsplit_once(':') {
-            Some((module, "read")) => format!("See your {module}"),
-            Some((module, "write")) => format!("Change your {module}"),
-            _ => other.into(),
-        },
+/// What the person is told `scopes` grant: one line per scope, but one per area for
+/// `<area>:read` and `<area>:write`. A write scope is said to see as well, because `/mcp`
+/// lets it read.
+fn describe(scopes: &[String]) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for scope in scopes {
+        let line = match (scope.as_str(), scope.rsplit_once(':')) {
+            ("openid", _) => "Confirm who you are".to_owned(),
+            ("profile", _) => "See your name and username".to_owned(),
+            ("email", _) => "See your email address".to_owned(),
+            ("offline_access", _) => "Stay signed in when you are not using it".to_owned(),
+            (CORE_ADMIN, _) => "Administer your household (core:admin)".to_owned(),
+            (INSTANCE_ADMIN, _) => "Administer this Stube (instance:admin)".to_owned(),
+            (_, Some((area, "read" | "write"))) => {
+                let writes = scopes.iter().any(|s| {
+                    s.strip_suffix(":write")
+                        .is_some_and(|written| written == area)
+                });
+                let verb = if writes { "See and change" } else { "See" };
+                let what = if area == stube_sdk::CORE_ID {
+                    "account and household, such as members, activity and sharing"
+                } else {
+                    area
+                };
+                format!("{verb} your {what}")
+            }
+            (other, _) => other.to_owned(),
+        };
+        if !lines.contains(&line) {
+            lines.push(line);
+        }
     }
+    lines
 }
 
 fn is_admin(role: Role) -> bool {
@@ -509,10 +525,7 @@ fn authorization_page(
         unverified: matches!(req.client.kind, ClientKind::Dynamic | ClientKind::Cimd),
         display_name: account.display_name.clone(),
         username: account.username.clone(),
-        scopes: shown_scopes(req, memberships)
-            .iter()
-            .map(|s| describe(s))
-            .collect(),
+        scopes: describe(&shown_scopes(req, memberships)),
         admin_notes,
         households: memberships
             .iter()
