@@ -293,6 +293,7 @@ async fn remove(
 #[derive(Serialize)]
 struct MemberBody {
     id: AccountId,
+    kind: &'static str,
     username: String,
     display_name: String,
     /// Shown to owners and admins only.
@@ -304,6 +305,7 @@ impl MemberBody {
     fn new(member: Member, show_email: bool) -> Self {
         Self {
             id: member.id,
+            kind: member.kind.as_str(),
             username: member.username,
             display_name: member.display_name,
             email: member.email.filter(|_| show_email),

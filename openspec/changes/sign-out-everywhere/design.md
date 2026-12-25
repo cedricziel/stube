@@ -53,7 +53,7 @@ With `{ "revoke_app_credentials": true }` it deletes the member's app passwords 
 
 ## D3. Who may do it
 
-The rule is that of removing a member: owners for everyone, administrators for `member` and `guest`. It needs `manage_members`, a first-party app and a sign-in within the last 10 minutes (`ApiServices::stepped_up`). Nobody can sign themselves out this way; the answer is 409, because D1 is the action for that. A service account is refused with 409 too: it never signs in, so its tokens carry no `auth_time` and it could not come back.
+The rule is that of removing a member: owners for everyone, administrators for `member` and `guest`. It needs `manage_members`, a first-party app and a sign-in within the last 10 minutes (`ApiServices::stepped_up`). Nobody can sign themselves out this way; the answer is 409, because D1 is the action for that. A service account is refused with 409 too: it never signs in, so its tokens carry no `auth_time` and it could not come back. The members list therefore says which accounts are service accounts (`kind`), so that a client does not offer the action there.
 
 ## D4. Screens
 
