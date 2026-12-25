@@ -676,6 +676,9 @@ pub struct RedeemRequest {
 /// The access token a redeemed link returns.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct RedeemedToken {
+    /// Relative destination for an upload-only link. Absent for viewer and editor links.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub submission_url: Option<String>,
     /// The bearer token, valid for at most ten minutes.
     pub access_token: String,
     /// When it expires, RFC 3339.
@@ -799,7 +802,16 @@ pub async fn redeem(
         .issue(reservation.household_id, &link_id, &scopes)
         .await?;
     tx.commit().await?;
+    let submission_url = reservation
+        .object_type
+        .split_once('/')
+        .and_then(|(module, _)| {
+            scopes
+                .has(&format!("{module}:submit"))
+                .then(|| format!("/api/{module}/v1/submissions/{}", reservation.object_id))
+        });
     Ok(RedeemedToken {
+        submission_url,
         access_token: token.access_token,
         expires_at: crate::shares::format_time(token.expires_at)?,
     })
