@@ -12,7 +12,7 @@ use stube_db::migrate::migrate;
 use stube_db::testing::TestDb;
 use stube_db::{Db, ModuleTxSource};
 use stube_mcp::approvals::{Approvals as _, PgApprovals};
-use stube_mcp::consent::{APPROVAL_CREATED, Consent, ConsentTool};
+use stube_mcp::consent::{APPROVAL_CREATED, Consent, ConsentTool, ToolAccess};
 use stube_sdk::events::{EventError, EventId, Events, NewEvent};
 use stube_sdk::mcp::{ConsentExtension as _, ConsentRequest};
 use stube_sdk::scope::{HouseholdTx, TxScope, TxSource as _};
@@ -53,8 +53,10 @@ async fn account(db: &Db, name: &str) -> AccountId {
 fn tool(name: &str) -> ConsentTool {
     ConsentTool {
         name: name.to_owned(),
+        title: name.to_owned(),
         scopes: vec!["core:read".to_owned()],
-        destructive: false,
+        access: ToolAccess::See,
+        outside: false,
     }
 }
 

@@ -8,7 +8,7 @@ use http::StatusCode;
 use stube_sdk::HouseholdId;
 
 use common::Fixture;
-use common::consent::{Answering, READ_TOOL, Spy, WRITE_TOOL, approvals};
+use common::consent::{Answering, READ_TITLE, READ_TOOL, Spy, WRITE_TITLE, WRITE_TOOL, approvals};
 use common::oauth::{Browser, TOOL, TOOL_REDIRECT, codes, dynamic_client, params, web_client};
 use stube_identity::oauth::clients::{APP_CLIENT_ID, APP_PRIVATE_USE_REDIRECT};
 
@@ -72,7 +72,8 @@ async fn scope_beyond_grant_prompts_again() {
         .authorize(&params(TOOL, TOOL_REDIRECT, "files:read files:write"))
         .await;
     assert_eq!(page.status, StatusCode::OK);
-    assert!(page.body.contains("Change your files"));
+    assert!(page.body.contains("<li>See and change your files</li>"));
+    assert!(!page.body.contains("<li>See your files</li>"));
     let mut silent = params(TOOL, TOOL_REDIRECT, "files:read files:write");
     silent.push(("prompt", "none"));
     let answer = browser.authorize(&silent).await;
@@ -82,6 +83,65 @@ async fn scope_beyond_grant_prompts_again() {
     assert_eq!(
         grants(&fx).await,
         [vec!["files:read".to_owned(), "files:write".to_owned()]]
+    );
+}
+
+#[tokio::test]
+async fn page_says_what_each_area_allows_and_whom_it_acts_for() {
+    let fx = Fixture::new().await;
+    let (browser, _) = signed_in_member(&fx).await;
+    let said = async |scope: &str| {
+        let page = browser.authorize(&params(TOOL, TOOL_REDIRECT, scope)).await;
+        assert_eq!(page.status, StatusCode::OK, "{:?}", page.location);
+        assert!(
+            page.body.contains(
+                "wants access as <strong>alice</strong> (alice) in <strong>Home</strong>"
+            ),
+            "{}",
+            page.body
+        );
+        page.body
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("<li>"))
+            .filter_map(|line| line.strip_suffix("</li>"))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let core = "your account and household, such as members, activity and sharing";
+    assert_eq!(
+        said("core:read files:read").await,
+        [format!("See {core}"), "See your files".to_owned()]
+    );
+    // A write scope also reads, so it never says only "change".
+    assert_eq!(
+        said("core:write files:write").await,
+        [
+            format!("See and change {core}"),
+            "See and change your files".to_owned()
+        ]
+    );
+    // One line per area, the stronger one, where the area is first asked for.
+    assert_eq!(
+        said("files:read core:read files:write").await,
+        [
+            "See and change your files".to_owned(),
+            format!("See {core}")
+        ]
+    );
+}
+
+#[tokio::test]
+async fn page_for_two_households_says_the_choice_decides() {
+    let fx = Fixture::new().await;
+    let (browser, _, _) = member_of_two(&fx).await;
+    let page = browser
+        .authorize(&params(TOOL, TOOL_REDIRECT, "files:read"))
+        .await;
+    assert!(
+        page.body
+            .contains("(alice) in the household you choose below"),
+        "{}",
+        page.body
     );
 }
 
@@ -169,9 +229,9 @@ async fn mcp_sections_rendered_and_granted_atomically() {
     // The page names every tool the scopes expose and what each can do, and
     // offers the extension's choice; nothing is stored until the person answers.
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
-    assert!(page.body.contains(READ_TOOL), "{}", page.body);
-    assert!(page.body.contains(WRITE_TOOL), "{}", page.body);
-    assert!(page.body.contains("deletes data"));
+    assert!(page.body.contains(READ_TITLE), "{}", page.body);
+    assert!(page.body.contains(WRITE_TITLE), "{}", page.body);
+    assert!(page.body.contains("can see, change and delete"));
     assert!(page.body.contains("Allow unattended writes"));
     assert_eq!(spy.granted_calls(), 0);
     assert_eq!(approvals(&fx).await.len(), 0);
@@ -239,7 +299,7 @@ async fn missing_mcp_approval_forces_consent() {
     let request = mcp_params(TOOL, TOOL_REDIRECT, "files:read");
     let page = browser.authorize(&request).await;
     assert_eq!(page.status, StatusCode::OK, "{:?}", page.location);
-    assert!(page.body.contains(READ_TOOL));
+    assert!(page.body.contains(READ_TITLE));
     let mut silent = request.clone();
     silent.push(("prompt", "none"));
     let answer = browser.authorize(&silent).await;
@@ -271,7 +331,7 @@ async fn first_party_client_is_asked_for_the_mcp_approval_too() {
         ))
         .await;
     assert_eq!(page.status, StatusCode::OK, "{:?}", page.location);
-    assert!(page.body.contains(READ_TOOL));
+    assert!(page.body.contains(READ_TITLE));
     let answer = browser.decide(&page, "allow", None).await;
 
     assert!(answer.param("code").is_some());
@@ -311,7 +371,7 @@ async fn api_consent_never_touches_the_mcp_extension() {
     let page = browser
         .authorize(&params(TOOL, TOOL_REDIRECT, "files:read"))
         .await;
-    assert!(!page.body.contains(READ_TOOL));
+    assert!(!page.body.contains(READ_TITLE));
 
     let answer = browser.decide(&page, "allow", None).await;
 

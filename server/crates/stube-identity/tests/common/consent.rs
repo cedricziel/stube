@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use stube_mcp::approvals::PgApprovals;
-use stube_mcp::consent::{Consent, ConsentTool};
+use stube_mcp::consent::{Consent, ConsentTool, ToolAccess};
 use stube_sdk::mcp::{ConsentExtension, ConsentRequest, ConsentSection};
 use stube_sdk::{AccountId, BoxFuture, ClientId, HouseholdId, HouseholdTx, Problem};
 
@@ -21,8 +21,12 @@ use super::Fixture;
 
 /// The tool the spy's catalog lists for `files:read`.
 pub const READ_TOOL: &str = "files_list";
+/// Its title.
+pub const READ_TITLE: &str = "List folder";
 /// The tool it lists for `files:write`; it can delete data.
 pub const WRITE_TOOL: &str = "files_delete";
+/// Its title.
+pub const WRITE_TITLE: &str = "Delete file";
 
 /// The real extension, counting its calls.
 #[derive(Debug)]
@@ -46,13 +50,17 @@ impl Spy {
         let tools = vec![
             ConsentTool {
                 name: READ_TOOL.to_owned(),
+                title: READ_TITLE.to_owned(),
                 scopes: vec!["files:read".to_owned()],
-                destructive: false,
+                access: ToolAccess::See,
+                outside: false,
             },
             ConsentTool {
                 name: WRITE_TOOL.to_owned(),
+                title: WRITE_TITLE.to_owned(),
                 scopes: vec!["files:write".to_owned()],
-                destructive: true,
+                access: ToolAccess::Delete,
+                outside: false,
             },
         ];
         let spy = Arc::new(Self {
