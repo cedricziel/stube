@@ -38,4 +38,4 @@ Unblocks group 4.
 
 ## 6. Finish
 
-- [ ] 6.1 Run the focused checks and the `verify` skill, with every required CI check green
+- [x] 6.1 Run the focused checks and the `verify` skill, with every required CI check green
