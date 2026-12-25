@@ -304,6 +304,18 @@ async fn submit(browser: &mut Visitor, uri: &str, page: &Page, names: &[&str]) -
     browser.post(uri, &fields).await
 }
 
+/// A full session of `account`.
+fn signed_in(account: AccountId, auth_time: time::OffsetDateTime) -> NewSession {
+    NewSession {
+        account,
+        restricted: false,
+        amr: vec![Amr::Hwk],
+        auth_time,
+        ip: None,
+        user_agent: None,
+    }
+}
+
 const LINK: &str = "/account/link/kanidm";
 const SECURITY: &str = "/account/security";
 
@@ -328,14 +340,7 @@ impl Home {
     }
 
     async fn sign_in(&self, account: AccountId, auth_time: time::OffsetDateTime) -> Visitor {
-        let new = NewSession {
-            account,
-            restricted: false,
-            amr: vec![Amr::Hwk],
-            auth_time,
-            ip: None,
-            user_agent: None,
-        };
+        let new = signed_in(account, auth_time);
         let (cookie, _) = self.f.sessions().create(new).await.unwrap();
         let mut browser = self.browser.elsewhere();
         browser
@@ -356,7 +361,7 @@ async fn confirmed_identity_is_linked_and_signs_in() {
         .round_trip(LINK, "bob", &json!({ "preferred_username": "bob@idm" }))
         .await;
     assert_eq!(ask.status, StatusCode::OK, "{}", ask.body);
-    for shown in ["Link Kanidm?", "bob@idm"] {
+    for shown in ["Link Kanidm?", "bob@idm", "(alice@idm.example)"] {
         assert!(ask.body.contains(shown), "{}", ask.body);
     }
     // Nothing is stored before the person confirms.
@@ -398,6 +403,30 @@ async fn link_requires_recent_auth() {
     home.f.clock.advance(time::Duration::minutes(11));
     let late = submit(&mut home.browser, LINK, &ask, &["csrf", "identity"]).await;
     assert_eq!(late.location.as_deref(), Some("/login"));
+    let bob = home.session().await.unwrap().account;
+    let session = home.session().await.unwrap().id;
+    let mut tx = home.f.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.sessions SET auth_time = $2 WHERE id = $1")
+        .bind(session)
+        .bind(home.f.now())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let old = submit(&mut home.browser, LINK, &ask, &["csrf", "identity"]).await;
+    assert_eq!(old.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // A recovery code opens no way to link.
+    let new = NewSession {
+        restricted: true,
+        ..signed_in(bob, home.f.now())
+    };
+    let (cookie, _) = home.f.sessions().create(new).await.unwrap();
+    home.browser
+        .cookies
+        .insert(SESSION_COOKIE.to_owned(), cookie.expose().to_owned());
+    let gated = home.browser.get(LINK).await;
+    assert_eq!(gated.location.as_deref(), Some(SECURITY));
     assert_eq!(home.links().await.len(), 1);
 }
 

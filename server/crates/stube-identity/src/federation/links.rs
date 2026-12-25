@@ -61,6 +61,9 @@ pub struct NewLink {
     pub sub: String,
     /// Their address there.
     pub email: Option<String>,
+    /// When the provider vouched for it.
+    #[serde(with = "time::serde::timestamp")]
+    pub at: OffsetDateTime,
 }
 
 type LinkRow = (

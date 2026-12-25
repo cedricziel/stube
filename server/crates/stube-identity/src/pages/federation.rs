@@ -320,6 +320,7 @@ struct LinkPage {
     provider: String,
     slug: String,
     label: String,
+    email: Option<String>,
     display_name: String,
     username: String,
     identity: String,
@@ -356,6 +357,7 @@ async fn ask_to_link(pages: &Pages, identity: &Identity, headers: &HeaderMap) ->
         provider: identity.provider.id,
         sub: identity.sub.clone(),
         email: identity.email.clone(),
+        at: pages.0.clock.now(),
     };
     let Some(sealed) = seal_link(pages, &session, &new) else {
         return unavailable();
@@ -365,6 +367,11 @@ async fn ask_to_link(pages: &Pages, identity: &Identity, headers: &HeaderMap) ->
             provider: identity.provider.display_name.clone(),
             slug: identity.provider.slug.clone(),
             label: identity.label.clone(),
+            // A username need not be unique there; the address says more.
+            email: identity
+                .email
+                .clone()
+                .filter(|email| *email != identity.label),
             display_name: account.display_name,
             username: account.username,
             identity: sealed,
@@ -385,7 +392,9 @@ fn seal_link(pages: &Pages, session: &Session, new: &NewLink) -> Option<String> 
     Some(URL_SAFE_NO_PAD.encode(sealed))
 }
 
-/// The identity a form field sealed to `session` carries.
+/// The identity a form field sealed to `session` carries, for as long as the
+/// sign-in there counts as recent: an old page cannot link again what was
+/// unlinked since.
 fn open_link(pages: &Pages, session: &Session, field: &str) -> Option<NewLink> {
     let sealed = URL_SAFE_NO_PAD.decode(field).ok()?;
     let plain = pages
@@ -393,7 +402,8 @@ fn open_link(pages: &Pages, session: &Session, field: &str) -> Option<NewLink> {
         .sealer
         .open(LINK_SEAL_PURPOSE, session.id.uuid().as_bytes(), &sealed)
         .ok()?;
-    serde_json::from_slice(&plain).ok()
+    let new: NewLink = serde_json::from_slice(&plain).ok()?;
+    (pages.0.clock.now() - new.at <= FRESH_AUTH).then_some(new)
 }
 
 #[derive(Deserialize)]
