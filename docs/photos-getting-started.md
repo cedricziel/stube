@@ -100,6 +100,8 @@ If the list says **No albums yet**, the account has no albums that it owns. This
 
 On an iPhone or an Android phone, choose **Account**, then **Backup**, to reach the Backup screen. Backup never starts by itself: on a phone with no backup the screen offers **Set up backup**, which explains and asks for photo access, lets you choose the device name, what to back up, the network and power rules and the start day, and only then starts the first backup. **All photos** is selected. Choose **Selected albums** to back up only the albums you pick: on an iPhone your own albums and, below them under **Automatic groups**, those the phone puts together (such as Videos or Favourites); on Android the folders of your photos. The start is **All time** unless you choose **From today**. Afterwards **Back up now** starts a run whenever you press it.
 
+iCloud Shared Albums aren’t backed up. To keep a photo from one, save it to your library first. This is not about the iCloud Shared Photo Library: the app reads your library as the iPhone gives it, without leaving those photos out.
+
 To change what is backed up later, open the Backup screen and choose **Backup settings**, pick **All photos** or your albums, and press **Save**. Taking an album out stops new uploads from it and deletes nothing on your server or phone.
 
 On the same screen you choose whether photos and videos may go over mobile data and whether backup waits for the charger. **Turn off backup** stops a running backup and automatic backup; nothing is deleted. **Turn backup on** continues the same backup. Automatic backup comes back with it if it was on before.

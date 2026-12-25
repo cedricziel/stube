@@ -30,6 +30,7 @@ void main() {
     Set<String>? saved,
     List<LibraryAlbum> albums = const [_camera, _trips],
     bool knowsEmpty = true,
+    Future<bool> Function()? shared,
     Future<bool> Function(PhotosBackupChoices)? save,
     bool? phoneAlbums,
     ScheduleFailure? scheduleFailure,
@@ -47,6 +48,7 @@ void main() {
                 list: () async => albums,
                 cover: (_) async => null,
                 knowsEmpty: knowsEmpty,
+                mayHaveSharedAlbums: shared,
               ),
               read: () async =>
                   PhotosBackupChoices(albums: saved, phoneAlbums: phoneAlbums),
@@ -124,6 +126,22 @@ void main() {
     await show(tester, saved: {'camera'});
 
     expect(find.text('Automatic groups'), findsNothing);
+  });
+
+  testWidgets('settings_say_that_icloud_shared_albums_are_left_out', (
+    tester,
+  ) async {
+    await show(tester, shared: () async => true);
+    await tester.tap(find.text('Selected albums'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text(
+        'iCloud Shared Albums aren’t backed up. To keep a photo from one, save '
+        'it to your library first.',
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('settings_change_the_selection', (tester) async {

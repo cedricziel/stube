@@ -318,12 +318,17 @@ The app SHALL run at most one backup run per device at a time across isolates an
 
 ### Requirement: The person chooses all photos or selected albums
 
-Backup setup and the backup settings SHALL offer "All photos", preselected, and "Selected albums" with any number of the phone's albums, shown with name, cover and count. The choice SHALL apply to every run and to every count of what a backup covers or still lacks.
+Backup setup and the backup settings SHALL offer "All photos", preselected, and "Selected albums" with any number of the phone's albums, shown with name, cover and count. "All photos" SHALL mean the person's own library; iCloud Shared Albums are picked one by one (see "The person can pick iCloud Shared Albums"). The choice SHALL apply to every run and to every count of what a backup covers or still lacks.
 
 #### Scenario: Which albums are offered
 
 - **WHEN** the person picks "Selected albums"
-- **THEN** an iPhone lists the person's own albums first and then, under "Automatic groups", the system albums of their own library, not iCloud Shared Albums, and Android lists the folders of the phone's media
+- **THEN** an iPhone lists the person's own albums first and then, under "Automatic groups", the system albums of their own library, and Android lists the folders of the phone's media
+
+#### Scenario: iCloud Shared Albums are left out
+
+- **WHEN** the albums are offered on an iPhone that has an iCloud Shared Album, or that cannot tell
+- **THEN** a sentence below the list says "iCloud Shared Albums aren’t backed up. To keep a photo from one, save it to your library first."; Android says nothing
 
 #### Scenario: No album picked
 
@@ -364,6 +369,117 @@ Backup setup and the backup settings SHALL offer "All photos", preselected, and 
 
 - **WHEN** the saved choice is in a form this build does not know
 - **THEN** no run starts, rather than backing up everything
+
+### Requirement: The person can pick iCloud Shared Albums
+
+On an iPhone, backup setup and the backup settings SHALL offer the iCloud Shared Albums the phone shows, under "All photos" and under "Selected albums", none of them ticked until the person ticks it. While none is ticked, the listing, the ledger and every count SHALL be as without them.
+
+#### Scenario: Nothing is ticked
+
+- **WHEN** an iPhone has shared albums and the person ticks none
+- **THEN** a run lists, records and sends exactly the same items as before, and every count is the same
+
+#### Scenario: All photos and a shared album
+
+- **WHEN** "All photos" is selected and one shared album is ticked
+- **THEN** the run backs up the person's own library and, after it, the items of that album
+
+#### Scenario: Only a shared album
+
+- **WHEN** "Selected albums" is selected and only a shared album is ticked
+- **THEN** the choice can be saved and only that album's items are backed up
+
+#### Scenario: Ticks survive switching
+
+- **WHEN** the person ticks a shared album and switches between "All photos" and "Selected albums"
+- **THEN** it stays ticked
+
+#### Scenario: An own photo is also in a shared album
+
+- **WHEN** iCloud gives a shared album a smaller copy of a photo that is also in the library, and both are covered
+- **THEN** both are backed up, as they are different files
+
+#### Scenario: A shared album is removed or left
+
+- **WHEN** a ticked shared album is deleted, left or no longer shared with the person
+- **THEN** it contributes nothing, the settings say it is gone, and nothing on the server or on the phone is deleted
+
+#### Scenario: A phone album in Stube
+
+- **WHEN** "Create my phone albums in Stube" is on and a shared album is ticked
+- **THEN** an album of its name is made in Stube with its backed-up items; with the setting off none is made
+
+#### Scenario: Limited access
+
+- **WHEN** the person allowed access to selected photos only
+- **THEN** no shared album is offered, and the screen says that shared albums aren't listed with this access
+
+#### Scenario: An older app reads the choice
+
+- **WHEN** an app that does not know shared albums reads a saved choice with one ticked
+- **THEN** it backs up no more than the person chose: their library or their ticked own albums without the shared ones, or nothing when only shared albums were ticked
+
+### Requirement: Albums are grouped by kind
+
+The albums offered on an iPhone SHALL be grouped as "My albums", "Shared" and "Automatic" by a segmented control, and the number of ticked albums of all groups SHALL stay visible. The "Shared" group SHALL say "iCloud may keep smaller copies here, and albums can contain other people's photos." Android SHALL be unchanged.
+
+#### Scenario: A segment is not forgotten
+
+- **WHEN** albums are ticked in a segment that is not shown
+- **THEN** the number of ticked albums includes them, and a screen reader hears it with the control
+
+#### Scenario: One group only
+
+- **WHEN** the phone offers only one group of albums
+- **THEN** there is no segmented control
+
+#### Scenario: A group without albums
+
+- **WHEN** a group has no album
+- **THEN** it has no segment
+
+### Requirement: A shared item that cannot be read is said so
+
+An item of a shared album that cannot be read from iCloud SHALL be counted and named as "couldn't be read from iCloud", SHALL be tried again later with a wait that grows to at most one day, and SHALL count as not backed up until it is. "Back up now" SHALL try each waiting item once without waiting. It SHALL neither stop nor delay the backup of other items.
+
+#### Scenario: One item fails
+
+- **WHEN** an item of a shared album cannot be read
+- **THEN** every other item is backed up, the backup screen counts it as "couldn't be read from iCloud" and does not say everything is backed up
+
+#### Scenario: Tried again later
+
+- **WHEN** a run starts before the item's wait has passed
+- **THEN** the run does not try it, and a run after the wait does, waiting longer after each failure and never more than one day
+
+#### Scenario: Back up now
+
+- **WHEN** the person taps "Back up now" while items are waiting
+- **THEN** each is tried once in that run
+
+#### Scenario: A read that does not end
+
+- **WHEN** reading a shared item takes longer than the limit
+- **THEN** the run gives it up for now and goes on
+
+#### Scenario: An album the phone gives no file for
+
+- **WHEN** the phone offers no file for the items of a ticked shared album
+- **THEN** that album says so in the backup settings
+
+### Requirement: A shared item that is gone stops waiting
+
+A waiting shared item SHALL be dropped from the backup when a complete, successful listing under full access shows that its ticked album no longer holds it, or that the album is gone or was left. A listing that failed, or was made with limited or no access, SHALL drop nothing. An item still listed but not found by its id SHALL keep waiting. Nothing already backed up is touched.
+
+#### Scenario: Removed from the album
+
+- **WHEN** an unread item is removed from a ticked shared album, or the album is removed or left, and the next run lists the albums successfully
+- **THEN** the item no longer counts as "couldn't be read from iCloud"
+
+#### Scenario: The listing fails
+
+- **WHEN** listing a ticked shared album fails, or access is limited or withdrawn
+- **THEN** every waiting item stays
 
 ### Requirement: A new choice applies to what is already under way
 
