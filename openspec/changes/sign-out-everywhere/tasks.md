@@ -33,8 +33,8 @@ Unblocks group 4.
 
 ## 5. Hub app offers the sign-in
 
-- [ ] 5.1 `HouseholdSwitch.signInRequired` for `login_required`, which keeps the stored token; prove with `stube_core`'s `token_manager_test.dart` cases "a switch that needs a sign-in keeps the stored token" and "an unknown exchange error keeps the stored token"
-- [ ] 5.2 The Hub app stays in the open household and offers to sign in for the other one; prove with a `module_shell` widget test
+- [x] 5.1 `HouseholdSwitch.signInRequired` for `login_required`, which keeps the stored token; prove with `stube_core`'s `household_test.dart` cases `a_switch_that_needs_a_sign_in_keeps_the_stored_token` and `an_unknown_exchange_error_keeps_the_stored_token`
+- [x] 5.2 The Hub app stays in the open household and offers to sign in for the other one; prove with `household_switch_test.dart` case `a_switch_that_needs_a_sign_in_stays_and_offers_it`
 
 ## 6. Finish
 

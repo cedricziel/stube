@@ -531,6 +531,9 @@ class TokenManager {
       if (response.statusCode == 400 && json?['error'] == 'invalid_target') {
         return HouseholdSwitch.notAMember;
       }
+      if (response.statusCode == 400 && json?['error'] == 'login_required') {
+        return HouseholdSwitch.signInRequired;
+      }
       if (response.statusCode == 400 && json?['error'] == 'invalid_grant') {
         // The family is revoked: the account signs in again.
         await _revoked();
@@ -809,6 +812,10 @@ enum HouseholdSwitch {
   /// The account is not (or no longer) a member of that household; the current
   /// household stays active and no token was spent.
   notAMember,
+
+  /// The household signed the account out and opens only after a new sign-in;
+  /// the current household stays active and no token was spent.
+  signInRequired,
 
   /// The switch could not be completed; the current household stays active.
   failed,

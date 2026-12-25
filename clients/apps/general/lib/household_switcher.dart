@@ -14,7 +14,8 @@ typedef SwitchHousehold = Future<HouseholdSwitch> Function(MyHousehold target);
 /// The households are read from the server each time Settings opens, so the name and the
 /// choices are never older than that visit. With one household there is nothing to choose and
 /// the row is only a name. A choice that the server refuses because the account left that
-/// household says so, takes it off the list and keeps the current household.
+/// household says so, takes it off the list and keeps the current household. One that the
+/// server opens only after a new sign-in offers that sign-in and keeps the current one too.
 class HouseholdSwitcher extends StatefulWidget {
   /// Creates the row for [session]; [switchTo] runs the switch the person chose.
   const HouseholdSwitcher({
@@ -50,6 +51,9 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
   StubeProblem? _problem;
   MyHousehold? _failedTarget;
   String? _notice;
+
+  /// [_failedTarget] opens only after a new sign-in, so trying again is no use.
+  bool _signInRequired = false;
   bool _switching = false;
   int _generation = 0;
 
@@ -175,6 +179,7 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
       _switching = true;
       _notice = null;
       _failedTarget = null;
+      _signInRequired = false;
     });
     final HouseholdSwitch outcome;
     try {
@@ -191,6 +196,9 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
       case HouseholdSwitch.notAMember:
         setState(() => _removeTarget(target));
         unawaited(_load(refusedId: target.id));
+      case HouseholdSwitch.signInRequired:
+        _signInRequired = true;
+        _failedSwitch(target);
       case HouseholdSwitch.failed:
         _failedSwitch(target);
     }
@@ -213,9 +221,10 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
     final stay = _current?.name;
     _switching = false;
     _failedTarget = target;
-    _notice = stay == null
-        ? "Couldn't switch to ${target.name}."
-        : "Couldn't switch to ${target.name}. You're still in $stay.";
+    final reason = _signInRequired
+        ? '${target.name} needs you to sign in again before you can open it.'
+        : "Couldn't switch to ${target.name}.";
+    _notice = stay == null ? reason : "$reason You're still in $stay.";
   }
 
   @override
@@ -283,9 +292,11 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
             TextButton(
               onPressed: _switching
                   ? null
+                  : _signInRequired
+                  ? widget.onSignInAgain
                   : () => unawaited(_switch(retrying.id)),
               style: touchTarget(),
-              child: const Text('Try again'),
+              child: Text(_signInRequired ? 'Sign in again' : 'Try again'),
             ),
         ],
       ],
