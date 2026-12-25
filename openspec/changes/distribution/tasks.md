@@ -174,3 +174,20 @@ Requires: api-gateway group 13 ("OpenAPI document (scope `server`)"); api-gatewa
 ## 28. Clean replacement only (group 6)
 
 - [x] 28.1 Extend `deploy/tests/recovery.sh` to discard the source cluster, refuse missing and foreign keys, corrupted sets and non-empty destinations, then boot on a new cluster with restored originals and an independently saved key. Preserve the separate destructive replacement task in group 6.
+
+## 29. Scheduled portable copies on separate storage (group 7)
+
+- [x] 29.1 Extend `deploy/tests/recovery.sh` to run a due tick, retry after destination loss, skip a recent set and restore the scheduled copy. Prove capped retry, retention and stale health in `schedule::tests`.
+- [x] 29.2 Prove with `test_backup_overlay` that the operator can select a pre-existing off-host mount with host path creation disabled and no server write access.
+
+## 30. Household proof on a new cluster (group 19.3)
+
+- [x] 30.1 Run `deploy/tests/recovery.sh` with `household.py` against disposable local clusters. Sign up, invite another member, upload originals, share one file, make an album, restore the scheduled set after source removal and repeat authorized and denied reads.
+
+## 31. Operator recovery guide (group 22)
+
+- [x] 31.1 Prove the recovery overlay mounts only the selected destination read-only at /recovery and writes to the replacement data volume with `test_recovery_overlay`. Document key custody, exclusions, retry and the clean restore drill.
+
+## 32. Image recovery drill (group 19.3)
+
+- [x] 32.1 Run `deploy/tests/compose_recovery.sh` in the image job against stube:ci. Use a unique project, a separate tmpfs destination and fresh volumes after teardown. Verify the scheduled copy, missing marker refusal, invitation, restored bytes and authorization.

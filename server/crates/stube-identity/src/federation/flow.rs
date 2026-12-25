@@ -239,14 +239,22 @@ impl Federation {
         )
     }
 
-    /// Starts a sign-in at the provider `slug`.
+    /// The provider `slug`, if people can sign in through it.
     ///
     /// # Errors
     ///
-    /// [`FlowError::UnknownProvider`] for an unknown or disabled one, or
-    /// [`FlowError::Unreachable`].
-    pub async fn start(&self, slug: &str, purpose: Purpose) -> Result<Started, FlowError> {
+    /// [`FlowError::UnknownProvider`] for an unknown or disabled one.
+    pub async fn provider(&self, slug: &str) -> Result<Provider, FlowError> {
         let (provider, _) = self.providers.for_sign_in(slug).await?;
+        Ok(provider)
+    }
+
+    /// Starts a sign-in at `provider`.
+    ///
+    /// # Errors
+    ///
+    /// [`FlowError::Unreachable`].
+    pub async fn start(&self, provider: &Provider, purpose: Purpose) -> Result<Started, FlowError> {
         let metadata = discover(self.upstream.as_ref(), &provider.issuer).await?;
         let state = OpaqueToken::generate(OpaqueKind::Bare)?;
         let browser = OpaqueToken::generate(OpaqueKind::Bare)?;
@@ -283,7 +291,7 @@ impl Federation {
             .query_pairs_mut()
             .append_pair("response_type", "code")
             .append_pair("client_id", &provider.client_id)
-            .append_pair("redirect_uri", &self.redirect_uri(slug))
+            .append_pair("redirect_uri", &self.redirect_uri(&provider.slug))
             .append_pair("scope", &provider.scopes.join(" "))
             .append_pair("state", state.expose())
             .append_pair("nonce", nonce.expose())

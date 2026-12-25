@@ -1,7 +1,9 @@
 #!/bin/bash
 # Disposable local cluster. No external database, Docker project or real keys.
 set -euo pipefail
+umask 077
 bin=$(realpath "${1:-target/debug/stube}")
+household=$(realpath deploy/tests/household.py)
 work=$(mktemp -d)
 pid=
 cleanup() {
@@ -51,6 +53,7 @@ start() {
     exit 1
 }
 start
+python3 "$household" "$addr" create
 house=0190aa00-0000-7000-8000-000000000001
 hash=af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262
 psql -v ON_ERROR_STOP=1 -c "INSERT INTO core.blobs(household_id,hash,size,sha256,state)
@@ -91,6 +94,20 @@ cp "$set_path/database.dump" good.dump
 printf X >>"$set_path/database.dump"
 reject 3 "$bin" backup verify "$set_path"
 mv good.dump "$set_path/database.dump"
+reject 1 "$bin" backup schedule --once 2>failure
+grep -q 'reconnect' failure
+touch offsite/.stube-backup
+"$bin" backup schedule --once
+set_path=$(realpath offsite/scheduled/*)
+test -f "$set_path/manifest.json"
+"$bin" backup schedule --once
+test "$(find offsite/scheduled -name manifest.json | wc -l)" = 1
+mv offsite disconnected
+mkdir offsite
+reject 1 "$bin" backup schedule --once
+test -z "$(ls -A offsite)"
+rmdir offsite
+mv disconnected offsite
 export STUBE_OPS__SECRETS_DIR="$work/keys/db"
 PATH="$work" reject 1 "$bin" backup verify "$set_path"
 STUBE_OPS__DB_HOST=wrong reject 2 "$bin" backup verify "$set_path" --deep 2>error
@@ -161,4 +178,6 @@ test "$(stat -c %a keys/master.key)" = 600
 cmp offline.key keys/master.key
 test -f "data/blobs/v1/$house/af/13/$hash"
 start
+python3 "$household" "$addr" restored
+test ! -f data/setup-token
 echo 'clean replacement ready'

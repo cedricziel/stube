@@ -4,6 +4,7 @@
 #![expect(clippy::unwrap_used, reason = "fixtures fail the test by panicking")]
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
@@ -37,6 +38,7 @@ pub struct MockUpstream {
     documents: Mutex<HashMap<String, Value>>,
     claims: Mutex<Option<Value>>,
     posted: Mutex<Vec<Posted>>,
+    fetched: AtomicUsize,
 }
 
 /// A request to the token endpoint.
@@ -84,6 +86,11 @@ impl MockUpstream {
         self.posted.lock().unwrap().clone()
     }
 
+    /// How many documents were fetched.
+    pub fn fetched(&self) -> usize {
+        self.fetched.load(Ordering::Relaxed)
+    }
+
     /// Serves `document` at `url`.
     pub fn serve(&self, url: &str, document: Value) {
         self.documents
@@ -113,6 +120,7 @@ impl MockUpstream {
 
 impl Upstream for MockUpstream {
     fn get<'a>(&'a self, url: &'a Url) -> FetchFuture<'a> {
+        self.fetched.fetch_add(1, Ordering::Relaxed);
         Box::pin(async move {
             let documents = self.documents.lock().unwrap();
             let document = documents
@@ -223,6 +231,8 @@ pub struct Visitor {
     pages: axum::Router,
     /// The cookies it holds.
     pub cookies: HashMap<String, String>,
+    /// The `Sec-Fetch-Mode` it sends; older browsers send none.
+    pub fetch_mode: Option<&'static str>,
 }
 
 /// What a page answered.
@@ -264,6 +274,7 @@ impl Visitor {
         Self {
             pages: fx.pages_with(Some(fx.federation(upstream))),
             cookies: HashMap::new(),
+            fetch_mode: None,
         }
     }
 
@@ -273,6 +284,7 @@ impl Visitor {
         Self {
             pages: self.pages.clone(),
             cookies: HashMap::new(),
+            fetch_mode: self.fetch_mode,
         }
     }
 
@@ -295,7 +307,11 @@ impl Visitor {
             .iter()
             .map(|(name, value)| format!("{name}={value}"))
             .collect();
-        let request = Request::builder()
+        let mut request = Request::builder();
+        if let Some(mode) = self.fetch_mode {
+            request = request.header("sec-fetch-mode", mode);
+        }
+        let request = request
             .method(method)
             .uri(uri)
             .header(header::COOKIE, jar.join("; "))

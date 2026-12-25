@@ -16,6 +16,11 @@ use super::{Error, Object, Result, checksum, pg, setting};
 pub(super) struct Manifest {
     format: u32,
     status: String,
+    stube_version: String,
+    postgres_major: u32,
+    applied_set_digest: String,
+    pub kind: String,
+    pub created_at: String,
     database: Dump,
     pub blobs: Blobs,
     rows: BTreeMap<String, i64>,
@@ -49,29 +54,45 @@ pub(super) struct Version {
     pub fingerprint: String,
 }
 
-pub(super) async fn inspect(set: &Path) -> Result<Manifest> {
-    let m: Manifest =
-        serde_json::from_slice(&fs::read(set.join("manifest.json")).map_err(|_| Error::Integrity)?)
-            .map_err(|_| Error::Integrity)?;
-    let dump = set.join("database.dump");
+fn hexadecimal(value: &str, length: usize) -> bool {
+    value.len() == length && value.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+pub(super) fn inventory(set: &Path) -> Result<Manifest> {
+    let file = super::regular(&set.join("manifest.json"))?;
+    let m: Manifest = serde_json::from_reader(file).map_err(|_| Error::Integrity)?;
+    let dir = set.join("blobs");
     if m.format != 1
         || m.status != "complete"
+        || m.stube_version.is_empty()
+        || m.postgres_major < 16
+        || !matches!(m.kind.as_str(), "manual" | "scheduled")
+        || time::OffsetDateTime::parse(
+            &m.created_at,
+            &time::format_description::well_known::Rfc3339,
+        )
+        .is_err()
+        || !hexadecimal(&m.applied_set_digest, 64)
+        || !hexadecimal(&m.database.sha256, 64)
         || m.database.file != "database.dump"
-        || m.database.bytes != dump.metadata().map_err(|_| Error::Integrity)?.len()
-        || checksum(&dump)? != m.database.sha256
+        || m.database.bytes == 0
+        || super::regular(&set.join("database.dump"))?
+            .metadata()?
+            .len()
+            != m.database.bytes
         || m.blobs.mode != "included"
         || m.blobs.count != m.blobs.objects.len()
-        || m.key.versions.is_empty()
-        || m.key
-            .versions
-            .iter()
-            .any(|k| k.version == 0 || k.fingerprint.is_empty())
         || m.rows.is_empty()
+        || m.key.versions.is_empty()
+        || m.key.versions.iter().any(|k| {
+            k.version == 0
+                || !k
+                    .fingerprint
+                    .strip_prefix(&format!("v{}:", k.version))
+                    .is_some_and(|s| hexadecimal(s, 16))
+        })
+        || !m.blobs.metadata.contains_key(Path::new("v1/README.txt"))
     {
-        return Err(Error::Integrity);
-    }
-    pg::list(&dump).await?;
-    if !m.blobs.metadata.contains_key(Path::new("v1/README.txt")) {
         return Err(Error::Integrity);
     }
     for (path, expected) in &m.blobs.metadata {
@@ -86,17 +107,38 @@ pub(super) async fn inspect(set: &Path) -> Result<Manifest> {
             ["v1", home, "manifest.jsonl" | "household.json"] => Uuid::parse_str(home).is_ok(),
             _ => false,
         };
-        if !valid || checksum(&set.join("blobs").join(path))? != *expected {
+        if !valid || !hexadecimal(expected, 64) {
             return Err(Error::Integrity);
         }
+        super::regular(&dir.join(path))?;
     }
     let mut total = 0u64;
     for object in &m.blobs.objects {
-        object.check(&set.join("blobs").join(object.path()?))?;
+        if super::regular(&dir.join(object.path()?))?.metadata()?.len() != object.size {
+            return Err(Error::Integrity);
+        }
         total = total.checked_add(object.size).ok_or(Error::Integrity)?;
     }
     if total != m.blobs.bytes {
         return Err(Error::Integrity);
+    }
+    Ok(m)
+}
+
+pub(super) async fn inspect(set: &Path) -> Result<Manifest> {
+    let m = inventory(set)?;
+    let dump = set.join("database.dump");
+    if checksum(&dump)? != m.database.sha256 {
+        return Err(Error::Integrity);
+    }
+    pg::list(&dump).await?;
+    for (path, expected) in &m.blobs.metadata {
+        if checksum(&set.join("blobs").join(path))? != *expected {
+            return Err(Error::Integrity);
+        }
+    }
+    for object in &m.blobs.objects {
+        object.check(&set.join("blobs").join(object.path()?))?;
     }
     Ok(m)
 }
