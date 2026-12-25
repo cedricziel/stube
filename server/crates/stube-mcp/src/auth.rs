@@ -101,7 +101,9 @@ use axum::response::{IntoResponse, Response};
 use http::header::{AUTHORIZATION, HeaderMap, HeaderValue, WWW_AUTHENTICATE};
 use stube_gateway::HouseholdBinding;
 use stube_sdk::TokenVerifier;
-use stube_sdk::{AccountId, BoxFuture, CoreProblem, HouseholdId, PrincipalKind, Problem};
+use stube_sdk::{
+    AccountId, BoxFuture, CoreProblem, HouseholdId, Principal, PrincipalKind, Problem,
+};
 
 /// The membership rule the MCP endpoint enforces, as the gateway does per request.
 pub trait Membership: Send + Sync {
@@ -190,31 +192,24 @@ async fn require_bearer(
     let Some(token) = bearer(request.headers()) else {
         return challenge(&state, None);
     };
-    let principal = match state.verifier.verify(&token).await {
+    let recheck = Recheck::new(
+        Arc::clone(&state.verifier),
+        Arc::clone(&state.membership),
+        &token,
+    );
+    let principal = match recheck.principal().await {
         Ok(principal) => principal,
         // An outage says nothing about the token: the client must not drop it.
         Err(problem) if problem.status().is_server_error() => return outage(&problem),
         Err(_) => return challenge(&state, Some("invalid_token")),
     };
-    if principal.kind() != PrincipalKind::Agent {
-        return challenge(&state, Some("invalid_token"));
-    }
-    // The audit log and the approval are keyed by the client: a token without one is not
-    // usable, rather than served as an anonymous client.
     let (Some(household), Some(account), Some(client)) = (
         principal.household_id(),
         principal.account_id(),
-        principal
-            .client_id()
-            .filter(|client| !client.as_str().is_empty()),
+        principal.client_id(),
     ) else {
         return challenge(&state, Some("invalid_token"));
     };
-    match state.membership.active(household, Some(account)).await {
-        Ok(true) => {}
-        Ok(false) => return challenge(&state, Some("invalid_token")),
-        Err(problem) => return outage(&problem),
-    }
     // The client's own bucket, before the body is read.
     if !state
         .requests
@@ -234,8 +229,72 @@ async fn require_bearer(
     request
         .extensions_mut()
         .insert(Approved(Arc::new(approval)));
+    request.extensions_mut().insert(recheck);
     request.extensions_mut().insert(principal);
     next.run(request).await
+}
+
+/// Checks a request's own credential again, for a call that waited for its person.
+#[derive(Clone)]
+pub struct Recheck {
+    verifier: Arc<dyn TokenVerifier>,
+    membership: Arc<dyn Membership>,
+    token: Arc<str>,
+}
+
+impl std::fmt::Debug for Recheck {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Recheck").finish_non_exhaustive()
+    }
+}
+
+impl Recheck {
+    /// The check of `token` by `verifier` and `membership`.
+    #[must_use]
+    pub fn new(
+        verifier: Arc<dyn TokenVerifier>,
+        membership: Arc<dyn Membership>,
+        token: &str,
+    ) -> Self {
+        Self {
+            verifier,
+            membership,
+            token: token.into(),
+        }
+    }
+
+    /// Who the credential stands for now: an agent with a household, an account and a
+    /// client, whose household still accepts them.
+    ///
+    /// # Errors
+    ///
+    /// `unauthenticated` when it no longer counts, and a server problem when that could not
+    /// be told.
+    pub async fn principal(&self) -> Result<Principal, Problem> {
+        let unauthenticated = || Problem::core(CoreProblem::Unauthenticated);
+        let principal = match self.verifier.verify(&self.token).await {
+            Err(problem) if !problem.status().is_server_error() => return Err(unauthenticated()),
+            verified => verified?,
+        };
+        // The audit log and the approval are keyed by the client: a token without one is not
+        // usable, rather than served as an anonymous client.
+        let named = principal
+            .client_id()
+            .is_some_and(|client| !client.as_str().is_empty());
+        let (Some(household), Some(account), true, PrincipalKind::Agent) = (
+            principal.household_id(),
+            principal.account_id(),
+            named,
+            principal.kind(),
+        ) else {
+            return Err(unauthenticated());
+        };
+        if self.membership.active(household, Some(account)).await? {
+            Ok(principal)
+        } else {
+            Err(unauthenticated())
+        }
+    }
 }
 
 /// `500 internal` for a check that failed on the server's side, without its detail.

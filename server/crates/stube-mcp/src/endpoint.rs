@@ -28,6 +28,7 @@ use crate::catalog::{Catalog, Enablement, TTL_MS, View};
 use crate::config::McpConfig;
 use crate::confirm::{Asking, Caller, Confirm};
 use crate::pipeline::{CallCtx, Dispatch, Gate, Pipeline};
+use crate::sessions::{Sessions, own_session};
 
 /// The server's `name` in `initialize`, which `Mcp-Name` must echo.
 pub const SERVER_NAME: &str = "stube";
@@ -333,6 +334,8 @@ pub fn router(
     }));
     let catalog_for_service = Arc::clone(&catalog);
     let audit_for_service = Arc::clone(&audit);
+    let manager = Arc::new(LocalSessionManager::default());
+    let sessions = Arc::new(Sessions::new(Arc::clone(&manager)));
     let server = StreamableHttpService::new(
         move || {
             Ok(StubeMcp::new(
@@ -342,7 +345,7 @@ pub fn router(
                 Arc::clone(&audit_for_service),
             ))
         },
-        Arc::new(LocalSessionManager::default()),
+        manager,
         StreamableHttpServerConfig::default()
             .with_legacy_session_mode(true)
             .with_json_response(true)
@@ -371,6 +374,7 @@ pub fn router(
             headers,
             crate::peek::check_headers,
         ))
+        .layer(middleware::from_fn_with_state(sessions, own_session))
         .layer(middleware::from_fn(guard))
         .with_state(())
 }

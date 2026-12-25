@@ -206,6 +206,25 @@ A call to a tool with `destructiveHint` true SHALL NOT run until the user confir
 - **WHEN** a client with `demo:write` and an unattended-write approval calls `demo_publish`, which declares exposure outside the household
 - **THEN** the server returns `resultType` `input_required` with an `elicitation/create` request (or `mcp:confirmation-required` if the client cannot elicit), and nothing is published
 
+### Requirement: A late yes is checked again
+
+When a call waited for its confirmation in a legacy session, the server SHALL check again before it runs the tool that the token, the account and the membership are valid, that the role is the one the call came in with, and that the token and the stored approval still cover the tool and its scopes. Otherwise the tool SHALL NOT run.
+
+#### Scenario: Person signs out while the question is open
+
+- **WHEN** the person signs out everywhere, is removed from the household or has their account disabled, and the question is then answered with yes
+- **THEN** the call returns problem type `urn:stube:problem:unauthenticated` and nothing runs
+
+#### Scenario: Smaller approval while the question is open
+
+- **WHEN** the person approves the client again without the tool, and the question is then answered with yes
+- **THEN** the call returns JSON-RPC error `-32602` and nothing runs
+
+#### Scenario: Role changes while the question is open
+
+- **WHEN** a member becomes a `guest`, and the question is then answered with yes
+- **THEN** the call returns problem type `urn:stube:problem:forbidden` and nothing runs
+
 ### Requirement: Confirmation messages carry no user text
 
 The confirmation message SHALL be built only from the tool's title, the number of target objects and their global IDs. It SHALL NOT include names, titles, descriptions or any other user-controlled string.

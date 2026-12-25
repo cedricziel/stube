@@ -196,6 +196,7 @@ async fn admit(
     let request = Request {
         name: entry.name(),
         owner: entry.owner(),
+        scopes: entry.scopes(),
         tool,
         args,
         args_hmac: gate

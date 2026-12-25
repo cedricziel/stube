@@ -4,12 +4,13 @@
 
 #![expect(clippy::unwrap_used, reason = "tests fail by panicking")]
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use axum::body::{Body, BodyDataStream};
-use axum::http::{Request, header};
+use axum::http::{Request, StatusCode, header};
+use axum::response::Response;
 use futures_util::StreamExt as _;
 use serde_json::{Value, json};
 use stube_db::households::Households;
@@ -18,7 +19,7 @@ use stube_db::sealer::{KeyRing, PgSealer};
 use stube_db::testing::TestDb;
 use stube_mcp::approvals::{Approval, Approvals};
 use stube_mcp::audit::{Audit, Memory, Outcome};
-use stube_mcp::auth::Approved;
+use stube_mcp::auth::{Approved, Membership, Recheck};
 use stube_mcp::catalog::{Catalog, Enablement};
 use stube_mcp::config::McpConfig;
 use stube_mcp::confirm::{
@@ -31,7 +32,7 @@ use stube_sdk::mcp::{Exposure, ToolAnnotations, ToolCallCtx, ToolSpec};
 use stube_sdk::principal::{Jti, Scopes};
 use stube_sdk::{
     AccountId, BoxFuture, ClientId, CoreProblem, HouseholdId, Principal, PrincipalKind, Problem,
-    Role,
+    Role, TokenVerifier,
 };
 use tower::ServiceExt as _;
 
@@ -102,8 +103,31 @@ struct Harness {
     rows: Arc<Memory>,
     confirm: Confirm,
     stored: Arc<Stored>,
+    sign_in: Arc<SignIn>,
     household: HouseholdId,
     account: AccountId,
+}
+
+/// The caller's sign-in as it is now: `None` once its token is refused.
+#[derive(Default)]
+struct SignIn {
+    principal: Mutex<Option<Principal>>,
+    left: AtomicBool,
+}
+
+impl TokenVerifier for SignIn {
+    fn verify<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<Principal, Problem>> {
+        let principal = self.principal.lock().unwrap().clone();
+        Box::pin(
+            async move { principal.ok_or_else(|| Problem::core(CoreProblem::Unauthenticated)) },
+        )
+    }
+}
+
+impl Membership for SignIn {
+    fn active(&self, _: HouseholdId, _: Option<AccountId>) -> BoxFuture<'_, Result<bool, Problem>> {
+        Box::pin(async { Ok(!self.left.load(Ordering::SeqCst)) })
+    }
 }
 
 /// The approval as the database has it now; the one on the request may be older.
@@ -195,6 +219,7 @@ impl Harness {
             rows,
             confirm,
             stored,
+            sign_in: Arc::default(),
             household,
             account: AccountId::new(),
         }
@@ -657,6 +682,7 @@ async fn expired_state_reasks() {
     let request = stube_mcp::confirm::Request {
         name: "demo_delete",
         owner: "demo",
+        scopes: &["demo:write".to_owned()],
         tool: &tool,
         args: &args,
         args_hmac: [7; 32],
@@ -701,12 +727,13 @@ async fn expired_state_reasks() {
     assert!(matches!(in_time, Decision::Confirmed(_)), "{in_time:?}");
 }
 
-/// Sends a 2025-11-25 message and returns the session it answers in and its body.
-async fn legacy(
+/// Sends a 2025-11-25 message as `client`, signed in as a member.
+async fn legacy_as(
     harness: &Harness,
+    client: &str,
     session: Option<&str>,
     message: Value,
-) -> (Option<String>, Body) {
+) -> Response {
     let mut request = Request::post("/mcp")
         .header(header::HOST, "127.0.0.1:8080")
         .header(header::CONTENT_TYPE, "application/json")
@@ -716,21 +743,38 @@ async fn legacy(
         request = request.header("mcp-session-id", session);
     }
     let mut request = request.body(Body::from(message.to_string())).unwrap();
-    request.extensions_mut().insert(
-        Principal::mint(
-            PrincipalKind::Agent,
-            Jti::new("t"),
-            Scopes::from_iter(["demo:write"]),
-        )
-        .with_household_id(harness.household)
-        .with_account_id(harness.account)
-        .with_client_id(ClientId::new("agent")),
-    );
+    let principal = Principal::mint(
+        PrincipalKind::Agent,
+        Jti::new("t"),
+        Scopes::from_iter(["demo:write"]),
+    )
+    .with_household_id(harness.household)
+    .with_account_id(harness.account)
+    .with_client_id(ClientId::new(client))
+    .with_membership_role(Role::Member);
+    if session.is_none() {
+        *harness.sign_in.principal.lock().unwrap() = Some(principal.clone());
+    }
+    request.extensions_mut().insert(principal);
+    request.extensions_mut().insert(Recheck::new(
+        harness.sign_in.clone(),
+        harness.sign_in.clone(),
+        "token",
+    ));
     request.extensions_mut().insert(Approved(Arc::new(Approval {
         tool_snapshot: vec!["demo_delete".to_owned()],
         ..approval(false)
     })));
-    let response = harness.app.clone().oneshot(request).await.unwrap();
+    harness.app.clone().oneshot(request).await.unwrap()
+}
+
+/// [`legacy_as`] the usual client; returns the session it answers in and its body.
+async fn legacy(
+    harness: &Harness,
+    session: Option<&str>,
+    message: Value,
+) -> (Option<String>, Body) {
+    let response = legacy_as(harness, "agent", session, message).await;
     assert!(response.status().is_success(), "{}", response.status());
     let session = response
         .headers()
@@ -759,13 +803,9 @@ async fn next_message(body: &mut BodyDataStream) -> Value {
     }
 }
 
-/// What the call of `demo_delete` returns in a 2025-11-25 session whose person answers
-/// with `answer`; `meanwhile` changes the stored approval while the question is open.
-async fn legacy_call(
-    harness: &Harness,
-    answer: Value,
-    meanwhile: impl FnOnce(&mut Option<Approval>),
-) -> Value {
+/// Calls `demo_delete` in a new 2025-11-25 session; returns the session, the open
+/// question and the stream the result will come on.
+async fn legacy_question(harness: &Harness) -> (String, Value, BodyDataStream) {
     let (session, _) = legacy(
         harness,
         None,
@@ -792,8 +832,15 @@ async fn legacy_call(
         format!("Delete item: 1 object: {ITEM}")
     );
     assert_eq!(harness.runs(), 0);
-    meanwhile(&mut harness.stored.0.lock().unwrap());
+    (session, question, stream)
+}
+
+/// What the call of `demo_delete` returns when its person answers with `answer`;
+/// `meanwhile` happens while the question is open.
+async fn legacy_call(harness: &Harness, answer: Value, meanwhile: impl FnOnce(&Harness)) -> Value {
+    let (session, question, mut stream) = legacy_question(harness).await;
     let reply = json!({"jsonrpc": "2.0", "id": question["id"], "result": answer});
+    meanwhile(harness);
     drop(legacy(harness, Some(&session), reply).await);
     let reply = next_message(&mut stream).await;
     reply.get("result").unwrap_or(&reply["error"]).clone()
@@ -801,9 +848,8 @@ async fn legacy_call(
 
 #[tokio::test]
 async fn legacy_session_elicits_inline() {
-    let accept = json!({"action": "accept", "content": {"confirm": true}});
     let harness = Harness::new().await;
-    let result = legacy_call(&harness, accept.clone(), |_| {}).await;
+    let result = legacy_call(&harness, accept(), |_| {}).await;
     assert_ne!(result["isError"], true, "{result}");
     assert_eq!(harness.runs(), 1);
 
@@ -820,24 +866,94 @@ async fn legacy_session_elicits_inline() {
         );
         assert_eq!(harness.runs(), 0);
     }
+}
 
-    // Revoked while the question was open.
-    let harness = Harness::new().await;
-    let result = legacy_call(&harness, accept.clone(), |stored| *stored = None).await;
-    assert_eq!(
-        problem(&result)["type"],
-        "urn:stube:problem:unauthenticated"
-    );
-    assert_eq!(harness.runs(), 0);
+/// A yes counts only if the call would still be let in: whatever ended while the question
+/// was open stops it.
+#[tokio::test]
+async fn yes_does_not_outlive_what_the_call_came_in_with() {
+    type Change = fn(&Harness);
+    const SIGNED_OUT: &str = "urn:stube:problem:unauthenticated";
+    let refused: [(&str, Change, &str); 6] = [
+        (
+            "approval revoked",
+            |h| *h.stored.0.lock().unwrap() = None,
+            SIGNED_OUT,
+        ),
+        (
+            "signed out, or the account disabled",
+            |h| *h.sign_in.principal.lock().unwrap() = None,
+            SIGNED_OUT,
+        ),
+        (
+            "removed from the household",
+            |h| h.sign_in.left.store(true, Ordering::SeqCst),
+            SIGNED_OUT,
+        ),
+        (
+            "now a guest",
+            |h| {
+                let mut principal = h.sign_in.principal.lock().unwrap();
+                *principal = principal
+                    .take()
+                    .map(|p| p.with_membership_role(Role::Guest));
+            },
+            "urn:stube:problem:forbidden",
+        ),
+        (
+            "token without the scope",
+            |h| {
+                let mut principal = h.sign_in.principal.lock().unwrap();
+                *principal = principal.take().map(|p| p.with_scopes(Scopes::default()));
+            },
+            "urn:stube:problem:forbidden",
+        ),
+        (
+            "approval without the scope",
+            |h| {
+                h.stored.0.lock().unwrap().as_mut().unwrap().scopes.clear();
+            },
+            "-32602",
+        ),
+    ];
+    for (name, change, expected) in refused {
+        let harness = Harness::new().await;
+        let result = legacy_call(&harness, accept(), change).await;
+        if expected == "-32602" {
+            assert_eq!(result["code"], -32602, "{name}: {result}");
+        } else {
+            assert_eq!(problem(&result)["type"], expected, "{name}");
+        }
+        assert_eq!(harness.runs(), 0, "{name}");
+    }
 
-    // Approved again without the tool while the question was open.
+    // Approved again without the tool.
     let harness = Harness::new().await;
-    let result = legacy_call(&harness, accept, |stored| {
+    let result = legacy_call(&harness, accept(), |h| {
+        let mut stored = h.stored.0.lock().unwrap();
         stored.as_mut().unwrap().tool_snapshot.clear();
     })
     .await;
     assert_eq!(result["code"], -32602, "{result}");
     assert_eq!(harness.runs(), 0);
+}
+
+/// Knowing a session's ID is not enough to answer in it.
+#[tokio::test]
+async fn another_client_cannot_answer_in_the_session() {
+    let harness = Harness::new().await;
+    let (session, question, mut stream) = legacy_question(&harness).await;
+    let yes = json!({"jsonrpc": "2.0", "id": question["id"], "result": accept()});
+
+    let stolen = legacy_as(&harness, "other", Some(&session), yes.clone()).await;
+
+    assert_eq!(stolen.status(), StatusCode::NOT_FOUND);
+    assert_eq!(harness.runs(), 0);
+    // The question is still open for the client it was put to.
+    drop(legacy(&harness, Some(&session), yes).await);
+    let result = next_message(&mut stream).await;
+    assert_ne!(result["result"]["isError"], true, "{result}");
+    assert_eq!(harness.runs(), 1);
 }
 
 #[tokio::test]

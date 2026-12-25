@@ -18,12 +18,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use stube_db::{Db, DbError, ModuleTxSource};
 use stube_sdk::mcp::{Exposure, ToolSpec};
+use stube_sdk::principal::Scopes;
 use stube_sdk::scope::{TxScope, TxSource as _};
 use stube_sdk::sealer::Sealer;
 use stube_sdk::{BoxFuture, CoreProblem, GlobalId, HouseholdId, Principal, Problem, Role};
 use uuid::Uuid;
 
 use crate::approvals::{Approval, Approvals};
+use crate::auth::Recheck;
+use crate::catalog::satisfies;
 use crate::consent::UNATTENDED_LABEL;
 
 /// The purpose the confirmation state is sealed for.
@@ -157,6 +160,8 @@ pub struct Request<'a> {
     pub name: &'a str,
     /// The module that owns it.
     pub owner: &'a str,
+    /// The scopes it requires.
+    pub scopes: &'a [String],
     /// Its contribution.
     pub tool: &'a ToolSpec,
     /// The arguments, without the idempotency key.
@@ -463,12 +468,9 @@ impl Confirm {
             if !ask_waiting(context, tool, request.args).await? {
                 return Ok(Decision::Refuse(declined(tool)));
             }
-            // The answer may come minutes later: the approval has to stand still.
-            return match self.approvals.lookup(household, account, client).await? {
-                Some(approval) if lists(&approval, request.name) => Ok(Decision::Run),
-                Some(_) => Ok(Decision::Unapproved),
-                None => Err(Problem::core(CoreProblem::Unauthenticated)),
-            };
+            return self
+                .still_admitted(context, request, caller.principal)
+                .await;
         }
         let now = now
             .duration_since(UNIX_EPOCH)
@@ -505,6 +507,48 @@ impl Confirm {
             Some([(QUESTION.to_owned(), question)].into_iter().collect()),
             Some(self.seal(household, &fresh)?),
         ))))
+    }
+
+    /// Whether a call would still be let in after its person said yes, which may be minutes
+    /// after the token, the membership and the approval were checked.
+    async fn still_admitted(
+        &self,
+        context: &RequestContext<RoleServer>,
+        request: Request<'_>,
+        before: &Principal,
+    ) -> Result<Decision, Problem> {
+        let recheck = context
+            .extensions
+            .get::<http::request::Parts>()
+            .and_then(|parts| parts.extensions.get::<Recheck>())
+            .ok_or_else(|| Problem::core(CoreProblem::Internal))?;
+        let now = recheck.principal().await?;
+        let covered = |scopes: &Scopes| request.scopes.iter().all(|scope| satisfies(scopes, scope));
+        // The tool runs as the caller it came in with, so that has to be who they still are.
+        if now.membership_role() != before.membership_role() || !covered(now.scopes()) {
+            return Ok(Decision::Refuse(
+                Problem::core(CoreProblem::Forbidden).with_detail(format!(
+                    "\"{}\" did not run, because your access changed while the question was \
+                     open. Try again.",
+                    request.tool.title
+                )),
+            ));
+        }
+        let (Some(household), Some(account), Some(client)) =
+            (now.household_id(), now.account_id(), now.client_id())
+        else {
+            return Err(Problem::core(CoreProblem::Internal));
+        };
+        match self.approvals.lookup(household, account, client).await? {
+            Some(approval)
+                if lists(&approval, request.name)
+                    && covered(&approval.scopes.iter().map(String::as_str).collect()) =>
+            {
+                Ok(Decision::Run)
+            }
+            Some(_) => Ok(Decision::Unapproved),
+            None => Err(Problem::core(CoreProblem::Unauthenticated)),
+        }
     }
 
     /// Gives a confirmation back after the tool refused the call and changed nothing, so
