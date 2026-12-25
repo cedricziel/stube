@@ -36,7 +36,7 @@ The whole guide was run from start to end with the server and the app of
    household and add a sign-in method.
 2. `$r connect`, then `$r before`. In the app, connect to
    `http://127.0.0.1:18123`, sign in, allow access to all photos, and set up backup
-   with **All time** and **Keep backing up automatically** on. In **Backup
+   with **All time** and **Keep backing up automatically** on.
    The backup starts by itself after set-up. In **Backup settings**, turn on
    **Create my phone albums in Stube** and press **Save**. Press **Back up now**.
    - Expect: **Backup** says **Backup is up to date**. **Albums** has `Pictures`
@@ -62,13 +62,13 @@ The whole guide was run from start to end with the server and the app of
    - Expect: "1 item is gone from the server since it was restored." with **Open
      Backup**.
 10. Wait for the backup to finish (press **Back up now** if it waits), then look at
-   **Albums**, in the app or on the web.
-   - Expect: `RehearsalNew` is back with `after-album`. `after-loose` is in
-     `Pictures` again. `RehearsalOld` holds `before-album` and `after-join`.
-   - Expect: `before-join` is **not** in `RehearsalOld`, although it is on the
-     server. It was added after the backup, and the app cannot tell that apart from
-     a picture you removed from the album. This is by design.
-   - Expect: `after-delete` is nowhere.
+    **Albums**, in the app or on the web.
+    - Expect: `RehearsalNew` is back with `after-album`. `after-loose` is in
+      `Pictures` again. `RehearsalOld` holds `before-album` and `after-join`.
+    - Expect: `before-join` is **not** in `RehearsalOld`, although it is on the
+      server. It was added after the backup, and the app cannot tell that apart from
+      a picture you removed from the album. This is by design.
+    - Expect: `after-delete` is nowhere.
 11. Press **Dismiss** on **Backup**, then go back to the Library.
     - Expect: neither screen mentions the restore again.
 12. `$r down` removes the containers, the volumes and the directory.
