@@ -5318,6 +5318,7 @@ dependencies = [
  "serde_json",
  "sqlx",
  "stube-authz",
+ "stube-dav",
  "stube-db",
  "stube-ical",
  "stube-identity",
