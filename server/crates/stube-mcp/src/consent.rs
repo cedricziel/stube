@@ -11,6 +11,7 @@ use stube_sdk::mcp::{
 use stube_sdk::{AccountId, BoxFuture, ClientId, GlobalId, HouseholdId, HouseholdTx, Problem};
 
 use crate::approvals::Approvals;
+use crate::catalog::satisfies;
 
 /// The event emitted when an approval is granted.
 pub const APPROVAL_CREATED: &str = "dev.stube.core.mcp-approval.created";
@@ -154,9 +155,10 @@ impl Consent {
 
     /// The tools a grant with `scopes` exposes.
     fn exposed(&self, scopes: &[String]) -> Vec<&ConsentTool> {
+        let held = scopes.iter().cloned().collect();
         self.tools
             .iter()
-            .filter(|tool| tool.scopes.iter().all(|scope| scopes.contains(scope)))
+            .filter(|tool| tool.scopes.iter().all(|scope| satisfies(&held, scope)))
             .collect()
     }
 }
@@ -463,6 +465,62 @@ mod tests {
                 "List folder: can see",
             ]
         );
+    }
+
+    #[test]
+    fn write_lists_the_read_tools_of_its_own_area_only() {
+        let catalog = || {
+            vec![
+                tool("core_admin", "Administer", "core:admin", ToolAccess::See),
+                tool("core_whoami", "Who am I", "core:read", ToolAccess::See),
+                tool("files_list", "List folder", "files:read", ToolAccess::See),
+                tool("photos_list", "List photos", "photos:read", ToolAccess::See),
+            ]
+        };
+
+        assert_eq!(
+            lines(catalog(), &["files:write"]),
+            ["# Files tools", "List folder: can see"]
+        );
+        assert_eq!(
+            lines(catalog(), &["core:write"]),
+            ["# Account and household tools", "Who am I: can see"]
+        );
+        // Administration neither follows from another scope nor brings one.
+        assert_eq!(lines(catalog(), &["instance:admin"]), Vec::<String>::new());
+        assert_eq!(
+            lines(catalog(), &["core:admin"]),
+            ["# Account and household tools", "Administer: can see"]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_approval_from_before_write_implied_read_is_asked_again() {
+        let approval = Approval {
+            tool_snapshot: vec!["files_delete".to_owned()],
+            scopes: vec!["files:write".to_owned()],
+            unattended_writes: false,
+            version: 1,
+        };
+        let mut catalog = tools();
+        catalog.push(tool(
+            "files_list",
+            "List folder",
+            "files:read",
+            ToolAccess::See,
+        ));
+        let consent = Consent::new(catalog, Arc::new(Fixed(Mutex::new(Some(approval)))));
+
+        let needed = consent
+            .needs_consent(
+                AccountId::new(),
+                &ClientId::new("agent"),
+                HouseholdId::new(),
+            )
+            .await
+            .unwrap();
+
+        assert!(needed);
     }
 
     #[test]
