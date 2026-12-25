@@ -211,6 +211,12 @@ A household owner SHALL list left-behind albums with the title, who left and how
 - **AND** each album names the person who left, or says "Someone who left" for an account the household's list of former members does not have or when that list cannot be read; that list is asked for only when an album was left behind
 - **AND** nothing about it is shown to anyone else, to a household owner without such an album, or when the list cannot be read, and nothing is requested before the tab was opened
 
+#### Scenario: On the web
+
+- **WHEN** a household owner opens Albums in Photos on the web and at least one album was left behind
+- **THEN** My albums ends with the same entry and list, and each delete first says that the album goes for everyone who can see it and that the photos stay with their owners
+- **AND** nothing about it is asked for or shown for anyone else
+
 #### Scenario: Delete
 
 - **WHEN** a household owner deletes an entry
