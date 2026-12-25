@@ -188,6 +188,36 @@ pub(super) async fn load(
             )))
             .await?;
     }
+    let mut objects = BTreeMap::new();
+    for object in &manifest.blobs.objects {
+        objects.insert((object.household, object.hash.as_str()), object.size);
+    }
+    let restored: Vec<(Uuid, String, i64)> = sqlx::query_as(
+        "SELECT household_id,encode(hash,'hex'),size FROM core.blobs WHERE state='present'",
+    )
+    .fetch_all(&mut *inventory)
+    .await?;
+    if restored.len() != objects.len()
+        || restored.iter().any(|(id, hash, size)| {
+            objects.get(&(*id, hash.as_str())).copied() != u64::try_from(*size).ok()
+        })
+    {
+        return Err(Error::Integrity);
+    }
+    let keys:Vec<(i32,String)>=sqlx::query_as(
+        "SELECT version,left(encode(sha256(key_check),'hex'),16) FROM core.sealing_keys ORDER BY version"
+    ).fetch_all(&mut *inventory).await?;
+    if keys.len() != manifest.key.versions.len()
+        || keys
+            .iter()
+            .zip(&manifest.key.versions)
+            .any(|((version, digest), key)| {
+                u32::try_from(*version) != Ok(key.version)
+                    || format!("v{version}:{digest}") != key.fingerprint
+            })
+    {
+        return Err(Error::Integrity);
+    }
     let rows = counts(&mut inventory).await?;
     inventory.rollback().await?;
     db.pool().close().await;

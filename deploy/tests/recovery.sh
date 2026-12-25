@@ -134,3 +134,31 @@ test "$(psql -Atc "SELECT count(*) FROM pg_roles WHERE rolname LIKE 'stube_drill
 export PATH=$original_path
 psql -v ON_ERROR_STOP=1 -c "ALTER ROLE stube_admin RESET idle_session_timeout"
 mv good.json "$set_path/manifest.json"
+export STUBE_SERVER__MASTER_KEY_FILE="$work/keys/master.key"
+restore() { "$bin" restore --from "$set_path" "$@"; }
+reject 2 restore
+kill "$pid"; wait "$pid"; pid=
+reject 2 restore
+cp keys/master.key offline.key
+pg_ctl -D db -m fast stop
+rm -rf db data keys reader
+mkdir -m 700 keys reader
+initdb -D "$work/db" -U stube_admin --auth-host=scram-sha-256 --auth-local=trust --pwfile="$work/password" >/dev/null
+pg_ctl -D "$work/db" -o "-h 127.0.0.1 -k $work -p $PGPORT" -l "$work/log" start
+createdb stube
+sh provision
+reject 2 restore
+printf '1:%s\n' "$(openssl rand -base64 32)" >foreign.key
+reject 2 restore --key-file foreign.key
+cp "$set_path/database.dump" good.dump
+printf X >>"$set_path/database.dump"
+reject 3 restore --key-file offline.key
+mv good.dump "$set_path/database.dump"
+test ! -e keys/master.key
+test "$(psql -Atc "SELECT count(*) FROM pg_namespace WHERE nspname='core'")" = 0
+restore --key-file offline.key
+test "$(stat -c %a keys/master.key)" = 600
+cmp offline.key keys/master.key
+test -f "data/blobs/v1/$house/af/13/$hash"
+start
+echo 'clean replacement ready'

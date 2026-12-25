@@ -247,3 +247,20 @@ The documentation SHALL state that backups exclude external storage mounts (the 
 
 - **WHEN** an instance is restored onto a host with an empty `models` volume
 - **THEN** `ml-models` downloads and verifies the models and `ml` becomes healthy, and no model file was needed from the backup
+
+### Requirement: A portable recovery drill uses only a clean target
+
+The Compose recovery command SHALL accept only a provisioned, idle, empty
+target and an empty blob destination. It SHALL validate the independently
+supplied key and all payloads before writing to the replacement. It SHALL
+never remove an existing database or blob tree.
+
+#### Scenario: Destination already contains originals
+
+- **WHEN** the administrator requests portable recovery over existing files
+- **THEN** restore refuses with status 2 and preserves those files
+
+#### Scenario: Household credentials cannot restore
+
+- **WHEN** only a household login is available
+- **THEN** no REST or MCP operation permits recovery and the offline command requires the operator credentials
