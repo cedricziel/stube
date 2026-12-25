@@ -1,6 +1,6 @@
 # Tasks
 
-Requires: tasks-shopping group 4 ("Shop from two phones").
+Requires: tasks-shopping group 5 ("Shop from two phones").
 
 Start each task with the named failing test. Land groups in order, one PR each.
 
@@ -11,7 +11,7 @@ Start each task with the named failing test. Land groups in order, one PR each.
 
 ## 2. Assign a weekly chore
 
-Requires: mcp-host group 10 ("Idempotency over MCP").
+Use the same SDK 1.17 transactional replay as shopping group 3, including authorization before replay.
 
 - [ ] 2.1 `add_and_list_chores_parity` and `retry_chore_creation_once` exercise REST and MCP including denial and invalid input. Regenerate clients with make api-client and check affected apps.
 
