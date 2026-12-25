@@ -15,7 +15,7 @@
 
 ## 4. Discover the shared book
 
-- [ ] 4.1 Start with `discover_household_book` and `guest_cannot_discover`. Add OPTIONS, PROPFIND, principal and home discovery and depth-one ETags.
+- [x] 4.1 Start with `discover_household_book` and `guest_cannot_discover`. Add OPTIONS, PROPFIND, principal and home discovery and depth-one ETags. Use `capacity_preserves_export` to prevent creating a book too large to list.
 
 ## 5. Refresh a second phone
 

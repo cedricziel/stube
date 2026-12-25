@@ -65,3 +65,7 @@ ETags, depth-one enumeration and addressbook-multiget.
 #### Scenario: Conflicting identity
 - **WHEN** a member replaces a UID in place or creates a second resource for an existing UID
 - **THEN** HTTP 403 with no-uid-conflict preserves the original resource
+
+#### Scenario: Preserve export at capacity
+- **WHEN** a member imports a new card into a book with 2,000 cards
+- **THEN** HTTP 507 refuses the addition while all existing cards remain listable, editable and exportable

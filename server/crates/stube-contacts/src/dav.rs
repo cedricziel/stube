@@ -19,7 +19,10 @@ const BOOK: &str = "/dav/contacts/household/";
 const VCARD: &str = "text/vcard; charset=utf-8";
 
 pub(super) fn routes() -> Vec<ProtocolSpec> {
-    vec![ProtocolSpec::new("/dav/contacts/{*path}", any(handle))]
+    vec![
+        ProtocolSpec::new("/dav/contacts/", any(handle)),
+        ProtocolSpec::new("/dav/contacts/{*path}", any(handle)),
+    ]
 }
 
 fn resource(path: &str) -> Option<&str> {
@@ -77,7 +80,11 @@ async fn handle(
         Ok(book) => book,
         Err(p) => return p.status().into_response(),
     };
-    let result = transfer(&mut book, &request, &bytes).await;
+    let result = match request.method.as_str() {
+        "OPTIONS" => Ok(discovery::options()),
+        "PROPFIND" => discovery::find(&mut book, &request, &bytes).await,
+        _ => transfer(&mut book, &request, &bytes).await,
+    };
     match result {
         Ok(response) => match book.commit().await {
             Ok(()) => response,
@@ -168,3 +175,4 @@ async fn transfer(book: &mut Book, req: &Request, body: &[u8]) -> Result<Respons
     };
     Ok((status, tag(id), ()).into_response())
 }
+mod discovery;
