@@ -15,7 +15,7 @@ Start each task with the named failing test. Land groups in order, one PR each.
 
 Use the transactional replay shipped in nextcloud-files-import task 2.1b (SDK 1.17). Verify live household access before returning stored results.
 
-- [ ] 3.1 `shopping_list_add_parity`, `retry_add_once` and `revoked_replay_denied` cover REST, MCP, denied requests and replay. Regenerate clients with make api-client and check affected apps.
+- [x] 3.1 `shopping_list_add_parity`, `retry_add_once` and `revoked_replay_denied` cover REST, MCP, denied requests and replay. Regenerate clients with make api-client and check affected apps.
 
 ## 4. Mark a purchase
 

@@ -414,6 +414,8 @@ impl Fixture {
             "notes:read".to_owned(),
             "files:read".to_owned(),
             "files:write".to_owned(),
+            "tasks:read".to_owned(),
+            "tasks:write".to_owned(),
             "photos:read".to_owned(),
             "photos:write".to_owned(),
         ])
@@ -422,6 +424,8 @@ impl Fixture {
                 .into_iter()
                 .chain([
                     "files_list".to_owned(),
+                    "tasks_list_shopping".to_owned(),
+                    "tasks_add_item".to_owned(),
                     "files_create_folder".to_owned(),
                     "files_write".to_owned(),
                     "files_versions".to_owned(),
