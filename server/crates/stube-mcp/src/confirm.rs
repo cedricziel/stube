@@ -23,7 +23,7 @@ use stube_sdk::sealer::Sealer;
 use stube_sdk::{BoxFuture, CoreProblem, GlobalId, HouseholdId, Principal, Problem, Role};
 use uuid::Uuid;
 
-use crate::approvals::Approvals;
+use crate::approvals::{Approval, Approvals};
 use crate::consent::UNATTENDED_LABEL;
 
 /// The purpose the confirmation state is sealed for.
@@ -200,6 +200,13 @@ pub enum Decision {
     Ask(Box<InputRequiredResult>),
     /// Do not run it.
     Refuse(Problem),
+    /// The approval stored now does not list the tool.
+    Unapproved,
+}
+
+/// Whether `approval` covers the tool called `name`.
+fn lists(approval: &Approval, name: &str) -> bool {
+    approval.tool_snapshot.iter().any(|tool| tool == name)
 }
 
 /// Whether a call of `tool` can put data outside the household; no standing approval
@@ -428,12 +435,21 @@ impl Confirm {
         let Some(approval) = self.approvals.lookup(household, account, client).await? else {
             return Err(Problem::core(CoreProblem::Unauthenticated));
         };
+        // The request was let in on a cached approval; the stored one decides as a whole.
+        if !lists(&approval, request.name) {
+            return Ok(Decision::Unapproved);
+        }
+        let write = format!("{}:write", request.owner);
+        // Guests are not offered the choice, so it stops counting when a member becomes one.
+        let may_leave_unwatched = caller
+            .principal
+            .membership_role()
+            .is_some_and(|role| role != Role::Guest);
         if !exposes(tool)
             && approval.unattended_writes
-            && caller
-                .principal
-                .scopes()
-                .has(&format!("{}:write", request.owner))
+            && may_leave_unwatched
+            && approval.scopes.contains(&write)
+            && caller.principal.scopes().has(&write)
         {
             return Ok(Decision::Run);
         }
@@ -449,7 +465,8 @@ impl Confirm {
             }
             // The answer may come minutes later: the approval has to stand still.
             return match self.approvals.lookup(household, account, client).await? {
-                Some(_) => Ok(Decision::Run),
+                Some(approval) if lists(&approval, request.name) => Ok(Decision::Run),
+                Some(_) => Ok(Decision::Unapproved),
                 None => Err(Problem::core(CoreProblem::Unauthenticated)),
             };
         }
