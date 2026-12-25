@@ -29,8 +29,8 @@ const isLocalPath = (path: string): boolean =>
 const isAbort = (error: unknown): boolean =>
   error instanceof DOMException && error.name === "AbortError";
 
-/** The module whose scope a 403 `insufficient_scope` challenge names, if any. */
-function missingScopeModule(response: Response): string | undefined {
+/** The owner (`music`, `instance`) of the scope a 403 `insufficient_scope` challenge names. */
+function missingScopeOwner(response: Response): string | undefined {
   const challenge = response.headers.get("www-authenticate") ?? "";
   if (!challenge.includes('error="insufficient_scope"')) return undefined;
   return /scope="([a-z][a-z0-9_-]*):/.exec(challenge)?.[1];
@@ -45,12 +45,13 @@ async function reauthPurpose(
     const problem = await ProblemError.fromResponse(response);
     if (problem?.type === "urn:stube:problem:step-up-required")
       return ["step_up"];
-    // The gateway picks the admin family by path; without one the request is anonymous.
     return path.startsWith(ADMIN_PREFIX) ? ["admin"] : null;
   }
   if (response.status === 403) {
-    const module = missingScopeModule(response);
-    if (module && moduleIds.includes(module)) return ["scope", module];
+    const owner = missingScopeOwner(response);
+    // The gateway picks the admin family by path; without one it uses the household's.
+    if (owner === "instance" && path.startsWith(ADMIN_PREFIX)) return ["admin"];
+    if (owner && moduleIds.includes(owner)) return ["scope", owner];
   }
   return null;
 }

@@ -17,6 +17,9 @@ pub const SEARCH: &str = "search";
 /// Reads the caller's `ActivityStreams` household feed.
 pub const ACTIVITY: &str = "activity";
 
+/// Lists the caller's live links without bearer credentials.
+pub const LIST_MY_LINKS: &str = "list_my_links";
+
 /// The most IDs [`RESOLVE`] accepts.
 pub const MAX_RESOLVE_IDS: usize = 100;
 
@@ -128,6 +131,7 @@ pub fn tools() -> Result<Vec<ToolSpec>, stube_sdk::mcp::IncompleteTool> {
         .output_trust(OutputTrust::UserControlled)
         .rest_counterpart("POST", "/objects/resolve")
         .build()?,
+        links_tool(annotations)?,
         search_tool(annotations)?,
         activity_tool(annotations)?,
     ])
@@ -218,4 +222,19 @@ fn search_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp:
     .output_trust(OutputTrust::UserControlled)
     .rest_counterpart("GET", "/search")
     .build()
+}
+
+fn links_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
+    ToolSpec::builder(LIST_MY_LINKS, "My active links", "Lists links you created without revealing link secrets.")
+        .input_schema(serde_json::json!({
+            "type":"object", "properties":{"cursor":{"type":"string"}}, "additionalProperties": false
+        }))
+        .output_schema(serde_json::json!({
+            "type":"object", "properties":{"items":{"type":"array","items":{"type":"object"}},"next_cursor":{"type":["string","null"]}},
+            "required":["items","next_cursor"], "additionalProperties":false
+        }))
+        .annotations(annotations)
+        .output_trust(OutputTrust::UserControlled)
+        .rest_counterpart("GET", "/share-links")
+        .build()
 }

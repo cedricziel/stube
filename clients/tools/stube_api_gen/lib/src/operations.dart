@@ -32,6 +32,7 @@ Map<String, String> emitOperations(
       final operation = raw.map(
         (key, value) => MapEntry(key.toString(), value),
       );
+      if (exceptions[operation['operationId']]?.omitMethod ?? false) continue;
       final parsedOperation = _parse(
         parsed,
         method,

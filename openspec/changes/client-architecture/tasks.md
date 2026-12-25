@@ -254,7 +254,7 @@ Requires: identity group 22 ("`/api/v1/household`: household, members, invitatio
 
 Requires: search-and-activity group 10 ("Search REST, MCP and discovery")
 
-- [ ] 34.1 Launcher Results section (two-character minimum, 200 ms debounce, abort, eight results, plain-text snippets, problem title on failure); prove with failing tests `launcher-search.test.ts::one_request_after_fast_typing`, `aborts_previous_request`, `snippet_markup_rendered_as_text`, `rate_limited_problem_keeps_apps_working`.
+- [x] 34.1 Launcher Results section (two-character minimum, 200 ms debounce, abort, eight results, plain-text snippets, problem title on failure); prove with failing tests in `browser/launcher.test.ts` named `one_request_after_fast_typing`, `aborts_previous_request`, `snippet_markup_rendered_as_text`, `rate_limited_problem_keeps_apps_working`, `opens_trip_results_by_deep_link` and `reopening_drops_revoked_results`.
 - [ ] 34.2 Search app (query, type and facet filters, time range, mode when semantic spaces exist, cursor paging without duplicates, URL state, draggable results); prove with failing tests `search-app.test.ts::filter_by_type_updates_url`, `next_page_appends_without_duplicates`, `semantic_mode_hidden_without_spaces`, and e2e `e2e/search.spec.ts::bob_does_not_find_alices_private_file`.
 
 ## 35. Notifications tray and Web Push

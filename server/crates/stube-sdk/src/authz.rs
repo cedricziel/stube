@@ -785,7 +785,9 @@ pub trait Authz: Send + Sync {
         permission: &'a str,
     ) -> BoxFuture<'a, Result<Vec<SubjectRef>, AuthzError>>;
 
-    /// Adds and removes tuples in the transaction's household; all or nothing.
+    /// Adds and removes tuples in the transaction's household, all or nothing.
+    /// Even an empty batch serializes with household authorization writes through
+    /// commit, so a caller can check the audience before publishing private data.
     fn write<'a>(
         &'a self,
         tx: &'a mut HouseholdTx,

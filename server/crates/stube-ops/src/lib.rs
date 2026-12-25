@@ -1,0 +1,185 @@
+//! Offline Compose operations. No HTTP or MCP surface.
+mod pg;
+mod snapshot;
+
+use std::ffi::OsString;
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Debug)]
+enum Error {
+    Config,
+    Database,
+    Storage(io::Error),
+    Integrity,
+}
+
+impl From<io::Error> for Error {
+    fn from(error: io::Error) -> Self {
+        Self::Storage(error)
+    }
+}
+impl From<sqlx::Error> for Error {
+    fn from(_: sqlx::Error) -> Self {
+        Self::Database
+    }
+}
+
+/// Dispatch the offline command, keeping database errors and secrets out of logs.
+pub async fn run(args: &[OsString]) -> ExitCode {
+    let args: Vec<_> = args
+        .iter()
+        .map(|a| a.to_str().unwrap_or_default())
+        .collect();
+    let result = match args.as_slice() {
+        ["backup", "create", "--with-blobs"] => snapshot::create("manual").await,
+        _ => Err(Error::Config),
+    };
+    match result {
+        Ok(path) => {
+            let _ = writeln!(io::stdout(), "{}", path.display());
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            let (code, message) = match error {
+                Error::Config => (
+                    2,
+                    "expected backup create --with-blobs and a read-only BYPASSRLS backup login"
+                        .to_owned(),
+                ),
+                Error::Database => (
+                    1,
+                    "database operation failed; check PostgreSQL tools and credentials".to_owned(),
+                ),
+                Error::Storage(e) => (1, format!("storage unavailable: {e}")),
+                Error::Integrity => (3, "missing or corrupt backup data".to_owned()),
+            };
+            let _ = writeln!(io::stderr(), "stube: {message}");
+            ExitCode::from(code)
+        }
+    }
+}
+
+fn setting(name: &str, default: &str) -> PathBuf {
+    std::env::var_os(name).map_or_else(|| PathBuf::from(default), PathBuf::from)
+}
+
+fn root() -> PathBuf {
+    setting("STUBE_BACKUP__DIR", "/backups")
+}
+fn data() -> PathBuf {
+    setting("STUBE_SERVER__DATA_DIR", "/data").join("blobs")
+}
+
+fn private(path: &Path) -> Result<File> {
+    Ok(File::options()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(path)?)
+}
+
+fn directory(path: &Path, recursive: bool) -> Result<()> {
+    Ok(fs::DirBuilder::new()
+        .mode(0o700)
+        .recursive(recursive)
+        .create(path)?)
+}
+
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut output = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        let _ = write!(output, "{byte:02x}");
+    }
+    output
+}
+
+fn checksum(path: &Path) -> Result<String> {
+    let mut sha = Sha256::new();
+    let mut file = regular(path)?;
+    let mut buffer = vec![0; 64 * 1024];
+    loop {
+        let n = file.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        sha.update(&buffer[..n]);
+    }
+    Ok(hex(&sha.finalize()))
+}
+
+#[derive(Serialize, Deserialize)]
+struct Object {
+    household: Uuid,
+    hash: String,
+    size: u64,
+}
+
+impl Object {
+    fn path(&self) -> Result<PathBuf> {
+        if self.hash.len() != 64 || !self.hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(Error::Integrity);
+        }
+        Ok(Path::new("v1")
+            .join(self.household.to_string())
+            .join(&self.hash[..2])
+            .join(&self.hash[2..4])
+            .join(&self.hash))
+    }
+
+    fn check(&self, path: &Path) -> Result<()> {
+        let mut hash = blake3::Hasher::new();
+        let size = io::copy(
+            &mut File::open(path).map_err(|_| Error::Integrity)?,
+            &mut hash,
+        )?;
+        if size != self.size || hash.finalize().to_hex().as_str() != self.hash {
+            return Err(Error::Integrity);
+        }
+        Ok(())
+    }
+}
+
+// A server-writable path must never resolve to the scheduler's secrets.
+fn regular(path: &Path) -> Result<File> {
+    use rustix::fs::{Mode, OFlags, openat};
+    use std::path::Component;
+    let mut file = File::open(if path.is_absolute() { "/" } else { "." })?;
+    for part in path.components() {
+        let name = match part {
+            Component::Normal(name) => name,
+            Component::RootDir | Component::CurDir => continue,
+            _ => return Err(Error::Integrity),
+        };
+        file = openat(
+            &file,
+            name,
+            OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+            Mode::empty(),
+        )
+        .map_err(|_| Error::Integrity)?
+        .into();
+    }
+    if !file.metadata()?.is_file() {
+        return Err(Error::Integrity);
+    }
+    Ok(file)
+}
+
+fn copy(src: &Path, dest: &Path) -> Result<()> {
+    directory(dest.parent().ok_or(Error::Config)?, true)?;
+    let mut file = private(dest)?;
+    io::copy(&mut regular(src)?, &mut file)?;
+    file.sync_all()?;
+    Ok(())
+}

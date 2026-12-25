@@ -1,12 +1,14 @@
 <script lang="ts">
   import type { ModuleContext } from "@stube/sdk";
   import JoinRules from "./JoinRules.svelte";
+  import Providers from "./Providers.svelte";
   import Recoveries from "./Recoveries.svelte";
 
   let { ctx }: { ctx: ModuleContext } = $props();
 </script>
 
 <h2 class="type-title">Sign-in</h2>
+<Providers {ctx} />
 <section class="part">
   <JoinRules {ctx} />
 </section>
