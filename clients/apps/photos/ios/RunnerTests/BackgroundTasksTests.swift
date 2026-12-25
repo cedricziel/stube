@@ -17,7 +17,9 @@ private final class FakeScheduler: BackgroundTaskScheduling {
   private(set) var submitted: [BGTaskRequest] = []
   private(set) var cancelled: [String] = []
   var failure: Error?
+  var refused = Set<String>()
   func submit(_ request: BGTaskRequest) throws {
+    if refused.contains(request.identifier) { throw NSError(domain: "test", code: 1) }
     if let failure { throw failure }
     submitted.append(request)
   }
@@ -105,6 +107,21 @@ struct BackgroundTasksTests {
     center.schedule(requiresExternalPower: false)
     center.cancelScheduled()
     #expect(scheduler.cancelled.count == 6)
+  }
+
+  @Test func schedulingFailsOnlyWhenBothRequestsAreRefused() {
+    let scheduler = FakeScheduler()
+    let (center, _) = center(scheduler)
+    let window = FakeMessenger()
+    let channel = BackgroundTasksChannel.register(messenger: window, serves: false, center: center)
+    withExtendedLifetime(channel) {
+      for identifier in BackgroundTaskIdentifiers.all {
+        scheduler.refused = [identifier]
+        #expect(window.call("schedule") == nil)
+      }
+      scheduler.refused = Set(BackgroundTaskIdentifiers.all)
+      #expect((window.call("schedule") as? FlutterError)?.code == "schedule_refused")
+    }
   }
 
   @Test func turningItOffCancelsExactlyOurTwoIdentifiersAndNoOtherTask() {

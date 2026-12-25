@@ -189,6 +189,26 @@ impl ApiHandle {
             .ok_or_else(|| Problem::core(CoreProblem::NotReady))
     }
 
+    /// Lists only links the caller created, through the same service as REST.
+    ///
+    /// # Errors
+    ///
+    /// As [`crate::links::list`], or `not-ready` during startup.
+    pub async fn my_links(
+        &self,
+        ctx: &ModuleCtx,
+        principal: &Principal,
+        cursor: Option<String>,
+        visible: impl Fn(&str) -> bool,
+    ) -> Result<crate::links::LinksPage, Problem> {
+        let mut query = crate::links::LinkQuery {
+            mine: true,
+            ..Default::default()
+        };
+        query.page.cursor = cursor;
+        crate::links::list_visible(ctx, self.get()?, principal, &query, visible).await
+    }
+
     /// One batch of the module data purge (D17), in one transaction of `scope`'s
     /// household: removes at most 1,000 of `module`'s tuples, revokes at most 1,000
     /// links to its objects and drops at most 1,000 of their retained tuples, all written
@@ -729,6 +749,18 @@ pub fn routes(handle: &ApiHandle) -> Vec<RouteSpec> {
         .with_meta(RouteMeta::rest(&Method::GET).with_extra_scope("core:admin"))
         .with_components(components),
     ]
+}
+
+/// The `{id}` of a path that names a core object of this `kind`.
+pub(crate) fn id_parameter(kind: &str) -> Parameter {
+    let mut id = Parameter::new("id");
+    id.parameter_in = ParameterIn::Path;
+    id.required = Required::True;
+    id.description = Some(format!(
+        "The {kind}'s full ID, `stube:core:{kind}:<uuid>`; the UUID alone is not found"
+    ));
+    id.schema = Some(Schema::Object(ObjectBuilder::new().schema_type(Type::String).build()).into());
+    id
 }
 
 /// An optional query parameter.

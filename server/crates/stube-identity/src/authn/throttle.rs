@@ -22,7 +22,7 @@ pub enum Bucket {
     /// Failed app-password sign-ins per submitted username: 5 per 15 minutes.
     /// Counted after the lookup, so no bucket blocks a valid app password.
     AppPasswordUsername,
-    /// Passkey sign-in ceremonies started per client IP: 60 per 15 minutes.
+    /// Passkey and upstream sign-ins started per client IP: 60 per 15 minutes.
     PasskeyStartIp,
     /// Failed `/setup` attempts per client IP: 5 per 15 minutes.
     SetupIp,

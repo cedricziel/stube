@@ -297,6 +297,14 @@ async fn export(
         account.id,
     )
     .await?;
+    let federated_identities = rows(
+        &mut tx,
+        "SELECT json_build_object('id', id, 'iss', iss, 'sub', sub, 'email', email, \
+           'linked_at', linked_at) \
+         FROM core.federated_identities WHERE account_id = $1 ORDER BY linked_at, id",
+        account.id,
+    )
+    .await?;
     let has_password: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM core.password_credentials WHERE account_id = $1)",
     )
@@ -324,6 +332,7 @@ async fn export(
         "token_grants": token_grants,
         "personal_access_tokens": personal_access_tokens,
         "passkeys": passkeys,
+        "federated_identities": federated_identities,
     })))
 }
 

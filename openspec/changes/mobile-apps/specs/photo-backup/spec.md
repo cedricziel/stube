@@ -237,6 +237,15 @@ On iOS the app SHALL transfer uploads through a background `URLSession` it owns,
 - **THEN** no background run is asked for, and nothing asks the person
 - **AND** "Keep backing up automatically" on the Backup screen turns it on, and off again
 
+#### Scenario: The phone refuses automatic backup scheduling
+
+- **WHEN** a person enables automatic backup during setup or on the Backup screen and the phone rejects the scheduling request
+- **THEN** Backup keeps the choice on and says automatic backup could not be scheduled, with a way to back up manually
+- **AND** on iPhone either accepted request suffices because both can start a backup
+- **AND** a later successful schedule or turning the choice off clears the scheduling warning
+- **AND** if saving a rule fails only at scheduling, settings name the refused operation (scheduling or cancellation) without suggesting an upload is still running
+- **AND** refusing a cancellation does not prevent the app from stopping uploads or saving the off choice, and a separate failure to stop uploads stays visible alongside the scheduling problem
+
 #### Scenario: A stale token in a background upload
 
 - **WHEN** a background upload reaches the server after its access token expired and the server answers `401`
@@ -265,6 +274,18 @@ The Photos app SHALL show the backup state (up to date, backing up with item and
 
 - **WHEN** three items failed because the platform could not read them
 - **THEN** the backup screen lists them with their names and the reason, and "Retry failed" requeues them
+
+#### Scenario: Automatic backup has not finished for a day
+
+- **WHEN** automatic backup has been on for at least 24 hours without a completed run in the last 24 hours
+- **THEN** Backup shows how long it has been since the later of enabling it and the last completion, with the latest stop reason since then if known
+- **AND** Library shows the same warning unless that stop only waits for the phone's network or power conditions
+- **AND** handing off as many uploads as the system accepts does not restart the clock, even across repeated partial runs
+
+#### Scenario: Automatic backup is off
+
+- **WHEN** the person has disabled automatic backup
+- **THEN** the app shows no overdue warning and does not open the ledger to check for one
 
 #### Scenario: Signed out in the background
 

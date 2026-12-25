@@ -884,3 +884,674 @@ async fn server_side_write_over_quota_is_insufficient_storage_and_creates_nothin
         Vec::new()
     );
 }
+
+impl World {
+    async fn editor(&self, id: Uuid) {
+        let mut tx = begin(self.db.db(), self.alice.household_id().unwrap()).await;
+        grant(
+            &mut tx,
+            &self.alice,
+            vec![(file(id), "editor", account_of(&self.bob))],
+        )
+        .await;
+        tx.commit().await.unwrap();
+    }
+
+    async fn home() -> Self {
+        let mut world = Self::new().await;
+        world.root = common::home(&world.context(), &world.alice).await.1;
+        world
+    }
+
+    async fn retained(&self) -> Vec<(Uuid, i64, Vec<u8>)> {
+        let mut tx = begin(self.db.db(), self.alice.household_id().unwrap()).await;
+        sqlx::query_as(
+            "SELECT v.file_id, v.content_version, r.hash FROM m_files.previous_versions v
+             JOIN core.blob_refs r ON r.owner_id = v.file_id AND r.owner_type = 'history'
+               AND r.owner_module = 'files' AND r.hash = v.blob_hash
+             JOIN core.blobs b ON b.hash = r.hash
+             WHERE b.unreferenced_since IS NULL",
+        )
+        .fetch_all(tx.conn())
+        .await
+        .unwrap()
+    }
+
+    async fn overwrite(&self, actor: &Principal, id: Uuid, bytes: &[u8]) -> StatusCode {
+        let hash = self.storage.upload(actor, bytes, None).await;
+        send(
+            self.app(actor),
+            Method::PUT,
+            &format!("{FILES}/{id}/content"),
+            TOKEN,
+            &[("content-type", "application/json")],
+            Some(&replace_body(&hash)),
+        )
+        .await
+        .0
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn home_overwrite_survives_gc_across_writers() {
+    let world = World::home().await;
+    let id = create_file(&world, "budget.txt", b"first").await;
+    assert_eq!(
+        world.overwrite(&world.bob, id, b"wrong").await,
+        StatusCode::NOT_FOUND
+    );
+    world.editor(id).await;
+    assert_eq!(
+        world.overwrite(&world.bob, id, b"second").await,
+        StatusCode::OK
+    );
+    let first = world.storage.upload(&world.alice, b"first", None).await;
+    // Expire claims and the grace for anything unreferenced. The declined
+    // upload is collected, while both distinct saves must survive.
+    let mut tx = begin(world.db.db(), world.alice.household_id().unwrap()).await;
+    sqlx::query("UPDATE core.blob_claims SET expires_at = now() - interval '1 hour'")
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE core.blobs SET unreferenced_since = now() - interval '8 days' WHERE unreferenced_since IS NOT NULL")
+        .execute(tx.conn()).await.unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(world.storage.collect().await, 1);
+    for bytes in [b"second".as_slice(), b"third"] {
+        assert_eq!(world.retained().await, [(id, 1, first.as_bytes().to_vec())]);
+        let (status, _, _) = send(
+            world.app(&world.alice),
+            Method::PUT,
+            "/dav/files/home/budget.txt",
+            TOKEN,
+            &[("content-type", "text/plain")],
+            Some(bytes),
+        )
+        .await;
+        assert!(status.is_success(), "{status}");
+    }
+    let second = world.storage.upload(&world.bob, b"second", None).await;
+    assert_eq!(
+        world.retained().await,
+        [(id, 3, second.as_bytes().to_vec())]
+    );
+    assert_eq!(
+        world.refs(world.alice.household_id().unwrap()).await.len(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn history_quota_failure_preserves_both_versions() {
+    let mut world = World::home().await;
+    world.storage = Storage::with_account_quota(world.db.db(), 7);
+    let id = create_file(&world, "budget.txt", b"budget").await;
+    world.editor(id).await;
+    assert_eq!(world.overwrite(&world.bob, id, b"BB").await, StatusCode::OK);
+    let before = world.retained().await;
+    // The editor can afford C. The owner still has a six-byte claim on
+    // "budget", so retaining BB would take the owner past seven bytes.
+    assert_eq!(
+        world.overwrite(&world.bob, id, b"C").await,
+        StatusCode::INSUFFICIENT_STORAGE
+    );
+    assert_eq!(world.retained().await, before);
+    assert_eq!(stored_version_and_refs(&world, id).await, (2, 2));
+}
+
+#[tokio::test]
+async fn history_never_follows_copy_or_purge() {
+    let world = World::home().await;
+    let id = create_file(&world, "budget.txt", b"first").await;
+    assert_eq!(
+        world.overwrite(&world.alice, id, b"second").await,
+        StatusCode::OK
+    );
+    let before = world.retained().await;
+    assert_eq!(before.len(), 1);
+    let node = format!("/api/files/v1/nodes/{id}");
+    let copy =
+        serde_json::json!({"parent":format!("stube:files:folder:{}",world.root),"name":"copy.txt"});
+    for (method, path, body) in [
+        (
+            Method::PATCH,
+            node.clone(),
+            Some(serde_json::json!({"name":"renamed.txt"})),
+        ),
+        (Method::POST, format!("{node}/copy"), Some(copy)),
+        (Method::DELETE, node, None),
+        (Method::DELETE, format!("/api/files/v1/trash/{id}"), None),
+    ] {
+        assert_eq!(world.retained().await, before);
+        let (status, _, response) = send(
+            world.app(&world.alice),
+            method,
+            &path,
+            TOKEN,
+            &[("content-type", "application/json")],
+            body.map(|b| b.to_string()).as_deref().map(str::as_bytes),
+        )
+        .await;
+        assert!(status.is_success(), "{path} {status} {response:?}");
+    }
+    assert_eq!(world.retained().await, Vec::new());
+    assert_eq!(
+        world.refs(world.alice.household_id().unwrap()).await.len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn history_ends_when_the_file_leaves_home() {
+    let mut world = World::new().await;
+    let shared = world.root;
+    world.root = common::home(&world.context(), &world.alice).await.1;
+    let id = create_file(&world, "budget.txt", b"first").await;
+    assert_eq!(
+        world.overwrite(&world.alice, id, b"B").await,
+        StatusCode::OK
+    );
+    assert_eq!(world.retained().await.len(), 1);
+    let (status, _) = common::call(
+        world.app(&world.alice),
+        Method::PATCH,
+        &format!("/api/files/v1/nodes/{id}"),
+        TOKEN,
+        None,
+        Some(&format!(r#"{{"parent":"stube:files:folder:{shared}"}}"#)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(world.retained().await, Vec::new());
+    assert_eq!(
+        world.refs(world.alice.household_id().unwrap()).await.len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn retention_releases_history_after_membership_loss() {
+    let world = World::home().await;
+    let id = create_file(&world, "budget.txt", b"first").await;
+    assert_eq!(
+        world.overwrite(&world.alice, id, b"B").await,
+        StatusCode::OK
+    );
+    let h = world.alice.household_id().unwrap();
+    let scope = TxScope::for_job(h, "files.trash-retention");
+    stube_files::purge::expire(&world.context(), &scope)
+        .await
+        .unwrap();
+    assert_eq!(world.retained().await.len(), 1);
+    let mut tx = world.db.db().instance_tx().await.unwrap();
+    sqlx::query("DELETE FROM core.memberships WHERE household_id = $1 AND account_id = $2")
+        .bind(h)
+        .bind(world.alice.account_id().unwrap().uuid())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    // The request may already have passed the gateway when membership ends.
+    let path = format!("{FILES}/{id}/versions");
+    let args = serde_json::json!({"id":format!("stube:files:file:{id}")});
+    let error = world
+        .tool(&world.alice, "versions", args)
+        .await
+        .unwrap_err();
+    assert_eq!(error.status(), StatusCode::NOT_FOUND);
+    let (status, body) = common::call(
+        world.app(&world.alice),
+        Method::GET,
+        &path,
+        TOKEN,
+        None,
+        None,
+    )
+    .await;
+    // A fresh HTTP request is rejected before dispatch by the gateway.
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(body.get("previous").is_none());
+    stube_files::purge::expire(&world.context(), &scope)
+        .await
+        .unwrap();
+    assert_eq!(world.retained().await, Vec::new());
+    assert_eq!(world.refs(h).await.len(), 1);
+}
+
+#[tokio::test]
+async fn history_cannot_renew_editor_claims() {
+    let world = World::home().await;
+    let id = create_file(&world, "budget.txt", b"budget").await;
+    let original = world.storage.upload(&world.alice, b"budget", None).await;
+    world.editor(id).await;
+    assert_eq!(
+        world.overwrite(&world.bob, id, b"empty").await,
+        StatusCode::OK
+    );
+    let mut tx = begin(world.db.db(), world.alice.household_id().unwrap()).await;
+    revoke(
+        &mut tx,
+        &world.alice,
+        vec![(file(id), "editor", account_of(&world.bob))],
+    )
+    .await;
+    sqlx::query("UPDATE core.blob_claims SET expires_at=now()-interval '1 hour'")
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert!(!world.storage.can_claim(&world.bob, original).await);
+    assert!(world.storage.can_claim(&world.alice, original).await);
+}
+
+#[tokio::test]
+async fn history_uses_committed_blob_size_before_settlement() {
+    let world = World::home().await;
+    let id = create_file(&world, "budget.txt", b"budget").await;
+    let h = world.alice.household_id().unwrap();
+    let mut tx = begin(world.db.db(), h).await;
+    sqlx::query(
+        "UPDATE m_files.nodes SET size=0,media_type=NULL,pending_media_type='text/csv' WHERE id=$1",
+    )
+    .bind(id)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(
+        world.overwrite(&world.alice, id, b"B").await,
+        StatusCode::OK
+    );
+    let mut tx = begin(world.db.db(), h).await;
+    let row: (i64, String) =
+        sqlx::query_as("SELECT size,media_type FROM m_files.previous_versions WHERE file_id=$1")
+            .bind(id)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+    assert_eq!(row, (6, "text/csv".to_owned()));
+}
+
+#[tokio::test]
+async fn pending_replacement_is_not_a_retried_create() {
+    let world = World::home().await;
+    let id = create_file(&world, "budget.txt", b"budget").await;
+    let hash = world.storage.upload(&world.alice, b"budget", None).await;
+    let mut tx = begin(world.db.db(), world.alice.household_id().unwrap()).await;
+    sqlx::query("UPDATE m_files.nodes SET size=0,media_type=NULL,content_version=2 WHERE id=$1")
+        .bind(id)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let (status, _, _) = send(
+        world.app(&world.alice),
+        Method::POST,
+        FILES,
+        TOKEN,
+        &[("content-type", "application/json")],
+        Some(&create_body(world.root, "budget.txt", &hash)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+}
+
+struct ToolCaller<'a>(&'a Principal, TxScope);
+impl stube_sdk::mcp::ToolCallCtx for ToolCaller<'_> {
+    fn principal(&self) -> &Principal {
+        self.0
+    }
+    fn scope(&self) -> &TxScope {
+        &self.1
+    }
+    fn progress(&self, _: f64, _: Option<f64>, _: Option<&str>) {}
+    fn is_cancelled(&self) -> bool {
+        false
+    }
+}
+
+impl World {
+    async fn tool(
+        &self,
+        p: &Principal,
+        action: &str,
+        args: serde_json::Value,
+    ) -> Result<serde_json::Value, stube_sdk::Problem> {
+        use stube_sdk::Module as _;
+        let files = stube_files::Files::default();
+        files.worker_context_ready(self.context()).unwrap();
+        files
+            .call_tool(&ToolCaller(p, TxScope::from_principal(p)?), action, args)
+            .await
+    }
+}
+
+#[tokio::test]
+async fn versions_rest_mcp_owner_only() {
+    let world = World::home().await;
+    let id = create_file(&world, "budget.txt", b"budget").await;
+    let path = format!("{FILES}/{id}/versions");
+    let args = serde_json::json!({"id":format!("stube:files:file:{id}")});
+    let empty = world
+        .tool(&world.alice, "versions", args.clone())
+        .await
+        .unwrap();
+    assert!(empty["previous"].is_null());
+    let h = world.alice.household_id().unwrap();
+    let mut tx = begin(world.db.db(), h).await;
+    grant(
+        &mut tx,
+        &world.alice,
+        vec![(file(id), "editor", account_of(&world.bob))],
+    )
+    .await;
+    tx.commit().await.unwrap();
+    assert_eq!(world.overwrite(&world.bob, id, b"B").await, StatusCode::OK);
+    let (status, body) = common::call(
+        world.app(&world.alice),
+        Method::GET,
+        &path,
+        TOKEN,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["previous"]["version"], 1);
+    assert_eq!(body["previous"]["size"], 6);
+    assert!(body["previous"]["replaced_at"].is_string());
+    assert_eq!(body["content_etag"], "\"2\"");
+    assert_eq!(
+        world
+            .tool(&world.alice, "versions", args.clone())
+            .await
+            .unwrap(),
+        body
+    );
+    let foreign = household(world.db.db(), "B").await;
+    let other = member(world.db.db(), foreign, "owner").await;
+    for denied in [&world.bob, &other] {
+        let (status, body) =
+            common::call(world.app(denied), Method::GET, &path, TOKEN, None, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let error = world
+            .tool(denied, "versions", args.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(error.type_uri(), "urn:stube:problem:not-found");
+        assert_eq!(body["type"], error.type_uri());
+    }
+    let link = Principal::mint_link(
+        stube_sdk::GlobalId::from_parts("core", "link", Uuid::now_v7()).unwrap(),
+        h,
+        stube_sdk::principal::Jti::new("link"),
+        world.alice.scopes().clone(),
+    );
+    assert_eq!(
+        world
+            .tool(&link, "versions", args)
+            .await
+            .unwrap_err()
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn restore_rest_mcp_swaps_once() {
+    let world = World::home().await;
+    let id = create_file(&world, "budget.txt", b"budget").await;
+    assert_eq!(
+        world.overwrite(&world.alice, id, b"B").await,
+        StatusCode::OK
+    );
+    let mut tx = begin(world.db.db(), world.alice.household_id().unwrap()).await;
+    grant(
+        &mut tx,
+        &world.alice,
+        vec![(file(id), "viewer", account_of(&world.bob))],
+    )
+    .await;
+    tx.commit().await.unwrap();
+    let home = stube_files::spaces::list(&world.context(), &world.alice)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|space| space.kind == stube_files::spaces::SpaceKind::Home)
+        .unwrap();
+    let since =
+        percent_encoding::utf8_percent_encode(&home.state, percent_encoding::NON_ALPHANUMERIC);
+    let delta = format!(
+        "/api/files/v1/spaces/{}/changes?since={since}&max_changes=10",
+        home.id
+    );
+    let (ctx, events, _) = common::context_with_recorders(
+        world.db.db(),
+        world.storage.handle(),
+        serde_json::Value::Null,
+    );
+    let path = format!("{FILES}/{id}/versions/1/restore");
+    let router = app(&world.db, ctx, world.alice.clone(), TOKEN);
+    let restore = || {
+        common::call_with(
+            router.clone(),
+            Method::POST,
+            &path,
+            TOKEN,
+            Some("\"restore\""),
+            &[("if-match", "\"2\"")],
+            None,
+        )
+    };
+    let (status, _, first) = restore().await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(first["content_etag"], "\"3\"");
+    assert_eq!(first["previous"]["version"], 2);
+    let (status, headers, replay) = restore().await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["idempotency-replayed"], "true");
+    assert_eq!(replay, first);
+    assert_eq!(events.of_type("dev.stube.files.file.updated").len(), 1);
+    assert_restored_budget(&world, id, &delta).await;
+    let content = format!("{FILES}/{id}/content");
+    let args =
+        serde_json::json!({"id":format!("stube:files:file:{id}"),"version":2,"if_match":"\"3\""});
+    let undone = world
+        .tool(&world.alice, "restore_version", args.clone())
+        .await
+        .unwrap();
+    assert_eq!(undone["previous"]["version"], 3);
+    assert_eq!(
+        world
+            .tool(&world.alice, "restore_version", args)
+            .await
+            .unwrap_err()
+            .status(),
+        StatusCode::PRECONDITION_FAILED
+    );
+    assert_eq!(
+        request(router.clone(), Method::GET, &content, TOKEN, &[])
+            .await
+            .2
+            .as_ref(),
+        b"B"
+    );
+    let mut tx = begin(world.db.db(), world.alice.household_id().unwrap()).await;
+    revoke(
+        &mut tx,
+        &world.alice,
+        vec![(folder(world.root), "owner", account_of(&world.alice))],
+    )
+    .await;
+    tx.commit().await.unwrap();
+    assert_eq!(restore().await.0, StatusCode::NOT_FOUND);
+}
+
+async fn assert_restored_budget(world: &World, id: Uuid, delta: &str) {
+    let (status, changes) = common::call(
+        world.app(&world.alice),
+        Method::GET,
+        delta,
+        TOKEN,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{changes}");
+    assert_eq!(
+        changes["updated"],
+        serde_json::json!([format!("stube:files:file:{id}")])
+    );
+    let content = format!("{FILES}/{id}/content");
+    assert_eq!(
+        request(world.app(&world.alice), Method::GET, &content, TOKEN, &[])
+            .await
+            .2
+            .as_ref(),
+        b"budget"
+    );
+    let recipient = world.app(&world.bob);
+    assert_eq!(
+        request(recipient.clone(), Method::GET, &content, TOKEN, &[])
+            .await
+            .2
+            .as_ref(),
+        b"budget"
+    );
+    assert_eq!(
+        common::call(
+            recipient,
+            Method::GET,
+            &format!("{FILES}/{id}/versions"),
+            TOKEN,
+            None,
+            None
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn restore_rechecks_access_and_tag() {
+    let world = World::home().await;
+    let id = create_file(&world, "budget.txt", b"budget").await;
+    assert_eq!(
+        world.overwrite(&world.alice, id, b"B").await,
+        StatusCode::OK
+    );
+    let mut tx = begin(world.db.db(), world.alice.household_id().unwrap()).await;
+    grant(
+        &mut tx,
+        &world.alice,
+        vec![(file(id), "editor", account_of(&world.bob))],
+    )
+    .await;
+    tx.commit().await.unwrap();
+    let path = format!("{FILES}/{id}/versions/1/restore");
+    for (actor, tag, status, problem) in [
+        (
+            &world.bob,
+            "\"2\"",
+            StatusCode::NOT_FOUND,
+            "urn:stube:problem:not-found",
+        ),
+        (
+            &world.alice,
+            "\"1\"",
+            StatusCode::PRECONDITION_FAILED,
+            "urn:stube:problem:precondition-failed",
+        ),
+        (
+            &world.alice,
+            "*",
+            StatusCode::PRECONDITION_FAILED,
+            "urn:stube:problem:precondition-failed",
+        ),
+    ] {
+        let (actual, _, body) = common::call_with(
+            world.app(actor),
+            Method::POST,
+            &path,
+            TOKEN,
+            None,
+            &[("if-match", tag)],
+            None,
+        )
+        .await;
+        assert_eq!(actual, status);
+        assert_eq!(body["type"], problem);
+        let args =
+            serde_json::json!({"id":format!("stube:files:file:{id}"),"version":1,"if_match":tag});
+        assert_eq!(
+            world
+                .tool(actor, "restore_version", args)
+                .await
+                .unwrap_err()
+                .type_uri(),
+            problem
+        );
+    }
+    assert_eq!(stored_version_and_refs(&world, id).await, (2, 2));
+    assert_eq!(
+        world.overwrite(&world.bob, id, b"newer").await,
+        StatusCode::OK
+    );
+    let (actual, _, _) = common::call_with(
+        world.app(&world.alice),
+        Method::POST,
+        &path,
+        TOKEN,
+        None,
+        &[("if-match", "\"2\"")],
+        None,
+    )
+    .await;
+    assert_eq!(actual, StatusCode::PRECONDITION_FAILED);
+    assert_eq!(stored_version_and_refs(&world, id).await, (3, 2));
+    assert_eq!(
+        request(
+            world.app(&world.alice),
+            Method::GET,
+            &format!("{FILES}/{id}/content"),
+            TOKEN,
+            &[]
+        )
+        .await
+        .2
+        .as_ref(),
+        b"newer"
+    );
+}
+
+#[tokio::test]
+async fn restore_at_maximum_file_depth() {
+    let mut world = World::home().await;
+    let (space, _) = common::home(&world.context(), &world.alice).await;
+    let mut tx = begin(world.db.db(), world.alice.household_id().unwrap()).await;
+    for _ in 1..stube_files::tree::MAX_DEPTH {
+        world.root = common::linked_folder(&mut tx, &world.alice, space, world.root, "sub").await;
+    }
+    // Give view directly so view -> edit does not need a 33rd hop.
+    // The own and edit walks still traverse all 32 parents.
+    grant(
+        &mut tx,
+        &world.alice,
+        vec![(folder(world.root), "viewer", account_of(&world.alice))],
+    )
+    .await;
+    tx.commit().await.unwrap();
+    let id = create_file(&world, "budget.txt", b"budget").await;
+    assert_eq!(
+        world.overwrite(&world.alice, id, b"B").await,
+        StatusCode::OK
+    );
+    let args =
+        serde_json::json!({"id":format!("stube:files:file:{id}"),"version":1,"if_match":"\"2\""});
+    let restored = world
+        .tool(&world.alice, "restore_version", args)
+        .await
+        .unwrap();
+    assert_eq!(restored["previous"]["version"], 2);
+}

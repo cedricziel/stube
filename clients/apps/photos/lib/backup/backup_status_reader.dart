@@ -169,32 +169,32 @@ extension BackupLedgerStatus on BackupLedger {
     return sizes;
   });
 
-  /// When a run of any kind last succeeded, and why the newest run that ended after it stopped. A
-  /// scheduled run that gave the system all it takes (`system-full`) did what it could and counts.
-  Future<({DateTime? success, String? stopReason})> lastOutcome() =>
-      _guard((type) => LedgerReadFailed(causeType: type), () async {
-        final db = database;
-        final ended = db.select(db.runs)
-          ..where((r) => r.endedAt.isNotNull())
-          ..orderBy([(r) => OrderingTerm.desc(r.id)])
-          ..limit(1);
-        final good = db.select(db.runs)
-          ..where(
-            (r) =>
-                r.endedAt.isNotNull() &
-                (r.stopReason.isNull() | r.stopReason.equals('system-full')),
-          )
-          ..orderBy([(r) => OrderingTerm.desc(r.id)])
-          ..limit(1);
-        final newest = await ended.getSingleOrNull();
-        final success = await good.getSingleOrNull();
-        return (
-          success: success == null
-              ? null
-              : DateTime.fromMillisecondsSinceEpoch(success.endedAt!),
-          stopReason: newest?.id == success?.id ? null : newest?.stopReason,
-        );
-      });
+  /// The last completion and latest stop since automatic backup was enabled.
+  /// As on the Backup screen, a partial handoff still has a stop reason.
+  Future<({DateTime? success, String? stopReason})> lastOutcome({
+    required DateTime since,
+  }) => _guard(
+    (type) => LedgerReadFailed(causeType: type),
+    () => database.transaction(() async {
+      final db = database;
+      final cutoff = since.millisecondsSinceEpoch;
+      final ended = db.select(db.runs)
+        ..where((r) => r.endedAt.isBiggerOrEqualValue(cutoff))
+        ..orderBy([(r) => OrderingTerm.desc(r.id)])
+        ..limit(1);
+      final newest = await ended.getSingleOrNull();
+      final success = newest?.stopReason == null
+          ? newest
+          : await (ended..where((r) => r.stopReason.isNull()))
+                .getSingleOrNull();
+      return (
+        success: success == null
+            ? null
+            : DateTime.fromMillisecondsSinceEpoch(success.endedAt!),
+        stopReason: newest?.stopReason,
+      );
+    }),
+  );
 
   /// Puts the failed rows of [deviceId] back to `pending` with a fresh attempt count and no
   /// problem, in one statement, and returns how many it moved.

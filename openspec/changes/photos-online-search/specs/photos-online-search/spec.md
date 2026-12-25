@@ -69,7 +69,15 @@ Core search SHALL return a `photos/asset` result only to a caller who holds `lib
 
 ### Requirement: Photos summaries omit what a caller must not see
 
-Photos SHALL contribute no `photos/asset` `ObjectResolver`. Its search summaries SHALL cover only assets that are, at query time, not trashed, `ready` and without `motion_of`, and SHALL omit the calling account's hidden assets and every asset for a link principal or accountless principal. A summary SHALL carry no folder path, location or Files identity, and its `deep_link` SHALL be `/photos`, which opens because no per-asset route exists.
+Photos SHALL contribute no `photos/asset` `ObjectResolver`. Its search summaries SHALL cover only assets that are, at query time, not trashed, `ready` and without `motion_of`, and SHALL omit the calling account's hidden assets and every asset for a link principal or accountless principal. A summary SHALL carry no folder path, location or Files identity, and its `deep_link` SHALL be `/photos/asset/{id}` with the full global asset ID.
+
+#### Scenario: Open a photo from a trip search
+
+- **WHEN** a member finds a shared photo and document in one trip query over REST or `core_search`
+- **THEN** each result links to its own viewer and the member can read both objects
+- **WHEN** the owner revokes the document and then the photo without reindexing
+- **THEN** each revoked result disappears immediately from both responses, including its snippet and any facet counts, while the remaining share stays usable
+- **AND** opening either revoked object returns HTTP 404 `urn:stube:problem:not-found`
 
 #### Scenario: Hidden by the caller
 

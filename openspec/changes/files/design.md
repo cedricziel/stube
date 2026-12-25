@@ -13,7 +13,7 @@ The eight core changes are specified; Files is the first module built on them an
 - External storage that can never expose anything outside its configured root, never writes, and never mass-deletes derived libraries because a disk was unmounted.
 - Data stays readable without Stube: managed bytes are blobs with path hints in blob storage's manifest, and the export writes plain files.
 
-**Non-Goals:** see proposal.md (versions, writable mounts, editable links, WebDAV sync, compatibility dialects, thumbnails).
+**Non-Goals:** see proposal.md (longer histories, writable mounts, editable links, WebDAV sync, compatibility dialects, thumbnails).
 
 ## Decisions
 
@@ -195,7 +195,7 @@ c.add(AuthzTypeDef::new("mount")
 
 **Create from an upload (REST).** The client uploads with blob-storage's resumable upload API (`/api/v1/uploads`, scope `core:write`) and then calls `POST /files {parent, name, blob: <blake3>, media_type?, on_conflict?, modified_at?}` (scopes `files:write` + `core:write`). In one `HouseholdTx`: check `edit` on the parent, validate the name, lock the parent, insert the node, write the `parent` tuple, call `Blobs::reference(tx, principal, hash, file_gid, Grant::Claim, hint)`, record the change, publish `file.created`, record the activity and enqueue indexing. The change and the event are written in the settlement transaction that stores the size and media type, so the event carries both; a settlement that fails leaves the file unrecorded until the retry settles it, which is the recoverable `500` below. `Grant::Claim` fails with `NotFound` unless the caller's account holds a claim on that blob, so a client cannot attach a hash it never uploaded (blob-storage review finding 4). The blob's `media_type` is used when the request has none; otherwise `mime_guess` from the name; otherwise `application/octet-stream`. The reference hint is `<space name or "home-<account uuid>">/<path>`; it is refreshed by a debounced job after renames and moves (D10).
 
-**Replace.** `PUT /files/{id}/content {blob}` with optional `If-Match`; references the new blob, releases the old one (`Blobs::release(tx, file_gid, Some(old))` unless equal), bumps `content_version`, publishes `file.updated` with `changed: ["content"]`.
+**Replace.** `PUT /files/{id}/content {blob}` with optional `If-Match`; references the new blob, releases the old one (`Blobs::release(tx, file_gid, Some(old))` unless equal), bumps `content_version`, publishes `file.updated` with `changed: ["content"]`. On a distinct Home overwrite, Files first references the displaced bytes on a separate private history object (files-version-history).
 
 **Server-side writes** (MCP `files_write`, WebDAV `PUT`, copy from external) stream into `Blobs::put(scope, body, None, media_type)` outside any transaction and attach with `Grant::Receipt`. Quotas apply through `put`'s reservation (507 `insufficient-storage`).
 

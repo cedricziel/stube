@@ -11,6 +11,7 @@
     formats,
     loadActivity,
     archive,
+    history,
     link,
     sharing,
     onclose,
@@ -24,7 +25,8 @@
       object: string,
       signal: AbortSignal,
     ) => Promise<readonly Activity[]>;
-    archive?: Snippet<[FileNode]>;
+    archive?: Snippet<[FileNode]> | undefined;
+    history?: Snippet<[FileNode]> | undefined;
     /** The node's signed-in link section, below its facts. */
     link?: Snippet<[FileNode]> | undefined;
     /** The node's sharing section, below its facts. */
@@ -60,6 +62,7 @@
     {/if}
   </dl>
   {@render archive?.(node)}
+  {@render history?.(node)}
   {@render link?.(node)}
   {@render sharing?.(node.id)}
   <RecentActivity load={loadActivity} object={node.id} {formats} />

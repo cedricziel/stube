@@ -14,9 +14,10 @@ use stube_sdk::{HouseholdId, Module};
 
 /// One row in every table of Files.
 const FILES: &str = "
-INSERT INTO spaces (household_id, id, kind, name, name_key, root_id)
+INSERT INTO spaces (household_id, id, kind, name, name_key, root_id, account_id)
 VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000001',
-        'shared', 'Family', 'family', '00000000-0000-7000-8000-000000000002');
+        'home', '', '', '00000000-0000-7000-8000-000000000002',
+        '00000000-0000-7000-8000-000000000005');
 INSERT INTO nodes (household_id, id, kind, space_id, parent_id, name, name_key, origin, blob_hash)
 SELECT current_setting('stube.household_id')::uuid, id::uuid, kind,
        '00000000-0000-7000-8000-000000000001', parent::uuid, name, name, 'managed', hash
@@ -25,6 +26,10 @@ FROM (VALUES
   ('00000000-0000-7000-8000-000000000003', 'file', '00000000-0000-7000-8000-000000000002',
    'a.jpg', decode(repeat('ab', 32), 'hex'))
 ) AS n (id, kind, parent, name, hash);
+UPDATE nodes SET content_version = 2 WHERE kind = 'file';
+INSERT INTO previous_versions (household_id, file_id, account_id, content_version, size, media_type, blob_hash)
+VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000003',
+        '00000000-0000-7000-8000-000000000005', 1, 42, 'image/jpeg', decode(repeat('cd', 32), 'hex'));
 INSERT INTO mounts (household_id, id, config_id, folder_id, state, created_by)
 VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000004',
         'nas', '00000000-0000-7000-8000-000000000002', 'ready',

@@ -347,6 +347,10 @@ class CoreApi {
     decode: (json) => JoinRules.fromJson(json as Map<String, dynamic>),
   );
 
+  /// listMyFederatedIdentities
+  Future<void> listMyFederatedIdentities() =>
+      _client.get<void>('/api/v1/me/federated-identities');
+
   /// listMyHouseholds
   Future<MyHouseholds> listMyHouseholds() => _client.get<MyHouseholds>(
     '/api/v1/me/households',
@@ -385,12 +389,14 @@ class CoreApi {
 
   /// listShareLinks
   Future<LinksPage> listShareLinks({
+    bool? mine,
     String? object,
     String? cursor,
     int? limit,
   }) => _client.get<LinksPage>(
     '/api/v1/share-links',
     query: {
+      'mine': mine?.toString(),
       'object': object?.toString(),
       'cursor': cursor?.toString(),
       'limit': limit?.toString(),
@@ -400,12 +406,14 @@ class CoreApi {
 
   /// listShareLinks, all pages.
   Stream<LinkItem> listShareLinksAll({
+    bool? mine,
     String? object,
     String? cursor,
     int? limit,
   }) => _client.pages(
     '/api/v1/share-links',
     query: {
+      'mine': mine?.toString(),
       'object': object?.toString(),
       'cursor': cursor?.toString(),
       'limit': limit?.toString(),
@@ -627,6 +635,10 @@ class CoreApi {
         body: body?.toJson(),
         decode: (json) => ReindexRun.fromJson(json as Map<String, dynamic>),
       );
+
+  /// unlinkMyFederatedIdentity
+  Future<void> unlinkMyFederatedIdentity({required String id}) =>
+      _client.delete<void>('/api/v1/me/federated-identities/${id}');
 
   /// updateHousehold
   Future<void> updateHousehold() => _client.patch<void>('/api/v1/household');
