@@ -43,6 +43,7 @@
   } from "./api.ts";
   import ActionSheet from "./ActionSheet.svelte";
   import Details from "./Details.svelte";
+  import PreviousSave from "./PreviousSave.svelte";
   import {
     Formats,
     type SortKey,
@@ -1324,6 +1325,21 @@
         details = false;
       }}
     >
+      {#snippet history(item: FileNode)}
+        {#if item.kind === "file" && item.origin === "managed" && spaces.some((space) => space.kind === "home" && space.id === currentSpace)}
+          {#key item.id}
+            <PreviousSave
+              {ctx}
+              {formats}
+              id={item.id}
+              name={item.name}
+              refresh={() => {
+                if (shownFolder) refreshFolder(shownFolder);
+              }}
+            />
+          {/key}
+        {/if}
+      {/snippet}
       {#snippet link(item: FileNode)}
         {#key item.id}
           <CopyLink {ctx} node={item} label={labelOf(item)} />
