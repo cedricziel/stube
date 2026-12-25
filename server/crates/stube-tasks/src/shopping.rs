@@ -73,6 +73,48 @@ impl Shopping {
         })
     }
 
+    /// Sets the requested state only for the revision the shopper saw.
+    ///
+    /// # Errors
+    /// An invisible item is missing. A newer revision conflicts.
+    pub async fn set_checked(
+        &mut self,
+        id: Uuid,
+        checked: bool,
+        revision: i64,
+    ) -> Result<Item, Problem> {
+        let (label, current, version): (String, bool, i64) = sqlx::query_as(
+            "SELECT label, checked, revision FROM shopping_items WHERE id = $1 FOR UPDATE",
+        )
+        .bind(id)
+        .fetch_optional(self.0.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?
+        .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+        if version != revision {
+            return Err(Problem::core(CoreProblem::Conflict));
+        }
+        let revision = if current == checked {
+            version
+        } else {
+            sqlx::query_scalar(
+                "UPDATE shopping_items SET checked = $2, revision = revision + 1,
+                updated_at = now() WHERE id = $1 RETURNING revision",
+            )
+            .bind(id)
+            .bind(checked)
+            .fetch_one(self.0.conn())
+            .await
+            .map_err(|e| Problem::internal(&e))?
+        };
+        Ok(Item {
+            id,
+            label,
+            checked,
+            revision,
+        })
+    }
+
     /// Returns the transaction for atomic reply storage and commit.
     #[must_use]
     pub fn into_transaction(self) -> HouseholdTx {
