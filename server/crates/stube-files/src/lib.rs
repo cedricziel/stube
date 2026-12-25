@@ -232,9 +232,7 @@ impl Module for Files {
                 .get()
                 .ok_or_else(|| stube_sdk::Problem::core(stube_sdk::CoreProblem::Internal))?;
             match action {
-                "versions" | "restore_version" => {
-                    versions::call(module, ctx.principal(), action, args).await
-                }
+                "versions" | "restore_version" => versions::call(module, ctx, action, args).await,
                 _ => mcp::call(module, ctx, action, args).await,
             }
         })
