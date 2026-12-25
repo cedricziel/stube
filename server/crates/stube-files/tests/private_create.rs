@@ -325,16 +325,15 @@ async fn unpublished_import_has_no_history(router: &axum::Router, id: Uuid, admi
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let pending: bool = sqlx::query_scalar(
+    let pending = sqlx::query_scalar::<_, bool>(
         "SELECT guarded_version=0 AND content_version=1 AND NOT EXISTS
          (SELECT FROM m_files.previous_versions WHERE file_id=$1)
          FROM m_files.nodes WHERE id=$1",
     )
     .bind(id)
     .fetch_one(admin)
-    .await
-    .unwrap();
-    assert!(pending);
+    .await;
+    assert!(matches!(pending, Ok(true)), "{pending:?}");
 }
 
 #[tokio::test]
