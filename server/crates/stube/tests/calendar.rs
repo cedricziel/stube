@@ -29,6 +29,10 @@ struct Phone {
 
 impl Phone {
     async fn new(f: &Fixture, account: AccountId) -> Self {
+        Self::scoped(f, account, &["calendar:read", "calendar:write"]).await
+    }
+
+    async fn scoped(f: &Fixture, account: AccountId, scopes: &[&str]) -> Self {
         let mut tx = f.db().instance_tx().await.unwrap();
         let name: String = sqlx::query_scalar("SELECT username FROM core.accounts WHERE id=$1")
             .bind(account)
@@ -42,7 +46,7 @@ impl Phone {
                 f.home,
                 &NewAppPassword {
                     name: "test phone",
-                    scopes: &["calendar:read", "calendar:write"],
+                    scopes,
                 },
             )
             .await
@@ -202,4 +206,118 @@ async fn calendar_report_hides_revoked_series() {
         assert!(!denied.text.contains("Practice pickup"));
     }
     f.stop().await;
+}
+
+const MOVED: &str = include_str!("../../../../docs/calendar/pickup-moved.ics");
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn phone_put_moves_one_occurrence() {
+    let f = enabled().await;
+    let a = Phone::new(&f, f.account).await;
+    let second = f.new_member().await;
+    let b = Phone::new(&f, second).await;
+    let path = "/dav/calendar/household/pickup.ics";
+    let create = [
+        ("If-None-Match", "*"),
+        ("Content-Type", "text/calendar; charset=utf-8"),
+    ];
+    let personal = PICKUP
+        .replace("Practice pickup", "Private appointment")
+        .replace("pickup@example", "private@example");
+    let reader = Phone::scoped(&f, second, &["calendar:read"]).await;
+    assert_eq!(reader.send("PUT", path, &create, PICKUP).status, 403);
+    let (_, private_event) = personal.split_once("BEGIN:VEVENT").unwrap();
+    let mixed = PICKUP.replace("END:VCALENDAR\r\n", &format!("BEGIN:VEVENT{private_event}"));
+    assert_eq!(a.send("PUT", path, &create, &mixed).status, 403);
+    assert_eq!(b.send("GET", path, &[], "").status, 404);
+    let created = a.send("PUT", path, &create, PICKUP);
+    assert_eq!(created.status, 201, "{}", created.text);
+    assert_eq!(a.send("PUT", path, &create, PICKUP).status, 412);
+    let before = b.send("GET", path, &[], "");
+    assert_eq!(before.text, PICKUP);
+    assert_eq!(before.headers["etag"], created.headers["etag"]);
+    let edit = [
+        ("If-Match", before.headers["etag"].as_str()),
+        ("Content-Type", "text/calendar"),
+    ];
+    let writer = Phone::scoped(&f, second, &["calendar:write"]).await;
+    let denied = writer.send("PUT", &format!("{COLLECTION}other.ics"), &create, PICKUP);
+    assert_eq!(denied.status, 403);
+    assert!(!denied.text.contains(path));
+    let replacement = a.send("PUT", path, &edit, &personal);
+    let duplicate = a.send("PUT", &format!("{COLLECTION}other.ics"), &create, PICKUP);
+    for failure in [replacement, duplicate] {
+        assert_eq!(failure.status, 403);
+        assert!(failure.text.contains("no-uid-conflict"));
+        assert!(failure.text.contains(path));
+        assert!(!failure.text.contains("Private appointment"));
+    }
+    assert_eq!(b.send("GET", path, &[], "").text, PICKUP);
+    let changed = a.send("PUT", path, &edit, MOVED);
+    assert_eq!(changed.status, 204);
+    assert_ne!(changed.headers["etag"], before.headers["etag"]);
+    assert_eq!(a.send("PUT", path, &edit, MOVED).status, 412);
+    assert_eq!(b.send("PUT", path, &edit, PICKUP).status, 412);
+    assert_eq!(
+        a.send("PUT", path, &[("Content-Type", "text/calendar")], PICKUP)
+            .status,
+        428
+    );
+    assert_refreshed(&b, path);
+    let export = b.send(
+        "GET",
+        path,
+        &[("If-None-Match", &before.headers["etag"])],
+        "",
+    );
+    assert_eq!(export.text, MOVED);
+    assert_eq!(export.headers["etag"], changed.headers["etag"]);
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query("DELETE FROM core.memberships WHERE household_id=$1 AND account_id=$2")
+        .bind(f.home)
+        .bind(second)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let revoked = b.send(
+        "PUT",
+        path,
+        &[
+            ("If-Match", &export.headers["etag"]),
+            ("Content-Type", "text/calendar"),
+        ],
+        PICKUP,
+    );
+    assert!(matches!(revoked.status, 401 | 403));
+    assert_eq!(a.send("GET", path, &[], "").text, MOVED);
+    f.stop().await;
+    let fresh = enabled().await;
+    let importer = Phone::new(&fresh, fresh.account).await;
+    assert_eq!(
+        importer.send("PUT", path, &create, &export.text).status,
+        201
+    );
+    assert_eq!(importer.send("GET", path, &[], "").text, MOVED);
+    fresh.stop().await;
+}
+
+fn assert_refreshed(phone: &Phone, path: &str) {
+    for query in [QUERY, &multiget(path)] {
+        let refreshed = phone.send("REPORT", COLLECTION, &[("Depth", "1")], query);
+        assert_eq!(refreshed.status, 207);
+        assert_eq!(
+            refreshed
+                .text
+                .matches("RECURRENCE-ID;TZID=Europe/Berlin:20270328T090000")
+                .count(),
+            1
+        );
+        assert!(
+            refreshed
+                .text
+                .contains("DTSTART;TZID=Europe/Berlin:20270328T110000")
+        );
+        assert!(!refreshed.text.contains("Private appointment"));
+    }
 }

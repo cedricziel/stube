@@ -37,7 +37,8 @@ Support multiple independent resources so importing never replaces a neighbour.
    GET, HEAD and conditional PUT. DAV uses native statuses and XML errors.
    Document a ParityExemption for transport discovery and sync. Content
    operations share the REST/MCP service. Recheck access on every request.
-   Start with full refresh and ETags. Do not advertise incremental sync.
+   Start with full refresh and ETags. Limit new series to 2,000 per household
+   so a full listing always fits. Do not advertise incremental sync.
    A visibility change advances the core ACL epoch and forces resync.
 
 ## Risks / Trade-offs
