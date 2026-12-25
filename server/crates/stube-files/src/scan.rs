@@ -1819,12 +1819,12 @@ async fn insert(
     id: Uuid,
 ) -> Result<(), Problem> {
     let media_type = (entry.kind == Kind::File).then(|| media_type(&entry.name));
-    sqlx::query(
+    let (version, content_version): (i64, i64) = sqlx::query_as(
         "INSERT INTO m_files.nodes (household_id, id, kind, space_id, parent_id, name, name_key, \
            origin, mount_id, ext_path, ext_dev, ext_ino, ext_mtime_ns, ext_seen_scan, size, \
            media_type) \
          VALUES (core.current_household(), $1, $2, $3, $4, $5, $6, 'external', $7, $8, $9, \
-           $10, $11, $12, $13, $14)",
+           $10, $11, $12, $13, $14) RETURNING version, content_version",
     )
     .bind(id)
     .bind(entry.kind.segment())
@@ -1840,7 +1840,7 @@ async fn insert(
     .bind(batch.generation)
     .bind(entry.size)
     .bind(&media_type)
-    .execute(tx.conn())
+    .fetch_one(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
     ctx.authz()?
@@ -1860,8 +1860,8 @@ async fn insert(
         Kind::File => FILE_CREATED,
         Kind::Folder => FOLDER_CREATED,
     };
-    let payload = data(batch, entry, id, &entry.rel, parent_id, 1);
-    publish(ctx, tx, verb, entry.kind, id, 1, &payload).await
+    let payload = data(batch, entry, id, &entry.rel, parent_id, content_version);
+    publish(ctx, tx, verb, entry.kind, id, version, &payload).await
 }
 
 /// Bumps a file's `content_version` after it changed on the host.

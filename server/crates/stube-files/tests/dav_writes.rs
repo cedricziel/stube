@@ -762,7 +762,8 @@ async fn a_tag_from_before_a_restore_matches_nothing_written_after_it() {
         headers.get("etag").unwrap().to_str().unwrap().to_owned()
     };
     let notes = "/dav/files/home/notes.txt";
-    put(notes, &[], b"two, after the backup").await;
+    let (status, _, _) = put(notes, &[], b"two, after the backup").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
     let held = tag(notes).await;
 
     // The restore: the row is back at the backup, and the floor is raised.
@@ -778,9 +779,12 @@ async fn a_tag_from_before_a_restore_matches_nothing_written_after_it() {
         .await
         .unwrap();
 
-    put(notes, &[], b"written since the restore").await;
+    let (status, _, _) = put(notes, &[], b"written since the restore").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
     let (status, _, _) = put(notes, &[("if-match", &held)], b"the old client's copy").await;
     assert_eq!(status, StatusCode::PRECONDITION_FAILED);
+    let (_, _, kept) = common::send(world.app(), Method::GET, notes, OWNER, &[], None).await;
+    assert_eq!(&kept[..], b"written since the restore");
 
     // A file made again at a path gets no tag the old server gave there either.
     let (status, _, _) = put("/dav/files/home/again.txt", &[], b"new").await;
