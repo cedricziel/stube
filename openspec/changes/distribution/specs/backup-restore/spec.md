@@ -183,6 +183,15 @@ The `backups` directory, every set directory and every file in a set SHALL be cr
 - **WHEN** `--replace-existing --confirm wrong` is given
 - **THEN** `stube restore` exits 2 and changes nothing
 
+### Requirement: Restore refuses a set from a newer server
+
+`stube restore` SHALL refuse, with exit status 2 and before connecting to the database, a set whose dump records a migration, or a module, that the server does not have. It SHALL read this from the dump, so that sets of every age are covered, and name the version that made the set.
+
+#### Scenario: Set from a newer server
+
+- **WHEN** the set's database records a migration, or a module, that this server does not have
+- **THEN** `stube restore` exits 2 saying the backup is from a newer server, with its version, and the database, key and data directory are untouched
+
 ### Requirement: Restore rebuilds the database and blobs and verifies them
 
 After its preconditions pass, `stube restore` SHALL provision, restore the dump with `pg_restore --no-owner --exit-on-error --single-transaction` as the provisioned application role, copy `blobs/` back unless `--no-blobs`, run the startup invariant check and verify every `present` blob row has an object of the recorded size. It SHALL exit 0 only when every step passed, and 3 when blob verification found gaps.

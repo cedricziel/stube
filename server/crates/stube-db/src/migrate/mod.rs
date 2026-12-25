@@ -59,6 +59,13 @@ impl MigrationSource {
         }
     }
 
+    /// The source's tracking key and its newest version.
+    #[must_use]
+    pub fn latest(&self) -> (&str, u32) {
+        let version = self.migrations.last().map_or(0, |last| last.version);
+        (&self.key, version)
+    }
+
     /// The embedded migration with the recorded `version`; versions are
     /// positions after [`Self::validate`].
     fn embedded(&self, version: i32) -> Option<&'static Migration> {
