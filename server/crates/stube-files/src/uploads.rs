@@ -98,9 +98,8 @@ pub async fn create(
     // file with no size or media type. The same request retried completes it instead of
     // reporting a name conflict, so a `500` here is recoverable (design D7's settle step).
     if !request.private_home_only
-        && let Some(existing) = pending(&mut tx, parent, name.key(), &hash).await?
+        && let Some((existing, version)) = pending(&mut tx, parent, name.key(), &hash).await?
     {
-        let version = content_version(&mut tx, existing).await?;
         tx.rollback().await?;
         let item = settle(
             ctx,
@@ -142,6 +141,7 @@ pub async fn create(
                     None,
                 )
                 .await?;
+                remember_media_type(&mut tx, id, request.media_type.as_deref()).await?;
                 (StatusCode::CREATED, id, Verb::Created)
             }
             Resolved::Replace(existing) => {
@@ -159,7 +159,9 @@ pub async fn create(
                     Grant::Claim,
                     &file.hint,
                     request.modified_at,
-                    file.previous.as_ref(),
+                    file.previous
+                        .as_ref()
+                        .map(|hash| (hash, request.media_type.as_deref())),
                 )
                 .await?;
                 (StatusCode::OK, existing, Verb::Updated)
@@ -217,7 +219,9 @@ pub async fn replace(
         Grant::Claim,
         &file.hint,
         request.modified_at,
-        file.previous.as_ref(),
+        file.previous
+            .as_ref()
+            .map(|hash| (hash, request.media_type.as_deref())),
     )
     .await?;
     let version = content_version(&mut tx, id).await?;
@@ -414,7 +418,9 @@ async fn write_inner(
                 Grant::Receipt(&receipt),
                 &file.hint,
                 None,
-                file.previous.as_ref(),
+                file.previous
+                    .as_ref()
+                    .map(|hash| (hash, options.media_type)),
             )
             .await?;
             (StatusCode::OK, existing, Verb::Updated)
@@ -724,7 +730,7 @@ async fn attach(
     grant: Grant<'_>,
     hint: &str,
     modified_at: Option<OffsetDateTime>,
-    previous: Option<&BlobHash>,
+    previous: Option<(&BlobHash, Option<&str>)>,
 ) -> Result<(), Problem> {
     let owner = owner_of(id)?;
     ctx.blobs()
@@ -732,16 +738,17 @@ async fn attach(
         .reference(tx, principal, hash, &owner, grant, Some(hint))
         .await
         .map_err(Problem::from)?;
-    if let Some(previous) = previous.filter(|previous| *previous != hash) {
+    if let Some((previous, _)) = previous.filter(|(previous, _)| *previous != hash) {
+        crate::history::retain(ctx, tx, principal, &owner, previous).await?;
         ctx.blobs()
             .map_err(|e| Problem::internal(&e))?
             .release(tx, &owner, Some(previous))
             .await
             .map_err(Problem::from)?;
     }
-    if previous.is_some() {
+    if let Some((_, requested)) = previous {
         sqlx::query(
-            "UPDATE m_files.nodes SET blob_hash = $2, size = 0, \
+            "UPDATE m_files.nodes SET blob_hash = $2, size = 0, media_type = $5, pending_media_type = NULL, \
              content_version = content_version + 1, version = version + 1, \
              modified_at = coalesce($3, now()), modified_by = $4 \
              WHERE household_id = core.current_household() AND id = $1",
@@ -750,6 +757,7 @@ async fn attach(
         .bind(hash.as_bytes().as_slice())
         .bind(modified_at)
         .bind(principal.account_id().map(|a| a.uuid()))
+        .bind(requested)
         .execute(tx.conn())
         .await
         .map_err(|e| Problem::internal(&e))?;
@@ -821,6 +829,23 @@ async fn published(
     .await
 }
 
+/// Preserve an explicit type if a replacement arrives before settlement.
+async fn remember_media_type(
+    tx: &mut HouseholdTx,
+    id: Uuid,
+    requested: Option<&str>,
+) -> Result<(), Problem> {
+    if let Some(media_type) = requested {
+        sqlx::query("UPDATE m_files.nodes SET pending_media_type=$2 WHERE id=$1")
+            .bind(id)
+            .bind(media_type)
+            .execute(tx.conn())
+            .await
+            .map_err(|e| Problem::internal(&e))?;
+    }
+    Ok(())
+}
+
 /// The file a create left in the pre-settlement state: same parent and name, same blob, no
 /// size or media type yet. `settle` always writes both, so this state only exists between
 /// the insert and the settlement of one create.
@@ -829,12 +854,12 @@ async fn pending(
     parent: Uuid,
     key: &str,
     hash: &BlobHash,
-) -> Result<Option<Uuid>, Problem> {
-    sqlx::query_scalar(
-        "SELECT id FROM m_files.nodes \
+) -> Result<Option<(Uuid, i64)>, Problem> {
+    sqlx::query_as(
+        "SELECT id, content_version FROM m_files.nodes \
          WHERE household_id = core.current_household() AND parent_id = $1 AND name_key = $2 \
            AND trashed_at IS NULL AND origin = 'managed' AND blob_hash = $3 \
-           AND size = 0 AND media_type IS NULL",
+           AND content_version = 1 AND size = 0 AND media_type IS NULL",
     )
     .bind(parent)
     .bind(key)
@@ -882,7 +907,7 @@ async fn store_meta(
     // between moved the content version (a same-hash replace may only change the media
     // type) and must keep its own metadata.
     sqlx::query(
-        "UPDATE m_files.nodes SET size = $2, media_type = $3, version = version + 1 \
+        "UPDATE m_files.nodes SET size = $2, media_type = $3, pending_media_type = NULL, version = version + 1 \
          WHERE household_id = core.current_household() AND id = $1 \
            AND blob_hash = $4 AND content_version = $5",
     )
@@ -918,7 +943,7 @@ async fn blob_meta(
 
 /// The media type of a new file (files design D7): the upload's, else the name's guess,
 /// else `application/octet-stream`.
-fn media_type(uploaded: Option<&str>, name: &str) -> String {
+pub(crate) fn media_type(uploaded: Option<&str>, name: &str) -> String {
     uploaded
         .map(str::to_owned)
         .or_else(|| mime_guess::from_path(name).first_raw().map(str::to_owned))
