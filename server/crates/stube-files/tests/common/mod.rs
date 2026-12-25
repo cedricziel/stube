@@ -270,6 +270,7 @@ pub fn context_with_services(
     .service::<dyn Blobs>(Capability::Blobs, blobs)
     .service::<dyn Events>(Capability::Events, events)
     .service::<dyn Activity>(Capability::Activity, Arc::new(TestActivity))
+    .service::<()>(Capability::Mcp, Arc::new(()))
     .service::<dyn Search>(Capability::Search, Arc::new(TestSearch))
     .service::<dyn Jobs>(Capability::Jobs, jobs)
     .content(Arc::new(NoContent))
@@ -319,6 +320,7 @@ pub fn context_with_recorders(
     .service::<dyn Blobs>(Capability::Blobs, blobs)
     .service::<dyn Events>(Capability::Events, events_service)
     .service::<dyn Activity>(Capability::Activity, Arc::new(TestActivity))
+    .service::<()>(Capability::Mcp, Arc::new(()))
     .service::<dyn Search>(Capability::Search, Arc::new(TestSearch))
     .service::<dyn Jobs>(Capability::Jobs, jobs_service)
     .content(Arc::new(NoContent))
@@ -1044,6 +1046,7 @@ pub fn app_with_authenticators(
     registry.provide(Capability::Events);
     registry.provide(Capability::Jobs);
     registry.provide(Capability::Search);
+    registry.provide(Capability::Mcp);
     registry.register_core(Box::new(Core)).unwrap();
     registry
         .register(Box::new(stube_files::Files::default()))
@@ -1055,6 +1058,9 @@ pub fn app_with_authenticators(
     stube_gateway::register_validators(&mut validators);
     stube_authz::validator::AuthzTypeValidator::register(&mut validators).unwrap();
     stube_web::WebBundleValidator::register(&mut validators).unwrap();
+    validators
+        .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
+        .unwrap();
     let collected = stube_sdk::contributions::collect(&order, &validators).unwrap();
     let table = stube_gateway::RouteTable::build(&collected.contributions).unwrap();
     let verifiers = stube_gateway::Verifiers::builder()
@@ -1137,6 +1143,7 @@ pub fn contributions() -> stube_sdk::AllContributions {
     registry.provide(Capability::Events);
     registry.provide(Capability::Jobs);
     registry.provide(Capability::Search);
+    registry.provide(Capability::Mcp);
     registry.register_core(Box::new(Core)).unwrap();
     registry
         .register(Box::new(stube_files::Files::default()))
@@ -1148,6 +1155,9 @@ pub fn contributions() -> stube_sdk::AllContributions {
     stube_gateway::register_validators(&mut validators);
     stube_authz::validator::AuthzTypeValidator::register(&mut validators).unwrap();
     stube_web::WebBundleValidator::register(&mut validators).unwrap();
+    validators
+        .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
+        .unwrap();
     stube_sdk::contributions::collect(&order, &validators)
         .unwrap()
         .contributions

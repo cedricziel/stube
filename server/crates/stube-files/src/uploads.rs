@@ -91,10 +91,7 @@ pub async fn create(
 
     let mut tx = ctx.begin(&scope).await?;
     if request.private_home_only {
-        if request.on_conflict != OnConflict::Fail {
-            return Err(Problem::core(CoreProblem::Forbidden));
-        }
-        crate::nodes::require_private(ctx, &mut tx, principal, parent).await?;
+        private_parent(ctx, &mut tx, principal, parent, request.on_conflict).await?;
     }
     let chain = editable_parent(ctx, &mut tx, principal, parent).await?;
     // A create that committed its row and reference but failed before settling leaves a
@@ -264,9 +261,11 @@ pub async fn write(
             media_type,
             on_conflict,
             if_match: None,
+            private_home_only: false,
             if_none_match: None,
         },
         body,
+        None,
         None,
         None,
     )
@@ -276,6 +275,8 @@ pub async fn write(
 /// The request settings for streaming file creation or replacement.
 #[derive(Debug)]
 pub struct WriteOptions<'a> {
+    /// Require a fresh private destination.
+    pub private_home_only: bool,
     /// The destination folder.
     pub parent: Uuid,
     /// The new file's name.
@@ -302,7 +303,7 @@ pub async fn write_with_conditions(
     options: WriteOptions<'_>,
     body: ByteStream,
 ) -> Result<(StatusCode, NodeItem), Problem> {
-    write_inner(ctx, principal, options, body, None, None).await
+    write_inner(ctx, principal, options, body, None, None, None).await
 }
 
 pub(crate) async fn write_dav(
@@ -313,7 +314,17 @@ pub(crate) async fn write_dav(
     conditions: &crate::dav::conditions::DavIf,
     grant: Option<&crate::dav::locks::Grant>,
 ) -> Result<(StatusCode, NodeItem), Problem> {
-    write_inner(ctx, principal, options, body, Some(conditions), grant).await
+    write_inner(ctx, principal, options, body, Some(conditions), grant, None).await
+}
+
+pub(crate) async fn write_mcp(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    options: WriteOptions<'_>,
+    body: ByteStream,
+    replay: Option<&stube_sdk::mcp::ToolReplay>,
+) -> Result<(StatusCode, NodeItem), Problem> {
+    write_inner(ctx, principal, options, body, None, None, replay).await
 }
 
 async fn write_inner(
@@ -323,6 +334,7 @@ async fn write_inner(
     body: ByteStream,
     dav: Option<&crate::dav::conditions::DavIf>,
     grant: Option<&crate::dav::locks::Grant>,
+    replay: Option<&stube_sdk::mcp::ToolReplay>,
 ) -> Result<(StatusCode, NodeItem), Problem> {
     let scope = TxScope::from_principal(principal)?;
     let name = Name::parse(options.name, "/name")?;
@@ -335,19 +347,12 @@ async fn write_inner(
         .map_err(Problem::from)?;
 
     let mut tx = ctx.begin(&scope).await?;
-    crate::dav::locks::lock_node(&mut tx, options.parent).await?;
+    lock_write_parent(ctx, &mut tx, principal, &options).await?;
     let chain = editable_parent(ctx, &mut tx, principal, options.parent).await?;
     let submitted = evaluate_dav_if(dav, ctx, &mut tx, principal).await?;
-    let (status, id, verb) = match resolve_name(
-        &mut tx,
-        options.parent,
-        name,
-        None,
-        options.on_conflict,
-        true,
-    )
-    .await?
-    {
+    let parent = options.parent;
+    let resolved = resolve_name(&mut tx, parent, name, None, options.on_conflict, true).await?;
+    let (status, id, verb) = match resolved {
         Resolved::Free(name) => {
             crate::dav::locks::check_write_access(
                 &mut tx,
@@ -420,6 +425,10 @@ async fn write_inner(
     store_meta(&mut tx, id, &meta, version, options.media_type).await?;
     published(ctx, &mut tx, principal, id, verb).await?;
     let item = NodeItem::from_row(crate::nodes::row(&mut tx, id).await?)?;
+    if let Some(replay) = replay {
+        let value = serde_json::to_value(&item).map_err(|e| Problem::internal(&e))?;
+        replay.complete(&mut tx, &value).await?;
+    }
     tx.commit().await?;
     Ok((status, item))
 }
@@ -436,6 +445,33 @@ async fn evaluate_dav_if(
     }
 }
 
+async fn private_parent(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    parent: Uuid,
+    conflict: OnConflict,
+) -> Result<(), Problem> {
+    if conflict != OnConflict::Fail {
+        return Err(Problem::core(CoreProblem::Forbidden));
+    }
+    crate::nodes::require_private(ctx, tx, principal, parent).await
+}
+
+async fn lock_write_parent(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    options: &WriteOptions<'_>,
+) -> Result<(), Problem> {
+    if options.private_home_only {
+        private_parent(ctx, tx, principal, options.parent, options.on_conflict).await?;
+    } else {
+        crate::dav::locks::lock_node(tx, options.parent).await?;
+    }
+    Ok(())
+}
+
 async fn preflight_write(
     ctx: &ModuleCtx,
     principal: &Principal,
@@ -445,7 +481,7 @@ async fn preflight_write(
     dav: Option<&crate::dav::conditions::DavIf>,
 ) -> Result<(), Problem> {
     let mut tx = ctx.begin(scope).await?;
-    crate::dav::locks::lock_node(&mut tx, options.parent).await?;
+    lock_write_parent(ctx, &mut tx, principal, options).await?;
     editable_parent(ctx, &mut tx, principal, options.parent).await?;
     let submitted = evaluate_dav_if(dav, ctx, &mut tx, principal).await?;
     if options.on_conflict == OnConflict::Replace {
