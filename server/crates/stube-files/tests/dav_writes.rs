@@ -747,3 +747,45 @@ async fn repeated_put_with_idempotency_key_header_is_ignored() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body.as_ref(), b"second");
 }
+
+/// What a client holds from the old server must not match anything written after a
+/// restore, or its conditional `PUT` overwrites newer content.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tag_from_before_a_restore_matches_nothing_written_after_it() {
+    let world = World::new(None).await;
+    world.seed_file("notes.txt", b"one").await;
+    let put = async |path: &str, headers: &[(&str, &str)], body: &[u8]| {
+        common::send(world.app(), Method::PUT, path, OWNER, headers, Some(body)).await
+    };
+    let tag = async |path: &str| {
+        let (_, headers, _) = common::send(world.app(), Method::GET, path, OWNER, &[], None).await;
+        headers.get("etag").unwrap().to_str().unwrap().to_owned()
+    };
+    let notes = "/dav/files/home/notes.txt";
+    put(notes, &[], b"two, after the backup").await;
+    let held = tag(notes).await;
+
+    // The restore: the row is back at the backup, and the floor is raised.
+    let admin = sqlx::PgPool::connect(world.db.admin_url()).await.unwrap();
+    sqlx::query("UPDATE m_files.nodes SET content_version = content_version - 1")
+        .execute(&admin)
+        .await
+        .unwrap();
+    stube_db::versions::record_floor(&mut admin.acquire().await.unwrap())
+        .await
+        .unwrap();
+    stube_db::versions::raise_floor(world.db.db())
+        .await
+        .unwrap();
+
+    put(notes, &[], b"written since the restore").await;
+    let (status, _, _) = put(notes, &[("if-match", &held)], b"the old client's copy").await;
+    assert_eq!(status, StatusCode::PRECONDITION_FAILED);
+
+    // A file made again at a path gets no tag the old server gave there either.
+    let (status, _, _) = put("/dav/files/home/again.txt", &[], b"new").await;
+    assert_eq!(status, StatusCode::CREATED);
+    let new = tag("/dav/files/home/again.txt").await;
+    let number: i64 = new.trim_matches('"').parse().unwrap();
+    assert!(number > 1_700_000_000_000_000, "{new}");
+}

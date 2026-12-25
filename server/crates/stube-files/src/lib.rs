@@ -100,6 +100,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "link_budgets",
         sql: include_str!("../migrations/0010_link_budgets.sql"),
     },
+    Migration {
+        version: 11,
+        name: "version_floor",
+        sql: include_str!("../migrations/0011_version_floor.sql"),
+    },
 ];
 
 /// The Files module.

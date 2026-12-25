@@ -48,13 +48,14 @@ pub(crate) async fn delete_row(
     tx: &mut HouseholdTx,
     id: Uuid,
 ) -> Result<GlobalId, Problem> {
-    let revision: i64 = sqlx::query_scalar("DELETE FROM albums WHERE id = $1 RETURNING revision")
-        .bind(id)
-        .fetch_one(tx.conn())
-        .await
-        .map_err(|error| Problem::internal(&error))?;
+    let revision: i64 = sqlx::query_scalar(
+        "DELETE FROM albums WHERE id = $1 RETURNING core.next_version(revision)",
+    )
+    .bind(id)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
     let global = global_id(id)?;
-    let revision = revision + 1;
     let data = serde_json::json!({ "revision": revision });
     ctx.events()
         .map_err(|error| Problem::internal(&error))?

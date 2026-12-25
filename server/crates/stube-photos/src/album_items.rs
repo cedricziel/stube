@@ -799,7 +799,7 @@ async fn record(
     change: Change<'_>,
 ) -> Result<(), Problem> {
     let revision: i64 = sqlx::query_scalar(
-        "UPDATE albums SET revision = revision + 1, updated_at = now(), \
+        "UPDATE albums SET revision = core.next_version(revision), updated_at = now(), \
                 cover_asset_id = CASE WHEN cover_asset_id = ANY($2) THEN NULL ELSE cover_asset_id END \
          WHERE id = $1 RETURNING revision",
     )

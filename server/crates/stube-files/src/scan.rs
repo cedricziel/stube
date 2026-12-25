@@ -1873,7 +1873,8 @@ async fn update_content(
     batch: &Batch,
 ) -> Result<(), Problem> {
     let (version, content_version): (i64, i64) = sqlx::query_as(
-        "UPDATE m_files.nodes SET content_version = content_version + 1, version = version + 1, \
+        "UPDATE m_files.nodes SET content_version = core.next_version(content_version), \
+           version = core.next_version(version), \
            size = $2, ext_dev = $3, ext_ino = $4, ext_mtime_ns = $5, ext_seen_scan = $6, \
            media_type = $7, \
            modified_at = now() \
@@ -1940,7 +1941,7 @@ async fn move_row(
     let version: i64 = sqlx::query_scalar(
         "UPDATE m_files.nodes SET ext_path = $2, parent_id = $3, name = $4, name_key = $5, \
            ext_dev = $6, ext_ino = $7, ext_mtime_ns = $8, size = $9, ext_seen_scan = $10, \
-           media_type = $11, version = version + 1, modified_at = now() \
+           media_type = $11, version = core.next_version(version), modified_at = now() \
          WHERE household_id = core.current_household() AND id = $1 \
          RETURNING version",
     )

@@ -733,7 +733,7 @@ async fn write_node(
 ) -> Result<(), Problem> {
     sqlx::query(
         "UPDATE m_files.nodes SET parent_id = $2, space_id = $3, name = $4, name_key = $5, \
-           version = version + 1, modified_at = now(), modified_by = $6 \
+           version = core.next_version(version), modified_at = now(), modified_by = $6 \
          WHERE household_id = core.current_household() AND id = $1",
     )
     .bind(id)

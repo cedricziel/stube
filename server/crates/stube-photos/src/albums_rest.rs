@@ -2449,6 +2449,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_revision_from_before_a_restore_is_412_after_new_edits() {
+        let db = database().await;
+        let home = household(db.db(), "A").await;
+        let app = app(db.db(), member(db.db(), home, "member").await);
+        let (_, _, album) = post(&app, serde_json::json!({"title": "Trip"}), None).await;
+        let id = local(&album).to_string();
+        let edit = async |tag: &str, title: &str| {
+            let body = serde_json::json!({"title": title});
+            patch_album(&app, &id, Some(tag), body, None).await.0
+        };
+        assert_eq!(
+            edit("\"1\"", "after the backup").await,
+            http::StatusCode::OK
+        );
+
+        // The restore: the row is back at the backup, and the floor is raised.
+        let mut admin = sqlx::PgPool::connect(db.admin_url())
+            .await
+            .unwrap()
+            .acquire()
+            .await
+            .unwrap();
+        sqlx::query("UPDATE m_photos.albums SET revision = 1")
+            .execute(&mut *admin)
+            .await
+            .unwrap();
+        stube_db::versions::record_floor(&mut admin).await.unwrap();
+        stube_db::versions::raise_floor(db.db()).await.unwrap();
+
+        assert_eq!(
+            edit("\"1\"", "since the restore").await,
+            http::StatusCode::OK
+        );
+        assert_eq!(
+            edit("\"2\"", "the old client's").await,
+            http::StatusCode::PRECONDITION_FAILED
+        );
+    }
+
+    #[tokio::test]
     async fn stale_patch_is_412_problem() {
         let db = database().await;
         let home = household(db.db(), "A").await;
