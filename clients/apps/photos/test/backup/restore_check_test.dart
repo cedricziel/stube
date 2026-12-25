@@ -1,0 +1,250 @@
+import 'dart:io';
+
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:photos/backup/backup_ledger.dart';
+import 'package:photos/backup/restore_check.dart';
+
+const _scope = AccountScope(server: 'https://example.invalid', account: 'a1');
+const _device = 'dev-1';
+
+final _backup = DateTime.utc(2026, 6, 10, 12);
+final _marker = RestoreMarker(id: 'r1', backupTakenAt: _backup);
+
+/// A Files id as the server makes one at [at].
+String fileId(DateTime at, [int n = 0]) {
+  final ms = at.millisecondsSinceEpoch.toRadixString(16).padLeft(12, '0');
+  return 'stube:files:file:${ms.substring(0, 8)}-${ms.substring(8)}'
+      '-7000-8000-${n.toRadixString(16).padLeft(12, '0')}';
+}
+
+final _after = _backup.add(const Duration(hours: 1));
+final _before = _backup.subtract(const Duration(days: 3));
+
+final class _Server implements RestoredFiles {
+  _Server({this.answer = ServerFile.gone});
+
+  ServerFile answer;
+  final Map<String, ServerFile> states_ = {};
+  final List<List<String>> asked = [];
+
+  /// Batches from this one on fail.
+  int? failFrom;
+
+  @override
+  Future<Map<String, ServerFile>> states(List<String> ids) async {
+    if (failFrom != null && asked.length >= failFrom!) {
+      throw const SocketException('offline');
+    }
+    asked.add(ids);
+    return {for (final id in ids) id: states_[id] ?? answer};
+  }
+}
+
+void main() {
+  late BackupLedger ledger;
+  late Directory durable;
+  late RestoreCheck check;
+
+  setUp(() async {
+    ledger = await BackupLedger.open(NativeDatabase.memory(), _scope);
+    await ledger.registerDevice(
+      id: _device,
+      owner: _scope,
+      household: 'h1',
+      name: 'iPhone',
+      createdAt: _before,
+    );
+    durable = Directory.systemTemp.createTempSync('restore-check');
+    check = RestoreCheck.of(durable, ledger: ledger, deviceId: _device);
+  });
+  tearDown(() async {
+    await ledger.close();
+    durable.deleteSync(recursive: true);
+  });
+
+  AssetKey key(String local, [String resource = 'photo']) =>
+      AssetKey(deviceId: _device, localId: local, resource: resource);
+
+  Future<void> backedUp(
+    String local,
+    String file, {
+    String resource = 'photo',
+  }) async {
+    await ledger.recordScan(_device, [
+      ScannedResource(localId: local, resource: resource, modifiedAt: _before),
+    ]);
+    final at = key(local, resource);
+    await ledger.markHashing(at);
+    await ledger.recordHash(at, blake3: 'aa', size: 1);
+    await ledger.markLinking(at);
+    await ledger.markDone(at, fileId: file, fileName: '$local.jpg');
+  }
+
+  Future<PhoneContents> Function() phone({
+    Set<String> present = const {'p1', 'p2', 'p3'},
+    Set<String>? covered,
+    bool includeVideos = true,
+  }) =>
+      () async => PhoneContents(
+        present: present,
+        covered: covered ?? present,
+        includeVideos: includeVideos,
+      );
+
+  test('only_files_made_after_the_backup_less_a_day_are_checked', () async {
+    final inMargin = fileId(_backup.subtract(const Duration(hours: 23)), 2);
+    await backedUp('p1', fileId(_before, 1));
+    await backedUp('p2', inMargin);
+    await backedUp('p3', fileId(_after, 3));
+    final server = _Server();
+
+    await check.note([_marker]);
+    final status = await check.run(server, phone());
+
+    expect(server.asked.expand((ids) => ids).toSet(), {
+      inMargin,
+      fileId(_after, 3),
+    });
+    expect((await ledger.asset(key('p1')))!.status, 'done');
+    expect((await ledger.asset(key('p2')))!.status, 'pending');
+    expect((await ledger.asset(key('p3')))!.fileId, isNull);
+    expect((status.pending, status.resent), (false, 2));
+  });
+
+  test('a_file_the_server_has_is_left_alone', () async {
+    await backedUp('p1', fileId(_after));
+
+    await check.note([_marker]);
+    final status = await check.run(
+      _Server(answer: ServerFile.exists),
+      () => fail('nothing is gone, so the phone is not listed'),
+    );
+
+    expect((await ledger.asset(key('p1')))!.status, 'done');
+    expect((status.pending, status.resent), (false, 0));
+  });
+
+  test('a_checked_restore_is_not_checked_again', () async {
+    await backedUp('p1', fileId(_after));
+    await check.note([_marker]);
+    await check.run(_Server(answer: ServerFile.exists), phone());
+
+    final server = _Server();
+    final again = RestoreCheck.of(durable, ledger: ledger, deviceId: _device);
+    expect((await again.note([_marker])).pending, isFalse);
+    await again.run(server, phone());
+
+    expect(server.asked, isEmpty);
+  });
+
+  test('the_earliest_unseen_backup_time_decides', () async {
+    await backedUp('p1', fileId(_backup.subtract(const Duration(days: 5))));
+    final server = _Server(answer: ServerFile.exists);
+
+    await check.note([
+      _marker,
+      RestoreMarker(
+        id: 'r0',
+        backupTakenAt: _backup.subtract(const Duration(days: 6)),
+      ),
+    ]);
+    await check.run(server, phone());
+
+    expect(server.asked, hasLength(1));
+  });
+
+  test('a_server_without_the_field_changes_nothing', () async {
+    await backedUp('p1', fileId(_after));
+
+    expect((await check.note(null)).pending, isFalse);
+    await check.run(_Server(), phone());
+
+    expect((await ledger.asset(key('p1')))!.status, 'done');
+  });
+
+  test('a_failed_batch_changes_nothing_and_stays_pending', () async {
+    for (var n = 0; n < 150; n++) {
+      await backedUp('p$n', fileId(_after, n));
+    }
+    final server = _Server()..failFrom = 1;
+    await check.note([_marker]);
+
+    await expectLater(
+      check.run(server, phone()),
+      throwsA(isA<SocketException>()),
+    );
+
+    expect(server.asked.single, hasLength(100));
+    expect((await ledger.asset(key('p0')))!.status, 'done');
+    // Known without the server from now on.
+    final reopened = RestoreCheck.of(
+      durable,
+      ledger: ledger,
+      deviceId: _device,
+    );
+    expect((await reopened.status()).pending, isTrue);
+  });
+
+  test('an_answer_that_is_not_told_is_never_gone', () async {
+    await backedUp('p1', fileId(_after, 1));
+    await backedUp('p2', fileId(_after, 2));
+    final server = _Server()..states_[fileId(_after, 2)] = ServerFile.unknown;
+
+    await check.note([_marker]);
+    final status = await check.run(server, phone());
+
+    expect((await ledger.asset(key('p1')))!.status, 'pending');
+    expect((await ledger.asset(key('p2')))!.status, 'done');
+    expect(status.pending, isTrue);
+
+    server.states_[fileId(_after, 2)] = ServerFile.exists;
+    final later = await check.run(server, phone());
+    expect((later.pending, later.resent), (false, 1));
+  });
+
+  test('a_waiting_edit_loses_the_link_to_a_lost_file', () async {
+    await backedUp('p1', fileId(_after));
+    await ledger.recordScan(_device, [
+      ScannedResource(localId: 'p1', resource: 'photo', modifiedAt: _after),
+    ]);
+
+    await check.note([_marker]);
+    await check.run(_Server(), phone());
+
+    final row = (await ledger.asset(key('p1')))!;
+    expect((row.status, row.fileId, row.fileBlake3), ('pending', null, null));
+  });
+
+  test('what_cannot_be_sent_again_is_counted_until_dismissed', () async {
+    await backedUp('p1', fileId(_after, 1));
+    await backedUp('p2', fileId(_after, 2));
+    await backedUp('p9', fileId(_after, 9));
+    await backedUp('p3', fileId(_after, 3));
+    await backedUp('p3', fileId(_after, 4), resource: 'paired_video');
+
+    await check.note([_marker]);
+    final status = await check.run(
+      _Server(),
+      phone(covered: {'p1', 'p3'}, includeVideos: false),
+    );
+
+    // p9 is not on the phone; p2 is not covered, nor is p3's paired video.
+    expect((status.resent, status.notOnPhone, status.notCovered), (2, 1, 2));
+    expect((await ledger.asset(key('p1')))!.status, 'pending');
+    // Forgotten, not left waiting: it counts as new once it is covered again.
+    expect(await ledger.asset(key('p2')), isNull);
+    expect(await ledger.asset(key('p9')), isNull);
+    expect(await ledger.asset(key('p3', 'paired_video')), isNull);
+
+    final reopened = RestoreCheck.of(
+      durable,
+      ledger: ledger,
+      deviceId: _device,
+    );
+    expect((await reopened.status()).notOnPhone, 1);
+    await reopened.dismissGone();
+    final after = await check.status();
+    expect((after.notOnPhone, after.notCovered), (0, 0));
+  });
+}

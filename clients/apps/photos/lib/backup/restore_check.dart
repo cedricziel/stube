@@ -1,0 +1,334 @@
+/// What a restored server lost of this phone's backup (mobile-apps A38).
+library;
+
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+import 'backup_ledger.dart';
+
+/// How far before the backup a file is still checked: the backup takes time, and it costs
+/// only a few more questions.
+const restoreMargin = Duration(hours: 24);
+
+// The most files one question names.
+const _batch = 100;
+
+/// A restore of the server, as `GET /api/v1/me/households` lists it.
+final class RestoreMarker {
+  /// The restore [id] of a backup taken at [backupTakenAt].
+  const RestoreMarker({required this.id, required this.backupTakenAt});
+
+  /// Its id.
+  final String id;
+
+  /// When the backup that was restored was taken, on the server's clock.
+  final DateTime backupTakenAt;
+}
+
+/// What the server says of one file id.
+enum ServerFile {
+  /// It is there, also when it is in the trash.
+  exists,
+
+  /// It is not there.
+  gone,
+
+  /// The server does not say. Never taken for [gone].
+  unknown,
+}
+
+/// The server's answer to which files it has.
+abstract interface class RestoredFiles {
+  /// The state of each of [fileIds], at most 100. An id without an answer is
+  /// [ServerFile.unknown]. A question that fails throws.
+  Future<Map<String, ServerFile>> states(List<String> fileIds);
+}
+
+/// What the phone holds now, by the phone's ids.
+final class PhoneContents {
+  /// Items [present] on the phone, of which [covered] are what is backed up now.
+  const PhoneContents({
+    required this.present,
+    required this.covered,
+    required this.includeVideos,
+  });
+
+  /// Every item of the library and the ticked shared albums.
+  final Set<String> present;
+
+  /// Those the current choice covers.
+  final Set<String> covered;
+
+  /// Whether videos, paired ones too, are backed up.
+  final bool includeVideos;
+}
+
+/// Where the check stands.
+final class RestoreStatus {
+  /// A status.
+  const RestoreStatus({
+    required this.pending,
+    required this.restored,
+    required this.resent,
+    required this.notOnPhone,
+    required this.notCovered,
+  });
+
+  /// A restore is known and not yet checked: nothing may be called backed up.
+  final bool pending;
+
+  /// The server has been restored, checked or not.
+  final bool restored;
+
+  /// Items the last restore lost that are sent again.
+  final int resent;
+
+  /// Items lost on the server that are not on the phone.
+  final int notOnPhone;
+
+  /// Items lost on the server that are not part of what is backed up now.
+  final int notCovered;
+}
+
+/// The check of one device's ledger after a restore of the server. What it knows is kept in the
+/// account's private folder, so a restore it has seen stays pending without the server.
+final class RestoreCheck {
+  /// The check of [deviceId], kept in [file].
+  RestoreCheck({
+    required this.file,
+    required this.ledger,
+    required this.deviceId,
+  });
+
+  /// The check of the account whose private folder is [durable].
+  RestoreCheck.of(
+    Directory durable, {
+    required BackupLedger ledger,
+    required String deviceId,
+  }) : this(
+         file: File('${durable.path}/restore-check.json'),
+         ledger: ledger,
+         deviceId: deviceId,
+       );
+
+  /// Where the state is kept.
+  final File file;
+
+  /// The device's ledger.
+  final BackupLedger ledger;
+
+  /// The device.
+  final String deviceId;
+
+  /// Where the check stands, from what is kept.
+  Future<RestoreStatus> status() async => (await _read()).status;
+
+  /// Takes in the restores the server lists; `null` is a server that does not list any.
+  Future<RestoreStatus> note(List<RestoreMarker>? restores) async {
+    final state = await _read();
+    final unseen = [
+      for (final marker in restores ?? const <RestoreMarker>[])
+        if (!state.seen.contains(marker.id)) marker,
+    ];
+    if (unseen.every((marker) => state.pending.contains(marker.id))) {
+      return state.status;
+    }
+    // Counts of what is sent again belong to one check.
+    if (state.pending.isEmpty) state.resent.clear();
+    for (final marker in unseen) {
+      final cutoff = marker.backupTakenAt
+          .subtract(restoreMargin)
+          .millisecondsSinceEpoch;
+      state.cutoff = min(state.cutoff ?? cutoff, cutoff);
+      state.pending.add(marker.id);
+    }
+    await _write(state);
+    return state.status;
+  }
+
+  /// Asks [files] about every file made since the backup and drops the links to the lost ones;
+  /// [phone] is asked only when something is lost. A question that fails throws with nothing
+  /// changed. The check is done once every file was answered for.
+  Future<RestoreStatus> run(
+    RestoredFiles files,
+    Future<PhoneContents> Function() phone,
+  ) async {
+    final before = await _read();
+    final cutoff = before.cutoff;
+    if (before.pending.isEmpty || cutoff == null) return before.status;
+    final rows = [
+      for (final row in await ledger.linkedRows(deviceId))
+        if (_madeAfter(row.fileId!, cutoff)) row,
+    ];
+    final ids = {for (final row in rows) row.fileId!}.toList();
+    final answers = <String, ServerFile>{};
+    for (var at = 0; at < ids.length; at += _batch) {
+      final asked = ids.sublist(at, min(at + _batch, ids.length));
+      final told = await files.states(asked);
+      for (final id in asked) {
+        answers[id] = told[id] ?? ServerFile.unknown;
+      }
+    }
+    final gone = [
+      for (final row in rows)
+        if (answers[row.fileId] == ServerFile.gone) row,
+    ];
+    final contents = gone.isEmpty ? null : await phone();
+    final lost = <LostLink>[];
+    final state = await _read();
+    for (final row in gone) {
+      final onPhone = contents!.present.contains(row.localId);
+      final video = row.resource == 'video' || row.resource == 'paired_video';
+      final sendable =
+          onPhone &&
+          contents.covered.contains(row.localId) &&
+          (contents.includeVideos || !video);
+      (sendable
+              ? state.resent
+              : onPhone
+              ? state.notCovered
+              : state.notOnPhone)
+          .add(row.localId);
+      lost.add((
+        key: AssetKey(
+          deviceId: deviceId,
+          localId: row.localId,
+          resource: row.resource,
+        ),
+        fileId: row.fileId!,
+        sendable: sendable,
+      ));
+    }
+    // Counted before the links go: a run that ends in between counts the same items again.
+    await _write(state);
+    await ledger.dropLostLinks(lost);
+    if (!answers.containsValue(ServerFile.unknown)) {
+      // A restore noted meanwhile may reach further back and stays pending.
+      if (state.cutoff == cutoff) {
+        state.seen.addAll(state.pending);
+        state.pending.clear();
+        state.cutoff = null;
+      }
+      await _write(state);
+    }
+    return state.status;
+  }
+
+  /// Puts away the counts of what is lost for good.
+  Future<void> dismissGone() async {
+    final state = await _read();
+    state.notOnPhone.clear();
+    state.notCovered.clear();
+    await _write(state);
+  }
+
+  // A Files id is a UUIDv7: its first 48 bits are when the server made it. One that is not is
+  // checked rather than trusted.
+  static bool _madeAfter(String fileId, int cutoff) {
+    final uuid = fileId.substring(fileId.lastIndexOf(':') + 1);
+    if (uuid.length != 36 || uuid[14] != '7') return true;
+    final made = int.tryParse(
+      uuid.substring(0, 8) + uuid.substring(9, 13),
+      radix: 16,
+    );
+    return made == null || made > cutoff;
+  }
+
+  // A state that cannot be read counts as none, so the restore is checked again.
+  Future<_State> _read() async {
+    try {
+      if (file.existsSync()) {
+        if (jsonDecode(await file.readAsString()) case {
+          'version': 1,
+          'devices': final Map<String, Object?> devices,
+        }) {
+          return _State.parse(devices[deviceId]);
+        }
+      }
+    } on FormatException {
+      return _State();
+    }
+    return _State();
+  }
+
+  Future<void> _write(_State state) async {
+    var devices = <String, Object?>{};
+    try {
+      if (file.existsSync()) {
+        if (jsonDecode(await file.readAsString()) case {
+          'devices': final Map<String, Object?> kept,
+        }) {
+          devices = kept;
+        }
+      }
+    } on FormatException {
+      // Written anew.
+    }
+    devices[deviceId] = state.toJson();
+    final temporary = File('${file.path}.tmp');
+    await temporary.writeAsString(
+      jsonEncode({'version': 1, 'devices': devices}),
+      flush: true,
+    );
+    await temporary.rename(file.path);
+  }
+}
+
+final class _State {
+  _State({
+    Set<String>? seen,
+    Set<String>? pending,
+    this.cutoff,
+    Set<String>? resent,
+    Set<String>? notOnPhone,
+    Set<String>? notCovered,
+  }) : seen = seen ?? {},
+       pending = pending ?? {},
+       resent = resent ?? {},
+       notOnPhone = notOnPhone ?? {},
+       notCovered = notCovered ?? {};
+
+  factory _State.parse(Object? json) {
+    if (json is! Map<String, Object?>) return _State();
+    Set<String> strings(String name) => switch (json[name]) {
+      final List<Object?> list => list.whereType<String>().toSet(),
+      _ => {},
+    };
+    return _State(
+      seen: strings('seen'),
+      pending: strings('pending'),
+      cutoff: switch (json['cutoff']) {
+        final int cutoff => cutoff,
+        _ => null,
+      },
+      resent: strings('resent'),
+      notOnPhone: strings('notOnPhone'),
+      notCovered: strings('notCovered'),
+    );
+  }
+
+  final Set<String> seen;
+  final Set<String> pending;
+  int? cutoff;
+  final Set<String> resent;
+  final Set<String> notOnPhone;
+  final Set<String> notCovered;
+
+  RestoreStatus get status => RestoreStatus(
+    pending: pending.isNotEmpty,
+    restored: pending.isNotEmpty || seen.isNotEmpty,
+    resent: resent.length,
+    notOnPhone: notOnPhone.length,
+    notCovered: notCovered.length,
+  );
+
+  Map<String, Object?> toJson() => {
+    'seen': seen.toList(),
+    'pending': pending.toList(),
+    'cutoff': cutoff,
+    'resent': resent.toList(),
+    'notOnPhone': notOnPhone.toList(),
+    'notCovered': notCovered.toList(),
+  };
+}
