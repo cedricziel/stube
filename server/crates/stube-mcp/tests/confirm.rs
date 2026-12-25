@@ -560,6 +560,19 @@ async fn client_without_elicitation_gets_confirmation_required() {
     assert_eq!(harness.runs(), 0);
 }
 
+/// A tool that says "deletes" in one place and not in the other asks.
+#[test]
+fn contradicting_hints_ask() {
+    let mut tool = spec("tidy", "Tidy up", Exposure::DeletesData);
+    tool.annotations = ToolAnnotations::new(false, false, true, false);
+    assert!(stube_mcp::confirm::needs_confirmation(&tool));
+
+    tool.exposure = Exposure::Internal;
+    assert!(!stube_mcp::confirm::needs_confirmation(&tool));
+    tool.annotations = ToolAnnotations::new(false, true, true, false);
+    assert!(stube_mcp::confirm::needs_confirmation(&tool));
+}
+
 /// A guest never gets the box, so the refusal does not tell them to tick it.
 #[test]
 fn a_guest_is_not_sent_to_a_choice_they_cannot_make() {
