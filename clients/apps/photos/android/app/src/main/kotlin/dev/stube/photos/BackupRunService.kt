@@ -11,8 +11,9 @@ import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.os.PowerManager
 
-// Keeps the process, and with it the Dart run, working while a backup goes and the person has
-// left the app (mobile-apps D7). It does none of the backup itself.
+// Keeps the process, and with it the Dart run, working while a backup or a share goes and the
+// person has left the app (mobile-apps D7, photos-share-import 7.1). It does none of the work
+// itself. It has two owners, "backup" and "share", and stays up while either holds it.
 class BackupRunService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
 
@@ -27,7 +28,7 @@ class BackupRunService : Service() {
             lose()
             return START_NOT_STICKY
         }
-        if (!wanted) {
+        if (wanted.isEmpty()) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -55,60 +56,83 @@ class BackupRunService : Service() {
     }
 
     private fun lose() {
-        wanted = false
+        wanted.clear()
         onLost?.invoke()
         stopSelf()
     }
 
     companion object {
+        const val BACKUP = "backup"
+        const val SHARE = "share"
         private const val ID = 1
-        private const val CHANNEL = "backup"
         private const val MAX_HOLD_MILLIS = 6 * 60 * 60 * 1000L
-
-        private var wanted = false
+        private val wanted = mutableSetOf<String>()
         private var foreground = false
-        private var done = 0
-        private var total: Int? = null
+
+        // What each owner last said: how far it is, of how many when it knows.
+        private val progress = mutableMapOf<String, Pair<Int, Int?>>()
         var onLost: (() -> Unit)? = null
 
         // Only allowed while the app is in front; false when Android refuses.
-        fun start(context: Context): Boolean {
+        fun start(context: Context, owner: String): Boolean {
             val before = foreground
             // A service still up from the last run says nothing about this start: stop() may
             // not stop the service until this start's own onStartCommand has run.
             foreground = false
-            wanted = true
-            done = 0
-            total = null
+            wanted.add(owner)
+            progress.remove(owner)
             return try {
                 context.startForegroundService(Intent(context, BackupRunService::class.java))
                 true
             } catch (refused: RuntimeException) {
-                wanted = false
-                if (before) context.stopService(Intent(context, BackupRunService::class.java))
+                wanted.remove(owner)
+                if (wanted.isEmpty()) {
+                    if (before) context.stopService(Intent(context, BackupRunService::class.java))
+                } else {
+                    // The other owner's service is untouched.
+                    foreground = before
+                }
                 false
             }
         }
 
-        fun show(context: Context, done: Int, total: Int?) {
-            this.done = done
-            this.total = total
-            if (foreground && wanted) manager(context).notify(ID, notification(context))
+        fun show(context: Context, owner: String, done: Int, total: Int?) {
+            progress[owner] = done to total
+            if (foreground && owner in wanted) manager(context).notify(ID, notification(context))
         }
 
         // Before onStartCommand has run, stopping the service would crash the app: it stops
         // itself there instead.
-        fun stop(context: Context) {
-            wanted = false
-            if (foreground) context.stopService(Intent(context, BackupRunService::class.java))
+        fun stop(context: Context, owner: String) {
+            wanted.remove(owner)
+            if (!foreground) return
+            if (wanted.isEmpty()) {
+                context.stopService(Intent(context, BackupRunService::class.java))
+            } else {
+                manager(context).notify(ID, notification(context))
+            }
+        }
+
+        fun stopAll(context: Context) {
+            stop(context, BACKUP)
+            stop(context, SHARE)
         }
 
         private fun manager(context: Context) =
             context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
         private fun notification(context: Context): Notification {
+            val backup = BACKUP in wanted
+            val share = SHARE in wanted
+            // A share alone has its own channel; with a backup the one notification says both.
+            val alone = share && !backup
+            val channel = if (alone) "share" else "backup"
             manager(context).createNotificationChannel(
-                NotificationChannel(CHANNEL, "Backup", NotificationManager.IMPORTANCE_LOW),
+                NotificationChannel(
+                    channel,
+                    if (alone) "Shared photos" else "Backup",
+                    NotificationManager.IMPORTANCE_LOW,
+                ),
             )
             val open =
                 PendingIntent.getActivity(
@@ -118,16 +142,33 @@ class BackupRunService : Service() {
                     context.packageManager.getLaunchIntentForPackage(context.packageName)!!,
                     PendingIntent.FLAG_IMMUTABLE,
                 )
-            val count = total
-            return Notification.Builder(context, CHANNEL)
+            val title =
+                when {
+                    backup && share -> "Backing up and adding shared photos"
+                    share -> "Adding shared photos"
+                    else -> "Backing up your photos"
+                }
+            val owner = if (alone) SHARE else BACKUP
+            val done = progress[owner]?.first ?: 0
+            val count = progress[owner]?.second
+            val text =
+                if (backup && share) "Backup: ${counted(BACKUP)} · Shared: ${counted(SHARE)}"
+                else counted(owner)
+            return Notification.Builder(context, channel)
                 .setSmallIcon(android.R.drawable.stat_sys_upload)
-                .setContentTitle("Backing up your photos")
-                .setContentText(count?.let { "$done of $it" } ?: "$done done so far")
-                .setProgress(count ?: 0, done, count == null)
+                .setContentTitle(title)
+                .setContentText(text)
+                // Two runs have no one bar.
+                .setProgress(count ?: 0, done, count == null || (backup && share))
                 .setContentIntent(open)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .build()
+        }
+
+        private fun counted(owner: String): String {
+            val done = progress[owner]?.first ?: 0
+            return progress[owner]?.second?.let { "$done of $it" } ?: "$done done so far"
         }
     }
 }

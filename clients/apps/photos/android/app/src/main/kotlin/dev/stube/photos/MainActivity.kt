@@ -36,21 +36,24 @@ class MainActivity : FlutterActivity() {
         val run = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.stube.photos/run")
         BackupRunService.onLost = { run.invokeMethod("lost", null) }
         run.setMethodCallHandler { call, result ->
+            val owner = call.argument<String>("owner") ?: BackupRunService.BACKUP
             when (call.method) {
                 "hold" -> {
-                    askForNotifications()
-                    result.success(BackupRunService.start(applicationContext))
+                    // A share asks for nothing of its own: the prompt stays with backup.
+                    if (owner == BackupRunService.BACKUP) askForNotifications()
+                    result.success(BackupRunService.start(applicationContext, owner))
                 }
                 "show" -> {
                     BackupRunService.show(
                         applicationContext,
+                        owner,
                         call.argument<Int>("done") ?: 0,
                         call.argument<Int>("total"),
                     )
                     result.success(null)
                 }
                 "release" -> {
-                    BackupRunService.stop(applicationContext)
+                    BackupRunService.stop(applicationContext, owner)
                     result.success(null)
                 }
                 else -> result.notImplemented()
@@ -61,7 +64,7 @@ class MainActivity : FlutterActivity() {
     // The engine, and the run in it, go with this activity, so nothing is left to hold.
     override fun onDestroy() {
         BackupRunService.onLost = null
-        BackupRunService.stop(applicationContext)
+        BackupRunService.stopAll(applicationContext)
         super.onDestroy()
     }
 

@@ -293,6 +293,12 @@ void main() {
     await iPhone.show(done: 1, total: 4, bytes: 30, bytesTotal: 100);
     await iPhone.release();
     expect(calls, ['hold', 'show', 'release']);
-    expect(shown.last, {'done': 1, 'total': 4, 'bytes': 30, 'bytesTotal': 100});
+    expect(shown.last, {
+      'owner': 'backup',
+      'done': 1,
+      'total': 4,
+      'bytes': 30,
+      'bytesTotal': 100,
+    });
   });
 }
