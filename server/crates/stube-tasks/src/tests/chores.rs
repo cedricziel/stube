@@ -192,7 +192,7 @@ async fn complete_once_across_new_year() {
     let ctx = context(&db);
     let sam = member(&db, &a, "member").await;
     let key = bins(&ctx, &a, sam).await.uuid();
-    let caller = shopper(&a, Role::Member);
+    let caller = shopper(&a, Role::Member).with_account_id(AccountId::from_uuid(sam).unwrap());
     let mut service = Chores::open(&ctx, &caller).await.unwrap();
     let updated = service
         .complete(&ctx, key, "2026-12-29", false)
@@ -216,7 +216,7 @@ async fn stale_completion_conflicts() {
     let ctx = context(&db);
     let sam = member(&db, &a, "member").await;
     let key = bins(&ctx, &a, sam).await.uuid();
-    let caller = shopper(&a, Role::Member);
+    let caller = shopper(&a, Role::Member).with_account_id(AccountId::from_uuid(sam).unwrap());
     let mut first = Chores::open(&ctx, &caller).await.unwrap();
     let mut second = Chores::open(&ctx, &caller).await.unwrap();
     first
@@ -312,5 +312,43 @@ async fn guest_and_foreign_completion_denied() {
             .status()
             .as_u16(),
         404
+    );
+}
+
+#[tokio::test]
+async fn demoted_caller_cannot_complete_after_open() {
+    let (db, a, _) = fixture().await;
+    let ctx = context(&db);
+    let sam = member(&db, &a, "member").await;
+    let alex = member(&db, &a, "member").await;
+    let caller = shopper(&a, Role::Member).with_account_id(AccountId::from_uuid(alex).unwrap());
+    let key = bins(&ctx, &a, sam).await.uuid();
+    let mut service = Chores::open(&ctx, &caller).await.unwrap();
+    let mut tx = db.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.memberships SET role='guest' WHERE account_id=$1 AND household_id=$2")
+        .bind(alex)
+        .bind(a.household())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(
+        service
+            .complete(&ctx, key, "2026-12-29", false)
+            .await
+            .unwrap_err()
+            .status()
+            .as_u16(),
+        403
+    );
+    service.into_transaction().commit().await.unwrap();
+    let other = shopper(&a, Role::Member).with_account_id(AccountId::from_uuid(sam).unwrap());
+    assert_eq!(
+        list(&ctx, &other, &PageRequest::default())
+            .await
+            .unwrap()
+            .items[0]
+            .due_on,
+        "2026-12-29"
     );
 }

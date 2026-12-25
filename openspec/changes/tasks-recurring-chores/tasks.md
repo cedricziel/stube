@@ -17,7 +17,7 @@ Use the same SDK 1.17 transactional replay as shopping group 3, including author
 
 ## 3. Complete one occurrence
 
-- [x] 3.1 `complete_once_across_new_year`, `stale_completion_conflicts`, `take_over_unassigned` and `guest_and_foreign_completion_denied` prove the atomic service update.
+- [x] 3.1 `complete_once_across_new_year`, `stale_completion_conflicts`, `take_over_unassigned`, `demoted_caller_cannot_complete_after_open` and `guest_and_foreign_completion_denied` prove the atomic service update.
 
 ## 4. Expose completion over REST and MCP
 

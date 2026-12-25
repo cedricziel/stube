@@ -138,14 +138,14 @@ impl Chores {
                 .map_err(|e| Problem::internal(&e))?
                 .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
         let allowed = editors(ctx, &mut self.0).await?;
+        if !allowed.contains(&self.1.uuid()) {
+            return Err(Problem::core(CoreProblem::Forbidden));
+        }
         let needs_takeover = !allowed.contains(&account);
         if expected != current || take_over != needs_takeover {
             return Err(Problem::core(CoreProblem::Conflict));
         }
         let assignee = if take_over {
-            if !allowed.contains(&self.1.uuid()) {
-                return Err(Problem::core(CoreProblem::Forbidden));
-            }
             self.1
         } else {
             stube_sdk::AccountId::from_uuid(account).map_err(|e| Problem::internal(&e))?
