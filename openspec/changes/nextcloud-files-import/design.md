@@ -51,3 +51,22 @@ without writing. New mutations store the structured result sealed in the
 gateway's existing household/account/client record before committing. The
 host validates output and generates provenance and text on both paths.
 Errors release uncommitted tickets. No new schema or web contract.
+
+## REST recovery
+
+Use ReplayAuthorized on both creation routes. Record guarded folder results and
+the identity and content version of a guarded file in the transaction creating
+the node. A retry resolves that node under the private path lock, never by
+sibling name. Files needs a committed reference to read blob metadata. Recheck
+privacy and the original version before filling in missing metadata and emitting
+the creation event. An already settled file needs no second publication.
+Ordinary requests keep their existing replay representation.
+
+A nullable version on Files nodes separates unfinished guarded references
+from ordinary recovery by name. Null denotes an ordinary or legacy row, zero
+denotes an unfinished reference. Store the final row version with metadata and
+publication. A later change must conflict instead of returning new metadata. Subtree sync can independently advance
+the row version, so only this state establishes that publication is pending.
+The stored global ID and content version also match existing full replies.
+Reject a mismatched parent type before mutation and a replacement on retry.
+The locked content-write check excludes unpublished guarded rows for REST and WebDAV. Only the original private publication transaction records the settled version.

@@ -124,7 +124,7 @@ pub(crate) async fn call(
             }
             let options = uploads::WriteOptions {
                 name: &request.name,
-                parent: nodes::node_id(&request.parent)?,
+                parent: nodes::creation_parent(&request.parent, request.private_home_only)?,
                 media_type: request.media_type.as_deref(),
                 on_conflict: crate::tree::OnConflict::Fail,
                 if_match: None,

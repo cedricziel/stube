@@ -12,7 +12,8 @@
 ## 2. Let the owner inspect and reverse a save
 
 - [x] 2.1 Start with `versions_rest_mcp_owner_only`. Return identical history to the owner and deny shared editors, links and foreign households. Regenerate with `make api-client` and verify `make api-check`.
-- [x] 2.2 Start with `restore_rest_mcp_swaps_once` and `restore_rechecks_access_and_tag`. Implement conditional restore, REST response replay and one update event. Verify sync cursors and maximum-depth restoration. Regenerate with `make api-client` and verify `make api-check`.
+- [x] 2.1a Start with `only_the_private_retry_can_publish_before_replacement`. Check pending imports have no visible history and denied writes retain no save before the authorized retry.
+- [x] 2.2 Start with `restore_rest_mcp_swaps_once` and `restore_rechecks_access_and_tag`. Implement conditional restore, REST response replay and one update event. Check `unpublished_import_has_no_history` rejects restore before publication. Verify sync cursors and maximum-depth restoration. Regenerate with `make api-client` and verify `make api-check`.
 
 - [ ] 2.3 Start with `recover_budget_across_files_surfaces` using the private creation and transactional MCP replay from #1601. Recheck current access before replay, and prove the owner can restore and undo across both surfaces.
 

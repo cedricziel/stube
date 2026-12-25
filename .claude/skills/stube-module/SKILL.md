@@ -109,3 +109,8 @@ For Files, keep the host parity fixture in `stube/tests/private_import.rs`.
 It exercises `files_list`, `files_create_folder` and `files_write` through
 the authenticated host. Test registries using production Files must provide
 `Capability::Mcp`, register `ToolValidator` and supply the unit MCP service.
+
+Guarded REST creation uses `ReplayAuthorized`. Complete the key on the
+transaction creating the node. When file settlement needs a committed blob
+reference, save the exact node and content version first. Recheck privacy
+on the locked path before publishing metadata, including on retries.
