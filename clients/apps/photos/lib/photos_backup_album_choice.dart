@@ -12,6 +12,7 @@ final class BackupSetupAlbums {
     required this.list,
     required this.cover,
     this.knowsEmpty = true,
+    this.mayHaveSharedAlbums,
   });
 
   /// Whether an empty album is listed, so that one missing from the list is gone. An Android
@@ -23,6 +24,10 @@ final class BackupSetupAlbums {
 
   /// A small picture of the asset with this local id, or null when there is none.
   final Future<Uint8List?> Function(String localId) cover;
+
+  /// Whether the phone has iCloud Shared Albums, or cannot tell; they are not listed. Null on
+  /// a phone that has none, which is every Android phone.
+  final Future<bool> Function()? mayHaveSharedAlbums;
 }
 
 /// "All photos" or "Selected albums", with the albums to pick from (mobile-apps A36).
@@ -53,6 +58,8 @@ class PhotosBackupAlbumChoice extends StatefulWidget {
 
 class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
   late Future<List<LibraryAlbum>> _list;
+  late final Future<bool> _leftOut =
+      widget.albums.mayHaveSharedAlbums?.call() ?? Future.value(false);
   final _covers = <String, Future<Uint8List?>>{};
 
   // What the person had picked before going back to all photos.
@@ -102,7 +109,7 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
             ],
           ),
         ),
-        if (picked != null)
+        if (picked != null) ...[
           FutureBuilder<List<LibraryAlbum>>(
             future: _list,
             builder: (context, read) {
@@ -167,6 +174,20 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
               );
             },
           ),
+          FutureBuilder<bool>(
+            future: _leftOut,
+            builder: (context, read) => read.data ?? false
+                ? Padding(
+                    padding: EdgeInsets.symmetric(horizontal: tokens.space4),
+                    child: const StubeMessageBlock.info(
+                      message:
+                          'iCloud Shared Albums aren’t backed up. To keep a '
+                          'photo from one, save it to your library first.',
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ),
+        ],
       ],
     );
   }

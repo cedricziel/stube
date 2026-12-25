@@ -202,6 +202,28 @@ void main() {
       expect(automatic(null), isFalse);
     });
 
+    test('shared_albums_are_told_apart', () async {
+      Future<bool> told() => PhotoManagerPlatform.mayHaveSharedAlbums();
+
+      expect(await told(), isFalse);
+      final darwin =
+          (calls.last.arguments['pathOption']! as Map)['darwin'] as Map;
+      expect(darwin['subType'], [
+        PMDarwinAssetCollectionSubtype.albumCloudShared.value,
+      ]);
+
+      albums['shared'] = [];
+      expect(await told(), isTrue);
+
+      // With limited access the phone shows no shared album, so it cannot be told.
+      albums.clear();
+      permission = _limited;
+      expect(await told(), isTrue);
+
+      permissionFailure = PlatformException(code: 'gone');
+      expect(await told(), isTrue);
+    });
+
     test('cloud_shared_albums_are_not_offered', () async {
       await source().albums();
 

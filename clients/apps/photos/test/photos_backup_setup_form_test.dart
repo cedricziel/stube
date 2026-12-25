@@ -1046,8 +1046,10 @@ void main() {
       List<LibraryAlbum> albums, {
       List<String>? covers,
       Future<List<LibraryAlbum>> Function()? list,
+      Future<bool> Function()? shared,
     }) => BackupSetupAlbums(
       list: list ?? () async => albums,
+      mayHaveSharedAlbums: shared,
       cover: (localId) async {
         covers?.add(localId);
         return null;
@@ -1084,6 +1086,36 @@ void main() {
       await tester.pump();
       expect(caller.submits.single.albums, isNull);
     });
+
+    const leftOut =
+        'iCloud Shared Albums aren’t backed up. To keep a photo from one, save '
+        'it to your library first.';
+
+    testWidgets('says_that_icloud_shared_albums_are_left_out', (tester) async {
+      await open(tester, phone([camera], shared: () async => true));
+      expect(find.text(leftOut), findsNothing);
+      await tester.tap(selected);
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.getTopLeft(find.text(leftOut)).dy,
+        greaterThan(tester.getBottomLeft(find.text('Camera')).dy),
+      );
+    });
+
+    for (final (name, shared) in [
+      ('a_phone_without_shared_albums', () async => false),
+      ('android', null),
+    ]) {
+      testWidgets('says_nothing_of_shared_albums_on_$name', (tester) async {
+        await open(tester, phone([camera], shared: shared));
+        await tester.tap(selected);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Camera'), findsOneWidget);
+        expect(find.textContaining('iCloud'), findsNothing);
+      });
+    }
 
     testWidgets('no_album_cannot_be_saved', (tester) async {
       await open(tester, phone([camera]));
