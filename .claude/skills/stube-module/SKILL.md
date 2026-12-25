@@ -73,6 +73,7 @@ The default Tasks feature exposes GET and POST `/api/tasks/v1/shopping` alongsid
 Mark or correct purchases with PUT `/api/tasks/v1/shopping/{id}/checked` or `tasks_set_checked`. Send the revision from the current list and refresh on conflict. Reuse the same idempotency key for an interrupted request.
 
 Tasks uses the SDK default purge for its household tables. Its shared shopping data goes only in owner-authorized household exports under `tasks/shopping.json`. Account exports must omit it, including for members who can edit the list. The host checks `view` before object resolution and the module queries only the supplied IDs under forced RLS.
+Weekly chores use the same edit check. Resolve `tasks/chore` only after host authorization. List eligible accounts through household edit, hide former assignees and export `tasks/chores.json` only for the household.
 
 ## Tests a module change needs
 

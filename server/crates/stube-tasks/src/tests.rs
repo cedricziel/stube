@@ -82,11 +82,10 @@ async fn shopping_isolated_by_household() {
 
 fn context(db: &TestDb) -> ModuleCtx {
     let core = stube_authz::builtins::builtins();
-    let schema = stube_authz::schema::compile(
-        core.iter()
-            .map(|def| ("core", def))
-            .chain([("tasks", &super::item_type())]),
-    )
+    let schema = stube_authz::schema::compile(core.iter().map(|def| ("core", def)).chain([
+        ("tasks", &super::item_type()),
+        ("tasks", &super::chores::chore_type()),
+    ]))
     .unwrap();
     ModuleCtxBuilder::new(
         &Tasks::default().manifest(),
@@ -170,11 +169,15 @@ async fn mixed_shopping_resolution_hides_denials() {
 }
 
 #[derive(Default)]
-struct Archive(Vec<u8>);
+struct Archive(Vec<u8>, Vec<u8>);
 impl ExportSink for Archive {
     fn file<'a>(&'a mut self, path: &'a str) -> BoxFuture<'a, Result<FileWriter<'a>, Problem>> {
-        assert_eq!(path, "tasks/shopping.json");
-        Box::pin(async move { Ok(FileWriter::new(&mut self.0)) })
+        let bytes = match path {
+            "tasks/shopping.json" => &mut self.0,
+            "tasks/chores.json" => &mut self.1,
+            _ => panic!("unexpected archive entry"),
+        };
+        Box::pin(async move { Ok(FileWriter::new(bytes)) })
     }
 }
 
@@ -325,3 +328,5 @@ async fn shopping_cursor_is_personal() {
     assert_eq!(end.items[0].id, second.uuid());
     assert_eq!(end.next_cursor, None);
 }
+
+mod chores;
