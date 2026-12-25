@@ -139,21 +139,61 @@ impl Store {
         if !self.write {
             return Err(Problem::core(CoreProblem::Forbidden));
         }
+        // Every accepted series must also be representable in XML 1.0 reports.
         let series = Series::parse(source.as_bytes())
+            .filter(|_| !source.contains(['\u{fffe}', '\u{ffff}']))
             .filter(|_| id.get_version_num() == 7 && id.get_variant() == uuid::Variant::RFC4122)
             .ok_or_else(|| Problem::core(CoreProblem::Validation))?;
         let household = self.tx.household().uuid();
         let tag = Uuid::now_v7();
-        let result=if let Some(previous)=expected {
- sqlx::query("UPDATE events SET etag=$1,payload=$2 WHERE household_id=$3 AND id=$4 AND etag=$5 AND uid=$6")
- .bind(tag).bind(source).bind(household).bind(id).bind(previous).bind(series.uid())
- .execute(self.tx.conn()).await
- } else {
- sqlx::query("INSERT INTO events(household_id,id,href,uid,etag,payload)
- VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING")
- .bind(household).bind(id).bind(href).bind(series.uid()).bind(tag).bind(source)
- .execute(self.tx.conn()).await
- }.map_err(database_error)?;
+        let result = if let Some(previous) = expected {
+            sqlx::query(
+                "UPDATE events SET etag=$1,payload=$2
+                 WHERE household_id=$3 AND id=$4 AND etag=$5 AND uid=$6",
+            )
+            .bind(tag)
+            .bind(source)
+            .bind(household)
+            .bind(id)
+            .bind(previous)
+            .bind(series.uid())
+            .execute(self.tx.conn())
+            .await
+        } else {
+            // Keep the entire collection enumerable by a newly connected phone.
+            sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+                .bind(format!("calendar:events:{household}"))
+                .execute(self.tx.conn())
+                .await
+                .map_err(database_error)?;
+            let full: bool = sqlx::query_scalar(
+                "SELECT count(*) >= 2000 AND NOT bool_or(id=$2 OR href=$3 OR uid=$4)
+                 FROM events WHERE household_id=$1",
+            )
+            .bind(household)
+            .bind(id)
+            .bind(href)
+            .bind(series.uid())
+            .fetch_one(self.tx.conn())
+            .await
+            .map_err(database_error)?;
+            if full {
+                return Err(Problem::core(CoreProblem::InsufficientStorage));
+            }
+            sqlx::query(
+                "INSERT INTO events(household_id,id,href,uid,etag,payload)
+                 VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING",
+            )
+            .bind(household)
+            .bind(id)
+            .bind(href)
+            .bind(series.uid())
+            .bind(tag)
+            .bind(source)
+            .execute(self.tx.conn())
+            .await
+        }
+        .map_err(database_error)?;
         if result.rows_affected() == 1 {
             return Ok(tag);
         }

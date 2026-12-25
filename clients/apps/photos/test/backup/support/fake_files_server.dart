@@ -86,6 +86,12 @@ class FakeFilesServer {
 
   late final http.Client client = MockClient.streaming(_handle);
 
+  /// What a restore of an older backup does: the files and the stored answers are gone.
+  void loseFiles() {
+    nodes.removeWhere((_, node) => node.kind == 'file');
+    _stored.clear();
+  }
+
   FakeNode _add({
     required String kind,
     required String name,

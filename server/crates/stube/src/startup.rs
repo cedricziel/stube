@@ -316,6 +316,7 @@ pub async fn connect(core: &CoreConfig, health: &Health) -> Result<Db, StartupEr
     let _ = health.db.set(db.clone());
     wait_for_database(&db, core.database.connect_timeout).await?;
     invariants::check_role(&db).await?;
+    invariants::check_restore_finished(&db).await?;
     Ok(db)
 }
 

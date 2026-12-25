@@ -13,6 +13,10 @@ export 'asset_model.dart';
 export 'ledger_database.dart' show AssetRow, DeviceRow, RunRow, ledgerStatuses;
 export 'ledger_errors.dart';
 
+/// A link to the Files entry [fileId] that the server lost, and whether what it held can be
+/// sent again.
+typedef LostLink = ({AssetKey key, String fileId, bool sendable});
+
 /// Whether [row] came from shared albums of which none is in [ticked] any more, so that nothing
 /// of it may be sent (mobile-apps A37).
 bool fromUntickedAlbum(AssetRow row, Set<String>? ticked) {
@@ -268,6 +272,63 @@ final class BackupLedger {
       ),
     );
     return requeued;
+  });
+
+  /// Forgets the Files folder [lost] of [deviceId], which the server no longer has, so that the
+  /// next run makes one. A device that names another folder by now is left alone.
+  Future<void> forgetRootFolder(String deviceId, String lost) => _tx(() async {
+    await (_db.update(_db.devices)
+          ..where((d) => d.id.equals(deviceId) & d.rootFolderId.equals(lost)))
+        .write(const DevicesCompanion(rootFolderId: Value(null)));
+  });
+
+  /// Every resource of [deviceId] that has a Files link, in any state.
+  Future<List<AssetRow>> linkedRows(String deviceId) => _read(() async {
+    await _requireDevice(deviceId);
+    return (_db.select(
+      _db.assets,
+    )..where((a) => a.deviceId.equals(deviceId) & a.fileId.isNotNull())).get();
+  });
+
+  /// Drops the links to Files entries the server no longer has (mobile-apps A38), in one
+  /// transaction. A row that names another file by now is left alone. One that can be sent
+  /// keeps its place and, if it was `done`, becomes `pending`. One that cannot is forgotten, so
+  /// that it counts as new if the library holds it and it is covered again; work in flight
+  /// only loses the link.
+  Future<void> dropLostLinks(List<LostLink> lost) => _tx(() async {
+    for (final (:key, :fileId, :sendable) in lost) {
+      final row = await _byKey(key).getSingleOrNull();
+      if (row == null || row.fileId != fileId) continue;
+      if (!sendable && !_inFlight.contains(row.status)) {
+        await (_db.delete(_db.assets)..where(
+              (a) =>
+                  a.deviceId.equals(key.deviceId) &
+                  a.localId.equals(key.localId) &
+                  a.resource.equals(key.resource),
+            ))
+            .go();
+        continue;
+      }
+      const unlinked = AssetsCompanion(
+        fileId: Value(null),
+        fileName: Value(null),
+        fileBlake3: Value(null),
+        fileSize: Value(null),
+      );
+      await _update(
+        key,
+        row.status == 'done'
+            ? unlinked.copyWith(
+                status: const Value('pending'),
+                attempts: const Value(0),
+                lastProblem: const Value(null),
+                retryNotBefore: const Value(null),
+                blake3: const Value(null),
+                size: const Value(null),
+              )
+            : unlinked,
+      );
+    }
   });
 
   /// Records what a scan of the library saw on [deviceId], newest first.

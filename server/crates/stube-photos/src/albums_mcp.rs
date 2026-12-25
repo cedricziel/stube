@@ -227,6 +227,7 @@ fn remove_tool() -> Result<ToolSpec, IncompleteTool> {
             "id": {"type": "string", "description": "The global album id, `stube:photos:album:<uuid>`."},
             "assets": {
                 "type": "array",
+                "title": "photos",
                 "items": {"type": "string"},
                 "description": "Global asset ids, `stube:photos:asset:<uuid>`, 1 to 500.",
             },
@@ -409,5 +410,12 @@ mod tests {
             let schemas = format!("{}{}", tool.input_schema, tool.output_schema);
             assert!(!schemas.contains("$ref"), "{}: {schemas}", tool.action);
         }
+    }
+
+    /// The question before a removal calls the listed objects what the schema calls them.
+    #[test]
+    fn removal_names_its_list() {
+        let tool = super::remove_tool().unwrap();
+        assert_eq!(tool.input_schema["properties"]["assets"]["title"], "photos");
     }
 }

@@ -4281,6 +4281,7 @@ dependencies = [
  "tracing",
  "unicode-general-category",
  "unicode-normalization",
+ "url",
  "uuid",
 ]
 
@@ -5313,7 +5314,9 @@ name = "stube-calendar"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "futures-util",
  "http",
+ "quick-xml 0.43.0",
  "serde",
  "serde_json",
  "sqlx",
@@ -5644,7 +5647,9 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "sqlx",
+ "stube-authz",
  "stube-db",
+ "stube-identity",
  "tempfile",
  "time",
  "tokio",

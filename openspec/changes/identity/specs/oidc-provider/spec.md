@@ -245,7 +245,7 @@ Authorization and token requests SHALL accept an RFC 8707 `resource` of `<public
 
 ### Requirement: Consent
 
-For non-first-party clients the server SHALL show a consent page naming the client, its redirect host, whether it is unverified, the household and each requested scope, and record a grant per (account, client, household, resource). Later requests within the granted scopes skip consent unless `prompt=consent`. Extension sections are rendered from each `ConsentExtension` that applies to the requested resource.
+For non-first-party clients the server SHALL show a consent page naming the client, its redirect host, whether it is unverified, the account, the household and what each scope allows, and record a grant per (account, client, household, resource). Later requests within the granted scopes skip consent unless `prompt=consent`. Extension sections are rendered from each `ConsentExtension` that applies to the requested resource.
 
 #### Scenario: Deny consent
 
@@ -261,6 +261,15 @@ For non-first-party clients the server SHALL show a consent page naming the clie
 
 - **WHEN** a person consents to an MCP client requesting `files:write`
 - **THEN** the issued access token carries no claim about unattended writes
+
+### Requirement: Consent tells reading from changing
+
+The consent page SHALL say per area (the core or a module) that the client can see it for a read scope, and that it can see and change it for a write scope.
+
+#### Scenario: Read and write scopes are told apart
+
+- **WHEN** a client requests `files:read photos:read photos:write`
+- **THEN** the page says "See your files" and "See and change your photos", each once
 
 ### Requirement: Consent grants are bound to their resource
 

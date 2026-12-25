@@ -26,7 +26,9 @@ use stube_sdk::{CoreProblem, Principal, Problem};
 use crate::audit::{Audit, Entry};
 use crate::catalog::{Catalog, Enablement, TTL_MS, View};
 use crate::config::McpConfig;
-use crate::pipeline::{CallCtx, Dispatch, Pipeline};
+use crate::confirm::{Asking, Caller, Confirm};
+use crate::pipeline::{CallCtx, Dispatch, Gate, Pipeline};
+use crate::sessions::{Sessions, own_session};
 
 /// The server's `name` in `initialize`, which `Mcp-Name` must echo.
 pub const SERVER_NAME: &str = "stube";
@@ -162,12 +164,33 @@ impl ServerHandler for StubeMcp {
         // household turns the module off while the call runs (core-foundation D14).
         let scope = stube_sdk::TxScope::from_principal(principal)
             .map_err(|_| ErrorData::internal_error("the request has no household", None))?;
-        let ctx = CallCtx::new(principal.clone(), scope, context.ct.clone());
+        let caller = match self.catalog.entry(&request.name) {
+            Some(entry) => principal
+                .clone()
+                .with_scopes(entry.call_scopes(principal.scopes())),
+            None => principal.clone(),
+        };
+        let ctx = CallCtx::new(caller, scope, context.ct.clone());
         let args = request.arguments.map_or_else(
             || serde_json::Value::Object(serde_json::Map::new()),
             serde_json::Value::Object,
         );
         let arguments_hmac = self.audit.arguments_hmac(&args);
+        // Without the extension there is no gate, and nothing destructive runs.
+        let gate = context
+            .extensions
+            .get::<http::request::Parts>()
+            .and_then(|parts| parts.extensions.get::<Arc<Confirm>>())
+            .map(|confirm| Gate {
+                confirm,
+                caller: Caller {
+                    principal,
+                    asking: asking(&context),
+                    state: request.request_state.as_deref(),
+                    responses: request.input_responses.as_ref(),
+                },
+                audit: &self.audit,
+            });
         let started = Instant::now();
         let (result, verdict) = crate::replay::Call {
             pipeline: &self.pipeline,
@@ -175,6 +198,7 @@ impl ServerHandler for StubeMcp {
             view: &view,
             ctx: &ctx,
             audit: &self.audit,
+            gate,
             request: &context,
         }
         .run(args)
@@ -196,7 +220,23 @@ impl ServerHandler for StubeMcp {
                 })
                 .await;
         }
-        Ok(result?.into())
+        result
+    }
+}
+
+/// How the client can be asked: with the form mode of `elicitation` (an empty capability
+/// means forms), by the rules of the revision it speaks.
+fn asking(context: &RequestContext<RoleServer>) -> Asking<'_> {
+    let forms = context
+        .client_capabilities()
+        .and_then(|capabilities| capabilities.elicitation)
+        .is_some_and(|elicitation| elicitation.form.is_some() || elicitation.url.is_none());
+    if !forms {
+        Asking::Never
+    } else if protocol_version(context).as_str() >= ProtocolVersion::V_2026_07_28.as_str() {
+        Asking::Again
+    } else {
+        Asking::Waiting(context)
     }
 }
 
@@ -294,6 +334,8 @@ pub fn router(
     }));
     let catalog_for_service = Arc::clone(&catalog);
     let audit_for_service = Arc::clone(&audit);
+    let manager = Arc::new(LocalSessionManager::default());
+    let sessions = Arc::new(Sessions::new(Arc::clone(&manager)));
     let server = StreamableHttpService::new(
         move || {
             Ok(StubeMcp::new(
@@ -303,7 +345,7 @@ pub fn router(
                 Arc::clone(&audit_for_service),
             ))
         },
-        Arc::new(LocalSessionManager::default()),
+        manager,
         StreamableHttpServerConfig::default()
             .with_legacy_session_mode(true)
             .with_json_response(true)
@@ -332,6 +374,7 @@ pub fn router(
             headers,
             crate::peek::check_headers,
         ))
+        .layer(middleware::from_fn_with_state(sessions, own_session))
         .layer(middleware::from_fn(guard))
         .with_state(())
 }

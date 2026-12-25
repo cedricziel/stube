@@ -31,7 +31,7 @@ The contract lives in the core-foundation change (`openspec/changes/core-foundat
    | Emit or react to changes      | `EventType`, `EventSubscriber` (with `backfill: true` to see existing objects) | jobs-and-events              |
    | Search results                | `SearchSource`                                                                 | search-and-activity          |
    | Search-only hit summaries     | `SearchSource::summaries` (`SearchSummaries`; search only, no resolve)         | photos-online-search         |
-   | Links to your objects         | `ObjectResolver`, `ClientSurface`                                              | core-foundation              |
+   | Links to your objects         | `ObjectResolver` (`with_by_others` when someone else added or changed it: the question before a deletion says so), `ClientSurface` | core-foundation              |
    | Settings forms                | `SettingsSchema`                                                               | core-foundation              |
    | Instance-wide administration  | `RouteSpec` with `with_instance_admin()`, `InstanceSettingsSchema`             | files (D25)                  |
    | Portability                   | `Exporter`, `Importer`, `PurgeHook`, `SnapshotSource`                          | core-foundation              |
@@ -74,6 +74,8 @@ Mark or correct purchases with PUT `/api/tasks/v1/shopping/{id}/checked` or `tas
 
 Tasks uses the SDK default purge for its household tables. Its shared shopping data goes only in owner-authorized household exports under `tasks/shopping.json`. Account exports must omit it, including for members who can edit the list. The host checks `view` before object resolution and the module queries only the supplied IDs under forced RLS.
 Weekly chores use the same edit check. Resolve `tasks/chore` only after host authorization. List eligible accounts through household edit, hide former assignees and export `tasks/chores.json` only for the household.
+Pair GET and POST `/api/tasks/v1/chores` with `tasks_list_chores` and `tasks_add_chore`. Supply the global account ID from the household member list and a YYYY-MM-DD date. Both writes use authorized transactional replay.
+Use POST `/api/tasks/v1/chores/{id}/complete` or `tasks_complete_chore` with the displayed due date and explicit `take_over` flag. Refresh on conflict.
 
 ## Tests a module change needs
 

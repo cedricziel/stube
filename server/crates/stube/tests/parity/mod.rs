@@ -385,7 +385,8 @@ impl Fixture {
         &self.dir
     }
 
-    /// Records the approval every MCP call in these tests runs under.
+    /// Records the approval every MCP call in these tests runs under. It allows unattended
+    /// writes: REST has no question to compare a confirmation with.
     async fn approve(&self) {
         self.approve_account(self.account).await;
     }
@@ -398,8 +399,9 @@ impl Fixture {
             .unwrap();
         sqlx::query(
             "INSERT INTO core.mcp_approvals \
-               (id, household_id, account_id, client_id, scopes, tool_snapshot) \
-             VALUES ($1, $2, $3, $4, $5, $6)",
+               (id, household_id, account_id, client_id, scopes, tool_snapshot, \
+                unattended_writes) \
+             VALUES ($1, $2, $3, $4, $5, $6, true)",
         )
         .bind(Uuid::now_v7())
         .bind(self.home)
@@ -425,6 +427,9 @@ impl Fixture {
                 .chain([
                     "files_list".to_owned(),
                     "tasks_list_shopping".to_owned(),
+                    "tasks_list_chores".to_owned(),
+                    "tasks_add_chore".to_owned(),
+                    "tasks_complete_chore".to_owned(),
                     "tasks_add_item".to_owned(),
                     "tasks_set_checked".to_owned(),
                     "files_create_folder".to_owned(),
@@ -588,6 +593,17 @@ impl Fixture {
 
     /// A `tools/call` over `/mcp` with `token`.
     pub fn mcp_call(&self, token: &str, tool: &str, arguments: &Value) -> Reply {
+        self.mcp_call_as(token, tool, arguments, &json!({}))
+    }
+
+    /// [`Self::mcp_call`] from an app with `capabilities`.
+    pub fn mcp_call_as(
+        &self,
+        token: &str,
+        tool: &str,
+        arguments: &Value,
+        capabilities: &Value,
+    ) -> Reply {
         let body = json!({
             "jsonrpc": "2.0",
             "id": 1,
@@ -597,7 +613,7 @@ impl Fixture {
                 "arguments": arguments,
                 "_meta": {
                     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                    "io.modelcontextprotocol/clientCapabilities": {},
+                    "io.modelcontextprotocol/clientCapabilities": capabilities,
                 },
             },
         })

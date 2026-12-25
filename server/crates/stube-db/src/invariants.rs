@@ -52,6 +52,12 @@ const HELPER_DIGEST: &str = "sha256(convert_to(concat_ws('|', l.lanname, p.prosr
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum InvariantError {
+    /// A restore stopped before its last step.
+    #[error(
+        "a restore into this database did not finish. Start again with empty database and \
+         data volumes"
+    )]
+    UnfinishedRestore,
     /// The database role can bypass household isolation.
     #[error(
         "the database role cannot be used: {}. Stube needs a role that is not a superuser, \
@@ -158,6 +164,27 @@ pub async fn check_schema(db: &Db) -> Result<(), InvariantError> {
     } else {
         Err(InvariantError::Schema(violations))
     }
+}
+
+/// The empty schema that stands in the database while a restore is unfinished. A schema
+/// and not a table: the schema check the restore itself runs refuses other relations.
+pub const RESTORE_MARKER: &str = "stube_restore_incomplete";
+
+/// Refuses a database that a restore has not finished: it may still accept the sync
+/// states clients got before the restore, and its files may be missing.
+///
+/// # Errors
+///
+/// [`InvariantError::UnfinishedRestore`], or the database's error.
+pub async fn check_restore_finished(db: &Db) -> Result<(), InvariantError> {
+    let unfinished: bool = sqlx::query_scalar("SELECT to_regnamespace($1) IS NOT NULL")
+        .bind(RESTORE_MARKER)
+        .fetch_one(db.pool())
+        .await?;
+    if unfinished {
+        return Err(InvariantError::UnfinishedRestore);
+    }
+    Ok(())
 }
 
 async fn schema_violations(conn: &mut PgConnection) -> Result<Vec<String>, InvariantError> {

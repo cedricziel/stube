@@ -191,3 +191,50 @@ async fn resolve_guest_does_not_learn_an_invisible_space_name() {
         "the invisible space's name must not leak"
     );
 }
+
+/// `created_by` and `modified_by` of a managed node, and whether Alice reads that somebody
+/// else added or changed it.
+#[tokio::test]
+async fn somebody_elses_file_is_marked() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let ctx = context(db.db());
+    let (space, root) = home(&ctx, &alice).await;
+    let me = Some(alice.account_id().unwrap().uuid());
+    let other = Some(Uuid::now_v7());
+    let mut tx = begin(db.db(), h).await;
+    let mut files = Vec::new();
+    for (n, (created_by, modified_by, by_others)) in [
+        (me, None, false),
+        (me, me, false),
+        (other, None, true),
+        (me, other, true),
+        // Sent in through a link, by someone without an account.
+        (None, None, true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let name = format!("{n}.txt");
+        let id = file_with_content(&mut tx, space, root, &name, &[1; 32], None, 1).await;
+        sqlx::query("UPDATE m_files.nodes SET created_by = $2, modified_by = $3 WHERE id = $1")
+            .bind(id)
+            .bind(created_by)
+            .bind(modified_by)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        files.push((gid("file", id), by_others));
+    }
+    tx.commit().await.unwrap();
+    let ids: Vec<GlobalId> = files.iter().map(|(id, _)| id.clone()).collect();
+
+    let summaries = stube_files::resolvers::FileResolver
+        .resolve(&ctx, &TxScope::from_principal(&alice).unwrap(), &ids)
+        .await
+        .unwrap();
+
+    let marked: Vec<_> = summaries.into_iter().map(|s| (s.id, s.by_others)).collect();
+    assert_eq!(marked, files);
+}

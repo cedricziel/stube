@@ -1,4 +1,5 @@
 //! Offline Compose operations. No HTTP or MCP surface.
+mod finish;
 mod pg;
 mod restore;
 mod schedule;

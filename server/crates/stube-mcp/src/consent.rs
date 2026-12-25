@@ -6,26 +6,154 @@ use std::sync::Arc;
 
 use stube_sdk::events::{Events, NewEvent};
 use stube_sdk::mcp::{
-    ConsentChoice, ConsentExtension, ConsentItem, ConsentRequest, ConsentSection,
+    ConsentChoice, ConsentExtension, ConsentItem, ConsentRequest, ConsentSection, ToolAnnotations,
 };
 use stube_sdk::{
     AccountId, BoxFuture, ClientId, GlobalId, HouseholdId, HouseholdTx, Problem, Role,
 };
 
 use crate::approvals::Approvals;
+use crate::catalog::satisfies;
+use crate::confirm::{deletes, exposes};
 
 /// The event emitted when an approval is granted.
 pub const APPROVAL_CREATED: &str = "dev.stube.core.mcp-approval.created";
+
+/// The name of the choice stored as `unattended_writes`.
+const UNATTENDED: &str = "unattended_writes";
+
+/// The words beside that choice; a refused call tells the person to tick them.
+pub const UNATTENDED_LABEL: &str = "Let it delete or overwrite without asking me";
 
 /// One tool as the consent screen shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConsentTool {
     /// The full name, `<module>_<action>`.
     pub name: String,
+    /// The human title.
+    pub title: String,
     /// The scopes a call needs.
     pub scopes: Vec<String>,
-    /// Whether it can delete data.
-    pub destructive: bool,
+    /// What a call may do.
+    pub access: ToolAccess,
+    /// Whether a call may send data outside the household.
+    pub outside: bool,
+}
+
+/// What a tool may do to the household's data, from least to most.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ToolAccess {
+    /// It only reads.
+    See,
+    /// It may also change data.
+    Change,
+    /// It may also delete or overwrite data.
+    Delete,
+}
+
+impl ToolAccess {
+    const fn of(annotations: ToolAnnotations) -> Self {
+        if annotations.destructive {
+            Self::Delete
+        } else if annotations.read_only {
+            Self::See
+        } else {
+            Self::Change
+        }
+    }
+}
+
+impl ConsentTool {
+    /// The module that owns it, from the name's prefix.
+    fn owner(&self) -> &str {
+        self.name
+            .split_once('_')
+            .map_or(self.name.as_str(), |(module, _)| module)
+    }
+
+    fn item(&self) -> ConsentItem {
+        let access = match self.access {
+            ToolAccess::See => "can see",
+            ToolAccess::Change => "can see and change",
+            ToolAccess::Delete => "can see, change and delete",
+        };
+        let outside = if self.outside {
+            ", and send data outside your household"
+        } else {
+            ""
+        };
+        ConsentItem::new(
+            self.title.clone(),
+            format!("{access}{outside}"),
+            self.access == ToolAccess::Delete || self.outside,
+        )
+    }
+}
+
+/// The heading over the tools of the module `owner`.
+fn area_title(owner: &str) -> String {
+    if owner == stube_sdk::CORE_ID {
+        return "Account and household tools".to_owned();
+    }
+    let mut letters = owner.chars();
+    let first = letters.next().map(|letter| letter.to_ascii_uppercase());
+    format!(
+        "{}{} tools",
+        first.map_or_else(String::new, String::from),
+        letters.as_str()
+    )
+}
+
+/// When the agent asks before it changes something, and the choice to let it delete
+/// unasked. `None` when it only reads.
+fn changes(exposed: &[&ConsentTool], role: Role) -> Option<ConsentSection> {
+    let has = |access| {
+        exposed
+            .iter()
+            .any(|tool| tool.access == access && !tool.outside)
+    };
+    let deletes = has(ToolAccess::Delete);
+    let mut items = Vec::new();
+    if deletes {
+        items.push(ConsentItem::note(
+            "It asks you before it uses a tool that can delete or overwrite. If the app cannot \
+             ask, Stube refuses.",
+            false,
+        ));
+    }
+    if has(ToolAccess::Change) {
+        let what = if deletes { "other" } else { "these" };
+        items.push(ConsentItem::note(
+            format!("It can make {what} changes without asking you each time."),
+            true,
+        ));
+    }
+    if exposed.iter().any(|tool| tool.outside) {
+        let choice = if deletes && role != Role::Guest {
+            ", whatever you choose here"
+        } else {
+            ""
+        };
+        items.push(ConsentItem::note(
+            format!("Tools that send data outside your household always ask{choice}."),
+            false,
+        ));
+    }
+    if items.is_empty() {
+        return None;
+    }
+    let section = ConsentSection::new("Changes", items);
+    // Offered only where it changes something, and not to a guest, who cannot let an agent
+    // act on the household's data unwatched.
+    Some(if deletes && role != Role::Guest {
+        section.with_choices(vec![ConsentChoice::new(
+            UNATTENDED,
+            UNATTENDED_LABEL,
+            false,
+        )])
+    } else {
+        section
+    })
 }
 
 /// The person's approval surface for `/mcp`.
@@ -54,19 +182,26 @@ impl Consent {
         }
     }
 
-    /// The screen over every tool of `catalog`, with the scopes each call needs and whether
-    /// its contribution marks it destructive; a tool without a contribution is shown as a
-    /// plain one.
+    /// The screen over every tool of `catalog`, with the scopes each call needs and what its
+    /// contribution says it may do; a tool without a contribution is shown as one that
+    /// can delete.
     #[must_use]
     pub fn for_catalog(catalog: &crate::catalog::Catalog, approvals: Arc<dyn Approvals>) -> Self {
         let tools = catalog
             .entries()
-            .map(|entry| ConsentTool {
-                name: entry.name().to_owned(),
-                scopes: entry.scopes().to_vec(),
-                destructive: entry
-                    .tool()
-                    .is_some_and(|tool| tool.annotations.destructive),
+            .map(|entry| {
+                let tool = entry.tool();
+                ConsentTool {
+                    name: entry.name().to_owned(),
+                    title: tool.map_or_else(|| entry.name().to_owned(), |tool| tool.title.clone()),
+                    scopes: entry.scopes().to_vec(),
+                    // Without a contribution nothing is known, so assume the most.
+                    access: match tool {
+                        Some(tool) if !deletes(tool) => ToolAccess::of(tool.annotations),
+                        _ => ToolAccess::Delete,
+                    },
+                    outside: tool.is_some_and(exposes),
+                }
             })
             .collect();
         Self::new(tools, approvals)
@@ -81,9 +216,10 @@ impl Consent {
 
     /// The tools a grant with `scopes` exposes.
     fn exposed(&self, scopes: &[String]) -> Vec<&ConsentTool> {
+        let held = scopes.iter().cloned().collect();
         self.tools
             .iter()
-            .filter(|tool| tool.scopes.iter().all(|scope| scopes.contains(scope)))
+            .filter(|tool| tool.scopes.iter().all(|scope| satisfies(&held, scope)))
             .collect()
     }
 }
@@ -117,40 +253,17 @@ impl ConsentExtension for Consent {
     }
 
     fn sections(&self, req: &ConsentRequest<'_>) -> Vec<ConsentSection> {
-        let items: Vec<ConsentItem> = self
-            .exposed(req.scopes)
-            .into_iter()
-            .map(|tool| {
-                ConsentItem::new(
-                    tool.name.clone(),
-                    if tool.destructive {
-                        "deletes data".to_owned()
-                    } else {
-                        "reads or edits data".to_owned()
-                    },
-                    tool.destructive,
-                )
-            })
-            .collect();
-        let mut sections = vec![ConsentSection::new("The agent may use", items)];
-        // A guest cannot let the agent act without them watching.
-        if req.role != Role::Guest {
-            sections.push(
-                ConsentSection::new(
-                    "When you are away",
-                    vec![ConsentItem::new(
-                        "Unattended write tools",
-                        "the agent may change data while you are not watching",
-                        true,
-                    )],
-                )
-                .with_choices(vec![ConsentChoice::new(
-                    "unattended_writes",
-                    "Allow unattended writes",
-                    false,
-                )]),
-            );
+        let exposed = self.exposed(req.scopes);
+        let changes = changes(&exposed, req.role);
+        let mut areas: BTreeMap<&str, Vec<ConsentItem>> = BTreeMap::new();
+        for tool in exposed {
+            areas.entry(tool.owner()).or_default().push(tool.item());
         }
+        let mut sections: Vec<ConsentSection> = areas
+            .into_iter()
+            .map(|(owner, items)| ConsentSection::new(area_title(owner), items))
+            .collect();
+        sections.extend(changes);
         sections
     }
 
@@ -161,13 +274,14 @@ impl ConsentExtension for Consent {
         choices: &'a BTreeMap<String, bool>,
     ) -> BoxFuture<'a, Result<(), Problem>> {
         Box::pin(async move {
-            let snapshot = self
-                .exposed(req.scopes)
+            let exposed = self.exposed(req.scopes);
+            // Only what the page offered counts, whatever was posted.
+            let unattended = choices.get(UNATTENDED) == Some(&true)
+                && changes(&exposed, req.role).is_some_and(|section| !section.choices.is_empty());
+            let snapshot = exposed
                 .into_iter()
                 .map(|tool| tool.name.clone())
                 .collect::<Vec<_>>();
-            let unattended = choices.get("unattended_writes").copied().unwrap_or(false)
-                && req.role != Role::Guest;
             // A renewed grant replaces the active one: the partial unique index allows one
             // live approval per (household, account, client).
             sqlx::query(
@@ -231,6 +345,8 @@ mod tests {
     use std::sync::Mutex;
 
     use super::*;
+    use stube_sdk::Role;
+
     use crate::approvals::Approval;
 
     /// Approvals that answer what they were told, and record lookups.
@@ -248,19 +364,43 @@ mod tests {
         }
     }
 
+    fn tool(name: &str, title: &str, scope: &str, access: ToolAccess) -> ConsentTool {
+        ConsentTool {
+            name: name.to_owned(),
+            title: title.to_owned(),
+            scopes: vec![scope.to_owned()],
+            access,
+            outside: false,
+        }
+    }
+
     fn tools() -> Vec<ConsentTool> {
         vec![
-            ConsentTool {
-                name: "core_whoami".to_owned(),
-                scopes: vec!["core:read".to_owned()],
-                destructive: false,
-            },
-            ConsentTool {
-                name: "files_delete".to_owned(),
-                scopes: vec!["files:write".to_owned()],
-                destructive: true,
-            },
+            tool("core_whoami", "Who am I", "core:read", ToolAccess::See),
+            tool(
+                "files_delete",
+                "Delete file",
+                "files:write",
+                ToolAccess::Delete,
+            ),
         ]
+    }
+
+    /// The titles, labels and details of every section, one line each.
+    fn lines(tools: Vec<ConsentTool>, scopes: &[&str]) -> Vec<String> {
+        let consent = Consent::new(tools, Arc::new(Fixed(Mutex::new(None))));
+        let scopes: Vec<String> = scopes.iter().map(|&s| s.to_owned()).collect();
+        consent
+            .sections(&request(&scopes, Role::Member, &ClientId::new("agent")))
+            .into_iter()
+            .flat_map(|section| {
+                let items = section
+                    .items
+                    .into_iter()
+                    .map(|item| format!("{}: {}", item.label, item.detail));
+                std::iter::once(format!("# {}", section.title)).chain(items.collect::<Vec<_>>())
+            })
+            .collect()
     }
 
     fn request<'a>(scopes: &'a [String], role: Role, client: &'a ClientId) -> ConsentRequest<'a> {
@@ -314,37 +454,210 @@ mod tests {
         assert!(needed);
     }
 
-    #[tokio::test]
-    async fn lists_tools_for_requested_scopes() {
-        let consent = Consent::new(tools(), Arc::new(Fixed(Mutex::new(None))));
-        let scopes = vec!["core:read".to_owned(), "files:write".to_owned()];
+    #[test]
+    fn tools_say_per_area_what_they_may_do() {
+        let tools = || {
+            vec![
+                tool(
+                    "core_list_households",
+                    "List households",
+                    "core:read",
+                    ToolAccess::See,
+                ),
+                tool("files_list", "List folder", "files:read", ToolAccess::See),
+                tool(
+                    "files_write",
+                    "Create file",
+                    "files:write",
+                    ToolAccess::Change,
+                ),
+                tool(
+                    "files_delete",
+                    "Delete file",
+                    "files:write",
+                    ToolAccess::Delete,
+                ),
+                ConsentTool {
+                    outside: true,
+                    ..tool(
+                        "photos_publish",
+                        "Publish album",
+                        "photos:write",
+                        ToolAccess::Delete,
+                    )
+                },
+            ]
+        };
+        assert_eq!(
+            lines(
+                tools(),
+                &["core:read", "files:read", "files:write", "photos:write"]
+            ),
+            [
+                "# Account and household tools",
+                "List households: can see",
+                "# Files tools",
+                "List folder: can see",
+                "Create file: can see and change",
+                "Delete file: can see, change and delete",
+                "# Photos tools",
+                "Publish album: can see, change and delete, and send data outside your household",
+                "# Changes",
+                ": It asks you before it uses a tool that can delete or overwrite. If the app cannot ask, \
+                 Stube refuses.",
+                ": It can make other changes without asking you each time.",
+                ": Tools that send data outside your household always ask, whatever you choose \
+                 here.",
+            ]
+        );
+        // Nothing to write, so nothing to warn about.
+        assert_eq!(
+            lines(tools(), &["core:read", "files:read"]),
+            [
+                "# Account and household tools",
+                "List households: can see",
+                "# Files tools",
+                "List folder: can see",
+            ]
+        );
+    }
 
-        let sections = consent.sections(&request(&scopes, Role::Member, &ClientId::new("agent")));
+    #[test]
+    fn write_lists_the_read_tools_of_its_own_area_only() {
+        let catalog = || {
+            vec![
+                tool("core_admin", "Administer", "core:admin", ToolAccess::See),
+                tool("core_whoami", "Who am I", "core:read", ToolAccess::See),
+                tool("files_list", "List folder", "files:read", ToolAccess::See),
+                tool("photos_list", "List photos", "photos:read", ToolAccess::See),
+            ]
+        };
 
-        let names: Vec<&str> = sections[0]
-            .items
-            .iter()
-            .map(|item| item.label.as_str())
-            .collect();
-        assert_eq!(names, ["core_whoami", "files_delete"]);
-        assert!(sections[0].items[1].destructive);
-        assert!(sections.iter().any(|section| !section.choices.is_empty()));
+        assert_eq!(
+            lines(catalog(), &["files:write"]),
+            ["# Files tools", "List folder: can see"]
+        );
+        assert_eq!(
+            lines(catalog(), &["core:write"]),
+            ["# Account and household tools", "Who am I: can see"]
+        );
+        // Administration neither follows from another scope nor brings one.
+        assert_eq!(lines(catalog(), &["instance:admin"]), Vec::<String>::new());
+        assert_eq!(
+            lines(catalog(), &["core:admin"]),
+            ["# Account and household tools", "Administer: can see"]
+        );
     }
 
     #[tokio::test]
-    async fn guest_gets_no_unattended_choice() {
-        let consent = Consent::new(tools(), Arc::new(Fixed(Mutex::new(None))));
-        let scopes = vec!["core:read".to_owned()];
+    async fn an_approval_from_before_write_implied_read_is_asked_again() {
+        let approval = Approval {
+            tool_snapshot: vec!["files_delete".to_owned()],
+            scopes: vec!["files:write".to_owned()],
+            unattended_writes: false,
+            version: 1,
+        };
+        let mut catalog = tools();
+        catalog.push(tool(
+            "files_list",
+            "List folder",
+            "files:read",
+            ToolAccess::See,
+        ));
+        let consent = Consent::new(catalog, Arc::new(Fixed(Mutex::new(Some(approval)))));
 
-        let sections = consent.sections(&request(&scopes, Role::Guest, &ClientId::new("agent")));
+        let needed = consent
+            .needs_consent(
+                AccountId::new(),
+                &ClientId::new("agent"),
+                HouseholdId::new(),
+            )
+            .await
+            .unwrap();
 
-        assert!(sections.iter().all(|section| section.choices.is_empty()));
-        // The usual member does see it.
+        assert!(needed);
+    }
+
+    #[test]
+    fn access_follows_the_annotations() {
+        for (read_only, destructive, access) in [
+            (true, false, ToolAccess::See),
+            (false, false, ToolAccess::Change),
+            (false, true, ToolAccess::Delete),
+        ] {
+            let annotations = ToolAnnotations::new(read_only, destructive, true, false);
+            assert_eq!(ToolAccess::of(annotations), access);
+        }
+    }
+
+    #[test]
+    fn the_core_catalog_only_sees() {
+        let tools = crate::core_tools::tools().unwrap();
+        let catalog = crate::catalog::Catalog::new(
+            tools
+                .into_iter()
+                .map(|tool| (format!("core_{}", tool.action), tool)),
+        );
+        let consent = Consent::for_catalog(&catalog, Arc::new(Fixed(Mutex::new(None))));
+        let scopes = ["core:read".to_owned()];
+        let sections = consent.sections(&request(&scopes, Role::Member, &ClientId::new("agent")));
+        assert_eq!(sections.len(), 1);
         assert!(
-            consent
-                .sections(&request(&scopes, Role::Member, &ClientId::new("agent")))
+            sections[0]
+                .items
                 .iter()
-                .any(|section| !section.choices.is_empty())
+                .any(|item| item.label == "List households")
+        );
+        assert!(
+            sections[0]
+                .items
+                .iter()
+                .all(|item| item.detail == "can see")
+        );
+    }
+
+    #[test]
+    fn choice_is_offered_when_a_tool_can_delete_and_never_to_guests() {
+        let offered = |access, outside, role| {
+            let tools = vec![ConsentTool {
+                outside,
+                ..tool("files_x", "Do it", "files:write", access)
+            }];
+            let consent = Consent::new(tools, Arc::new(Fixed(Mutex::new(None))));
+            let scopes = vec!["files:write".to_owned()];
+            consent
+                .sections(&request(&scopes, role, &ClientId::new("agent")))
+                .into_iter()
+                .flat_map(|section| section.choices)
+                .collect::<Vec<_>>()
+        };
+
+        for role in [Role::Owner, Role::Admin, Role::Member] {
+            let choices = offered(ToolAccess::Delete, false, role);
+            assert_eq!(
+                choices,
+                [ConsentChoice::new(UNATTENDED, UNATTENDED_LABEL, false)]
+            );
+        }
+        let none: [ConsentChoice; 0] = [];
+        assert_eq!(offered(ToolAccess::Delete, false, Role::Guest), none);
+        // Where the box would change nothing, there is none.
+        assert_eq!(offered(ToolAccess::Change, false, Role::Member), none);
+        assert_eq!(offered(ToolAccess::Delete, true, Role::Member), none);
+        assert_eq!(offered(ToolAccess::See, false, Role::Member), none);
+    }
+
+    #[test]
+    fn changes_that_never_ask_are_said_so() {
+        let write = vec![tool(
+            "files_write",
+            "Create file",
+            "files:write",
+            ToolAccess::Change,
+        )];
+        assert_eq!(
+            lines(write, &["files:write"]).last().unwrap(),
+            ": It can make these changes without asking you each time."
         );
     }
 }

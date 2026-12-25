@@ -108,6 +108,21 @@ The server SHALL accept tokens for MCP clients identified either by a Client ID 
 - **WHEN** a token with scopes `core:read files:read` calls `tools/list` on an instance whose `files` module contributes `files_search` (read-only) and `files_delete` (destructive)
 - **THEN** the list contains `core_whoami` and `files_search` and not `files_delete`
 
+#### Scenario: Write lists and runs the read tools of its area
+
+- **WHEN** a client is approved for `files:write` only and calls `files_list`
+- **THEN** the consent lists `files_list`, `tools/list` returns it, and the call runs with `files:read` added for this call only
+
+#### Scenario: Write does not reach another area or administration
+
+- **WHEN** a token holds only `files:write`, or only `core:admin` or `instance:admin`
+- **THEN** a tool that requires `core:read` or `photos:read` is not listed, and calling it is answered with `403`
+
+#### Scenario: Earlier approval gains nothing
+
+- **WHEN** an approval for `files:write` was recorded without `files_list`
+- **THEN** `files_list` stays hidden and unknown to that client, and its next authorization asks for consent again
+
 #### Scenario: Write implies read
 
 - **WHEN** a token with scopes `core:read files:write` calls `tools/list`
@@ -148,17 +163,26 @@ For resource `<public_url>/mcp`, consent SHALL be requested whenever the (househ
 
 ### Requirement: Consent lists agent abilities per household
 
-The MCP consent SHALL require choosing one household where the user is a member. It SHALL list every tool the requested scopes would expose, with its title and whether it is read-only or destructive. It SHALL record an approval for (household, account, client) with the granted scopes and the names of the tools shown.
+The MCP consent SHALL require choosing one household where the user is a member. It SHALL list every tool the requested scopes would expose by its title, grouped by the module that owns it. It SHALL record an approval for (household, account, client) with the granted scopes and the names of the tools shown.
 
 #### Scenario: Consent lists tools for the requested scopes
 
 - **WHEN** a client requests `core:read files:write` for `<public_url>/mcp` and the user reaches consent
-- **THEN** the consent lists `core_whoami`, `files_search` and `files_delete`, marks `files_delete` destructive, and asks for one household
+- **THEN** the consent lists `core_whoami`, `files_search` and `files_delete`, says that `files_delete` can see, change and delete, and asks for one household
 
 #### Scenario: Declined consent issues nothing
 
 - **WHEN** the user declines the consent
 - **THEN** no approval is recorded and the client receives `error=access_denied` at its redirect URI
+
+### Requirement: Consent says what each tool may do
+
+For each tool the MCP consent SHALL say, from the tool's annotations and exposure, whether it can see, can see and change, or can see, change and delete, and whether it can send data outside the household. It SHALL NOT say less than the tool may do.
+
+#### Scenario: Read-only tool
+
+- **WHEN** a client requests only `core:read` for `<public_url>/mcp` and the user reaches consent
+- **THEN** every tool is listed as "can see", and nothing on the page says that the client can change data
 
 ### Requirement: Tools added after approval stay hidden
 
@@ -169,9 +193,18 @@ Tools that were not in an approval's tool snapshot SHALL NOT be listed or callab
 - **WHEN** an upgrade adds `files_purge` and an agent approved before the upgrade calls `tools/list` and then `files_purge`
 - **THEN** `files_purge` is not listed, and the call returns JSON-RPC error `-32602`
 
+### Requirement: Consent says what asks first
+
+The consent SHALL say, for the listed tools: that the client asks before it uses a tool that can delete or overwrite, that other changes happen without asking each time, and that tools which expose data outside the household always ask. It SHALL leave out each sentence that applies to no listed tool.
+
+#### Scenario: Client that only adds data
+
+- **WHEN** a member reaches consent for a scope whose tools can change but not delete or overwrite
+- **THEN** the page says "It can make these changes without asking you each time." and offers no unattended-writes choice
+
 ### Requirement: Unattended write approval
 
-The consent SHALL offer a separate, default-off choice to approve the client for unattended writes, and SHALL store that choice on the approval. Only a member with role `owner`, `admin` or `member` SHALL be able to enable it. A `guest` SHALL NOT be offered the choice. The consent SHALL state that tools which expose data outside the household always ask.
+When a listed tool is destructive and keeps data inside the household, the consent SHALL offer a separate, default-off choice to let the client use such tools without asking, and SHALL store it on the approval. Only a member with role `owner`, `admin` or `member` SHALL be able to enable it; a `guest` SHALL NOT be offered it.
 
 #### Scenario: Unattended writes recorded
 
@@ -182,6 +215,34 @@ The consent SHALL offer a separate, default-off choice to approve the client for
 
 - **WHEN** a guest of the household reaches consent for `files:write`
 - **THEN** the unattended-writes choice is absent and the approval has `unattended_writes` false
+
+### Requirement: A changed choice applies to the next call
+
+The server SHALL decide whether a destructive tool may run from the stored approval as a whole (its tools, scopes and choice), not from the request-path approval cache. A destructive tool that the stored approval does not list SHALL be treated as unknown.
+
+#### Scenario: Refused client is approved again
+
+- **WHEN** a destructive call was refused because the client cannot ask, and the member approves the client again with the choice ticked
+- **THEN** the same call runs at once
+
+#### Scenario: Replaced approval lists fewer tools
+
+- **WHEN** the member replaces an approval with one for fewer scopes, and the client calls a destructive tool that only the old one listed, with its old token
+- **THEN** the call returns JSON-RPC error `-32602` and nothing runs, also while the old approval is still cached
+
+### Requirement: The choice ends with the membership
+
+The choice SHALL NOT count while the caller is a `guest`, also when they made it as a member. When the member becomes a `guest` or leaves the household, the server SHALL clear the choice from their approvals there, so that a later promotion or return does not restore it.
+
+#### Scenario: Member with the choice becomes a guest
+
+- **WHEN** a member who ticked the choice becomes a `guest`, and the client calls a destructive tool
+- **THEN** the server asks, or refuses when the client cannot ask
+
+#### Scenario: Former guest is promoted again
+
+- **WHEN** a member who ticked the choice becomes a `guest` and later a member again, and the client calls a destructive tool
+- **THEN** the server asks, or refuses when the client cannot ask, until the member approves the client again with the choice ticked
 
 ### Requirement: Approval required on every request
 

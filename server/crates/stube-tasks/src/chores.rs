@@ -5,8 +5,8 @@ use serde::Serialize;
 use serde_json::json;
 use std::collections::BTreeSet;
 use stube_sdk::{
-    BoxFuture, FieldError, GlobalId, HouseholdTx, ModuleCtx, ObjectResolver, ObjectSummary, Page,
-    PageRequest, Principal, Problem, TxScope,
+    BoxFuture, CoreProblem, FieldError, GlobalId, HouseholdTx, ModuleCtx, ObjectResolver,
+    ObjectSummary, Page, PageRequest, Principal, Problem, TxScope,
     authz::{AuthzTypeDef, ObjectRef},
     db::sqlx,
     exports::ExportSink,
@@ -32,7 +32,7 @@ pub struct Chore {
     /// Next occurrence as a calendar date.
     pub due_on: String,
     /// Only present while the assignee can edit the household.
-    pub assignee: Option<Uuid>,
+    pub assignee: Option<stube_sdk::AccountId>,
 }
 
 async fn editors(ctx: &ModuleCtx, tx: &mut HouseholdTx) -> Result<BTreeSet<Uuid>, Problem> {
@@ -62,14 +62,20 @@ fn date(value: &str) -> Result<Date, Problem> {
 
 /// A transaction authorized for household chores.
 #[derive(Debug)]
-pub struct Chores(HouseholdTx);
+pub struct Chores(HouseholdTx, stube_sdk::AccountId);
+impl From<Shopping> for Chores {
+    fn from(shop: Shopping) -> Self {
+        let caller = shop.1;
+        Self(shop.into_transaction(), caller)
+    }
+}
 impl Chores {
     /// Checks current household access, including before replay.
     ///
     /// # Errors
     /// Returns forbidden without household edit.
     pub async fn open(ctx: &ModuleCtx, p: &Principal) -> Result<Self, Problem> {
-        Ok(Self(Shopping::open(ctx, p).await?.into_transaction()))
+        Shopping::open(ctx, p).await.map(Self::from)
     }
     /// Assign a weekly chore to a current editor.
     ///
@@ -106,6 +112,59 @@ impl Chores {
             id,
             title: title.to_owned(),
             due_on: due_on.to_owned(),
+            assignee: Some(
+                stube_sdk::AccountId::from_uuid(assignee).map_err(|e| Problem::internal(&e))?,
+            ),
+        })
+    }
+    /// Advance the occurrence shown to the caller by exactly one week.
+    ///
+    /// # Errors
+    /// A stale date or a changed assignment needs a fresh read. Taking over
+    /// is explicit and applies only when the former assignee is ineligible.
+    pub async fn complete(
+        &mut self,
+        ctx: &ModuleCtx,
+        id: Uuid,
+        due_on: &str,
+        take_over: bool,
+    ) -> Result<Chore, Problem> {
+        let row: Option<(String, Date, Uuid)> =
+            sqlx::query_as("SELECT title,due_on,assignee FROM chores WHERE id=$1 FOR UPDATE")
+                .bind(id)
+                .fetch_optional(self.0.conn())
+                .await
+                .map_err(|e| Problem::internal(&e))?;
+        let allowed = editors(ctx, &mut self.0).await?;
+        if !allowed.contains(&self.1.uuid()) {
+            return Err(Problem::core(CoreProblem::Forbidden));
+        }
+        let (title, current, account) = row.ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+        let expected = date(due_on)?;
+        let needs_takeover = !allowed.contains(&account);
+        if expected != current || take_over != needs_takeover {
+            return Err(Problem::core(CoreProblem::Conflict));
+        }
+        let assignee = if take_over {
+            self.1
+        } else {
+            stube_sdk::AccountId::from_uuid(account).map_err(|e| Problem::internal(&e))?
+        };
+        let next = current
+            .checked_add(stube_sdk::time::Duration::days(7))
+            .filter(|d| d.year() <= 9999)
+            .ok_or_else(|| invalid("/due_on"))?;
+        sqlx::query("UPDATE chores SET due_on=$2,assignee=$3,updated_at=now() WHERE id=$1")
+            .bind(id)
+            .bind(next)
+            .bind(assignee.uuid())
+            .execute(self.0.conn())
+            .await
+            .map_err(|e| Problem::internal(&e))?;
+        Ok(Chore {
+            id,
+            title,
+            due_on: next.to_string(),
             assignee: Some(assignee),
         })
     }
@@ -158,7 +217,9 @@ pub async fn list(
             id,
             title,
             due_on: due.to_string(),
-            assignee: allowed.get(&account).copied(),
+            assignee: allowed
+                .get(&account)
+                .and_then(|id| stube_sdk::AccountId::from_uuid(*id).ok()),
         })
         .collect();
     Ok(Page { items, next_cursor })

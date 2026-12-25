@@ -194,6 +194,27 @@ final class FilesBackupClient {
 
   final StubeClient _client;
 
+  /// `POST /nodes/exists`: which of at most 100 [ids] the server still has, in the trash or
+  /// not, and which it has not. An id in neither set is not told.
+  Future<({Set<String> exists, Set<String> gone})> existingNodes(
+    List<String> ids,
+  ) async {
+    final body = await _client.post<Object?>(
+      '$_filesApi/nodes/exists',
+      body: {'ids': ids},
+    );
+    if (body case {
+      'exists': final List<Object?> exists,
+      'gone': final List<Object?> gone,
+    }) {
+      return (
+        exists: exists.whereType<String>().toSet(),
+        gone: gone.whereType<String>().toSet(),
+      );
+    }
+    throw const FilesAnswerMalformed('existingNodes');
+  }
+
   /// `POST /folders` with `ensure`: the folder at [path] below the home space, with every
   /// missing folder of the path made (`mkdir -p`).
   Future<FilesNode> ensureHomeFolder(String path) async {

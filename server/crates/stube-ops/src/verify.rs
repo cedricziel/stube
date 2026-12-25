@@ -10,7 +10,7 @@ use stube_db::{Db, DbSettings, invariants};
 use url::Url;
 use uuid::Uuid;
 
-use super::{Error, Object, Result, checksum, pg, setting};
+use super::{Error, Object, Result, checksum, finish, pg, setting};
 
 #[derive(Deserialize)]
 pub(super) struct Manifest {
@@ -190,12 +190,7 @@ pub(super) fn credentials() -> Result<(Url, Url)> {
     Ok((app, admin))
 }
 
-pub(super) async fn load(
-    set: &Path,
-    manifest: &Manifest,
-    app: &Url,
-    admin: &mut PgConnection,
-) -> Result<()> {
+pub(super) async fn load(set: &Path, manifest: &Manifest, app: &Url, admin: &Url) -> Result<()> {
     let db = Db::connect_lazy(&DbSettings {
         url: app.to_string(),
         max_connections: 1,
@@ -205,8 +200,10 @@ pub(super) async fn load(
     invariants::check_role(&db)
         .await
         .map_err(|_| Error::Config)?;
+    finish::mark(admin).await?;
     // Schema-filtered dumps omit the extension supplying the UUID GIN operator class.
-    admin
+    PgConnection::connect(admin.as_str())
+        .await?
         .execute("CREATE EXTENSION IF NOT EXISTS btree_gin WITH SCHEMA public")
         .await?;
     pg::restore(app, &set.join("database.dump")).await?;
@@ -272,7 +269,8 @@ pub(super) async fn load(
 async fn scratch(set: &Path, m: &Manifest, app: &Url, admin: &Url) -> Result<()> {
     let mut conn = PgConnection::connect(admin.as_str()).await?;
     conn.execute("CREATE EXTENSION vector").await?;
-    load(set, m, app, &mut conn).await
+    load(set, m, app, admin).await?;
+    finish::finish(admin).await
 }
 
 // A disconnected backend may still commit CREATE DATABASE. A session
