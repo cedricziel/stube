@@ -8,7 +8,9 @@ use http::StatusCode;
 use stube_sdk::HouseholdId;
 
 use common::Fixture;
-use common::consent::{Answering, READ_TITLE, READ_TOOL, Spy, WRITE_TITLE, WRITE_TOOL, approvals};
+use common::consent::{
+    Answering, CHOICE, CHOICE_LABEL, READ_TITLE, READ_TOOL, Spy, WRITE_TITLE, WRITE_TOOL, approvals,
+};
 use common::oauth::{Browser, TOOL, TOOL_REDIRECT, codes, dynamic_client, params, web_client};
 use stube_identity::oauth::clients::{APP_CLIENT_ID, APP_PRIVATE_USE_REDIRECT};
 
@@ -232,12 +234,16 @@ async fn mcp_sections_rendered_and_granted_atomically() {
     assert!(page.body.contains(READ_TITLE), "{}", page.body);
     assert!(page.body.contains(WRITE_TITLE), "{}", page.body);
     assert!(page.body.contains("can see, change and delete"));
-    assert!(page.body.contains("Allow unattended writes"));
+    assert!(page.body.contains(
+        "<li class=\"warning\">It can make these changes and deletions without asking you each time.</li>"
+    ));
+    assert!(!page.body.contains("unattended"), "{}", page.body);
+    assert!(page.body.contains(CHOICE_LABEL));
     assert_eq!(spy.granted_calls(), 0);
     assert_eq!(approvals(&fx).await.len(), 0);
     assert_eq!(grants(&fx).await.len(), 0);
 
-    let field = format!("choice.{household}.unattended_writes");
+    let field = format!("choice.{household}.{CHOICE}");
     let answer = browser
         .decide_with(&page, "allow", None, &[(field.as_str(), "on")])
         .await;
@@ -253,35 +259,39 @@ async fn mcp_sections_rendered_and_granted_atomically() {
             TOOL.to_owned(),
             vec!["files:read".to_owned(), "files:write".to_owned()],
             vec![READ_TOOL.to_owned(), WRITE_TOOL.to_owned()],
-            true
+            false
         )]
     );
     assert_eq!(spy.granted_calls(), 1);
+    assert_eq!(spy.choices.lock().unwrap().get(CHOICE), Some(&true));
     assert_eq!(codes(&fx).await[0].household, Some(household.uuid()));
 }
 
 #[tokio::test]
 async fn unchecked_choice_is_off_and_forged_choices_are_ignored() {
     let fx = Fixture::new().await;
-    Spy::attach(&fx).await;
+    let spy = Spy::attach(&fx).await;
     let (browser, _) = signed_in_member(&fx).await;
     let page = browser
         .authorize(&mcp_params(TOOL, TOOL_REDIRECT, "files:read"))
         .await;
 
     // A choice of another household and an unknown choice name change nothing.
-    let other = format!("choice.{}.unattended_writes", HouseholdId::new());
+    let other = format!("choice.{}.{CHOICE}", HouseholdId::new());
     let answer = browser
         .decide_with(
             &page,
             "allow",
             None,
-            &[(other.as_str(), "on"), ("unattended_writes", "on")],
+            &[(other.as_str(), "on"), (CHOICE, "on")],
         )
         .await;
 
     assert!(answer.param("code").is_some());
-    assert!(!approvals(&fx).await[0].3);
+    assert_eq!(
+        *spy.choices.lock().unwrap(),
+        [(CHOICE.to_owned(), false)].into_iter().collect()
+    );
 }
 
 #[tokio::test]

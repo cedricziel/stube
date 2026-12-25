@@ -6,12 +6,9 @@ use std::sync::Arc;
 
 use stube_sdk::events::{Events, NewEvent};
 use stube_sdk::mcp::{
-    ConsentChoice, ConsentExtension, ConsentItem, ConsentRequest, ConsentSection, Exposure,
-    ToolAnnotations,
+    ConsentExtension, ConsentItem, ConsentRequest, ConsentSection, Exposure, ToolAnnotations,
 };
-use stube_sdk::{
-    AccountId, BoxFuture, ClientId, GlobalId, HouseholdId, HouseholdTx, Problem, Role,
-};
+use stube_sdk::{AccountId, BoxFuture, ClientId, GlobalId, HouseholdId, HouseholdTx, Problem};
 
 use crate::approvals::Approvals;
 
@@ -33,8 +30,8 @@ pub struct ConsentTool {
     pub outside: bool,
 }
 
-/// What a tool may do to the household's data.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What a tool may do to the household's data, from least to most.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ToolAccess {
     /// It only reads.
     See,
@@ -123,9 +120,9 @@ impl Consent {
         }
     }
 
-    /// The screen over every tool of `catalog`, with the scopes each call needs and whether
-    /// what its contribution says it may do; a tool without a contribution is shown as one
-    /// that changes data.
+    /// The screen over every tool of `catalog`, with the scopes each call needs and what its
+    /// contribution says it may do; a tool without a contribution is shown as one that
+    /// changes data.
     #[must_use]
     pub fn for_catalog(catalog: &crate::catalog::Catalog, approvals: Arc<dyn Approvals>) -> Self {
         let tools = catalog
@@ -194,7 +191,7 @@ impl ConsentExtension for Consent {
 
     fn sections(&self, req: &ConsentRequest<'_>) -> Vec<ConsentSection> {
         let exposed = self.exposed(req.scopes);
-        let changes = exposed.iter().any(|tool| tool.access != ToolAccess::See);
+        let most = exposed.iter().map(|tool| tool.access).max();
         let mut areas: BTreeMap<&str, Vec<ConsentItem>> = BTreeMap::new();
         for tool in exposed {
             areas.entry(tool.owner()).or_default().push(tool.item());
@@ -203,25 +200,19 @@ impl ConsentExtension for Consent {
             .into_iter()
             .map(|(owner, items)| ConsentSection::new(area_title(owner), items))
             .collect();
-        // A guest cannot let the agent act without them watching, and an agent that only
-        // reads has nothing to leave unwatched.
-        if changes && req.role != Role::Guest {
-            sections.push(
-                ConsentSection::new(
-                    "When you are away",
-                    vec![ConsentItem::new(
-                        "Unattended write tools",
-                        "the agent may change data while you are not watching",
-                        true,
-                    )],
-                )
-                .with_choices(vec![ConsentChoice::new(
-                    "unattended_writes",
-                    "Allow unattended writes",
-                    false,
-                )]),
-            );
-        }
+        // Nothing asks before a tool runs yet (mcp-host task group 9), so the page says so
+        // instead of offering an unattended-writes choice that would change nothing.
+        let without_asking = match most {
+            Some(ToolAccess::Delete) => {
+                "It can make these changes and deletions without asking you each time."
+            }
+            Some(ToolAccess::Change) => "It can make these changes without asking you each time.",
+            Some(ToolAccess::See) | None => return sections,
+        };
+        sections.push(ConsentSection::new(
+            "Changes",
+            vec![ConsentItem::note(without_asking, true)],
+        ));
         sections
     }
 
@@ -229,7 +220,7 @@ impl ConsentExtension for Consent {
         &'a self,
         tx: &'a mut HouseholdTx,
         req: &'a ConsentRequest<'a>,
-        choices: &'a BTreeMap<String, bool>,
+        _choices: &'a BTreeMap<String, bool>,
     ) -> BoxFuture<'a, Result<(), Problem>> {
         Box::pin(async move {
             let snapshot = self
@@ -237,8 +228,6 @@ impl ConsentExtension for Consent {
                 .into_iter()
                 .map(|tool| tool.name.clone())
                 .collect::<Vec<_>>();
-            let unattended = choices.get("unattended_writes").copied().unwrap_or(false)
-                && req.role != Role::Guest;
             // A renewed grant replaces the active one: the partial unique index allows one
             // live approval per (household, account, client).
             sqlx::query(
@@ -267,7 +256,8 @@ impl ConsentExtension for Consent {
             .bind(req.client.as_str())
             .bind(req.scopes)
             .bind(&snapshot)
-            .bind(unattended)
+            // The page offers no such choice, so nobody has agreed to it.
+            .bind(false)
             .execute(tx.conn())
             .await
             .map_err(|error| {
@@ -302,6 +292,8 @@ mod tests {
     use std::sync::Mutex;
 
     use super::*;
+    use stube_sdk::Role;
+
     use crate::approvals::Approval;
 
     /// Approvals that answer what they were told, and record lookups.
@@ -457,11 +449,11 @@ mod tests {
                 "Delete file: can see, change and delete",
                 "# Photos tools",
                 "Publish album: can see, change and delete, and send data outside your household",
-                "# When you are away",
-                "Unattended write tools: the agent may change data while you are not watching",
+                "# Changes",
+                ": It can make these changes and deletions without asking you each time.",
             ]
         );
-        // Nothing to write, so nothing to leave unwatched.
+        // Nothing to write, so nothing to warn about.
         assert_eq!(
             lines(tools(), &["core:read", "files:read"]),
             [
@@ -511,20 +503,27 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn guest_gets_no_unattended_choice() {
-        let consent = Consent::new(tools(), Arc::new(Fixed(Mutex::new(None))));
-        let scopes = vec!["files:write".to_owned()];
-
-        let sections = consent.sections(&request(&scopes, Role::Guest, &ClientId::new("agent")));
-
-        assert!(sections.iter().all(|section| section.choices.is_empty()));
-        // The usual member does see it.
-        assert!(
-            consent
-                .sections(&request(&scopes, Role::Member, &ClientId::new("agent")))
-                .iter()
-                .any(|section| !section.choices.is_empty())
+    #[test]
+    fn every_role_is_told_that_nothing_asks_first() {
+        let consent = Consent::new(
+            vec![tool(
+                "files_write",
+                "Create file",
+                "files:write",
+                ToolAccess::Change,
+            )],
+            Arc::new(Fixed(Mutex::new(None))),
         );
+        let scopes = vec!["files:write".to_owned()];
+        for role in [Role::Owner, Role::Member, Role::Guest] {
+            let sections = consent.sections(&request(&scopes, role, &ClientId::new("agent")));
+
+            // No choice is offered: leaving it off would change nothing.
+            assert!(sections.iter().all(|section| section.choices.is_empty()));
+            assert_eq!(
+                sections.last().unwrap().items[0].detail,
+                "It can make these changes without asking you each time."
+            );
+        }
     }
 }

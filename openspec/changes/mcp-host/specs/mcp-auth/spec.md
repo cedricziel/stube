@@ -178,9 +178,18 @@ Tools that were not in an approval's tool snapshot SHALL NOT be listed or callab
 - **WHEN** an upgrade adds `files_purge` and an agent approved before the upgrade calls `tools/list` and then `files_purge`
 - **THEN** `files_purge` is not listed, and the call returns JSON-RPC error `-32602`
 
+### Requirement: Consent says that nothing asks first
+
+Until destructive tools ask for confirmation, the consent SHALL NOT offer the unattended-writes choice, and new approvals SHALL store `unattended_writes` false. When the requested scopes expose a tool that can change data, the consent SHALL say that the client can make these changes without asking each time, and name deletions if a listed tool can delete.
+
+#### Scenario: Write tools without confirmation
+
+- **WHEN** a member reaches consent for `files:read files:write` and approves
+- **THEN** the page says "It can make these changes and deletions without asking you each time." and offers no unattended-writes choice, and the approval has `unattended_writes` false
+
 ### Requirement: Unattended write approval
 
-When the requested scopes expose a tool that can change data, the consent SHALL offer a separate, default-off choice to approve the client for unattended writes, and SHALL store that choice on the approval. Only a member with role `owner`, `admin` or `member` SHALL be able to enable it. A `guest` SHALL NOT be offered the choice. The consent SHALL state that tools which expose data outside the household always ask.
+Once destructive tools ask for confirmation (tasks 9.1 and 9.2), and when the requested scopes expose a tool that can change data, the consent SHALL offer a separate, default-off choice to approve the client for unattended writes, and SHALL store that choice on the approval. Only a member with role `owner`, `admin` or `member` SHALL be able to enable it. A `guest` SHALL NOT be offered the choice. The consent SHALL state that tools which expose data outside the household always ask.
 
 #### Scenario: Unattended writes recorded
 
