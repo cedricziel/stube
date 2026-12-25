@@ -412,6 +412,8 @@ impl Fixture {
             "demo:read".to_owned(),
             "demo:write".to_owned(),
             "notes:read".to_owned(),
+            "files:read".to_owned(),
+            "files:write".to_owned(),
             "photos:read".to_owned(),
             "photos:write".to_owned(),
         ])
@@ -419,6 +421,11 @@ impl Fixture {
             tool_names()
                 .into_iter()
                 .chain([
+                    "files_list".to_owned(),
+                    "files_create_folder".to_owned(),
+                    "files_write".to_owned(),
+                    "files_versions".to_owned(),
+                    "files_restore_version".to_owned(),
                     "photos_create_album".to_owned(),
                     "photos_get_album".to_owned(),
                     "photos_update_album".to_owned(),
@@ -1059,6 +1066,22 @@ pub(crate) fn request(
     headers: &[(String, String)],
     body: Option<&str>,
 ) -> Reply {
+    request_bytes(
+        addr,
+        method,
+        path,
+        headers,
+        body.unwrap_or_default().as_bytes(),
+    )
+}
+
+pub fn request_bytes(
+    addr: &str,
+    method: &str,
+    path: &str,
+    headers: &[(String, String)],
+    body: &[u8],
+) -> Reply {
     let mut stream = std::net::TcpStream::connect(addr).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(10)))
@@ -1072,9 +1095,7 @@ pub(crate) fn request(
     }
     head.push_str("\r\n");
     stream.write_all(head.as_bytes()).unwrap();
-    if let Some(body) = body {
-        stream.write_all(body.as_bytes()).unwrap();
-    }
+    stream.write_all(body).unwrap();
     let mut raw = Vec::new();
     stream.read_to_end(&mut raw).unwrap();
     split_response(&raw)

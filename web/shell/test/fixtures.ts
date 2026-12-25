@@ -129,6 +129,7 @@ export function shellFixture(
     compact,
     theme: shellTheme(media([])),
     openPopup: () => (popup ? { closed: false } : null),
+    onFocus: () => () => undefined,
     channel: (name) => {
       const channel = { name, listeners: [] as ((e: MessageEvent) => void)[] };
       channels.push(channel);

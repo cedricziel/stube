@@ -1,0 +1,65 @@
+# Sign in to Stube with your own identity provider
+
+The people in your household can sign in to Stube with an account they have at an OpenID Connect provider you choose. This guide uses Kanidm; any OpenID Connect provider works. You need to be an instance administrator, and each person links their own account once.
+
+Stube never links accounts by email address. A sign-in from an account nobody has linked gets no access and creates no account. Passkeys and passwords keep working. Keep one, because an administrator can turn a provider off.
+
+## Before you start
+
+Your Stube server, not only your browser, has to reach the provider:
+
+- Over `https` on port 443, with a certificate the server trusts, and without a redirect.
+- At a public address. Stube refuses private and loopback addresses, the server's own addresses (for IPv6, the whole /64 around each) and any network in `egress_deny` under `[identity]`. No setting allows a private address.
+
+A provider on your home network therefore needs a name that resolves to a public address from the Stube server.
+
+## 1. Register Stube at the provider
+
+Pick a short name, here `kanidm`: up to 32 lowercase letters, digits and hyphens, not starting with a hyphen. The redirect URL is `https://<your server>/login/federated/<short name>/callback`.
+
+With the Kanidm CLI, for Stube at `home.example.org` and Kanidm at `idm.example.org`, replace `<group>` with the group of people who may sign in:
+
+```bash
+kanidm system oauth2 create stube "Stube" https://home.example.org
+kanidm system oauth2 add-redirect-url stube https://home.example.org/login/federated/kanidm/callback
+kanidm system oauth2 update-scope-map stube <group> openid profile email
+kanidm system oauth2 show-basic-secret stube
+```
+
+The client ID is `stube`, the last command prints the client secret, and the issuer URL is `https://idm.example.org/oauth2/openid/stube`.
+
+## 2. Add the provider to Stube
+
+1. In the web app, open **Admin → Sign-in** and choose **Manage sign-in providers**. Stube asks for a fresh administrator sign-in.
+2. Choose **Add provider** and fill in **Name** (shown on the sign-in page), **Short name**, **Issuer URL**, **Client ID** and **Client secret**. The form shows the redirect URL to copy, so you can check it against the one you registered.
+3. Choose **Add provider**.
+
+The short name and issuer cannot change later. You can replace the secret under **Edit**. Automation can do the same with an `instance:admin` token at `/api/v1/admin/identity-providers`.
+
+## 3. Link your account
+
+Each person does this once:
+
+1. Open `https://<your server>/account/security`.
+2. Under **Linked sign-ins**, choose **Link Kanidm**. If you signed in to Stube more than 10 minutes ago, sign in again first, then choose it again.
+3. Sign in at the provider, then confirm with **Link Kanidm**.
+
+## 4. Sign in
+
+On `https://<your server>/login`, choose **Sign in with Kanidm**.
+
+Sensitive changes need a recent sign-in. If you are still signed in to Stube and choose **Sign in with Kanidm** to confirm it is you, Stube asks the provider to authenticate you again. If the provider does not report when it did (`auth_time`), use your passkey or password instead.
+
+## Unlink or turn off
+
+To unlink, choose **Unlink Kanidm** on the same **Account security** page. Stube refuses if that is your only way to sign in.
+
+To stop everyone signing in through a provider, turn off its switch under **Sign-in providers**. The links are kept. A provider that somebody has linked cannot be removed.
+
+## Troubleshooting
+
+| What you see | What to do |
+| --- | --- |
+| "No Stube account is linked to …" on the sign-in page | Sign in to Stube another way, then [link the account](#3-link-your-account). |
+| "That sign-in did not work" | Try again, in the same browser and within 10 minutes. If it keeps failing, check the client secret and that the person is allowed to use Stube at the provider. The server log gives the reason under `upstream sign-in failed`. |
+| The issuer URL is refused when you add the provider | Check the [requirements](#before-you-start). The URL must match the `issuer` in the provider's `/.well-known/openid-configuration` exactly, including any trailing slash. |

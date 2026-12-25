@@ -30,8 +30,8 @@ use crate::oauth::clients::ClientKind;
 /// The CSRF form ID of the authorization page.
 const FORM: &str = "authorize";
 
-/// Where sign-in may return to: a resumed authorization request or an
-/// invitation page.
+/// Where sign-in may return to: a resumed authorization request, an
+/// invitation page or the account's own sign-in methods.
 #[must_use]
 pub(super) fn valid_next(next: &str) -> Option<&str> {
     let authorize = next.starts_with("/oauth/authorize?")
@@ -43,7 +43,7 @@ pub(super) fn valid_next(next: &str) -> Option<&str> {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
     });
-    (authorize || invite).then_some(next)
+    (authorize || invite || next == "/account/security").then_some(next)
 }
 
 fn error_page(detail: &str) -> Response {
@@ -855,6 +855,8 @@ mod tests {
     #[test]
     fn next_is_an_authorization_or_invitation() {
         assert!(valid_next("/oauth/authorize?client_id=x").is_some());
+        assert!(valid_next("/account/security").is_some());
+        assert!(valid_next("/account/security/x").is_none());
         assert!(valid_next("/").is_none());
         assert!(valid_next("//evil.example/oauth/authorize?").is_none());
         assert!(valid_next("https://evil.example/oauth/authorize?").is_none());

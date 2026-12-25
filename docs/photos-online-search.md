@@ -4,6 +4,12 @@ Search in the Stube Photos app finds photos on your server by a word you type. I
 
 All sample content in this guide is synthetic. The pictures are generated colour blocks, the account is a made-up one at `https://home.example.org`, and no real household data, place or person appears in it. The screenshots are real-widget renders of the Photos app over a fake server, not captures of a person's account.
 
+## Find a photo and a document together on the web
+
+Open **Launcher** with **Ctrl+K** or **Command+K**. Type at least two characters. For example, try a place name that appears in a photo description and a travel itinerary. Up to eight matches appear under **Results**. Use the arrow keys and **Enter**, or select a result to open it in its app.
+
+Open Launcher again and repeat the search to see changes to your access. A revoked share disappears from fresh results, and the server checks access again when you open a match.
+
 ## What Search finds
 
 Search matches words in what the server already knows about a photo or video:

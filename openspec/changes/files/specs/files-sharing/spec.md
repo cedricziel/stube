@@ -8,7 +8,7 @@ Declares how files and folders are authorized and shared, so members can share a
 
 ### Requirement: Files authorization types
 
-Files SHALL declare `files/folder` (relations `parent`, `owner`, `editor`, `viewer`), `files/file` (`parent`, `editor`, `viewer`) and `files/mount` (`folder`). `view` SHALL be granted by `viewer`, `edit` or the parent; `edit` and `delete` by `editor` or the parent; `share` by the home root's `owner`, the parent or `core/household#manage`. Share roles SHALL be `viewer` (implies `view`) and `editor` (implies `edit`).
+Files SHALL declare `files/folder` (`parent`, `owner`, `editor`, `viewer`, `uploader`), `files/file` (`parent`, `editor`, `viewer`) and `files/mount` (`folder`). `view` SHALL be granted by `viewer`, `edit` or the parent; `edit` and `delete` by `editor` or the parent; `share` by the home root's `owner`, the parent or `core/household#manage`. Member share roles SHALL be `viewer` (implies `view`) and `editor` (implies `edit`).
 
 #### Scenario: Inherited access
 
@@ -58,9 +58,12 @@ Files SHALL NOT offer its own sharing endpoints: per-object shares and share lin
 - **WHEN** a shared folder is trashed and then restored
 - **THEN** its shares are unchanged after the restore
 
-### Requirement: Share links are view-only
+### Requirement: Viewer and submission links
 
-Files SHALL let `core/link` subjects hold only the `viewer` relation, so every share link on a file or folder grants `view` and its access token carries `files:read` only.
+Files SHALL allow `viewer` links on files and folders with only `files:read`.
+A folder also accepts `uploader` links with only `files:submit`, as defined in
+`files-guest-requests`. Creating one requires both share and edit. Neither
+permission is granted to the link.
 
 #### Scenario: Editor link refused
 
@@ -74,7 +77,7 @@ Files SHALL let `core/link` subjects hold only the `viewer` relation, so every s
 
 ### Requirement: Link principals browse and download
 
-Link principals SHALL be accepted on `GET /nodes/{id}`, `GET /nodes/{id}/path`, `POST /nodes/stat`, `GET /folders/{id}/children`, `GET /files/{id}/content` and `GET /folders/{id}/archive` for the linked node and its descendants, with breadcrumbs that stop at the linked node, and SHALL be refused with 403 and problem type `urn:stube:problem:forbidden` on every other Files route.
+Viewer link principals SHALL be accepted on `GET /nodes/{id}`, `GET /nodes/{id}/path`, `POST /nodes/stat`, `GET /folders/{id}/children`, `GET /files/{id}/content` and `GET /folders/{id}/archive` for the linked node and its descendants, with breadcrumbs that stop at the linked node, and SHALL be refused with 403 and problem type `urn:stube:problem:forbidden` on every other Files route.
 
 #### Scenario: Browse a linked folder
 
