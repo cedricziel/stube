@@ -20,7 +20,7 @@
 
 ## 6. Refresh a series on another phone
 
-- [ ] 6.1 Start with `calendar_report_hides_revoked_series`. Serve authorized calendar-query, multiget, GET and HEAD with ETags. Check denied reports, foreign hrefs and private controls.
+- [x] 6.1 Start with `calendar_report_hides_revoked_series`. Serve authorized calendar-query, multiget, GET and HEAD with ETags. Check denied reports, foreign hrefs and private controls.
 
 ## 7. Move one pickup from a phone
 

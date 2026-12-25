@@ -1,5 +1,9 @@
 //! `CalDAV` discovery and household collection properties.
+mod report;
 use crate::Store;
+use stube_sdk::{ETag, IfMatch, IfNoneMatch, db::sqlx};
+use uuid::Uuid;
+const ICAL: &str = "text/calendar; charset=utf-8";
 use axum::{
     Extension,
     body::{Body, to_bytes},
@@ -31,7 +35,7 @@ async fn handle(
     Extension(principal): Extension<Principal>,
     method: Method,
     uri: Uri,
-    headers: HeaderMap,
+    (headers, matching, none): (HeaderMap, IfMatch, IfNoneMatch),
     body: Body,
 ) -> Response {
     if principal.kind() != PrincipalKind::User {
@@ -40,7 +44,7 @@ async fn handle(
     let Ok(bytes) = to_bytes(body, 4096).await else {
         return Status::PAYLOAD_TOO_LARGE.into_response();
     };
-    let store = match Store::open(&ctx, &principal, false).await {
+    let mut store = match Store::open(&ctx, &principal, false).await {
         Ok(s) => s,
         Err(e) => return e.status().into_response(),
     };
@@ -49,11 +53,22 @@ async fn handle(
             Status::NO_CONTENT,
             [
                 ("dav", "1, calendar-access"),
-                ("allow", "OPTIONS, PROPFIND"),
+                ("allow", "OPTIONS, PROPFIND, REPORT, GET, HEAD"),
             ],
         )
             .into_response()),
-        "PROPFIND" => find(uri.path(), &headers, &bytes),
+        "PROPFIND" => find(&mut store, uri.path(), &headers, &bytes).await,
+        "REPORT" if uri.path() == COLLECTION => report::report(&mut store, &bytes).await,
+        "GET" | "HEAD" => {
+            download(
+                &mut store,
+                uri.path(),
+                method == Method::HEAD,
+                matching,
+                none,
+            )
+            .await
+        }
         _ => Err(Status::METHOD_NOT_ALLOWED),
     };
     match result {
@@ -100,6 +115,9 @@ fn collection(path: &str) -> Vec<Property> {
         ),
     ];
     if path == COLLECTION {
+        props.push(Property::xml(PropName::dav("supported-report-set"),
+        ["calendar-query","calendar-multiget"].map(|name|format!(r#"<D:supported-report><D:report><C:{name} xmlns:C="{CAL}"/></D:report></D:supported-report>"#)).join("")));
+
         props.push(Property::xml(
             PropName::new(CAL, "supported-calendar-component-set"),
             r#"<C:comp xmlns:C="urn:ietf:params:xml:ns:caldav" name="VEVENT"/>"#,
@@ -140,7 +158,12 @@ fn entry(path: &str, mut props: Vec<Property>, mode: &PropFindMode) -> Entry {
     Entry::props(path, stats)
 }
 
-fn find(path: &str, headers: &HeaderMap, body: &[u8]) -> Result<Response, Status> {
+async fn find(
+    store: &mut Store,
+    path: &str,
+    headers: &HeaderMap,
+    body: &[u8],
+) -> Result<Response, Status> {
     let depth = parse_depth(headers.get("depth").and_then(|v| v.to_str().ok()))
         .map_err(|_| Status::BAD_REQUEST)?;
     if depth == Depth::Infinity {
@@ -152,12 +175,92 @@ fn find(path: &str, headers: &HeaderMap, body: &[u8]) -> Result<Response, Status
         return Err(Status::PAYLOAD_TOO_LARGE);
     }
     let mut result = Multistatus::new();
-    if !matches!(path, HOME | ME | COLLECTION) {
-        return Err(Status::NOT_FOUND);
+    if matches!(path, HOME | ME | COLLECTION) {
+        result.push(entry(path, collection(path), &mode));
+    } else {
+        let name = resource(path).ok_or(Status::NOT_FOUND)?;
+        let (_, tag, _) = store.lookup(name).await?.ok_or(Status::NOT_FOUND)?;
+        result.push(entry(path, properties(tag), &mode));
     }
-    result.push(entry(path, collection(path), &mode));
+    if depth == Depth::One && path == COLLECTION {
+        for (href, tag) in store.listing().await? {
+            result.push(entry(
+                &format!("{COLLECTION}{href}"),
+                properties(tag),
+                &mode,
+            ));
+        }
+    }
     if depth == Depth::One && path == HOME {
         result.push(entry(COLLECTION, collection(COLLECTION), &mode));
     }
     Ok(xml(&result))
+}
+
+fn resource(path: &str) -> Option<&str> {
+    let name = path.strip_prefix(COLLECTION)?;
+    (name.len() <= 255
+        && name.len() > 4
+        && std::path::Path::new(name)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("ics"))
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.~".contains(&b)))
+    .then_some(name)
+}
+
+fn properties(tag: Uuid) -> Vec<Property> {
+    vec![
+        Property::empty(PropName::dav("resourcetype")),
+        Property::text(PropName::dav("getetag"), format!("\"{tag}\"")),
+        Property::text(PropName::dav("getcontenttype"), ICAL),
+    ]
+}
+
+impl Store {
+    async fn lookup(&mut self, href: &str) -> Result<Option<(Uuid, Uuid, String)>, Status> {
+        sqlx::query_as("SELECT id,etag,payload FROM events WHERE household_id=$1 AND href=$2")
+            .bind(self.tx.household().uuid())
+            .bind(href)
+            .fetch_optional(self.tx.conn())
+            .await
+            .map_err(|_| Status::INTERNAL_SERVER_ERROR)
+    }
+    async fn listing(&mut self) -> Result<Vec<(String, Uuid)>, Status> {
+        let rows = sqlx::query_as(
+            "SELECT href,etag FROM events WHERE household_id=$1 ORDER BY href LIMIT 2001",
+        )
+        .bind(self.tx.household().uuid())
+        .fetch_all(self.tx.conn())
+        .await
+        .map_err(|_| Status::INTERNAL_SERVER_ERROR)?;
+        if rows.len() > 2000 {
+            return Err(Status::INSUFFICIENT_STORAGE);
+        }
+        Ok(rows)
+    }
+}
+
+async fn download(
+    store: &mut Store,
+    path: &str,
+    head: bool,
+    matching: IfMatch,
+    none: IfNoneMatch,
+) -> Result<Response, Status> {
+    let href = resource(path).ok_or(Status::NOT_FOUND)?;
+    let (_, tag, source) = store.lookup(href).await?.ok_or(Status::NOT_FOUND)?;
+    let tag = ETag::new(tag.to_string()).ok_or(Status::INTERNAL_SERVER_ERROR)?;
+    matching.check(&tag).map_err(|e| e.status())?;
+    if let Err(unchanged) = none.check(&tag) {
+        return Ok(unchanged.into_response());
+    }
+    let len = source.len().to_string();
+    Ok((
+        tag,
+        [(CONTENT_TYPE, ICAL), (http::header::CONTENT_LENGTH, &len)],
+        if head { String::new() } else { source },
+    )
+        .into_response())
 }
