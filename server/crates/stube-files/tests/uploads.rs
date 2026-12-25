@@ -853,6 +853,91 @@ async fn retried_create_completes_a_pending_settlement() {
     );
 }
 
+/// A create that the backup holds unsettled is completed by its retry after the restore,
+/// whether its row predates a restore or comes from an earlier one. A replace that is
+/// left unsettled after the restore is still no create.
+#[tokio::test]
+async fn a_retried_create_is_completed_after_a_restore() {
+    for restored_before in [false, true] {
+        let world = World::new().await;
+        let admin = sqlx::PgPool::connect(world.db.admin_url()).await.unwrap();
+        let restore = async || {
+            let mut conn = admin.acquire().await.unwrap();
+            stube_db::versions::record_floor(&mut conn).await.unwrap();
+            stube_db::versions::raise_floor(world.db.db())
+                .await
+                .unwrap();
+        };
+        let pause = async |on: bool| {
+            let change = if on {
+                "ADD CONSTRAINT pause_settlement CHECK (size = 0) NOT VALID"
+            } else {
+                "DROP CONSTRAINT pause_settlement"
+            };
+            let sql = format!("ALTER TABLE m_files.nodes {change}");
+            sqlx::query(sqlx::AssertSqlSafe(sql))
+                .execute(&admin)
+                .await
+                .unwrap();
+        };
+        let create = async |name: &str| {
+            let hash = world
+                .storage
+                .upload(&world.alice, b"trip bytes", Some("video/mp4"))
+                .await;
+            let body = create_body(world.root, name, &hash);
+            let header = [("content-type", "application/json")];
+            let app = world.app(&world.alice);
+            send(app, Method::POST, FILES, TOKEN, &header, Some(&body)).await
+        };
+        if restored_before {
+            restore().await;
+        }
+        pause(true).await;
+        let (status, _, _) = create("trip.mp4").await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        pause(false).await;
+        restore().await;
+
+        let (status, _, response) = create("trip.mp4").await;
+        let text = String::from_utf8_lossy(&response);
+        assert_eq!(status, StatusCode::OK, "{restored_before} {text}");
+        let item: serde_json::Value = serde_json::from_slice(&response).unwrap();
+        assert_eq!(item["size"], 10);
+        assert_eq!(item["media_type"], "video/mp4");
+
+        let id = create_file(&world, "old.txt", b"old").await;
+        restore().await;
+        sqlx::query("UPDATE m_files.nodes SET content_version = 1, version = 1 WHERE id = $1")
+            .bind(id)
+            .execute(&admin)
+            .await
+            .unwrap();
+        pause(true).await;
+        let hash = world
+            .storage
+            .upload(&world.alice, b"trip bytes", Some("video/mp4"))
+            .await;
+        let body = String::from_utf8(create_body(world.root, "old.txt", &hash)).unwrap();
+        let body = body.replacen('{', "{\"on_conflict\":\"replace\",", 1);
+        let header = [("content-type", "application/json")];
+        let app = world.app(&world.alice);
+        let (status, _, _) = send(
+            app,
+            Method::POST,
+            FILES,
+            TOKEN,
+            &header,
+            Some(body.as_bytes()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        pause(false).await;
+        let (status, _, _) = create("old.txt").await;
+        assert_eq!(status, StatusCode::CONFLICT, "{restored_before}");
+    }
+}
+
 #[tokio::test]
 async fn server_side_write_over_quota_is_insufficient_storage_and_creates_nothing() {
     let world = World::new().await;

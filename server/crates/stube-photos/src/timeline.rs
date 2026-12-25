@@ -221,7 +221,8 @@ async fn aggregate_buckets(
     record_aggregate(tx.household().uuid());
     sqlx::query_as::<_, (String, i64, String)>(
         "SELECT to_char(a.taken_local, 'YYYY-MM'), count(*)::bigint, \
-         string_agg(concat(core.next_version(0)::text, ':', a.id::text, ':', a.revision::text, ':', \
+         concat((SELECT core.next_version(0))::text, ':', \
+         string_agg(concat(a.id::text, ':', a.revision::text, ':', \
            COALESCE(s.version, 0)::text, ':', \
            visible.favourite::int::text, visible.archived::int::text, \
            visible.hidden::int::text, ':', \
@@ -235,7 +236,7 @@ async fn aggregate_buckets(
                       AND cs.account_id = $2 \
                      WHERE v.household_id = a.household_id AND v.motion_of = a.id \
                        AND v.id = ANY($1::uuid[])), '')), \
-           ';' ORDER BY a.id) \
+           ';' ORDER BY a.id)) \
          FROM unnest($5::uuid[], $6::bool[], $7::bool[], $8::bool[]) \
            AS visible(id, favourite, archived, hidden) \
          JOIN m_photos.assets a ON a.id = visible.id \
