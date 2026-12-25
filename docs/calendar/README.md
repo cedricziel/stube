@@ -64,3 +64,18 @@ at most one moved occurrence in the same zone. Extra properties, alarms,
 attendees, private classifications and additional series are rejected. A
 calendar app may export a valid file outside this narrow profile. Keep the
 original and avoid deleting fields to force an import.
+
+## Import and export through the optional module
+
+Build the server with `cargo build -p stube --features calendar`. Enable
+Calendar for the test household. A member can PUT JSON with an `ical` string
+to `/api/calendar/v1/events/{id}` using a fresh UUIDv7. Without an If-Match
+header this only creates. Keep the quoted `etag` from the response and send
+it as If-Match when replacing the series. Use a fresh Idempotency-Key for
+each change and reuse it only to retry that same change. GET returns the
+original `ical` and current `etag`. A 412 means refresh before editing again.
+
+The corresponding MCP tools are `calendar_get_event` and `calendar_put_event`.
+Pass `stube:calendar:event:{id}` as `id` and the quoted revision as `if_match`
+when replacing. Both interfaces require calendar:read for export and
+calendar:write for import. Every member can see the shared event.

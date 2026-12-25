@@ -1,4 +1,5 @@
 //! A single shared calendar in each participating household.
+mod api;
 use stube_ical::Series;
 use stube_sdk::{
     Capability, CoreProblem, HouseholdTx, Manifest, Migration, Module, ModuleCtx, Principal,
@@ -10,15 +11,42 @@ use uuid::Uuid;
 mod tests;
 
 /// The optional household Calendar module.
-#[derive(Debug)]
-pub struct Calendar;
+#[derive(Debug, Default)]
+pub struct Calendar(std::sync::OnceLock<ModuleCtx>);
 
 impl Module for Calendar {
     fn manifest(&self) -> Manifest {
         Manifest::new("calendar", env!("CARGO_PKG_VERSION"))
             .contract("^1.14")
             .default_enabled(false)
-            .capabilities(&[Capability::Db, Capability::Authz])
+            .capabilities(&[Capability::Db, Capability::Authz, Capability::Mcp])
+    }
+    fn contribute(&self, c: &mut stube_sdk::Contributions) -> Result<(), stube_sdk::ModuleError> {
+        for r in api::routes() {
+            c.add(r);
+        }
+        for tool in api::tools().map_err(|e| stube_sdk::ModuleError(e.to_string()))? {
+            c.add(tool);
+        }
+        Ok(())
+    }
+    fn start(
+        &self,
+        ctx: ModuleCtx,
+    ) -> stube_sdk::BoxFuture<'_, Result<(), stube_sdk::ModuleError>> {
+        Box::pin(async move {
+            self.0
+                .set(ctx)
+                .map_err(|_| stube_sdk::ModuleError("calendar already started".into()))
+        })
+    }
+    fn call_tool<'a>(
+        &'a self,
+        call: &'a dyn stube_sdk::mcp::ToolCallCtx,
+        action: &'a str,
+        args: serde_json::Value,
+    ) -> stube_sdk::BoxFuture<'a, Result<serde_json::Value, Problem>> {
+        self.dispatch(call, action, args)
     }
     fn migrations(&self) -> &'static [Migration] {
         &[Migration {
