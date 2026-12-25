@@ -8,7 +8,7 @@
 
 ## 3. Persist one household's series
 
-- [ ] 3.1 Start with `calendar_is_private_to_current_members` and `stale_edit_keeps_newer_bytes`. Register the opt-in module, migration and shared service, enforce scoped membership and atomic revisions, test isolation with the same UID and update stube-module.
+- [x] 3.1 Start with `calendar_is_private_to_current_members` and `stale_edit_keeps_newer_bytes`. Register the opt-in module, migration and shared service, enforce scoped membership and atomic revisions, test isolation with the same UID and update stube-module.
 
 ## 4. Import and export a resource
 
