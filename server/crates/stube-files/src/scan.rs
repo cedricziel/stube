@@ -564,7 +564,7 @@ pub fn routes() -> Vec<RouteSpec> {
 }
 
 /// A problem response for `description`.
-fn problem_response(description: &str) -> ApiResponse {
+pub(crate) fn problem_response(description: &str) -> ApiResponse {
     let mut response = ApiResponse::new(description);
     response.content.insert(
         "application/problem+json".to_owned(),

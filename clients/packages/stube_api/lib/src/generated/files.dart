@@ -109,6 +109,15 @@ class FilesApi {
   Future<void> nodePath({required String id}) =>
       _client.get<void>('/api/files/v1/nodes/${id}/path');
 
+  /// nodesExist
+  Future<FilesNodesExist> nodesExist({required FilesNodeIds body}) =>
+      _client.post<FilesNodesExist>(
+        '/api/files/v1/nodes/exists',
+        body: body.toJson(),
+        decode: (json) =>
+            FilesNodesExist.fromJson(json as Map<String, dynamic>),
+      );
+
   /// renameSpace
   Future<void> renameSpace({required String id}) =>
       _client.patch<void>('/api/files/v1/spaces/${id}');

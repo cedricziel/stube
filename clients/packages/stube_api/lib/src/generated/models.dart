@@ -1389,6 +1389,38 @@ class FilesNode {
   };
 }
 
+class FilesNodeIds {
+  const FilesNodeIds({required this.ids});
+
+  factory FilesNodeIds.fromJson(Map<String, dynamic> json) => FilesNodeIds(
+    ids: (json['ids'] as List<dynamic>).map((item) => item as String).toList(),
+  );
+
+  final List<String> ids;
+  Map<String, dynamic> toJson() => {'ids': ids.map((item) => item).toList()};
+}
+
+class FilesNodesExist {
+  const FilesNodesExist({required this.exists, required this.gone});
+
+  factory FilesNodesExist.fromJson(Map<String, dynamic> json) =>
+      FilesNodesExist(
+        exists: (json['exists'] as List<dynamic>)
+            .map((item) => item as String)
+            .toList(),
+        gone: (json['gone'] as List<dynamic>)
+            .map((item) => item as String)
+            .toList(),
+      );
+
+  final List<String> exists;
+  final List<String> gone;
+  Map<String, dynamic> toJson() => {
+    'exists': exists.map((item) => item).toList(),
+    'gone': gone.map((item) => item).toList(),
+  };
+}
+
 class FilesPatchNode {
   const FilesPatchNode({this.name, this.onConflict, this.parent});
 
