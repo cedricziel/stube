@@ -93,3 +93,62 @@ test("two_members_confirm_purchase", async () => {
   await fireEvent.click(alex.getByText("Refresh"));
   await alex.findByRole("button", { name: "Undo Milk" });
 });
+
+test("in-flight add retains its key through a failed refresh", async () => {
+  const fetch = vi
+    .fn<typeof window.fetch>()
+    .mockResolvedValueOnce(page([]))
+    .mockRejectedValueOnce(new Error("lost"))
+    .mockResolvedValueOnce(new Response(null, { status: 409 }))
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce(Response.json(milk))
+    .mockResolvedValueOnce(page([milk]));
+  const view = phone(fetch);
+  await view.findByText("Your list is empty.");
+  await fireEvent.input(view.getByLabelText("Item"), {
+    target: { value: "Milk" },
+  });
+  await fireEvent.click(view.getByText("Add"));
+  await fireEvent.click(await view.findByText("Retry"));
+  await fireEvent.click(view.getByText("Refresh"));
+  await view.findByText(/out of date/);
+  await fireEvent.click(view.getByText("Retry"));
+  await view.findByText("Milk");
+  const keys = [1, 2, 4].map((i) =>
+    new Headers(fetch.mock.calls[i]?.[1]?.headers).get("Idempotency-Key"),
+  );
+  expect(new Set(keys).size).toBe(1);
+});
+
+test("shell focus refreshes purchases and discards revoked access", async () => {
+  const ctx = createTestContext();
+  let change!: (window: typeof ctx.window) => void;
+  const fetch = vi
+    .fn<typeof window.fetch>()
+    .mockResolvedValueOnce(page([milk]))
+    .mockResolvedValueOnce(page([{ ...milk, checked: true }]))
+    .mockResolvedValueOnce(new Response(null, { status: 403 }));
+  const view = render(Root, {
+    ctx: {
+      ...ctx,
+      api: { ...ctx.api, fetch },
+      window: {
+        ...ctx.window,
+        onStateChange(cb) {
+          change = cb;
+          return () => undefined;
+        },
+      },
+    },
+  });
+  await view.findByText("Milk");
+  function resume() {
+    change({ ...ctx.window, focused: false });
+    change(ctx.window);
+  }
+  resume();
+  await view.findByText("Bought");
+  resume();
+  await view.findByText(/access/i);
+  expect(view.queryByText("Milk")).toBeNull();
+});

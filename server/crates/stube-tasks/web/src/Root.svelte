@@ -94,7 +94,10 @@
       if (write.path === base) label = "";
     } catch (error) {
       if (denied) return;
-      if (!(error instanceof Error && error.cause === 409)) {
+      if (
+        write.path === base ||
+        !(error instanceof Error && error.cause === 409)
+      ) {
         retry = write;
         return;
       }
@@ -106,8 +109,14 @@
   }
   onMount(() => {
     ctx.signal.addEventListener("abort", clear);
+    let focused = ctx.window.focused;
+    const unsubscribe = ctx.window.onStateChange((win) => {
+      if (!focused && win.focused) void refresh();
+      focused = win.focused;
+    });
     void refresh();
     return () => {
+      unsubscribe();
       ctx.signal.removeEventListener("abort", clear);
       clear();
     };
@@ -156,12 +165,14 @@
         >
           Retry
         </Button>
-      {:else if saving}Saving…{:else if reading}Refreshing…{:else if stale}Couldn’t
-        refresh. The list may be out of date.
+      {:else if saving}Saving…{:else if reading}Refreshing…
       {:else if conflict}Someone changed this item. Check the latest list before
         trying again.
       {:else if rows?.length === 0}Your list is empty.{/if}
     </div>
+    {#if stale}<p role="alert">
+        Couldn’t refresh. The list may be out of date.
+      </p>{/if}
     <ul>
       {#each rows ?? [] as item (item.id)}
         {@const action = item.checked ? "Undo" : "Buy"}
