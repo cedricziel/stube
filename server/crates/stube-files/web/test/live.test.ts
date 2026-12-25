@@ -1,10 +1,11 @@
 import type { CollectionEvent } from "@stube/sdk";
 import { fireEvent, waitFor } from "@testing-library/dom";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mount } from "../src/index.ts";
 import { collectionOf, followSpace } from "../src/live.ts";
 import {
   HOME,
+  NO_CHANGES,
   SPACES,
   childrenPath,
   fileId,
@@ -27,13 +28,6 @@ const changed = (state: string): CollectionEvent => ({
   kind: "changed",
   changed: { [COLLECTION]: { [HOUSEHOLD]: state } },
 });
-const NO_CHANGES = {
-  created: [],
-  updated: [],
-  destroyed: [],
-  new_state: "s1",
-  has_more: false,
-};
 /** Documents' children: one listing per call, counted in `listed`. */
 function children(pages: (call: number) => readonly unknown[]) {
   const counter = {
@@ -62,7 +56,7 @@ function open(route: string, api: Record<string, unknown>, role = "member") {
   document.body.append(el);
   const base = filesContext({
     route,
-    api: { ...SPACES, [changesPath("s1")]: NO_CHANGES, ...api },
+    api: { ...SPACES, ...api },
     session: { role },
   });
   const listeners: {
@@ -98,6 +92,109 @@ const names = (el: HTMLElement): string[] =>
   );
 
 describe("Files live updates", () => {
+  it("shared_upload_without_a_shell_event", async () => {
+    vi.useFakeTimers();
+    cleanup.push(() => {
+      vi.useRealTimers();
+    });
+    const list = children((n) =>
+      n === 1 ? [] : [node(fileId(8), "family.jpg")],
+    );
+    let checks = 0;
+    const { el } = open(`/folder/${DOCS.id}`, {
+      ...folder(DOCS, [], [HOME_ROOT]),
+      [childrenPath(DOCS.id)]: list.fixture,
+      [changesPath("s1")]: () =>
+        Response.json(
+          ++checks < 3 ? NO_CHANGES : { ...NO_CHANGES, created: [fileId(8)] },
+        ),
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(checks).toBe(1);
+    // The first timer sees no visible change. The next sees the upload.
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(list.listed).toBe(1);
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(names(el)).toEqual(["family.jpg"]);
+  });
+
+  it("hidden_or_closed_window_stops_polling", async () => {
+    vi.useFakeTimers();
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    cleanup.push(() => {
+      hidden.mockRestore();
+      vi.useRealTimers();
+    });
+    const base = filesContext({ api: { [changesPath("s1")]: NO_CHANGES } });
+    const stop = followSpace(
+      base,
+      { id: "sp_home", kind: "home", name: null, root: HOME, state: "s1" },
+      "s1",
+      () => false,
+      () => Promise.resolve("s1"),
+      base.signal,
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    hidden.mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(base.calls.api).toHaveLength(1);
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(base.calls.api).toHaveLength(2);
+    stop();
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(base.calls.api).toHaveLength(2);
+  });
+
+  it("temporary_listing_failure_recovers_in_place", async () => {
+    vi.useFakeTimers();
+    cleanup.push(() => {
+      vi.useRealTimers();
+    });
+    let calls = 0;
+    const { el } = open(`/folder/${DOCS.id}`, {
+      ...folder(DOCS, [], [HOME_ROOT]),
+      [childrenPath(DOCS.id)]: () =>
+        ++calls === 2
+          ? problem(503, "urn:stube:problem:unavailable")
+          : Response.json({
+              items: calls === 1 ? [] : [node(fileId(8), "family.jpg")],
+              next_cursor: null,
+              state: "s1",
+            }),
+      [changesPath("s1")]: { ...NO_CHANGES, created: [fileId(8)] },
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toBe(2);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(names(el)).toEqual(["family.jpg"]);
+  });
+
+  it("revoked_space_rechecks_folder_access", async () => {
+    let calls = 0;
+    const { el } = open(`/folder/${DOCS.id}`, {
+      ...folder(DOCS, [], [HOME_ROOT]),
+      [childrenPath(DOCS.id)]: () =>
+        ++calls === 1
+          ? Response.json({
+              items: [node(fileId(8), "family.jpg")],
+              next_cursor: null,
+              state: "s1",
+            })
+          : problem(404, "urn:stube:problem:not-found", "No longer available"),
+      [changesPath("s1")]: problem(404, "urn:stube:problem:not-found"),
+    });
+    await waitFor(() => {
+      expect(el.querySelector("[role=alert]")?.textContent).toContain(
+        "No longer available",
+      );
+    });
+    expect(names(el)).toEqual([]);
+  });
+
   it("remote_upload_appears_without_reload", async () => {
     const list = children((call) =>
       call === 1
@@ -210,7 +307,7 @@ describe("Files live updates", () => {
       },
     });
     let reloads = 0;
-    followSpace(
+    const stop = followSpace(
       base,
       { id: "sp_home", kind: "home", name: null, root: HOME, state: "s1" },
       "s1",
@@ -222,6 +319,7 @@ describe("Files live updates", () => {
       base.signal,
       () => 0,
     );
+    cleanup.push(stop);
     await waitFor(() => {
       expect(reloads).toBe(1);
     });

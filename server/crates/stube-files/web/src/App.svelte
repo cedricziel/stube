@@ -437,8 +437,10 @@
         try {
           next = await load(id, signal);
         } catch (error) {
-          // The folder itself went away, or cannot be read any more.
-          if (!signal.aborted) view = { kind: "failed", problem: toProblem(error) };
+          // Keep the follower mounted for transient failures so it can retry.
+          const problem = toProblem(error);
+          if (!signal.aborted && problem.status < 500 && problem.status !== 429 && problem.status !== 408)
+            view = { kind: "failed", problem };
           throw error;
         }
         if (!signal.aborted) {
