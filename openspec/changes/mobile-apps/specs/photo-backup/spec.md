@@ -372,7 +372,7 @@ Backup setup and the backup settings SHALL offer "All photos", preselected, and 
 
 ### Requirement: The person can pick iCloud Shared Albums
 
-On an iPhone, backup setup and the backup settings SHALL offer the iCloud Shared Albums the phone shows, under "All photos" and under "Selected albums", none of them ticked until the person ticks it. The albums SHALL be grouped as "My albums", "Shared" and "Automatic" by a segmented control; a group without albums SHALL have no segment, a single group SHALL have no control, and the number of ticked albums of all groups SHALL stay visible. The "Shared" group SHALL say "iCloud may keep smaller copies here, and albums can contain other people's photos." While no shared album is ticked, the listing, the ledger and every count SHALL be what they are without this requirement. Android SHALL be unchanged.
+On an iPhone, backup setup and the backup settings SHALL offer the iCloud Shared Albums the phone shows, under "All photos" and under "Selected albums", none of them ticked until the person ticks it. While none is ticked, the listing, the ledger and every count SHALL be as without them.
 
 #### Scenario: Nothing is ticked
 
@@ -393,16 +393,6 @@ On an iPhone, backup setup and the backup settings SHALL offer the iCloud Shared
 
 - **WHEN** the person ticks a shared album and switches between "All photos" and "Selected albums"
 - **THEN** it stays ticked
-
-#### Scenario: A segment is not forgotten
-
-- **WHEN** albums are ticked in a segment that is not shown
-- **THEN** the number of ticked albums includes them, and a screen reader hears it with the control
-
-#### Scenario: One group only
-
-- **WHEN** the phone offers only one group of albums
-- **THEN** there is no segmented control
 
 #### Scenario: An own photo is also in a shared album
 
@@ -428,6 +418,25 @@ On an iPhone, backup setup and the backup settings SHALL offer the iCloud Shared
 
 - **WHEN** an app that does not know shared albums reads a saved choice with one ticked
 - **THEN** it backs up no more than the person chose: their library or their ticked own albums without the shared ones, or nothing when only shared albums were ticked
+
+### Requirement: Albums are grouped by kind
+
+The albums offered on an iPhone SHALL be grouped as "My albums", "Shared" and "Automatic" by a segmented control, and the number of ticked albums of all groups SHALL stay visible. The "Shared" group SHALL say "iCloud may keep smaller copies here, and albums can contain other people's photos." Android SHALL be unchanged.
+
+#### Scenario: A segment is not forgotten
+
+- **WHEN** albums are ticked in a segment that is not shown
+- **THEN** the number of ticked albums includes them, and a screen reader hears it with the control
+
+#### Scenario: One group only
+
+- **WHEN** the phone offers only one group of albums
+- **THEN** there is no segmented control
+
+#### Scenario: A group without albums
+
+- **WHEN** a group has no album
+- **THEN** it has no segment
 
 ### Requirement: A shared item that cannot be read is said so
 
