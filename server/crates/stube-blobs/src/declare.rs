@@ -42,10 +42,18 @@ pub(crate) fn required_header_parameter(name: &str, description: &str) -> Parame
 
 /// The `upload_id` path parameter of the routes below `/uploads/{upload_id}`.
 pub(crate) fn upload_id_parameter() -> Parameter {
-    let mut parameter = Parameter::new("upload_id");
+    path_parameter(
+        "upload_id",
+        "The upload's id, the last segment of its `Location`",
+    )
+}
+
+/// A path parameter.
+pub(crate) fn path_parameter(name: &str, description: &str) -> Parameter {
+    let mut parameter = Parameter::new(name);
     parameter.parameter_in = ParameterIn::Path;
     parameter.required = Required::True;
-    parameter.description = Some("The upload's id, the last segment of its `Location`".to_owned());
+    parameter.description = Some(description.to_owned());
     parameter.schema = Some(string_schema());
     parameter
 }

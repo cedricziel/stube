@@ -225,7 +225,7 @@ pub async fn create(
         .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
     let subject = parse_subject_with_audience(&request.subject, household, request.audience)?;
     let expires_at = parse_expiry(request.expires_at.as_deref())?;
-    let role = share_role(api.engine(), &object, &request.role)?;
+    let role = member_role(api.engine(), &object, &request.role)?;
     let scope = TxScope::from_principal(principal)?;
     let mut tx = ctx.begin(&scope).await?;
     guard_object_writes(&mut tx, &object);
@@ -654,6 +654,21 @@ fn is_share(engine: &Engine, object: &ObjectRef, relation: &str) -> bool {
     })
 }
 
+fn member_role<'a>(
+    engine: &'a Engine,
+    object: &ObjectRef,
+    name: &str,
+) -> Result<&'a stube_sdk::authz::ShareRole, Problem> {
+    let role = share_role(engine, object, name)?;
+    if role.implies == "submit" {
+        return Err(Problem::validation([FieldError::new(
+            "/role",
+            "this role is for links only",
+        )]));
+    }
+    Ok(role)
+}
+
 /// The declared share role `name` of the object's type.
 pub(crate) fn share_role<'a>(
     engine: &'a Engine,
@@ -934,16 +949,11 @@ pub fn routes(handle: &crate::http::ApiHandle) -> Vec<RouteSpec> {
         .parameter(query_parameter("limit", "The page size", Type::Integer))
         .response("200", described("The shares", "SharesPage"))
         .build();
-    let mut id = Parameter::new("id");
-    id.parameter_in = ParameterIn::Path;
-    id.required = Required::True;
-    id.description = Some("The share id".to_owned());
-    id.schema = Some(Schema::Object(ObjectBuilder::new().schema_type(Type::String).build()).into());
-    let update_op = update::operation(id.clone());
+    let update_op = update::operation(crate::http::id_parameter("share"));
     let revoke_op = OperationBuilder::new()
         .operation_id(Some("revokeShare"))
         .tag("shares")
-        .parameter(id)
+        .parameter(crate::http::id_parameter("share"))
         .response(
             "204",
             stube_sdk::openapi::openapi::response::Response::new("The share is gone"),
@@ -1375,6 +1385,29 @@ pub(crate) mod tests {
 
         assert_eq!(problem.type_uri(), CoreProblem::Validation.type_uri());
         assert_eq!(problem.extensions()["errors"][0]["pointer"], "/subject");
+    }
+
+    #[tokio::test]
+    async fn submission_role_rejects_members() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let f = folder();
+        let owner = owner(&fx, h, &f).await;
+        let bob = fx.member(h, "member").await;
+        let ctx = context(&fx, &[]);
+        let api = handle(engine(), Catalog::knowing(&[&f]));
+
+        let problem = create(
+            &ctx,
+            api.get().unwrap(),
+            &owner,
+            &request(&f, &account(&bob), "uploader"),
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(problem.type_uri(), CoreProblem::Validation.type_uri());
+        assert_eq!(problem.extensions()["errors"][0]["pointer"], "/role");
     }
 
     #[tokio::test]

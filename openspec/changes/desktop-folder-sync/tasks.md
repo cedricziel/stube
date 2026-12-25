@@ -1,17 +1,24 @@
 # Tasks
 
+## 0. Choose a Home folder on Linux
+
+- [x] 0.1 Fail `loopback_redirect_survives_callback`, `only_direct_home_folders_are_offered` and `wrong_household_stops_before_request` first. Sign in through the browser and list pairable folders to unblock setup.
+
 ## 1. Take a document offline
 
-- [ ] 1.1 Start with `pair_home_folder_opens_itinerary_offline` and `hidden_folder_creates_no_pairing`. Add a Linux desktop target with sign-in, folder selection, retention notice, exclusions and verified local copies. Update the client skill for running the new target.
-- [ ] 1.2 Start with `disconnect_keeps_drafts_and_stops_transfers` and `unsafe_names_and_links_stay_outside_pairing`. Show the local folder, last verified check and how to disconnect safely.
+- [x] 1.1 Start with `installed_before_crash_reuses_verified_bytes`, `interrupted_setup_resumes`, `pair_home_folder_opens_itinerary_offline` and `hidden_folder_creates_no_pairing`. Add folder selection, retention notice, exclusions and verified local copies. Update the client skill for running the new target.
+- [x] 1.2 Start with `disconnect_keeps_drafts_and_stops_transfers` and `unsafe_names_and_links_stay_outside_pairing`. Show the local folder, last verified check and how to disconnect safely.
 
 ## 2. Receive edits from Files
 
-- [ ] 2.1 Fail `remote_edit_reaches_unchanged_laptop` and `interrupted_download_preserves_original` first. Refresh ordinary documents safely while running and show pending or failed transfers.
-- [ ] 2.2 Fail `removed_document_never_deletes_other_copy` and `revoked_access_stops_reconciliation` first. Explain missing files, account changes and lost access without revealing hidden metadata.
+- [x] 2.1 Fail `late_write_to_displaced_inode_remains_readable`, `oversized_remote_edit_pauses_only_that_item`, `remote_edit_reaches_unchanged_laptop` and `interrupted_download_preserves_original` first. Refresh ordinary documents safely while running and show pending or failed transfers.
+- [x] 2.2 Fail `removed_document_never_deletes_other_copy` and `revoked_access_stops_reconciliation` first. Explain missing files, account changes and lost access without revealing hidden metadata.
 
-## 3. Publish offline edits and resolve conflicts
+## 3. Publish offline edits
 
-- [ ] 3.1 Start with `restart_publishes_offline_edit_once_after_lost_reply`, `restart_replays_original_bytes_after_local_reedit` and `replacement_checks_content_version_after_metadata_change`. Persist immutable request bytes and later edits separately and conditionally replace only the reviewed version. Exercise the real Files service.
-- [ ] 3.2 Start with `concurrent_edits_keep_both_drafts`, `edit_during_download_survives` and `late_remote_edit_reopens_conflict`. Let the member compare drafts and confirm the chosen result. Document setup, limits and recovery in the user guide.
-- [ ] 3.3 Verify `concurrent_edits_keep_both_drafts` on a Linux laptop with a second editor in Files. Run focused Flutter tests, analysis, `make check-dart-visuals`, `make spec-check` and the verify skill. Require all applicable PR checks to pass.
+- [x] 3.1 Start with `offline_refresh_is_retryable`, `watcher_retries_limited_listing`, `rejection_retains_inflight_draft`, `busy_replay_waits`, `rate_limit_keeps_session`, `restart_publishes_offline_edit_once_after_lost_reply`, `restart_replays_original_bytes_after_local_reedit` and `replacement_checks_content_version_after_metadata_change`. Persist immutable request bytes and later edits separately and conditionally replace only the reviewed version. Exercise the real Files service.
+
+## 4. Resolve conflicts
+
+- [x] 4.1 Start with `concurrent_edits_keep_both_drafts`, `edit_during_download_survives` and `late_remote_edit_reopens_conflict`. Let the member compare drafts and confirm the chosen result. Document setup, limits and recovery in the user guide.
+- [ ] 4.2 Verify `concurrent_edits_keep_both_drafts` on a Linux laptop with a second editor in Files. Run focused Flutter tests, analysis, `make check-dart-visuals`, `make spec-check` and the verify skill. Require all applicable PR checks to pass.

@@ -485,7 +485,7 @@ async fn manage(
 
 /// The account that owns the caller's home, or `None` for principals that get no home
 /// (D3: links and services).
-fn home_owner(principal: &Principal) -> Option<Uuid> {
+pub(crate) fn home_owner(principal: &Principal) -> Option<Uuid> {
     match principal.kind() {
         PrincipalKind::User | PrincipalKind::Agent => principal.account_id().map(|a| a.uuid()),
         PrincipalKind::Link | PrincipalKind::Service => None,
