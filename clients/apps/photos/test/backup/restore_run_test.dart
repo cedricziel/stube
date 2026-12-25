@@ -1,5 +1,8 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photos/backup/library_source.dart';
+import 'package:photos/backup/phone_albums.dart';
 import 'package:photos/backup/restore_check.dart';
 import 'package:photos/backup/restore_run.dart';
 
@@ -139,5 +142,24 @@ void main() {
       readPhoneContents(_Library(LibraryAccess.denied), includeVideos: true),
       throwsA(isA<LibraryPlatformFailed>()),
     );
+  });
+
+  test('phone_albums_are_not_judged_from_another_household', () async {
+    final dir = Directory.systemTemp.createTempSync('restored-albums');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final record = PhoneAlbumRecord(File('${dir.path}/phone-albums.json'));
+    record.file.writeAsStringSync(
+      '{"version":1,"albums":{"p":{"key":"k","title":"Camera",'
+      '"album":"stube:photos:album:1","gone":false,"added":[],"assets":[]}}}',
+    );
+    final albums = RestoredPhoneAlbums(
+      record: record,
+      owned: () => fail('not asked'),
+      household: 'h1',
+      currentHousehold: () async => 'h2',
+    );
+
+    await expectLater(albums.forgetLost(DateTime.utc(2026)), throwsStateError);
+    expect(record.file.readAsStringSync(), contains('Camera'));
   });
 }

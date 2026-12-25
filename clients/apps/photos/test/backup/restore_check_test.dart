@@ -48,6 +48,21 @@ final class _Server implements RestoredFiles {
   }
 }
 
+final class _Albums implements RestoredAlbums {
+  final unsentIds = <String>{};
+  final asked = <DateTime>[];
+  var fails = false;
+
+  @override
+  Future<void> unsent(Set<String> localIds) async => unsentIds.addAll(localIds);
+
+  @override
+  Future<void> forgetLost(DateTime backupTaken) async {
+    if (fails) throw const SocketException('offline');
+    asked.add(backupTaken);
+  }
+}
+
 void main() {
   late BackupLedger ledger;
   late Directory durable;
@@ -439,5 +454,36 @@ void main() {
     );
     expect(unticked.pending, isFalse);
     expect(unticked.heldUpBy, isEmpty);
+  });
+
+  test('the_phone_albums_hear_what_is_sent_again', () async {
+    await backedUp('p1', fileId(_after, 1));
+    await backedUp('p9', fileId(_after, 9));
+    await check.note([_marker]);
+    final albums = _Albums();
+
+    await check.run(_Server(), phone(), albums: albums);
+
+    expect(albums.unsentIds, {'p1'});
+    expect(albums.asked, [_backup]);
+  });
+
+  test('a_check_waits_until_the_albums_could_be_asked_about', () async {
+    await backedUp('p1', fileId(_after));
+    await check.note([_marker]);
+    final albums = _Albums()..fails = true;
+
+    await expectLater(
+      check.run(_Server(), phone(), albums: albums),
+      throwsA(anything),
+    );
+    final status = await check.status();
+    expect((status.pending, status.unanswered), (true, true));
+
+    albums.fails = false;
+    expect(
+      (await check.run(_Server(), phone(), albums: albums)).pending,
+      isFalse,
+    );
   });
 }

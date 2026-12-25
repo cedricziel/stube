@@ -10,7 +10,9 @@ import 'backup_ledger.dart';
 import 'covered_library.dart';
 import 'current_household.dart';
 import 'library_source.dart';
+import 'phone_albums.dart';
 import 'restore_check.dart';
+import 'stube_phone_albums.dart';
 
 final _nodeId = RegExp(
   r'^stube:files:(file|folder):'
@@ -55,6 +57,54 @@ final class ServerRestoredFiles implements RestoredFiles {
         else if (told.gone.contains(id))
           id: ServerFile.gone,
     };
+  }
+}
+
+/// The phone albums of an upload into [household], by what the server [owned] has now. A
+/// record that cannot be read is left as it is: no album is made from it either.
+final class RestoredPhoneAlbums implements RestoredAlbums {
+  /// Over [record].
+  RestoredPhoneAlbums({
+    required this.record,
+    required this.owned,
+    required this.household,
+    required this.currentHousehold,
+  });
+
+  /// What this phone did with albums.
+  final PhoneAlbumRecord record;
+
+  /// The ids of the person's own albums on the server.
+  final Future<Set<String>> Function() owned;
+
+  /// The household the device backs up into.
+  final String household;
+
+  /// The household the session is in now.
+  final Future<String?> Function() currentHousehold;
+
+  @override
+  Future<void> unsent(Set<String> localIds) async {
+    try {
+      await record.unsent(localIds);
+    } on PhoneAlbumsUnreadable {
+      return;
+    }
+  }
+
+  @override
+  Future<void> forgetLost(DateTime backupTaken) async {
+    try {
+      await record.forgetLost(backupTaken, () async {
+        // In another household every album would read as lost.
+        if (await currentHousehold() != household) {
+          throw StateError('the session is in another household');
+        }
+        return owned();
+      });
+    } on PhoneAlbumsUnreadable {
+      return;
+    }
   }
 }
 
@@ -129,10 +179,11 @@ Future<void> checkRestore({
   required Future<List<RestoreMarker>?> Function() restores,
   required RestoredFiles files,
   required Future<PhoneContents> Function() phone,
+  RestoredAlbums? albums,
 }) async {
   await noteRestores(check, restores);
   try {
-    await check.run(files, phone);
+    await check.run(files, phone, albums: albums);
   } on Object {
     // Stays pending for the next run.
   }
@@ -175,6 +226,13 @@ Future<void> checkRestoreOf({
   required Future<PhoneContents> Function() phone,
 }) async {
   final devices = await ledger.devices();
+  final household = devices.firstWhere((d) => d.id == deviceId).household;
+  final currentHousehold = currentHouseholdReader(
+    session: session,
+    httpClient: httpClient,
+    isCurrent: isCurrent,
+    onAuthenticationFailure: onAuthenticationFailure,
+  );
   final check = RestoreCheck.of(durable, ledger: ledger, deviceId: deviceId);
   await checkRestore(
     check: check,
@@ -186,14 +244,20 @@ Future<void> checkRestoreOf({
     ),
     files: ServerRestoredFiles(
       existing: files.existingNodes,
-      household: devices.firstWhere((d) => d.id == deviceId).household,
-      currentHousehold: currentHouseholdReader(
-        session: session,
+      household: household,
+      currentHousehold: currentHousehold,
+    ),
+    phone: phone,
+    albums: RestoredPhoneAlbums(
+      record: PhoneAlbumRecord.of(durable),
+      owned: StubePhoneAlbumRemote.forSession(
+        session,
         httpClient: httpClient,
         isCurrent: isCurrent,
         onAuthenticationFailure: onAuthenticationFailure,
-      ),
+      ).ownedIds,
+      household: household,
+      currentHousehold: currentHousehold,
     ),
-    phone: phone,
   );
 }

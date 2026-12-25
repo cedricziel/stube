@@ -21,6 +21,7 @@ import 'package:photos/backup/current_household.dart';
 import 'package:photos/backup/foreground_backup.dart';
 import 'package:photos/backup/ledger_file.dart';
 import 'package:photos/backup/library_source.dart';
+import 'package:photos/backup/phone_albums.dart';
 import 'package:photos/backup/screen_awake.dart';
 import 'package:photos/photos_backup_automatic_tile.dart';
 import 'package:photos/photos_backup_composition.dart';
@@ -1327,6 +1328,46 @@ void main() {
         () => find.textContaining('restored').evaluate().isEmpty,
         'the words about the restore to go',
       );
+    });
+
+    pageTest('a phone album the restore lost is made again', (tester) async {
+      w.source.members = {
+        'Camera': {'a', 'b'},
+      };
+      final backup = await enrolled(tester);
+      await tester.runAsync(
+        () => PhoneAlbumRecord.of(
+          w.directories.durableFor(backupWorldOrigin, backupWorldAccount),
+        ).setEnabled(on: true),
+      );
+      await tester.tap(_backUpNow);
+      await until(
+        tester,
+        () => w.albums.isNotEmpty && !backup.busy,
+        'the album',
+      );
+      final before = {...w.albums.values.single};
+      await tester.pumpWidget(const SizedBox());
+      w.files.loseFiles();
+      w.albums.clear();
+      w.restores = [
+        {'id': 'r1', 'backup_taken_at': '2020-01-01T00:00:00Z'},
+      ];
+      await show(tester, backup);
+      await untilShown(
+        tester,
+        find.textContaining('will be sent again'),
+        'what the check found',
+      );
+
+      await tester.tap(_backUpNow);
+      await until(
+        tester,
+        () => w.albums.isNotEmpty && !backup.busy,
+        'the album to be made again',
+      );
+
+      expect(w.albums.values.single, hasLength(before.length));
     });
 
     pageTest('a press while the restore is checked waits and then sends', (

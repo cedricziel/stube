@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'restore_check.dart';
+
 /// An album of the phone and what is in it.
 final class PhoneAlbumContents {
   /// The album [id] called [name], holding [assetIds].
@@ -25,6 +27,9 @@ final class PhoneAlbumContents {
 abstract interface class PhoneAlbumRemote {
   /// The titles of the person's own albums.
   Future<Set<String>> ownedTitles();
+
+  /// The ids of the person's own albums.
+  Future<Set<String>> ownedIds();
 
   /// Creates an album and returns its id. The same [key] names the same album.
   Future<String> create(String title, {required String key});
@@ -78,6 +83,43 @@ final class PhoneAlbumRecord {
   /// Keeps the person's choice.
   Future<void> setEnabled({required bool on}) =>
       _replace(_choice, on ? 'on' : 'off');
+
+  /// Forgets that [localIds] were put into their albums, so that the next sync adds what was
+  /// sent again. Albums the server lost a member of since the backup hold it again.
+  Future<void> unsent(Set<String> localIds) async {
+    final entries = await _read();
+    var changed = false;
+    for (final entry in entries.values) {
+      final before = entry.added.length;
+      entry.added.removeAll(localIds);
+      changed = changed || entry.added.length != before;
+    }
+    if (changed) await _write(entries);
+  }
+
+  /// Forgets the albums made after [backupTaken] that are not among [owned], which a restore
+  /// of that backup lost, so that the next sync makes them again. [owned] is asked only when
+  /// there is such an album.
+  Future<void> forgetLost(
+    DateTime backupTaken,
+    Future<Set<String>> Function() owned,
+  ) async {
+    final entries = await _read();
+    final since = backupTaken.millisecondsSinceEpoch;
+    final newer = {
+      for (final MapEntry(:key, :value) in entries.entries)
+        if (value.albumId case final id? when madeAfter(id, since)) key: id,
+    };
+    if (newer.isEmpty) return;
+    final there = await owned();
+    final lost = [
+      for (final MapEntry(:key, :value) in newer.entries)
+        if (!there.contains(value)) key,
+    ];
+    if (lost.isEmpty) return;
+    lost.forEach(entries.remove);
+    await _write(entries);
+  }
 
   File get _choice => File('${file.path}.choice');
 

@@ -14,6 +14,18 @@ const restoreMargin = Duration(hours: 24);
 // The most files one question names.
 const _batch = 100;
 
+/// Whether the server made [id] after [time], in milliseconds since the epoch. A UUIDv7 says
+/// so in its first 48 bits; one that is not is checked rather than trusted.
+bool madeAfter(String id, int time) {
+  final uuid = id.substring(id.lastIndexOf(':') + 1);
+  if (uuid.length != 36 || uuid[14] != '7') return true;
+  final made = int.tryParse(
+    uuid.substring(0, 8) + uuid.substring(9, 13),
+    radix: 16,
+  );
+  return made == null || made > time;
+}
+
 /// A restore of the server, as `GET /api/v1/me/households` lists it.
 final class RestoreMarker {
   /// The restore [id] of a backup taken at [backupTakenAt].
@@ -43,6 +55,16 @@ abstract interface class RestoredFiles {
   /// The state of each of [fileIds], at most 100. An id without an answer is
   /// [ServerFile.unknown]. A question that fails throws.
   Future<Map<String, ServerFile>> states(List<String> fileIds);
+}
+
+/// The record of the albums made from the phone's, for what a restore lost of it.
+abstract interface class RestoredAlbums {
+  /// What holds [localIds] is sent again, and belongs into its albums again.
+  Future<void> unsent(Set<String> localIds);
+
+  /// Forgets the albums made after [backupTaken] that the server does not have. A question
+  /// that fails throws.
+  Future<void> forgetLost(DateTime backupTaken);
 }
 
 /// What the phone holds now, by the phone's ids.
@@ -178,8 +200,9 @@ final class RestoreCheck {
   /// file was answered for and what it lost could be told.
   Future<RestoreStatus> run(
     RestoredFiles files,
-    Future<PhoneContents> Function() phone,
-  ) async {
+    Future<PhoneContents> Function() phone, {
+    RestoredAlbums? albums,
+  }) async {
     final before = _read();
     final cutoff = before.cutoff;
     if (before.pending.isEmpty || cutoff == null) return before.status;
@@ -187,7 +210,7 @@ final class RestoreCheck {
     await _forgetLostFolder(files, cutoff + restoreMargin.inMilliseconds);
     final rows = <String, List<AssetRow>>{};
     for (final row in await ledger.linkedRows(deviceId)) {
-      if (_madeAfter(row.fileId!, cutoff)) (rows[row.fileId!] ??= []).add(row);
+      if (madeAfter(row.fileId!, cutoff)) (rows[row.fileId!] ??= []).add(row);
     }
     // Ids are in the order they were made, so the last one asked stands for all before it.
     final ids = [
@@ -226,7 +249,7 @@ final class RestoreCheck {
       }
       if (gone.isNotEmpty) {
         contents ??= await phone();
-        waiting.addAll(await _lose(gone, contents, heldUpBy));
+        waiting.addAll(await _lose(gone, contents, heldUpBy, albums));
       }
       final upTo = asked.last;
       _change((state) {
@@ -238,6 +261,19 @@ final class RestoreCheck {
           ..addAll(waiting);
         state.heldUpBy.addAll(heldUpBy);
       });
+    }
+    if (waiting.isEmpty && albums != null) {
+      try {
+        await albums.forgetLost(
+          DateTime.fromMillisecondsSinceEpoch(
+            cutoff + restoreMargin.inMilliseconds,
+            isUtc: true,
+          ),
+        );
+      } on Object {
+        _change((state) => state.unanswered = true);
+        rethrow;
+      }
     }
     // Only what was known when the files were asked about: a restore noted since stays
     // pending, and keeps how far back to look.
@@ -266,6 +302,7 @@ final class RestoreCheck {
     List<AssetRow> gone,
     PhoneContents contents,
     Set<String> heldUpBy,
+    RestoredAlbums? albums,
   ) async {
     final undecided = <String>{};
     final lost = <LostLink>[];
@@ -314,6 +351,8 @@ final class RestoreCheck {
       state.notOnPhone.addAll(notOnPhone);
       state.notCovered.addAll(notCovered);
     });
+    // Before the links go, so that a run that ends in between tells the albums again.
+    if (resent.isNotEmpty) await albums?.unsent(resent);
     await ledger.dropLostLinks(lost);
     return undecided;
   }
@@ -345,7 +384,7 @@ final class RestoreCheck {
         .where((d) => d.id == deviceId)
         .firstOrNull
         ?.rootFolderId;
-    if (folder == null || !_madeAfter(folder, backupTaken)) return;
+    if (folder == null || !madeAfter(folder, backupTaken)) return;
     try {
       if ((await files.states([folder]))[folder] == ServerFile.gone) {
         await ledger.forgetRootFolder(deviceId, folder);
@@ -353,18 +392,6 @@ final class RestoreCheck {
     } on Object {
       return;
     }
-  }
-
-  // A Files id is a UUIDv7: its first 48 bits are when the server made it. One that is not is
-  // checked rather than trusted.
-  static bool _madeAfter(String fileId, int cutoff) {
-    final uuid = fileId.substring(fileId.lastIndexOf(':') + 1);
-    if (uuid.length != 36 || uuid[14] != '7') return true;
-    final made = int.tryParse(
-      uuid.substring(0, 8) + uuid.substring(9, 13),
-      radix: 16,
-    );
-    return made == null || made > cutoff;
   }
 
   // Read, changed and written with nothing awaited in between, so that no other change of
