@@ -6,10 +6,10 @@ One group, one PR, in order.
 
 Unblocks group 2.
 
-- [ ] 1.1 Move the revocation in `Accounts::delete` into one function that can keep the caller's grant and its linked grants; prove with `tests/sign_out.rs::the_phone_stops_and_this_browser_stays`, `tests/sign_out.rs::linked_grants_stay_with_this_device` and the existing account deletion tests
-- [ ] 1.2 `POST /me/sign-out` with both choices; prove with `tests/sign_out.rs::this_device_can_end_too`, `tests/sign_out.rs::app_passwords_and_tokens_end_only_when_chosen`, `tests/sign_out.rs::other_accounts_stay_signed_in`, `tests/sign_out.rs::only_a_stube_app_signs_out_everywhere`, `tests/sign_out.rs::anonymous_sign_out_is_401` and `tests/sign_out.rs::retry_leaves_a_new_sign_in_alone`
-- [ ] 1.3 Refuse an authorization code whose browser sign-in ended; prove with `tests/sign_out.rs::code_from_before_is_refused`
-- [ ] 1.4 Regenerate the OpenAPI document and the Dart client; prove with `make api-check`. Add the route to the `verify` skill
+- [x] 1.1 Move the revocation in `Accounts::delete` into one function that can keep the caller's grant and its linked grants; prove with `tests/sign_out.rs::the_phone_stops_and_this_browser_stays`, `tests/sign_out.rs::linked_grants_stay_with_this_device` and the existing account deletion tests
+- [x] 1.2 `POST /me/sign-out` with both choices; prove with `tests/sign_out.rs::this_device_can_end_too`, `tests/sign_out.rs::app_passwords_and_tokens_end_only_when_chosen`, `tests/sign_out.rs::other_accounts_stay_signed_in`, `tests/sign_out.rs::only_a_stube_app_signs_out_everywhere`, `tests/sign_out.rs::retry_leaves_a_new_sign_in_alone` and the `verify` skill for a request without a token
+- [x] 1.3 Refuse an authorization code whose browser sign-in ended; prove with `tests/sign_out.rs::code_from_before_is_refused`
+- [x] 1.4 Regenerate the OpenAPI document and the Dart client; prove with `make api-check`. Add the route to the `verify` skill
 
 ## 2. Sign yourself out everywhere: web app
 
