@@ -82,3 +82,26 @@ without disclosing secrets, deleting files or needing household administration.
 - **WHEN** the creator loses share permission and revokes their request by id
 - **THEN** return 204 without disclosing the folder or its contents
 - **AND** a different viewer without share receives 403 urn:stube:problem:forbidden
+
+### Requirement: Bounded requests
+
+Each upload link SHALL accept at most 500 files, 500 MiB and 60 files a minute,
+links that already exist included. The count SHALL be checked and recorded in the
+transaction that publishes the file. A full link SHALL answer 507 without saying
+how much it took, and a refusal SHALL NOT be replayed to a retry.
+
+#### Scenario: Uploads at the edge of the budget
+
+- **WHEN** a link has room for one file and four are submitted at once
+- **THEN** one is stored and the others return 507 urn:stube:problem:insufficient-storage
+
+#### Scenario: Refused upload
+
+- **WHEN** a submission is refused because the link is full or the folder is locked
+- **THEN** no blob is stored for it
+
+#### Scenario: Another link
+
+- **WHEN** one link is full and a second link exists for the same folder
+- **THEN** the second still accepts files
+- **AND** a revoked or expired link answers as closed, full or not

@@ -14,6 +14,9 @@ Open the link in a browser. Choose one file up to 1 MiB and select **Send file**
 Wait for **File received**. To send another, choose **Send another file**.
 The link does not let you browse the folder or download a submission.
 
+Each link takes up to 500 files and 500 MiB in total, at up to 60 files a minute.
+When a link is full, create a new one.
+
 If the connection drops, retry in the same page with the same file selected.
 If the request is unavailable, reopen the original link or ask the sender for a new one.
 

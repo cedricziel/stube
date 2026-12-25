@@ -932,3 +932,185 @@ async fn expiry_during_submission_rolls_back_metadata() {
         .unwrap();
     assert_eq!(count, 0);
 }
+
+impl SubmissionFixture {
+    async fn send(&self, token: &str, name: &str, body: &[u8]) -> (StatusCode, serde_json::Value) {
+        let path = format!("/api/files/v1/submissions/{}?name={name}", self.folder);
+        let key = format!("\"{}\"", Uuid::now_v7());
+        let (status, _, body) = common::send(
+            self.web.clone(),
+            Method::POST,
+            &path,
+            token,
+            &[("idempotency-key", &key)],
+            Some(body),
+        )
+        .await;
+        (status, serde_json::from_slice(&body).unwrap_or_default())
+    }
+
+    /// Sets what the fixture's link has already received.
+    async fn received(&self, files: i32, bytes: i64, in_this_minute: i32) {
+        let mut tx = begin(self.db.db(), self.h).await;
+        sqlx::query(
+            "INSERT INTO m_files.link_budgets \
+             (household_id, link_id, files, bytes, window_files) VALUES ($1, $2, $3, $4, $5) \
+             ON CONFLICT (household_id, link_id) DO UPDATE \
+             SET files = $3, bytes = $4, window_files = $5, window_started_at = now()",
+        )
+        .bind(self.h.uuid())
+        .bind(&self.id)
+        .bind(files)
+        .bind(bytes)
+        .bind(in_this_minute)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// How many files the folder holds, and how many blobs the household.
+    async fn stored(&self) -> (i64, i64) {
+        let mut tx = begin(self.db.db(), self.h).await;
+        let stored = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM m_files.nodes WHERE parent_id = $1), \
+                    (SELECT count(*) FROM core.blobs)",
+        )
+        .bind(self.folder)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        stored
+    }
+}
+
+const FULL: &str =
+    "This request can't take any more files. Ask the person who sent it for a new link.";
+const LINK_BYTES: i64 = 500 * 1024 * 1024;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn parallel_submissions_cannot_pass_the_budget() {
+    let f = submission_fixture().await;
+    let token = &f.tokens[0];
+    f.received(499, 0, 0).await;
+
+    let answers = tokio::join!(
+        f.send(token, "a", b"first"),
+        f.send(token, "b", b"second"),
+        f.send(token, "c", b"third"),
+        f.send(token, "d", b"fourth"),
+    );
+
+    let answers = [answers.0, answers.1, answers.2, answers.3];
+    let accepted = answers
+        .iter()
+        .filter(|(status, _)| *status == StatusCode::NO_CONTENT)
+        .count();
+    assert_eq!(accepted, 1, "{answers:?}");
+    for (status, problem) in &answers {
+        if *status != StatusCode::NO_CONTENT {
+            assert_eq!(*status, StatusCode::INSUFFICIENT_STORAGE, "{problem}");
+            assert_eq!(problem["detail"], FULL);
+        }
+    }
+    assert_eq!(f.stored().await.0, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_links_bytes_and_uploads_per_minute_are_bounded() {
+    let f = submission_fixture().await;
+    let token = &f.tokens[0];
+    f.received(0, LINK_BYTES - 4, 0).await;
+
+    assert_eq!(
+        f.send(token, "over", b"12345").await.0,
+        StatusCode::INSUFFICIENT_STORAGE
+    );
+    assert_eq!(
+        f.send(token, "fits", b"1234").await.0,
+        StatusCode::NO_CONTENT
+    );
+
+    f.received(0, 0, 60).await;
+    assert_eq!(
+        f.send(token, "soon", b"x").await.0,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    assert_eq!(f.stored().await, (1, 1));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_submission_stores_no_blob() {
+    let f = submission_fixture().await;
+    let token = &f.tokens[0];
+    f.received(500, 0, 0).await;
+    assert_eq!(
+        f.send(token, "full", b"one").await.0,
+        StatusCode::INSUFFICIENT_STORAGE
+    );
+
+    f.received(0, 0, 0).await;
+    let mut tx = begin(f.db.db(), f.h).await;
+    sqlx::query(
+        "INSERT INTO m_files.dav_locks \
+         (household_id, node_id, token, depth_infinity, account_id, expires_at) \
+         VALUES ($1, $2, $3, false, $4, now() + interval '1 hour')",
+    )
+    .bind(f.h.uuid())
+    .bind(f.folder)
+    .bind(Uuid::now_v7())
+    .bind(f.alice.account_id().unwrap().uuid())
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(
+        f.send(token, "locked", b"two").await.0,
+        StatusCode::CONFLICT
+    );
+
+    assert_eq!(f.stored().await, (0, 0));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_link_has_its_own_budget_and_a_closed_one_stays_closed() {
+    let f = submission_fixture().await;
+    let token = &f.tokens[0];
+    f.received(500, 0, 0).await;
+    let other = create(
+        &f.ctx,
+        &f.api,
+        &f.alice,
+        &LinkRequest {
+            object: gid(f.folder).to_string(),
+            role: "uploader".into(),
+            expires_at: None,
+            password: None,
+        },
+    )
+    .await
+    .unwrap();
+    let other = redeem(
+        &f.ctx,
+        &f.api,
+        &RedeemRequest {
+            token: other.token,
+            password: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        f.send(&other.access_token, "theirs", b"x").await.0,
+        StatusCode::NO_CONTENT
+    );
+
+    stube_authz::links::revoke(&f.ctx, &f.api, &f.alice, &f.id)
+        .await
+        .unwrap();
+    assert_eq!(
+        f.send(token, "late", b"x").await.0,
+        StatusCode::UNAUTHORIZED
+    );
+}

@@ -8,7 +8,7 @@ use stube_sdk::{AuthMethods, IdempotencyCompletion, PrincipalKind, ScopeLevel, S
 use super::{
     Bytes, Chain, CoreProblem, Grant, HouseholdPrincipal, HouseholdTx, Kind, Method, ModuleCtx,
     Name, OnConflict, OperationBuilder, Path, Principal, Problem, Resolved, RouteMeta, RouteSpec,
-    State, StatusCode, TxScope, Uuid, Verb, attach, content_version, folder_object, hint,
+    State, StatusCode, TxScope, Uuid, Verb, attach, budget, content_version, folder_object, hint,
     insert_file, not_found, post, published, read_only, resolve_name, store_meta,
 };
 use stube_sdk::openapi::openapi::{
@@ -96,6 +96,26 @@ async fn permitted(
     Ok(())
 }
 
+/// The folder a file goes to and the name it gets there.
+async fn destination(
+    tx: &mut HouseholdTx,
+    guest: &Principal,
+    parent: Uuid,
+    name: Name,
+) -> Result<(Chain, Name), Problem> {
+    crate::dav::locks::check_rest_lock(tx, guest, parent).await?;
+    let chain = Chain::load(tx, parent)
+        .await?
+        .filter(|chain| chain.is_live() && chain.node().kind == Kind::Folder)
+        .ok_or_else(not_found)?;
+    chain.check_room_below(1)?;
+    match resolve_name(tx, parent, name, None, OnConflict::Rename, true).await {
+        Ok(Resolved::Free(name)) => Ok((chain, name)),
+        Err(problem) if problem.status() != StatusCode::CONFLICT => Err(problem),
+        _ => Err(Problem::core(CoreProblem::Conflict)),
+    }
+}
+
 async fn submit(
     State(ctx): State<ModuleCtx>,
     guest: HouseholdPrincipal,
@@ -106,11 +126,15 @@ async fn submit(
 ) -> Result<StatusCode, Problem> {
     let scope = TxScope::from_principal(&guest)?;
     let name = Name::parse(&input.name, "/name")?;
+    let size = i64::try_from(bytes.len()).unwrap_or(i64::MAX);
     let mut tx = ctx.begin(&scope).await?;
     permitted(&ctx, &mut tx, &guest, parent).await?;
     if crate::mounts::external(&mut tx, parent).await? {
         return Err(read_only());
     }
+    // What would refuse the file later refuses it here, before its bytes are stored.
+    budget::room(&mut tx, &guest, size).await?;
+    destination(&mut tx, &guest, parent, name.clone()).await?;
     tx.commit().await?;
 
     let body = Box::pin(futures_lite::stream::once(Ok(bytes)));
@@ -122,17 +146,7 @@ async fn submit(
         .map_err(Problem::from)?;
 
     let mut tx = ctx.begin(&scope).await?;
-    crate::dav::locks::check_rest_lock(&mut tx, &guest, parent).await?;
-    let chain = Chain::load(&mut tx, parent)
-        .await?
-        .filter(|chain| chain.is_live() && chain.node().kind == Kind::Folder)
-        .ok_or_else(not_found)?;
-    chain.check_room_below(1)?;
-    let name = match resolve_name(&mut tx, parent, name, None, OnConflict::Rename, true).await {
-        Ok(Resolved::Free(name)) => name,
-        Err(problem) if problem.status() != StatusCode::CONFLICT => return Err(problem),
-        _ => return Err(Problem::core(CoreProblem::Conflict)),
-    };
+    let (chain, name) = destination(&mut tx, &guest, parent, name).await?;
     let id = insert_file(&ctx, &mut tx, &guest, parent, &name, &meta.hash, None).await?;
     let hint = hint(&mut tx, &chain, name.as_str()).await?;
     attach(
@@ -162,6 +176,8 @@ async fn submit(
     // The parent tuple write locks household authorization and clears cached decisions.
     // If revocation won while bytes arrived, roll back the file and tuple together.
     permitted(&ctx, &mut tx, &guest, parent).await?;
+    // After the grant, so that a revoked or expired link answers as one.
+    budget::take(&mut tx, &guest, size).await?;
     tx.commit().await?;
     Ok(status)
 }
