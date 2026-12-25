@@ -20,6 +20,8 @@
   import AlbumGrid from "./AlbumGrid.svelte";
   import NewAlbumDialog from "./NewAlbumDialog.svelte";
   import SharedAlbums from "./SharedAlbums.svelte";
+  import LeftBehindAlbums from "./LeftBehindAlbums.svelte";
+  import { formerNames, listLeftBehind, type LeftBehindAlbum } from "./left-behind.ts";
 
   let {
     ctx,
@@ -47,7 +49,15 @@
   let section: HTMLElement | undefined = $state();
   let creating = $state(false);
   /** Which list the list screen shows; it stays while an album is open, so Back returns to it. */
-  let listing: "mine" | "shared" = $state("mine");
+  let listing: "mine" | "shared" | "left" = $state("mine");
+
+  /** Shared albums of people who left; only a household owner asks, and only they can end them. */
+  const householdOwner = untrack(
+    () => ctx.session.kind === "user" && ctx.session.role === "owner",
+  );
+  let leftBehind: readonly LeftBehindAlbum[] = $state([]);
+  let formers: ReadonlyMap<string, string> = $state(new Map());
+  let leftEntry: HTMLElement | undefined = $state();
 
   let items: readonly AlbumSummary[] = $state([]);
   let nextCursor: string | null = $state(null);
@@ -72,6 +82,26 @@
     };
   });
 
+  /** Nobody asked for them, so a failure only leaves their entry out. */
+  async function loadLeftBehind(): Promise<void> {
+    try {
+      const found = await listLeftBehind(api, controller.signal);
+      if (found.length > 0) formers = await formerNames(api, controller.signal);
+      leftBehind = found;
+    } catch {
+      leftBehind = [];
+    }
+  }
+
+  async function backFromLeftBehind(): Promise<void> {
+    listing = "mine";
+    await tick();
+    (
+      leftEntry?.querySelector<HTMLElement>("button") ??
+      section?.querySelector<HTMLElement>("[data-albums-heading]")
+    )?.focus();
+  }
+
   $effect(() => {
     if (route.kind !== "list") {
       returnTo = route.kind === "detail" ? route.id : "";
@@ -79,6 +109,7 @@
     }
     if (!listStarted) {
       listStarted = true;
+      if (householdOwner) void loadLeftBehind();
       untrack(() => {
         void load();
       });
@@ -435,6 +466,19 @@
   aria-label="Albums"
   aria-busy={status === "loading" || undefined}
 >
+  {#if listing === "left"}
+    <LeftBehindAlbums
+      {api}
+      signal={controller.signal}
+      albums={leftBehind}
+      names={formers}
+      onback={backFromLeftBehind}
+      ondeleted={(id: string) => {
+        leftBehind = leftBehind.filter((album) => album.id !== id);
+      }}
+      {onannounce}
+    />
+  {:else}
   <div class="head">
     <h1 class="heading" tabindex="-1" data-albums-heading bind:this={heading}>Albums</h1>
     {#if listing === "mine" && ((status === "ready" && items.length > 0) || status === "error")}{@render newAlbum()}{/if}
@@ -455,6 +499,7 @@
       }}>{SHARED_WITH_ME}</Button
     >
   </div>
+
   {#if listing === "shared"}
     <SharedAlbums
       {api}
@@ -498,6 +543,17 @@
         <Button loading={more === "loading"} onclick={showMore}>Show more albums</Button>
       </div>
     {/if}
+  {/if}
+  {#if listing === "mine" && status === "ready" && leftBehind.length > 0}
+    <div class="more" bind:this={leftEntry}>
+      <Button
+        variant="quiet"
+        onclick={() => {
+          listing = "left";
+        }}>Albums left behind ({leftBehind.length})</Button
+      >
+    </div>
+  {/if}
   {/if}
 </section>
 {/if}
