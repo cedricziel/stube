@@ -74,3 +74,9 @@ The importer SHALL stop before continuing into a shared destination, even when t
 - **WHEN** adding another reader to a group with inherited access races a guarded file or folder creation
 - **THEN** REST and MCP SHALL hold the same lock through privacy validation and creation, serializing both with the membership change
 - **AND** if membership commits first, creation fails with 403 `urn:stube:problem:forbidden` and no item appears
+
+#### Scenario: Check a saved destination before transferring bytes
+
+- **WHEN** the owner requests GET /nodes/{id}?private_home_only=true
+- **THEN** Files SHALL confirm sole access in their Home with the header Stube-Private-Home: true or refuse a visible shared node with 403 `urn:stube:problem:forbidden`
+- **AND** an invisible node returns 404 `urn:stube:problem:not-found` and missing confirmation prevents upload
