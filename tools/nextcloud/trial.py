@@ -5,18 +5,24 @@
 """Preview one Nextcloud WebDAV folder and verify a private copy from the member's computer."""
 
 import base64
+import fcntl
 import json
+import os
 import re
+import stat
 import sys
+import time
 import unicodedata
 import warnings
 from collections import Counter, deque
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from email.utils import parsedate_to_datetime
 from getpass import GetPassWarning, getpass
 from http.client import HTTPException, HTTPSConnection
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 from urllib.parse import quote, unquote, urlsplit
 from uuid import uuid4
 from xml.etree.ElementTree import ParseError
@@ -220,6 +226,7 @@ class Stube:
         if path:
             raise Stop('Enter the Stube server origin only.')
         self.auth = 'Bearer ' + token
+        self.client = None
 
     def request(self, method, path, body=None, headers=None, private=False):
         conn = HTTPSConnection(self.host, timeout=60)
@@ -229,10 +236,10 @@ class Stube:
             response = conn.getresponse()
             if response.status not in (200, 201):
                 action = {409: 'Name taken or operation pending. Check Files before retrying.',
-                          507: 'Free space before another trial.',
+                          507: 'Free space and resume.',
                           403: 'Check scopes and sharing. Earlier copies may now be visible. '
                                'Sign in again or choose a fresh private destination.',
-                          404: 'Check access and saved paths before another trial.'}
+                          404: 'Check access and saved paths before resuming.'}
                 raise Stop(f'Stube {response.status}. ' +
                            action.get(response.status, 'Check access and sign in again.'))
             if private and response.headers.get('Stube-Private-Home') != 'true':
@@ -294,7 +301,7 @@ class Stube:
         kind = 'folder' if row.folder else 'file'
         uuid = r'[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'
         if not isinstance(node, str) or not re.fullmatch(f'stube:files:{kind}:' + uuid, node):
-            raise Stop('Invalid creation identity. Check Files.')
+            raise Stop('Invalid creation identity. Resume using the same client.')
         return node
 
 
@@ -307,8 +314,51 @@ def check(item, row, parent, name, blob):
         raise Stop('Path, date or content mismatch. Keep both copies and preview again.')
 
 
-def transfer(source, dest, rows, name):
+def record_path(source, dest, account, household, name):
+    parts = [source.host, source.user, source.root, dest.host, account, household, key(name)]
+    return Path.home() / '.stube-trials' / blake3(json.dumps(parts).encode()).hexdigest()
+
+
+@contextmanager
+def checkpoint(path, rows, name, forget=False):
+    path.parent.mkdir(mode=0o700, exist_ok=True)
+    info = path.parent.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise Stop('Use a private checkpoint directory owned by your account.')
+    with os.fdopen(os.open(path.parent / '.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600), 'r+') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if forget:
+            path.unlink(missing_ok=True)
+            yield None
+            return
+        plan = blake3(json.dumps([name, [vars(r) for r in rows]]).encode()).hexdigest()
+        state = {'plan': plan, 'items': {}}
+        if path.exists():
+            with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW)) as saved:
+                state = json.load(saved)
+            if state['plan'] != plan:
+                raise Stop('Source listing changed. Preview into a new private destination.')
+
+        def save():
+            with NamedTemporaryFile(dir=path.parent, mode='w', delete=False) as temp:
+                json.dump(state, temp)
+                temp.flush()
+                os.fsync(temp.fileno())
+            os.replace(temp.name, path)
+            directory = os.open(path.parent, os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+
+        yield state, save
+
+
+def transfer(source, dest, rows, name, record=None):
+    state, save = record or ({'items': {}}, lambda: None)
     home = dest.home()
+    if state.setdefault('home', home) != home:
+        raise Stop('Home changed. Choose a new destination.')
     done = {}
     for index, row in enumerate(rows):
         if row.gap:
@@ -321,15 +371,31 @@ def transfer(source, dest, rows, name):
                 check(dest.private(ancestor[0]), *ancestor[1:])
             parent = done[row.path[:-1]][0] if row.path else home
             leaf = row.path[-1] if row.path else name
-            blob = None if row.folder else dest.upload(source, row)
-            node = dest.create(row, parent, leaf, uuid4().hex, blob)
+            saved = state['items'].setdefault(str(index), {})
+            if not row.folder:
+                if 'blob' in saved:
+                    source.verify(row, saved['blob'])
+                else:
+                    saved['blob'] = dest.upload(source, row)
+            blob = saved.get('blob')
+            if 'id' not in saved:
+                if 'op' not in saved:
+                    saved.update(op=uuid4().hex, started=time.time(), client=dest.client)
+                    save()
+                if saved['client'] != dest.client:
+                    raise Stop('Uncertain creation belongs to a different client. Check Files first.')
+                if not 0 <= time.time() - saved['started'] < 23 * 3600:
+                    raise Stop('Creation uncertain. Check Files and choose a new destination.')
+                saved['id'] = dest.create(row, parent, leaf, saved['op'], blob)
+                save()
+            node = saved['id']
             expected = (row, parent, leaf, blob)
             check(dest.private(node), *expected)
             check(dest.listed(parent, node), *expected)
             done[row.path] = (node, *expected)
             print('Verified', ascii(row.path or name))
         except (Stop, OSError, HTTPException, ValueError, KeyError, TypeError):
-            print('Failed', ascii(row.path or name), 'Check Files before another trial.')
+            print('Failed', ascii(row.path or name), 'Check access and retry with the same folder.')
             if () in done:
                 print(f'https://{dest.host}/app/files/folder/{done[()][0]}')
             for pending in rows[index+1:]:
@@ -368,14 +434,21 @@ def run(source, server, token, name):
         raise Stop('Sign in to a Stube household.')
     if not {'core:read', 'core:write', 'files:read', 'files:write'} <= set(session['scopes']):
         raise Stop('Stube access insufficient. Sign in with core:read, core:write, files:read and files:write.')
+    stube.client = session.get('client_id')
     rows = source.scan()
     print('Nextcloud', ascii((source.host, source.user, source.root)))
     print('Stube', ascii((stube.host, session['account_id'], session['household_id'])))
     preview(rows, name, stube.get('storage/usage'))
-    if input('Type COPY to start or Enter to cancel > ') == 'COPY':
+    book = record_path(source, stube, session['account_id'], session['household_id'], name)
+    choice = input('Type COPY to start or resume, FORGET to erase local progress, or Enter to cancel > ')
+    if choice == 'FORGET':
+        with checkpoint(book, rows, name, forget=True):
+            print('Forgot local progress. Both libraries are unchanged.')
+    elif choice == 'COPY':
         if source.scan() != rows:
             raise Stop('Nextcloud changed after preview. Preview again.')
-        transfer(source, stube, rows, name)
+        with checkpoint(book, rows, name) as state:
+            transfer(source, stube, rows, name, state)
     else:
         print('Cancelled. Nothing copied.')
 

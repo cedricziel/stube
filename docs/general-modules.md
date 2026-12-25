@@ -126,6 +126,17 @@ Files writes to the clipboard only when you choose **Copy link**, and it never r
 
 The public page of a sharing link offers no **Copy link**.
 
+## Share a private folder with one editor
+
+Finish and verify your copy in **Home** before sharing it. Use a folder with no other grants or sharing links, including on its parents. For a trial, put a disposable document in it.
+
+1. Open the copied folder and choose **Details** with nothing selected. Under **Sharing**, select the household member under **Person**, set **Access** to **Can edit** and choose **Share**. Check the name beside the grant.
+2. Have the member open **Shared with me**, open the folder and rename the test document. Refresh your folder to check the new name. The original should still have its old name.
+3. To check privacy, use **Copy link** under **Link** in the folder details. A third member opening that signed-in address should see that the folder is unavailable. A public sharing link would grant access to anyone who has it.
+4. Under **Sharing**, choose **Remove access** beside the editor. Have them refresh **Shared with me** and try the saved address again. The folder should disappear and further downloads and edits should fail. You keep their last saved edit.
+
+Removing one grant leaves any other access in place. It cannot erase copies someone already downloaded.
+
 ## Move and copy items in Files
 
 ### Move items on a phone
