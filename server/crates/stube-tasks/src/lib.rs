@@ -74,7 +74,12 @@ impl Module for Tasks {
         contributions.add(item_type());
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(Self::default()));
         contributions.add::<Box<dyn Exporter>>(Box::new(Self::default()));
-        contributions.add(ClientSurface::new().route("/tasks/shopping"));
+        contributions.add(stube_web_embed::bundle!("web/dist"));
+        contributions.add(
+            ClientSurface::new()
+                .nav("Tasks", "list")
+                .route("/tasks/shopping"),
+        );
         let empty = json!({"type":"object","properties":{},"additionalProperties":false});
         contributions.add(SettingsSchema::new(empty.clone(), empty));
         Ok(())
