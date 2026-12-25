@@ -158,7 +158,16 @@ async fn callback_in_other_browser_fails() {
     assert!(!other.cookies.contains_key(SESSION_COOKIE));
     assert!(home.upstream.posted().is_empty());
 
-    // The browser that started it still can, but not after ten minutes.
+    // The browser that started it still can.
+    let mine = home.browser.get(&callback).await;
+    assert_eq!(mine.status, StatusCode::SEE_OTHER, "{}", mine.body);
+}
+
+#[tokio::test]
+async fn sign_in_expires_after_ten_minutes() {
+    let mut home = Home::new().await;
+    let sent = home.browser.get(START).await;
+    let callback = answer(&home.f, &home.upstream, &sent, "alice", &json!({}));
     home.f.clock.advance(time::Duration::minutes(11));
     let late = home.browser.get(&callback).await;
     assert_eq!(late.status, StatusCode::UNAUTHORIZED);
@@ -262,9 +271,11 @@ async fn step_up_needs_a_new_upstream_authentication() {
         Some("0")
     );
     for claims in [&known, &json!({ "auth_time": null })] {
-        let refused = home.round_trip(START, "alice", claims).await;
+        let refused = home.round_trip(&asked, "alice", claims).await;
         assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
         assert!(refused.body.contains("Use your passkey or password"));
+        // The other ways still lead to what asked for the step-up.
+        assert_eq!(refused.field("next"), "/oauth/authorize?max_age=0");
     }
     let back = home.round_trip(START, "alice", &json!({})).await;
     assert_eq!(back.status, StatusCode::SEE_OTHER);

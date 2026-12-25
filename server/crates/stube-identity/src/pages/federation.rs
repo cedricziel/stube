@@ -10,7 +10,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use serde::Deserialize;
 
 use super::{
-    NextQuery, Pages, cookie, login_link, login_page_with, message, next_or_home, page_not_found,
+    NextQuery, Pages, cookie, login_link, login_page_with, next_or_home, page_not_found,
     query_next, rate_limited, unavailable,
 };
 use crate::authn::login::LoginError;
@@ -125,6 +125,7 @@ pub(super) async fn begin(
             return unavailable();
         }
     }
+    let next = purpose.next.clone();
     match federation.start(slug, purpose).await {
         Ok(started) => match flow_cookie(started.browser.expose()) {
             Some(cookie) => (
@@ -134,7 +135,7 @@ pub(super) async fn begin(
                 .into_response(),
             None => unavailable(),
         },
-        Err(error) => failed(pages, slug, &error).await,
+        Err(error) => failed(pages, slug, &error, next).await,
     }
 }
 
@@ -159,7 +160,7 @@ pub(super) async fn callback(
         .await
     {
         Ok(identity) => signed_in(&pages, &federation, identity, ip, &headers).await,
-        Err(error) => failed(&pages, &slug, &error).await,
+        Err(refusal) => failed(&pages, &slug, &refusal.error, refusal.next).await,
     };
     if let Some(cookie) = flow_cookie("") {
         response.headers_mut().append(header::SET_COOKIE, cookie);
@@ -190,15 +191,20 @@ async fn signed_in(
                 )
                 .await
         }
-        Ok(None) => message(
-            StatusCode::FORBIDDEN,
-            "No Stube account is linked",
-            &format!(
-                "{} knows you as {}, but no Stube account is linked to that. Sign in to Stube \
-                 another way first, then link {0} under Account security.",
-                identity.provider.display_name, identity.label
-            ),
-        ),
+        Ok(None) => {
+            let text = format!(
+                "No Stube account is linked to {} at {}. Sign in another way, then link it \
+                 under Account security.",
+                identity.label, identity.provider.display_name
+            );
+            login_page_with(
+                pages,
+                Some(&text),
+                identity.purpose.next,
+                StatusCode::FORBIDDEN,
+            )
+            .await
+        }
         Err(error) => {
             tracing::error!(%error, "could not read a linked identity");
             unavailable()
@@ -207,8 +213,8 @@ async fn signed_in(
 }
 
 /// The page for a sign-in that did not work: not found for no such provider,
-/// otherwise `/login` with what to do next. Why it failed is only logged.
-async fn failed(pages: &Pages, slug: &str, error: &FlowError) -> Response {
+/// otherwise `/login` with what to do next, still returning to `next`. Why it failed is only logged.
+async fn failed(pages: &Pages, slug: &str, error: &FlowError, next: String) -> Response {
     let (status, text) = match error {
         FlowError::UnknownProvider => return page_not_found().await,
         FlowError::UnknownFlow | FlowError::Refused(_) => (
@@ -230,5 +236,5 @@ async fn failed(pages: &Pages, slug: &str, error: &FlowError) -> Response {
         }
     };
     tracing::warn!(%error, provider = slug, "upstream sign-in failed");
-    login_page_with(pages, Some(text), String::new(), status).await
+    login_page_with(pages, Some(text), next, status).await
 }

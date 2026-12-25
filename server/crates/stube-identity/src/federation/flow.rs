@@ -94,6 +94,27 @@ impl From<InvalidIdToken> for FlowError {
     }
 }
 
+/// A callback that signs nobody in.
+#[derive(Debug, thiserror::Error)]
+#[error("{error}")]
+#[non_exhaustive]
+pub struct Refusal {
+    /// Why.
+    pub error: FlowError,
+    /// Where the sign-in was going, as far as known, so another way to sign
+    /// in still gets there.
+    pub next: String,
+}
+
+impl<E: Into<FlowError>> From<E> for Refusal {
+    fn from(error: E) -> Self {
+        Self {
+            error: error.into(),
+            next: String::new(),
+        }
+    }
+}
+
 /// What an upstream sign-in is for.
 #[derive(Debug, Clone, Default)]
 pub struct Purpose {
@@ -147,14 +168,16 @@ pub struct Identity {
     pub purpose: Purpose,
 }
 
-type FlowRow = (
-    Option<SessionId>,
-    String,
-    String,
-    String,
-    bool,
-    OffsetDateTime,
-);
+/// A started sign-in, read back.
+#[derive(sqlx::FromRow)]
+struct FlowRow {
+    session_id: Option<SessionId>,
+    nonce: String,
+    code_verifier: String,
+    next: String,
+    fresh: bool,
+    created_at: OffsetDateTime,
+}
 
 /// Upstream sign-in and the identities linked to accounts.
 #[derive(Clone)]
@@ -277,16 +300,16 @@ impl Federation {
     ///
     /// # Errors
     ///
-    /// [`FlowError`].
+    /// [`Refusal`].
     pub async fn finish(
         &self,
         slug: &str,
         browser: Option<&str>,
         callback: &Callback,
-    ) -> Result<Identity, FlowError> {
+    ) -> Result<Identity, Refusal> {
         let parse = |value: &str| OpaqueToken::parse(OpaqueKind::Bare, value);
         let (Some(state), Some(browser)) = (parse(&callback.state), browser.and_then(parse)) else {
-            return Err(FlowError::UnknownFlow);
+            return Err(FlowError::UnknownFlow.into());
         };
         let (provider, secret) = self.providers.for_sign_in(slug).await?;
         let now = self.clock.now();
@@ -303,8 +326,25 @@ impl Federation {
         .fetch_optional(tx.conn())
         .await?;
         tx.commit().await?;
-        let (link, nonce, verifier, next, fresh, started) = row.ok_or(FlowError::UnknownFlow)?;
+        let flow = row.ok_or(FlowError::UnknownFlow)?;
+        let secret = secret.as_ref().map(|secret| secret.as_str());
+        self.verify(provider, secret, callback, &flow, now)
+            .await
+            .map_err(|error| Refusal {
+                error,
+                next: flow.next,
+            })
+    }
 
+    /// Redeems and checks what `provider` answered to `flow`.
+    async fn verify(
+        &self,
+        provider: Provider,
+        secret: Option<&str>,
+        callback: &Callback,
+        flow: &FlowRow,
+        now: OffsetDateTime,
+    ) -> Result<Identity, FlowError> {
         if callback
             .iss
             .as_ref()
@@ -313,7 +353,9 @@ impl Federation {
             return Err(FlowError::Refused("another issuer answered".into()));
         }
         if let Some(error) = &callback.error {
-            return Err(FlowError::Refused(error.chars().take(100).collect()));
+            // Anybody can send this, and it ends up in the log.
+            let error = error.chars().filter(|c| !c.is_control()).take(100);
+            return Err(FlowError::Refused(error.collect()));
         }
         let code = callback
             .code
@@ -321,13 +363,7 @@ impl Federation {
             .ok_or_else(|| FlowError::Refused("no code".into()))?;
         let metadata = discover(self.upstream.as_ref(), &provider.issuer).await?;
         let token = self
-            .redeem(
-                &provider,
-                secret.as_ref().map(|s| s.as_str()),
-                &metadata,
-                code,
-                &verifier,
-            )
+            .redeem(&provider, secret, &metadata, code, &flow.code_verifier)
             .await?;
         let jwks = self.upstream.get(&metadata.jwks_uri).await?;
         let jwks: Jwks = serde_json::from_slice(&jwks.body)
@@ -338,11 +374,11 @@ impl Federation {
             &Expected {
                 issuer: &provider.issuer,
                 client_id: &provider.client_id,
-                nonce: &nonce,
+                nonce: &flow.nonce,
                 now,
             },
         )?;
-        let auth_time = signed_in_at(claims.auth_time, fresh, started, now)?;
+        let auth_time = signed_in_at(claims.auth_time, flow.fresh, flow.created_at, now)?;
         let short = |value: String| value.chars().take(255).collect::<String>();
         let email = claims.email.map(short);
         let label = claims
@@ -356,7 +392,11 @@ impl Federation {
             email,
             label,
             auth_time,
-            purpose: Purpose { link, next, fresh },
+            purpose: Purpose {
+                link: flow.session_id,
+                next: flow.next.clone(),
+                fresh: flow.fresh,
+            },
         })
     }
 
@@ -445,7 +485,7 @@ struct TokenAnswer {
 
 /// When the person proved who they are. A provider that still knew them
 /// answers without asking, so its `auth_time` counts, not the time of the
-/// answer; without one the sign-in is never recent enough for step-up. A
+/// answer; without one it is the Unix epoch, too old for any `max_age`. A
 /// `fresh` sign-in must come with an `auth_time` since `started`.
 fn signed_in_at(
     auth_time: Option<i64>,
@@ -460,8 +500,7 @@ fn signed_in_at(
             _ => Err(FlowError::NotFresh),
         };
     }
-    let unknown = now - crate::api::STEP_UP_MAX_AGE - Duration::seconds(1);
-    Ok(claimed.unwrap_or(unknown).min(now))
+    Ok(claimed.unwrap_or(OffsetDateTime::UNIX_EPOCH).min(now))
 }
 
 #[cfg(test)]
@@ -480,7 +519,7 @@ mod tests {
             at(Some(hour_ago), false).unwrap().unix_timestamp(),
             hour_ago
         );
-        assert!(now - at(None, false).unwrap() > crate::api::STEP_UP_MAX_AGE);
+        assert_eq!(at(None, false).unwrap(), OffsetDateTime::UNIX_EPOCH);
         assert_eq!(at(Some(i64::from(u32::MAX)), false).unwrap(), now);
         assert_eq!(at(Some(just_now), true).unwrap(), now);
         assert!(matches!(at(Some(hour_ago), true), Err(FlowError::NotFresh)));

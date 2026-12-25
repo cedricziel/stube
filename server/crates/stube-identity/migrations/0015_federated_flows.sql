@@ -3,6 +3,7 @@
 -- of the browser that started it, works once, and is swept after ten minutes.
 -- `session_id` is set when a signed-in person links an identity instead of signing in;
 -- `fresh` when the provider was asked to authenticate the person again.
+-- Rollback: forward-only. Restore the pre-upgrade backup and start the previous binary.
 CREATE TABLE federated_flows (
   state_hash bytea PRIMARY KEY,
   browser_hash bytea NOT NULL,
