@@ -84,8 +84,8 @@ final class PhoneAlbumRecord {
   Future<void> setEnabled({required bool on}) =>
       _replace(_choice, on ? 'on' : 'off');
 
-  /// Forgets that [localIds] were put into their albums, so that the next sync adds what was
-  /// sent again. Albums the server lost a member of since the backup hold it again.
+  /// Forgets that [localIds] were put into their albums, so that a sync adds each of them again
+  /// once it is backed up again.
   Future<void> unsent(Set<String> localIds) async {
     final entries = await _read();
     var changed = false;
