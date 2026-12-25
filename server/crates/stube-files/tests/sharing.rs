@@ -430,7 +430,7 @@ impl LinkTokenIssuer for FakeIssuer {
 }
 
 /// The authz routes' services over the Files engine and one folder.
-fn link_api(db: &TestDb, folder: GlobalId, issuer: Arc<FakeIssuer>) -> Api {
+fn link_api(db: &TestDb, folder: GlobalId, issuer: Arc<dyn LinkTokenIssuer>) -> Api {
     Api::new(Arc::new(engine()))
         .with_objects(Arc::new(Catalog(folder)))
         .with_public_url("https://stube.test".to_owned())
@@ -615,4 +615,169 @@ async fn revoked_link_with_valid_token_is_unauthenticated() {
     .await;
 
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_guests_submit_without_reading() {
+    let SubmissionFixture {
+        db,
+        h,
+        folder,
+        web,
+        _storage,
+        alice,
+        ctx,
+        api,
+        id,
+        tokens,
+    } = submission_fixture().await;
+    let path = format!("/api/files/v1/submissions/{folder}?name=form.pdf");
+    let [first, second] = tokens;
+    let owner = app(&db, ctx.clone(), alice.clone(), "owner");
+    for (token, name) in [(&first, "guest1"), (&second, "guest2"), (&first, "guest1")] {
+        let (status, _, body) = common::send(
+            web.clone(),
+            Method::POST,
+            &path,
+            token,
+            &[("idempotency-key", &format!("\"{name}\""))],
+            Some(name.as_bytes()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{body:?}");
+        assert!(body.is_empty());
+    }
+    let mut tx = begin(db.db(), h).await;
+    let ids: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM m_files.nodes WHERE parent_id=$1 ORDER BY name")
+            .bind(folder)
+            .fetch_all(tx.conn())
+            .await
+            .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(ids.len(), 2);
+    let mut contents = Vec::new();
+    let mut denied = vec![
+        format!("folders/{folder}/children"),
+        format!("folders/{folder}/archive"),
+    ];
+    for id in ids {
+        let content = format!("files/{id}/content");
+        let (status, _, body) = request(
+            owner.clone(),
+            Method::GET,
+            &format!("/api/files/v1/{content}"),
+            "owner",
+            &[],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        contents.push(body.to_vec());
+        denied.push(content);
+    }
+    contents.sort();
+    assert_eq!(contents, [b"guest1".to_vec(), b"guest2".to_vec()]);
+    for token in [&first, &second] {
+        for resource in &denied {
+            let (status, problem) = call(
+                web.clone(),
+                Method::GET,
+                &format!("/api/files/v1/{resource}"),
+                token,
+                None,
+                None,
+            )
+            .await;
+            assert_eq!(status, StatusCode::FORBIDDEN);
+            assert_eq!(problem["type"], "urn:stube:problem:forbidden");
+        }
+    }
+    stube_authz::links::revoke(&ctx, &api, &alice, &id)
+        .await
+        .unwrap();
+    for token in [&first, &second] {
+        let (status, _, _) =
+            common::send(web.clone(), Method::POST, &path, token, &[], Some(b"late")).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+}
+
+struct SubmissionFixture {
+    db: TestDb,
+    h: HouseholdId,
+    alice: Principal,
+    ctx: stube_sdk::ModuleCtx,
+    api: Api,
+    id: String,
+    folder: Uuid,
+    web: axum::Router,
+    tokens: [String; 2],
+    _storage: common::Storage,
+}
+
+async fn submission_fixture() -> SubmissionFixture {
+    let db = migrated().await;
+    let h = household(db.db(), "Home").await;
+    let alice = member(db.db(), h, "member").await;
+    let storage = common::Storage::unlimited(db.db());
+    let ctx = context_with(db.db(), storage.handle());
+    let folder = owned_folder(&db, &alice, &ctx).await;
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let signing = SigningKeys::new(db.db().clone(), common::sealer(), clock.clone());
+    signing.rotate().await.unwrap();
+    let issuer = Arc::new(TokenVerifiers::new(
+        db.db().clone(),
+        signing,
+        &"https://home.example".parse().unwrap(),
+        clock,
+    ));
+    issuer.attach_link_lookup(Arc::new(stube_authz::links::LinkStore::new(
+        db.db().clone(),
+        engine().schema_arc(),
+    )));
+    let api = link_api(&db, gid(folder), issuer.clone());
+    let created = create(
+        &ctx,
+        &api,
+        &alice,
+        &LinkRequest {
+            object: gid(folder).to_string(),
+            role: "uploader".into(),
+            expires_at: None,
+            password: None,
+        },
+    )
+    .await
+    .unwrap();
+    let mut tokens = [String::new(), String::new()];
+    for token in &mut tokens {
+        let response = redeem(
+            &ctx,
+            &api,
+            &RedeemRequest {
+                token: created.token.clone(),
+                password: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            response.submission_url,
+            Some(format!("/api/files/v1/submissions/{folder}"))
+        );
+        *token = response.access_token;
+    }
+    let web = app_with_verifier(&db, ctx.clone(), issuer.verifier(Resource::Api));
+    SubmissionFixture {
+        db,
+        h,
+        alice,
+        ctx,
+        api,
+        id: created.id,
+        folder,
+        web,
+        tokens,
+        _storage: storage,
+    }
 }
