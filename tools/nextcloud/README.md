@@ -24,10 +24,38 @@ From this checkout, run `uv run tools/nextcloud/trial.py`.
    observed source and Files listing at transfer time. Later changes are
    independent.
 
-If interrupted, keep the originals and inspect the partial folder before
-starting another trial. This version requires a fresh destination each time.
+## Resume or forget
+
+Run the same command with the same accounts, household, source URL and
+destination name. Review the preview again and type **COPY**. The client
+rechecks saved paths and content. If connectivity failed midway through a
+file, it restarts that file. Verified files are read again for comparison
+without reuploading. This can cost another download.
+
+After a quota error, free space before retrying. If access changes, check
+both sign-ins and sharing in Files. Earlier copies may now be visible.
+If a creation reply was lost, use the same token. A replacement token may
+have a different client ID, so Stube cannot reliably replay the operation.
+Use a fresh private destination if the original destination was shared, the
+source changed, or a creation reply remains uncertain after 23 hours.
+Never remove other people's shares as part of this trial.
+
+To discard progress, type **FORGET** at confirmation. That removes only the
+local record. The private directory `~/.stube-trials` stores operation keys,
+a preview digest, client and node IDs and hashes. Anyone using the same Linux account
+can read these records. It stores neither credentials nor file contents.
 
 ## Rehearse without household data
 
 From this directory run
 `uv run --with defusedxml --with blake3 python -m unittest`.
+The synthetic Holiday fixture disconnects partway through the second picture,
+restarts from disk and verifies that the first picture was uploaded once.
+It also exercises a lost reply, an inaccessible subtree and a newly shared
+destination. No household servers or credentials are required.
+
+For the same interruption with a disposable Stube database, run
+`cargo test -p stube --test private_import resume_against_running_files -- --ignored --nocapture`
+from the repository root with the usual test database setup and uv installed.
+This fixture uses loopback HTTP only inside the test, reads synthetic DAV
+responses and checks the resulting names and counts through MCP.
