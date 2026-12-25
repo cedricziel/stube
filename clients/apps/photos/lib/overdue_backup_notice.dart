@@ -9,9 +9,10 @@ import 'backup/restore_attention.dart';
 import 'photos_backup_status.dart';
 import 'photos_backup_status_screen.dart' show photosBackupDay;
 
-/// Says that automatic backup has not succeeded for a day, or what a restore of the server lost,
-/// and takes no space when there is neither. It asks [read] when it appears, when its page is in front again, when the app comes back,
-/// after each of [changes] and when [choice] is flipped.
+/// Says that automatic backup has not succeeded for a day, what a restore of the server left to
+/// know, or both, and takes no space when there is neither. It asks [read] and [restore] when it
+/// appears, when its page is in front again, when the app comes back, after each of [changes] and
+/// when [choice] is flipped.
 class OverdueBackupNotice extends StatefulWidget {
   /// Creates the notice. With [onOpen] it offers a way to the Backup screen.
   const OverdueBackupNotice({
@@ -26,7 +27,7 @@ class OverdueBackupNotice extends StatefulWidget {
   /// Whether automatic backup is overdue now.
   final Future<OverdueBackup?> Function() read;
 
-  /// What a restore of the server leaves to say; it is said instead of the overdue backup.
+  /// What a restore of the server leaves to say; it is said before the overdue backup.
   final Future<RestoreAttention?> Function()? restore;
 
   /// Opens the Backup screen.
@@ -73,13 +74,12 @@ class _OverdueBackupNoticeState extends State<OverdueBackupNotice>
   Future<void> _read() async {
     final read = ++_reads;
     final restore = await widget.restore?.call();
-    final String? message;
-    if (restore != null) {
-      message = _restoreWords(restore);
-    } else {
-      final overdue = await widget.read();
-      message = overdue == null ? null : _words(overdue);
-    }
+    final overdue = await widget.read();
+    final said = [
+      if (restore != null) _restoreWords(restore),
+      if (overdue != null) _words(overdue),
+    ];
+    final message = said.isEmpty ? null : said.join(' ');
     if (!mounted || read != _reads) return;
     setState(() => _message = message);
   }
@@ -138,11 +138,14 @@ class _OverdueBackupNoticeState extends State<OverdueBackupNotice>
   }
 
   static String _restoreWords(RestoreAttention restore) => [
-    if (restore.gone == 1) '1 item is gone from the server.',
-    if (restore.gone > 1) '${restore.gone} items are gone from the server.',
+    if (restore.gone == 1)
+      '1 item is gone from the server since it was restored.',
+    if (restore.gone > 1)
+      '${restore.gone} items are gone from the server since it was restored.',
     if (restore.heldUp)
-      'A shared album is holding up the check of your photos after the server '
-          'was restored.',
+      'A shared album is holding up the check of your photos'
+          // Already said by the count before it.
+          '${restore.gone > 0 ? '' : ' after the server was restored'}.',
   ].join(' ');
 
   static String _words(OverdueBackup overdue) {

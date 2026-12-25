@@ -429,8 +429,10 @@ void main() {
     await start(tester, silentNetwork());
     await settleOrFail(
       tester,
-      done: () =>
-          find.text('1 item is gone from the server.').evaluate().isNotEmpty,
+      done: () => find
+          .text('1 item is gone from the server since it was restored.')
+          .evaluate()
+          .isNotEmpty,
       what: 'the notice on the Library',
     );
     expect(find.text('Open Backup'), findsOneWidget);

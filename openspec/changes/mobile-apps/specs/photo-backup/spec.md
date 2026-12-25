@@ -629,7 +629,7 @@ When `/me/households` lists a restore this account and device have not seen, the
 #### Scenario: Told without opening Backup
 
 - **WHEN** items are gone for good, or a shared album holds the check up
-- **THEN** the Library says so with Open Backup until the count is dismissed or the check finishes, and says nothing there about items that are only sent again
+- **THEN** the Library says so with Open Backup until the count is dismissed or the check finishes, says nothing there about items that are only sent again, and still says there that automatic backup is overdue
 
 #### Scenario: An older server
 
