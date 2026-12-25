@@ -22,10 +22,11 @@ use inprocess::{base_env, serve, sources};
 use stube::server;
 use stube_db::households::Households;
 use stube_db::testing::TestDb;
+use stube_identity::accounts::Accounts;
 use stube_identity::authn::session::{Amr, NewSession, Sessions};
 use stube_identity::clock::{Clock as _, SystemClock};
-use stube_sdk::AccountId;
 use stube_sdk::db::sqlx;
+use stube_sdk::{AccountId, HouseholdId, Role};
 use tempfile::TempDir;
 
 /// The PKCE verifier and its S256 challenge.
@@ -359,6 +360,59 @@ fn answer_with(
         ],
         &form(&fields),
     )
+}
+
+/// Makes `alice` a guest, waits until no approval has the unattended choice, and makes
+/// them a member again.
+async fn demote_and_promote(db: &TestDb) {
+    let pool = sqlx::PgPool::connect(db.admin_url()).await.unwrap();
+    let (household, alice): (HouseholdId, AccountId) =
+        sqlx::query_as("SELECT household_id, account_id FROM core.memberships")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let owner = AccountId::new();
+    sqlx::query(
+        "INSERT INTO core.accounts (id, kind, username, display_name, created_at) \
+         VALUES ($1, 'person', 'olga', 'olga', now())",
+    )
+    .bind(owner)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core.memberships (household_id, account_id, role, created_at) \
+         VALUES ($1, $2, 'owner', now())",
+    )
+    .bind(household)
+    .bind(owner)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let accounts = Accounts::new(db.db().clone());
+    accounts
+        .change_role(household, owner, alice, Role::Guest)
+        .await
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM core.mcp_approvals WHERE unattended_writes \
+         AND revoked_at IS NULL)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap()
+    {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the choice outlived the demotion"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    accounts
+        .change_role(household, owner, alice, Role::Member)
+        .await
+        .unwrap();
 }
 
 /// The number of active MCP approvals.
@@ -844,9 +898,19 @@ async fn a_restore_asks_first_and_runs_once_confirmed() {
     let start = page.body[..label].rfind("name=\"choice.").unwrap() + "name=\"".len();
     let box_name = page.body[start..].split('"').next().unwrap();
     let (_, access) = approve(&[(box_name, "on")]);
-    let ran = run_tool(&addr, &access, &serde_json::json!({}), restore);
+    let ran = run_tool(&addr, &access, &serde_json::json!({}), restore.clone());
     assert_eq!(
         ran["_meta"]["dev.stube/problem"]["type"], "urn:stube:problem:not-found",
         "{ran}"
+    );
+
+    // The choice ends with the membership it was made in, and a promotion does not bring
+    // it back.
+    demote_and_promote(&db).await;
+    let refused = run_tool(&addr, &access, &serde_json::json!({}), restore);
+    assert_eq!(
+        refused["_meta"]["dev.stube/problem"]["type"],
+        "urn:stube:problem:mcp:confirmation-required",
+        "{refused}"
     );
 }
