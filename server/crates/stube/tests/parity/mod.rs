@@ -424,6 +424,8 @@ impl Fixture {
                     "files_list".to_owned(),
                     "files_create_folder".to_owned(),
                     "files_write".to_owned(),
+                    "files_versions".to_owned(),
+                    "files_restore_version".to_owned(),
                     "photos_create_album".to_owned(),
                     "photos_get_album".to_owned(),
                     "photos_update_album".to_owned(),

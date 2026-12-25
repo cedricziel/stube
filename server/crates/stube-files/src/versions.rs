@@ -12,7 +12,9 @@ use serde_json::{Value, json};
 use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::db::sqlx;
 use stube_sdk::http::HouseholdPrincipal;
-use stube_sdk::mcp::{IncompleteTool, OutputTrust, ToolAnnotations, ToolSpec};
+use stube_sdk::mcp::{
+    IncompleteTool, OutputTrust, ToolAnnotations, ToolCallCtx, ToolReplay, ToolSpec,
+};
 use stube_sdk::openapi::openapi::{
     Components, Content, Ref, Response as ApiResponse, path::OperationBuilder,
 };
@@ -200,10 +202,11 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
 
 pub(crate) async fn call(
     ctx: &ModuleCtx,
-    p: &Principal,
+    call: &dyn ToolCallCtx,
     action: &str,
     args: Value,
 ) -> Result<Value, Problem> {
+    let p = call.principal();
     let file = args["id"]
         .as_str()
         .and_then(|id| id.parse::<GlobalId>().ok())
@@ -212,16 +215,23 @@ pub(crate) async fn call(
     match action {
         "versions" => Ok(json!(list(ctx, p, file.uuid()).await?)),
         "restore_version" => {
-            let mut tx = ctx.begin(&TxScope::from_principal(p)?).await?;
+            let mut tx = ctx.begin(call.scope()).await?;
             let current = authorize(ctx, &mut tx, p, file.uuid()).await?;
+            if let Some(ToolReplay::Stored(value)) = call.replay() {
+                tx.commit().await?;
+                return Ok(value.clone());
+            }
             let selection = Selection {
                 id: file.uuid(),
                 version: args["version"].as_i64().unwrap_or_default(),
                 tag: args["if_match"].as_str().unwrap_or_default(),
             };
-            let result = swap(ctx, &mut tx, p, selection, current).await?;
+            let result = json!(swap(ctx, &mut tx, p, selection, current).await?);
+            if let Some(replay) = call.replay() {
+                replay.complete(&mut tx, &result).await?;
+            }
             tx.commit().await?;
-            Ok(json!(result))
+            Ok(result)
         }
         _ => Err(missing()),
     }
@@ -369,6 +379,7 @@ pub(crate) fn restore_tool() -> Result<ToolSpec, IncompleteTool> {
         "additionalProperties": false
     }))
     .output_schema(output())
+    .transactional_replay()
     .annotations(ToolAnnotations::new(false, true, true, false))
     .output_trust(OutputTrust::Trusted)
     .rest_counterpart("POST", RESTORE)
