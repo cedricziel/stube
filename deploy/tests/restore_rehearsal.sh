@@ -10,6 +10,7 @@ proxy_port=${STUBE_REHEARSAL_PROXY_PORT:-$((port + 1))}
 pictures=/sdcard/Pictures
 
 die() { echo "$*" >&2; exit 1; }
+case $work in /*) ;; *) die "STUBE_REHEARSAL_DIR must be an absolute path: $work" ;; esac
 created() { test -f "$work/project" || die "no rehearsal in $work: run 'up' first"; }
 
 # Every value Compose reads, so that a developer's own .env or shell cannot point it elsewhere.
@@ -100,7 +101,7 @@ def pipe(source, target, old, new):
     try:
         while True:
             # A name cut in two is kept for the next read, but not for long.
-            if held and not select.select([source], [], [], 0.1)[0]:
+            if held and not select.select([source], [], [], 2)[0]:
                 target.sendall(held)
                 held = b""
             data = source.recv(65536)
@@ -186,13 +187,17 @@ restore)
     set_name=$(cat set-name)
     compose down
     # A replacement host: nothing is left but the backup and the key kept apart.
-    docker volume rm "${project}_data" "${project}_keys" "${project}_backup_keys" "${project}_pg" >/dev/null
+    docker volume rm --force "${project}_data" "${project}_keys" "${project}_backup_keys" "${project}_pg" >/dev/null
     compose up -d --wait db
     compose run --rm --no-deps upgrade
     recover backup verify "/recovery/$set_name" --deep
     recover restore --from "/recovery/$set_name" --key-file /dev/stdin <offline.key
     compose up -d --wait --wait-timeout 180
     echo "Restored $set_name"
+    ;;
+logs)
+    load
+    compose logs stube
     ;;
 down)
     load
@@ -201,5 +206,5 @@ down)
     cd /
     rm -rf "$work"
     ;;
-*) die "usage: $0 up|connect|before|backup|after|delete|restore|down" ;;
+*) die "usage: $0 up|connect|before|backup|after|delete|restore|logs|down" ;;
 esac

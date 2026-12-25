@@ -20,7 +20,7 @@ r=deploy/tests/restore_rehearsal.sh
 ```
 
 The server listens on `127.0.0.1:18123` (`STUBE_REHEARSAL_PORT`). Its files are in
-`~/.stube-rehearsal` (`STUBE_REHEARSAL_DIR`), which Docker must be able to mount.
+`~/.stube-rehearsal` (`STUBE_REHEARSAL_DIR`, an absolute path), which Docker must be able to mount.
 Its containers and volumes are named `rehearsal-<random>`.
 
 Chrome on Android drops the server's `__Host-` session cookie over plain `http`, so
@@ -76,4 +76,4 @@ The whole guide was run from start to end with the server and the app of
 ## If something differs
 
 Keep the server running and note the step, the screen's words, and the output of
-`docker compose -p "$(cat ~/.stube-rehearsal/project)" logs stube`.
+`$r logs`.
