@@ -310,11 +310,44 @@ async fn upload(
     };
     let source = std::str::from_utf8(bytes).map_err(|_| Status::BAD_REQUEST)?;
     match store.put_named(id, href, expected, source).await {
-        Ok(tag) => Ok((status, ETag::new(tag.to_string()).ok_or(Status::INTERNAL_SERVER_ERROR)?, ()).into_response()),
-        Err(e) if matches!(e.status(), Status::BAD_REQUEST | Status::CONFLICT) => {
-            Ok((Status::FORBIDDEN, [(CONTENT_TYPE,"application/xml; charset=utf-8")],
-                r#"<D:error xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><C:valid-calendar-object-resource/></D:error>"#).into_response())
+        Ok(tag) => {
+            let tag = ETag::new(tag.to_string()).ok_or(Status::INTERNAL_SERVER_ERROR)?;
+            Ok((status, tag, ()).into_response())
+        }
+        Err(e) if e.status() == Status::BAD_REQUEST => {
+            Ok(calendar_error("<C:valid-calendar-object-resource/>"))
+        }
+        Err(e) if e.status() == Status::CONFLICT => {
+            if !store.read {
+                return Ok(calendar_error("<C:no-uid-conflict/>"));
+            }
+            // A replacement cannot change the UID at the requested href.
+            // A create may instead collide with a series at a different href.
+            let name = if expected.is_some() {
+                href.to_owned()
+            } else {
+                let series =
+                    stube_ical::Series::parse(bytes).ok_or(Status::INTERNAL_SERVER_ERROR)?;
+                sqlx::query_scalar("SELECT href FROM events WHERE household_id=$1 AND uid=$2")
+                    .bind(store.tx.household().uuid())
+                    .bind(series.uid())
+                    .fetch_one(store.tx.conn())
+                    .await
+                    .map_err(|_| Status::INTERNAL_SERVER_ERROR)?
+            };
+            Ok(calendar_error(&format!(
+                "<C:no-uid-conflict><D:href>{COLLECTION}{name}</D:href></C:no-uid-conflict>"
+            )))
         }
         Err(e) => Err(e.status()),
     }
+}
+
+fn calendar_error(element: &str) -> Response {
+    (
+        Status::FORBIDDEN,
+        [(CONTENT_TYPE, "application/xml; charset=utf-8")],
+        format!(r#"<D:error xmlns:D="DAV:" xmlns:C="{CAL}">{element}</D:error>"#),
+    )
+        .into_response()
 }

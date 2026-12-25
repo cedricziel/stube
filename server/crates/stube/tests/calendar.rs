@@ -240,7 +240,18 @@ async fn phone_put_moves_one_occurrence() {
         ("If-Match", before.headers["etag"].as_str()),
         ("Content-Type", "text/calendar"),
     ];
-    assert_eq!(a.send("PUT", path, &edit, &personal).status, 403);
+    let writer = Phone::scoped(&f, second, &["calendar:write"]).await;
+    let denied = writer.send("PUT", &format!("{COLLECTION}other.ics"), &create, PICKUP);
+    assert_eq!(denied.status, 403);
+    assert!(!denied.text.contains(path));
+    let replacement = a.send("PUT", path, &edit, &personal);
+    let duplicate = a.send("PUT", &format!("{COLLECTION}other.ics"), &create, PICKUP);
+    for failure in [replacement, duplicate] {
+        assert_eq!(failure.status, 403);
+        assert!(failure.text.contains("no-uid-conflict"));
+        assert!(failure.text.contains(path));
+        assert!(!failure.text.contains("Private appointment"));
+    }
     assert_eq!(b.send("GET", path, &[], "").text, PICKUP);
     let changed = a.send("PUT", path, &edit, MOVED);
     assert_eq!(changed.status, 204);
