@@ -16,6 +16,7 @@ mod jobs;
 pub mod mounts;
 pub mod names;
 pub mod nodes;
+mod path_ids;
 pub mod purge;
 pub mod resolvers;
 pub mod scan;
@@ -102,7 +103,7 @@ impl Module for Files {
         // server refuses a declared capability it does not provide, and discovery would
         // advertise WebDAV before it is served (files design D1, amended).
         Manifest::new(MODULE_ID, env!("CARGO_PKG_VERSION"))
-            .contract("^1.15")
+            .contract("^1.16")
             .capabilities(&[
                 Capability::Db,
                 Capability::Authz,
@@ -119,48 +120,48 @@ impl Module for Files {
             contributions.add(def);
         }
         for route in spaces::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         for route in folders::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         for route in nodes::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         for route in copy::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         contributions.add::<Box<dyn stube_sdk::ContentSource>>(Box::new(download::FileContent));
         for route in download::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         for route in archive::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         for route in mounts::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         for protocol in dav::protocols() {
             contributions.add(protocol);
         }
         contributions.add(mounts::instance_settings_schema());
         for route in trash::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         for route in purge::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         for route in uploads::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         for route in changes::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         for route in scan::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         for route in search::routes() {
-            contributions.add(route);
+            contributions.add(path_ids::describe(route));
         }
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolvers::FileResolver));
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolvers::FolderResolver));
@@ -290,7 +291,7 @@ mod tests {
         let manifest = Files::default().manifest();
 
         assert_eq!(manifest.id, "files");
-        assert_eq!(manifest.contract, "^1.15");
+        assert_eq!(manifest.contract, "^1.16");
         assert!(manifest.default_enabled);
         assert_eq!(manifest.protocols, ["webdav"]);
         assert_eq!(
