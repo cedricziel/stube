@@ -22,7 +22,11 @@ final class LedgerStatusSnapshot {
     required this.lastCompletedRun,
     required this.lastRunCompleted,
     required this.storagePause,
+    this.unreadShared = 0,
   });
+
+  /// Items of shared albums that wait because they could not be read.
+  final int unreadShared;
 
   /// Every resource the ledger holds for the device.
   final int total;
@@ -137,6 +141,7 @@ extension BackupLedgerStatus on BackupLedger {
             latest.endedAt != null &&
             latest.stopReason == null,
         storagePause: await storagePause(deviceId),
+        unreadShared: (await unreadSharedIds(deviceId)).length,
       );
     }),
   );

@@ -19,6 +19,7 @@ final class BackupSetupCountRequest {
     required this.since,
     required this.includeVideos,
     this.albums,
+    this.sharedAlbums,
   });
 
   /// The account the count is for. A reply for another scope is never shown.
@@ -32,6 +33,9 @@ final class BackupSetupCountRequest {
 
   /// The ids of the picked albums, or null for all photos.
   final Set<String>? albums;
+
+  /// The ids of the ticked iCloud Shared Albums, or null for none.
+  final Set<String>? sharedAlbums;
 }
 
 /// What the person confirmed in the setup form.
@@ -43,6 +47,7 @@ final class BackupSetupChoice {
     required this.since,
     this.automatic,
     this.albums,
+    this.sharedAlbums,
   });
 
   /// The device folder name, trimmed: the backup goes to `Photos/<deviceName>`.
@@ -61,6 +66,9 @@ final class BackupSetupChoice {
 
   /// The ids of the picked albums, or null for all photos.
   final Set<String>? albums;
+
+  /// The ids of the ticked iCloud Shared Albums, or null for none.
+  final Set<String>? sharedAlbums;
 }
 
 /// How many items a backup would cover, asked of the caller; a failure is "could not be counted".
@@ -190,6 +198,7 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
   var _automatic = true;
   var _from = _fromByDefault;
   Set<String>? _albums;
+  Set<String> _shared = const {};
   DateTime? _keptDay;
   _Count _count = const _CountUnavailable();
   var _countGeneration = 0;
@@ -240,6 +249,7 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
     _automatic = kept?.automatic ?? true;
     _keptDay = kept?.since;
     _albums = widget.albums == null ? null : kept?.albums;
+    _shared = widget.albums == null ? const {} : kept?.sharedAlbums ?? const {};
     _from = switch (kept) {
       null => _fromByDefault,
       BackupSetupChoice(since: null) => _From.allTime,
@@ -280,6 +290,7 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
       since: _since,
       includeVideos: _includeVideos,
       albums: _albums,
+      sharedAlbums: _shared.isEmpty ? null : _shared,
     );
     Future<int> answer;
     try {
@@ -314,7 +325,7 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
     return deviceFolderNameProblem(name);
   }
 
-  bool get _noAlbum => _albums?.isEmpty ?? false;
+  bool get _noAlbum => (_albums?.isEmpty ?? false) && _shared.isEmpty;
 
   bool get _valid => _trimmedName != null && _nameProblem == null && !_noAlbum;
 
@@ -333,6 +344,7 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
     since: _since,
     automatic: widget.automaticPhone != null ? _automatic : null,
     albums: _albums,
+    sharedAlbums: _shared.isEmpty ? null : _shared,
   );
 
   Future<void> _submit() async {
@@ -434,6 +446,11 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
                       _albums = picked;
                       _startCount();
                     }),
+              sharedPicked: _shared,
+              onSharedChanged: (shared) => setState(() {
+                _shared = shared;
+                _startCount();
+              }),
             ),
           RadioGroup<_From>(
             groupValue: _from,

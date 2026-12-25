@@ -44,6 +44,25 @@ void main() {
       ),
   ];
 
+  testWidgets('an_unread_shared_item_is_named', (tester) async {
+    await show(
+      tester,
+      PhotosBackupStatus(
+        phase: PhotosBackupPhase.idle,
+        waitingCount: 2,
+        unreadSharedCount: 2,
+      ),
+    );
+
+    expect(
+      find.text(
+        '2 items couldn’t be read from iCloud. Stube tries again later.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Backup is up to date'), findsNothing);
+  });
+
   group('a run that ended because the system took all it takes', () {
     testWidgets('says more photos go out with the next backup, no last time', (
       tester,

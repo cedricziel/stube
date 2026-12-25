@@ -15,7 +15,7 @@ from urllib.parse import urlencode, urlsplit
 import zlib
 
 
-address, phase = sys.argv[1:]
+address, phase = sys.argv[1:3]
 assert re.fullmatch(r"127\.0\.0\.1:[0-9]+", address)
 origin = "http://" + address
 
@@ -103,7 +103,8 @@ def png():
 
 
 def scalar(query):
-    return subprocess.check_output(["psql", "-XAt", "-v", "ON_ERROR_STOP=1", "-c", query], text=True).strip()
+    prefix = ["docker", "compose", "exec", "-T", "db", "psql", "-U", "stube_admin", "-d", "stube"] if "--compose" in sys.argv else ["psql"]
+    return subprocess.check_output([*prefix, "-XAt", "-v", "ON_ERROR_STOP=1", "-c", query], text=True).strip()
 
 
 originals = {"shared.txt": b"Picnic at noon\n", "private.txt": b"Private journal entry\n", "lake.png": png()}

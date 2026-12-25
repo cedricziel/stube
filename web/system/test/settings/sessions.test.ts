@@ -1,6 +1,6 @@
-import { screen, within } from "@testing-library/svelte";
+import { screen, waitFor, within } from "@testing-library/svelte";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { axeViolations } from "../axe.ts";
 import { json, openSettings, problem } from "./fixtures.ts";
 
@@ -90,6 +90,117 @@ describe("Settings: sessions", () => {
     expect((await screen.findByRole("alert")).textContent).toContain(
       "Try again later",
     );
+  });
+
+  const everywhere = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(
+      await screen.findByRole("button", { name: "Sign out everywhere" }),
+    );
+    return within(screen.getByRole("dialog", { name: "Sign out everywhere?" }));
+  };
+
+  it("signs_out_everywhere_but_here_by_default", async () => {
+    const user = userEvent.setup();
+    const bodies: unknown[] = [];
+    let listed = sessions;
+    const { ctx } = openSettings({
+      route: "/sessions",
+      api: {
+        "GET /api/v1/me/sessions": () => json(listed),
+        "POST /api/v1/me/sign-out": async (request: Request) => {
+          bodies.push(await request.json());
+          listed = { ...sessions, items: sessions.items.slice(0, 1) };
+          return json(undefined, 204);
+        },
+      },
+    });
+    const dialog = await everywhere(user);
+    expect(
+      dialog.getByRole<HTMLInputElement>("checkbox", {
+        name: "Keep this device signed in",
+      }).checked,
+    ).toBe(true);
+    expect(
+      dialog.getByRole<HTMLInputElement>("checkbox", {
+        name: "Also revoke app passwords and access tokens",
+      }).checked,
+    ).toBe(false);
+    expect(ctx.calls.api).not.toContain("POST /api/v1/me/sign-out");
+
+    await user.click(dialog.getByRole("button", { name: "Sign out" }));
+    await waitFor(() => {
+      expect(screen.queryByText("Stube for Android")).toBeNull();
+    });
+    expect(bodies).toEqual([
+      { keep_current: true, revoke_app_credentials: false },
+    ]);
+    expect(screen.getByText("Stube web")).toBeTruthy();
+    expect(ctx.calls.toast.map((t) => t.message)).toEqual([
+      "Your other devices were signed out.",
+    ]);
+  });
+
+  it("signs_this_device_out_too_when_chosen", async () => {
+    const user = userEvent.setup();
+    const bodies: unknown[] = [];
+    const signOut = vi.fn(() => Promise.resolve());
+    openSettings({
+      route: "/sessions",
+      account: { switchTo: () => Promise.resolve(), signOut },
+      api: {
+        "GET /api/v1/me/sessions": sessions,
+        "POST /api/v1/me/sign-out": async (request: Request) => {
+          bodies.push(await request.json());
+          return json(undefined, 204);
+        },
+      },
+    });
+    const dialog = await everywhere(user);
+    await user.click(
+      dialog.getByRole("checkbox", { name: "Keep this device signed in" }),
+    );
+    await user.click(
+      dialog.getByRole("checkbox", {
+        name: "Also revoke app passwords and access tokens",
+      }),
+    );
+    await user.click(dialog.getByRole("button", { name: "Sign out" }));
+    await waitFor(() => {
+      expect(signOut).toHaveBeenCalledOnce();
+    });
+    expect(bodies).toEqual([
+      { keep_current: false, revoke_app_credentials: true },
+    ]);
+  });
+
+  it("refused_sign_out_everywhere_shows_problem_title", async () => {
+    const user = userEvent.setup();
+    openSettings({
+      route: "/sessions",
+      api: {
+        "GET /api/v1/me/sessions": sessions,
+        "POST /api/v1/me/sign-out": problem(
+          503,
+          "urn:stube:problem:unavailable",
+          "Try again later",
+        ),
+      },
+    });
+    const dialog = await everywhere(user);
+    await user.click(dialog.getByRole("button", { name: "Sign out" }));
+    expect((await dialog.findByRole("alert")).textContent).toContain(
+      "Try again later",
+    );
+    expect(screen.getByText("Stube for Android")).toBeTruthy();
+  });
+
+  it("sign_out_everywhere_axe_clean", async () => {
+    const { el } = openSettings({
+      route: "/sessions",
+      api: { "GET /api/v1/me/sessions": sessions },
+    });
+    await everywhere(userEvent.setup());
+    expect(await axeViolations(el)).toEqual([]);
   });
 
   it("axe_clean", async () => {

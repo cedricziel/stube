@@ -607,6 +607,7 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
         since: choice.since,
         automatic: choice.automatic,
         albums: choice.albums,
+        sharedAlbums: choice.sharedAlbums,
       ),
       access: access,
     );
@@ -851,6 +852,7 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
         policy: consent.choice.policy,
         since: consent.choice.since,
         albums: consent.choice.albums,
+        sharedAlbums: consent.choice.sharedAlbums,
         automatic: _askAutomatic ? _automaticOn : null,
       ),
       access,

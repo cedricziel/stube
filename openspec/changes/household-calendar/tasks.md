@@ -8,15 +8,15 @@
 
 ## 3. Persist one household's series
 
-- [ ] 3.1 Start with `calendar_is_private_to_current_members` and `stale_edit_keeps_newer_bytes`. Register the opt-in module, migration and shared service, enforce scoped membership and atomic revisions, test isolation with the same UID and update stube-module.
+- [x] 3.1 Start with `calendar_is_private_to_current_members` and `stale_edit_keeps_newer_bytes`. Register the opt-in module, migration and shared service, enforce scoped membership and atomic revisions, test isolation with the same UID and update stube-module.
 
 ## 4. Import and export a resource
 
-- [ ] 4.1 Start with `calendar_import_export_parity` and `calendar_retry_after_revocation`. Wire REST and MCP to the service, test denial and replay, run make api-client and update affected apps.
+- [x] 4.1 Start with `calendar_import_export_parity` and `calendar_retry_after_revocation`. Wire REST and MCP to the service, test denial and replay, run make api-client and update affected apps.
 
 ## 5. Find the shared calendar on a phone
 
-- [ ] 5.1 Start with `calendar_discovery_requires_bound_member`. Add the well-known claim, principal and home discovery, scoped collection properties, protocol exemption and setup instructions.
+- [x] 5.1 Start with `calendar_discovery_requires_bound_member`. Add the well-known claim, principal and home discovery, scoped collection properties, protocol exemption and setup instructions.
 
 ## 6. Refresh a series on another phone
 

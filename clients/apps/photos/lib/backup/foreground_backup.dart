@@ -161,6 +161,7 @@ final class ForegroundBackup {
     this.savedPolicy,
     this.since = _allTime,
     this.albums = _allPhotos,
+    this.sharedAlbums = _allPhotos,
     this.savedChoiceHolds,
     required this.isCurrent,
     required this.sessionEnded,
@@ -229,6 +230,9 @@ final class ForegroundBackup {
 
   /// The ids of the albums to back up, or `null` for all photos; read once per run.
   final Set<String>? Function() albums;
+
+  /// The ids of the ticked iCloud Shared Albums, or `null` for none; read with [albums].
+  final Set<String>? Function() sharedAlbums;
 
   /// Whether what is saved still asks for the albums a run started with; a run asks before it
   /// starts anything new. Null where nothing can change them.
@@ -360,7 +364,7 @@ final class ForegroundBackup {
       backupScopeFor(session.record.server, session.record.accountId),
     );
     Future<bool> wanted(String itemKey) =>
-        stillUploading(ledger, deviceId, itemKey);
+        stillUploading(ledger, deviceId, itemKey, sharedAlbums());
     final reconcile = native == null
         ? null
         : NativeReconcile(uploads: native, accountKey: accountKey);
@@ -455,6 +459,7 @@ final class ForegroundBackup {
       policy: policy(),
       since: since(),
       albums: picked,
+      sharedAlbums: sharedAlbums(),
       stillChosen: holds == null ? () async => true : () => holds(picked),
       // Where the system holds the chunks, a changed network rule is followed by the session
       // each chunk goes into: it is handed over and sent when that network is there.
@@ -573,6 +578,7 @@ final class ForegroundBackup {
     BackupLedger ledger,
     String deviceId,
     String itemKey,
+    Set<String>? sharedAlbums,
   ) async {
     final ({String localId, String resource}) key;
     try {
@@ -587,7 +593,9 @@ final class ForegroundBackup {
         resource: key.resource,
       ),
     );
-    return row != null && row.status == 'uploading';
+    return row != null &&
+        row.status == 'uploading' &&
+        !fromUntickedAlbum(row, sharedAlbums);
   }
 
   /// The account's access token for a chunk handed to the system: null only when the account is

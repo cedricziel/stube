@@ -58,8 +58,11 @@ String _hashOf(List<int> bytes) =>
     (Blake3Hasher()..update(bytes)).finalizeHex();
 
 /// A library with content: assets `p<n>` / `v<n>` hold [_bytes] of `n`, newest first as given.
-final class _Library implements LibraryAlbumSource {
+final class _Library implements LibraryAlbumSource, SharedAlbumSource {
   var assetList = <LibraryAsset>[];
+
+  /// Shared album id → its items, which are not in [assetList].
+  var shared = <String, List<LibraryAsset>>{};
 
   /// Album id → the ids of its assets.
   var members = <String, Set<String>>{};
@@ -84,8 +87,24 @@ final class _Library implements LibraryAlbumSource {
   Stream<LibraryListing> listing() => assets().map(LibraryListing.of);
 
   @override
-  Future<LibraryAsset?> named(String localId) async =>
-      assetList.where((a) => a.localId == localId).firstOrNull;
+  Future<LibraryAsset?> named(String localId) async => [
+    ...assetList,
+    for (final items in shared.values) ...items,
+  ].where((a) => a.localId == localId).firstOrNull;
+
+  @override
+  Future<List<LibraryAlbum>> sharedAlbums() async => [
+    for (final MapEntry(:key, :value) in shared.entries)
+      LibraryAlbum(id: key, name: key, count: value.length),
+  ];
+
+  @override
+  Stream<LibraryListing> sharedListing(Set<String> albumIds) =>
+      Stream.fromIterable([
+        for (final id in albumIds)
+          for (final asset in shared[id] ?? const <LibraryAsset>[])
+            LibraryListing.of(asset),
+      ]);
 
   @override
   Future<List<LibraryAlbum>> albums() async => const [];
@@ -245,6 +264,7 @@ void main() {
     Future<DeviceFolderResult> Function()? verifyWith,
     DateTime? since,
     Set<String>? albums,
+    Set<String>? sharedAlbums,
     Future<bool> Function()? stillChosen,
     Future<DeviceFolderHashes> Function()? continuedFolder,
     Duration networkWait = Duration.zero,
@@ -260,6 +280,7 @@ void main() {
     policy: policy,
     since: since,
     albums: albums,
+    sharedAlbums: sharedAlbums,
     stillChosen: stillChosen ?? () async => true,
     conditions: () async {
       whenConditionsRead?.call();
@@ -650,6 +671,58 @@ void main() {
         expect((ended.uploaded, ended.stopReason), (2, null));
         expect(linkedNames().toSet(), {'IMG_3.jpg', 'IMG_1.jpg'});
         expect(await ledger.asset(key('p2')), isNull);
+      });
+
+      for (final (name, own, names) in [
+        ('none', <String>{}, {'IMG_9.jpg'}),
+        ('some', {'camera'}, {'IMG_1.jpg', 'IMG_9.jpg'}),
+      ]) {
+        test(
+          'a shared item is backed up with $name of the own albums',
+          () async {
+            library.assetList = [photo(2), photo(1)];
+            library.members = {
+              'camera': {'p1'},
+            };
+            library.shared = {
+              'trip': [photo(9)],
+            };
+
+            final ended = await runOnce(
+              with_: runner(albums: own, sharedAlbums: {'trip'}),
+            );
+
+            expect((ended.uploaded, ended.stopReason), (names.length, null));
+            expect(linkedNames().toSet(), names);
+            expect(library.opened, contains('p9/photo'));
+            expect(await status('p9'), 'done');
+          },
+        );
+      }
+
+      test('nothing_of_an_unticked_shared_album_is_sent', () async {
+        library.assetList = [];
+        library.shared = {
+          'trip': [photo(9), photo(8)],
+        };
+        library.onOpen = (n) {
+          if (n >= 2) now = _offline;
+        };
+        await runOnce(with_: runner(sharedAlbums: {'trip'}, stagedAhead: 8));
+        library.onOpen = null;
+        now = _wifi;
+        library.opened.clear();
+        linker.requests.clear();
+        // Unticked, and its rows could not be dropped when that was saved.
+        library.shared = {};
+
+        final ended = await runOnce(with_: runner());
+
+        expect((ended.uploaded, ended.stopReason), (0, null));
+        expect(linker.requests, isEmpty);
+        expect(await ledger.asset(key('p9')), isNull);
+        expect(await ledger.asset(key('p8')), isNull);
+        expect(stagedFiles(), 0);
       });
 
       test('a_leftover_upload_outside_them_is_not_sent', () async {

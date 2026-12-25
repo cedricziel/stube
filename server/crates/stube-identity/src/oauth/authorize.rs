@@ -220,6 +220,15 @@ pub struct Membership {
     pub name: String,
     /// The account's role in it.
     pub role: Role,
+    /// When the household signed the account out, if it did.
+    pub(crate) signed_out_at: Option<OffsetDateTime>,
+}
+
+impl Membership {
+    /// Whether the household still accepts a sign-in at `auth_time`.
+    pub(crate) fn accepts(&self, auth_time: OffsetDateTime) -> bool {
+        crate::sign_out::accepts(self.signed_out_at, Some(auth_time))
+    }
 }
 
 /// What an authorization code is issued for.
@@ -742,8 +751,8 @@ impl Authorizer {
     /// [`AuthorizeError::Db`].
     pub async fn memberships(&self, account: AccountId) -> Result<Vec<Membership>, AuthorizeError> {
         let mut tx = self.db.instance_tx().await?;
-        let rows: Vec<(HouseholdId, String, String)> = sqlx::query_as(
-            "SELECT h.id, h.name, m.role FROM core.memberships m \
+        let rows: Vec<(HouseholdId, String, String, Option<OffsetDateTime>)> = sqlx::query_as(
+            "SELECT h.id, h.name, m.role, m.signed_out_at FROM core.memberships m \
              JOIN core.households h ON h.id = m.household_id \
              LEFT JOIN core.household_settings s ON s.household_id = h.id \
              WHERE m.account_id = $1 AND h.deleted_at IS NULL AND s.suspended_at IS NULL \
@@ -755,11 +764,12 @@ impl Authorizer {
         tx.commit().await?;
         Ok(rows
             .into_iter()
-            .filter_map(|(household, name, role)| {
+            .filter_map(|(household, name, role, signed_out_at)| {
                 Some(Membership {
                     household,
                     name,
                     role: parse_role(&role)?,
+                    signed_out_at,
                 })
             })
             .collect())

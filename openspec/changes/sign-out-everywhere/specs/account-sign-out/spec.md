@@ -61,7 +61,7 @@ Signing out SHALL leave app passwords and personal access tokens working unless 
 
 ### Requirement: An administrator signs a member out of the household
 
-A member with `manage_members` SHALL be able to sign out another member they may manage through `POST /api/v1/household/members/{account}/sign-out`, from a first-party app and with authentication within the last 10 minutes. It SHALL end the member's grants bound to that household. The membership and the member's role SHALL stay.
+A member with `manage_members` SHALL be able to sign out another member they may manage through `POST /api/v1/household/members/{id}/sign-out`, from a first-party app and with authentication within the last 10 minutes. It SHALL end the member's grants bound to that household. The membership and the member's role SHALL stay.
 
 #### Scenario: Administrator signs a member out
 
@@ -97,6 +97,11 @@ A member with `manage_members` SHALL be able to sign out another member they may
 
 - **WHEN** the target is a service account of the household
 - **THEN** the response is 409 with problem type `urn:stube:problem:conflict` and its tokens keep working
+
+#### Scenario: Members list names service accounts
+
+- **WHEN** a client lists the household's members through `GET /api/v1/household/members`
+- **THEN** each item's `kind` is `person` or `service`
 
 #### Scenario: Retried request
 

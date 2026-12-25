@@ -95,6 +95,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "guarded_pending",
         sql: include_str!("../migrations/0009_guarded_pending.sql"),
     },
+    Migration {
+        version: 10,
+        name: "link_budgets",
+        sql: include_str!("../migrations/0010_link_budgets.sql"),
+    },
 ];
 
 /// The Files module.

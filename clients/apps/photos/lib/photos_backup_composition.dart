@@ -530,8 +530,14 @@ base class PhotosBackup {
       session.record.server,
       session.record.accountId,
     );
-    Future<bool> wanted(String itemKey) =>
-        ForegroundBackup.stillUploading(ledger, deviceId, itemKey);
+    Future<bool> wanted(String itemKey) async =>
+        ForegroundBackup.stillUploading(
+          ledger,
+          deviceId,
+          itemKey,
+          // As saved now: what was just unticked is not wanted.
+          (await readBackupSetup(durable, scope))?.sharedAlbums,
+        );
     void requireCurrent() {
       if (_closed || !_isCurrent()) throw const OnboardingSessionChanged();
     }
@@ -553,7 +559,7 @@ base class PhotosBackup {
 
     return PhotosBackupSettings(
       scheduleFailure: () => _control.scheduleFailure.value,
-      albums: albums,
+      albums: albums.withUnread(() => ledger.unreadSharedByAlbum(deviceId)),
       read: () async {
         final saved = await setup();
         bool? phoneAlbums;
@@ -566,6 +572,7 @@ base class PhotosBackup {
         return PhotosBackupChoices(
           phoneAlbums: phoneAlbums,
           albums: saved.albums,
+          sharedAlbums: saved.sharedAlbums ?? const {},
           cellular: saved.policy.cellular,
           onlyWhileCharging: saved.policy.onlyWhileCharging,
           off: saved.off,
@@ -577,7 +584,8 @@ base class PhotosBackup {
         final running = await endRun();
         final before = await setup();
         var tidied = true;
-        if (!setEquals(before.albums, choices.albums)) {
+        if (!setEquals(before.albums, choices.albums) ||
+            !setEquals(before.sharedAlbums ?? const {}, choices.sharedAlbums)) {
           final copies = StagedCopies(
             backupStagingDirectory(durable, deviceId),
             deviceId: deviceId,
@@ -586,8 +594,10 @@ base class PhotosBackup {
             durable: durable,
             scope: scope,
             albums: choices.albums,
+            sharedAlbums: choices.sharedAlbums,
             ledger: ledger,
             assetsOfAlbums: (ids) => assetsOfAlbums(_source, ids),
+            assetsOfSharedAlbums: (ids) => assetsOfSharedAlbums(_source, ids),
             discard: (row) async {
               final blake3 = row.blake3;
               if (blake3 == null) return;
@@ -755,6 +765,7 @@ base class PhotosBackup {
           since: setup.since,
           includeVideos: setup.policy.includeVideos,
           albums: setup.albums,
+          sharedAlbums: setup.sharedAlbums,
         ),
       );
       return _selected = count > 0 ? count : null;
@@ -783,7 +794,12 @@ base class PhotosBackup {
         return null;
       }
       return await countNotRecorded(
-        coveredLibrary(_source, since: setup.since, albums: setup.albums),
+        coveredLibrary(
+          _source,
+          since: setup.since,
+          albums: setup.albums,
+          sharedAlbums: setup.sharedAlbums,
+        ),
         ledger,
         deviceId,
         includeVideos: setup.policy.includeVideos,
