@@ -1,11 +1,13 @@
 //! Offline Compose operations. No HTTP or MCP surface.
 mod finish;
+mod newer;
 mod pg;
 mod restore;
 mod schedule;
 mod snapshot;
 mod verify;
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -19,6 +21,9 @@ use uuid::Uuid;
 
 type Result<T> = std::result::Result<T, Error>;
 
+/// The newest migration a server has of each source, by the source's tracking key.
+pub type KnownMigrations = BTreeMap<String, u32>;
+
 #[derive(Debug)]
 enum Error {
     Config,
@@ -29,6 +34,7 @@ enum Error {
     Database,
     Storage(io::Error),
     Integrity,
+    Newer { made_by: String, migration: String },
 }
 
 impl From<io::Error> for Error {
@@ -43,7 +49,7 @@ impl From<sqlx::Error> for Error {
 }
 
 /// Dispatch the offline command, keeping database errors and secrets out of logs.
-pub async fn run(args: &[OsString]) -> ExitCode {
+pub async fn run(args: &[OsString], known: &KnownMigrations) -> ExitCode {
     let args: Vec<_> = args
         .iter()
         .map(|a| a.to_str().unwrap_or_default())
@@ -52,8 +58,10 @@ pub async fn run(args: &[OsString]) -> ExitCode {
         ["backup", "schedule"] => schedule::run(false).await,
         ["backup", "schedule", "--once"] => schedule::run(true).await,
         ["backup", "healthcheck"] => schedule::health(),
-        ["restore", "--from", set] => restore::restore(set, None).await,
-        ["restore", "--from", set, "--key-file", file] => restore::restore(set, Some(file)).await,
+        ["restore", "--from", set] => restore::restore(set, None, known).await,
+        ["restore", "--from", set, "--key-file", file] => {
+            restore::restore(set, Some(file), known).await
+        }
         ["backup", "verify", set] => verify::verify(set, false).await,
         ["backup", "verify", set, "--deep"] => verify::verify(set, true).await,
         ["backup", "create", "--with-blobs"] => snapshot::create("manual", None).await,
@@ -84,6 +92,10 @@ pub async fn run(args: &[OsString]) -> ExitCode {
                     "database operation failed; check PostgreSQL tools and credentials".to_owned(),
                 ),
                 Error::Storage(e) => (1, format!("storage unavailable: {e}")),
+                Error::Newer { made_by, migration } => (
+                    2,
+                    newer::message(&made_by, env!("CARGO_PKG_VERSION"), &migration),
+                ),
                 Error::Integrity => (
                     3,
                     "missing data, checksum mismatch or inconsistent restore".to_owned(),

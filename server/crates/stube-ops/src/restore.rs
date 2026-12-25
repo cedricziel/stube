@@ -5,7 +5,9 @@ use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection};
 use stube_db::sealer::KeyRing;
 
-use super::{Error, Result, copy, data, directory, finish, setting, verify};
+use super::{
+    Error, KnownMigrations, Result, copy, data, directory, finish, newer, setting, verify,
+};
 
 fn check_key(manifest: &verify::Manifest, key: &str) -> Result<()> {
     let ring = KeyRing::parse(key).map_err(|_| Error::Key)?;
@@ -51,9 +53,14 @@ async fn empty(conn: &mut PgConnection) -> Result<()> {
     Ok(())
 }
 
-pub(super) async fn restore(path: &str, key_file: Option<&str>) -> Result<PathBuf> {
+pub(super) async fn restore(
+    path: &str,
+    key_file: Option<&str>,
+    known: &KnownMigrations,
+) -> Result<PathBuf> {
     let set = Path::new(path);
     let manifest = verify::inspect(set).await?;
+    newer::check(set, &manifest.stube_version, known).await?;
     let target = setting("STUBE_SERVER__MASTER_KEY_FILE", "/keys/master.key");
     let source = match (target.try_exists()?, key_file) {
         (true, None) => target.as_path(),

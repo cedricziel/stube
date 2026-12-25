@@ -5,6 +5,7 @@ use std::process::ExitCode;
 
 use stube::config::Sources;
 use stube::server;
+use stube_db::migrate::MigrationSource;
 use stube_sdk::Module;
 
 /// Exit status for an invalid configuration (before any listener is bound).
@@ -33,7 +34,13 @@ async fn main() -> ExitCode {
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     match args.first().and_then(|arg| arg.to_str()) {
         Some("openapi") => return openapi(),
-        Some("backup" | "restore") => return stube_ops::run(&args).await,
+        Some("backup" | "restore") => {
+            let sources = modules()
+                .iter()
+                .map(|module| MigrationSource::module(module.manifest().id, module.migrations()))
+                .collect();
+            return stube_ops::run(&args, &stube::startup::known_migrations(sources)).await;
+        }
         Some("worker") => return stube::worker::main(args[1..].to_vec(), modules()).await,
         _ => {}
     }
