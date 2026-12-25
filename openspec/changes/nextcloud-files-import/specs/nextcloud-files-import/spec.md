@@ -74,3 +74,32 @@ The importer SHALL stop before continuing into a shared destination, even when t
 - **WHEN** adding another reader to a group with inherited access races a guarded file or folder creation
 - **THEN** REST and MCP SHALL hold the same lock through privacy validation and creation, serializing both with the membership change
 - **AND** if membership commits first, creation fails with 403 `urn:stube:problem:forbidden` and no item appears
+
+#### Scenario: Check a saved destination before transferring bytes
+
+- **WHEN** the owner requests GET /nodes/{id}?private_home_only=true
+- **THEN** Files SHALL confirm sole access in their Home with the header Stube-Private-Home: true or refuse a visible shared node with 403 `urn:stube:problem:forbidden`
+- **AND** an invisible node returns 404 `urn:stube:problem:not-found` and missing confirmation prevents upload
+
+#### Scenario: An MCP retry after revocation
+
+- **WHEN** a caller retries a private creation after losing view of the item
+- **THEN** the tool SHALL reauthorize before disclosing the stored result, returning 404 `urn:stube:problem:not-found` for the hidden item without a second creation
+- **AND** an opted-in keyed creation SHALL save the result in its write transaction so a completion failure rolls the mutation back
+
+#### Scenario: Recover only the guarded node this key created
+
+- **WHEN** the server stops after committing a guarded file reference but before publishing its metadata
+- **THEN** the same REST key SHALL recover that exact node, recheck private access and publish it once
+- **AND** a different key SHALL never adopt an unfinished node by name or hash
+
+#### Scenario: A share changes after a keyed creation
+
+- **WHEN** a private folder or file gains a reader after creation and the owner retries its key
+- **THEN** both REST and MCP SHALL refuse the retry without disclosing the stored result
+
+#### Scenario: Another change advances the row before settlement
+
+- **WHEN** a subtree update bumps the row version before a guarded creation finishes
+- **THEN** the original retry SHALL still publish metadata once and an ordinary request SHALL NOT settle the unfinished file
+- **AND** ordinary create-with-replacement, content PUT and WebDAV PUT SHALL refuse replacement until the guarded retry publishes the file

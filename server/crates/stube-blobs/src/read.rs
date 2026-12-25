@@ -83,16 +83,24 @@ impl BlobStore {
         hash: &BlobHash,
     ) -> Result<(BlobMeta, String, Option<OffsetDateTime>), BlobError> {
         let mut tx = self.begin(scope).await?;
+        let result = Self::metadata_in(&mut tx, hash).await?;
+        tx.commit().await.map_err(crate::store::problem)?;
+        Ok(result)
+    }
+
+    pub(crate) async fn metadata_in(
+        tx: &mut stube_sdk::HouseholdTx,
+        hash: &BlobHash,
+    ) -> Result<(BlobMeta, String, Option<OffsetDateTime>), BlobError> {
         let row: Option<MetaRow> = sqlx::query_as(
             "SELECT size, sha256, media_type, created_at, state, last_verified_at \
              FROM core.blobs WHERE household_id = $1 AND hash = $2",
         )
-        .bind(scope.household().uuid())
+        .bind(tx.household().uuid())
         .bind(hash.as_bytes().as_slice())
         .fetch_optional(tx.conn())
         .await
         .map_err(crate::usage::backend)?;
-        tx.commit().await.map_err(crate::store::problem)?;
         let (size, sha256, media_type, created_at, state, verified_at) =
             row.ok_or(BlobError::NotFound)?;
         let sha256 = <[u8; 32]>::try_from(sha256.as_slice())

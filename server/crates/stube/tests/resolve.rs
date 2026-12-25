@@ -278,6 +278,7 @@ fn registry() -> Registry {
     registry.provide(Capability::Events);
     registry.provide(Capability::Jobs);
     registry.provide(Capability::Search);
+    registry.provide(Capability::Mcp);
     registry.register_core(Box::new(Core)).unwrap();
     registry
         .register(Box::new(stube_files::Files::default()))
@@ -331,6 +332,9 @@ async fn fixture() -> Fixture {
     stube_gateway::register_validators(&mut validators);
     stube_authz::AuthzTypeValidator::register(&mut validators).unwrap();
     stube_web::WebBundleValidator::register(&mut validators).unwrap();
+    validators
+        .register::<stube_sdk::mcp::ToolSpec>(Box::new(stube_mcp::validate::ToolValidator))
+        .unwrap();
     let collected = contributions::collect(&order, &validators).unwrap();
     let schema = Arc::new(
         stube_authz::schema::compile(collected.contributions.get::<AuthzTypeDef>()).unwrap(),
@@ -426,6 +430,7 @@ fn register_contexts(
         )
         .service::<dyn stube_sdk::jobs::Jobs>(Capability::Jobs, Arc::new(NoJobs))
         .service::<dyn stube_sdk::events::Events>(Capability::Events, Arc::new(NoEvents))
+        .service::<()>(Capability::Mcp, Arc::new(()))
         .service::<dyn stube_sdk::search::Search>(Capability::Search, Arc::new(NoSearch));
         let builder = if manifest
             .capabilities
