@@ -904,12 +904,15 @@ final class _Session {
   ContinuedFolder? _continued;
 
   Future<void> _produce() async {
+    final shared = run.sharedAlbums;
+    var sharedUnlisted = false;
     try {
       final ranged = coveredLibrary(
         run.source,
         since: run.since,
         albums: run.albums,
-        sharedAlbums: run.sharedAlbums,
+        sharedAlbums: shared,
+        onSharedUnlisted: () => sharedUnlisted = true,
       );
       final outcome = await stageBackup(
         source: _CheckedBeforeOpen(
@@ -922,6 +925,12 @@ final class _Session {
         freeBytes: run.freeBytes,
         cancel: _halt.future,
         continued: _continued,
+        sharedStillThere: shared == null
+            ? null
+            : () => assetsStillShared(run.source, shared),
+        // "Back up now" does not sit out a shared item's wait.
+        retrySharedNow: origin == RunOrigin.explicit,
+        clock: run.clock,
         onStaged: (item) async {
           await _room();
           await run.copies.accept(item);
@@ -955,6 +964,8 @@ final class _Session {
         case StageFinished(:final counts):
           _already += counts.alreadyBackedUp + counts.adopted;
           _discovered = true;
+          // An album that could not be listed is not backed up either.
+          if (sharedUnlisted) _stageReason ??= 'waiting-for-original';
           if (counts.waitingForOriginal > 0) {
             // Pressing again never helps a missing permission, so it has its own words.
             _stageReason ??=

@@ -387,6 +387,72 @@ final class BackupLedger {
     });
   }
 
+  /// The problem of a shared-album item that could not be read and waits (mobile-apps A37).
+  static const String sharedUnreadable = 'shared-unreadable';
+
+  /// Puts a shared-album resource that could not be read back to `pending`, to be tried again
+  /// after a wait that doubles from 15 minutes to at most a day. It is never given up; the
+  /// count of waits is cleared once it is read ([recordHash]).
+  Future<void> holdShared(AssetKey key, {required DateTime now}) => _tx(
+    () async {
+      final row = await _require(key);
+      if (row.status != 'pending' && row.status != 'hashing') return;
+      final waits = row.lastProblem == sharedUnreadable ? row.attempts + 1 : 1;
+      const longest = Duration(days: 1);
+      final doubled = waits > 8
+          ? longest
+          : const Duration(minutes: 15) * (1 << (waits - 1));
+      final wait = doubled > longest ? longest : doubled;
+      await _update(
+        key,
+        AssetsCompanion(
+          status: const Value('pending'),
+          blake3: const Value(null),
+          size: const Value(null),
+          attempts: Value(waits),
+          lastProblem: const Value(sharedUnreadable),
+          retryNotBefore: Value(now.add(wait).toUtc().millisecondsSinceEpoch),
+        ),
+      );
+    },
+  );
+
+  /// Drops the resources of [deviceId] that wait as [holdShared] left them and whose asset
+  /// [keep] does not want. One with a Files link stays.
+  Future<void> dropSharedWaiting(
+    String deviceId, {
+    required bool Function(String localId) keep,
+  }) => _tx(() async {
+    final waiting = await (_db.select(
+      _db.assets,
+    )..where(_waitsShared(deviceId))).get();
+    for (final row in waiting) {
+      if (keep(row.localId)) continue;
+      await (_db.delete(_db.assets)..where(
+            (a) =>
+                a.deviceId.equals(deviceId) &
+                a.localId.equals(row.localId) &
+                a.resource.equals(row.resource),
+          ))
+          .go();
+    }
+  });
+
+  /// Whether [deviceId] has a resource waiting as [holdShared] left it.
+  Future<bool> hasSharedWaiting(String deviceId) => _read(() async {
+    final query = _db.select(_db.assets)
+      ..where(_waitsShared(deviceId))
+      ..limit(1);
+    return (await query.get()).isNotEmpty;
+  });
+
+  Expression<bool> Function($AssetsTable) _waitsShared(String deviceId) =>
+      (a) =>
+          a.deviceId.equals(deviceId) &
+          a.status.isIn(const ['pending', 'hashing']) &
+          a.lastProblem.equals(sharedUnreadable) &
+          a.fileId.isNull();
+
   /// `hashing`, `uploading` or `linking` back to `pending` for a resource whose staged copy nobody holds
   /// any more (a handover that failed, a run that died after [recordHash] and before the copy
   /// was accepted, or an accepted copy that was lost): the fresh hash and size are dropped, no attempt is counted, and a stored
@@ -444,9 +510,14 @@ final class BackupLedger {
       throw LedgerInvalidTransition(from: row.status, to: 'hashing');
     }
     final sameUpload = row.uploadBlake3 == blake3 && row.uploadSize == size;
+    // Read at last: the upload has its full number of attempts.
+    final waited = row.lastProblem == sharedUnreadable;
     await _update(
       key,
       AssetsCompanion(
+        attempts: waited ? const Value(0) : const Value.absent(),
+        lastProblem: waited ? const Value(null) : const Value.absent(),
+        retryNotBefore: waited ? const Value(null) : const Value.absent(),
         blake3: Value(blake3),
         size: Value(size),
         uploadUrl: sameUpload ? const Value.absent() : const Value(null),
