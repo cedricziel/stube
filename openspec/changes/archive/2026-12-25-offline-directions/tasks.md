@@ -9,4 +9,4 @@
 ## 3. Prove both edits survive
 
 - [x] 3.1 Start with `offline_directions_round_trip` through Files routes. Check the original ZIP, intervening edit, renamed upload, replay, denied access and extracted bytes.
-- [ ] 3.2 Run focused Files tests, make spec-check, make web-check, the verify skill and applicable required CI on each PR.
+- [x] 3.2 Run focused Files tests, make spec-check, make web-check, the verify skill and applicable required CI on each PR.
