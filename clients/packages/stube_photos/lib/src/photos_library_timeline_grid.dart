@@ -185,7 +185,19 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
   late final ValueChanged<String> _showMonthCallback = _showMonth;
   late final ValueChanged<double> _scrollByViewsCallback = _scrollByViews;
 
+  /// The fingers now on the list.
+  final _fingers = <int>{};
+
+  late final bool Function() _isRestingCallback = _isResting;
+
+  bool _isResting() =>
+      _fingers.isEmpty &&
+      !_moving &&
+      !(_controller.hasClients &&
+          _controller.position.isScrollingNotifier.value);
+
   void _register(PhotosLibraryTileReturn? tileReturn) {
+    tileReturn?.isResting = _isRestingCallback;
     tileReturn?.scrollTo = _scrollToCallback;
     tileReturn?.backToTop = _backToTopCallback;
     tileReturn?.showMonth = _showMonthCallback;
@@ -194,6 +206,9 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
 
   void _unregister(PhotosLibraryTileReturn? tileReturn) {
     if (tileReturn == null) return;
+    if (identical(tileReturn.isResting, _isRestingCallback)) {
+      tileReturn.isResting = null;
+    }
     if (identical(tileReturn.scrollTo, _scrollToCallback)) {
       tileReturn.scrollTo = null;
     }
@@ -520,17 +535,22 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
   }
 
   Widget _scrollView(_PhotosLibraryCut cut, StubeTokens tokens, bool compact) {
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        _observed(cut, tokens, compact),
-        PhotosLibraryTimelineHandle(
-          controller: _controller,
-          changes: _visibilityChanges,
-          monthAt: _monthAt,
-          onMoving: _setMoving,
-        ),
-      ],
+    return Listener(
+      onPointerDown: (event) => _fingers.add(event.pointer),
+      onPointerUp: (event) => _fingers.remove(event.pointer),
+      onPointerCancel: (event) => _fingers.remove(event.pointer),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          _observed(cut, tokens, compact),
+          PhotosLibraryTimelineHandle(
+            controller: _controller,
+            changes: _visibilityChanges,
+            monthAt: _monthAt,
+            onMoving: _setMoving,
+          ),
+        ],
+      ),
     );
   }
 

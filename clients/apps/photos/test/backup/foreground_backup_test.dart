@@ -17,6 +17,7 @@ import 'package:http/testing.dart';
 import 'package:photos/backup/automatic_backup.dart';
 import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/backup/backup_ledger.dart';
+import 'package:photos/backup/backup_news.dart';
 import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/backup/foreground_backup.dart';
 import 'package:photos/backup/foreground_run.dart';
@@ -625,6 +626,23 @@ void main() {
       expect((ended.uploaded, ended.stopReason), (1, null));
       expect(filed(), hasLength(1));
       expect(asked.where((id) => id.contains(':file:')), hasLength(1));
+    });
+
+    test('a_run_tells_the_open_app_whose_photos_it_added', () async {
+      library.assetList = [photo(1)];
+      claim([1]);
+      final heard = Completer<String>();
+      final news = BackupNews((accountKey) {
+        if (!heard.isCompleted) heard.complete(accountKey);
+      });
+      addTearDown(news.dispose);
+
+      await assemble().run();
+
+      expect(
+        await heard.future.timeout(const Duration(seconds: 5)),
+        session.record.accountKey,
+      );
     });
 
     test('a_server_without_the_question_leaves_the_backup_as_it_was', () async {

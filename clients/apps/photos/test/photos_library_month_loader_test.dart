@@ -928,6 +928,82 @@ void main() {
       expect(notifications, greaterThan(before));
     },
   );
+
+  test(
+    'photos_library_quiet_look_keeps_unchanged_months_and_adds_new_ones',
+    () async {
+      var keys = ['2026-06', '2026-05'];
+      final calls = <String>[];
+      final loader = _loader(
+        readBuckets: () async => _bucketListFor(keys),
+        readMonth: (key) async {
+          calls.add(key);
+          final month = _month(key);
+          tagPhotosTimelineBucket(month, '"etag-$key"');
+          return month;
+        },
+      );
+      addTearDown(loader.dispose);
+      await loader.loadLatest();
+      await loader.showMonths('2026-06', '2026-06');
+      final june = loader.captureAcceptedMonth('2026-06')!;
+      calls.clear();
+
+      keys = ['2026-07', '2026-06', '2026-05'];
+      final look = await loader.stageLook();
+      expect(loader.monthKeys, ['2026-06', '2026-05']);
+      expect(loader.applyLook(look!), isTrue);
+
+      expect(calls, ['2026-07']);
+      expect(loader.loadedMonths.keys, ['2026-07', '2026-06', '2026-05']);
+      expect(loader.captureAcceptedMonth('2026-06'), same(june));
+    },
+  );
+
+  test('photos_library_quiet_look_is_dropped_after_a_reload', () async {
+    var refresh = 1;
+    final loader = _loader(
+      readBuckets: () async => _bucketList(),
+      readMonth: (key) async => _month(key),
+      refreshGeneration: () => refresh,
+    );
+    addTearDown(loader.dispose);
+    await loader.loadLatest();
+    final look = await loader.stageLook();
+
+    refresh = 2;
+    await loader.loadLatest();
+
+    expect(loader.applyLook(look!), isFalse);
+  });
+
+  test('photos_library_quiet_look_reads_a_body_again_that_was_newer_than_the_index', () async {
+    // The month changed between the index and its read: the body has a photo
+    // the index did not count yet. It is revoked, and the index reads as before.
+    var revoked = false;
+    var reads = 0;
+    final loader = _loader(
+      readBuckets: () async => _bucketListFor(['2026-07']),
+      readMonth: (key) async {
+        reads++;
+        final month = _monthWithIds(key, [
+          'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-000000000001',
+          if (!revoked)
+            'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-000000000002',
+        ]);
+        tagPhotosTimelineBucket(month, revoked ? 'etag-$key' : 'newer');
+        return month;
+      },
+    );
+    addTearDown(loader.dispose);
+    await loader.loadLatest();
+    revoked = true;
+
+    expect(loader.applyLook((await loader.stageLook())!), isTrue);
+
+    expect(reads, 2);
+    expect(loader.loadedMonths['2026-07'], hasLength(1));
+  });
 }
 
 PhotosLibraryMonthLoader _loader({

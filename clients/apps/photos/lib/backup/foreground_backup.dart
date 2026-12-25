@@ -10,6 +10,7 @@ import 'package:stube_core/upload.dart';
 import 'automatic_backup.dart';
 import 'backup_enrollment.dart';
 import 'backup_ledger.dart';
+import 'backup_news.dart';
 import 'backup_policy.dart';
 import 'current_household.dart';
 import 'existing_device_folders.dart';
@@ -484,7 +485,7 @@ final class ForegroundBackup {
         bridge: stagingSpace,
         reserve: handoff != null ? nativeChunkReserveBytes : chunkReserveBytes,
       ),
-      observer: observer,
+      observer: tellingBackupNews(observer, session.record.accountKey),
       lockSteps: _thenPhoneAlbums(
         ledger,
         deviceId,

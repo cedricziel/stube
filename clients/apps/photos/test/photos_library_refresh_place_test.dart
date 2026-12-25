@@ -138,6 +138,184 @@ void main() {
 
     expect(tester.state<ScrollableState>(_scrollable).position.pixels, 0);
   });
+
+  testWidgets('photos_library_new_photos_show_without_moving_the_place', (
+    tester,
+  ) async {
+    final server = _Server();
+    final session = await librarySession(tester, locks);
+    await _open(tester, server, session);
+    final before = await _scrollIntoOlderDay(tester);
+    final reads = server.indexReads;
+
+    server.addRowInNewerDay();
+    await tester.pumpWidget(_library(server, session, newPhotosRequest: 1));
+    await _settle(tester);
+
+    expect(server.indexReads, reads + 1);
+    expect(_top(tester, before.id), closeTo(before.top, 1));
+  });
+
+  testWidgets('photos_library_new_photos_change_nothing_until_answered', (
+    tester,
+  ) async {
+    final server = _Server();
+    final session = await librarySession(tester, locks);
+    await _open(tester, server, session);
+    final before = await _scrollIntoOlderDay(tester);
+    await _settle(tester);
+    final shown = _picture(tester);
+    expect(shown.values, everyElement(isNotNull));
+    final offset = _offset(tester);
+
+    server.addRowInNewerDay();
+    final answer = server.holdMonth();
+    await tester.pumpWidget(_library(server, session, newPhotosRequest: 1));
+    for (var frame = 0; frame < 20; frame++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(_offset(tester), offset);
+      expect(_picture(tester), shown);
+      expect(find.text('Loading your library'), findsNothing);
+    }
+
+    answer.complete();
+    await _settle(tester);
+
+    expect(_offset(tester), greaterThan(offset));
+    expect(_top(tester, before.id), closeTo(before.top, 1));
+    // A tile that stayed kept its picture, so nothing was fetched again.
+    for (final MapEntry(key: id, value: image) in _picture(tester).entries) {
+      if (shown.containsKey(id)) expect(image, same(shown[id]));
+    }
+  });
+
+  testWidgets('photos_library_new_photos_show_at_the_top', (tester) async {
+    final server = _Server();
+    final session = await librarySession(tester, locks);
+    await _open(tester, server, session);
+
+    server.addRowInNewerDay();
+    await tester.pumpWidget(_library(server, session, newPhotosRequest: 1));
+    await _settle(tester);
+
+    expect(_offset(tester), 0);
+    expect(_tile(_id(1008)), findsOneWidget);
+  });
+
+  testWidgets('photos_library_new_photos_that_fail_keep_what_is_shown', (
+    tester,
+  ) async {
+    final server = _Server();
+    final session = await librarySession(tester, locks);
+    await _open(tester, server, session);
+    await _settle(tester);
+    final shown = _picture(tester);
+
+    server.failIndex = true;
+    server.addRowInNewerDay();
+    await tester.pumpWidget(_library(server, session, newPhotosRequest: 1));
+    await _settle(tester);
+    expect(_picture(tester), shown);
+
+    server.failIndex = false;
+    await tester.pumpWidget(_library(server, session, newPhotosRequest: 2));
+    await _settle(tester);
+    expect(_tile(_id(1008)), findsOneWidget);
+  });
+
+  testWidgets('photos_library_new_photos_after_access_is_lost_clear_the_list', (
+    tester,
+  ) async {
+    final server = _Server();
+    final session = await librarySession(tester, locks);
+    await _open(tester, server, session);
+
+    server.forbidIndex = true;
+    await tester.pumpWidget(_library(server, session, newPhotosRequest: 1));
+    await _settle(tester);
+
+    expect(find.byType(StubeMediaTile), findsNothing);
+  });
+
+  testWidgets('photos_library_new_photos_read_only_changed_months', (
+    tester,
+  ) async {
+    final server = _Server();
+    final session = await librarySession(tester, locks);
+    await _open(tester, server, session);
+    final months = server.monthReads;
+
+    await tester.pumpWidget(_library(server, session, newPhotosRequest: 1));
+    await _settle(tester);
+
+    expect(server.monthReads, months);
+  });
+
+  testWidgets('photos_library_new_photos_wait_for_the_finger_to_lift', (
+    tester,
+  ) async {
+    final server = _Server();
+    final session = await librarySession(tester, locks);
+    await _open(tester, server, session);
+    final finger = await tester.startGesture(
+      tester.getCenter(find.byType(StubeMediaTile).first),
+    );
+
+    server.addRowInNewerDay();
+    await tester.pumpWidget(_library(server, session, newPhotosRequest: 1));
+    await _settle(tester);
+    expect(_tile(_id(1008)), findsNothing);
+
+    await finger.cancel();
+    await tester.pump(const Duration(milliseconds: 300));
+    await _settle(tester);
+    expect(_tile(_id(1008)), findsOneWidget);
+  });
+
+  testWidgets('photos_library_new_photos_wait_for_an_open_preview', (
+    tester,
+  ) async {
+    final server = _Server();
+    final session = await librarySession(tester, locks);
+    await _open(tester, server, session);
+    await tester.tap(find.byType(StubeMediaTile).first);
+    await _settle(tester);
+    final reads = server.indexReads;
+
+    server.addRowInNewerDay();
+    await tester.pumpWidget(_library(server, session, newPhotosRequest: 1));
+    await _settle(tester);
+    expect(server.indexReads, reads);
+
+    tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+    await _settle(tester);
+    expect(server.indexReads, reads + 1);
+  });
+
+  testWidgets('photos_library_new_photos_wait_for_the_selection_to_end', (
+    tester,
+  ) async {
+    final server = _Server();
+    final session = await librarySession(tester, locks);
+    await _open(tester, server, session);
+    await tester.tap(find.text('Select'));
+    await _settle(tester);
+    expect(find.text('Cancel'), findsOneWidget);
+    final reads = server.indexReads;
+
+    server.addRowInNewerDay();
+    await tester.pumpWidget(_library(server, session, newPhotosRequest: 1));
+    await _settle(tester);
+    expect(server.indexReads, reads);
+    expect(find.text('Cancel'), findsOneWidget);
+
+    await tester.tap(find.text('Cancel'));
+    await _settle(tester);
+    expect(server.indexReads, reads + 1);
+  });
 }
 
 final _scrollable = find.byType(Scrollable).first;
@@ -147,9 +325,20 @@ class _Server {
   var newer = 6;
   final older = 40;
   var failIndex = false;
+  var forbidIndex = false;
   final requests = <String>[];
 
+  int get indexReads => requests.where((path) => path == _index).length;
+
   void addRowInNewerDay() => newer += 3;
+
+  Completer<void>? _held;
+
+  /// Keeps every month read from now on unanswered until completed.
+  Completer<void> holdMonth() => _held = Completer<void>();
+
+  int get monthReads =>
+      requests.where((path) => path.startsWith('$_index/')).length;
 
   Future<http.StreamedResponse> serve(http.BaseRequest request) async {
     final path = request.url.path;
@@ -157,18 +346,22 @@ class _Server {
     if (path.contains('/thumbnail/')) return _png();
     if (path == _index) {
       if (failIndex) return _problem(500);
+      if (forbidIndex) return _problem(403, 'forbidden');
       return _json({
         'buckets': [
           {'count': newer + older, 'etag': '$newer', 'key': '2026-07'},
         ],
       });
     }
-    return _json({
+    await _held?.future;
+    final month = _json({
       'items': [
         for (var i = 0; i < newer; i++) _wire(1000 + i, '2026-07-20'),
         for (var i = 0; i < older; i++) _wire(i, '2026-07-03'),
       ],
     });
+    month.headers['etag'] = '"$newer"';
+    return month;
   }
 }
 
@@ -184,6 +377,17 @@ Future<void> _open(
   await _settle(tester);
   expect(find.byType(StubeMediaTile), findsWidgets);
 }
+
+double _offset(WidgetTester tester) =>
+    tester.state<ScrollableState>(_scrollable).position.pixels;
+
+/// Each built tile's picture.
+Map<String, ImageProvider?> _picture(WidgetTester tester) => {
+  for (final tile in tester.widgetList<StubeMediaTile>(
+    find.byType(StubeMediaTile),
+  ))
+    tile.item.id: tile.item.thumb,
+};
 
 var _refreshes = 0;
 
@@ -278,6 +482,7 @@ Widget _library(
   _Server server,
   AccountSession session, {
   int refreshRequest = 0,
+  int newPhotosRequest = 0,
 }) {
   final client = MockClient.streaming((request, _) => server.serve(request));
   PhotosLibraryClient connect(AccountSession active) => PhotosLibraryClient(
@@ -292,6 +497,14 @@ Widget _library(
       body: PhotosLibraryScreen(
         session: session,
         refreshRequest: refreshRequest,
+        newPhotosRequest: newPhotosRequest,
+        createPreviewClient: ({required session, required isCurrent}) =>
+            OwnerAlbumContentsClient(
+              session: session,
+              httpClient: client,
+              isCurrent: isCurrent,
+              onAuthenticationFailure: (_) async {},
+            ),
         isSessionActive: (_) => true,
         createLoader: (active) {
           final library = connect(active);
@@ -350,17 +563,18 @@ http.StreamedResponse _json(Object body) =>
 
 http.StreamedResponse _png() => _bytes(base64Decode(_pixel), 200, 'image/png');
 
-http.StreamedResponse _problem(int status) => _bytes(
-  utf8.encode(
-    jsonEncode({
-      'type': 'urn:stube:problem:internal',
-      'title': 'Synthetic failure',
-      'status': status,
-    }),
-  ),
-  status,
-  'application/problem+json',
-);
+http.StreamedResponse _problem(int status, [String type = 'internal']) =>
+    _bytes(
+      utf8.encode(
+        jsonEncode({
+          'type': 'urn:stube:problem:$type',
+          'title': 'Synthetic failure',
+          'status': status,
+        }),
+      ),
+      status,
+      'application/problem+json',
+    );
 
 Map<String, Object?> _wire(int index, String day) => {
   'archived': false,

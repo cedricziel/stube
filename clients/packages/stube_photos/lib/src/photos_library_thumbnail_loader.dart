@@ -254,6 +254,28 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
   /// Binds this loader to its screen's account and accepted-month ownership.
   void bindScopeGuard(PhotosThumbnailScopeGuard guard) => _scopeGuard = guard;
 
+  /// Moves what is loaded from a replaced month body to the one that replaced
+  /// it, for the renditions both hold, so that their tiles keep their picture.
+  void carry(
+    Map<PhotosLibraryAcceptedMonth, PhotosLibraryAcceptedMonth> replaced,
+  ) {
+    if (_disposed) return;
+    for (final MapEntry(key: id, value: entry) in _entries.entries.toList()) {
+      final scope = replaced[entry.scope];
+      if (scope == null || !scope.containsRendition(id, entry.thumbV)) continue;
+      // A request under way belongs to the old body: the tile asks again.
+      if (entry.job != null) {
+        _drop(id);
+        continue;
+      }
+      _entries[id] = _Entry(entry.item, null, scope, entry.ownerGeneration)
+        ..image = entry.image
+        ..failure = entry.failure
+        ..failureHandled = entry.failureHandled
+        ..wanted = entry.wanted;
+    }
+  }
+
   /// Cancels and evicts work outside the month loader's retained window.
   /// A denied row remains as a tombstone until its accepted body is replaced,
   /// so a tile cannot re-demand it during the parent's next rebuild.
