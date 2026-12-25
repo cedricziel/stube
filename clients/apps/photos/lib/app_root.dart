@@ -16,6 +16,7 @@ import 'backup/account_scope.dart' show AccountScope;
 import 'backup/automatic_backup.dart' show keepScheduledFor, reapplyOff;
 import 'backup/background_tasks.dart';
 import 'backup/backup_enrollment.dart';
+import 'backup/backup_news.dart';
 import 'backup/device_conditions.dart' show deviceConditionsFrom;
 import 'backup/first_run_launcher.dart' show FirstRunPhase;
 import 'backup/ledger_file.dart' show openExistingBackupLedger;
@@ -540,6 +541,23 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   final Map<String, DateTime> _ownerAlbumRetryDeadlines = {};
   AccountSession? _libraryRefreshSession;
   var _libraryRefreshRequest = 0;
+  var _newPhotosRequest = 0;
+
+  /// The accounts told of since the last look: a look is only for the Library on screen.
+  final _newPhotosFor = <String>{};
+  late final _newPhotosPacer = NewPhotosPacer(_lookForNewPhotos);
+  BackupNews? _backupNews;
+
+  void _lookForNewPhotos() {
+    final page = _page;
+    if (!mounted || page is! _SignedIn) return;
+    if (!_newPhotosFor.contains(page.session.record.accountKey)) return;
+    setState(() => _newPhotosRequest++);
+  }
+
+  /// How many times the Library was told of new photos, for tests.
+  @visibleForTesting
+  int get newPhotosRequests => _newPhotosRequest;
   var _libraryRequestGeneration = 0;
   var _libraryReauthenticationOpen = false;
 
@@ -1178,6 +1196,10 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _backupNews = BackupNews((accountKey) {
+      _newPhotosFor.add(accountKey);
+      _newPhotosPacer.added();
+    });
     _shareComposition.addListener(_followShareRun);
     final setup = widget.shareImport;
     if (setup != null) {
@@ -1208,6 +1230,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   void dispose() {
     _bindingRetry?.cancel();
     WidgetsBinding.instance.removeObserver(this);
+    _backupNews?.dispose();
+    _newPhotosPacer.dispose();
     // The coordinator has no dispose; unbinding abandons the round in flight, so no late reply is
     // applied and nothing is left to send.
     _services?.discovery.unbind(reason: DiscoveryUnbind.signOut);
@@ -3532,6 +3556,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       readSucceeded: _searchScopeOf(session)?.libraryRead,
       refreshRequest: _libraryRefreshRequestFor(session),
       currentRefreshRequest: () => _libraryRefreshRequestFor(session),
+      newPhotosRequest: _newPhotosRequest,
       onRefreshStarted: () => _beginLibraryRefresh(session),
       onDestinationVisibilityChanged: (visible) =>
           _libraryDestinationVisibilityChanged(session, visible),

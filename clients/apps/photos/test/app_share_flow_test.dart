@@ -16,7 +16,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:photos/account_selection.dart';
 import 'package:photos/app_root.dart' show AppRoot, AppRootState;
 import 'package:photos/backup/backup_enrollment.dart';
+import 'package:photos/backup/backup_news.dart';
 import 'package:photos/backup/backup_policy.dart';
+import 'package:photos/backup/run_progress.dart';
 import 'package:photos/import/import_composition.dart' show ImportSessionStamp;
 import 'package:photos/import/import_progress_row.dart';
 import 'package:photos/import/import_queue.dart';
@@ -102,6 +104,22 @@ class _Sessions extends AccountSessions {
 }
 
 const _wifi = DeviceConditions(network: NetworkState(link: NetworkLink.wifi));
+
+const _oneDone = RunProgress(
+  runId: 1,
+  phase: RunPhase.transferring,
+  itemsFound: 1,
+  itemsTotal: null,
+  itemsDone: 1,
+  itemsSkipped: 0,
+  itemsFailed: 0,
+  itemsWaiting: 0,
+  itemsActive: 0,
+  alreadyBackedUp: 0,
+  bytesDone: 0,
+  bytesTotal: null,
+  stopReason: null,
+);
 
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
@@ -3469,6 +3487,40 @@ void main() {
       await start(tester, armed: setup());
 
       expect(tray, findsNothing);
+    });
+  });
+
+  group('the Library is told of what a backup added', () {
+    AppRootState root(WidgetTester tester) =>
+        tester.state<AppRootState>(find.byType(AppRoot));
+
+    testWidgets('after a run of the account on screen told of it', (
+      tester,
+    ) async {
+      await arrange(tester);
+      await start(tester, armed: setup());
+      final account = alex.record.accountKey;
+
+      await tester.runAsync(() async {
+        tellingBackupNews(null, account)(_oneDone);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await tester.pump(NewPhotosPacer.settle);
+
+      expect(root(tester).newPhotosRequests, 1);
+    });
+
+    testWidgets('not after a run of another account', (tester) async {
+      await arrange(tester);
+      await start(tester, armed: setup());
+
+      await tester.runAsync(() async {
+        tellingBackupNews(null, 'another')(_oneDone);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await tester.pump(NewPhotosPacer.late);
+
+      expect(root(tester).newPhotosRequests, 0);
     });
   });
 
