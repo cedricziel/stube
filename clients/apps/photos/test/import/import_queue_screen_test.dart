@@ -133,6 +133,30 @@ void main() {
     });
   });
 
+  testWidgets('queue_says_it_continues_when_the_app_is_opened', (tester) async {
+    final shares = {
+      'going': b('going', ImportPhase.sending),
+      'wifi': at(
+        ImportPhase.paused,
+        pausedFor: 'waiting_for_wifi',
+        goesOnByItself: true,
+        batch: 'wifi',
+      ),
+      'held': b('held', ImportPhase.paused, pausedFor: 'held'),
+      'done': b('done', ImportPhase.done, settled: 3),
+      'stopped': b('stopped', ImportPhase.cancelled),
+    };
+    await mount(tester, make('a', shares));
+
+    final note = find.text('Will continue when you open Stube Photos.');
+    for (final id in ['going', 'wifi']) {
+      expect(inRow('a', id, note), findsOneWidget, reason: id);
+    }
+    for (final id in ['held', 'done', 'stopped']) {
+      expect(inRow('a', id, note), findsNothing, reason: id);
+    }
+  });
+
   group('what cannot be read is not called empty', () {
     final unavailable = find.text("Couldn't read your imports");
     final stale = find.textContaining("Couldn't update your imports");
