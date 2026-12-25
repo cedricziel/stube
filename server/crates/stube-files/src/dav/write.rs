@@ -1,13 +1,18 @@
 //! `WebDAV` write methods (Files tasks 22.1 to 22.3, design D13).
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
 use axum::body::Body;
 use axum::response::Response;
-use futures_util::TryStreamExt;
+use futures_util::{StreamExt, TryStreamExt};
 use http::{HeaderMap, HeaderValue, StatusCode};
 use stube_dav::{Multistatus, PropPatchOp, PropStat, Property, Response as DavResponse};
 use stube_sdk::authz::ObjectRef;
 use stube_sdk::db::sqlx;
-use stube_sdk::{HouseholdTx, ModuleCtx, Principal, Problem, TxScope};
+use stube_sdk::{ByteStream, HouseholdTx, ModuleCtx, Principal, Problem, TxScope};
+use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::folders::NewFolder;
@@ -46,7 +51,17 @@ pub(super) async fn put(
         Ok(parent) => parent,
         Err(response) => return response,
     };
-    let stream = Box::pin(body.into_data_stream().map_err(std::io::Error::other));
+    let blobs = match ctx.blobs() {
+        Ok(blobs) => blobs,
+        Err(error) => return raw_problem(&Problem::internal(&error)),
+    };
+    let stalled = Arc::new(AtomicBool::new(false));
+    let stream = bounded(
+        Box::pin(body.into_data_stream().map_err(std::io::Error::other)),
+        IDLE_TIMEOUT,
+        blobs.upload_expiry(),
+        Arc::clone(&stalled),
+    );
     match uploads::write_dav(
         ctx,
         principal,
@@ -72,8 +87,43 @@ pub(super) async fn put(
                 raw(StatusCode::NO_CONTENT)
             }
         }
+        Err(_) if stalled.load(Ordering::Relaxed) => raw(StatusCode::REQUEST_TIMEOUT),
         Err(problem) => raw_problem(&problem),
     }
+}
+
+/// How long a `PUT` may go without receiving a byte.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// `body`, failing once no chunk arrives within `idle`, or `total` has passed since now,
+/// and setting `stalled`. A `PUT` has no request time limit, so without this an open and
+/// silent connection would hold its staged file and reserved quota for good.
+fn bounded(
+    body: ByteStream,
+    idle: Duration,
+    total: Duration,
+    stalled: Arc<AtomicBool>,
+) -> ByteStream {
+    let started = Instant::now();
+    let state = Some((body, stalled));
+    Box::pin(futures_util::stream::unfold(
+        state,
+        move |state| async move {
+            let (mut body, stalled) = state?;
+            let left = total.saturating_sub(started.elapsed());
+            let next = if left.is_zero() {
+                None
+            } else {
+                tokio::time::timeout(idle.min(left), body.next()).await.ok()
+            };
+            let Some(next) = next else {
+                stalled.store(true, Ordering::Relaxed);
+                let error = std::io::Error::from(std::io::ErrorKind::TimedOut);
+                return Some((Err(error), None));
+            };
+            next.map(|chunk| (chunk, Some((body, stalled))))
+        },
+    ))
 }
 
 /// Creates one folder below an existing collection.
@@ -682,4 +732,56 @@ fn raw_problem(problem: &Problem) -> Response {
         );
     }
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use futures_util::stream;
+
+    use super::*;
+
+    const IDLE: Duration = Duration::from_secs(60);
+
+    /// `chunks` one-byte chunks, `every` apart, then nothing forever.
+    fn drip(chunks: u32, every: Duration) -> ByteStream {
+        let sent = stream::iter(0..chunks).then(move |_| async move {
+            tokio::time::sleep(every).await;
+            Ok(bytes::Bytes::from_static(b"x"))
+        });
+        Box::pin(sent.chain(stream::pending()))
+    }
+
+    /// How many chunks pass, and after how long the body fails.
+    async fn run(body: ByteStream, total: Duration) -> (usize, u64) {
+        let started = Instant::now();
+        let stalled = Arc::new(AtomicBool::new(false));
+        let mut body = bounded(body, IDLE, total, Arc::clone(&stalled));
+        let mut passed = 0;
+        while let Some(Ok(_)) = body.next().await {
+            passed += 1;
+        }
+        assert!(stalled.load(Ordering::Relaxed));
+        (passed, started.elapsed().as_secs())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_silent_body_ends_after_the_idle_limit() {
+        let day = Duration::from_secs(86_400);
+        assert_eq!(run(drip(0, IDLE), day).await, (0, 60));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_but_steady_body_outlasts_the_request_time_limit() {
+        let day = Duration::from_secs(86_400);
+        let every = Duration::from_secs(45);
+        // Ten chunks over 450 s, then silence.
+        assert_eq!(run(drip(10, every), day).await, (10, 510));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_body_that_never_stops_ends_at_the_total_limit() {
+        let every = Duration::from_secs(20);
+        let total = Duration::from_secs(90);
+        assert_eq!(run(drip(100, every), total).await, (4, 90));
+    }
 }

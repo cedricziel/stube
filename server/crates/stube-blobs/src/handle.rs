@@ -174,6 +174,10 @@ fn stage(error: StageError) -> BlobError {
 }
 
 impl Blobs for ModuleBlobs {
+    fn upload_expiry(&self) -> std::time::Duration {
+        self.store.settings().upload_expiry
+    }
+
     fn put<'a>(
         &'a self,
         scope: &'a TxScope,

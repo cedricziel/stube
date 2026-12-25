@@ -837,16 +837,45 @@ impl Storage {
         )
     }
 
+    /// A store that takes no file larger than `bytes` bytes.
+    #[must_use]
+    pub fn with_max_size(db: &Db, bytes: u64) -> Self {
+        let quotas = DefaultQuotas {
+            household: Quota::Unlimited,
+            account: Quota::Unlimited,
+        };
+        Self::build(db, quotas, bytes, std::time::Duration::from_secs(86_400))
+    }
+
+    /// A store that gives an upload `expiry` to finish.
+    #[must_use]
+    pub fn with_upload_expiry(db: &Db, expiry: std::time::Duration) -> Self {
+        let quotas = DefaultQuotas {
+            household: Quota::Unlimited,
+            account: Quota::Unlimited,
+        };
+        Self::build(db, quotas, 1 << 30, expiry)
+    }
+
     fn new(db: &Db, quotas: DefaultQuotas) -> Self {
+        Self::build(db, quotas, 1 << 30, std::time::Duration::from_secs(86_400))
+    }
+
+    fn build(
+        db: &Db,
+        quotas: DefaultQuotas,
+        max_size: u64,
+        upload_expiry: std::time::Duration,
+    ) -> Self {
         let staging = tempfile::tempdir().unwrap();
         let backend = Backend::in_memory(staging.path().to_owned());
         let store = BlobStore::new(
             db.clone(),
             backend,
             StoreSettings {
-                max_size: 1 << 30,
+                max_size,
                 claim_ttl: std::time::Duration::from_secs(86_400),
-                upload_expiry: std::time::Duration::from_secs(86_400),
+                upload_expiry,
                 staging_available: u64::MAX,
                 quotas,
                 gc_grace: std::time::Duration::from_secs(7 * 86_400),
