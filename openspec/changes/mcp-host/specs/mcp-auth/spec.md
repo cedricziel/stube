@@ -108,6 +108,21 @@ The server SHALL accept tokens for MCP clients identified either by a Client ID 
 - **WHEN** a token with scopes `core:read files:read` calls `tools/list` on an instance whose `files` module contributes `files_search` (read-only) and `files_delete` (destructive)
 - **THEN** the list contains `core_whoami` and `files_search` and not `files_delete`
 
+#### Scenario: Write lists and runs the read tools of its area
+
+- **WHEN** a client is approved for `files:write` only and calls `files_list`
+- **THEN** the consent lists `files_list`, `tools/list` returns it, and the call runs with `files:read` added for this call only
+
+#### Scenario: Write does not reach another area or administration
+
+- **WHEN** a token holds only `files:write`, or only `core:admin` or `instance:admin`
+- **THEN** a tool that requires `core:read` or `photos:read` is not listed, and calling it is answered with `403`
+
+#### Scenario: Earlier approval gains nothing
+
+- **WHEN** an approval for `files:write` was recorded without `files_list`
+- **THEN** `files_list` stays hidden and unknown to that client, and its next authorization asks for consent again
+
 #### Scenario: Write implies read
 
 - **WHEN** a token with scopes `core:read files:write` calls `tools/list`

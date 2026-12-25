@@ -665,3 +665,70 @@ async fn discovered_public_client_with_offline_access_refreshes_and_lists_tools(
     assert_eq!(api_page.status, 200, "status {}", api_page.status);
     assert!(!api_page.body.contains("Account and household tools"));
 }
+
+/// With only `core:write` a client sees and runs the core's read tools: the page, the list
+/// and the real services behind the call agree.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_write_scope_lists_and_runs_the_read_tools_of_its_area() {
+    let db = TestDb::new().await.unwrap();
+    let dir = TempDir::new().unwrap();
+    let (addr, _running) = start(&db, &dir).await;
+    let cookie = format!("__Host-stube_session={}", signed_in_member(&db).await);
+    let client = register(&addr);
+
+    let page = authorize_page(&addr, &cookie, &client, "core:write", "mcp");
+    assert!(page.body.contains("Activity feed"), "{}", page.body);
+    assert!(!page.body.contains("Files tools"), "{}", page.body);
+    let code = answer(&addr, &cookie, &page, "allow")
+        .location_param("code")
+        .unwrap();
+    let tokens = token_request(
+        &addr,
+        &[
+            ("grant_type", "authorization_code"),
+            ("client_id", &client),
+            ("code", &code),
+            ("redirect_uri", REDIRECT),
+            ("code_verifier", VERIFIER),
+        ],
+    );
+    let tokens = json(&tokens);
+    let access = tokens["access_token"].as_str().unwrap();
+    // The grant itself stays what the client asked for.
+    assert_eq!(tokens["scope"], "core:write");
+    let names = listed_tools(&addr, access);
+    assert!(names.contains(&"core_activity".to_owned()), "{names:?}");
+    assert!(
+        names.iter().all(|name| name.starts_with("core_")),
+        "{names:?}"
+    );
+
+    let called = call(
+        &addr,
+        "POST",
+        "/mcp",
+        &[
+            ("Authorization", &format!("Bearer {access}")),
+            ("Content-Type", "application/json"),
+            ("Accept", "application/json, text/event-stream"),
+            ("MCP-Protocol-Version", "2026-07-28"),
+            ("Mcp-Method", "tools/call"),
+            ("Mcp-Name", "core_activity"),
+        ],
+        &serde_json::json!({
+            "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+            "params": {
+                "name": "core_activity",
+                "arguments": {},
+                "_meta": {
+                    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                    "io.modelcontextprotocol/clientCapabilities": {},
+                },
+            },
+        })
+        .to_string(),
+    );
+    assert_eq!(called.status, 200, "{}", outcome(&called));
+    let result = &called.rpc()["result"];
+    assert_eq!(result["isError"], false, "{result}");
+}

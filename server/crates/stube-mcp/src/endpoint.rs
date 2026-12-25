@@ -162,7 +162,13 @@ impl ServerHandler for StubeMcp {
         // household turns the module off while the call runs (core-foundation D14).
         let scope = stube_sdk::TxScope::from_principal(principal)
             .map_err(|_| ErrorData::internal_error("the request has no household", None))?;
-        let ctx = CallCtx::new(principal.clone(), scope, context.ct.clone());
+        let caller = match self.catalog.entry(&request.name) {
+            Some(entry) => principal
+                .clone()
+                .with_scopes(entry.call_scopes(principal.scopes())),
+            None => principal.clone(),
+        };
+        let ctx = CallCtx::new(caller, scope, context.ct.clone());
         let args = request.arguments.map_or_else(
             || serde_json::Value::Object(serde_json::Map::new()),
             serde_json::Value::Object,
