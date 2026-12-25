@@ -138,6 +138,65 @@ void main() {
 
     expect(tester.state<ScrollableState>(_scrollable).position.pixels, 0);
   });
+
+  testWidgets('photos_library_new_photos_show_without_moving_the_place', (
+    tester,
+  ) async {
+    final server = _Server();
+    final session = await librarySession(tester, locks);
+    await _open(tester, server, session);
+    final before = await _scrollIntoOlderDay(tester);
+    final reads = server.indexReads;
+
+    server.addRowInNewerDay();
+    await tester.pumpWidget(_library(server, session, newPhotosRequest: 1));
+    await _settle(tester);
+
+    expect(server.indexReads, reads + 1);
+    expect(_top(tester, before.id), closeTo(before.top, 1));
+  });
+
+  testWidgets('photos_library_new_photos_wait_for_an_open_preview', (
+    tester,
+  ) async {
+    final server = _Server();
+    final session = await librarySession(tester, locks);
+    await _open(tester, server, session);
+    await tester.tap(find.byType(StubeMediaTile).first);
+    await _settle(tester);
+    final reads = server.indexReads;
+
+    server.addRowInNewerDay();
+    await tester.pumpWidget(_library(server, session, newPhotosRequest: 1));
+    await _settle(tester);
+    expect(server.indexReads, reads);
+
+    tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+    await _settle(tester);
+    expect(server.indexReads, reads + 1);
+  });
+
+  testWidgets('photos_library_new_photos_wait_for_the_selection_to_end', (
+    tester,
+  ) async {
+    final server = _Server();
+    final session = await librarySession(tester, locks);
+    await _open(tester, server, session);
+    await tester.tap(find.text('Select'));
+    await _settle(tester);
+    expect(find.text('Cancel'), findsOneWidget);
+    final reads = server.indexReads;
+
+    server.addRowInNewerDay();
+    await tester.pumpWidget(_library(server, session, newPhotosRequest: 1));
+    await _settle(tester);
+    expect(server.indexReads, reads);
+    expect(find.text('Cancel'), findsOneWidget);
+
+    await tester.tap(find.text('Cancel'));
+    await _settle(tester);
+    expect(server.indexReads, reads + 1);
+  });
 }
 
 final _scrollable = find.byType(Scrollable).first;
@@ -148,6 +207,8 @@ class _Server {
   final older = 40;
   var failIndex = false;
   final requests = <String>[];
+
+  int get indexReads => requests.where((path) => path == _index).length;
 
   void addRowInNewerDay() => newer += 3;
 
@@ -278,6 +339,7 @@ Widget _library(
   _Server server,
   AccountSession session, {
   int refreshRequest = 0,
+  int newPhotosRequest = 0,
 }) {
   final client = MockClient.streaming((request, _) => server.serve(request));
   PhotosLibraryClient connect(AccountSession active) => PhotosLibraryClient(
@@ -292,6 +354,14 @@ Widget _library(
       body: PhotosLibraryScreen(
         session: session,
         refreshRequest: refreshRequest,
+        newPhotosRequest: newPhotosRequest,
+        createPreviewClient: ({required session, required isCurrent}) =>
+            OwnerAlbumContentsClient(
+              session: session,
+              httpClient: client,
+              isCurrent: isCurrent,
+              onAuthenticationFailure: (_) async {},
+            ),
         isSessionActive: (_) => true,
         createLoader: (active) {
           final library = connect(active);

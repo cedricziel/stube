@@ -199,6 +199,7 @@ class PhotosLibraryScreen extends StatefulWidget {
     this.now,
     this.refreshRequest = 0,
     this.currentRefreshRequest,
+    this.newPhotosRequest = 0,
     this.onRefreshStarted,
     this.onDestinationVisibilityChanged,
     this.onReauthenticate,
@@ -246,6 +247,10 @@ class PhotosLibraryScreen extends StatefulWidget {
   /// Stale completions can then yield to a return refresh requested by
   /// navigation, even before [didUpdateWidget] receives the new value.
   final int Function()? currentRefreshRequest;
+
+  /// Incremented by the parent when the server has new photos while Library is open. Unlike
+  /// [refreshRequest] it waits while a selection or a preview is open, which a refresh would end.
+  final int newPhotosRequest;
 
   /// Invalidates requests synchronously before a refresh starts.
   final VoidCallback? onRefreshStarted;
@@ -475,7 +480,11 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       unawaited(_loadLatest(resetMissingMonthRetries: true));
       return;
     }
+    if (oldWidget.newPhotosRequest != widget.newPhotosRequest) {
+      _newPhotosDue = true;
+    }
     if (oldWidget.refreshRequest != widget.refreshRequest) {
+      _newPhotosDue = false;
       unawaited(_loadLatest(resetMissingMonthRetries: true));
     }
   }
@@ -527,6 +536,22 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _placeStill();
       if (identical(_still?.route, route) && route.isActive) page.opaque = true;
+    });
+  }
+
+  var _newPhotosDue = false;
+
+  void _lookForNewPhotosWhenFree() {
+    if (!_newPhotosDue ||
+        _selection != null ||
+        !(_still?.closed ?? true) ||
+        !_onTop ||
+        !_isDestinationVisible) {
+      return;
+    }
+    _newPhotosDue = false;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_loadLatest(resetMissingMonthRetries: true));
     });
   }
 
@@ -1820,6 +1845,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
 
   @override
   Widget build(BuildContext context) {
+    _lookForNewPhotosWhenFree();
     _monthsShown = false;
     var listShown = false;
     if (_indexAccepted && _status == null) {
