@@ -13,9 +13,19 @@ class ShareWorkTest {
     }
 
     @Test
-    fun `only another network choice replaces the work there is`() {
-        assertEquals(ExistingWorkPolicy.KEEP, ShareWork.policyFor(before = null, now = false))
-        assertEquals(ExistingWorkPolicy.KEEP, ShareWork.policyFor(before = false, now = false))
+    fun `mobile data once asked for stays until nothing is left`() {
+        assertEquals(false, ShareWork.widened(before = null, now = false))
+        assertEquals(true, ShareWork.widened(before = false, now = true))
+        assertEquals(true, ShareWork.widened(before = true, now = false))
+    }
+
+    @Test
+    fun `work there is gets a successor, and a wider network replaces it`() {
+        val successor = ExistingWorkPolicy.APPEND_OR_REPLACE
+        assertEquals(successor, ShareWork.policyFor(before = null, now = false))
+        assertEquals(successor, ShareWork.policyFor(before = false, now = false))
+        assertEquals(successor, ShareWork.policyFor(before = true, now = true))
         assertEquals(ExistingWorkPolicy.REPLACE, ShareWork.policyFor(before = false, now = true))
+        assertEquals(ExistingWorkPolicy.REPLACE, ShareWork.policyFor(before = null, now = true))
     }
 }

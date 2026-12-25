@@ -25,6 +25,9 @@ import 'import/share_run_hold.dart';
 /// How often a run looks for a sign-out of its account.
 const _signOutLook = Duration(seconds: 1);
 
+/// How long a run waits to learn the account's household.
+const _answerWithin = Duration(seconds: 15);
+
 /// What the headless engine does for the share task (photos-share-import 7.4): takes up what was
 /// shared and not finished, for every signed-in account that has such a share. Each share goes to
 /// the account it was made for, under its own choice about mobile data; an account that is signed
@@ -118,14 +121,19 @@ Future<bool> _takeUp(
   var over = false;
   unawaited(cancel.then((_) => over = true));
   Future<void> ignoreFailure(AccountSession _) async {}
-  final household =
-      await (parts.currentHousehold ??
-          currentHouseholdReader(
-            session: session,
-            httpClient: client,
-            isCurrent: () => !over,
-            onAuthenticationFailure: ignoreFailure,
-          ))();
+  final read =
+      parts.currentHousehold ??
+      currentHouseholdReader(
+        session: session,
+        httpClient: client,
+        isCurrent: () => !over,
+        onAuthenticationFailure: ignoreFailure,
+      );
+  // A server that does not answer must not hold the one engine: a yield leaves at once.
+  final household = await Future.any([
+    read().timeout(_answerWithin),
+    cancel.then((_) => null),
+  ]);
   if (household == null || over) return false;
   final selection = AccountSelection(File('${base.path}/selection.json'));
   await selection.load();
@@ -177,9 +185,9 @@ Future<bool> _takeUp(
       // The app, or another run, has it: asked again.
       case ImportHeldElsewhere():
         return false;
-      // It does not open, and waiting would not change that.
+      // A read or a write that failed may pass; anything else does not open by waiting.
       case ImportClosed():
-        return !over;
+        return !over && !import.failedToOpen;
     }
   } finally {
     watch.cancel();

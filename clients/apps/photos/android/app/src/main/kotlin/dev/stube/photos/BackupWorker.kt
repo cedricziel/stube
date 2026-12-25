@@ -28,7 +28,11 @@ import kotlinx.coroutines.withTimeoutOrNull
 class BackupWorker(context: Context, parameters: WorkerParameters) :
     CoroutineWorker(context, parameters) {
     override suspend fun doWork(): Result {
-        if (ShareWork.NAME in tags) return doShareWork()
+        if (ShareWork.NAME in tags) {
+            val result = doShareWork()
+            if (result == Result.success()) ShareWork.finished(applicationContext)
+            return result
+        }
         // The watch of the library does not outlive a restart of the phone.
         BackgroundBackup.watchLibrary(applicationContext)
         var yielded = false

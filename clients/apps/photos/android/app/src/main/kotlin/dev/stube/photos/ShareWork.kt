@@ -21,18 +21,38 @@ object ShareWork {
     fun networkTypeFor(anyNetwork: Boolean) =
         if (anyNetwork) NetworkType.NOT_ROAMING else NetworkType.UNMETERED
 
-    // [before] is the network choice of the work asked for last, if any. Replacing cancels a run
-    // that is going, so it is done only when the choice changed.
+    // One work serves every account, so it takes the widest network any of them asked for; the
+    // queue's send gate still judges each file by its own share.
+    fun widened(before: Boolean?, now: Boolean) = now || before == true
+
+    // A successor, not KEEP: a run that is just finishing would swallow the request. A wider
+    // network replaces, or the work there is would go on waiting for Wi-Fi.
     fun policyFor(before: Boolean?, now: Boolean) =
-        if (before != null && before != now) ExistingWorkPolicy.REPLACE
-        else ExistingWorkPolicy.KEEP
+        if (now && before != true) ExistingWorkPolicy.REPLACE
+        else ExistingWorkPolicy.APPEND_OR_REPLACE
 
     fun schedule(context: Context, anyNetwork: Boolean) {
         val saved = preferences(context)
         val before =
             if (saved.contains(ANY_NETWORK)) saved.getBoolean(ANY_NETWORK, false) else null
-        saved.edit().putBoolean(ANY_NETWORK, anyNetwork).apply()
-        enqueue(context, anyNetwork, policyFor(before, anyNetwork))
+        val wide = widened(before, anyNetwork)
+        saved.edit().putBoolean(ANY_NETWORK, wide).apply()
+        enqueue(context, wide, policyFor(before, wide))
+    }
+
+    // Nothing is left: the next share chooses its network afresh.
+    fun finished(context: Context) {
+        preferences(context).edit().putBoolean(ANY_NETWORK, false).apply()
+    }
+
+    // The app was swiped away while a share went. Do not remove this: Android ends the process
+    // and takes the running work for a system stop, which it batches for minutes (seen on
+    // Android 16: over 4 minutes without this, 70 to 90 seconds with it). The fresh request made
+    // here, before the process is gone, is what starts it.
+    fun runSoon(context: Context) {
+        val saved = preferences(context)
+        if (!saved.contains(ANY_NETWORK)) return
+        enqueue(context, saved.getBoolean(ANY_NETWORK, false), ExistingWorkPolicy.REPLACE)
     }
 
     private fun enqueue(context: Context, anyNetwork: Boolean, policy: ExistingWorkPolicy) {
