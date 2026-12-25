@@ -1,0 +1,29 @@
+[package]
+name = "stube-tasks"
+description = "Shared household shopping and chores."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[package.metadata.stube]
+kind = "module"
+
+[dependencies]
+futures-util = { workspace = true, default-features = false, features = ["std"] }
+serde_json.workspace = true
+stube-sdk.workspace = true
+uuid = { workspace = true, features = ["v7"] }
+
+[dev-dependencies]
+stube-authz.workspace = true
+stube-db = { workspace = true, features = ["testing"] }
+stube-identity.workspace = true
+stube-sdk = { workspace = true, features = ["core-mint"] }
+stube-testkit.workspace = true
+tokio = { workspace = true, features = ["macros", "rt"] }
+
+[lints]
+workspace = true

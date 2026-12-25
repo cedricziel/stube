@@ -140,15 +140,19 @@ async fn promote_admin(f: &Fixture) {
 
 /// Starts the household's reindex, which pages every eligible asset into the index.
 fn reindex(f: &Fixture) {
+    let started = start_reindex(f);
+    assert_eq!(started.status, 202, "{}", started.text);
+}
+
+fn start_reindex(f: &Fixture) -> parity::Reply {
     let token = f.token("user", "core:write core:admin", "/api", f.home);
-    let started = f.rest_with_idempotency(
+    f.rest_with_idempotency(
         &token,
         "POST",
         "/api/v1/search/reindex",
         Some(json!({})),
         &format!("photos-search-{}", Uuid::now_v7()),
-    );
-    assert_eq!(started.status, 202, "{}", started.text);
+    )
 }
 
 fn search(f: &Fixture, token: &str, query: &str) -> Vec<String> {
@@ -901,16 +905,16 @@ async fn a_word_of_the_file_name_finds_the_photo_and_the_folder_does_not() {
 }
 
 /// A Markdown file in the first space of `token`'s household, as the Files API creates it.
-fn create_file(f: &Fixture, token: &str, name: &str) -> Uuid {
+fn create_file(f: &Fixture, token: &str, name: &str, body: &str) -> Uuid {
     let spaces = f.rest(token, "GET", "/api/files/v1/spaces", None);
     assert_eq!(spaces.status, 200, "{}", spaces.text);
     let root = spaces.body["items"][0]["root"].as_str().unwrap();
     let headers = [
         ("Upload-Complete", "?1".to_owned()),
-        ("Upload-Length", "5".to_owned()),
+        ("Upload-Length", body.len().to_string()),
         ("Content-Type", "text/markdown".to_owned()),
     ];
-    let upload = f.rest_with_headers(token, "POST", "/api/v1/uploads", &headers, Some("hello"));
+    let upload = f.rest_with_headers(token, "POST", "/api/v1/uploads", &headers, Some(body));
     assert_eq!(upload.status, 201, "{}", upload.text);
     let file = f.rest_with_idempotency(
         token,
@@ -931,6 +935,147 @@ fn create_file(f: &Fixture, token: &str, name: &str) -> Uuid {
     .unwrap()
 }
 
+/// Store the existing JPEG fixture as the ready asset's preview without running a decoder.
+async fn seed_preview(f: &Fixture, owner: &str, photo: Uuid) {
+    let jpeg = include_bytes!("../../stube-photos/testdata/derive-worker.jpg");
+    let headers = [
+        ("Authorization".into(), format!("Bearer {owner}")),
+        ("Content-Type".into(), "image/jpeg".into()),
+        ("Content-Length".into(), jpeg.len().to_string()),
+        ("Upload-Length".into(), jpeg.len().to_string()),
+        ("Upload-Complete".into(), "?1".into()),
+    ];
+    let upload = parity::request_bytes(&f.addr, "POST", "/api/v1/uploads", &headers, jpeg);
+    assert_eq!(upload.status, 201, "{}", upload.text);
+    let hash = upload.body["blake3"].as_str().unwrap();
+    let mut tx = ModuleTxSource::core(f.db().clone())
+        .begin(&TxScope::for_job(f.home, "search.test"))
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO core.blob_refs (household_id, hash, owner_module, owner_type, owner_id, account_id) \
+         VALUES ($1, decode($2, 'hex'), 'photos', 'asset', $3, $4)",
+    )
+    .bind(f.home)
+    .bind(hash)
+    .bind(photo)
+    .bind(f.account.uuid())
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO m_photos.derivatives (household_id, asset_id, variant, format, blob_hash, width, height, bytes) \
+         VALUES ($1, $2, 'preview', 'jpeg', $3, 32, 24, $4)",
+    )
+    .bind(f.home)
+    .bind(photo)
+    .bind(hash)
+    .bind(i64::try_from(jpeg.len()).unwrap())
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+fn trip_search(f: &Fixture, member: &Caller) -> serde_json::Value {
+    let mut rest = f.rest(
+        &member.rest,
+        "GET",
+        "/api/v1/search?query=Marienplatz&facets=kind",
+        None,
+    );
+    assert_eq!(rest.status, 200, "{}", rest.text);
+    let tool = f.mcp_call(
+        &member.agent,
+        "core_search",
+        &json!({"query": "Marienplatz", "facets": ["kind"]}),
+    );
+    assert_eq!(tool.status, 200, "{}", tool.text);
+    let mut mcp = tool.structured().clone();
+    // The transports round f32 scores differently.
+    for page in [&mut rest.body, &mut mcp] {
+        for item in page["items"].as_array_mut().unwrap() {
+            item.as_object_mut().unwrap().remove("score");
+        }
+    }
+    assert_eq!(mcp, rest.body);
+    assert_eq!(rest.body["facets_exact"], true);
+    assert!(rest.body["next_cursor"].is_null());
+    rest.body
+}
+
+fn assert_revoked(f: &Fixture, member: &Caller, path: &str) {
+    let reply = f.rest(&member.rest, "GET", path, None);
+    assert_eq!(reply.status, 404, "{path}: {}", reply.text);
+    assert_eq!(reply.problem(), "urn:stube:problem:not-found");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn trip_search_opens_both_results_and_rechecks_each_share() {
+    let f = fixture().await;
+    promote_admin(&f).await;
+    let owner = admin_token(&f);
+    let friend = f.new_member().await;
+    f.approve_account(friend).await;
+    let scopes = "core:read files:read photos:read";
+    let member = Caller {
+        rest: f.token_for(friend, "user", scopes, "/api"),
+        agent: f.token_for(friend, "agent", scopes, "/mcp"),
+    };
+    let itinerary = "Marienplatz at noon by the Glockenspiel";
+    let document = create_file(&f, &owner, "itinerary.md", itinerary);
+    let (photo, source) = seed_photo(&f, f.account).await;
+    seed_preview(&f, &owner, photo).await;
+    for file in [document, source] {
+        share_file(&f, f.account, file, friend, true).await;
+    }
+    wait_for_reindex(&f, start_reindex(&f)).await;
+
+    let page = trip_search(&f, &member);
+    let file_id = format!("stube:files:file:{document}");
+    let photo_id = global(photo);
+    let items = page["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2, "{page}");
+    for (id, route) in [(&file_id, "files/file"), (&photo_id, "photos/asset")] {
+        let item = items.iter().find(|item| item["id"] == *id).unwrap();
+        assert_eq!(item["deep_link"], format!("/{route}/{id}"));
+        if id == &file_id {
+            assert!(item["snippet"].as_str().unwrap().contains("Glockenspiel"));
+        }
+    }
+    assert_eq!(
+        page["facets"],
+        json!([{"key":"kind","values":[{"value":"file","count":1}]}])
+    );
+    let content = format!("/api/files/v1/files/{document}/content");
+    let asset = format!("/api/photos/v1/assets/{photo}");
+    let preview = format!("{asset}/thumbnail/preview");
+    let read = |path| f.rest(&member.rest, "GET", path, None);
+    assert_eq!(read(&content).text, itinerary);
+    assert_eq!(read(&asset).body["id"], photo_id);
+    let image = read(&preview);
+    assert_eq!(image.status, 200, "{}", image.text);
+    assert_eq!(image.headers["content-type"], "image/jpeg");
+
+    share_file(&f, f.account, document, friend, false).await;
+    let page = trip_search(&f, &member);
+    assert_eq!(ids(&page), [photo_id]);
+    assert_eq!(page["facets"], json!([{"key":"kind","values":[]}]));
+    for secret in ["itinerary", "Glockenspiel", &file_id] {
+        assert!(!page.to_string().contains(secret), "{page}");
+    }
+    assert_revoked(&f, &member, &content);
+    assert_eq!(read(&preview).status, 200);
+
+    share_file(&f, f.account, source, friend, false).await;
+    let page = trip_search(&f, &member);
+    assert_eq!(page["items"], json!([]));
+    assert_eq!(page["facets"], json!([{"key":"kind","values":[]}]));
+    assert_revoked(&f, &member, &asset);
+    assert_revoked(&f, &member, &preview);
+    f.stop().await;
+}
+
 /// A photo whose source is a Files file with a real share link, redeemed.
 struct Linked {
     file: Uuid,
@@ -948,7 +1093,7 @@ async fn linked_photo(f: &Fixture) -> Linked {
         "/api",
         f.home,
     );
-    let file = create_file(f, &files, "IMG_4021.md");
+    let file = create_file(f, &files, "IMG_4021.md", "hello");
     let (photo, _) = seed_photo_on(f, f.account, file).await;
     reindex(f);
     let owner_token = user_token(f, f.account);
@@ -1519,26 +1664,30 @@ async fn reindex_run_indexes_existing_assets_without_submission() {
     assert_eq!(search(&f, &token, FIELDS[0]), Vec::<String>::new());
 
     let started = start_photos_reindex(&f, "core:write core:admin", "existing-assets");
-    assert_eq!(started.status, 202, "{}", started.text);
-    let run = started.body["id"].as_str().expect("run id").to_owned();
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
-    loop {
-        let seen = reindex_status(&f, "core:read core:admin", &run);
-        assert_eq!(seen.status, 200, "{}", seen.text);
-        match seen.body["state"].as_str() {
-            Some("completed") => break,
-            Some("queued" | "running") => {}
-            other => panic!("run ended as {other:?}: {}", seen.text),
-        }
-        assert!(tokio::time::Instant::now() < deadline, "run did not finish");
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-    }
+    wait_for_reindex(&f, started).await;
 
     assert_eq!(indexed_documents(&f).await, 2);
     let found = search(&f, &token, FIELDS[0]);
     assert_eq!(found.len(), 2, "{found:?}");
     assert!(found.contains(&global(first)) && found.contains(&global(second)));
     f.stop().await;
+}
+
+async fn wait_for_reindex(f: &Fixture, started: parity::Reply) {
+    assert_eq!(started.status, 202, "{}", started.text);
+    let run = started.body["id"].as_str().unwrap();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        let seen = reindex_status(f, "core:read core:admin", run);
+        assert_eq!(seen.status, 200, "{}", seen.text);
+        let state = seen.body["state"].as_str();
+        if state == Some("completed") {
+            break;
+        }
+        assert!(matches!(state, Some("queued" | "running")), "{}", seen.text);
+        assert!(tokio::time::Instant::now() < deadline, "run did not finish");
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
 }
 
 async fn indexed_documents(f: &Fixture) -> i64 {

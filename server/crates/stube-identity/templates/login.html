@@ -6,7 +6,8 @@
 {% if let Some(message) = message %}<p class="error" role="alert">{{ message }}</p>{% endif %}
 <p id="passkey-error" class="error" role="alert" hidden></p>
 {% if passkeys %}<button type="button" id="passkey-sign-in" class="primary" hidden>Sign in with a passkey</button>{% endif %}
-<form method="get" action="/login/password">
+{% for provider in providers %}<a class="button" href="{{ provider.href }}">Sign in with {{ provider.display_name }}</a>
+{% endfor %}<form method="get" action="/login/password">
 {% if !next.is_empty() %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
 <label for="username">Username</label>
 <input id="username" name="username" autocomplete="{% if passkeys %}username webauthn{% else %}username{% endif %}" autocapitalize="none" spellcheck="false" required>

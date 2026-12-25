@@ -4,8 +4,10 @@ import 'package:flutter/foundation.dart' show setEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'backup/automatic_backup.dart';
 import 'backup/backup_policy.dart';
 import 'photos_backup_album_choice.dart';
+import 'photos_backup_automatic_tile.dart';
 import 'photos_backup_network_choice.dart';
 
 /// What a set-up phone backs up, and when.
@@ -83,6 +85,7 @@ final class PhotosBackupSettings {
     required this.save,
     required this.turnOff,
     required this.turnOn,
+    this.scheduleFailure,
   });
 
   /// The phone's albums to pick from.
@@ -97,6 +100,9 @@ final class PhotosBackupSettings {
 
   /// Turns backup off. False and a throw as for [save].
   final Future<bool> Function() turnOff;
+
+  /// The last scheduling error, independent of uploads in progress.
+  final ScheduleFailure? Function()? scheduleFailure;
 
   /// Turns backup on again.
   final Future<void> Function() turnOn;
@@ -204,17 +210,20 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
       return const StubeLoading(label: 'Reading your backup settings');
     }
     final busy = _outcome == _Outcome.busy;
+    final failure = widget.settings.scheduleFailure?.call();
     final said = Semantics(
       liveRegion: true,
       child: switch (_outcome) {
         _Outcome.none || _Outcome.busy => const SizedBox.shrink(),
-        _Outcome.saved => const StubeMessageBlock.info(
-          message: 'Saved. Nothing was deleted.',
-        ),
-        _Outcome.late => const StubeMessageBlock.info(
-          message:
-              'Saved. An upload that was already under way may still '
-              'finish.',
+        _Outcome.saved || _Outcome.late => StubeMessageBlock.info(
+          message: [
+            'Saved.',
+            if (_outcome == _Outcome.late)
+              'An upload that was already under way may still finish.'
+            else if (failure == null)
+              'Nothing was deleted.',
+            ?failure?.message,
+          ].join(' '),
         ),
         _Outcome.failed => const StubeMessageBlock.error(
           message: 'That could not be saved. Try again.',
@@ -235,7 +244,7 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
               ),
             ),
             // That it was saved and nothing deleted is what the sentence above says.
-            if (_outcome != _Outcome.saved) said,
+            if (_outcome != _Outcome.saved || failure != null) said,
           ],
         ),
         actions: <Widget>[

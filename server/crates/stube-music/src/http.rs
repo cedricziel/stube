@@ -561,7 +561,7 @@ pub fn routes() -> Vec<RouteSpec> {
             OperationBuilder::new()
                 .operation_id(Some("getArtist"))
                 .tag("music")
-                .parameter(path_parameter("id"))
+                .parameter(id_parameter("artist"))
                 .response("200", json_response("ArtistDetail"))
                 .response(
                     "404",
@@ -606,7 +606,7 @@ fn track_routes() -> [RouteSpec; 3] {
             OperationBuilder::new()
                 .operation_id(Some("getTrack"))
                 .tag("music")
-                .parameter(path_parameter("id"))
+                .parameter(id_parameter("track"))
                 .response("200", json_response("TrackDetail"))
                 .response(
                     "404",
@@ -623,7 +623,7 @@ fn track_routes() -> [RouteSpec; 3] {
             OperationBuilder::new()
                 .operation_id(Some("getTrackLyrics"))
                 .tag("music")
-                .parameter(path_parameter("id"))
+                .parameter(id_parameter("track"))
                 .response(
                     "200",
                     json_response_with_description(
@@ -667,7 +667,7 @@ fn album_routes() -> [RouteSpec; 2] {
             OperationBuilder::new()
                 .operation_id(Some("getAlbum"))
                 .tag("music")
-                .parameter(path_parameter("id"))
+                .parameter(id_parameter("album"))
                 .response("200", json_response("AlbumDetail"))
                 .response(
                     "404",
@@ -2004,9 +2004,13 @@ fn sort_parameter(values: &[&str]) -> Parameter {
         .build()
 }
 
-fn path_parameter(name: &str) -> Parameter {
+/// The `{id}` of a path that names a Music `kind`.
+fn id_parameter(kind: &str) -> Parameter {
     Parameter::builder()
-        .name(name)
+        .name("id")
+        .description(Some(format!(
+            "The {kind}'s full ID, `stube:music:{kind}:<uuid>`; the UUID alone is not found"
+        )))
         .parameter_in(ParameterIn::Path)
         .required(Required::True)
         .schema(Some(Schema::Object(

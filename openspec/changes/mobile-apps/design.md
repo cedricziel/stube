@@ -187,6 +187,8 @@ Policies (settings, per device, defaults in bold): network **Wi-Fi only** / Wi-F
 - Automatic backup is a visible choice, not a hidden mode (amendment A34): "Keep backing up automatically" is preselected in the backup setup, with Wi-Fi only, and the button that starts the first backup confirms it; a person whose backup is already set up is asked once and it stays off until they say yes; it can be turned off on the Backup screen. The words say "Your iPhone decides when; it can take hours" and promise nothing more.
 - No silent push, no background location, no audio session tricks: the app uses only the background APIs designed for this (App Store guideline 2.5.4).
 
+When a person changes automatic backup (16.4a), the account's control retains a refused schedule for the Backup switch during the session. Saving the choice and applying the schedule are separate outcomes. On iPhone try both requests even if refresh fails. Return a channel error without native error details only if neither request was accepted. The next app start retries from the saved choice. No change to the ledger, background retry policy or notification permissions.
+
 ### D9. Module hosting in the General app
 
 `NativeModule` (Dart, `stube_module`) is the Dart twin of the web contract (client-architecture D3, web contract `1.1.0`, the version `@stube/sdk` and `stube-sdk` export). A native module gets the same members with Dart types; a test reads `web/packages/sdk/src/contract.ts` and fails when `BaseContext` or `ModuleContext` gains a member that `NativeModuleContext` lacks:

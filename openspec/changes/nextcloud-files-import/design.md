@@ -21,4 +21,52 @@ Verification can cost an extra read. The receipt covers the observed files at tr
 
 ## Migration Plan
 
-No schema, tables, SDK changes or new CloudEvents. Existing Files creates publish `dev.stube.files.folder.created` and `dev.stube.files.file.created`. The client consumes none. Files keeps ordinary managed originals in their original formats, downloadable without the importer. Removing the client leaves both libraries usable.
+No schema, tables or new CloudEvents. Existing Files creates publish `dev.stube.files.folder.created` and `dev.stube.files.file.created`. The client consumes none. Files keeps ordinary managed originals in their original formats, downloadable without the importer. Removing the client leaves both libraries usable.
+
+## Files integration
+
+Use GET /nodes/{id}?private_home_only=true to check a saved node before sending
+bytes. Require the affirmative Stube-Private-Home response header. Older servers
+ignore unknown queries and cannot supply that proof. Recheck at creation even
+after a successful read. Only fresh creates qualify, never ensure or replace.
+Lock the destination path in move order first. An empty SDK Authz write serializes the transaction on the same household revision
+as tuple, link and group changes before resolving readers and checking the Home root.
+Require the owner as the sole expanded viewer. No new authorization API.
+
+The planned Files MCP tools and host replay are not yet shipped. Deliver the
+three tools needed here and reuse the gateway replay store for keyed tool calls.
+Keep the client's checkpoint, WebDAV credentials and remote traffic off the server.
+
+## Transactional MCP prerequisite
+
+MCP host group 10 is still open. For this trial only tools that explicitly opt
+into transactional replay accept keys. Existing tools keep their input and
+approval contracts. Checking approval alone cannot authorize an old object,
+and saving a reply after commit can duplicate a creation after a crash.
+
+Additive module contract 1.17 exposes a ToolSpec flag and optional ToolCallCtx
+replay state. In WIT this is a boolean, a stored JSON result and a completion
+operation on the current transaction. The tool reauthorizes stored results
+without writing. New mutations store the structured result sealed in the
+gateway's existing household/account/client record before committing. The
+host validates output and generates provenance and text on both paths.
+Errors release uncommitted tickets. No new schema or web contract.
+
+## REST recovery
+
+Use ReplayAuthorized on both creation routes. Record guarded folder results and
+the identity and content version of a guarded file in the transaction creating
+the node. A retry resolves that node under the private path lock, never by
+sibling name. Files needs a committed reference to read blob metadata. Recheck
+privacy and the original version before filling in missing metadata and emitting
+the creation event. An already settled file needs no second publication.
+Ordinary requests keep their existing replay representation.
+
+A nullable version on Files nodes separates unfinished guarded references
+from ordinary recovery by name. Null denotes an ordinary or legacy row, zero
+denotes an unfinished reference. Store the final row version with metadata and
+publication. A later change must conflict instead of returning new metadata. Subtree sync can independently advance
+the row version, so only this state establishes that publication is pending.
+The stored global ID and content version also match existing full replies.
+Reject a mismatched parent type before mutation and a replacement on retry.
+The locked content-write check excludes unpublished guarded rows for REST and WebDAV. Only the original private publication transaction records the settled version.

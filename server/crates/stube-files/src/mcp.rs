@@ -1,0 +1,144 @@
+//! Files tools for creating and checking a private copy.
+
+use base64::Engine as _;
+use serde_json::{Value, json};
+use stube_sdk::mcp::{
+    IncompleteTool, OutputTrust, ToolAnnotations, ToolCallCtx, ToolReplay, ToolSpec,
+};
+use stube_sdk::{CoreProblem, FieldError, ModuleCtx, Problem};
+
+use crate::{folders, nodes, uploads};
+
+pub(crate) fn tools() -> Result<[ToolSpec; 3], IncompleteTool> {
+    let node = json!({"type":"object","required":["id","kind","name","size","blake3"],
+        "properties":{"id":{"type":"string"},"kind":{"enum":["folder","file"]},
+        "name":{"type":"string"},"size":{"type":["integer","null"]},"blake3":{"type":["string","null"]}}});
+    let string = json!({"type":"string"});
+    let guard = json!({"type":"boolean","description":"Require a fresh name in your Home with no other reader."});
+    let list = ToolSpec::builder("list","List folder","Lists visible children of a Files folder by global ID. Pass next_cursor as cursor to continue.")
+        .input_schema(json!({"type":"object","required":["folder"],"additionalProperties":false,
+          "properties":{"folder":string,"limit":{"type":"integer"},"cursor":string,
+          "sort":{"enum":["name","modified","size"]},"order":{"enum":["asc","desc"]}}}))
+        .output_schema(json!({"type":"object","required":["items","next_cursor"],
+          "properties":{"items":{"type":"array","items":node},"next_cursor":{"type":["string","null"]}}}))
+        .annotations(ToolAnnotations::new(true,false,true,false))
+        .output_trust(OutputTrust::UserControlled)
+        .rest_counterpart("GET","/folders/{id}/children").build()?;
+    let folder = ToolSpec::builder("create_folder","Create folder","Creates a folder below a parent global ID. Alternatively use space, path and ensure for an unguarded path.")
+        .input_schema(json!({"type":"object","additionalProperties":false,
+          "properties":{"parent":string,"name":string,"space":string,"path":string,
+          "ensure":{"type":"boolean"},"private_home_only":guard}}))
+        .output_schema(node.clone())
+        .transactional_replay()
+        .annotations(ToolAnnotations::new(false,false,false,false))
+        .output_trust(OutputTrust::UserControlled)
+        .rest_counterpart("POST","/folders").build()?;
+    let write = ToolSpec::builder("write","Create file","Creates a file from text or base64 up to 3 MiB below a parent global ID. Refuses conflicts.")
+        .input_schema(json!({"type":"object","required":["parent","name"],"additionalProperties":false,
+          "properties":{"parent":string,"name":string,"content":string,"content_base64":string,
+          "media_type":string,"private_home_only":guard}}))
+        .output_schema(node)
+        .transactional_replay()
+        .annotations(ToolAnnotations::new(false,false,false,false))
+        .extra_scopes(["core:write"])
+        .output_trust(OutputTrust::UserControlled)
+        .rest_counterpart("POST","/files").build()?;
+    Ok([list, folder, write])
+}
+
+fn parse<T: serde::de::DeserializeOwned>(args: Value) -> Result<T, Problem> {
+    serde_json::from_value(args)
+        .map_err(|error| Problem::validation([FieldError::new("", error.to_string())]))
+}
+
+#[derive(serde::Deserialize)]
+struct Write {
+    parent: String,
+    name: String,
+    media_type: Option<String>,
+    content: Option<String>,
+    content_base64: Option<String>,
+    #[serde(default)]
+    private_home_only: bool,
+}
+
+pub(crate) async fn call(
+    ctx: &ModuleCtx,
+    call: &dyn ToolCallCtx,
+    action: &str,
+    mut args: Value,
+) -> Result<Value, Problem> {
+    let principal = call.principal();
+    if let Some(ToolReplay::Stored(value)) = call.replay() {
+        let id = nodes::node_id(value["id"].as_str().unwrap_or_default())?;
+        let mut tx = ctx.begin(call.scope()).await?;
+        if args["private_home_only"] == true {
+            nodes::require_private(ctx, &mut tx, principal, id).await?;
+        }
+        let current = nodes::item_in(ctx, &mut tx, principal, id).await?;
+        let visible = serde_json::to_value(current).map_err(|e| Problem::internal(&e))?;
+        if visible != *value {
+            return Err(Problem::core(CoreProblem::Conflict));
+        }
+        tx.commit().await?;
+        return Ok(visible);
+    }
+    let result = match action {
+        "list" => {
+            let folder = nodes::node_id(args["folder"].as_str().unwrap_or_default())?;
+            if let Some(fields) = args.as_object_mut() {
+                fields.remove("folder");
+            }
+            serde_json::to_value(folders::children(ctx, principal, folder, parse(args)?).await?)
+        }
+        "create_folder" => {
+            let mut tx = ctx.begin(call.scope()).await?;
+            let item = folders::create_in(ctx, &mut tx, principal, parse(args)?)
+                .await?
+                .1;
+            let value = serde_json::to_value(item).map_err(|e| Problem::internal(&e))?;
+            if let Some(replay) = call.replay() {
+                replay.complete(&mut tx, &value).await?;
+            }
+            tx.commit().await?;
+            return Ok(value);
+        }
+        "write" => {
+            let request: Write = parse(args)?;
+            let invalid = || {
+                Problem::validation([FieldError::new(
+                    "/content",
+                    "supply either text or valid base64",
+                )])
+            };
+            let bytes = match (request.content, request.content_base64) {
+                (Some(text), None) => text.into_bytes(),
+                (None, Some(encoded)) => base64::engine::general_purpose::STANDARD
+                    .decode(encoded)
+                    .map_err(|_| invalid())?,
+                _ => return Err(invalid()),
+            };
+            if bytes.len() > 3 * 1024 * 1024 {
+                return Err(Problem::core(CoreProblem::PayloadTooLarge)
+                    .with_detail("Use /api/v1/uploads for files above 3 MiB."));
+            }
+            let options = uploads::WriteOptions {
+                name: &request.name,
+                parent: nodes::creation_parent(&request.parent, request.private_home_only)?,
+                media_type: request.media_type.as_deref(),
+                on_conflict: crate::tree::OnConflict::Fail,
+                if_match: None,
+                if_none_match: None,
+                private_home_only: request.private_home_only,
+            };
+            let stream = Box::pin(futures_util::stream::iter([Ok(bytes::Bytes::from(bytes))]));
+            serde_json::to_value(
+                uploads::write_mcp(ctx, principal, options, stream, call.replay())
+                    .await?
+                    .1,
+            )
+        }
+        _ => return Err(Problem::core(CoreProblem::NotFound)),
+    };
+    result.map_err(|error| Problem::internal(&error))
+}
