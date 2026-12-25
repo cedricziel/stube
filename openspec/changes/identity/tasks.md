@@ -118,9 +118,10 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 ## 18. Federation login and linking
 
 - [x] 18.1 Migration `0014_federated_identities`; provider service with discovery validation through the egress client and sealed client secret; prove with `tests/federation_providers.rs::issuer_mismatch_rejected` and `tests/federation_providers.rs::client_secret_is_sealed_and_only_replaced_on_request` against a mock OP
-- [x] 18.2 Migration `0015_federated_flows`; `/login/federated/{slug}` + callback with PKCE, nonce, `state` bound to the `__Host-stube_fed` cookie and the provider's `auth_time`; prove with `tests/federation.rs::state_mismatch_fails`, `tests/federation.rs::callback_in_other_browser_fails` and `tests/federation.rs::step_up_needs_a_new_upstream_authentication`
+- [x] 18.2 Migration `0015_federated_flows`; `/login/federated/{slug}` + callback with PKCE, nonce, `state` bound to a `__Host-stube_fed` cookie and the provider's `auth_time`; prove with `tests/federation.rs::state_mismatch_fails`, `tests/federation.rs::callback_in_other_browser_fails` and `tests/federation.rs::step_up_needs_a_new_upstream_authentication`
 - [x] 18.3 `/account/link/{slug}` with step-up and confirmation page; linking only by (`iss`, `sub`); prove with `tests/federation.rs::same_email_does_not_link`, `tests/federation.rs::confirmed_identity_is_linked_and_signs_in`, `tests/federation.rs::link_requires_recent_auth` and `tests/federation.rs::link_csrf_creates_nothing`
 - [x] 18.4 Upstream starts count in their own `federated_start:ip` bucket, only once the slug names an enabled provider, and only a navigation starts one; prove with `tests/federation.rs::start_at_no_provider_counts_nothing`, `tests/federation.rs::upstream_starts_are_limited_apart_from_passkeys` and `tests/federation.rs::only_a_navigation_starts_a_sign_in`
+- [x] 18.5 One cookie per upstream sign-in, cleared only by its own callback and at most five per browser; prove with `tests/federation.rs::two_tabs_sign_in_side_by_side`, `tests/federation.rs::callback_of_no_sign_in_leaves_the_others_alone` and `tests/federation.rs::browser_keeps_only_the_latest_sign_ins`
 
 ## 19. Join rules and auto-join offers
 

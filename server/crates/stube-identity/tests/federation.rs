@@ -100,7 +100,7 @@ async fn linked_identity_signs_in() {
     assert_eq!(session.account, home.alice);
     assert_eq!(session.amr, [Amr::Fed]);
     assert!(!session.restricted);
-    assert!(!home.browser.cookies.contains_key("__Host-stube_fed"));
+    assert_eq!(flow_cookies(&home.browser).len(), 0);
 
     let posted = home.upstream.posted();
     let [posted] = posted.as_slice() else {
@@ -126,6 +126,62 @@ async fn linked_identity_signs_in() {
     // The flow is spent: the same callback signs nobody in again.
     let again = home.browser.get(&callback).await;
     assert_eq!(again.status, StatusCode::UNAUTHORIZED);
+}
+
+/// The cookies of sign-ins `browser` has not come back from.
+fn flow_cookies(browser: &Visitor) -> Vec<&String> {
+    let names = browser.cookies.keys();
+    names.filter(|name| name.contains("stube_fed")).collect()
+}
+
+#[tokio::test]
+async fn two_tabs_sign_in_side_by_side() {
+    let mut home = Home::new().await;
+    let first = home.browser.get(START).await;
+    let second = home.browser.get(START).await;
+    for (sent, left) in [(&first, 1), (&second, 0)] {
+        let callback = answer(&home.f, &home.upstream, sent, "alice", &json!({}));
+        let back = home.browser.get(&callback).await;
+        assert_eq!(back.status, StatusCode::SEE_OTHER, "{}", back.body);
+        assert_eq!(flow_cookies(&home.browser).len(), left);
+    }
+}
+
+/// Any website can send a browser to a callback.
+#[tokio::test]
+async fn callback_of_no_sign_in_leaves_the_others_alone() {
+    let mut home = Home::new().await;
+    let sent = home.browser.get(START).await;
+    let other = URL_SAFE_NO_PAD.encode([9u8; 32]);
+    for state in [other.as_str(), "", "garbage"] {
+        let refused = home
+            .browser
+            .get(&format!("{START}/callback?code=c0de&state={state}"))
+            .await;
+        assert_eq!(refused.status, StatusCode::UNAUTHORIZED, "{state}");
+    }
+    let callback = answer(&home.f, &home.upstream, &sent, "alice", &json!({}));
+    let back = home.browser.get(&callback).await;
+    assert_eq!(back.status, StatusCode::SEE_OTHER, "{}", back.body);
+}
+
+#[tokio::test]
+async fn browser_keeps_only_the_latest_sign_ins() {
+    let mut home = Home::new().await;
+    let oldest = home.browser.get(START).await;
+    let mut latest = Vec::new();
+    for _ in 0..5 {
+        latest.push(home.browser.get(START).await);
+        assert!(flow_cookies(&home.browser).len() <= 5);
+    }
+    let callback = answer(&home.f, &home.upstream, &oldest, "alice", &json!({}));
+    let forgotten = home.browser.get(&callback).await;
+    assert_eq!(forgotten.status, StatusCode::UNAUTHORIZED);
+    for sent in &latest {
+        let callback = answer(&home.f, &home.upstream, sent, "alice", &json!({}));
+        let back = home.browser.get(&callback).await;
+        assert_eq!(back.status, StatusCode::SEE_OTHER, "{}", back.body);
+    }
 }
 
 #[tokio::test]

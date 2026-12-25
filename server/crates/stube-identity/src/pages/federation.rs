@@ -23,11 +23,17 @@ use super::{
 };
 use crate::authn::login::LoginError;
 use crate::authn::session::Session;
-use crate::federation::flow::{Callback, FLOW_LIFETIME, Federation, FlowError, Identity, Purpose};
+use crate::federation::flow::{
+    Callback, FLOW_LIFETIME, Federation, FlowError, Identity, Purpose, flow_id,
+};
 use crate::federation::links::{LinkError, NewLink};
 
-/// The cookie binding an upstream sign-in to the browser that started it.
-const FLOW_COOKIE: &str = "__Host-stube_fed";
+/// The cookie binding an upstream sign-in to the browser that started it,
+/// followed by the sign-in's ID: each tab may have one under way.
+const FLOW_COOKIE: &str = "__Host-stube_fed_";
+
+/// The upstream sign-ins one browser can have under way.
+const MAX_FLOWS: usize = 5;
 
 /// `Sealer` purpose of the identity waiting for confirmation; the context is
 /// the session ID.
@@ -54,20 +60,35 @@ pub(super) struct IdentityPath {
     id: Uuid,
 }
 
-/// `Set-Cookie` for the flow cookie; an empty `value` removes it. `Lax`,
-/// because the provider's redirect back is a cross-site navigation.
-fn flow_cookie(value: &str) -> Option<HeaderValue> {
+/// `Set-Cookie` for the cookie of flow `id`; an empty `value` removes it.
+/// `Lax`, because the provider's redirect back is a cross-site navigation.
+fn flow_cookie(id: &str, value: &str) -> Option<HeaderValue> {
     let age = if value.is_empty() {
         0
     } else {
         FLOW_LIFETIME.whole_seconds()
     };
     let mut header = HeaderValue::from_str(&format!(
-        "{FLOW_COOKIE}={value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age={age}"
+        "{FLOW_COOKIE}{id}={value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age={age}"
     ))
     .ok()?;
     header.set_sensitive(true);
     Some(header)
+}
+
+/// The flows `headers` carry cookies of. Browsers send the oldest first
+/// (RFC 6265 §5.4).
+fn flows(headers: &HeaderMap) -> Vec<&str> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(';'))
+        .filter_map(|pair| {
+            let (id, _) = pair.trim().strip_prefix(FLOW_COOKIE)?.split_once('=')?;
+            Some(id)
+        })
+        .collect()
 }
 
 /// The sign-in buttons of `/login`, keeping `next`; none (logged) when the
@@ -145,17 +166,19 @@ pub(super) async fn start(
         fresh: signed_in || asks_for_new_sign_in(&next),
         next,
     };
-    begin(&pages, &federation, &slug, purpose, ip).await
+    begin(&pages, &federation, &slug, purpose, ip, &headers).await
 }
 
 /// Sends the browser to the provider `slug` for `purpose`. A slug nobody can
-/// sign in through is not counted.
+/// sign in through is not counted. The oldest sign-ins under way in the
+/// browser give way to this one.
 pub(super) async fn begin(
     pages: &Pages,
     federation: &Federation,
     slug: &str,
     purpose: Purpose,
     ip: IpAddr,
+    headers: &HeaderMap,
 ) -> Response {
     let next = purpose.next.clone();
     let provider = match federation.provider(slug).await {
@@ -171,14 +194,19 @@ pub(super) async fn begin(
         }
     }
     match federation.start(&provider, purpose).await {
-        Ok(started) => match flow_cookie(started.browser.expose()) {
-            Some(cookie) => (
-                [(header::SET_COOKIE, cookie)],
-                Redirect::to(started.location.as_str()),
-            )
-                .into_response(),
-            None => unavailable(),
-        },
+        Ok(started) => {
+            let Some(cookie) = flow_cookie(&started.id, started.browser.expose()) else {
+                return unavailable();
+            };
+            let mut response = Redirect::to(started.location.as_str()).into_response();
+            let flows = flows(headers);
+            let surplus = (flows.len() + 1).saturating_sub(MAX_FLOWS);
+            let dropped = flows.iter().take(surplus);
+            for cookie in dropped.filter_map(|id| flow_cookie(id, "")).chain([cookie]) {
+                response.headers_mut().append(header::SET_COOKIE, cookie);
+            }
+            response
+        }
         Err(error) => failed(pages, slug, &error, next).await,
     }
 }
@@ -198,18 +226,19 @@ pub(super) async fn callback(
     };
     let headers = request.into_parts().0.headers;
     let callback = query.map(|Query(callback)| callback).unwrap_or_default();
-    let browser = cookie(&headers, FLOW_COOKIE);
-    let mut response = match federation
-        .finish(&slug, browser.as_deref(), &callback)
-        .await
-    {
+    let flow = flow_id(&callback.state).and_then(|id| {
+        let browser = cookie(&headers, &format!("{FLOW_COOKIE}{id}"))?;
+        Some((id, browser))
+    });
+    let browser = flow.as_ref().map(|(_, browser)| browser.as_str());
+    let mut response = match federation.finish(&slug, browser, &callback).await {
         Ok(identity) if identity.purpose.link.is_some() => {
             ask_to_link(&pages, &identity, &headers).await
         }
         Ok(identity) => signed_in(&pages, &federation, identity, ip, &headers).await,
         Err(refusal) => failed(&pages, &slug, &refusal.error, refusal.next).await,
     };
-    if let Some(cookie) = flow_cookie("") {
+    if let Some(cookie) = flow.and_then(|(id, _)| flow_cookie(&id, "")) {
         response.headers_mut().append(header::SET_COOKIE, cookie);
     }
     response
@@ -335,7 +364,7 @@ pub(super) async fn link(
         next: "/account/security".to_owned(),
         fresh: false,
     };
-    begin(&pages, &federation, &slug, purpose, ip).await
+    begin(&pages, &federation, &slug, purpose, ip, &headers).await
 }
 
 #[derive(Template)]

@@ -92,6 +92,20 @@ Starts SHALL be limited to 60 per client IP in 15 minutes, counted apart from pa
 - **WHEN** a browser requests `/login/federated/{slug}` with `Sec-Fetch-Mode: no-cors`, as for an image
 - **THEN** the response is 403, nothing is counted and no sign-in is started
 
+### Requirement: Upstream sign-ins side by side
+
+One browser SHALL be able to have up to five upstream sign-ins under way, each bound by a cookie of its own; a sixth start SHALL replace the oldest. A callback SHALL clear only the cookie of the sign-in its `state` names.
+
+#### Scenario: Two tabs
+
+- **WHEN** a person starts an upstream sign-in in two tabs and finishes both
+- **THEN** both succeed
+
+#### Scenario: Callback nobody started
+
+- **WHEN** a website sends the browser to a callback with an unknown `state` while a sign-in is under way
+- **THEN** the callback fails and the sign-in under way still succeeds
+
 ### Requirement: Upstream sign-in is only as recent as the provider says
 
 A session from an upstream sign-in SHALL carry the ID token's `auth_time`, and one without it SHALL NOT count as recent. When the browser already holds a Stube session, or the authorization request asks for a new sign-in, the server sends `max_age=0` and SHALL refuse an ID token whose `auth_time` is missing or more than 60 seconds (clock difference) before the flow started. A refused upstream sign-in SHALL offer the other ways to sign in without losing where it was going.

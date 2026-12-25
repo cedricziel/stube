@@ -231,6 +231,9 @@ pub struct Visitor {
     pages: axum::Router,
     /// The cookies it holds.
     pub cookies: HashMap<String, String>,
+    /// The names of those a page set, oldest first: the order a browser
+    /// sends them in.
+    order: Vec<String>,
     /// The `Sec-Fetch-Mode` it sends; older browsers send none.
     pub fetch_mode: Option<&'static str>,
 }
@@ -274,6 +277,7 @@ impl Visitor {
         Self {
             pages: fx.pages_with(Some(fx.federation(upstream))),
             cookies: HashMap::new(),
+            order: Vec::new(),
             fetch_mode: None,
         }
     }
@@ -284,6 +288,7 @@ impl Visitor {
         Self {
             pages: self.pages.clone(),
             cookies: HashMap::new(),
+            order: Vec::new(),
             fetch_mode: self.fetch_mode,
         }
     }
@@ -302,10 +307,10 @@ impl Visitor {
     }
 
     async fn send(&mut self, method: Method, uri: &str, form: String) -> Page {
-        let jar: Vec<String> = self
-            .cookies
-            .iter()
-            .map(|(name, value)| format!("{name}={value}"))
+        let set = self.cookies.keys().filter(|n| !self.order.contains(n));
+        let jar: Vec<String> = set
+            .chain(&self.order)
+            .filter_map(|name| Some(format!("{name}={}", self.cookies.get(name)?)))
             .collect();
         let mut request = Request::builder();
         if let Some(mode) = self.fetch_mode {
@@ -334,7 +339,11 @@ impl Visitor {
             );
             if value.is_empty() {
                 self.cookies.remove(name);
+                self.order.retain(|held| held != name);
             } else {
+                if !self.cookies.contains_key(name) {
+                    self.order.push(name.to_owned());
+                }
                 self.cookies.insert(name.to_owned(), value.to_owned());
             }
         }
