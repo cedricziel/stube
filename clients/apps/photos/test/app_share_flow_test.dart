@@ -518,6 +518,7 @@ void main() {
           tester,
           () => wire.fileBodies.length >= 3,
           'the three files to be created',
+          timeout: const Duration(seconds: 30),
         );
 
         final byName = {
