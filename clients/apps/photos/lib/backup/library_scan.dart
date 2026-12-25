@@ -185,7 +185,8 @@ Future<int?> countNotRecorded(
   await for (final asset in source.listing()) {
     if (cancelled?.call() ?? false) return null;
     if (!includeVideos && asset.kind == LibraryKind.video) continue;
-    batch.add(asset);
+    // As a run that leaves videos out sees it: a Live Photo is its still alone.
+    batch.add(includeVideos ? asset : asset.withoutPairedVideo());
     if (batch.length >= _batchSize) await judge();
   }
   await judge();
