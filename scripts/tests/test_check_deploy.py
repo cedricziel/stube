@@ -223,6 +223,18 @@ class ComposeTest(unittest.TestCase):
         errors = self.errors(lambda config: config["services"]["upgrade"]["volumes"].append(socket))
         self.assertTrue(any("docker.sock" in error for error in errors), errors)
 
+    def test_recovery_overlay(self) -> None:
+        config = check_deploy.render_compose({
+            "STUBE_SERVER__PUBLIC_URL": PUBLIC_URL,
+            "STUBE_BACKUP_PATH": "/mnt/offsite/stube",
+            "COMPOSE_FILE": "compose.yaml:compose.recovery.yaml",
+        })
+        mounts = {v["target"]: v for v in config["services"]["upgrade"]["volumes"]}
+        self.assertEqual(mounts["/data"]["source"], "data")
+        self.assertEqual(mounts["/recovery"]["source"], "/mnt/offsite/stube")
+        self.assertTrue(mounts["/recovery"]["read_only"])
+        self.assertFalse(mounts["/recovery"].get("bind", {}).get("create_host_path", False))
+
     def test_backup_overlay(self) -> None:
         config = check_deploy.render_compose({
             "STUBE_SERVER__PUBLIC_URL": PUBLIC_URL,

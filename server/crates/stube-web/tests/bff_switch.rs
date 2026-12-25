@@ -111,6 +111,32 @@ async fn foreign_household_is_404_and_binding_kept() {
 }
 
 #[tokio::test]
+async fn refused_switch_asks_for_a_sign_in() {
+    let h = Harness::new().await;
+    let (mut browser, home, account) = h.web_member().await;
+    let other = h.household("Ziel").await;
+    h.member(other, account, "member").await;
+    let mut tx = h.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.memberships SET signed_out_at = '2100-01-01' WHERE household_id = $1")
+        .bind(other)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let before = row(&h).await;
+
+    let answer = switch(&h, &mut browser, other).await;
+
+    assert_eq!(answer.status, StatusCode::UNAUTHORIZED, "{}", answer.body);
+    assert_eq!(answer.json()["type"], "urn:stube:problem:step-up-required");
+    assert_eq!(row(&h).await, before);
+    // The household that was open still is.
+    let (status, body) = call(&api(&h), &browser, "/api/v1/household").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.ends_with(&home.to_string()), "{body}");
+}
+
+#[tokio::test]
 async fn retry_does_not_exchange_twice() {
     let h = Harness::new().await;
     let (mut browser, _home, account) = h.web_member().await;

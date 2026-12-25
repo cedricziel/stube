@@ -183,6 +183,7 @@ final class ForegroundRun {
     required this.policy,
     this.since,
     this.albums,
+    this.sharedAlbums,
     this.stillChosen = _yes,
     this.savedPolicy,
     required this.conditions,
@@ -248,6 +249,9 @@ final class ForegroundRun {
 
   /// The ids of the albums this backup covers, or `null` for all photos.
   final Set<String>? albums;
+
+  /// The ids of the ticked iCloud Shared Albums this backup covers, or `null` for none.
+  final Set<String>? sharedAlbums;
 
   /// Whether what is saved still asks for [albums]; asked before anything new starts.
   final Future<bool> Function() stillChosen;
@@ -726,7 +730,11 @@ final class _Session {
     try {
       picked = run.albums == null || rows.isEmpty
           ? null
-          : await assetsOfAlbums(run.source, run.albums!);
+          : await assetsOfAlbums(
+              run.source,
+              run.albums!,
+              sharedAlbums: run.sharedAlbums,
+            );
     } on LibraryPlatformFailed {
       return _stopWith('library-scan-failed');
     }
@@ -896,11 +904,15 @@ final class _Session {
   ContinuedFolder? _continued;
 
   Future<void> _produce() async {
+    final shared = run.sharedAlbums;
+    var sharedUnlisted = false;
     try {
       final ranged = coveredLibrary(
         run.source,
         since: run.since,
         albums: run.albums,
+        sharedAlbums: shared,
+        onSharedUnlisted: () => sharedUnlisted = true,
       );
       final outcome = await stageBackup(
         source: _CheckedBeforeOpen(
@@ -913,6 +925,12 @@ final class _Session {
         freeBytes: run.freeBytes,
         cancel: _halt.future,
         continued: _continued,
+        sharedStillThere: shared == null
+            ? null
+            : () => assetsStillShared(run.source, shared),
+        // "Back up now" does not sit out a shared item's wait.
+        retrySharedNow: origin == RunOrigin.explicit,
+        clock: run.clock,
         onStaged: (item) async {
           await _room();
           await run.copies.accept(item);
@@ -946,6 +964,8 @@ final class _Session {
         case StageFinished(:final counts):
           _already += counts.alreadyBackedUp + counts.adopted;
           _discovered = true;
+          // An album that could not be listed is not backed up either.
+          if (sharedUnlisted) _stageReason ??= 'waiting-for-original';
           if (counts.waitingForOriginal > 0) {
             // Pressing again never helps a missing permission, so it has its own words.
             _stageReason ??=

@@ -81,6 +81,18 @@ fn sign_in_then_resume(authorizer: &Authorizer, query: &str) -> String {
     format!("/login?{next}")
 }
 
+/// The answer to a request whose sign-in is missing or too old.
+fn sign_in_first(authorizer: &Authorizer, req: &AuthorizeRequest, query: &str) -> Response {
+    if req.prompt.none {
+        return oauth_error(&req.error(
+            authorizer.issuer(),
+            "login_required",
+            "the person must sign in",
+        ));
+    }
+    Redirect::to(&sign_in_then_resume(authorizer, query)).into_response()
+}
+
 /// `GET /oauth/authorize`.
 pub(super) async fn authorize(State(pages): State<Pages>, request: Request) -> Response {
     let Some(authorizer) = pages.0.authorizer.clone() else {
@@ -115,14 +127,7 @@ pub(super) async fn authorize(State(pages): State<Pages>, request: Request) -> R
         None => None,
     };
     let Some((session, resumed)) = session else {
-        if req.prompt.none {
-            return oauth_error(&req.error(
-                authorizer.issuer(),
-                "login_required",
-                "the person must sign in",
-            ));
-        }
-        return Redirect::to(&sign_in_then_resume(&authorizer, &query)).into_response();
+        return sign_in_first(&authorizer, &req, &query);
     };
     proceed(&pages, &authorizer, &req, &session, (&query, resumed)).await
 }
@@ -183,6 +188,10 @@ async fn proceed(
         Ok(subject) => subject,
         Err(refused) => return refused,
     };
+    // Every household on offer signed the person out since this sign-in.
+    if !req.instance_admin() && !memberships.iter().any(|m| m.accepts(session.auth_time)) {
+        return sign_in_first(authorizer, req, query);
+    }
     let first_party = req.client.kind == ClientKind::FirstParty;
     // A third-party client within an existing grant needs no page. Grants
     // say nothing about `/mcp`, whose approval the MCP consent extension
@@ -720,6 +729,9 @@ async fn approve(
         );
         return (oauth_error(&error), false);
     };
+    if !membership.accepts(session.auth_time) {
+        return (sign_in_first(authorizer, req, answer.query), false);
+    }
     let scopes = req.scopes_for(Some(membership.role));
     // A role gained since the page was shown would issue a scope the page
     // did not name: show it again.

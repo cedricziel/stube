@@ -62,6 +62,12 @@ pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) ->
                 "RecoveryAudit",
             ),
         ),
+        ("POST", "/me/sign-out") => operation
+            .request_body(Some(body("SignOutRequest")))
+            .response("204", Response::new("The other sign-ins have ended")),
+        ("POST", "/household/members/{id}/sign-out") => operation
+            .request_body(Some(body("MemberSignOutRequest")))
+            .response("204", Response::new("The member has to sign in again")),
         ("GET", "/identity-providers") => {
             operation.response("200", json("The sign-in providers", "IdentityProviders"))
         }
@@ -84,7 +90,9 @@ pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) ->
 /// Whether the route documents bodies or responses of its own.
 #[must_use]
 pub(super) fn documents(method: &str, path: &str) -> bool {
-    const ROUTES: [(&str, &str); 15] = [
+    const ROUTES: [(&str, &str); 17] = [
+        ("POST", "/household/members/{id}/sign-out"),
+        ("POST", "/me/sign-out"),
         ("GET", "/me/households"),
         ("GET", "/household/members"),
         ("GET", "/household/former-members"),
@@ -123,6 +131,8 @@ pub(super) fn components() -> Components {
         ("HouseholdMembers", household_members()),
         ("FormerHouseholdMember", former_member()),
         ("FormerHouseholdMembers", former_members()),
+        ("SignOutRequest", sign_out_request()),
+        ("MemberSignOutRequest", member_sign_out_request()),
         ("MyHousehold", my_household()),
         ("MyHouseholds", my_households()),
         ("IdentityProvider", identity_provider()),
@@ -303,10 +313,14 @@ fn flag() -> Schema {
 
 /// One member of the household, as `GET /household/members` lists it. `email` is always there and
 /// null unless the caller manages the household's members.
+///
+/// `kind` is `person` or `service`. It is not required, so that a client of a newer
+/// version still reads the list of a server that does not send it yet.
 fn household_member() -> Schema {
     object(
         &[
             ("id", inline(text())),
+            ("kind", inline(text())),
             ("username", inline(text())),
             ("display_name", inline(text())),
             ("email", inline(nullable_text())),
@@ -448,6 +462,24 @@ fn identity_provider_change() -> Schema {
             "trusted_for_auto_join",
         ],
     )
+}
+
+/// The sign-out body: which device stays, and whether app passwords and
+/// personal access tokens go too.
+fn sign_out_request() -> Schema {
+    object(
+        &[
+            ("keep_current", inline(flag())),
+            ("revoke_app_credentials", inline(flag())),
+        ],
+        &[],
+    )
+}
+
+/// The body of signing a member out: whether their app passwords and personal
+/// access tokens for the household go too.
+fn member_sign_out_request() -> Schema {
+    object(&[("revoke_app_credentials", inline(flag()))], &[])
 }
 
 /// A required JSON body carrying the component `name`.

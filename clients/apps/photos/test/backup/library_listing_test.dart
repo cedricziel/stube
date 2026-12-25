@@ -19,7 +19,7 @@ import 'support/fake_photo_library_platform.dart';
 
 const _scope = AccountScope(server: 'https://home.example', account: 'ada');
 
-final class _ListingPlatform implements ListingPhotoLibraryPlatform {
+base class _ListingPlatform implements ListingPhotoLibraryPlatform {
   _ListingPlatform(List<PlatformAsset> library, {PlatformPermission? state})
     : _inner = FakePhotoLibraryPlatform(
         library,
@@ -64,6 +64,35 @@ final class _ListingPlatform implements ListingPhotoLibraryPlatform {
     calls.add('named:$id');
     return _inner.library.where((a) => a.id == id).firstOrNull;
   }
+}
+
+final class _SharedPlatform extends _ListingPlatform
+    implements SharedAlbumPhotoLibraryPlatform {
+  _SharedPlatform(this.shared) : super(const []);
+
+  final Map<String, List<String>> shared;
+
+  @override
+  Future<List<LibraryAlbum>> sharedAlbums() async => [
+    for (final MapEntry(:key, :value) in shared.entries)
+      LibraryAlbum(id: key, name: key, count: value.length),
+  ];
+
+  @override
+  Future<List<PlatformAsset>> sharedAlbumPage(
+    String albumId, {
+    required int page,
+    required int size,
+  }) async => [
+    for (final id
+        in (shared[albumId] ?? const <String>[]).skip(page * size).take(size))
+      PlatformAsset(
+        id: id,
+        kind: LibraryKind.photo,
+        title: '',
+        modifiedAt: DateTime.utc(2026),
+      ),
+  ];
 }
 
 /// A source that lists without names and names an asset on request, counting both.
@@ -118,6 +147,25 @@ LibraryAsset _photo(int n, {bool live = false, DateTime? takenAt}) =>
     );
 
 void main() {
+  test('a shared item in two albums is listed once, page by page', () async {
+    final source = PhotoManagerLibrarySource(
+      _SharedPlatform({
+        'trip': ['1', '2', '3'],
+        'family': ['3', '4'],
+      }),
+      pageSize: 2,
+    );
+
+    expect(
+      await source
+          .sharedListing({'trip', 'family', 'gone'})
+          .map((a) => a.localId)
+          .toList(),
+      ['1', '2', '3', '4'],
+    );
+    expect((await source.sharedAlbums()).map((a) => a.id), ['trip', 'family']);
+  });
+
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
 
   group('the platform listing', () {

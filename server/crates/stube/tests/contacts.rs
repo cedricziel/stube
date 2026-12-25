@@ -1,0 +1,145 @@
+//! Two independent app passwords against a real gateway and household database.
+#![expect(
+    clippy::unwrap_used,
+    reason = "fixture failures abort the integration test"
+)]
+
+#[path = "common/inprocess.rs"]
+mod inprocess;
+#[path = "common/net.rs"]
+mod net;
+#[path = "parity/mod.rs"]
+mod parity;
+
+use base64::Engine as _;
+use parity::{Fixture, Reply};
+use std::sync::Arc;
+use stube_identity::{
+    clock::SystemClock,
+    tokens::app_passwords::{AppPasswords, NewAppPassword},
+};
+use stube_sdk::{AccountId, db::sqlx};
+
+const BOOK: &str = "/dav/contacts/household/";
+const SHOP: &str = "/dav/contacts/household/shop.vcf";
+const CARD: &str = "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:shop\r\nN:Shop;;;;\r\nFN:Shop\r\nTEL:+12025550100\r\nEND:VCARD\r\n";
+
+struct Phone {
+    address: String,
+    auth: String,
+}
+
+impl Phone {
+    async fn new(f: &Fixture, account: AccountId) -> Self {
+        let mut tx = f.db().instance_tx().await.unwrap();
+        let name: String = sqlx::query_scalar("SELECT username FROM core.accounts WHERE id=$1")
+            .bind(account)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let password = AppPasswords::new(f.db().clone(), Arc::new(SystemClock))
+            .create(
+                account,
+                f.home,
+                &NewAppPassword {
+                    name: "test phone",
+                    scopes: &["contacts:read", "contacts:write"],
+                },
+            )
+            .await
+            .unwrap();
+        let encoded = base64::engine::general_purpose::STANDARD
+            .encode(format!("{name}:{}", password.value.as_str()));
+        Self {
+            address: f.addr.clone(),
+            auth: format!("Basic {encoded}"),
+        }
+    }
+
+    fn send(&self, method: &str, path: &str, headers: &[(&str, &str)], body: &str) -> Reply {
+        let mut all = vec![
+            ("Authorization".into(), self.auth.clone()),
+            ("Content-Length".into(), body.len().to_string()),
+        ];
+        all.extend(
+            headers
+                .iter()
+                .map(|(k, v)| (String::from(*k), String::from(*v))),
+        );
+        parity::request(&self.address, method, path, &all, Some(body))
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_accounts_share_one_number() {
+    let f = Fixture::with_modules(vec![Box::new(stube_contacts::Contacts)]).await;
+    let second = f.new_member().await;
+    let a = Phone::new(&f, f.account).await;
+    let b = Phone::new(&f, second).await;
+    let discovery = parity::request(&f.addr, "PROPFIND", "/.well-known/carddav", &[], None);
+    assert_eq!(discovery.status, 301);
+    assert_eq!(discovery.headers["location"], "/dav/contacts/");
+    let create = [("If-None-Match", "*"), ("Content-Type", "text/vcard")];
+    let private = CARD.replace("shop", "private");
+    let mixed = a.send("PUT", SHOP, &create, &format!("{CARD}{private}"));
+    assert_eq!(mixed.status, 403);
+    let imported = a.send("PUT", SHOP, &create, CARD);
+    assert_eq!(imported.status, 201);
+    let other = CARD
+        .replace("shop", "school")
+        .replace("Shop", "School")
+        .replace("0100", "0102");
+    assert_eq!(
+        a.send("PUT", "/dav/contacts/household/school.vcf", &create, &other)
+            .status,
+        201
+    );
+    let updated = CARD.replace("0100", "0101");
+    let edit = [
+        ("If-Match", imported.headers["etag"].as_str()),
+        ("Content-Type", "text/vcard"),
+    ];
+    let corrected = a.send("PUT", SHOP, &edit, &updated);
+    assert_eq!(corrected.status, 204);
+    assert_eq!(a.send("PUT", SHOP, &edit, CARD).status, 412);
+    let listing = b.send("PROPFIND", BOOK, &[("Depth", "1")], "");
+    assert_eq!(listing.status, 207);
+    assert!(listing.text.contains(SHOP));
+    assert!(listing.text.contains("school.vcf"));
+    assert!(!listing.text.contains("private"));
+    let query = format!(
+        r#"<C:addressbook-multiget xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:carddav"><D:prop><D:getetag/><C:address-data/></D:prop><D:href>{SHOP}</D:href></C:addressbook-multiget>"#
+    );
+    let refresh = b.send("REPORT", BOOK, &[("Depth", "1")], &query);
+    assert_eq!(refresh.status, 207);
+    assert!(refresh.text.contains("+12025550101"));
+    assert!(!refresh.text.contains("private"));
+    let export = b.send("GET", SHOP, &[], "");
+    assert_eq!(export.text, updated);
+    let school = b.send("GET", "/dav/contacts/household/school.vcf", &[], "");
+    assert_eq!(school.text, other);
+    assert!(!format!("{}{}", export.text, school.text).contains("+12025550100"));
+    assert_eq!(export.headers["etag"], corrected.headers["etag"]);
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query("DELETE FROM core.memberships WHERE household_id=$1 AND account_id=$2")
+        .bind(f.home)
+        .bind(second)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let condition = [("If-Match", export.headers["etag"].as_str())];
+    for (method, path, body) in [
+        ("GET", SHOP, ""),
+        ("REPORT", BOOK, &query),
+        ("DELETE", SHOP, ""),
+        ("PUT", SHOP, CARD),
+    ] {
+        let denied = b.send(method, path, &condition, body);
+        assert!(matches!(denied.status, 401 | 403));
+        assert!(!denied.text.contains("+12025550101"));
+    }
+    assert_eq!(a.send("GET", SHOP, &[], "").text, updated);
+    f.stop().await;
+}
