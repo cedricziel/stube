@@ -56,6 +56,7 @@ async fn authorize(
            ON s.id = n.space_id AND s.household_id = n.household_id
          WHERE n.id = $1 AND n.kind = 'file' AND n.origin = 'managed'
            AND s.kind = 'home' AND s.account_id = $2 AND NOT n.purging
+           AND n.guarded_version IS DISTINCT FROM 0
          FOR UPDATE OF n FOR SHARE OF s",
     )
     .bind(id)
