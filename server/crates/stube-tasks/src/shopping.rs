@@ -100,7 +100,7 @@ impl Shopping {
             version
         } else {
             sqlx::query_scalar(
-                "UPDATE shopping_items SET checked = $2, revision = revision + 1,
+                "UPDATE shopping_items SET checked = $2, revision = core.next_version(revision),
                 updated_at = now() WHERE id = $1 RETURNING revision",
             )
             .bind(id)

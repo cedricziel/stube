@@ -419,3 +419,29 @@ async fn completion_parity_and_retry() {
     assert_eq!(tool().tool_problem()["status"], 403);
     f.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_revision_from_before_a_restore_conflicts() {
+    let f = setup().await;
+    let user = f.token("user", SCOPES, "/api", f.home);
+    let path = format!("{SHOPPING}/{}/checked", milk(&f, &user));
+    let set = |checked, revision: i64| {
+        let body = json!({"checked": checked, "revision": revision});
+        f.rest(&user, "PUT", &path, Some(body))
+    };
+    assert_eq!(set(true, 0).body["revision"], 1);
+
+    // The restore: the item is back at the backup, and the floor is raised.
+    let admin = sqlx::PgPool::connect(f.admin_url()).await.unwrap();
+    let mut admin = admin.acquire().await.unwrap();
+    sqlx::query("UPDATE m_tasks.shopping_items SET checked = false, revision = 0")
+        .execute(&mut *admin)
+        .await
+        .unwrap();
+    stube_db::versions::record_floor(&mut admin).await.unwrap();
+    stube_db::versions::raise_floor(f.db()).await.unwrap();
+
+    assert_eq!(set(true, 0).status, 200);
+    assert_eq!(set(false, 1).status, 409);
+    f.stop().await;
+}

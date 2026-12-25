@@ -174,9 +174,10 @@ impl HouseholdStore {
             .execute(tx.conn())
             .await?;
         let version: i64 = sqlx::query_scalar(
-            "INSERT INTO core.household_settings (household_id, version) VALUES ($1, 2) \
-             ON CONFLICT (household_id) DO UPDATE \
-             SET version = core.household_settings.version + 1 RETURNING version",
+            // No row reads as version 1, so the first change takes the one after it.
+            "INSERT INTO core.household_settings (household_id, version) \
+             VALUES ($1, core.next_version(1)) ON CONFLICT (household_id) DO UPDATE \
+             SET version = core.next_version(core.household_settings.version) RETURNING version",
         )
         .bind(household)
         .fetch_one(tx.conn())

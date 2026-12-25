@@ -373,6 +373,12 @@ impl Fixture {
         }
     }
 
+    /// The database's administrator URL, which bypasses row-level security.
+    #[must_use]
+    pub fn admin_url(&self) -> &str {
+        self.db.admin_url()
+    }
+
     /// The database.
     #[must_use]
     pub fn db(&self) -> &Db {
