@@ -41,6 +41,8 @@ import 'backup/library_source.dart';
 import 'backup/native_uploads.dart';
 import 'backup/pending_continue.dart';
 import 'backup/phone_albums.dart';
+import 'backup/restore_check.dart';
+import 'backup/restore_run.dart';
 import 'backup/run_keeper.dart';
 import 'backup/run_progress.dart';
 import 'backup/staged_copies.dart';
@@ -160,6 +162,8 @@ base class PhotosBackup {
     this._tasks,
     this._offerAutomatic = false,
   }) : scope = backupScopeFor(session.record.server, session.record.accountId),
+       _httpClient = httpClient,
+       _onAuthenticationFailure = onAuthenticationFailure,
        _isCurrent = isCurrent,
        _clock = clock ?? DateTime.now,
        _sleep = sleep ?? Future<void>.delayed,
@@ -315,6 +319,11 @@ base class PhotosBackup {
   }
 
   final bool Function() _isCurrent;
+  final http.Client _httpClient;
+  final Future<void> Function(AccountSession session) _onAuthenticationFailure;
+  Future<void>? _looking;
+  // Set while a check of this screen holds the run's lock.
+  Future<void>? _checking;
   final DateTime Function() _clock;
   final Future<void> Function(Duration) _sleep;
   final Future<DeviceConditions> Function() _conditions;
@@ -810,6 +819,98 @@ base class PhotosBackup {
     }
   }
 
+  /// Where the check of [deviceId] after a restore of the server stands, from what is kept.
+  RestoreCheck restoreCheck(BackupLedger ledger, String deviceId) =>
+      RestoreCheck.of(_durable, ledger: ledger, deviceId: deviceId);
+
+  /// Checks what a restored server still has, as a run of the backup does. The server is asked
+  /// about restores first; only a pending check takes the run's lock, and while a run holds it
+  /// nothing is checked here: the run checks by itself. A call while one goes waits for that
+  /// one. It never throws and never prompts. [noted] is told when the files are about to be
+  /// asked about.
+  Future<void> checkRestore(
+    BackupLedger ledger,
+    String deviceId, {
+    void Function(RestoreStatus status)? noted,
+  }) => _looking ??= _checkRestore(
+    ledger,
+    deviceId,
+    noted,
+  ).whenComplete(() => _looking = null);
+
+  Future<void> _checkRestore(
+    BackupLedger ledger,
+    String deviceId,
+    void Function(RestoreStatus status)? noted,
+  ) async {
+    bool current() => !_closed && _isCurrent();
+    if (!current() || busy) return;
+    try {
+      final setup = await readBackupSetup(_durable, scope);
+      if (setup == null) return;
+      final check = restoreCheck(ledger, deviceId);
+      await noteRestores(
+        check,
+        serverRestores(
+          session: session,
+          httpClient: _httpClient,
+          isCurrent: current,
+          onAuthenticationFailure: _onAuthenticationFailure,
+        ),
+      );
+      final status = await check.status();
+      if (!status.pending || busy) return;
+      final lock = await BackupRun.tryStart(backupLockFile(_durable));
+      if (lock == null) return;
+      final done = Completer<void>();
+      _checking = done.future;
+      try {
+        noted?.call(status);
+        await checkRestoreOf(
+          session: session,
+          httpClient: _httpClient,
+          isCurrent: current,
+          onAuthenticationFailure: _onAuthenticationFailure,
+          files: FilesBackupClient.forSession(
+            session,
+            httpClient: _httpClient,
+            isCurrent: current,
+            onAuthenticationFailure: _onAuthenticationFailure,
+          ),
+          ledger: ledger,
+          deviceId: deviceId,
+          durable: _durable,
+          phone: () => readPhoneContents(
+            _source,
+            includeVideos: setup.policy.includeVideos,
+            since: setup.since,
+            albums: setup.albums,
+            sharedAlbums: setup.sharedAlbums,
+          ),
+        );
+      } finally {
+        await lock.finish();
+        _checking = null;
+        done.complete();
+      }
+    } on Object {
+      // Stays pending; the next run or the next look checks again.
+    }
+  }
+
+  /// The names of the shared albums [ids], null for one the phone no longer names.
+  Future<List<String?>> sharedAlbumNames(Set<String> ids) async {
+    var albums = const <LibraryAlbum>[];
+    try {
+      albums = await _library.listSharedAlbums(scope) ?? const [];
+    } on Object {
+      // Said without a name.
+    }
+    return [
+      for (final id in ids) albums.where((a) => a.id == id).firstOrNull?.name,
+    ];
+  }
+
   /// Where this phone's backup starts; unknown when its setup cannot be read.
   Future<BackupStart> startDay() async {
     try {
@@ -918,6 +1019,10 @@ base class PhotosBackup {
     await launcher.settled;
     if (_closed || !_isCurrent()) {
       throw const FirstRunRefused(FirstRunRefusal.sessionEnded);
+    }
+    // A check the Backup screen makes holds the run's lock until it is done.
+    if (_checking case final checking?) {
+      await Future.any([checking, _calledOff.future]);
     }
     final access = await _library.readAccess(scope);
     // A Continue that no run has finished yet runs as confirmed, from its saved record.

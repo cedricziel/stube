@@ -384,8 +384,60 @@ void main() {
       deviceId: _device,
     );
     expect((await reopened.status()).notOnPhone, 1);
-    await reopened.dismissGone();
+    await reopened.dismiss();
     final after = await check.status();
     expect((after.notOnPhone, after.notCovered), (0, 0));
+  });
+
+  test('a_finished_check_is_reported_until_dismissed', () async {
+    await backedUp('p1', fileId(_after));
+    await check.note([_marker]);
+    expect((await check.status()).report, isFalse);
+
+    final done = await check.run(_Server(), phone());
+    expect((done.report, done.resent), (true, 1));
+
+    await check.dismiss();
+    final after = await check.status();
+    expect((after.report, after.resent, after.notOnPhone), (false, 0, 0));
+    expect(after.restored, isTrue);
+  });
+
+  test('an_unanswered_check_says_so_until_one_is_answered', () async {
+    await backedUp('p1', fileId(_after));
+    await check.note([_marker]);
+    final server = _Server()..failFrom = 0;
+
+    await expectLater(check.run(server, phone()), throwsA(anything));
+    expect((await check.status()).unanswered, isTrue);
+
+    server
+      ..failFrom = null
+      ..answer = ServerFile.unknown;
+    expect((await check.run(server, phone())).unanswered, isTrue);
+
+    server.answer = ServerFile.exists;
+    final status = await check.run(server, phone());
+    expect((status.unanswered, status.pending), (false, false));
+  });
+
+  test('the_shared_album_that_holds_the_check_up_is_named', () async {
+    await backedUp('p9', fileId(_after), shared: {'trip', 'other'});
+    await check.note([_marker]);
+
+    final held = await check.run(
+      _Server(),
+      phone(present: {}, tickedShared: {'trip'}, unreadShared: {'trip'}),
+    );
+    expect(held.pending, isTrue);
+    expect(held.heldUpBy, {'trip'});
+    expect(held.unanswered, isFalse);
+
+    final unticked = await check.run(
+      _Server(),
+      phone(present: {}, tickedShared: {}),
+    );
+    expect(unticked.pending, isFalse);
+    expect(unticked.heldUpBy, isEmpty);
   });
 }

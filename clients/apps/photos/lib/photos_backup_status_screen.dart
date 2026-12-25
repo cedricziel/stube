@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'backup/backup_start.dart';
+import 'backup/restore_check.dart';
 import 'byte_size.dart';
 import 'photos_backup_status.dart';
 import 'when_words.dart';
@@ -32,6 +33,7 @@ class PhotosBackupStatusScreen extends StatelessWidget {
     this.counting = false,
     this.automatic = false,
     this.now = DateTime.now,
+    this.restore,
     super.key,
   });
 
@@ -66,6 +68,9 @@ class PhotosBackupStatusScreen extends StatelessWidget {
   /// Whether the phone also backs up by itself.
   final bool automatic;
 
+  /// What the check after a restore of the server says; null while there is nothing to say.
+  final RestoreNotice? restore;
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Backup')),
@@ -84,6 +89,7 @@ class PhotosBackupStatusScreen extends StatelessWidget {
                 selection: selection,
                 notRecorded: notRecorded,
                 counting: counting,
+                restore: restore,
                 // What only the person can end, the next automatic backup does not either.
                 automatic: automatic && (value.hold?.endsByItself ?? true),
               ),
@@ -103,7 +109,10 @@ class _Body extends StatelessWidget {
     required this.notRecorded,
     required this.counting,
     required this.automatic,
+    required this.restore,
   });
+
+  final RestoreNotice? restore;
 
   final PhotosBackupStatus status;
   final VoidCallback onRetryFailed;
@@ -147,6 +156,8 @@ class _Body extends StatelessWidget {
               padding: EdgeInsets.all(tokens.space4),
               sliver: SliverList.list(
                 children: <Widget>[
+                  if (restore case final restore?)
+                    _Restored(restore: restore, limited: selection != null),
                   _Headline(
                     status: status,
                     now: now,
@@ -155,6 +166,8 @@ class _Body extends StatelessWidget {
                     notRecorded: notRecorded,
                     counting: counting,
                     automatic: automatic,
+                    // Nothing is called backed up until the restored server was checked.
+                    unchecked: restore?.status.pending ?? false,
                   ),
                   if (status.phase == PhotosBackupPhase.unreadable &&
                       onReload != null)
@@ -294,7 +307,10 @@ class _Headline extends StatelessWidget {
     required this.notRecorded,
     required this.counting,
     required this.automatic,
+    required this.unchecked,
   });
+
+  final bool unchecked;
 
   final PhotosBackupStatus status;
   final DateTime Function() now;
@@ -321,6 +337,11 @@ class _Headline extends StatelessWidget {
     final hold = status.hold;
     final lastRun = status.lastRun;
     final retryNotBefore = status.retryNotBefore;
+    final claimsNothing =
+        unchecked &&
+        status.phase == PhotosBackupPhase.idle &&
+        status.isClean &&
+        (notRecorded ?? 0) == 0;
     final Widget lead = switch (status.phase) {
       PhotosBackupPhase.unknown => Text(
         "Backup has not finished looking at this phone's photos yet",
@@ -378,7 +399,7 @@ class _Headline extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          lead,
+          if (!claimsNothing) lead,
           if (automatic &&
               status.phase == PhotosBackupPhase.idle &&
               (notRecorded ?? 0) == 0 &&
@@ -468,6 +489,123 @@ class _Headline extends StatelessWidget {
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+/// What the check after a restore of the server says.
+final class RestoreNotice {
+  /// A notice of [status].
+  const RestoreNotice({
+    required this.status,
+    required this.onDismiss,
+    this.checking = false,
+    this.heldUp = const [],
+    this.off = false,
+  });
+
+  /// Where the check stands.
+  final RestoreStatus status;
+
+  /// Whether it is asking the server now.
+  final bool checking;
+
+  /// The names of the shared albums that keep it open, null for one without a name here.
+  final List<String?> heldUp;
+
+  /// Whether backup is off, so that nothing is on its way.
+  final bool off;
+
+  /// The person asked to put away what the finished check found.
+  final VoidCallback onDismiss;
+}
+
+class _Restored extends StatelessWidget {
+  const _Restored({required this.restore, required this.limited});
+
+  final RestoreNotice restore;
+
+  /// Whether the app may read only some of the photos.
+  final bool limited;
+
+  String? get _lead {
+    final status = restore.status;
+    final resent = status.resent;
+    // True whether they wait, for Wi-Fi say, or are going out.
+    final sending = resent == 0
+        ? null
+        : '${_items(resent)} ${resent == 1 ? 'was' : 'were'} missing and will '
+              'be sent again${restore.off ? ' once backup is on' : ''}.';
+    if (status.pending) {
+      final held = restore.heldUp.firstOrNull;
+      final why = restore.checking
+          ? 'Checking that your photos are still there…'
+          : restore.heldUp.isNotEmpty
+          ? 'Stube can’t read '
+                '${held == null ? 'a shared album you ticked' : 'the shared album “$held”'}'
+                ', so the check stays open. Untick it in Backup settings to '
+                'finish.'
+          : status.unanswered
+          ? 'The server didn’t answer for some items. Stube checks again later.'
+          : 'The check hasn’t finished. Stube checks again later.';
+      return [
+        'The server was restored from an older backup.',
+        why,
+        ?sending,
+      ].join(' ');
+    }
+    if (!status.report) return null;
+    final nothingLost =
+        resent == 0 && status.notOnPhone == 0 && status.notCovered == 0;
+    return [
+      'The server was restored.',
+      ?sending,
+      if (nothingLost) 'Everything this phone sent since then is still there.',
+    ].join(' ');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final status = restore.status;
+    final lost = status.notOnPhone;
+    final left = status.notCovered;
+    String gone(int n) =>
+        '${_items(n)} ${n == 1 ? 'is' : 'are'} gone from the server';
+    final lines = [
+      ?_lead,
+      if (lost > 0)
+        limited
+            ? '${gone(lost)}. Stube can’t see all your photos, so it can’t send '
+                  '${lost == 1 ? 'it' : 'them'} again.'
+            : '${gone(lost)} and Stube can’t find '
+                  '${lost == 1 ? 'it' : 'them'} on this phone.',
+      if (left > 0)
+        '${gone(left)} and ${left == 1 ? 'is' : 'are'} not part of what is '
+            'backed up now.',
+    ];
+    if (lines.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: EdgeInsets.only(bottom: tokens.space3),
+      child: Semantics(
+        container: true,
+        liveRegion: true,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            for (final (i, line) in lines.indexed) ...<Widget>[
+              if (i > 0) SizedBox(height: tokens.space1),
+              Text(line, style: Theme.of(context).textTheme.bodyLarge),
+            ],
+            if (!status.pending)
+              TextButton(
+                key: const ValueKey('photos-backup-restore-dismiss'),
+                onPressed: restore.onDismiss,
+                child: const Text('Dismiss'),
+              ),
+          ],
+        ),
       ),
     );
   }

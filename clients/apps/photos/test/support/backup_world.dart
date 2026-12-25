@@ -175,6 +175,12 @@ final class WorldSpace implements StagingSpaceBridge {
 /// The synthetic phone and server of one test. Create it with [create] (or build it and await
 /// [ready] outside a widget test's fake clock) and [close] it at the end.
 final class BackupWorld {
+  /// The restores the server lists; null is a server that lists none.
+  List<Map<String, String>>? restores;
+
+  /// Holds back the answer to which files exist until it completes.
+  Completer<void>? holdExists;
+
   /// A world whose library holds a photo per id of [ids]. With [claimed] the server already holds
   /// every item's content, so a run links and sends nothing; without it, each is uploaded. Await
   /// [ready] before using [session].
@@ -199,9 +205,30 @@ final class BackupWorld {
                     'name': 'Home',
                     'role': 'member',
                     'current': true,
+                    'restores': ?restores,
                   },
                 ],
                 'next_cursor': null,
+              }),
+            ),
+          ),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (path == '/api/files/v1/nodes/exists') {
+        final ids =
+            ((jsonDecode(utf8.decode(await body.toBytes())) as Map)['ids']
+                    as List)
+                .cast<String>();
+        await holdExists?.future;
+        bool has(String id) => files.nodes.containsKey(id.split(':').last);
+        return http.StreamedResponse(
+          Stream.value(
+            utf8.encode(
+              jsonEncode({
+                'exists': ids.where(has).toList(),
+                'gone': ids.where((id) => !has(id)).toList(),
               }),
             ),
           ),

@@ -82,6 +82,9 @@ final class RestoreStatus {
     required this.resent,
     required this.notOnPhone,
     required this.notCovered,
+    this.report = false,
+    this.unanswered = false,
+    this.heldUpBy = const {},
   });
 
   /// A restore is known and not yet checked: nothing may be called backed up.
@@ -98,6 +101,15 @@ final class RestoreStatus {
 
   /// Items lost on the server that are not part of what is backed up now.
   final int notCovered;
+
+  /// A check has finished and what it found has not been put away.
+  final bool report;
+
+  /// The server did not answer for some files the last time it was asked.
+  final bool unanswered;
+
+  /// The ticked shared albums that could not be read and keep the check open.
+  final Set<String> heldUpBy;
 }
 
 /// The check of one device's ledger after a restore of the server. What it knows is kept in the
@@ -146,6 +158,9 @@ final class RestoreCheck {
         // What was answered before this restore says nothing about it.
         state.askedUpTo = null;
         state.waiting.clear();
+        state.heldUpBy.clear();
+        state.report = false;
+        state.unanswered = false;
         // Counts of what is sent again belong to one check.
         if (state.pending.isEmpty) state.resent.clear();
         for (final marker in unseen) {
@@ -186,15 +201,24 @@ final class RestoreCheck {
         if (rows.containsKey(id)) id,
     };
     PhoneContents? contents;
+    final heldUpBy = <String>{};
+    var unanswered = false;
     for (var at = 0; at < ids.length; at += _batch) {
       final asked = ids.sublist(at, min(at + _batch, ids.length));
-      final told = await files.states(asked);
+      final Map<String, ServerFile> told;
+      try {
+        told = await files.states(asked);
+      } on Object {
+        _change((state) => state.unanswered = true);
+        rethrow;
+      }
       final gone = <AssetRow>[];
       for (final id in asked) {
         waiting.remove(id);
         switch (told[id] ?? ServerFile.unknown) {
           case ServerFile.unknown:
             waiting.add(id);
+            unanswered = true;
           case ServerFile.gone:
             gone.addAll(rows[id]!);
           case ServerFile.exists:
@@ -202,7 +226,7 @@ final class RestoreCheck {
       }
       if (gone.isNotEmpty) {
         contents ??= await phone();
-        waiting.addAll(await _lose(gone, contents));
+        waiting.addAll(await _lose(gone, contents, heldUpBy));
       }
       final upTo = asked.last;
       _change((state) {
@@ -212,12 +236,20 @@ final class RestoreCheck {
         state.waiting
           ..clear()
           ..addAll(waiting);
+        state.heldUpBy.addAll(heldUpBy);
       });
     }
     // Only what was known when the files were asked about: a restore noted since stays
     // pending, and keeps how far back to look.
     return _change((state) {
+      if (_same(state.pending, before.pending)) {
+        state.unanswered = unanswered;
+        state.heldUpBy
+          ..clear()
+          ..addAll(heldUpBy);
+      }
       if (waiting.isNotEmpty) return;
+      state.report = true;
       state.seen.addAll(before.pending);
       state.pending.removeAll(before.pending);
       if (state.pending.isEmpty) {
@@ -230,7 +262,11 @@ final class RestoreCheck {
 
   // Counts and unlinks the rows of lost files; returns the files of those that cannot be
   // decided because a shared album they are in could not be read.
-  Future<Set<String>> _lose(List<AssetRow> gone, PhoneContents contents) async {
+  Future<Set<String>> _lose(
+    List<AssetRow> gone,
+    PhoneContents contents,
+    Set<String> heldUpBy,
+  ) async {
     final undecided = <String>{};
     final lost = <LostLink>[];
     final resent = <String>{};
@@ -245,6 +281,11 @@ final class RestoreCheck {
           row.sharedAlbumIds != null &&
           contents.unreadShared.isNotEmpty) {
         undecided.add(row.fileId!);
+        heldUpBy.addAll(
+          (jsonDecode(row.sharedAlbumIds!) as List<Object?>)
+              .whereType<String>()
+              .where(contents.unreadShared.contains),
+        );
         continue;
       }
       final onPhone = unticked || contents.present.contains(row.localId);
@@ -280,8 +321,17 @@ final class RestoreCheck {
   static bool _same(Set<String> a, Set<String> b) =>
       a.length == b.length && a.containsAll(b);
 
-  /// Puts away the counts of what is lost for good.
-  Future<void> dismissGone() async => _change((state) {
+  /// The items the finished check sends again have arrived.
+  Future<void> resentDone() async => _change((state) {
+    if (!state.report || state.resent.isEmpty) return;
+    state.resent.clear();
+    state.report = state.notOnPhone.isNotEmpty || state.notCovered.isNotEmpty;
+  });
+
+  /// Puts away what the finished check found.
+  Future<void> dismiss() async => _change((state) {
+    state.report = false;
+    state.resent.clear();
     state.notOnPhone.clear();
     state.notCovered.clear();
   });
@@ -363,7 +413,11 @@ final class _State {
     Set<String>? notCovered,
     this.askedUpTo,
     Set<String>? waiting,
+    this.report = false,
+    this.unanswered = false,
+    Set<String>? heldUpBy,
   }) : waiting = waiting ?? {},
+       heldUpBy = heldUpBy ?? {},
        seen = seen ?? {},
        pending = pending ?? {},
        resent = resent ?? {},
@@ -391,6 +445,9 @@ final class _State {
         _ => null,
       },
       waiting: strings('waiting'),
+      report: json['report'] == true,
+      unanswered: json['unanswered'] == true,
+      heldUpBy: strings('heldUpBy'),
     );
   }
 
@@ -405,6 +462,9 @@ final class _State {
   /// wait for an answer.
   String? askedUpTo;
   final Set<String> waiting;
+  bool report;
+  bool unanswered;
+  final Set<String> heldUpBy;
 
   RestoreStatus get status => RestoreStatus(
     pending: pending.isNotEmpty,
@@ -412,6 +472,9 @@ final class _State {
     resent: resent.length,
     notOnPhone: notOnPhone.length,
     notCovered: notCovered.length,
+    report: report,
+    unanswered: unanswered,
+    heldUpBy: {...heldUpBy},
   );
 
   Map<String, Object?> toJson() => {
@@ -423,5 +486,8 @@ final class _State {
     'notCovered': notCovered.toList(),
     'askedUpTo': askedUpTo,
     'waiting': waiting.toList(),
+    'report': report,
+    'unanswered': unanswered,
+    'heldUpBy': heldUpBy.toList(),
   };
 }

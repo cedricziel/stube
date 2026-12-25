@@ -122,6 +122,14 @@ If the network drops during a run, or Wi-Fi where your settings need it, the run
 
 On an iPhone or an Android phone, the Backup screen has a switch, **Keep backing up automatically**. It is off until you turn it on. Photos then backs up new photos by itself, without being open, under your backup settings. The phone decides when a run happens: on Android usually within a minute of a new photo, on an iPhone it can take hours. On Android, a run that takes a while shows a notification.
 
+If your server is restored from an older backup, some of what your phone sent may be gone from it. When you open **Backup**, Photos says that the server was restored, asks the server which of your files it still has, and sends the missing ones again under your usual settings. It never deletes anything from your phone or the server. Until the check is finished, the screen does not say that anything is backed up. A check needs every answer: if the server does not answer for some files, Photos tries again later. If a ticked shared album cannot be read, for example because you left it, the screen says so; untick it in **Backup settings** to finish the check.
+
+Photos also counts what it cannot send again: items that are no longer on your phone, and items that are not part of what you back up now. These counts stay until you press **Dismiss**. If Photos may read only some of your photos, it says that it cannot see all of them. Photos cannot send again what you shared to Stube from another app, so share those items again. A server must support this check; with an older server nothing changes.
+
+![Backup screen after the server was restored, saying that two items were missing and will be sent again](images/photos-getting-started/backup-restored.png)
+
+The image is a real widget render with sample data. Regenerate it with the command under [Regenerate the sample renders](#regenerate-the-sample-renders) and `PHOTOS_SCREEN=backup-restored`.
+
 If Backup says your phone could not schedule automatic backup, your choice is still saved. Use **Back up now** to send your photos. Photos asks the phone to schedule backup again the next time the app starts.
 
 If automatic backup is on and no backup has finished for 24 hours, the Library and the Backup screen say since when, and why the last try stopped. Press **Open Backup** on the Library to see what to do. If the backup only waits for the phone, such as for Wi-Fi, the charger or a network connection, just the Backup screen says so. The notice goes after the next backup that finishes. This phone shows no system notification for it.
@@ -130,7 +138,7 @@ If automatic backup is on and no backup has finished for 24 hours, the Library a
 
 The sample images are host captures at 393 × 852 logical pixels, 3× pixel ratio, light theme and 1× text scale. They use macOS system Arial mapped to Stube's text family and the active Flutter SDK's cached Material Icons font. Run on macOS with Arial installed; run `flutter precache --material` if the Material Icons font is missing. `flutter` sets `FLUTTER_ROOT`; set `FLUTTER_BIN` if the SDK's `bin/flutter` is not on `PATH`.
 
-From `clients/`, choose a screen and an explicit output directory. This command regenerates the empty owned-albums sample; replace `albums-empty` with `find-your-stube`, `connected-sign-in`, `albums`, `album-contents`, `album-still-preview`, `shared-albums`, `shared-album`, `album-share`, `album-new`, `album-edit`, `album-save`, `albums-tab`, `albums-tab-loading`, `albums-tab-sign-in`, `albums-tab-left-behind`, `albums-tab-left-behind-page`, or `albums-tab-left-behind-delete` for another screen. Add `--dart-define=PHOTOS_SCREEN_DARK=true` to render an album screen in the dark theme:
+From `clients/`, choose a screen and an explicit output directory. This command regenerates the empty owned-albums sample; replace `albums-empty` with `find-your-stube`, `connected-sign-in`, `albums`, `album-contents`, `album-still-preview`, `shared-albums`, `shared-album`, `album-share`, `album-new`, `album-edit`, `album-save`, `albums-tab`, `albums-tab-loading`, `albums-tab-sign-in`, `albums-tab-left-behind`, `albums-tab-left-behind-page`, `albums-tab-left-behind-delete`, or `backup-restored` for another screen. Add `--dart-define=PHOTOS_SCREEN_DARK=true` to render an album screen in the dark theme:
 
 ```sh
 PHOTOS_SCREEN_EXPORT_DIR=/tmp/photos-screen-exports "${FLUTTER_BIN:-flutter}" test apps/photos/test/screen_export_test.dart --dart-define=PHOTOS_SCREEN=albums-empty
