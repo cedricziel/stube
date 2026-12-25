@@ -516,3 +516,46 @@ async fn concurrent_puts_of_one_account_do_not_deadlock() {
     tx.commit().await.unwrap();
     assert_eq!(rows, [(true, 16 * 12 * 5, 0), (false, 16 * 12 * 5, 0)]);
 }
+
+#[tokio::test]
+async fn orphan_cleanup_spares_a_paused_module_put() {
+    let fx = Fixture::new().await;
+    let h = common::household(fx.db(), "H").await;
+    let collector = BlobStore::new(
+        fx.db().clone(),
+        fx.store.backend().clone(),
+        StoreSettings {
+            gc_delete: true,
+            gc_grace: std::time::Duration::ZERO,
+            ..SETTINGS
+        },
+    );
+    let orphan = stube_blobs::staging::staging_path(fx.staging.path(), h, uuid::Uuid::now_v7());
+    std::fs::create_dir_all(orphan.parent().unwrap()).unwrap();
+    std::fs::write(&orphan, b"abandoned").unwrap();
+
+    let (paused, waiting) = tokio::sync::oneshot::channel();
+    let (resume, resumed) = tokio::sync::oneshot::channel();
+    let stream = body(b"first").chain(futures_util::stream::once(async move {
+        paused.send(()).unwrap();
+        resumed.await.unwrap();
+        Ok(Bytes::from_static(b"second"))
+    }));
+    let scope = TxScope::for_job(h, "files.test");
+    let blobs = fx.store.for_module("files", common::Views::none());
+    let put = blobs.put(&scope, Box::pin(stream), None, None);
+    let sweep = async {
+        waiting.await.unwrap();
+        let count = collector.collect_orphans(&|| false).await.unwrap();
+        let cleanup = collector.collect_orphans(&|| false).await.unwrap();
+        assert!(!orphan.exists());
+        resume.send(()).unwrap();
+        (count, cleanup)
+    };
+    let (result, (count, cleanup)) = tokio::join!(put, sweep);
+    assert_eq!(fx.reserved(h).await, 0);
+    let (meta, _) = result.unwrap();
+    assert_eq!(meta.hash, hash_of(b"firstsecond"));
+    assert_eq!((count.found, count.removed), (1, 0));
+    assert_eq!((cleanup.found, cleanup.removed), (1, 1));
+}

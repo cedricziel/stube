@@ -275,3 +275,38 @@ async fn recover_budget_across_files_surfaces() {
     assert_eq!(restore(&agent).tool_problem()["status"], 404);
     Arc::into_inner(f).unwrap().stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires uv and the Python trial dependencies"]
+async fn resume_against_running_files() {
+    let (f, user, agent, root) = setup().await;
+    let status = std::process::Command::new("uv")
+        .current_dir(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tools/nextcloud"
+        ))
+        .args([
+            "run",
+            "--with",
+            "blake3==1.0.12",
+            "--with",
+            "defusedxml==0.7.1",
+            "python",
+            "rehearse.py",
+        ])
+        .env("TRIAL_ADDR", &f.addr)
+        .env("TRIAL_TOKEN", user)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let home = f.mcp_call(&agent, "files_list", &json!({"folder":root}));
+    let items = home.structured()["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    let list = f.mcp_call(&agent, "files_list", &json!({"folder":items[0]["id"]}));
+    let entries = list.structured()["items"].as_array().unwrap();
+    assert_eq!(entries.len(), 3);
+    assert_eq!(entries[0]["name"], "Empty");
+    assert_eq!(entries[1]["name"], "One");
+    assert_eq!(entries[2]["name"], "Two");
+    Arc::into_inner(f).unwrap().stop().await;
+}
