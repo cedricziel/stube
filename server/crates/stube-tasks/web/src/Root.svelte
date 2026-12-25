@@ -76,8 +76,10 @@
     reset();
     retry = undefined;
   }
-  async function request(path: string, init?: RequestInit) {
+  async function request(path: string, init?: RequestInit, read?: number) {
     const response = await ctx.api.fetch(path, { ...init, signal: ctx.signal });
+    if (read !== undefined && read !== generation)
+      throw new Error("Superseded read");
     if ([401, 403, 404].includes(response.status)) clear();
     if (!response.ok)
       throw new Error(response.statusText, { cause: response.status });
@@ -91,7 +93,7 @@
     try {
       let path = base;
       while (path) {
-        const response = await request(path);
+        const response = await request(path, undefined, current);
         const page = (await response.json()) as {
           items: Row[];
           next_cursor: string | null;
@@ -103,13 +105,23 @@
           : "";
       }
       if (weekly) {
-        const response = await request("/api/v1/household/members");
+        const response = await request(
+          "/api/v1/household/members",
+          undefined,
+          current,
+        );
         const roster = (await response.json()) as { items: Member[] };
         if (current !== generation) return;
         members = roster.items.filter((m) =>
           ["owner", "admin", "member"].includes(m.role),
         );
-        if (!members.some((m) => m.id === assignee)) assignee = undefined;
+        const eligible = new Set(members.map((m) => m.id));
+        if (assignee && !eligible.has(assignee)) assignee = undefined;
+        // A member may have left between the chore and roster reads.
+        for (const row of items) {
+          if ("assignee" in row && row.assignee && !eligible.has(row.assignee))
+            row.assignee = null;
+        }
       }
       rows = items;
       stale = false;
