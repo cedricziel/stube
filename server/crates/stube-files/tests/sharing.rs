@@ -1114,3 +1114,81 @@ async fn each_link_has_its_own_budget_and_a_closed_one_stays_closed() {
         StatusCode::UNAUTHORIZED
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_locked_folder_refusal_is_not_replayed() {
+    let f = submission_fixture().await;
+    let path = format!("/api/files/v1/submissions/{}?name=form.pdf", f.folder);
+    let send = || {
+        common::send(
+            f.web.clone(),
+            Method::POST,
+            &path,
+            &f.tokens[0],
+            &[("idempotency-key", "\"same\"")],
+            Some(b"form"),
+        )
+    };
+    let mut tx = begin(f.db.db(), f.h).await;
+    sqlx::query(
+        "INSERT INTO m_files.dav_locks \
+         (household_id, node_id, token, depth_infinity, account_id, expires_at) \
+         VALUES ($1, $2, $3, false, $4, now() + interval '1 hour')",
+    )
+    .bind(f.h.uuid())
+    .bind(f.folder)
+    .bind(Uuid::now_v7())
+    .bind(f.alice.account_id().unwrap().uuid())
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(send().await.0, StatusCode::CONFLICT);
+
+    let mut tx = begin(f.db.db(), f.h).await;
+    sqlx::query("DELETE FROM m_files.dav_locks")
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(send().await.0, StatusCode::NO_CONTENT);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_submission_is_named_when_the_numbered_names_are_taken() {
+    let f = submission_fixture().await;
+    let token = &f.tokens[0];
+    assert_eq!(
+        f.send(token, "form.pdf", b"first").await.0,
+        StatusCode::NO_CONTENT
+    );
+    let mut tx = begin(f.db.db(), f.h).await;
+    sqlx::query(
+        "INSERT INTO m_files.nodes \
+         SELECT (jsonb_populate_record(n, jsonb_build_object( \
+             'id', gen_random_uuid(), 'name', 'form (' || i || ').pdf', \
+             'name_key', 'form (' || i || ').pdf'))).* \
+         FROM m_files.nodes n, generate_series(1, 1000) i \
+         WHERE n.parent_id = $1 AND n.name = 'form.pdf'",
+    )
+    .bind(f.folder)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let (status, problem) = f.send(token, "form.pdf", b"another").await;
+
+    assert_eq!(status, StatusCode::NO_CONTENT, "{problem}");
+    let mut tx = begin(f.db.db(), f.h).await;
+    let random: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM m_files.nodes \
+         WHERE parent_id = $1 AND name ~ '^form \\([0-9a-f]{8}\\)\\.pdf$'",
+    )
+    .bind(f.folder)
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    assert_eq!(random, 1);
+}

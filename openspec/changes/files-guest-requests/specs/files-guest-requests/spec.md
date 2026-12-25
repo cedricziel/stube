@@ -105,3 +105,19 @@ how much it took, and a refusal SHALL NOT be replayed to a retry.
 - **WHEN** one link is full and a second link exists for the same folder
 - **THEN** the second still accepts files
 - **AND** a revoked or expired link answers as closed, full or not
+
+### Requirement: A refusal that passes is not kept
+
+A submission refused with 409 SHALL NOT be replayed to a retry with the same
+Idempotency-Key. A submission SHALL get a name with a random label once the
+numbered names are taken.
+
+#### Scenario: Locked folder
+
+- **WHEN** a submission is refused because the folder is locked and is retried with the same key after the lock ends
+- **THEN** it is accepted
+
+#### Scenario: Numbered names taken
+
+- **WHEN** form.pdf and form (1).pdf to form (1000).pdf exist and a guest submits form.pdf
+- **THEN** return 204 and keep the file under another name

@@ -383,11 +383,7 @@ pub async fn resolve_name(
                 }
                 _ => (name.as_str(), ""),
             };
-            let candidate = |n: u32| {
-                let suffix = format!(" ({n}){extension}");
-                let stem = truncate(stem, MAX_NAME_BYTES.saturating_sub(suffix.len()));
-                Name::parse(&format!("{stem}{suffix}"), "/name").ok()
-            };
+            let candidate = |n: u32| suffixed(stem, extension, &n.to_string());
             // Every candidate's stem starts with the shortest one's.
             let shortest = truncate(
                 stem,
@@ -414,6 +410,26 @@ pub async fn resolve_name(
                 .map(Resolved::Free)
                 .ok_or_else(conflict)
         }
+    }
+}
+
+/// `stem (label)extension`, the stem cut so that the whole name fits.
+fn suffixed(stem: &str, extension: &str, label: &str) -> Option<Name> {
+    let suffix = format!(" ({label}){extension}");
+    let stem = truncate(stem, MAX_NAME_BYTES.saturating_sub(suffix.len()));
+    Name::parse(&format!("{stem}{suffix}"), "/name").ok()
+}
+
+/// A file name with a random label, for when the numbered ones have run out.
+pub(crate) fn randomly_named(name: &Name) -> Option<Name> {
+    let random = Uuid::now_v7().simple().to_string();
+    let label = &random[random.len() - 8..];
+    let (stem, extension) = split_extension(name.as_str());
+    // As in `resolve_name`: an extension that leaves no room is part of the stem.
+    if MAX_NAME_BYTES.saturating_sub(extension.len() + " ()".len() + label.len()) >= 1 {
+        suffixed(stem, extension, label)
+    } else {
+        suffixed(name.as_str(), "", label)
     }
 }
 
