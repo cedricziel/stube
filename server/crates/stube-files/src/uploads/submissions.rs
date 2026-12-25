@@ -5,6 +5,8 @@ use axum::extract::Query;
 use serde::Deserialize;
 use stube_sdk::{AuthMethods, IdempotencyCompletion, PrincipalKind, ScopeLevel, StoredResponse};
 
+use crate::tree::randomly_named;
+
 use super::{
     Bytes, Chain, CoreProblem, Grant, HouseholdPrincipal, HouseholdTx, Kind, Method, ModuleCtx,
     Name, OnConflict, OperationBuilder, Path, Principal, Problem, Resolved, RouteMeta, RouteSpec,
@@ -103,17 +105,28 @@ async fn destination(
     parent: Uuid,
     name: Name,
 ) -> Result<(Chain, Name), Problem> {
-    crate::dav::locks::check_rest_lock(tx, guest, parent).await?;
+    // Locks, like the other 409s here, pass: a retry with the same key must run again.
+    crate::dav::locks::check_rest_lock(tx, guest, parent)
+        .await
+        .map_err(Problem::not_replayable)?;
     let chain = Chain::load(tx, parent)
         .await?
         .filter(|chain| chain.is_live() && chain.node().kind == Kind::Folder)
         .ok_or_else(not_found)?;
     chain.check_room_below(1)?;
-    match resolve_name(tx, parent, name, None, OnConflict::Rename, true).await {
-        Ok(Resolved::Free(name)) => Ok((chain, name)),
-        Err(problem) if problem.status() != StatusCode::CONFLICT => Err(problem),
-        _ => Err(Problem::core(CoreProblem::Conflict)),
+    match resolve_name(tx, parent, name.clone(), None, OnConflict::Rename, true).await {
+        Ok(Resolved::Free(name)) => return Ok((chain, name)),
+        Err(problem) if problem.status() != StatusCode::CONFLICT => return Err(problem),
+        _ => {}
     }
+    // The numbered names ran out, which must not stop the next guest.
+    if let Some(random) = randomly_named(&name)
+        && let Ok(Resolved::Free(name)) =
+            resolve_name(tx, parent, random, None, OnConflict::Fail, true).await
+    {
+        return Ok((chain, name));
+    }
+    Err(Problem::core(CoreProblem::Conflict).not_replayable())
 }
 
 async fn submit(
