@@ -18,6 +18,24 @@ pub(super) async fn check(set: &Path, made_by: &str, known: &KnownMigrations) ->
     }
 }
 
+/// What to tell the person whose set `current` refuses. Builds of one version number, as
+/// every `edge` image is, are not told apart by it.
+pub(super) fn message(made_by: &str, current: &str, migration: &str) -> String {
+    if made_by == current {
+        format!(
+            "this backup was made by a newer build of Stube than this server (its database \
+             holds {migration}). Update the server to the newest version, then restore; \
+             nothing was changed"
+        )
+    } else {
+        format!(
+            "this backup was made by Stube {made_by}, which is newer than this server \
+             ({current}): its database holds {migration}. Update the server to {made_by} or \
+             later, then restore; nothing was changed"
+        )
+    }
+}
+
 /// The first record in the `COPY` data of `core.schema_migrations` that `known` lacks.
 fn unknown(records: &str, known: &KnownMigrations) -> Result<Option<String>> {
     let mut lines = records.lines();
@@ -48,6 +66,24 @@ mod tests {
              COPY core.schema_migrations (source, version, name, checksum) FROM stdin;\n\
              {rows}\\.\n"
         )
+    }
+
+    #[test]
+    fn versions_are_named_only_when_they_tell_the_builds_apart() {
+        let same = message("0.1.0", "0.1.0", "core/db version 9");
+        assert_eq!(
+            same,
+            "this backup was made by a newer build of Stube than this server (its database \
+             holds core/db version 9). Update the server to the newest version, then restore; \
+             nothing was changed"
+        );
+        let other = message("0.3.0", "0.2.0", "core/db version 9");
+        assert_eq!(
+            other,
+            "this backup was made by Stube 0.3.0, which is newer than this server (0.2.0): its \
+             database holds core/db version 9. Update the server to 0.3.0 or later, then \
+             restore; nothing was changed"
+        );
     }
 
     #[test]

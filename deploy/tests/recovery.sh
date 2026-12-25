@@ -178,7 +178,7 @@ printf X >>"$set_path/database.dump"
 reject 3 restore --key-file offline.key
 mv good.dump "$set_path/database.dump"
 reject 2 "$bin" restore --from "$newer_set" --key-file offline.key 2>error
-grep -q 'newer than this server' error
+grep -q 'newer build of Stube than this server' error
 test ! -e data/blobs
 test ! -e keys/master.key
 test "$(psql -Atc "SELECT count(*) FROM pg_namespace WHERE nspname='core'")" = 0

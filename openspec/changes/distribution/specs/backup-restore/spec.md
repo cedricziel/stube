@@ -185,12 +185,12 @@ The `backups` directory, every set directory and every file in a set SHALL be cr
 
 ### Requirement: Restore refuses a set from a newer server
 
-`stube restore` SHALL refuse, with exit status 2 and before connecting to the database, a set whose dump records a migration, or a module, that the server does not have. It SHALL read this from the dump, so that sets of every age are covered, and name the version that made the set.
+`stube restore` SHALL refuse, with exit status 2 and before connecting to the database, a set whose dump records a migration, or a module, that the server does not have. It SHALL read this from the dump, so that sets of every age are covered. It SHALL name the version that made the set and the server's own when they differ, and otherwise say that a newer build made the set.
 
 #### Scenario: Set from a newer server
 
 - **WHEN** the set's database records a migration, or a module, that this server does not have
-- **THEN** `stube restore` exits 2 saying the backup is from a newer server, with its version, and the database, key and data directory are untouched
+- **THEN** `stube restore` exits 2 saying the backup is from a newer server and to update this one, and the database, key and data directory are untouched
 
 ### Requirement: Restore rebuilds the database and blobs and verifies them
 
