@@ -106,6 +106,30 @@ final class PhotoManagerPlatform
     ),
   );
 
+  /// Whether the iPhone has an iCloud Shared Album, which [albums] leaves out. True when it
+  /// cannot be told: with access to selected photos only the phone shows none.
+  static Future<bool> mayHaveSharedAlbums() async {
+    try {
+      final state = await PhotoManager.getPermissionState(
+        requestOption: _permission,
+      );
+      if (state != PermissionState.authorized) return true;
+      final shared = await PhotoManager.getAssetPathList(
+        hasAll: false,
+        type: RequestType.common,
+        pathFilterOption: const PMPathFilter(
+          darwin: PMDarwinPathFilter(
+            type: [PMDarwinAssetCollectionType.album],
+            subType: [PMDarwinAssetCollectionSubtype.albumCloudShared],
+          ),
+        ),
+      );
+      return shared.isNotEmpty;
+    } on Object {
+      return true;
+    }
+  }
+
   Future<List<AssetPathEntity>> _albumPathList() =>
       PhotoManager.getAssetPathList(
         hasAll: false,

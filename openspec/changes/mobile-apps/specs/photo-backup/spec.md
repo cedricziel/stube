@@ -325,6 +325,11 @@ Backup setup and the backup settings SHALL offer "All photos", preselected, and 
 - **WHEN** the person picks "Selected albums"
 - **THEN** an iPhone lists the person's own albums first and then, under "Automatic groups", the system albums of their own library, not iCloud Shared Albums, and Android lists the folders of the phone's media
 
+#### Scenario: iCloud Shared Albums are left out
+
+- **WHEN** the albums are offered on an iPhone that has an iCloud Shared Album, or that cannot tell
+- **THEN** a sentence below the list says "iCloud Shared Albums aren’t backed up. To keep a photo from one, save it to your library first."; Android says nothing
+
 #### Scenario: No album picked
 
 - **WHEN** "Selected albums" is chosen and no album is picked
