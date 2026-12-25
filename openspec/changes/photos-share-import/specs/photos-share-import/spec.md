@@ -322,6 +322,11 @@ After confirmation the batch SHALL be written to a durable per-account queue bef
 - **WHEN** the operating system does not give the app background time
 - **THEN** the batch shows "If you leave Photos, this continues when you open it again" and loses nothing
 
+#### Scenario: A share that runs on Android
+
+- **WHEN** a share runs on Android and the person leaves Photos
+- **THEN** it goes on with a notification, and its row says "This goes on when you leave Photos."
+
 #### Scenario: iOS completes on the next open
 
 - **WHEN** the iOS extension handed off a confirmed batch and the app is not running

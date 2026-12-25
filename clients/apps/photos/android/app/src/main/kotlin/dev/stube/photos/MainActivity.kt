@@ -44,11 +44,16 @@ class MainActivity : FlutterActivity() {
                     result.success(BackupRunService.start(applicationContext, owner))
                 }
                 "show" -> {
+                    // A size over 2 GB arrives as a Long, a smaller one as an Int.
                     BackupRunService.show(
                         applicationContext,
                         owner,
-                        call.argument<Int>("done") ?: 0,
-                        call.argument<Int>("total"),
+                        RunNotification.Reading(
+                            done = call.argument<Int>("done") ?: 0,
+                            total = call.argument<Int>("total"),
+                            bytes = call.argument<Number>("bytes")?.toLong() ?: 0,
+                            bytesTotal = call.argument<Number>("bytesTotal")?.toLong(),
+                        ),
                     )
                     result.success(null)
                 }
