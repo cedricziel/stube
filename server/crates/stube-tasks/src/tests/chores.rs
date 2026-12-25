@@ -91,7 +91,7 @@ async fn account_exports_omit_chores() {
         )
         .await
         .unwrap();
-    assert!(archive.1.is_empty());
+    assert_eq!(archive.1, Vec::<u8>::new());
 }
 
 #[tokio::test]
