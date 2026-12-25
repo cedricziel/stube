@@ -541,7 +541,7 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
             Padding(
               padding: EdgeInsets.symmetric(horizontal: tokens?.space4 ?? 0),
               child: Text(
-                'Will continue when you open Stube Photos.',
+                'If you leave Photos, this continues when you open it again.',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ),

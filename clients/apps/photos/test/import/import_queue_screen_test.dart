@@ -148,7 +148,9 @@ void main() {
     };
     await mount(tester, make('a', shares));
 
-    final note = find.text('Will continue when you open Stube Photos.');
+    final note = find.text(
+      'If you leave Photos, this continues when you open it again.',
+    );
     for (final id in ['going', 'wifi']) {
       expect(inRow('a', id, note), findsOneWidget, reason: id);
     }

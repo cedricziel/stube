@@ -320,7 +320,7 @@ After confirmation the batch SHALL be written to a durable per-account queue bef
 #### Scenario: Background limits
 
 - **WHEN** the operating system does not give the app background time
-- **THEN** the batch shows "Will continue when you open Stube Photos" and loses nothing
+- **THEN** the batch shows "If you leave Photos, this continues when you open it again" and loses nothing
 
 #### Scenario: iOS completes on the next open
 

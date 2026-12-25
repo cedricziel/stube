@@ -112,7 +112,7 @@ Starts only after the scheduling groups exist; it extends them and does not dupl
 
 - [ ] 7.1 Android: continue the queue in the user-initiated data-transfer job (API 34+) or the `dataSync` foreground service (API 29 to 33) with the progress notification and the notification when a file is held for the 7-day prompt (design A27: until then the prompt shows only in the Imports screen and when the app starts); failing instrumented tests `queue_continues_after_the_app_is_backgrounded`, `job_stop_leaves_items_resumable`, `no_notification_permission_still_imports_in_foreground`.
 - [ ] 7.2 iOS: continue the queue through the background `URLSession` and `BGProcessingTask`; failing tests `background_session_completes_a_staged_upload`, `expired_task_leaves_items_resumable`, `low_data_mode_waits_for_the_user`.
-- [ ] 7.3 Replace the "continues when you open the app" note with the real state on both platforms; failing widget test `status_note_reflects_background_availability`.
+- [ ] 7.3 Replace the "If you leave Photos, this continues when you open it again" note with the real state on both platforms; failing widget test `status_note_reflects_background_availability`.
 
 ## 8. Guide and final verification (scopes `app-photos`, `openspec`)
 
