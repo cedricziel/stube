@@ -43,8 +43,9 @@ class BackupRunService : Service() {
     }
 
     // Swiped away from the recent apps: the run goes with the app. A share is taken up by its
-    // work.
+    // work, asked to run now.
     override fun onTaskRemoved(rootIntent: Intent?) {
+        if (SHARE in wanted) ShareWork.runSoon(applicationContext)
         stopSelf()
     }
 

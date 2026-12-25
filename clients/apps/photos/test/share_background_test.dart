@@ -186,6 +186,47 @@ void main() {
     expect(await states(), ['done']);
   });
 
+  test(
+    'a household read that never answers does not outlast a yield',
+    () async {
+      await confirmedByAnEarlierRun();
+      final yielded = Completer<void>();
+      final asked = Completer<void>();
+
+      final done = runBackgroundSharesFor(
+        [alex],
+        phone.accounts,
+        wire,
+        yielded.future,
+        HeadlessBackupParts(
+          conditions: () async => _wifi,
+          currentHousehold: () {
+            asked.complete();
+            return Completer<String?>().future;
+          },
+        ),
+        freeSpace: (_) async => 1 << 40,
+      );
+      await asked.future;
+      yielded.complete();
+
+      expect(await done.timeout(const Duration(seconds: 2)), isFalse);
+    },
+  );
+
+  test('a queue that cannot be opened now is tried again', () async {
+    await confirmedByAnEarlierRun();
+    final file = importQueueFileFor(durableOf(alex));
+    final kept = await file.readAsBytes();
+    await file.writeAsString('not a database, for now');
+
+    expect(await run(), isFalse);
+
+    await file.writeAsBytes(kept);
+    expect(await run(), isTrue);
+    expect(await states(), ['done']);
+  });
+
   test('nothing is sent while the opened app has the share', () async {
     await confirmedByAnEarlierRun();
     // The app's engine, as another isolate of this process.
