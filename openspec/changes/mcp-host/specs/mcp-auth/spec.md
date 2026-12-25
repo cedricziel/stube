@@ -218,22 +218,31 @@ When a listed tool is destructive and keeps data inside the household, the conse
 
 ### Requirement: A changed choice applies to the next call
 
-The server SHALL decide whether a destructive tool may run from the stored approval as a whole (its tools, scopes and choice), not from the request-path approval cache. A destructive tool that the stored approval does not list SHALL be treated as unknown. The choice SHALL NOT count while the caller is a `guest`, also when they made it as a member.
+The server SHALL decide whether a destructive tool may run from the stored approval as a whole (its tools, scopes and choice), not from the request-path approval cache. A destructive tool that the stored approval does not list SHALL be treated as unknown.
 
 #### Scenario: Refused client is approved again
 
 - **WHEN** a destructive call was refused because the client cannot ask, and the member approves the client again with the choice ticked
 - **THEN** the same call runs at once
 
+#### Scenario: Replaced approval lists fewer tools
+
+- **WHEN** the member replaces an approval with one for fewer scopes, and the client calls a destructive tool that only the old one listed, with its old token
+- **THEN** the call returns JSON-RPC error `-32602` and nothing runs, also while the old approval is still cached
+
+### Requirement: The choice ends with the membership
+
+The choice SHALL NOT count while the caller is a `guest`, also when they made it as a member. When the member becomes a `guest` or leaves the household, the server SHALL clear the choice from their approvals there, so that a later promotion or return does not restore it.
+
 #### Scenario: Member with the choice becomes a guest
 
 - **WHEN** a member who ticked the choice becomes a `guest`, and the client calls a destructive tool
 - **THEN** the server asks, or refuses when the client cannot ask
 
-#### Scenario: Replaced approval lists fewer tools
+#### Scenario: Former guest is promoted again
 
-- **WHEN** the member replaces an approval with one for fewer scopes, and the client calls a destructive tool that only the old one listed, with its old token
-- **THEN** the call returns JSON-RPC error `-32602` and nothing runs, also while the old approval is still cached
+- **WHEN** a member who ticked the choice becomes a `guest` and later a member again, and the client calls a destructive tool
+- **THEN** the server asks, or refuses when the client cannot ask, until the member approves the client again with the choice ticked
 
 ### Requirement: Approval required on every request
 
