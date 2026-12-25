@@ -74,6 +74,14 @@ When someone leaves the household, the albums they shared stay with the people w
 
 To end an album for everyone who sees it, choose **Delete** and confirm with **Delete album**. No photo is deleted.
 
+Photos on the web has the same page: open **Albums** and choose **Albums left behind** at the end of **My albums**.
+
+![Synthetic albums left behind in Photos on the web](images/photos-getting-started/albums-left-behind-web.png)
+
+![The web question before a synthetic album is deleted](images/photos-getting-started/albums-left-behind-web-delete.png)
+
+The web pictures come from `VITE_CAPTURE=1 pnpm exec vitest run server/crates/stube-photos/web/tests/browser/albums-left-behind.browser.test.ts`, run from the repository root.
+
 ![Synthetic albums left behind, each with Delete](images/photos-getting-started/albums-left-behind.png)
 
 ### Open a photo from an album
