@@ -14,7 +14,11 @@
 
 ## 2c. Accept a file
 
-- [ ] 2c.1 Start with `two_guests_submit_without_reading` and `revocation_during_submission`. Implement bounded, create-only Files uploads with replay, denial and expiry checks. Regenerate clients and update the module skill.
+- [x] 2c.1 Start with `two_guests_submit_without_reading`. Implement bounded, create-only Files uploads with replay, denial and expiry checks. Regenerate clients and update the module skill.
+
+## 2d. Prove the submission boundary
+
+- [ ] 2d.1 Exercise `revocation_during_submission`, `expiry_during_submission_rolls_back_metadata`, `expired_submission_token_cannot_publish` and `submission_only_accepts_the_exact_folder` against real credentials and storage.
 
 ## 3. Manage requests
 

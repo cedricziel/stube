@@ -48,6 +48,8 @@ pub async fn tx(db: &Db, household: HouseholdId) -> HouseholdTx {
 /// checks it answers; every other call fails.
 #[derive(Debug, Default)]
 pub struct Views {
+    owner: std::sync::Mutex<Option<stube_sdk::AccountId>>,
+    owner_blind: std::sync::atomic::AtomicBool,
     viewable: std::sync::Mutex<std::collections::HashSet<uuid::Uuid>>,
     checks: std::sync::atomic::AtomicUsize,
 }
@@ -57,6 +59,17 @@ impl Views {
     #[must_use]
     pub fn none() -> std::sync::Arc<Self> {
         std::sync::Arc::default()
+    }
+
+    /// The one beneficiary allowed to retain a viewable source.
+    pub fn set_owner(&self, account: stube_sdk::AccountId) {
+        *self.owner.lock().unwrap() = Some(account);
+    }
+
+    /// Withholds beneficiary visibility independently of the caller's grant.
+    pub fn hide_from_owner(&self, hidden: bool) {
+        self.owner_blind
+            .store(hidden, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Lets everyone view `object`.
@@ -87,6 +100,28 @@ impl Authz for Views {
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let granted = permission == "view" && self.viewable.lock().unwrap().contains(&object.id);
         Box::pin(async move { Ok(granted) })
+    }
+    fn check_batch_as<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        account: stube_sdk::AccountId,
+        permission: &'a str,
+        objects: &'a [ObjectRef],
+    ) -> stube_sdk::BoxFuture<'a, Result<Vec<bool>, AuthzError>> {
+        let own = *self.owner.lock().unwrap() == Some(account);
+        Box::pin(async move {
+            Ok(objects
+                .iter()
+                .map(|object| match permission {
+                    "own" => own,
+                    "view" => {
+                        !self.owner_blind.load(std::sync::atomic::Ordering::Relaxed)
+                            && self.viewable.lock().unwrap().contains(&object.id)
+                    }
+                    _ => false,
+                })
+                .collect())
+        })
     }
     fn check_batch<'a>(
         &'a self,

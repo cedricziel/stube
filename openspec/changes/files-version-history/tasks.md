@@ -1,9 +1,13 @@
 # Tasks
 
+## 0. Keep private storage claims with the owner
+
+- [x] 0.1 Start with `retention_charges_only_the_authorized_owner`. Add owner-checked retention and its WIT mapping so an editor cannot reclaim private history. Verify the SDK and blob service.
+
 ## 1. Keep a recoverable copy for the Home owner
 
-- [ ] 1.1 Start with `home_overwrite_survives_gc_across_writers`. Add the reversible schema and owner-only history object, retaining the previous distinct bytes through REST, MCP and WebDAV. Amend the active Files scope and replacement scenarios in the same PR.
-- [ ] 1.2 Start with `history_quota_failure_preserves_both_versions` and `history_never_follows_copy_or_purge`. Cover quota, replacement, rename, copy, trash, purge and ownership loss. Update Files storage guidance and the owning module skill.
+- [x] 1.1 Start with `home_overwrite_survives_gc_across_writers`. Add the reversible schema and owner-only history object, retaining the previous distinct bytes through REST, WebDAV and the streaming service intended for MCP (files_write is not registered). Run deletion-enabled blob collection after expiring claims and grace. Amend the active Files scope and replacement scenarios in the same PR.
+- [x] 1.2 Start with `history_quota_failure_preserves_both_versions`, `history_never_follows_copy_or_purge`, `history_ends_when_the_file_leaves_home` and `retention_releases_history_after_membership_loss`. Add `history_cannot_renew_editor_claims`, `history_uses_committed_blob_size_before_settlement` and `pending_replacement_is_not_a_retried_create`. Cover quota, replacement, rename, copy, trash, purge and ownership loss. Update Files storage guidance and the owning module skill.
 
 ## 2. Let the owner inspect and reverse a save
 

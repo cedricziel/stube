@@ -10,6 +10,7 @@ pub mod dav;
 pub mod download;
 pub mod events;
 pub mod folders;
+mod history;
 pub mod items;
 mod jobs;
 mod mcp;
@@ -85,8 +86,13 @@ pub const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         version: 8,
+        name: "previous_versions",
+        sql: include_str!("../migrations/0008_previous_versions.sql"),
+    },
+    Migration {
+        version: 9,
         name: "guarded_pending",
-        sql: include_str!("../migrations/0008_guarded_pending.sql"),
+        sql: include_str!("../migrations/0009_guarded_pending.sql"),
     },
 ];
 
