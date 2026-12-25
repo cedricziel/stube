@@ -251,9 +251,19 @@ pub(super) async fn verify(path: &str, deep: bool) -> Result<PathBuf> {
         let db = format!("stube_drill_{}", Uuid::now_v7().simple());
         app.set_username(&db).map_err(|()| Error::Config)?;
         app.set_path(&db);
+        if let Err(error) = conn
+            .execute(AssertSqlSafe(format!("CREATE DATABASE {db}")))
+            .await
+        {
+            // A server rejection (including a name collision) owns nothing.
+            // A lost response may follow a committed CREATE DATABASE.
+            if error.as_database_error().is_none() {
+                drop(conn);
+                finish(&db, Err(Error::Database), cleanup(&admin, &db, false).await)?;
+            }
+            return Err(Error::Database);
+        }
         admin.set_path(&db);
-        conn.execute(AssertSqlSafe(format!("CREATE DATABASE {db}")))
-            .await?;
         let mut created = false;
         let result = async {
             // Mark the role for cleanup before COMMIT so even a lost
