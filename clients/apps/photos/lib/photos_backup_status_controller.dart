@@ -436,6 +436,7 @@ class PhotosBackupStatusController {
       waitingCount: snapshot.notBackedUp,
       waiting: [for (final row in snapshot.openRows) _waitingItem(row, now)],
       sentCount: sent,
+      unreadSharedCount: snapshot.unreadShared,
     );
   }
 
@@ -449,7 +450,12 @@ class PhotosBackupStatusController {
     return PhotosBackupWaitingItem(
       id: _idOf(row),
       name: _describe(row),
-      hold: active ? PhotosBackupHold.serverBusy : _holdOf(row),
+      // A shared item's wait is for iCloud, not for the server.
+      hold: row.lastProblem == BackupLedger.sharedUnreadable
+          ? PhotosBackupHold.unreadableShared
+          : active
+          ? PhotosBackupHold.serverBusy
+          : _holdOf(row),
       retryAt: active ? wait.toLocal() : null,
     );
   }

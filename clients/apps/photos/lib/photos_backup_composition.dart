@@ -559,7 +559,7 @@ base class PhotosBackup {
 
     return PhotosBackupSettings(
       scheduleFailure: () => _control.scheduleFailure.value,
-      albums: albums,
+      albums: albums.withUnread(() => ledger.unreadSharedByAlbum(deviceId)),
       read: () async {
         final saved = await setup();
         bool? phoneAlbums;
