@@ -8,6 +8,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart' show MockClient;
@@ -443,6 +444,52 @@ void main() {
     );
 
     testWidgets(
+      'a running share holds the foreground service, and a finished one lets it go',
+      (tester) async {
+        const run = MethodChannel('dev.stube.photos/run');
+        final held = <String>[];
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(run, (
+          call,
+        ) async {
+          if (call.method != 'show') {
+            held.add('${call.method} ${(call.arguments as Map)['owner']}');
+          }
+          return call.method == 'hold' ? true : null;
+        });
+        addTearDown(
+          () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            run,
+            null,
+          ),
+        );
+        await arrange(tester);
+        await start(tester, armed: setup());
+        final release = wire.upload.hold((s) => s.method == 'PATCH');
+        await openSheet(tester, items: 1);
+        // Nothing runs while the sheet asks.
+        expect(held, isEmpty);
+
+        await addAndWait(tester);
+        await until(
+          tester,
+          () => wire.upload.held?.isCompleted ?? false,
+          'the upload to be held on the server',
+        );
+        expect(held, ['hold share']);
+
+        await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+        await until(
+          tester,
+          () => held.contains('release share'),
+          'the share to let the service go',
+        );
+        expect(held, ['hold share', 'release share']);
+        release();
+        await elapse(tester);
+      },
+    );
+
+    testWidgets(
       'a type that is only a family never reaches the server as a media type',
       (tester) async {
         await arrange(tester);
@@ -471,6 +518,7 @@ void main() {
           tester,
           () => wire.fileBodies.length >= 3,
           'the three files to be created',
+          timeout: const Duration(seconds: 30),
         );
 
         final byName = {

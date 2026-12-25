@@ -23,6 +23,7 @@ import 'backup/native_account_cleanup.dart';
 import 'backup/native_uploads.dart';
 import 'backup/overdue_backup.dart';
 import 'backup/restore_attention.dart';
+import 'backup/run_keeper.dart';
 import 'backup/staging_space.dart' show freeBytesOf;
 import 'import/album_guard.dart' show AlbumListing;
 import 'import/albums_adapter.dart' show SdkAlbums;
@@ -43,6 +44,7 @@ import 'import/imports_offer.dart';
 import 'import/inbox_takeover.dart' show ShareInboxOf;
 import 'import/share_flow.dart';
 import 'import/share_import_setup.dart';
+import 'import/share_run_hold.dart';
 import 'import/share_sheet.dart' show ShareAccount, ShareIdentity;
 import 'import/share_snapshot_feed.dart'
     show SnapshotAccountInput, shareSignInId;
@@ -758,6 +760,25 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   // The composition of `_shareImport` while it is published, for the tray above the navigation; it
   // follows the import's own `published` and is only ever set outside a build.
   final _shareComposition = ValueNotifier<ImportComposition?>(null);
+
+  // Holds the phone's foreground service while a share of the published import runs.
+  ShareRunHold? _shareHold;
+  ForegroundImport? _heldImport;
+
+  void _followShareRun() {
+    final engine = _shareComposition.value?.engine;
+    if (identical(engine, _heldImport)) return;
+    _shareHold?.dispose();
+    _heldImport = engine;
+    _shareHold = engine == null
+        ? null
+        : ShareRunHold(
+            progress: engine.progress,
+            readings: engine.readings,
+            keeper: MethodChannelRunKeeper.share(),
+          );
+  }
+
   VoidCallback? _shareCompositionRelay;
   AccountSession? _shareImportSession;
   ImportSessionStamp? _shareImportBound;
@@ -1157,6 +1178,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _shareComposition.addListener(_followShareRun);
     final setup = widget.shareImport;
     if (setup != null) {
       _shareFlow = ShareFlow(
@@ -1196,6 +1218,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     _shareFlow = null;
     _endShareImport();
     _stopWatchingLibrary();
+    _shareHold?.dispose();
     _shareComposition.dispose();
     final live = _importsLive;
     _retireImportsRoute();
