@@ -109,12 +109,7 @@ pub async fn run(args: &[OsString], known: &KnownMigrations) -> ExitCode {
                 Error::Storage(e) => (1, format!("storage unavailable: {e}")),
                 Error::Newer { made_by, migration } => (
                     2,
-                    format!(
-                        "this backup was made by Stube {made_by}, which is newer than this \
-                         server ({}): its database holds {migration}. Restore it with that \
-                         version or a later one; nothing was changed",
-                        env!("CARGO_PKG_VERSION")
-                    ),
+                    newer::message(&made_by, env!("CARGO_PKG_VERSION"), &migration),
                 ),
                 Error::Integrity(what) => (
                     3,
