@@ -25,6 +25,11 @@ Instance admins SHALL manage upstream OpenID Providers through `/api/v1/admin/id
 - **WHEN** an instance admin reads a provider
 - **THEN** the response omits the client secret and shows only whether one is set
 
+#### Scenario: Change a provider without its secret
+
+- **WHEN** an instance admin replaces a provider's settings with `PUT` and leaves the client secret out
+- **THEN** the stored secret stays; only an explicit `null` removes it
+
 #### Scenario: Non-admin manages providers
 
 - **WHEN** an account without the instance admin flag calls `POST /api/v1/admin/identity-providers`

@@ -285,14 +285,14 @@ impl Drop for Background {
 fn authorizer_parts(
     db: &stube_db::Db,
     clients: &oauth::clients::Clients,
-    config: &IdentityConfig,
+    egress: std::sync::Arc<egress::Egress>,
     server: &ServerSettings,
     sealer: &std::sync::Arc<dyn stube_sdk::sealer::Sealer>,
     clock: &std::sync::Arc<dyn clock::Clock>,
 ) -> Result<oauth::authorize::AuthorizerParts, StartError> {
     let cimd = oauth::cimd::Cimd::new(
         clients.clone(),
-        std::sync::Arc::new(egress::Egress::new(config.egress_deny.clone())?),
+        egress,
         authn::throttle::Throttle::new(db.clone()),
         clock.clone(),
     );
@@ -336,6 +336,7 @@ impl Identity {
         let login = authn::login::Login::new(db.clone(), passwords, recovery, clock.clone());
         let passkeys =
             authn::passkey::Passkeys::new(db.clone(), &server.public_url, clock.clone())?;
+        let egress = std::sync::Arc::new(egress::Egress::new(config.egress_deny.clone())?);
         let api = api::ApiServices::with_passkeys(
             db.clone(),
             sealer.clone(),
@@ -343,7 +344,8 @@ impl Identity {
             &server.public_url,
             clock.clone(),
         )
-        .with_household_creation(config.household_creation);
+        .with_household_creation(config.household_creation)
+        .with_upstream(egress.clone());
         let sessions = authn::session::Sessions::new(db.clone(), clock.clone());
         let bootstrap = bootstrap::Bootstrap::new(
             db.clone(),
@@ -364,7 +366,7 @@ impl Identity {
             client_ip.clone(),
         );
         let consent = oauth::consent::ConsentExtensions::default();
-        let mut authorizer = authorizer_parts(&db, &clients, config, &server, &sealer, &clock)?;
+        let mut authorizer = authorizer_parts(&db, &clients, egress, &server, &sealer, &clock)?;
         authorizer.consent = consent.clone();
         let server_url = server.public_url.clone();
         let mut page_config = pages::PagesConfig::new(server.public_url);
