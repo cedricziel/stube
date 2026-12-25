@@ -28,8 +28,8 @@ Unblocks group 4.
 
 ## 4. Sign a member out of the household: web app
 
-- [ ] 4.1 The action and its confirmation under Members, with the sign-in window when the sign-in is too old; prove with `members.test.ts` cases for the wording, the choice, who is offered it, a refusal and an axe check
-- [ ] 4.2 Replace "an administrator cannot sign another person out" in `docs/sign-in-providers.md`
+- [x] 4.1 The action and its confirmation under Members, with the sign-in window when the sign-in is too old; prove with `members.test.ts` cases for the wording, the choice, who is offered it, a refusal and an axe check
+- [x] 4.2 Replace "an administrator cannot sign another person out" in `docs/sign-in-providers.md`
 
 ## 5. Hub app offers the sign-in
 

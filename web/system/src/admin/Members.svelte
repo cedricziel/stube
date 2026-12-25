@@ -1,10 +1,10 @@
 <script lang="ts">
   import type { ModuleContext } from "@stube/sdk";
-  import { Button, Dialog, Select } from "@stube/ui";
+  import { Button, Checkbox, Dialog, Select } from "@stube/ui";
   import { SvelteSet } from "svelte/reactivity";
-  import { asProblem, call, listAll } from "../api.ts";
+  import { asProblem, call, explain, listAll } from "../api.ts";
   import Loaded from "../Loaded.svelte";
-  import type { Member } from "./api.ts";
+  import type { Household, Member } from "./api.ts";
   import { grantable, ROLE_LABELS, type Role, roleOptions } from "./roles.ts";
 
   let { ctx }: { ctx: ModuleContext } = $props();
@@ -22,12 +22,28 @@
   let failure: string | null = $state(null);
   /** The member whose removal waits for confirmation. */
   let removing: Member | null = $state(null);
+  /** The member whose sign-out waits for confirmation. */
+  let signingOut: Member | null = $state(null);
+  let revokeCredentials = $state(false);
+  let refusal: string | null = $state(null);
+  let household = $state("this household");
   let busy = $state(false);
 
   const path = (m: Member) => `/household/members/${encodeURIComponent(m.id)}`;
 
   async function load(): Promise<void> {
-    members = await listAll<Member>(ctx.api, "/household/members", ctx.signal);
+    const [list, name] = await Promise.all([
+      listAll<Member>(ctx.api, "/household/members", ctx.signal),
+      call<Household>(ctx.api, "GET", "/household", {
+        signal: ctx.signal,
+      }).then(
+        ({ data }) => data.name,
+        // Only wording: the list works without it.
+        () => household,
+      ),
+    ]);
+    members = list;
+    household = name;
     for (const m of members) confirmed[m.id] = m.role;
   }
 
@@ -66,6 +82,25 @@
       if (removing === member) removing = null;
     }
   }
+
+  async function signOut(): Promise<void> {
+    const member = signingOut;
+    if (!member || busy) return;
+    busy = true;
+    refusal = null;
+    try {
+      await call(ctx.api, "POST", `${path(member)}/sign-out`, {
+        body: { revoke_app_credentials: revokeCredentials },
+        signal: ctx.signal,
+      });
+      ctx.toast(`${member.display_name} was signed out.`);
+      if (signingOut === member) signingOut = null;
+    } catch (error) {
+      if (signingOut === member) refusal = explain(error);
+    } finally {
+      busy = false;
+    }
+  }
 </script>
 
 <h2 class="type-title">Members</h2>
@@ -93,6 +128,16 @@
               onchange={(role: Role) => void changeRole(member, role)}
             />
           </div>
+          <Button
+            aria-label="Sign out {member.display_name}"
+            onclick={() => {
+              revokeCredentials = false;
+              refusal = null;
+              signingOut = member;
+            }}
+          >
+            Sign out
+          </Button>
           <Button
             aria-label="Remove {member.display_name}"
             onclick={() => {
@@ -137,7 +182,47 @@
   {/snippet}
 </Dialog>
 
+<Dialog
+  bind:open={
+    () => signingOut !== null,
+    (open) => {
+      if (!open) signingOut = null;
+    }
+  }
+  title="Sign out {signingOut?.display_name ?? ''}?"
+  description="Browsers, apps and connected devices such as phone backup lose access to {household} until {signingOut?.display_name ??
+    ''} signs in again. Other households are not affected."
+>
+  <div class="choices">
+    <Checkbox
+      label="Also revoke app passwords and access tokens for {household}"
+      description="Otherwise they keep working."
+      bind:checked={revokeCredentials}
+    />
+    {#if refusal}
+      <p class="error" role="alert">{refusal}</p>
+    {/if}
+  </div>
+  {#snippet actions()}
+    <Button
+      onclick={() => {
+        signingOut = null;
+      }}
+    >
+      Cancel
+    </Button>
+    <Button variant="danger" loading={busy} onclick={() => void signOut()}>
+      Sign out
+    </Button>
+  {/snippet}
+</Dialog>
+
 <style>
+  .choices {
+    display: grid;
+    gap: var(--space-3);
+  }
+
   .list {
     display: grid;
     margin: 0;
@@ -147,6 +232,7 @@
 
   .row {
     display: flex;
+    flex-wrap: wrap;
     gap: var(--space-4);
     align-items: center;
     padding-block: var(--space-3);
@@ -155,7 +241,8 @@
 
   .text {
     display: grid;
-    flex: 1;
+    /* On a phone the controls move below the name. */
+    flex: 1 1 14rem;
     gap: var(--space-1);
   }
 

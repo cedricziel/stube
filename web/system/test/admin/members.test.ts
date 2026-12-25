@@ -174,6 +174,133 @@ describe("Admin: members", () => {
     expect(screen.queryByText("Ada Lovelace")).toBeNull();
   });
 
+  const SIGN_OUT = `POST /api/v1/household/members/${ADA}/sign-out`;
+  const signOut = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(
+      (await row("Ada Lovelace")).getByRole("button", {
+        name: "Sign out Ada Lovelace",
+      }),
+    );
+    return within(screen.getByRole("dialog"));
+  };
+
+  it("sign_out_names_the_person_and_what_ends", async () => {
+    const user = userEvent.setup();
+    const bodies: unknown[] = [];
+    const { ctx } = openAdmin({
+      route: "/members",
+      api: {
+        "GET /api/v1/household/members": members,
+        "GET /api/v1/household": { id: "h", name: "Ziel" },
+        [SIGN_OUT]: async (r: Request) => {
+          bodies.push(await r.json());
+          return json(undefined, 204);
+        },
+      },
+    });
+    const dialog = await signOut(user);
+    expect(
+      dialog.getByRole("heading", { name: "Sign out Ada Lovelace?" }),
+    ).toBeTruthy();
+    expect(screen.getByRole("dialog").textContent).toContain(
+      "Browsers, apps and connected devices such as phone backup lose access to Ziel until Ada Lovelace signs in again. Other households are not affected.",
+    );
+    expect(
+      dialog.getByRole<HTMLInputElement>("checkbox", {
+        name: "Also revoke app passwords and access tokens for Ziel",
+      }).checked,
+    ).toBe(false);
+    expect(ctx.calls.api).not.toContain(SIGN_OUT);
+
+    await user.click(dialog.getByRole("button", { name: "Sign out" }));
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(bodies).toEqual([{ revoke_app_credentials: false }]);
+    expect(ctx.calls.toast.map((t) => t.message)).toEqual([
+      "Ada Lovelace was signed out.",
+    ]);
+    expect(screen.getByText("Ada Lovelace")).toBeTruthy();
+  });
+
+  it("sign_out_revokes_credentials_only_when_chosen", async () => {
+    const user = userEvent.setup();
+    const bodies: unknown[] = [];
+    openAdmin({
+      route: "/members",
+      api: {
+        "GET /api/v1/household/members": members,
+        "GET /api/v1/household": { id: "h", name: "Ziel" },
+        [SIGN_OUT]: async (r: Request) => {
+          bodies.push(await r.json());
+          return json(undefined, 204);
+        },
+      },
+    });
+    let dialog = await signOut(user);
+    await user.click(dialog.getByRole("checkbox"));
+    await user.click(dialog.getByRole("button", { name: "Cancel" }));
+    // The choice belongs to one confirmation.
+    dialog = await signOut(user);
+    expect(dialog.getByRole<HTMLInputElement>("checkbox").checked).toBe(false);
+    await user.click(dialog.getByRole("checkbox"));
+    await user.click(dialog.getByRole("button", { name: "Sign out" }));
+    await vi.waitFor(() => {
+      expect(bodies).toEqual([{ revoke_app_credentials: true }]);
+    });
+  });
+
+  it("refused_sign_out_stays_open_with_the_reason", async () => {
+    const user = userEvent.setup();
+    const { ctx } = openAdmin({
+      route: "/members",
+      api: {
+        "GET /api/v1/household/members": members,
+        "GET /api/v1/household": { id: "h", name: "Ziel" },
+        [SIGN_OUT]: problem(409, "urn:stube:problem:conflict", "Conflict", {
+          detail: "a service account never signs in",
+        }),
+      },
+    });
+    const dialog = await signOut(user);
+    await user.click(dialog.getByRole("button", { name: "Sign out" }));
+    expect((await dialog.findByRole("alert")).textContent).toContain(
+      "a service account never signs in",
+    );
+    expect(ctx.calls.toast).toEqual([]);
+  });
+
+  it("members_load_without_the_household_name", async () => {
+    const user = userEvent.setup();
+    openAdmin({
+      route: "/members",
+      api: {
+        "GET /api/v1/household/members": members,
+        "GET /api/v1/household": problem(
+          503,
+          "urn:stube:problem:not-ready",
+          "Not ready",
+        ),
+      },
+    });
+    await signOut(user);
+    expect(screen.getByRole("dialog").textContent).toContain(
+      "lose access to this household until",
+    );
+  });
+
+  it("sign_out_axe_clean", async () => {
+    const { el } = openAdmin({
+      route: "/members",
+      api: {
+        "GET /api/v1/household/members": members,
+        "GET /api/v1/household": { id: "h", name: "Ziel" },
+      },
+    });
+    await signOut(userEvent.setup());
+    expect(await axeViolations(el)).toEqual([]);
+  });
+
   it("axe_clean", async () => {
     const { el } = openAdmin({
       route: "/members",
