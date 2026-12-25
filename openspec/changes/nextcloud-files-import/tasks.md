@@ -2,12 +2,14 @@
 
 ## 1. Decide whether to copy
 
-- [ ] 1.1 Start with `preview_stays_inside_selected_folder` and `denied_source_never_exposes_credentials`. Let a member connect on their computer and inspect one folder using read-only requests.
-- [ ] 1.2 Start with `cancel_leaves_both_libraries_intact` and `preview_marks_unknown_space_and_unreadable_subtrees`. Show the intended destination, size, exclusions, name collisions and gaps before confirmation.
+- [x] 1.1 Start with `preview_stays_inside_selected_folder` and `denied_source_never_exposes_credentials`. Let a member connect on their computer and inspect one folder using read-only requests.
+- [x] 1.2 Start with `cancel_leaves_both_libraries_intact` and `preview_marks_unknown_space_and_unreadable_subtrees`. Show the intended destination, size, exclusions, name collisions and gaps before confirmation.
 
 ## 2. Open a verified copy in Files
 
-- [ ] 2.1 Start with `shared_parent_blocks_resume`, `share_during_copy_refuses_publish`, `group_membership_race_blocks_private_create_rest_and_mcp` and `private_create_rest_mcp_replay`. Add the Files privacy condition and advertise support. Reject unsupported servers. Amend Files creation scenarios, update the owning skill, run `make api-client` and `make api-check`.
+- [x] 2.1a Start with `move_locks_path_before_private_create_checks_readers`, `private_create_never_adopts_an_unsettled_file`, `private_create_rest_replay`, `shared_parent_blocks_resume` and `share_during_copy_refuses_publish`. Guard REST creation and stat in Files and regenerate the API.
+- [ ] 2.1b Start with `keyed_tool_replays_once`. Wire the existing idempotency store into MCP for the missing replay prerequisite.
+- [ ] 2.1c Start with `shared_parent_blocks_resume`, `share_during_copy_refuses_publish`, `group_membership_race_blocks_private_create_rest_and_mcp` and `private_create_rest_mcp_replay`. Add the Files privacy condition and advertise support. Reject unsupported servers. Amend Files creation scenarios, update the owning skill, run `make api-client` and `make api-check`.
 
 - [ ] 2.2 Start with `holiday_copy_keeps_dates_and_empty_folders`, `conflict_never_overwrites` and `denied_write_stops_copy`. Copy the confirmed tree into a fresh private folder with existing Files operations.
 - [ ] 2.3 Start with `changed_source_or_wrong_hash_blocks_success` and `private_copy_listing_matches_rest_and_mcp`. Verify bytes, account for every entry and link to the folder. Test both authorized and uninvited accounts.
